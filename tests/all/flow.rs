@@ -10327,3 +10327,145 @@ async fn an_auto_flow_launches_the_issue_that_took_a_ticketed_issues_old_slug() 
 
     assert_eq!(titles(&h).len(), 1, "{picked} {:?}", titles(&h));
 }
+
+async fn ticketed_then_moved(h: &H, thread: &str, label: &str) {
+    issue(h, REPO, 11, &[], 1);
+    h.fake.put(inspan::fake::thread(thread, "running", T0));
+    h.wf(thread, "join", json!({"parent": BOARD, "label": label, "role": "ticket", "issue": "acme/widgets#11"})).await;
+    flow(h).await;
+    assert!(h.app.store.link_get(thread).unwrap().unwrap().identity.issue_node.is_some());
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(h, REPO, 11, &[FLOW], 11);
+}
+
+fn pending_launch_id(h: &H, label: &str) -> String {
+    let p = h.app.store.pending_all().unwrap();
+    let row = p.iter().find(|p| p.label == label).unwrap_or_else(|| panic!("no pending {label}: {p:?}"));
+    row.launch_id.clone().unwrap()
+}
+
+#[tokio::test]
+async fn a_retried_launch_of_the_issue_that_took_a_ticketed_issues_old_slug_launches_again() {
+    let h = flowing(2);
+    ticketed_then_moved(&h, "mcp:t11", "widgets#11").await;
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+    let id = pending_launch_id(&h, "acme/widgets#11");
+
+    let r = h.app.wf.retry_launch("acme/widgets#11", &id).await.unwrap();
+
+    assert_eq!(r["launch"]["ok"], true, "{r}");
+    assert_eq!(titles(&h).len(), 2, "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_retry_that_cannot_read_its_issue_keeps_the_stuck_launch() {
+    let h = flowing(2);
+    ticketed_then_moved(&h, "mcp:t11", "widgets#11").await;
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    let id = pending_launch_id(&h, "acme/widgets#11");
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
+
+    let e = format!("{:#}", h.app.wf.retry_launch("acme/widgets#11", &id).await.unwrap_err());
+
+    assert!(e.contains("cannot retry acme/widgets#11 yet"), "{e}");
+    assert_eq!(pending_launch_id(&h, "acme/widgets#11"), id, "the stuck launch and its Retry stay");
+    h.github.clear_faults_on("issueNode");
+    let r = h.app.wf.retry_launch("acme/widgets#11", &id).await.unwrap();
+    assert_eq!(r["launch"]["ok"], true, "{r}");
+}
+
+#[tokio::test]
+async fn a_retry_that_cannot_read_its_issue_keeps_the_stuck_launch_beside_an_unjoined_one() {
+    let mut h = flowing(2);
+    issue(&h, REPO, 11, &[FLOW], 1);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 11, &[FLOW], 11);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.reopen();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    let id = pending_launch_id(&h, "acme/widgets#11");
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
+
+    let e = format!("{:#}", h.app.wf.retry_launch("acme/widgets#11", &id).await.unwrap_err());
+
+    assert!(e.contains("cannot retry acme/widgets#11 yet"), "{e}");
+    assert_eq!(pending_launch_id(&h, "acme/widgets#11"), id, "the stuck launch and its Retry stay");
+}
+
+#[tokio::test]
+async fn a_retried_launch_drops_its_node_once_its_slug_points_at_another_issue() {
+    let h = flowing(2);
+    ticketed_then_moved(&h, "mcp:t11", "widgets#11").await;
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    let id = pending_launch_id(&h, "acme/widgets#11");
+    h.github.add_repo(TOOLS);
+    h.github.set_issue(TOOLS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 11, &[], 12);
+
+    let r = h.app.wf.retry_launch("acme/widgets#11", &id).await;
+
+    let e = format!("{:#}", r.unwrap_err());
+    assert!(e.contains("widgets#11 is already on the board"), "{e}");
+    assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_previewing_launch_of_the_issue_that_took_a_ticketed_issues_old_slug_holds_its_slot() {
+    let h = capped(2, 2, "ask");
+    ticketed_then_moved(&h, "mcp:t11", "widgets#11").await;
+    issue(&h, REPO, 13, &[], 4);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&gate));
+
+    let (answered, ()) = within("the replacement launch", async {
+        tokio::join!(h.app.wf.answer(&card, "launch"), async {
+            gate.arrived().await;
+            let other = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#13' })").await;
+            assert!(err_text(&other).contains("at the maxTicketsTotal cap of 2"), "{}", other.text);
+            gate.release();
+        })
+    })
+    .await;
+
+    let r = answered.unwrap();
+    assert_eq!(r["launched"]["ok"], true, "{r}");
+    assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn the_issue_that_took_a_ticketed_issues_old_slug_launches_with_both_its_labels_taken() {
+    let h = flowing_with(3, "auto");
+    h.github.add_repo("globex/widgets");
+    issue(&h, "globex/widgets", 11, &[], 1);
+    h.fake.put(inspan::fake::thread("mcp:g11", "running", T0));
+    h.wf(
+        "mcp:g11",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#11", "role": "ticket", "issue": "globex/widgets#11"}),
+    )
+    .await;
+    ticketed_then_moved(&h, "mcp:t11", "acme/widgets#11").await;
+
+    let picked = next(&h).await;
+
+    assert_eq!(titles(&h).len(), 1, "{picked} {:?}", titles(&h));
+    assert!(titles(&h)[0].starts_with("acme/widgets#11 (2): "), "{:?}", titles(&h));
+}

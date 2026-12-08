@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, Card, LaunchArgs, Prelaunch, card_text, chip};
+use crate::board::{BOARD, Card, Claimed, LaunchArgs, Prelaunch, card_text, chip};
 use crate::config::{Config, FlowConfig, Launch, OptIn};
 use crate::flow_body::{self, BodyRef, Candidate, ParsedBody, RefRole, ResolveOutcome};
 use crate::flow_git::{
@@ -3500,23 +3500,25 @@ impl Wf {
 
     fn open_tickets_but(&self, except: &[u64]) -> Result<Vec<Ticket>> {
         let mut out = self.stored_tickets()?;
-        let held: Vec<String> = out.iter().filter_map(|t| t.issue.clone()).collect();
-        out.extend(
-            self.claimed_launches(except)
-                .into_iter()
-                .filter(|(_, issue)| !held.iter().any(|h| self.same_issue_slug(h, issue)))
-                .map(|(label, issue)| Ticket {
-                    label,
-                    thread: None,
-                    link: None,
-                    repo: issue.rsplit_once('#').map(|(r, _)| r.to_string()),
-                    project: None,
-                    issue: Some(issue),
-                    node: None,
-                    status: "launching".to_string(),
-                    paused: false,
-                }),
-        );
+        let held: Vec<(String, Option<String>)> =
+            out.iter().filter_map(|t| Some((t.issue.clone()?, t.node.clone()))).collect();
+        let holds = |c: &Claimed, (issue, node): &(String, Option<String>)| {
+            self.same_issue_slug(issue, &c.issue)
+                && !node.as_deref().zip(c.node.as_deref()).is_some_and(|(a, b)| a != b)
+        };
+        out.extend(self.claimed_launches(except).into_iter().filter(|c| !held.iter().any(|h| holds(c, h))).map(
+            |Claimed { label, issue, node, .. }| Ticket {
+                label,
+                thread: None,
+                link: None,
+                repo: issue.rsplit_once('#').map(|(r, _)| r.to_string()),
+                project: None,
+                issue: Some(issue),
+                node,
+                status: "launching".to_string(),
+                paused: false,
+            },
+        ));
         Ok(out)
     }
 

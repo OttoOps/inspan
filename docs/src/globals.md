@@ -917,6 +917,17 @@ matches by slug. A run's stored watcher keeps no node ID read at one of the
 run's own slugs when another issue now holds that slug, so it stays the run's
 watcher.
 
+The flow launches the issue that took an open ticket's old slug once their
+node IDs differ, and that launch behaves as any other. It holds its ticket
+slot while it previews. When both its short label, such as `widgets#11`, and
+its slug are already ticket labels, it takes a numbered label such as
+`acme/widgets#11 (2)`, as any flow launch with a node ID does once no ticket
+holds its issue. A retry of it from the board reads the slug's node ID again
+and keeps the saved one only while the slug still points at that issue;
+otherwise the retry carries no node ID and matches by slug. When that read
+fails while another ticket or launch holds the slug, the retry is refused and
+the stuck launch stays on the board to retry again.
+
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A ticket with no issue identity counts when its label is the

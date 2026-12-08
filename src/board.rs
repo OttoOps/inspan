@@ -976,8 +976,9 @@ pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
 #[derive(Clone)]
 pub(crate) struct Claimed {
     id: u64,
-    label: String,
-    issue: String,
+    pub(crate) label: String,
+    pub(crate) issue: String,
+    pub(crate) node: Option<String>,
 }
 
 pub(crate) struct LaunchClaim<'a> {
@@ -2572,8 +2573,12 @@ impl Wf {
         }) {
             bail!("{} was launched and has not joined yet; the board reports it if it never does", p.label);
         }
-        if let Some((l, _)) = self.claimed_launches(own.as_slice()).iter().find(|(l, i)| same(l, Some(i))) {
-            bail!("{l} is launching now; it shows on the board once it launches");
+        if let Some(c) = self
+            .claimed_launches(own.as_slice())
+            .into_iter()
+            .find(|c| same(&c.label, Some(&c.issue)) && !elsewhere(c.node.as_deref()))
+        {
+            bail!("{} is launching now; it shows on the board once it launches", c.label);
         }
         Ok(())
     }
@@ -3155,8 +3160,8 @@ impl Wf {
         self.claims().retain(|c| c.id != id);
     }
 
-    pub(crate) fn claimed_launches(&self, except: &[u64]) -> Vec<(String, String)> {
-        self.claims().iter().filter(|c| !except.contains(&c.id)).map(|c| (c.label.clone(), c.issue.clone())).collect()
+    pub(crate) fn claimed_launches(&self, except: &[u64]) -> Vec<Claimed> {
+        self.claims().iter().filter(|c| !except.contains(&c.id)).cloned().collect()
     }
 
     pub(crate) fn board_holds_issue(&self, slug: &str) -> Result<bool> {
@@ -3188,7 +3193,7 @@ impl Wf {
             return Ok(None);
         }
         let id = self.claim_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        self.claims().push(Claimed { id, label: issue.label(), issue: slug });
+        self.claims().push(Claimed { id, label: issue.label(), issue: slug, node: node.map(String::from) });
         Ok(Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number }))
     }
 
@@ -3533,11 +3538,13 @@ impl Wf {
             .iter()
             .filter(|p| p.parent == BOARD && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
             .collect();
-        let held = |issue: &str| {
-            links.iter().filter_map(|l| l.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
-                || pending.iter().filter_map(|p| p.identity.issue.as_deref()).any(|i| self.same_issue_slug(i, issue))
+        let holds = |c: &Claimed, held: &Identity| {
+            held.issue.as_deref().is_some_and(|i| self.same_issue_slug(i, &c.issue))
+                && !held.issue_node.as_deref().zip(c.node.as_deref()).is_some_and(|(a, b)| a != b)
         };
-        let claimed = self.claimed_launches(own.as_slice()).iter().filter(|(_, issue)| !held(issue)).count();
+        let held =
+            |c: &Claimed| links.iter().any(|l| holds(c, &l.identity)) || pending.iter().any(|p| holds(c, &p.identity));
+        let claimed = self.claimed_launches(own.as_slice()).iter().filter(|c| !held(c)).count();
         let (mut tickets, mut active) = (0, 0);
         for l in &links {
             if self.watches_run(l, watch) {
@@ -3668,6 +3675,8 @@ impl Wf {
                     slug
                 } else if iss.tracker == Tracker::Jira && iss.host.is_none() {
                     (2..).map(|n| format!("{wanted} ({n})")).find(|l| !open.contains(l)).unwrap_or_default()
+                } else if identity.issue_node.is_some() {
+                    (2..).map(|n| format!("{slug} ({n})")).find(|l| !open.contains(l)).unwrap_or_default()
                 } else {
                     bail!("{wanted} is already on the board; close or finish it before launching it again");
                 }
