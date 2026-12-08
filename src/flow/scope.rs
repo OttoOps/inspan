@@ -67,23 +67,33 @@ impl ReadScope {
         let key = |repo: &str, n: u64| node_key(&canon(repo), n);
         let by_key: HashMap<String, &Read> = reads.iter().map(|r| (key(&r.issue.repo, r.issue.number), r)).collect();
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
+        let mut holders: HashMap<String, Vec<String>> = HashMap::new();
         for r in reads {
             let me = key(&r.issue.repo, r.issue.number);
             for (repo, n) in parents(r) {
                 children.entry(key(repo, n)).or_default().push(me.clone());
             }
+            for (repo, n) in subs(r) {
+                holders.entry(key(repo, n)).or_default().push(me.clone());
+            }
         }
+        let up = |k: &str| -> Vec<String> {
+            let named = by_key.get(k).into_iter().flat_map(|r| parents(r).map(|(repo, n)| key(repo, n)));
+            named.chain(holders.get(k).into_iter().flatten().cloned()).collect()
+        };
         let epic = self.epic.rsplit_once('#').map_or(self.epic.clone(), |(r, n)| format!("{}#{n}", canon(r)));
         let mut want: BTreeSet<String> = self.seeds().iter().map(|r| canon(r)).collect();
         let mut seen = std::collections::HashSet::from([epic.clone()]);
         let mut stack = vec![epic];
         let mut blocking = Vec::new();
+        let mut ancestors = Vec::new();
         while let Some(k) = stack.pop() {
             if let Some((repo, _)) = k.rsplit_once('#') {
                 want.insert(repo.to_string());
             }
+            ancestors.extend(up(&k));
             let Some(r) = by_key.get(&k) else { continue };
-            for (repo, n) in blockers(r).chain(parents(r)) {
+            for (repo, n) in blockers(r) {
                 want.insert(canon(repo));
                 blocking.push(key(repo, n));
             }
@@ -101,11 +111,25 @@ impl ReadScope {
             if !walked.insert(k.clone()) {
                 continue;
             }
+            ancestors.extend(up(&k));
             let Some(r) = by_key.get(&k) else { continue };
-            for (repo, n) in blockers(r).chain(parents(r)) {
+            for (repo, n) in blockers(r).chain(subs(r)) {
                 want.insert(canon(repo));
                 blocking.push(key(repo, n));
             }
+            for child in children.get(&k).into_iter().flatten() {
+                blocking.push(child.clone());
+            }
+        }
+        let mut climbed = std::collections::HashSet::new();
+        while let Some(k) = ancestors.pop() {
+            if !climbed.insert(k.clone()) {
+                continue;
+            }
+            if let Some((repo, _)) = k.rsplit_once('#') {
+                want.insert(repo.to_string());
+            }
+            ancestors.extend(up(&k));
         }
         want
     }
@@ -133,6 +157,11 @@ fn blockers(r: &Read) -> impl Iterator<Item = (&str, u64)> {
     let open = r.open_blockers.iter().chain(&r.issue.unblocked_by).map(|i| (i.repo.as_str(), i.number));
     let stacks = r.pr_stack.iter().map(|p| (p.repo.as_str(), p.number));
     targets.chain(open).chain(stacks).chain(r.body_parsed.blockers.iter().filter_map(issue_ref))
+}
+
+fn subs(r: &Read) -> impl Iterator<Item = (&str, u64)> {
+    let native = r.subs.iter().map(|t| (t.to.repo.as_str(), t.to.number));
+    native.chain(r.body_parsed.sub_issues.iter().filter_map(issue_ref))
 }
 
 fn parents(r: &Read) -> impl Iterator<Item = (&str, u64)> {

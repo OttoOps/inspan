@@ -6468,6 +6468,58 @@ async fn an_epic_blocked_by_its_own_sub_issues_still_runs_them() {
     let g = result(&h.exec("async () => (await wf.flow({ graph: true })).graph").await);
     let cycles: Vec<&Value> = g["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "cycle").collect();
     assert!(cycles.is_empty(), "{cycles:?}");
+
+    let started = result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(started["run"]["members"].as_array().unwrap().len(), 2, "{started}");
+    assert_eq!(titles(&h)[1..], ["widgets#11: Issue 11"]);
+    finish(&h, 11).await;
+    assert_eq!(titles(&h)[1..], ["widgets#11: Issue 11", "widgets#12: Issue 12"]);
+}
+
+#[tokio::test]
+async fn an_epic_preview_climbs_a_blockers_parents_to_find_a_body_only_sub_issue() {
+    for tasklist in [false, true] {
+        let h = three_repos();
+        epic(&h);
+        issue(&h, TOOLS, 20, &[], 4);
+        issue(&h, TOOLS, 21, &[], 5);
+        issue(&h, GADGETS, 40, &[], 6);
+        issue(&h, GADGETS, 41, &[], 7);
+        h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
+        if tasklist {
+            h.github.set_body(TOOLS, 21, "## Tasks\n- [ ] #20\n");
+        } else {
+            h.github.set_parent(TOOLS, 20, (TOOLS, 21));
+        }
+        h.github.set_parent(TOOLS, 21, (GADGETS, 40));
+        h.github.set_body(GADGETS, 41, "## Flow\n- Parent: acme/tools#20\n");
+        h.github.set_blockers(GADGETS, 41, &[(REPO, 11)]);
+
+        let r = launch_epic(&h, 10).await;
+
+        let skipped = &r["epicRun"]["preview"]["skipped"];
+        let first = (skipped[0]["label"].as_str(), skipped[0]["reason"].as_str());
+        assert_eq!(first, (Some("widgets#11"), Some("cycle")), "tasklist={tasklist}: {r}");
+        assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1), "tasklist={tasklist}");
+    }
+}
+
+#[tokio::test]
+async fn an_epic_preview_follows_a_blockers_sub_issue_to_find_a_cycle() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
+    h.github.set_parent(GADGETS, 40, (TOOLS, 20));
+    h.github.set_blockers(GADGETS, 40, &[(REPO, 11)]);
+
+    let r = launch_epic(&h, 10).await;
+
+    let skipped = &r["epicRun"]["preview"]["skipped"];
+    let first = (skipped[0]["label"].as_str(), skipped[0]["reason"].as_str());
+    assert_eq!(first, (Some("widgets#11"), Some("cycle")), "{r}");
+    assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1));
 }
 
 #[tokio::test]
