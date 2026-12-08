@@ -185,6 +185,19 @@ test.describe("container reflow", () => {
     });
   }
 
+  test("keeps a short card at its own height beside a tall one", async ({ page }) => {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const cards = gateCards(3);
+    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running for a full day`) };
+    await serveCards(page, cards);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(3);
+    const [tall, short, other] = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.top, h: r.height })));
+    expect(short!.y).toBeCloseTo(tall!.y, 0);
+    expect(short!.h).toBeCloseTo(other!.h, 0);
+    expect(tall!.h - short!.h).toBeGreaterThan(100);
+  });
+
   test("reflows within narrow dock slots at a desktop viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const cards = gateCards(1);
