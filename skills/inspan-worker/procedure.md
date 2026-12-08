@@ -486,7 +486,11 @@ wait on `ticket`-scoped or `post-handoff` stages).
 3. Send the block, verbatim and whole, to the orchestrator with
    `await wf.send({ kind: "handoff", body })`. It closes the link.
 4. `await wf.sweep()`.
-5. `t3_thread_organize` with action `settle`.
+5. Settle this thread as the turn's last call: the `t3_thread_organize`
+   tool, called directly with action `settle` and no `threadId`, never
+   through `execute`
+   When the tool is not listed, follow
+   [Organizing this thread](../inspan-workflow/SKILL.md#organizing-this-thread).
 
 Send first, settle second, every time. A settled thread with an unsent
 handoff leaves the orchestrator waiting on a message that will never arrive.

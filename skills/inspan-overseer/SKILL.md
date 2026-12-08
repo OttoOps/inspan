@@ -101,7 +101,9 @@ characters.
 ## 1. Start
 
 1. `await wf.init({ role: "overseer" })`.
-2. `t3_thread_organize` with action `pin`.
+2. Pin this thread: call the `t3_thread_organize` tool directly with
+   action `pin` and no `threadId`, never through `execute`. When the tool
+   is not listed, skip the pin and go on.
 3. For each issue, find its repo: the `owner/repo` in its URL, or the repo
    the user named for a bare number. When neither gives one, ask. Read it:
    `gh issue view <n> -R <repo> --json number,title,state,url`.
@@ -221,13 +223,18 @@ new boss thread:
    ticket link at the new boss; there are no timers to move. The old boss's
    other scheduled tasks still need rebinding to this thread by hand, found
    with `list_scheduled_tasks`.
-2. Pins itself. Reads the old boss's last message via `t3.thread_read`
-   inside `execute` (`limit: 1`, trimmed) and carries the waiting list on,
-   ids and `next:` unchanged.
+2. Pins itself, as Start item 2 says. Reads the old boss's last message via
+   `t3.thread_read` inside `execute` (`limit: 1`, trimmed) and carries the
+   waiting list on, ids and `next:` unchanged.
 
-Then the old boss thread is unpinned and settled.
+The old boss ends the turn that sends its waiting list by unpinning and
+settling itself, as its turn's last calls, the way Finish item 2 says.
 
 ## 4. Finish
 
 1. `await wf.sweep()`. It names any ticket link still open; finish those first.
-2. Unpin this thread and settle it.
+2. Unpin this thread, then settle it, as the turn's last two calls: the
+   `t3_thread_organize` tool, called directly with no `threadId`, never
+   through `execute`, first with action `unpin`, then with action `settle`
+   When the tool is not listed, follow
+   [Organizing this thread](../inspan-workflow/SKILL.md#organizing-this-thread).

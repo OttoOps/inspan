@@ -181,7 +181,9 @@ for it. With a non-GitHub tracker, skip every Status write, as with
    config that puts this thread on the board as a ticket, and the result's
    `parent` is `"board"`; when it is missing, this thread is a root and
    talks to the user itself. Add `root: true` only to keep it off the board.
-2. `t3_thread_organize` with action `pin`.
+2. Pin this thread: call the `t3_thread_organize` tool directly with
+   action `pin` and no `threadId`, never through `execute`. When the tool
+   is not listed, skip the pin and go on.
 3. `t3_worktree_status`: note the main workspace root and the repo
    (`gh repo view --json nameWithOwner,url` on a GitHub repo, else
    `git -C <main workspace root> config --get remote.origin.url`). Worktree
@@ -1361,7 +1363,11 @@ stages have finished (or been skipped):
    outcome, the PR URLs, and any remaining `post-handoff` checklist. Its
    result's `issueStatus` is inspan's Status move; report a failed one as
    [Issue Status](#issue-status) says.
-7. Unpin this thread and settle it.
+7. Unpin this thread, then settle it, as the turn's last two calls: the
+   `t3_thread_organize` tool, called directly with no `threadId`, never
+   through `execute`, first with action `unpin`, then with action `settle`
+   When the tool is not listed, follow
+   [Organizing this thread](../inspan-workflow/SKILL.md#organizing-this-thread).
 
 **Abandoned work.** When the user stops the work for good and does not want
 the issue kept open, with tracker `github-issues` remove the in-progress
@@ -1370,5 +1376,6 @@ through Publishing: `gh issue close <n> -R <repo> --reason "not planned"
 --comment "<text>"`. Then run items 2 to 4, and with a parent link
 `await wf.send({ kind: "closed", body })` with the reason, which moves the
 issue's Status to Not planned (with no parent link, move it yourself), then
-item 7. When the user keeps the issue open, leave its Status and label as
-they are and say so in the `closed` body.
+item 7's unpin and settle as the turn's last calls. When the user keeps the
+issue open, leave its Status and label as they are and say so in the
+`closed` body.

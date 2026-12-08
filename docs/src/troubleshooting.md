@@ -120,6 +120,11 @@ thread ran the script. The `X-T3-Thread` header tells `inspan` who is calling, f
 thread" or "this project" therefore needs an explicit target in every script:
 pass `allProjects: true`, a `projectId` or a `threadId`.
 
+The one exception is a thread settling itself, which inspan handles without a
+target when it knows the caller; see [Settling](board.md#settling). To pin,
+unpin or settle the calling thread, call T3's `t3_thread_organize` tool
+directly instead, with no `threadId`.
+
 ## `... is denied by the inspan deny list`
 
 The tool is on the config's `deny` list, and the host refuses it however the
