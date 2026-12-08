@@ -47,6 +47,8 @@ import { useOpenRun } from "./RunDialog";
 import { useTraceAsk } from "./trace";
 import { readZoomPref, saveZoomPref, zoomLead, zoomModel, zoomModeOf, zoomName, zoomTop, type ZoomPref, type ZoomState } from "./zoom";
 import { useGraphModel } from "./summary";
+import { addSel, BULK_KEY, bulkArgs, bulkPending, bulkSummary, laneIds, launchable, liveSel, rangeSel, SEL_ANCHOR_KEY, SEL_KEY, SEL_MODE_KEY, selectable, toggleSel, type BulkAsk, type BulkShown } from "./select";
+import { BulkResult, SelBar, type SelField } from "./Selection";
 import "./graph.css";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 
@@ -54,6 +56,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const MARKERS = ["base", "body", "git", "code", "up", "down"] as const;
 const STEP: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: -1e9, End: 1e9 };
 const ZOOM0: Omit<ZoomState, "pref"> = { view: null, open: null, trace: null };
+const NO_SEL: string[] = [];
+const typing = (t: EventTarget | null) => t instanceof Element && !!t.closest("input, textarea, select, [contenteditable]");
 
 function Legend({ adv, onToggle }: { adv: Advisory; onToggle: (k: keyof Advisory) => void }) {
   const key = (cls: string, w: string, text: string) => (
@@ -192,6 +196,13 @@ export function GraphPane() {
   const cardGo = useContext(CardGo);
   const [zpref, setZpref] = useState<ZoomPref>(readZoomPref);
   const [zs, setZs] = usePaneMemory<Omit<ZoomState, "pref">>("graph:zoom", ZOOM0);
+  const [sel, setSel] = usePaneMemory<string[]>(SEL_KEY, NO_SEL);
+  const [anchor, setAnchor] = usePaneMemory<string | null>(SEL_ANCHOR_KEY, null);
+  const [selecting, setSelecting] = usePaneMemory<boolean>(SEL_MODE_KEY, false);
+  const [bulkShown, setBulkShown] = usePaneMemory<BulkShown | null>(BULK_KEY, null);
+  const [selField, setSelField] = useState<{ field: SelField; n: number } | null>(null);
+  const backToGraph = useRef(false);
+  const selBtn = useRef<HTMLButtonElement>(null);
 
   const nodes = useMemo(() => new Map(data.nodes.map((n) => [n.id, n])), [data]);
   const v = snap.data;
@@ -209,6 +220,13 @@ export function GraphPane() {
   const marks = useMemo(() => markGraph(hot, nodes, shown.edges, adv), [hot, nodes, shown.edges, adv]);
   const order = shown.lay.seq.filter((id) => nodes.has(id));
   const rover = active && order.includes(active) ? active : (order[0] ?? null);
+  const picked = useMemo(() => liveSel(sel, nodes), [sel, nodes]);
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
+  const bulk = useMemo(() => {
+    const ns = picked.flatMap((id) => nodes.get(id) ?? []);
+    return { canOptIn: ns.some((n) => !!n.optIn), canEdit: data.mode === "flow", launch: ns.filter(launchable).length };
+  }, [picked, nodes, data.mode]);
+  const tracks = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.trackBy === "label" && n.track ? [n.track] : [])))].sort(), [data.nodes]);
 
   const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
   const zmode = zoomModeOf(zm, { pref: zpref, ...zs });
@@ -302,6 +320,75 @@ export function GraphPane() {
     [open, setField],
   );
 
+  useLayoutEffect(() => {
+    if (!backToGraph.current) return;
+    backToGraph.current = false;
+    if (!(rover && focusNode(rover))) box.current?.focus({ preventScroll: true });
+  });
+
+  const selSaid = useCallback((next: readonly string[], lead = "") => setSaid(`${lead}${next.length ? `${next.length} selected.` : "Nothing selected."}`), []);
+
+  const pick = useCallback(
+    (id: string, how: "toggle" | "range") => {
+      if (!selectable(nodes.get(id))) return setSaid(`${label(id)} cannot be selected: it is not a GitHub issue.`);
+      const next = how === "toggle" ? toggleSel(picked, id) : rangeSel(picked, shown.lay, nodes, anchor, id);
+      setSel(next);
+      if (how === "toggle") setAnchor(id);
+      selSaid(next);
+    },
+    [nodes, label, picked, shown.lay, anchor, setSel, setAnchor, selSaid],
+  );
+
+  const selectLane = useCallback(
+    (i: number) => {
+      const ids = laneIds(shown.lay, i, nodes);
+      const next = addSel(picked, ids);
+      setSel(next);
+      if (ids[0]) setAnchor(ids[0]);
+      selSaid(next, `Selected lane ${shown.lay.lanes[i]?.name ?? ""}. `);
+    },
+    [shown.lay, nodes, picked, setSel, setAnchor, selSaid],
+  );
+
+  const clearSel = useCallback(() => {
+    const at = document.activeElement;
+    backToGraph.current = !at || at === document.body || !!at.closest(".gsel");
+    setSel(NO_SEL);
+    setAnchor(null);
+    setSelecting(false);
+    setSelField(null);
+    setSaid("Selection cleared.");
+  }, [setSel, setAnchor, setSelecting]);
+
+  const askField = useCallback((field: SelField | null) => setSelField((c) => (field ? { field, n: (c?.n ?? 0) + 1 } : null)), []);
+
+  const runBulk = useCallback(
+    (ask: BulkAsk) => {
+      if (store.getState().flowBusy) return;
+      const sent = new Map<string, { id: string; name: string }>();
+      for (const id of picked) {
+        const n = nodes.get(id);
+        const ref = n ? refOf(n) : null;
+        if (n && ref && (ask.action !== "launch" || launchable(n))) sent.set(ref, { id, name: n.label || id });
+      }
+      if (!sent.size) return;
+      setBulkShown(null);
+      setSaid(bulkPending(ask, sent.size));
+      store.bulkFlow(bulkArgs(ask, [...sent.keys()])).then(
+        (res) => {
+          const shownNow: BulkShown = res ? bulkSummary(ask, res, sent) : { err: "Another graph change is still saving." };
+          setBulkShown(shownNow);
+          setSaid("err" in shownNow ? `Could not apply the change: ${shownNow.err}` : shownNow.text);
+        },
+        (e: unknown) => {
+          setBulkShown({ err: errText(e) });
+          setSaid(`Could not apply the change: ${errText(e)}`);
+        },
+      );
+    },
+    [store, picked, nodes, setBulkShown],
+  );
+
   const go = useCallback((id: string) => focusNode(id) || setSaid(`${label(id)} is not drawn in the graph.`), [focusNode, label]);
 
   const copy = useCallback((text: string, what: string) => {
@@ -356,18 +443,39 @@ export function GraphPane() {
           laneRunnable(shown.lay, i, nodes, runOn) ? { id: "run", label: "Launch lane…", name: `Launch lane ${l.name} as a flow run`, run: () => openRun({ kind: "lane", lane: l.name }, from) } : null,
           "sep",
           first ? { id: "first", label: "Go to first issue", run: () => go(first) } : null,
+          laneIds(shown.lay, i, nodes).length ? { id: "select", label: "Select lane", name: `Select the issues in lane ${l.name}`, run: () => selectLane(i) } : null,
           { id: "copy", label: "Copy lane name", run: () => copy(l.name, `lane name ${l.name}`) },
         ],
       };
     },
-    [shown.lay, nodes, runOn, openRun, go, copy],
+    [shown.lay, nodes, runOn, openRun, go, copy, selectLane],
   );
 
   const nodeMenu = useCallback(
-    (id: string, el: HTMLElement): MenuSpec | null => {
+    (id: string, el: HTMLElement, flat = false): MenuSpec | null => {
       const n = nodes.get(id);
       if (!n) return null;
       const name = n.label || n.id;
+      const isSel = flat && pickedSet.has(id);
+      if (isSel && picked.length > 1) {
+        const k = picked.length;
+        const busy = edits.busy;
+        return {
+          label: `Actions for ${k} selected issues`,
+          items: [
+            bulk.canOptIn ? { id: "b:add", label: "Add to flow", name: `Add ${k} selected issues to the flow`, disabled: busy, run: () => runBulk({ action: "addToFlow" }) } : null,
+            bulk.canOptIn ? { id: "b:remove", label: "Remove from flow", name: `Remove ${k} selected issues from the flow`, disabled: busy, run: () => runBulk({ action: "removeFromFlow" }) } : null,
+            bulk.canEdit ? { id: "b:track", label: "Set track…", name: `Set the track on ${k} selected issues`, disabled: busy, run: () => askField("track") } : null,
+            bulk.canEdit ? { id: "b:priority", label: "Set priority…", name: `Set the priority on ${k} selected issues`, disabled: busy, run: () => askField("priority") } : null,
+            { id: "b:launch", label: bulk.launch === k ? "Launch now" : `Launch ${bulk.launch} now`, name: `Launch ${bulk.launch} of the ${k} selected issues now`, disabled: busy || !bulk.launch, run: () => runBulk({ action: "launch" }) },
+            "sep",
+            { id: "b:deselect", label: `Deselect ${name}`, run: () => pick(id, "toggle") },
+            { id: "b:clear", label: "Clear selection", run: clearSel },
+            "sep",
+            { id: "b:one", label: `${name}…`, name: `Actions for ${name}`, menu: () => nodeMenu(id, el) },
+          ],
+        };
+      }
       const ref = refOf(n);
       const edit = data.mode === "flow" && !!ref;
       const u = safeUrl(n.url);
@@ -380,6 +488,7 @@ export function GraphPane() {
         label: `Actions for ${name}`,
         items: [
           { id: "inspect", label: "Inspect", run: () => open(id, el) },
+          flat && selectable(n) ? { id: "select", label: isSel ? "Deselect" : picked.length ? "Add to selection" : "Select", run: () => pick(id, "toggle") } : null,
           u ? { id: "github", label: "Open on GitHub", href: u, name: `Open issue ${name} on GitHub` } : null,
           th ? { id: "thread", label: "Open T3 thread", href: th, thread: true, name: `Open the T3 thread for ${name}` } : null,
           launchRef && ref && !n.ticket && n.state !== "closed" ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${name}`, run: () => launchRef(ref, el) } : null,
@@ -397,12 +506,12 @@ export function GraphPane() {
         ],
       };
     },
-    [nodes, data.mode, shown, runOn, open, openRun, launchRef, editField, copy, label, edgeMenu, laneMenu],
+    [nodes, data.mode, shown, runOn, open, openRun, launchRef, editField, copy, label, edgeMenu, laneMenu, pickedSet, picked, edits.busy, bulk, runBulk, askField, pick, clearSel],
   );
 
   const build = useCallback(
     (row: HTMLElement): MenuSpec | null => {
-      if (row.classList.contains("gnode") || row.classList.contains("xnode")) return row.dataset.id ? nodeMenu(row.dataset.id, row) : null;
+      if (row.classList.contains("gnode") || row.classList.contains("xnode")) return row.dataset.id ? nodeMenu(row.dataset.id, row, row.classList.contains("gnode")) : null;
       if (row.classList.contains("geh")) {
         const e = shown.edges[Number(row.getAttribute("data-ei"))];
         return e ? edgeMenu(e, row) : null;
@@ -424,7 +533,11 @@ export function GraphPane() {
     const l = run ? shown.lay.lanes[Number(run.dataset.lane)] : undefined;
     if (run && l) return openRun({ kind: "lane", lane: l.name }, run);
     const b = nodeOfEvent(t);
-    if (b?.dataset.id) open(b.dataset.id, b);
+    const id = b?.dataset.id;
+    if (!b || !id) return;
+    if (e.shiftKey) return pick(id, "range");
+    if (e.ctrlKey || e.metaKey || selecting) return pick(id, "toggle");
+    open(id, b);
   };
   const onOver = (e: PointerEvent<HTMLDivElement>) => {
     const id = nodeOfEvent(e.target)?.dataset.id ?? null;
@@ -449,6 +562,10 @@ export function GraphPane() {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const b = nodeOfEvent(e.target);
     if (!b) return;
+    if (keysOn && (e.key === "x" || e.key === "X") && b.dataset.id) {
+      e.preventDefault();
+      return pick(b.dataset.id, e.shiftKey ? "range" : "toggle");
+    }
     const step = STEP[e.key] ?? (keysOn ? { j: 1, k: -1 }[e.key] : undefined);
     if (step === undefined || !order.length) return;
     e.preventDefault();
@@ -497,6 +614,19 @@ export function GraphPane() {
     box.current?.focus({ preventScroll: true });
   };
 
+  const onPaneKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented || zoomed || typing(e.target) || (!picked.length && !selecting)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearSel();
+  };
+  const toggleSelecting = () => {
+    const on = !selecting;
+    setSelecting(on);
+    if (!on) setSelField(null);
+    setSaid(on ? "Select mode: click or tap issues to select them." : "Left select mode.");
+  };
+
   const zoomSet = (mode: "grouped" | "all") => {
     setZs({ view: mode, open: null, trace: null });
     setZpref(mode);
@@ -530,7 +660,7 @@ export function GraphPane() {
   const wideNow = shown.wide;
 
   return (
-    <div ref={paneEl} className="g-pane" data-gz={zoomed ? zmode : undefined}>
+    <div ref={paneEl} className="g-pane" data-gz={zoomed ? zmode : undefined} onKeyDown={onPaneKey}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -550,6 +680,11 @@ export function GraphPane() {
           />
         ) : null}
         <span className="gacts">
+          {drawn && !zoomed ? (
+            <button ref={selBtn} type="button" className="ni-btn" data-quiet="" aria-pressed={selecting} title="Click or tap issues to select them for a bulk change" onClick={toggleSelecting}>
+              Select
+            </button>
+          ) : null}
           {pinned ? (
             <button type="button" className="ni-btn" data-quiet="" onClick={clearTrace}>
               {`Clear trace of ${pinned.label || pinned.id}`}
@@ -583,6 +718,41 @@ export function GraphPane() {
             ))}
           </ul>
         </div>
+      ) : null}
+      {drawn && !zoomed && (picked.length || selecting) ? (
+        <SelBar
+          count={picked.length}
+          selecting={selecting}
+          busy={edits.busy}
+          canOptIn={bulk.canOptIn}
+          canEdit={bulk.canEdit}
+          launchCount={bulk.launch}
+          tracks={tracks}
+          field={selField}
+          onField={askField}
+          onRun={runBulk}
+          onDone={() => {
+            if (!picked.length) selBtn.current?.focus();
+            toggleSelecting();
+          }}
+          onClear={clearSel}
+        />
+      ) : null}
+      {bulkShown && !zoomed ? (
+        <BulkResult
+          shown={bulkShown}
+          onSelectFailed={() => {
+            if ("err" in bulkShown) return;
+            const next = liveSel(bulkShown.failed.map((f) => f.id), nodes);
+            setSel(next);
+            setAnchor(next[0] ?? null);
+            selSaid(next);
+          }}
+          onClose={() => {
+            focusFirst(paneEl.current?.querySelector<HTMLElement>(".gsel button"), selBtn.current, box.current);
+            setBulkShown(null);
+          }}
+        />
       ) : null}
       {syncShown ? (
         <SyncResult
@@ -720,6 +890,7 @@ export function GraphPane() {
                       mark={marks.node.get(id) ?? null}
                       out={!!hits && !hits.has(id)}
                       tab={id === rover}
+                      selected={pickedSet.has(id)}
                       inspected={!!current && isInspected(current, graphTarget(asNode(n), ctx))}
                       bind={(el) => {
                         if (el) btns.current.set(id, el);
@@ -747,6 +918,7 @@ function GraphNodeBtn({
   mark,
   out,
   tab,
+  selected,
   inspected,
   bind,
 }: {
@@ -756,6 +928,7 @@ function GraphNodeBtn({
   mark: "hot" | "up" | "down" | "dim" | null;
   out: boolean;
   tab: boolean;
+  selected: boolean;
   inspected: boolean;
   bind: (el: HTMLButtonElement | null) => void;
 }) {
@@ -770,6 +943,7 @@ function GraphNodeBtn({
   const blockers = openBlockers(n, nodes).length;
   const said = [
     n.label || n.id,
+    selected ? "selected" : "",
     title,
     word,
     pending ? "not joined yet" : "",
@@ -782,7 +956,7 @@ function GraphNodeBtn({
   ]
     .filter(Boolean)
     .join(", ");
-  const cls = ["gnode", warns.length ? "warn" : "", out ? "out" : "", off ? "optout" : "", mark ?? ""].filter(Boolean).join(" ");
+  const cls = ["gnode", warns.length ? "warn" : "", out ? "out" : "", off ? "optout" : "", selected ? "sel" : "", mark ?? ""].filter(Boolean).join(" ");
   return (
     <button
       ref={bind}
@@ -791,6 +965,7 @@ function GraphNodeBtn({
       data-id={n.id}
       data-issue={n.id}
       data-inspected={inspected ? "true" : undefined}
+      data-selected={selected ? "true" : undefined}
       tabIndex={tab ? 0 : -1}
       aria-label={said}
       title={[n.label || n.id, title, warnText].filter(Boolean).join(": ")}
