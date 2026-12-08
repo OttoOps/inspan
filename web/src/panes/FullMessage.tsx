@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { cardInstance, cardKey } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -85,7 +85,7 @@ function FullMessage({
     if (!card.handle) return;
     let live = true;
     store.readMessage(card.handle).then(
-      (m) => live && setMsg({ state: "ok", text: m.body, from: m.from ?? null }),
+      (m) => live && setMsg(typeof m?.body === "string" ? { state: "ok", text: m.body, from: typeof m.from === "string" ? m.from : null } : { state: "error", text: "no message body" }),
       (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),
     );
     return () => {
@@ -272,7 +272,7 @@ interface Want {
   gen: number;
 }
 
-type After = { kind: "back"; id: string; from: HTMLElement | null; go: boolean } | { kind: "answer"; id: string; key: string; n: number; from: HTMLElement | null };
+type After = { kind: "back"; id: string; from: HTMLElement | null } | { kind: "answer"; id: string; key: string; n: number; from: HTMLElement | null };
 
 const usable = (el: HTMLElement | null): el is HTMLElement => !!el?.isConnected && !el.closest("[hidden]");
 
@@ -285,7 +285,23 @@ function press(tile: HTMLElement, key: string, n: number): boolean {
   return true;
 }
 
-export function FullProvider({ children }: { children: ReactNode }) {
+class FullGuard extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(): void {
+    this.props.onFail();
+  }
+
+  override render(): ReactNode {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+export function FullProvider({ children, backRef }: { children: ReactNode; backRef?: MutableRefObject<() => boolean> }) {
   const cards = useBoard((s) => s.board?.cards);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
@@ -306,10 +322,24 @@ export function FullProvider({ children }: { children: ReactNode }) {
     setWant({ key, from, gen: ++gen.current });
   }, []);
 
-  const shut = (go: boolean) => {
-    if (want && card) after.current = { kind: "back", id: card.id, from: want.from, go };
+  const shut = () => {
+    if (want && card) after.current = { kind: "back", id: card.id, from: want.from };
     setWant(null);
   };
+
+  const leave = () => {
+    after.current = null;
+    setWant(null);
+  };
+
+  useLayoutEffect(() => {
+    if (!backRef) return;
+    backRef.current = () => {
+      if (!want || !card) return false;
+      shut();
+      return true;
+    };
+  });
 
   const answer = (n: number) => {
     if (!want || !card) return;
@@ -324,7 +354,7 @@ export function FullProvider({ children }: { children: ReactNode }) {
     after.current = null;
     if (a.kind === "back") {
       if (usable(a.from)) a.from.focus();
-      else if (a.go) cardGo?.(a.id);
+      else cardGo?.(a.id);
       return;
     }
     if (cardGo) return cardGo(a.id, (tile) => void press(tile, a.key, a.n));
@@ -338,7 +368,9 @@ export function FullProvider({ children }: { children: ReactNode }) {
     <FullContext.Provider value={open}>
       {children}
       {want && card ? (
-        <FullMessage key={want.gen} card={card} ask={parseAsk(card, true)} blocked={blocked} onClose={() => shut(true)} onLeave={() => shut(false)} onAnswer={answer} />
+        <FullGuard key={want.gen} onFail={shut}>
+          <FullMessage card={card} ask={parseAsk(card, true)} blocked={blocked} onClose={shut} onLeave={leave} onAnswer={answer} />
+        </FullGuard>
       ) : null}
     </FullContext.Provider>
   );

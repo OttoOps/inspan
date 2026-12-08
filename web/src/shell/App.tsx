@@ -272,9 +272,11 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const wasOpen = useRef(false);
   if (drawerOpen && !wasOpen.current) openedOn.current = view;
   wasOpen.current = drawerOpen;
+  const fullBack = useRef<() => boolean>(() => false);
   useBackStep(
     drawerOpen,
     () => {
+      if (fullBack.current()) return true;
       closeInspector(true);
       closeComposer(true);
     },
@@ -519,7 +521,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     <CardGo.Provider value={goToCard}>
       <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
-      <FullProvider>
+      <FullProvider backRef={fullBack}>
       <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view} data-offline={paneOffline ? "" : undefined}>
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (

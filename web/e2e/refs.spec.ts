@@ -121,6 +121,32 @@ test("a chip in Full message closes the dialog before it shows the ticket's row"
   await expect(pane(page, "issues").locator('.ix-row[data-thread="th-14"] .ix-t')).toBeFocused();
 });
 
+test("a chip in Full message leaves without focusing the card's button", async ({ page }) => {
+  const [card] = gateCards(1);
+  const text = "Wait for [[ticket:widgets#14]] first?";
+  const state = {
+    ...boardState([{ ...card, text }]),
+    tree: [{ thread: "th-14", label: "widgets#14", issue: "acme/widgets#14", repo: "acme/widgets", title: "Port the exporter", status: "running", done: false, workers: [] }],
+  };
+  await serveBoard(page, state);
+  await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: text, from: "thread-0" } }));
+  await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "thread-0", message: "" } }));
+  await page.goto("./");
+  const opener = pane(page, "needs").locator("article.nc").first().getByRole("button", { name: "Full message for c0 widgets#10" });
+  await opener.click();
+  const full = page.getByRole("dialog", { name: "widgets#10" });
+  await expect(full).toBeVisible();
+  await opener.evaluate((el) => {
+    const w = window as unknown as { refocused: number };
+    w.refocused = 0;
+    el.addEventListener("focus", () => (w.refocused += 1));
+  });
+  await full.locator('[data-ref="ticket"]').first().getByRole("button", { name: "Show widgets#14 in Issues in progress" }).click();
+  await expect(full).toHaveCount(0);
+  await expect(pane(page, "issues").locator('.ix-row[data-thread="th-14"] .ix-t')).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { refocused: number }).refocused)).toBe(0);
+});
+
 const models = { instanceLabels: {}, projects: [], trackers: {}, repoOverrides: [] };
 const doneTicket = (n: number, over: Record<string, unknown> = {}) => ({ thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "done", done: true, workers: [], ...over });
 const drawerGone = (page: Page) => expect.poll(() => page.evaluate(() => (window.history.state as Record<string, unknown> | null)?.inspanDrawer ?? false)).toBe(false);

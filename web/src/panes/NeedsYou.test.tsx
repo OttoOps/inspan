@@ -376,6 +376,14 @@ describe("Needs you pane", () => {
     expect(full).toHaveFocus();
   });
 
+  it("says the message did not load when its body is missing, and keeps the board", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }), { api: { message: vi.fn(async () => ({}) as never) } });
+    await user.click(screen.getByRole("button", { name: "Full message for c1 widgets#12" }));
+    await tick(0);
+    expect(within(screen.getByRole("dialog", { name: "widgets#12" })).getByText("no message body")).toBeInTheDocument();
+    expect(screen.getByRole("article")).toBeInTheDocument();
+  });
+
   it("shows Full message on a card without a message handle", async () => {
     const { api, user } = await mount(boardState({ cards: [card({ handle: null })] }));
     await user.click(screen.getByRole("button", { name: "Full message for c1 widgets#12" }));

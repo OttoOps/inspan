@@ -51,4 +51,30 @@ describe("Full message from the drawer", () => {
     expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
     expect(answerCard).not.toHaveBeenCalled();
   });
+
+  it("closes only the full message on browser Back and keeps the drawer's own Back step", async () => {
+    const user = userEvent.setup();
+    const sources = fakeEventSources();
+    const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})) });
+    const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
+    const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+    store.start();
+    render(
+      <BoardStoreProvider store={store}>
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+      </BoardStoreProvider>,
+    );
+    await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));
+    await user.click(screen.getByText("Merge PR #81 at d4db97c? Checks are green."));
+    const drawer = await screen.findByRole("dialog", { name: /Merge PR #81/ });
+    const full = within(drawer).getByRole("button", { name: "Full message for card c1 widgets#12" });
+    await user.click(full);
+    await screen.findByRole("dialog", { name: "widgets#12" });
+    await act(async () => window.history.back());
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "widgets#12" })).toBeNull());
+    expect(drawer).toBeInTheDocument();
+    await vi.waitFor(() => expect(full).toHaveFocus());
+    await act(async () => window.history.back());
+    await vi.waitFor(() => expect(document.querySelector(".insp")).toBeNull());
+  });
 });

@@ -11,7 +11,7 @@ function stateWithMark(): Record<string, unknown> {
   return { ...(s && typeof s === "object" ? (s as Record<string, unknown>) : {}), [BACK_MARK]: true };
 }
 
-export function useBackStep(open: boolean, onBack: () => void, onLand: () => void): void {
+export function useBackStep(open: boolean, onBack: () => boolean | void, onLand: () => void): void {
   const held = useRef(false);
   const leaving = useRef<"close" | "skip" | null>(null);
   const kept = useRef<Element | null>(null);
@@ -91,7 +91,10 @@ export function useBackStep(open: boolean, onBack: () => void, onLand: () => voi
       }
       if (!held.current) return;
       held.current = false;
-      back.current();
+      if (back.current() === true) {
+        hold.current();
+        return;
+      }
       land.current();
     };
     window.addEventListener("popstate", onPop);
