@@ -252,15 +252,14 @@ export function FlowQueue() {
   const busy = snap.loading;
 
   const refresh = () => {
-    if (busy) return;
     setClosedErr(null);
-    void store.refreshFlow();
+    void store.refreshFlow({ force: true });
   };
 
   const ctl = (
     <div className="fq-ctl">
       {board.flow ? (
-        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label={`Refresh the flow queue from ${FLOW_FORGE.name}`} aria-disabled={busy || undefined} onClick={refresh}>
+        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label={`Refresh the flow queue from ${FLOW_FORGE.name}`} aria-busy={busy || undefined} onClick={refresh}>
           Refresh
         </button>
       ) : null}

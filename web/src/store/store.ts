@@ -200,6 +200,10 @@ type SnapshotKey = "flow" | "usage" | "models" | "layouts";
 
 const sessionOf = (d: ModelsView | null) => (d as { modelsSession?: string | null } | null)?.modelsSession ?? null;
 
+export interface FlowRefresh {
+  force?: boolean;
+}
+
 export interface BoardStore {
   getState(): BoardStoreState;
   subscribe(listener: () => void): () => void;
@@ -207,7 +211,7 @@ export interface BoardStore {
   stop(): void;
   reconnect(): void;
   networkLost(): void;
-  refreshFlow(): Promise<void>;
+  refreshFlow(options?: FlowRefresh): Promise<void>;
   refreshUsage(window?: UsageWindow): Promise<void>;
   refreshModels(): Promise<void>;
   acceptModels(data: ModelsView): void;
@@ -296,7 +300,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let flowSigSeen = "";
   let ackSeq = 0;
   const runAcks = new Map<string, { state: RunView["state"]; n: number }>();
-  const flowLoad = { busy: false, again: false, release: false };
+  const flowLoad = { busy: false, again: false, release: false, force: false };
   let layoutsRetry: ReturnType<typeof setTimeout> | null = null;
   let flowPoll: ReturnType<typeof setInterval> | null = null;
   const visible = options.visible ?? (() => true);
@@ -583,16 +587,20 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
-  async function refreshFlow(): Promise<void> {
+  async function refreshFlow(opts: FlowRefresh = {}): Promise<void> {
+    if (opts.force) flowLoad.force = true;
     if (flowLoad.busy || state.flowBusy) {
       flowLoad.again = true;
       return;
     }
     flowLoad.busy = true;
+    const force = flowLoad.force;
+    flowLoad.force = false;
     try {
       const from = ackSeq;
       const armed = flowLoad.release;
-      const fresh = await load("flow", () => options.api.flow().then((v) => withAcks(v, v.stale ? -1 : from)));
+      const fetchFlow = () => (force ? options.api.flow(undefined, true) : options.api.flow());
+      const fresh = await load("flow", () => fetchFlow().then((v) => withAcks(v, v.stale ? -1 : from)));
       if (fresh && !state.flow.data?.stale) {
         for (const [id, a] of runAcks) if (a.n <= from) runAcks.delete(id);
       }

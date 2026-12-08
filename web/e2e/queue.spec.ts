@@ -120,7 +120,7 @@ function usage(window: string) {
   };
 }
 
-async function serveQueue(page: Page, f = flow()): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number }> {
+async function serveQueue(page: Page, f = flow()): Promise<{ posts: Request[]; usageWindows: string[]; flowReads: () => number; forcedReads: () => number }> {
   const base = { ...boardState(), flow: true, routing };
   await serveBoard(page, base);
   let triage: unknown = null;
@@ -130,8 +130,10 @@ async function serveQueue(page: Page, f = flow()): Promise<{ posts: Request[]; u
   const posts: Request[] = [];
   const usageWindows: string[] = [];
   let reads = 0;
-  await page.route(/\/api\/flow$/, (route) => {
+  let forced = 0;
+  await page.route(/\/api\/flow(\?refresh=1)?$/, (route) => {
     reads++;
+    if (new URL(route.request().url()).searchParams.get("refresh") === "1") forced++;
     return route.fulfill({ status: 200, json: f });
   });
   await page.route(/\/api\/usage-stats/, (route) => {
@@ -150,7 +152,7 @@ async function serveQueue(page: Page, f = flow()): Promise<{ posts: Request[]; u
     if (path.endsWith("/apply")) return route.fulfill({ status: 200, json: { ok: true, applied: 1, triage: { id: "t1", status: "ready", changes: [] } } });
     return route.fulfill({ status: 200, json: { run: { id: "r2", state: "paused" } } });
   });
-  return { posts, usageWindows, flowReads: () => reads };
+  return { posts, usageWindows, flowReads: () => reads, forcedReads: () => forced };
 }
 
 const tabs = (page: Page) => page.getByRole("tablist", { name: "Board views" });
@@ -177,7 +179,7 @@ test("switches to Queue by tab, digit, g key and hash", async ({ page }) => {
 });
 
 test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
-  const { flowReads } = await serveQueue(page);
+  const { flowReads, forcedReads } = await serveQueue(page);
   await page.goto("#queue");
   const p = pane(page, "flow");
   await expect(p.locator('[data-col="ready"] .fq-row')).toHaveCount(2);
@@ -192,6 +194,7 @@ test("lists the flow queue and refreshes it from GitHub", async ({ page }) => {
   const before = flowReads();
   await p.getByRole("button", { name: "Refresh the flow queue from GitHub" }).click();
   await expect.poll(flowReads).toBeGreaterThan(before);
+  expect(forcedReads()).toBe(1);
   await p.locator('[data-key="acme/widgets#1"] .fq-t').click();
   await expect(page.getByRole("dialog", { name: /Widget issue 1/ })).toBeVisible();
 });
