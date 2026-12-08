@@ -12,10 +12,14 @@ const REBASED: &str = "2222222222222222222222222222222222222222";
 const MERGED: &str = "3333333333333333333333333333333333333333";
 
 async fn report_issue(h: &H, thread: &str) {
+    report(h, thread, ISSUE).await;
+}
+
+async fn report(h: &H, thread: &str, issue: &str) {
     if h.fake.thread(thread).is_none() {
         h.fake.put(thread_json(thread, "idle", T0));
     }
-    let code = format!("async () => wf.issue({{ url: '{ISSUE}', title: 'Fix the grader' }})");
+    let code = format!("async () => wf.issue({{ url: '{issue}', title: 'Fix the grader' }})");
     assert_eq!(result(&h.exec_as(thread, &code).await)["added"], true);
 }
 
@@ -455,4 +459,156 @@ async fn a_card_keeps_its_pr_link_when_a_long_repository_name_cuts_its_text() {
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert!(!cards[0].text.contains(&url), "the action line is cut: {}", cards[0].text);
     assert_eq!(cards[0].pr_url.as_deref(), Some(url.as_str()));
+}
+
+#[tokio::test]
+async fn a_loose_pr_ending_leaves_the_cards_of_another_pr_in_its_repository() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open"), pull_request(REPO, 8, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_pr(REPO, 8, github_pr(HEAD, "DIRTY", false));
+    let eights = |resolved: bool| {
+        let all = h.app.wf.cards_with(true).unwrap();
+        all.into_iter().filter(|c| c.text.contains("acme/widgets#8 ") && c.resolved.is_some() == resolved).count()
+    };
+    board_pass(&h, 1).await;
+    assert_eq!(pr_cards(&h).len(), 1, "{:?}", pr_cards(&h));
+    assert_eq!(eights(false), 1);
+
+    h.github.update_pr(
+        REPO,
+        8,
+        json!({"state": "MERGED", "mergeCommit": {"oid": MERGED}, "mergedAt": at(5), "closedAt": at(5)}),
+    );
+    board_pass(&h, 10).await;
+
+    assert_eq!((eights(false), eights(true)), (0, 1), "#8's own card goes when it merges");
+    assert_eq!(pr_cards(&h).len(), 1, "#8 merging must not take #7's card: {:?}", pr_cards(&h));
+    assert!(resolved_pr_cards(&h).is_empty(), "{:?}", resolved_pr_cards(&h));
+}
+
+#[tokio::test]
+async fn a_loose_card_whose_row_is_gone_while_its_pr_stays_open_says_it_left_the_board() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_queue(REPO, 7, true, true);
+    board_pass(&h, 1).await;
+    assert_eq!(pr_cards(&h).len(), 1, "{:?}", pr_cards(&h));
+
+    h.clock.set(&at(5));
+    assert!(h.app.store.loose_pr_end(REPO, 7, &at(5), &at(5)).unwrap());
+    assert!(h.app.store.loose_pr_prune(REPO, 7, &at(5)).unwrap());
+    h.app.wf.reconcile().await.unwrap();
+
+    assert!(pr_cards(&h).is_empty(), "{:?}", pr_cards(&h));
+    let done = resolved_pr_cards(&h);
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].resolution.as_deref(), Some("no longer on the board"), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_head_the_thread_reported_holds_cards_for_the_older_head_the_forge_still_shows() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": REBASED})).await;
+
+    board_pass(&h, 1).await;
+    assert!(pr_cards(&h).is_empty(), "the forge has not caught up with the reported head: {:?}", pr_cards(&h));
+
+    h.github.update_pr(REPO, 7, json!({"headRefOid": REBASED}));
+    board_pass(&h, 5).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(cards[0].text.contains("conflicts with its base branch at 2222222"), "{}", cards[0].text);
+}
+
+#[tokio::test]
+async fn a_dismissed_loose_card_stays_gone_while_its_head_and_cause_stay() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    board_pass(&h, 1).await;
+    let card = pr_cards(&h).remove(0);
+
+    h.app.wf.dismiss(&card.id).await.unwrap();
+    board_pass(&h, 10).await;
+    board_pass(&h, 20).await;
+
+    assert!(pr_cards(&h).is_empty(), "a dismissed card is not raised again for the same head: {:?}", pr_cards(&h));
+}
+
+#[tokio::test]
+async fn a_reply_to_a_tickets_loose_card_reaches_the_ticket() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    board_pass(&h, 1).await;
+    let card = pr_cards(&h).remove(0);
+    assert_eq!(card.ticket.as_deref(), Some(TICKET));
+
+    h.app.wf.answer(&card.id, "rebased").await.unwrap();
+
+    let sent = h.fake.sent();
+    assert!(sent.iter().any(|m| m["threadId"] == TICKET && m.to_string().contains("rebased")), "{sent:?}");
+}
+
+#[tokio::test]
+async fn a_loose_card_goes_to_the_issueless_ticket_of_its_own_thread_and_no_other() {
+    const OTHER: &str = "mcp:other-ticket";
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    h.fake.put(thread_json(OTHER, "idle", T0));
+    h.wf(OTHER, "join", json!({"parent": BOARD, "label": "chores", "role": "ticket"})).await;
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].ticket, None, "a ticket with no issue that did not open the PR does not take its card");
+
+    h.wf(SOLO, "join", json!({"parent": BOARD, "label": "solo", "role": "ticket"})).await;
+    board_pass(&h, 10).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].ticket.as_deref(), Some(SOLO), "the thread that opened the PR is a ticket now");
+}
+
+#[tokio::test]
+async fn a_closing_loose_card_on_a_ticket_names_no_reporter_when_no_thread_reported_the_issue() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let body = h.app.store.msg_get(cards[0].handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.ends_with("It closes acme/widgets#50."), "{body}");
+}
+
+#[tokio::test]
+async fn a_loose_card_names_its_thread_from_the_issue_it_reported_once_t3_no_longer_has_it() {
+    const OTHER: &str = "mcp:other";
+    let h = H::new();
+    report(&h, OTHER, "https://github.com/acme/widgets/issues/42").await;
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.wf(SOLO, "pr", json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD})).await;
+    h.fake.remove(SOLO);
+
+    board_pass(&h, 1).await;
+    let cards = pr_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let body = h.app.store.msg_get(cards[0].handle.as_deref().unwrap()).unwrap().unwrap().body;
+    assert!(body.contains(&format!("It was opened from https://t3/{SOLO}.")), "{body}");
 }
