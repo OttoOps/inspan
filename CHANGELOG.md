@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.56.0](https://github.com/OttoOps/inspan/compare/v0.55.0...v0.56.0) - 2026-12-08
+
+### Added
+
+- *(board)* split drawer deps into holding, suggested
+
+### Fixed
+
+- stop move offers for review threads
+- *(slots)* keep worker side off reviewer filter
+
 ## [0.55.0](https://github.com/OttoOps/inspan/compare/v0.54.0...v0.55.0) - 2026-12-08
 
 ### Added
