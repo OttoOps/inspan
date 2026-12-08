@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.52.0](https://github.com/OttoOps/inspan/compare/v0.51.0...v0.52.0) - 2026-12-08
+
+### Added
+
+- *(flow)* add a bulk flow-issue endpoint
+
+### Other
+
+- *(flow)* split issue edits from the refresh
+
 ## [0.51.0](https://github.com/OttoOps/inspan/compare/v0.50.0...v0.51.0) - 2026-12-08
 
 ### Added
