@@ -605,7 +605,9 @@ impl Wf {
                     None
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
-                let free = if a.name == "review" { self.reviewer_instances() } else { None };
+                let screen = if a.name == "review" { self.reviewer_screen() } else { None };
+                let refused = screen.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
+                let free = screen.map(|(f, _)| f);
                 let caps = match a.name.as_str() {
                     "models" => self.caps_for(&view, None).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
@@ -655,7 +657,7 @@ impl Wf {
                     }
                 }
                 if let Some(free) = &free {
-                    hold_to_credential_free(&mut out["model"], free, &full_caps);
+                    hold_to_credential_free(&mut out["model"], free, &refused, &full_caps);
                     let sel = out["model"]["modelSelection"].clone();
                     if let Some(pool) = sel["pool"].as_str()
                         && let Err(e) = self
@@ -719,9 +721,14 @@ fn only_providers(caps: Caps, free: &[String]) -> Caps {
     }
 }
 
-fn hold_to_credential_free(model: &mut Value, free: &[String], full_caps: &Caps) {
+fn hold_to_credential_free(
+    model: &mut Value,
+    free: &[String],
+    refused: &std::collections::BTreeMap<String, String>,
+    full_caps: &Caps,
+) {
     if model["chain"].is_array() {
-        name_credentialed_candidates(model, free, full_caps);
+        name_credentialed_candidates(model, free, refused, full_caps);
     }
     let sel = model["modelSelection"].clone();
     if sel["pool"].is_string() {
@@ -734,27 +741,42 @@ fn hold_to_credential_free(model: &mut Value, free: &[String], full_caps: &Caps)
     if let Some(id) = sel["instanceId"].as_str() {
         if !free.iter().any(|f| f == id) {
             model["modelSelection"] = Value::Null;
-            model["problem"] = json!(format!("{id} runs with GitHub credentials; {}", crate::reviewer_env::SETUP_HINT));
+            model["problem"] = json!(match refused.get(id) {
+                Some(why) => format!(
+                    "{id} cannot run a review thread without GitHub credentials: {why}; {}",
+                    crate::reviewer_env::SETUP_HINT
+                ),
+                None => format!("{id} runs with GitHub credentials; {}", crate::reviewer_env::SETUP_HINT),
+            });
         }
         return;
     }
     let Some(name) = model["spec"]["model"].as_str().map(String::from) else { return };
-    let offered = full_caps.get().is_some_and(|c| !slots::model_offers(c, &name, None).is_empty());
-    if offered && model["chain"].is_null() {
+    let offers = full_caps.get().map(|c| slots::model_offers(c, &name, None)).unwrap_or_default();
+    if !offers.is_empty() && model["chain"].is_null() {
+        let why: Vec<String> =
+            offers.iter().filter_map(|(id, _)| refused.get(id).map(|why| format!("{id}: {why}"))).collect();
+        let why = if why.is_empty() { String::new() } else { format!(" ({})", why.join("; ")) };
         model["modelSelection"] = Value::Null;
         model["problem"] = json!(format!(
-            "every T3 provider instance that runs {name} has GitHub credentials; {}",
+            "every T3 provider instance that runs {name} has GitHub credentials{why}; {}",
             crate::reviewer_env::SETUP_HINT
         ));
     }
 }
 
-fn name_credentialed_candidates(model: &mut Value, free: &[String], full_caps: &Caps) {
+fn name_credentialed_candidates(
+    model: &mut Value,
+    free: &[String],
+    refused: &std::collections::BTreeMap<String, String>,
+    full_caps: &Caps,
+) {
     let Some(caps) = full_caps.get() else { return };
     let free_caps = within(caps.clone(), Some(free));
     let held = |spec: &Value| {
         let spec = spec.as_object().filter(|s| !s.contains_key("pool"))?;
-        let mut what = spec.get("model").and_then(Value::as_str)?.to_string();
+        let name = spec.get("model").and_then(Value::as_str)?;
+        let mut what = name.to_string();
         if let Some(e) = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) {
             what.push_str(&format!(" at effort {e}"));
         }
@@ -764,15 +786,25 @@ fn name_credentialed_candidates(model: &mut Value, free: &[String], full_caps: &
             s.remove("provider");
             slots::check_model(&s, &free_caps).is_none()
         };
-        runnable.then(|| match spec.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+        let provider = spec.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty());
+        let effort = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty());
+        let reasons: Vec<String> = slots::model_offers(caps, name, provider)
+            .iter()
+            .filter(|(_, entry)| effort.is_none_or(|e| slots::offers_effort(entry, e)))
+            .filter_map(|(id, _)| refused.get(id).map(|why| format!("{id}: {why}")))
+            .collect();
+        let creds = if reasons.is_empty() {
+            "has GitHub credentials".to_string()
+        } else {
+            format!("has GitHub credentials ({})", reasons.join("; "))
+        };
+        runnable.then(|| match provider {
             Some(p) if unpinned() => format!(
-                "every T3 provider instance that matches provider {p} and runs {what} has GitHub credentials; \
+                "every T3 provider instance that matches provider {p} and runs {what} {creds}; \
                  name a credential-free instance as its provider, or drop the provider"
             ),
-            Some(p) => {
-                format!("every T3 provider instance that matches provider {p} and runs {what} has GitHub credentials")
-            }
-            None => format!("every T3 provider instance that runs {what} has GitHub credentials"),
+            Some(p) => format!("every T3 provider instance that matches provider {p} and runs {what} {creds}"),
+            None => format!("every T3 provider instance that runs {what} {creds}"),
         })
     };
     let mut any = false;

@@ -1427,8 +1427,10 @@ async fn a_review_thread_stopped_on_a_usage_limit_is_never_offered_a_move() {
         inspan::reviewer_env::prepare(&state).unwrap();
         let env = inspan::reviewer_env::t3_environment(&state);
         let settings = h.dir.path().join("t3-settings.json");
-        let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env},
-            "codex-b": {"driver": "codex", "environment": env}}});
+        let config =
+            json!({"launchArgs": inspan::reviewer_env::codex_launch_arg(&state), "homePath": state.join("codex")});
+        let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env, "config": config},
+            "codex-b": {"driver": "codex", "environment": env, "config": config}}});
         std::fs::write(&settings, instances.to_string()).unwrap();
         h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
         let launched = h

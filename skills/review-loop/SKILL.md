@@ -253,7 +253,8 @@ there is no catalog, so the spec's ids are used as they are. Then:
 - **Codex reviewer:** `inspan github-app reviewer-env -- codex exec -m
   <model> -s workspace-write -c model_reasoning_effort=<effort>` from the
   repo root, with the brief as its prompt, so it runs with no GitHub
-  credentials. When `reviewer-env` fails, it starts nothing: report it as
+  credentials. `reviewer-env` also pins the variables in Codex's
+  `shell_environment_policy`, so its shell commands keep them. When `reviewer-env` fails, it starts nothing: report it as
   the blocker. `workspace-write` lets it write probes to a temp directory;
   the brief's "Review only" line keeps it out of the repo. Later rounds are
   fresh runs that carry the ledger.

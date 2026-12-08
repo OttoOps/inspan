@@ -105,6 +105,14 @@ pub fn t3_pid() -> Option<u32> {
     process_exe(pid).filter(|real| real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|_| pid)
 }
 
+pub fn t3_server_pid() -> Option<u32> {
+    let pid = runtime().ok()?.pid?;
+    let names = [exe_name("t3"), exe_name("t3code")];
+    process_exe(pid)
+        .filter(|real| real.file_name().is_some_and(|n| names.iter().any(|m| n.eq_ignore_ascii_case(m))))
+        .map(|_| pid)
+}
+
 pub fn find_t3_binary() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("INSPAN_T3_BIN") {
         return Some(PathBuf::from(p));

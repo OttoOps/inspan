@@ -240,8 +240,11 @@ enum GithubAppCmd {
     /// Prepare the credential-free environment for review threads and print it for a T3 provider instance
     ReviewerEnv {
         /// Print the environment as the JSON list T3's provider instance settings hold
-        #[arg(long)]
+        #[arg(long, conflicts_with = "codex_args")]
         json: bool,
+        /// Print the launch arguments a Codex provider instance needs so its shell_environment_policy keeps the environment
+        #[arg(long)]
+        codex_args: bool,
         #[command(flatten)]
         state: StateArgs,
         /// Run this command in the environment instead of printing it, as in `reviewer-env -- codex exec ...`
@@ -1880,15 +1883,26 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        GithubAppCmd::ReviewerEnv { json, state, command } => {
+        GithubAppCmd::ReviewerEnv { json, codex_args, state, command } => {
             let dir = state_dir(&state);
             inspan::reviewer_env::prepare(&dir)?;
             if let Some((program, args)) = command.split_first() {
                 let mut cmd = std::process::Command::new(program);
+                if inspan::reviewer_env::runs_codex(program) {
+                    let mut full = inspan::reviewer_env::codex_cli_args(&dir);
+                    full.extend(args.iter().cloned());
+                    let host = inspan::reviewer_env::CodexHost::local();
+                    if let Some(why) = inspan::reviewer_env::codex_command_refusal(&dir, &full, &host) {
+                        anyhow::bail!("not starting {program}: {why}");
+                    }
+                    cmd.args(inspan::reviewer_env::codex_cli_args(&dir));
+                }
                 cmd.args(args).envs(inspan::reviewer_env::variables(&dir));
                 return run_in_reviewer_env(cmd, program);
             }
-            if json {
+            if codex_args {
+                println!("{}", inspan::reviewer_env::codex_launch_arg(&dir));
+            } else if json {
                 println!("{}", serde_json::to_string_pretty(&inspan::reviewer_env::t3_environment(&dir))?);
             } else {
                 for (name, value) in inspan::reviewer_env::variables(&dir) {

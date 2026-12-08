@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::common::*;
 use inspan::config::Config;
 use inspan::fake::provider;
-use inspan::reviewer_env::{self, Policy};
+use inspan::reviewer_env::{self, CodexHost, Policy};
 use serde_json::{Value, json};
 
 const SOL: &str = "gpt-6.2-sol";
@@ -173,8 +173,13 @@ fn the_printed_environment_is_one_t3_accepts_as_credential_free() {
     reviewer_vars(&state);
     let env = reviewer_env::t3_environment(&state);
     assert_eq!(reviewer_env::leak(&env), None);
-    let instances = json!({"codex-review": {"driver": "codex", "environment": env}, "codex": {"driver": "codex"}});
-    assert_eq!(reviewer_env::credential_free(&instances, &Policy::None), vec!["codex-review".to_string()]);
+    let pinned = json!({"launchArgs": reviewer_env::codex_launch_arg(&state)});
+    let instances = json!({"codex-review": {"driver": "codex", "environment": env, "config": pinned},
+        "codex": {"driver": "codex"}});
+    assert_eq!(
+        reviewer_env::credential_free(&instances, &Policy::None, &CodexHost::default()),
+        vec!["codex-review".to_string()]
+    );
 }
 
 #[test]
@@ -183,8 +188,9 @@ fn a_managed_policy_is_applied_before_an_instance_counts_as_credential_free() {
     let state = dir.path().join("state");
     reviewer_vars(&state);
     let env = reviewer_env::t3_environment(&state);
-    let instances = json!({"codex-review": {"driver": "codex", "environment": env}});
-    let free = |doc: Value| reviewer_env::credential_free(&instances, &Policy::Doc(doc));
+    let pinned = json!({"launchArgs": reviewer_env::codex_launch_arg(&state)});
+    let instances = json!({"codex-review": {"driver": "codex", "environment": env, "config": pinned}});
+    let free = |doc: Value| reviewer_env::credential_free(&instances, &Policy::Doc(doc), &CodexHost::default());
     let pinned = |locked: bool, name: &str, value: &str| {
         json!({"limits": {"providers": {"instances": {"codex": {"locked": locked,
             "environment": [{"name": name, "value": value}]}}}}})
@@ -196,7 +202,10 @@ fn a_managed_policy_is_applied_before_an_instance_counts_as_credential_free() {
     assert!(free(pinned(true, "GH_TOKEN", "ghp_x")).is_empty(), "a locked pin replaces ours");
     assert_eq!(free(pinned(true, "CODEX_HOME", "/opt/codex")), vec!["codex-review".to_string()]);
     assert!(free(json!({"limits": {"maxRuntimeMode": "full-access"}})).is_empty(), "T3 then drops the instance's own");
-    assert!(reviewer_env::credential_free(&instances, &Policy::Unreadable("policy.json".into())).is_empty());
+    assert!(
+        reviewer_env::credential_free(&instances, &Policy::Unreadable("policy.json".into()), &CodexHost::default())
+            .is_empty()
+    );
 }
 
 #[test]
@@ -316,10 +325,14 @@ fn a_policy_swapped_in_after_t3_started_gets_no_reviewer_instance() {
     let machine = Machine::new();
     let state = machine.dir.path().join("state");
     reviewer_vars(&state);
-    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state)}});
+    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state),
+        "config": {"launchArgs": reviewer_env::codex_launch_arg(&state)}}});
     machine.write_policy(ACME, HOUR);
     machine.t3_started(loaded(ACME_FINGERPRINT));
-    assert_eq!(reviewer_env::credential_free(&instances, &machine.policy()), vec!["codex-review".to_string()]);
+    assert_eq!(
+        reviewer_env::credential_free(&instances, &machine.policy(), &CodexHost::default()),
+        vec!["codex-review".to_string()]
+    );
 
     let swapped = r#"{"organization": "Acme", "schemaVersion": 1,
         "limits": {"providers": {"instances": {"codex": {"locked": true,
@@ -327,7 +340,7 @@ fn a_policy_swapped_in_after_t3_started_gets_no_reviewer_instance() {
     machine.write_policy(swapped, 2 * HOUR);
     let policy = machine.policy();
     assert!(matches!(&policy, Policy::Unreadable(why) if why.contains("restart T3")));
-    assert!(reviewer_env::credential_free(&instances, &policy).is_empty());
+    assert!(reviewer_env::credential_free(&instances, &policy, &CodexHost::default()).is_empty());
 }
 
 #[test]
@@ -335,7 +348,8 @@ fn a_padded_pin_counts_as_t3_applies_it() {
     let machine = Machine::new();
     let state = machine.dir.path().join("state");
     reviewer_vars(&state);
-    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state)}});
+    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state),
+        "config": {"launchArgs": reviewer_env::codex_launch_arg(&state)}}});
     let pinned = |driver: &str, name: &str| {
         json!({"organization": "Acme", "schemaVersion": 1, "limits": {"providers": {"instances": {driver: {
             "locked": true, "environment": [{"name": name, "value": "ghp_x"}]}}}}})
@@ -347,7 +361,7 @@ fn a_padded_pin_counts_as_t3_applies_it() {
     machine.t3_started(loaded(&fingerprint));
     let policy = machine.policy();
     assert!(matches!(policy, Policy::Doc(_)));
-    assert!(reviewer_env::credential_free(&instances, &policy).is_empty());
+    assert!(reviewer_env::credential_free(&instances, &policy, &CodexHost::default()).is_empty());
 }
 
 #[test]
@@ -406,7 +420,299 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
     assert!(with("GH_CONFIG_DIR", json!(logged_in)).unwrap().contains("gh login"));
 }
 
+fn host_at(home: &Path, extra: &[(&str, &str)]) -> CodexHost {
+    let mut env: std::collections::BTreeMap<String, String> =
+        extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    CodexHost { system_dir: None, server_env: Ok(env) }
+}
+
+fn codex_instance(env: &Value, config: Value) -> Value {
+    json!({"driver": "codex", "environment": env, "config": config})
+}
+
+fn codex_refusal(instance: &Value, host: &CodexHost) -> Option<String> {
+    let instances = json!({"codex-review": instance});
+    let (free, mut refused) = reviewer_env::screen(&instances, &Policy::None, host);
+    let why = refused.remove("codex-review");
+    assert_eq!(free.is_empty(), why.is_some());
+    why
+}
+
+fn pinned_set(state: &Path) -> String {
+    let set: toml::Table =
+        reviewer_env::variables(state).into_iter().map(|(k, v)| (k, toml::Value::String(v))).collect();
+    format!("[shell_environment_policy.set]\n{set}")
+}
+
+#[test]
+fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let home = dir.path().join("codex-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(home.join(name), text).unwrap();
+    let host = host_at(dir.path(), &[]);
+    let args = reviewer_env::codex_launch_arg(&state);
+    let with_args = |extra: &str| json!({"homePath": home, "launchArgs": format!("{args} {extra}")});
+    let at_home = json!({"homePath": home});
+
+    let why = codex_refusal(&codex_instance(&env, at_home.clone()), &host).unwrap();
+    assert!(why.contains("does not pin") && why.contains("GH_TOKEN"), "inherited values are not enough: {why}");
+    assert_eq!(codex_refusal(&codex_instance(&env, with_args("")), &host), None);
+    for policy in [
+        "inherit = \"core\"",
+        "inherit = \"none\"",
+        "exclude = [\"GH_*\"]",
+        "include_only = [\"PATH\"]",
+        "ignore_default_excludes = false",
+        "set = { GH_TOKEN = \"ghp_x\" }",
+        "filters = { \"*\" = \"exclude\" }",
+    ] {
+        write("config.toml", &format!("[shell_environment_policy]\n{policy}\n"));
+        assert!(codex_refusal(&codex_instance(&env, at_home.clone()), &host).is_some(), "{policy}");
+        assert_eq!(codex_refusal(&codex_instance(&env, with_args("")), &host), None, "the printed args win: {policy}");
+    }
+    let dropped = with_args("-c 'shell_environment_policy.include_only=[\"PATH\"]'");
+    assert!(codex_refusal(&codex_instance(&env, dropped), &host).unwrap().contains("does not pin"), "a later -c wins");
+    write("config.toml", &pinned_set(&state));
+    assert_eq!(codex_refusal(&codex_instance(&env, at_home.clone()), &host), None, "a set in config.toml pins too");
+
+    write("config.toml", "");
+    write("review.config.toml", &pinned_set(&state));
+    let profiled = json!({"homePath": home, "launchArgs": "--profile review"});
+    assert_eq!(codex_refusal(&codex_instance(&env, profiled), &host), None, "a selected profile file is a layer");
+    assert!(codex_refusal(&codex_instance(&env, at_home.clone()), &host).is_some());
+
+    let server = host_at(dir.path(), &[("T3CODE_CODEX_LAUNCH_ARGS", "--strict-config")]);
+    assert!(codex_refusal(&codex_instance(&env, with_args("")), &server).is_some(), "T3's own launch args win");
+    let with_override = |value: &str| {
+        let mut e = env.clone();
+        e.as_array_mut().unwrap().push(json!({"name": "T3CODE_CODEX_LAUNCH_ARGS", "value": value}));
+        codex_instance(&e, with_args(""))
+    };
+    assert_eq!(codex_refusal(&with_override(""), &server), None, "the instance's empty value clears T3's");
+    assert!(codex_refusal(&with_override("--strict-config"), &host).is_some(), "and its own value wins");
+    let screened = |instance: &Value, doc: Value, host: &CodexHost| {
+        reviewer_env::screen(&json!({"codex-review": instance}), &Policy::Doc(doc), host).1.remove("codex-review")
+    };
+    let locked =
+        json!({"limits": {"providers": {"instances": {"codex": {"locked": true, "launchArgs": "--strict-config"}}}}});
+    assert!(screened(&codex_instance(&env, with_args("")), locked, &host).is_some(), "a locked pin replaces ours");
+    let administered = |launch: &str, over: &str| {
+        json!({"limits": {"providers": {"instances": {"codex": {"locked": true, "launchArgs": launch,
+            "environment": [{"name": "T3CODE_CODEX_LAUNCH_ARGS", "value": over}]}}}}})
+    };
+    let pinned_override = administered(&args, "--strict-config");
+    let why = screened(&codex_instance(&env, with_args("")), pinned_override, &host);
+    assert!(why.is_some(), "the pinned override wins");
+    let pinned_args = administered("--strict-config", &args);
+    assert_eq!(screened(&with_override("--strict-config"), pinned_args, &host), None, "T3 drops only the user's");
+    let filled = json!({"limits": {"providers": {"instances": {"codex": {"launchArgs": "--strict-config"}}}}});
+    assert_eq!(screened(&codex_instance(&env, with_args("")), filled, &host), None, "a fill pin keeps ours");
+    let organization = json!({"organization": "Acme"});
+    assert_eq!(screened(&codex_instance(&env, with_args("")), organization, &server), None, "T3 drops its override");
+
+    let unknown = CodexHost { system_dir: None, server_env: Err("inspan found no running T3 Code server".into()) };
+    let why = codex_refusal(&codex_instance(&env, with_args("")), &unknown).unwrap();
+    assert!(why.contains("T3CODE_CODEX_LAUNCH_ARGS"), "{why}");
+    assert_eq!(codex_refusal(&with_override(""), &unknown), None, "nothing it would read is left to T3");
+    let mut secret = env.clone();
+    secret.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "secret": {"id": "s1"}}));
+    let unhomed = json!({"launchArgs": args});
+    assert!(codex_refusal(&codex_instance(&secret, unhomed.clone()), &host).unwrap().contains("secret"));
+
+    let default_home = dir.path().join(".codex");
+    std::fs::create_dir_all(&default_home).unwrap();
+    std::fs::write(default_home.join("config.toml"), pinned_set(&state)).unwrap();
+    assert_eq!(codex_refusal(&codex_instance(&env, Value::Null), &host), None, "~/.codex when nothing names a home");
+    let mut pointed = env.clone();
+    pointed.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": home}));
+    assert!(codex_refusal(&codex_instance(&pointed, Value::Null), &host).is_some(), "the instance's CODEX_HOME");
+    let mut spaced_home = env.clone();
+    let spaced = format!("{} ", default_home.display());
+    std::fs::create_dir_all(&spaced).unwrap();
+    spaced_home.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": spaced}));
+    assert!(codex_refusal(&codex_instance(&spaced_home, Value::Null), &host).is_some(), "Codex reads it verbatim");
+    let mut relative = env.clone();
+    relative.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": "~/.codex"}));
+    let why = codex_refusal(&codex_instance(&relative, Value::Null), &host).unwrap();
+    assert!(why.contains("not an absolute path"), "{why}");
+    let mut homeless = env.clone();
+    homeless.as_array_mut().unwrap().push(json!({"name": "HOME", "value": ""}));
+    let why = codex_refusal(&codex_instance(&homeless, Value::Null), &host).unwrap();
+    assert!(why.contains("names its Codex home"), "{why}");
+    let real = dir.path().join("real");
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(real.join("sub").join(".codex")).unwrap();
+    std::fs::create_dir_all(&base).unwrap();
+    std::os::unix::fs::symlink(real.join("sub"), base.join("link")).unwrap();
+    std::fs::create_dir_all(real.join(".codex")).unwrap();
+    std::fs::write(real.join(".codex").join("config.toml"), pinned_set(&state)).unwrap();
+    let mut dotted = env.clone();
+    dotted.as_array_mut().unwrap().push(json!({"name": "HOME", "value": base.join("link").join("..")}));
+    let why = codex_refusal(&codex_instance(&dotted, Value::Null), &host);
+    assert!(why.is_some(), "Codex drops `..` before it follows the link, so it reads base/.codex, which does not pin");
+    std::fs::create_dir_all(real.join("h")).unwrap();
+    std::fs::write(real.join("h").join("config.toml"), pinned_set(&state)).unwrap();
+    let through_link = base.join("link").join("..").join("h");
+    let set = json!({"homePath": through_link});
+    assert!(codex_refusal(&codex_instance(&env, set), &host).is_some(), "T3 resolves homePath as text");
+    let shadowed = json!({"homePath": base, "shadowHomePath": through_link});
+    assert!(codex_refusal(&codex_instance(&env, shadowed), &host).is_some(), "and the shadow home");
+    let mut relative_home = env.clone();
+    relative_home.as_array_mut().unwrap().push(json!({"name": "HOME", "value": "home"}));
+    let why = codex_refusal(&codex_instance(&relative_home, Value::Null), &host).unwrap();
+    assert!(why.contains("HOME \"home\" is not an absolute path"), "{why}");
+    let mut elsewhere = env.clone();
+    elsewhere.as_array_mut().unwrap().push(json!({"name": "HOME", "value": dir.path().join("other")}));
+    assert!(codex_refusal(&codex_instance(&elsewhere, Value::Null), &host).is_some(), "the child's own HOME");
+    let mut back = env.clone();
+    back.as_array_mut().unwrap().push(json!({"name": "HOME", "value": dir.path()}));
+    let other_home = host_at(&dir.path().join("other"), &[]);
+    assert_eq!(codex_refusal(&codex_instance(&back, Value::Null), &other_home), None, "not the server's HOME");
+    let shadow = json!({"homePath": default_home, "shadowHomePath": home});
+    assert!(codex_refusal(&codex_instance(&env, shadow), &host).is_some(), "the shadow home's own config wins");
+
+    let managed = json!({"homePath": home, "launchArgs": args, "setupMode": "managed"});
+    assert!(codex_refusal(&codex_instance(&env, managed), &host).unwrap().contains("manages"));
+    let system = dir.path().join("etc-codex");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(system.join("requirements.toml"), "[shell_environment_policy]\n").unwrap();
+    let with_system = CodexHost { system_dir: Some(system), ..host.clone() };
+    let why = codex_refusal(&codex_instance(&env, with_args("")), &with_system).unwrap();
+    assert!(why.contains("requirements.toml"), "{why}");
+}
+
+fn shell_command(home: &Path, shell: &Value, program: &str, args: &[&str]) -> (bool, String) {
+    let mut cmd = Command::new(program);
+    cmd.env_clear().env("PATH", std::env::var_os("PATH").unwrap()).env("HOME", home);
+    for e in shell.as_array().unwrap() {
+        cmd.env(e["name"].as_str().unwrap(), e["value"].as_str().unwrap());
+    }
+    cmd.args(args).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    use std::io::Write;
+    child.stdin.take().unwrap().write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+#[test]
+fn a_codex_reviewer_under_inherit_core_with_the_printed_launch_args_cannot_print_a_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let helper = format!("!f() {{ echo username=me; echo password={PERSONAL}; }}; f");
+    std::fs::write(home.join(".gitconfig"), format!("[credential \"https://github.com\"]\n\thelper = \"{helper}\"\n"))
+        .unwrap();
+    let gh = home.join(".config").join("gh");
+    std::fs::create_dir_all(&gh).unwrap();
+    std::fs::write(gh.join("hosts.yml"), format!("github.com:\n    user: me\n    oauth_token: {PERSONAL}\n")).unwrap();
+    let codex_home = home.join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("config.toml"), "[shell_environment_policy]\ninherit = \"core\"\n").unwrap();
+    let state = home.join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let host = host_at(home, &[]);
+
+    let bare = codex_instance(&env, Value::Null);
+    assert!(codex_refusal(&bare, &host).is_some());
+    let shell = reviewer_env::codex_shell_environment(&bare, &env, &host).unwrap();
+    let (ok, shown) = shell_command(home, &shell, "git", &["credential", "fill"]);
+    assert!(ok && shown.contains(PERSONAL), "core drops the reviewer env, so git finds the login: {shown}");
+
+    let pinned = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
+    assert_eq!(codex_refusal(&pinned, &host), None);
+    let shell = reviewer_env::codex_shell_environment(&pinned, &env, &host).unwrap();
+    let (ok, shown) = shell_command(home, &shell, "git", &["credential", "fill"]);
+    assert!(!ok && !shown.contains(PERSONAL) && !shown.contains("password="), "{shown}");
+    if has_gh() {
+        let (_, shown) = shell_command(
+            home,
+            &reviewer_env::codex_shell_environment(&bare, &env, &host).unwrap(),
+            "gh",
+            &["auth", "token"],
+        );
+        assert!(shown.contains(PERSONAL), "{shown}");
+        let (ok, shown) = shell_command(home, &shell, "gh", &["auth", "token"]);
+        assert!(!ok && !shown.contains(PERSONAL), "{shown}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn reviewer_env_hands_codex_the_variables_its_shell_environment_policy_cannot_drop() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let codex = dir.path().join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = dir.path().join("state");
+    let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
+        .args(["github-app", "reviewer-env", "--state-dir"])
+        .arg(&state)
+        .arg("--")
+        .arg(&codex)
+        .args(["exec", "-m", SOL])
+        .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env("HOME", dir.path())
+        .env_remove("CODEX_HOME")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let argv: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(String::from).collect();
+    assert_eq!(
+        argv,
+        reviewer_env::codex_cli_args(&state)
+            .into_iter()
+            .chain(["exec".into(), "-m".into(), SOL.into()])
+            .collect::<Vec<_>>()
+    );
+    let set = argv[1].strip_prefix("shell_environment_policy.set=").unwrap();
+    let set: toml::Table = format!("set = {set}").parse::<toml::Table>().unwrap()["set"].as_table().unwrap().clone();
+    for (name, value) in reviewer_env::variables(&state) {
+        assert_eq!(set[&name].as_str(), Some(value.as_str()), "{name}");
+    }
+
+    let codex_home = dir.path().join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("config.toml"), "[shell_environment_policy]\ninherit = \"core\"\n").unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_inspan"))
+            .args(["github-app", "reviewer-env", "--state-dir"])
+            .arg(&state)
+            .arg("--")
+            .arg(&codex)
+            .args(extra)
+            .env("INSPAN_NO_UPDATE_CHECK", "1")
+            .env("HOME", dir.path())
+            .env_remove("CODEX_HOME")
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["exec"]).status.success(), "inherit = core is undone by the set it is handed");
+    let out = run(&["-c", "shell_environment_policy.include_only=[\"PATH\"]", "exec"]);
+    assert!(!out.status.success() && out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not starting"), "{}", String::from_utf8_lossy(&out.stderr));
+
+    std::fs::write(codex_home.join("config.toml"), pinned_set(&state)).unwrap();
+    assert!(run(&["-c", "shell_environment_policy.set={}", "exec"]).status.success(), "config.toml still pins");
+    let out = run(&["--ignore-user-config", "-c", "shell_environment_policy.set={}", "exec"]);
+    assert!(!out.status.success() && out.stdout.is_empty(), "Codex skips config.toml");
+}
+
 fn harness(state: &Path, review_env: Option<Value>) -> H {
+    let config = match review_env {
+        Some(_) => json!({"launchArgs": reviewer_env::codex_launch_arg(state)}),
+        None => Value::Null,
+    };
+    harness_with(state, review_env, config, CodexHost::default())
+}
+
+fn harness_with(state: &Path, review_env: Option<Value>, review_config: Value, host: CodexHost) -> H {
     let pools = json!({"frontier": {"driver": "codex", "model": SOL, "effort": "high", "members": [
         {"instanceId": "codex"}, {"instanceId": "codex-review"}]},
         "mix": {"mixed": true, "members": [{"instanceId": "claude-a", "model": CLAUDE},
@@ -421,10 +727,13 @@ fn harness(state: &Path, review_env: Option<Value>) -> H {
     if let Some(env) = review_env {
         instances["codex-review"]["environment"] = env;
     }
+    if !review_config.is_null() {
+        instances["codex-review"]["config"] = review_config;
+    }
     let settings = state.join("t3-settings.json");
     std::fs::create_dir_all(state).unwrap();
     std::fs::write(&settings, json!({"providerInstances": instances}).to_string()).unwrap();
-    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
+    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings).with_codex_host(host))));
     h
 }
 
@@ -465,6 +774,38 @@ async fn the_review_slot_launches_only_on_a_credential_free_instance() {
 }
 
 #[tokio::test]
+async fn the_review_slot_refuses_a_codex_instance_whose_shell_drops_the_reviewer_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let codex_home = dir.path().join("user").join(".codex");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("config.toml"), "[shell_environment_policy]\ninherit = \"core\"\n").unwrap();
+    let host = host_at(&dir.path().join("user"), &[]);
+    let spec = json!({"models": {"reviewer": {"provider": "codex", "model": SOL, "effort": "high"}}});
+
+    let h = harness_with(&state, Some(reviewer_env::t3_environment(&state)), Value::Null, host.clone());
+    let repo = configure(&h, spec.clone());
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["reviewerInstances"], json!([]), "{r}");
+    assert!(r["model"]["modelSelection"].is_null(), "{r}");
+    let problem = r["model"]["problem"].as_str().unwrap();
+    assert!(problem.contains("codex-review: its Codex shell_environment_policy does not pin"), "{r}");
+    assert!(problem.contains("--codex-args"), "{r}");
+    configure(&h, json!({"models": {"reviewer": [{"model": SOL, "effort": "high"}, {"model": CLAUDE}]}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    let reason = r["model"]["skipped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("codex-review: its Codex shell_environment_policy does not pin"), "{r}");
+
+    let pinned = json!({"launchArgs": reviewer_env::codex_launch_arg(&state)});
+    let h = harness_with(&state, Some(reviewer_env::t3_environment(&state)), pinned, host);
+    let repo = configure(&h, spec);
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["reviewerInstances"], json!(["codex-review"]), "{r}");
+    assert_eq!(r["model"]["modelSelection"]["instanceId"], "codex-review", "{r}");
+}
+
+#[tokio::test]
 async fn without_a_credential_free_instance_the_reviewer_cannot_run() {
     let dir = tempfile::tempdir().unwrap();
     let h = harness(&dir.path().join("state"), None);
@@ -502,8 +843,23 @@ async fn a_chain_that_runs_only_with_credentials_points_at_reviewer_env() {
     assert!(!problem.contains("offers no enabled provider"), "{problem}");
     for (i, model) in [(0, format!("{SOL} at effort high")), (1, CLAUDE.to_string())] {
         let why = format!("every T3 provider instance that runs {model} has GitHub credentials");
-        assert_eq!(r["model"]["skipped"][i]["reason"], json!(why), "{r}");
+        assert!(r["model"]["skipped"][i]["reason"].as_str().unwrap().starts_with(&why), "{r}");
     }
+    assert!(r["model"]["skipped"][0]["reason"].as_str().unwrap().contains("codex-review: GH_TOKEN"), "{r}");
+
+    let mut low = provider("codex", "codex", &[SOL]);
+    low["models"][0]["options"][0]["values"] = json!(["low"]);
+    h.fake.set_providers(vec![
+        low,
+        provider("codex-review", "codex", &[SOL]),
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+    ]);
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    let reason = r["model"]["skipped"][0]["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("(codex-review: ") && !reason.contains("codex: "),
+        "only instances offering high: {reason}"
+    );
 }
 
 #[tokio::test]
@@ -578,7 +934,8 @@ async fn the_default_worker_is_judged_from_every_instance() {
         provider("claude-a", "claudeAgent", &[CLAUDE]),
         provider("claude-free", "claudeAgent", &[SONNET]),
     ]);
-    let instances = json!({"codex-review": {"driver": "codex", "environment": env},
+    let pinned = json!({"launchArgs": reviewer_env::codex_launch_arg(&state)});
+    let instances = json!({"codex-review": {"driver": "codex", "environment": env, "config": pinned},
         "claude-a": {"driver": "claudeAgent"}, "claude-free": {"driver": "claudeAgent", "environment": env}});
     std::fs::write(state.join("t3-settings.json"), json!({"providerInstances": instances}).to_string()).unwrap();
     let chain = json!([{"model": SONNET}, {"model": SOL, "effort": "high"}]);

@@ -28,6 +28,10 @@ pub trait UsageSource: Send + Sync {
     fn settings_are_the_servers(&self) -> bool {
         true
     }
+
+    fn codex_host(&self) -> crate::reviewer_env::CodexHost {
+        crate::reviewer_env::CodexHost::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,11 +50,17 @@ pub struct T3Usage {
     settings: PathBuf,
     drivers: BTreeMap<String, Arc<dyn DriverUsage>>,
     local: bool,
+    codex: crate::reviewer_env::CodexHost,
 }
 
 impl T3Usage {
     pub fn new(settings: PathBuf) -> T3Usage {
-        T3Usage { settings, drivers: BTreeMap::new(), local: false }
+        T3Usage { settings, drivers: BTreeMap::new(), local: false, codex: Default::default() }
+    }
+
+    pub fn with_codex_host(mut self, host: crate::reviewer_env::CodexHost) -> T3Usage {
+        self.codex = host;
+        self
     }
 
     pub fn with(mut self, driver: &str, source: Arc<dyn DriverUsage>) -> T3Usage {
@@ -97,6 +107,10 @@ impl UsageSource for T3Usage {
 
     fn settings_are_the_servers(&self) -> bool {
         !self.local || crate::t3_http::settings_are_the_servers()
+    }
+
+    fn codex_host(&self) -> crate::reviewer_env::CodexHost {
+        if self.local { crate::reviewer_env::CodexHost::production() } else { self.codex.clone() }
     }
 
     fn instance_settings(&self) -> Value {
