@@ -1212,12 +1212,28 @@ open, closes it and focuses the top card in one click.
 - **Workers.** Each worker's state, a link to its thread, its pull request and
   Pause or Resume. Opened from a worker, the inspector shades that worker.
 - **Dependencies.** With a `flow` block, a ticket or issue in
-  [the dependency graph](#the-dependency-graph) shows its lane and its
-  Blocked by, Unlocks, PR stack, Stacked, File conflicts, Code deps, Code used
-  by, Parent and Sub-issues as chips, each with its state. PR stack chips
-  include the branch, pull request or part detail, file conflict chips list
-  the overlapping paths, and advisory code dependency chips name the module
-  edges or referenced symbols.
+  [the dependency graph](#the-dependency-graph) shows its track, such as
+  "Track: board-ux.", and on top the links that can hold it or be held by
+  it: Blocked by, Unlocks, Parent, Sub-issues, PR stack and Stacked, as chips
+  with their state. A link read from the issue text is tagged "from issue
+  text", because launch readiness counts it like a GitHub link. With
+  `flow.serializeFileConflicts` on, a file conflict with a running ticket
+  also shows on top, marked **Holds this issue**, or **Waits on this issue**
+  on the running side. Every other file overlap, every advisory code
+  dependency, each closed blocker named in the issue text, and each
+  sub-issue listed in the issue text whose primary parent is another issue
+  sits in a collapsed **Suggested links (N)** group. Its note says code
+  dependencies and links from the issue text hold nothing back from
+  launching, that a file overlap does only with serialization on, where the
+  flow queue never offers or launches the two issues together, and that a
+  sub-issue listed in the issue text still joins a run launched from the
+  epic. Opened, the group lists up to five suggestions
+  whose issue has a running ticket or is in the ready queue, with a "Show N
+  more links" button for the rest. Overlaps made only of hub files, the paths
+  in the same repository that six or more issues share, fold into one
+  "Shares N common files with M issues" line. File and code reference lists
+  open on demand, and PR stack chips include the branch, pull request or part
+  detail.
   A chip moves the inspector to that issue, or to its ticket when it has one,
   and leaves the board where it was. `Esc` still returns focus to the item
   that first opened the inspector. The pills add the issue's priority and

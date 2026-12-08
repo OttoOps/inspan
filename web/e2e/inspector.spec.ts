@@ -185,7 +185,11 @@ test.describe("desktop", () => {
     await expect.poll(async () => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(1400);
     await expect(d.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Drawer port");
     await expect(d.getByRole("region", { name: "Handoff" })).toContainText("and the rest of it.");
-    await expect(d.getByRole("group", { name: "File conflicts, 1 issue" })).toContainText("src/a.rs, src/b.rs");
+    await d.getByRole("button", { name: "Suggested links (1)" }).click();
+    const sug = d.getByRole("group", { name: "Suggested links, 1 link" });
+    await expect(sug).toContainText("Only a file overlap can hold this issue back");
+    await sug.getByRole("button", { name: "Show 2 files shared with widgets#13" }).click();
+    await expect(sug).toContainText("src/a.rs, src/b.rs");
     await d.getByRole("button", { name: "Inspect widgets#7: Issue 7, ready" }).click();
     await expect(d.getByRole("heading", { level: 2 })).toHaveText("Issue 7");
     await expect(d.getByRole("region", { name: "Flow" })).toContainText("In the ready queue");
@@ -344,6 +348,8 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
   await inspectRow(page);
   const d = drawer(page);
   await d.getByRole("button", { name: "Show 2 requested changes on PR #81" }).click();
+  await d.getByRole("button", { name: "Suggested links (1)" }).click();
+  await d.getByRole("button", { name: "Show 2 files shared with widgets#13" }).click();
   const targets = {
     crumb: d.locator(".insp-crumb .insp-link").first(),
     here: d.locator(".insp-crumb [aria-current]"),
@@ -367,6 +373,8 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
     depchip: d.locator(".insp-depbtn .insp-chip").first(),
     worker: d.locator(".insp-wn a"),
     detail: d.locator(".insp-detail"),
+    tog: d.locator(".insp-sug > .insp-tog"),
+    why: d.locator(".insp-why").first(),
     edgeact: d.locator('.insp-deps .insp-act[data-writes="github"]').first(),
     ignore: d.locator('.insp-deps .insp-act[data-writes="board"]').first(),
     down: d.locator(".insp-down td").last(),

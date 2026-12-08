@@ -26,6 +26,7 @@ import {
   blockerChains,
   cardLabel,
   cardView,
+  BODY_TITLE,
   ctxOf,
   depsOf,
   downRows,
@@ -57,7 +58,6 @@ import {
   resolve,
   slotsText,
   sortedWorkers,
-  srcTitle,
   subjectKey,
   targetKey,
   ticketCards,
@@ -70,6 +70,8 @@ import {
   zoomName,
   zoomPrs,
   zoomTickets,
+  type DepEntry,
+  type Suggested,
   type Ctx,
   type Hit,
   type Last,
@@ -289,9 +291,140 @@ function msgSaid(m: Msg | undefined): string {
   return "";
 }
 
+const HOLD_WORD = { holds: "Holds this issue", waits: "Waits on this issue" } as const;
+const HOLD_TITLE = {
+  holds: "File-conflict serialization is on and the other ticket is running, so this issue waits until it finishes.",
+  waits: "File-conflict serialization is on and this issue's ticket is running, so the other issue waits until it finishes.",
+} as const;
+
+const plural = (k: number, one: string) => `${k} ${k === 1 ? one : `${one}s`}`;
+
+function Tog({ open, set, controls, label, children }: { open: boolean; set: (v: boolean) => void; controls: string; label?: string; children: ReactNode }) {
+  return (
+    <button type="button" className="insp-tog" aria-expanded={open} aria-controls={controls} aria-label={label} onClick={() => set(!open)}>
+      {children}
+    </button>
+  );
+}
+
+function Items({ e }: { e: DepEntry }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (!e.items.length) return null;
+  return (
+    <>
+      <Tog open={open} set={setOpen} controls={id} label={`${open ? "Hide" : "Show"} ${plural(e.items.length, e.noun)} shared with ${e.label}`}>
+        {plural(e.items.length, e.noun)}
+      </Tog>
+      <span id={id} className="insp-detail" hidden={!open}>
+        {open ? e.items.join(", ") : null}
+      </span>
+    </>
+  );
+}
+
+function DepItem({ n, e, env }: { n: GraphNode; e: DepEntry; env: Env }) {
+  return (
+    <>
+      {e.why ? <span className="insp-why">{e.why}</span> : null}
+      {e.node ? (
+        <Btn
+          className="insp-link insp-depbtn"
+          label={`Inspect ${e.label}${e.title ? `: ${e.title}` : ""}${e.state ? `, ${e.state[1]}` : ""}`}
+          title={e.label}
+          onClick={() => env.go(graphTarget(e.node as GraphNode, env.ctx))}
+        >
+          <span className="insp-chip">{e.label}</span>
+        </Btn>
+      ) : (
+        <span className="insp-chip insp-gone-dep" title={e.label}>
+          {e.label}
+        </span>
+      )}
+      {e.state ? <Mark state={e.state[0]} word={e.state[1]} pill /> : null}
+      {e.hold ? (
+        <span className="insp-hold" data-hold={e.hold} title={HOLD_TITLE[e.hold]}>
+          {HOLD_WORD[e.hold]}
+        </span>
+      ) : null}
+      {e.tag ? (
+        <span className="insp-tag" title={BODY_TITLE}>
+          {e.tag}
+        </span>
+      ) : null}
+      {e.detail ? (
+        <span className="insp-detail" title={e.detail}>
+          {e.detail}
+        </span>
+      ) : null}
+      <Items e={e} />
+      <EdgeActs n={n} rowKey={e.act} otherId={e.id} src={e.src} label={e.label} say={env.say} />
+    </>
+  );
+}
+
+function SugList({ n, list, env }: { n: GraphNode; list: readonly DepEntry[]; env: Env }) {
+  return (
+    <ul className="insp-sug-list">
+      {list.map((e) => (
+        <li key={`${e.act}|${e.id}`} data-dep={e.act}>
+          <DepItem n={n} e={e} env={env} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SuggestedLinks({ n, s, env }: { n: GraphNode; s: Suggested; env: Env }) {
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const [hub, setHub] = useState(false);
+  const id = useId();
+  if (!s.total) return null;
+  return (
+    <div className="insp-sug" data-sug="">
+      <Tog open={open} set={setOpen} controls={`${id}-body`}>
+        {`Suggested links (${s.total})`}
+      </Tog>
+      <div id={`${id}-body`} className="insp-sug-body" role="group" aria-label={`Suggested links, ${plural(s.total, "link")}`} hidden={!open}>
+        {open ? (
+          <>
+            <p className="insp-meta">{s.said}</p>
+            {s.shown.length ? <SugList n={n} list={s.shown} env={env} /> : null}
+            {s.rest.length ? (
+              <>
+                <Tog open={all} set={setAll} controls={`${id}-rest`}>
+                  {`${all ? "Hide" : "Show"} ${plural(s.rest.length, "more link")}`}
+                </Tog>
+                <div id={`${id}-rest`} hidden={!all}>
+                  {all ? <SugList n={n} list={s.rest} env={env} /> : null}
+                </div>
+              </>
+            ) : null}
+            {s.hub ? (
+              <>
+                <Tog open={hub} set={setHub} controls={`${id}-hub`}>
+                  {`Shares ${plural(s.hub.files.length, "common file")} with ${plural(s.hub.list.length, "issue")}`}
+                </Tog>
+                <div id={`${id}-hub`} hidden={!hub}>
+                  {hub ? (
+                    <>
+                      <p className="insp-detail">{s.hub.files.join(", ")}</p>
+                      <SugList n={n} list={s.hub.list} env={env} />
+                    </>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
   const deps = depsOf(n, env.ctx);
-  const said = (k: number) => `${k} ${k === 1 ? "issue" : "issues"}`;
   return (
     <Sec uid={env.uid} name="deps" title="Dependencies">
       {deps.lane ? <p className="insp-lane">{deps.lane}</p> : null}
@@ -309,37 +442,12 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
       <div className="insp-deps">
         {deps.rows.length ? (
           deps.rows.map((r) => (
-            <div key={r.key} className="insp-dep" data-dep={r.key} role="group" aria-label={`${r.name}, ${said(r.list.length)}`}>
+            <div key={r.key} className="insp-dep" data-dep={r.key} role="group" aria-label={`${r.name}, ${plural(r.list.length, "issue")}`}>
               <span>{r.name}</span>
               <ul>
                 {r.list.map((e) => (
                   <li key={`${e.id}|${e.detail}`}>
-                    {e.node ? (
-                      <Btn
-                        className="insp-link insp-depbtn"
-                        label={`Inspect ${e.label}${e.title ? `: ${e.title}` : ""}${e.state ? `, ${e.state[1]}` : ""}`}
-                        title={e.label}
-                        onClick={() => env.go(graphTarget(e.node as GraphNode, env.ctx))}
-                      >
-                        <span className="insp-chip">{e.label}</span>
-                      </Btn>
-                    ) : (
-                      <span className="insp-chip insp-gone-dep" title={e.label}>
-                        {e.label}
-                      </span>
-                    )}
-                    {e.state ? <Mark state={e.state[0]} word={e.state[1]} pill /> : null}
-                    {e.src && e.src !== "github" ? (
-                      <span className="insp-tag" title={srcTitle(e.src, r.key)}>
-                        {e.src}
-                      </span>
-                    ) : null}
-                    {e.detail ? (
-                      <span className="insp-detail" title={e.detailTitle || e.detail}>
-                        {e.detail}
-                      </span>
-                    ) : null}
-                    <EdgeActs n={n} rowKey={r.key} otherId={e.id} src={e.src} label={e.label} say={env.say} />
+                    <DepItem n={n} e={e} env={env} />
                   </li>
                 ))}
                 {r.more && deps.moreUrl ? (
@@ -353,6 +461,7 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
         ) : (
           <p className="insp-meta">No blockers, unlocks, parent or sub-issues.</p>
         )}
+        <SuggestedLinks key={n.id} n={n} s={deps.suggested} env={env} />
       </div>
       {n.repo && typeof n.number === "number" && (env.ctx.fx.view?.graph?.nodes.length ?? 0) > 0 ? <DepEdit key={n.id} n={n} say={env.say} /> : null}
     </Sec>

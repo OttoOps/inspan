@@ -471,13 +471,18 @@ export const downWhere = (d: Down) => [d.repo ? `cross-repo ${d.repo}` : "", d.i
 
 export interface DepEntry {
   id: string;
+  act: string;
+  src: string;
   label: string;
   title: string;
   node: GraphNode | null;
   state: [MarkState, string] | null;
-  src: string;
+  tag: string;
   detail: string;
-  detailTitle: string;
+  items: string[];
+  noun: string;
+  hold: "holds" | "waits" | null;
+  why: string;
 }
 
 export interface DepRow {
@@ -487,10 +492,24 @@ export interface DepRow {
   more: boolean;
 }
 
+export interface Hub {
+  files: string[];
+  list: DepEntry[];
+}
+
+export interface Suggested {
+  total: number;
+  shown: DepEntry[];
+  rest: DepEntry[];
+  hub: Hub | null;
+  said: string;
+}
+
 export interface Deps {
   lane: string;
   warnings: { kind: string; message: string }[];
   rows: DepRow[];
+  suggested: Suggested;
   moreUrl: string | null;
 }
 
@@ -502,12 +521,18 @@ const DEP_ROWS: [keyof Pick<GraphNode, "blockedBy" | "unlocks" | "subIssues"> | 
 ];
 
 const LANE_BY: Readonly<Record<string, string>> = {
-  label: "its track label",
   epic: "its parent epic",
   milestone: "its milestone",
   component: "the issues linked to it",
   independent: "unlinked issues in its repository",
 };
+
+export const HUB_ISSUES = 6;
+export const SHOWN_SUGGESTIONS = 5;
+export const BODY_TAG = "from issue text";
+export const BODY_TITLE = "Read from the issue text and not linked on GitHub yet. Launch readiness counts it like a GitHub link.";
+
+const repoOf = (id: string) => refKey(id.slice(0, id.lastIndexOf("#")));
 
 function depSource(edges: readonly GraphEdge[], n: GraphNode, key: string, other: string): string {
   const match = edges.find((e) => {
@@ -529,55 +554,119 @@ function prStackDetail(e: GraphEdge): string {
   return bits.join(" · ");
 }
 
-function listDetail(list: readonly string[], limit: number): string {
-  if (!list.length) return "";
-  return limit && list.length > limit ? `${list.slice(0, limit).join(", ")} (+${list.length - limit} more)` : list.join(", ");
-}
-
 const codeList = (e: GraphEdge) => [...(e.modules ?? []), ...(e.symbols ?? []).map((s) => `symbol ${s}`)];
 
-export function srcTitle(src: string, key: string): string {
-  if (src === "body") return "Parsed from issue body";
-  if (src === "git") return "Inferred from git / PR stack";
-  if (src === "code") return key === "codeDep" || key === "codeDepBy" ? "Advisory hint from static module/symbol dependencies" : "Inferred from overlapping files";
-  return `Source: ${src}`;
+export function laneSaid(n: GraphNode): string {
+  if (!n.track) return "";
+  const why = LANE_BY[n.trackBy];
+  return `Track: ${n.track}${why ? `, grouped by ${why}` : ""}.`;
+}
+
+function holdsOf(c: Ctx, held: string, by: string): boolean {
+  const b = (c.fx.view?.blocked ?? []).find((x) => refKey(`${x.repo}#${x.number}`) === refKey(held));
+  return !!b?.fileConflicts?.some((f) => refKey(`${f.repo}#${f.number}`) === refKey(by));
+}
+
+function liveRank(e: DepEntry): number {
+  const x = e.node;
+  if (!x || x.state === "closed") return 0;
+  if (x.ticket) return 2;
+  return x.flowList === "queue" ? 1 : 0;
+}
+
+function suggestedSaid(list: readonly DepEntry[]): string {
+  const files = list.some((e) => e.act === "fileConflict");
+  const code = list.some((e) => e.act === "codeDep" || e.act === "codeDepBy");
+  const text = list.some((e) => e.act === "blockedBy" || e.act === "subIssues");
+  const from = [files ? "shared files" : "", code ? "code references" : "", text ? "the issue text" : ""].filter(Boolean);
+  const src = from.length > 1 ? `${from.slice(0, -1).join(", ")} and ${from[from.length - 1]}` : (from[0] ?? "");
+  const head = `These links come from ${src}.`;
+  const sub = list.some((e) => e.act === "subIssues");
+  const tail = sub ? " A sub-issue listed in the issue text still joins a run launched from this epic." : "";
+  if (!files) return `${head} ${sub ? "They hold nothing back from launching." : "They do not affect launching."}${tail}`;
+  return `${head} Only a file overlap can hold this issue back, and only with file-conflict serialization on: then this issue waits while the other one runs, and the flow queue never offers or launches the two together.${tail}`;
 }
 
 export function depsOf(n: GraphNode, c: Ctx): Deps {
   const edges = c.fx.view?.graph?.edges ?? [];
-  const entry = (id: string, src: string, detail = "", detailTitle = ""): DepEntry => {
+  const entry = (id: string, act: string, src: string, o: Partial<Pick<DepEntry, "tag" | "detail" | "items" | "noun" | "hold" | "why">> = {}): DepEntry => {
     const x = graphNode(c, id);
-    return { id, label: x?.label || id, title: x?.title ?? "", node: x, state: x ? graphState(x, c) : null, src, detail, detailTitle };
+    return { id, act, src, label: x?.label || id, title: x?.title ?? "", node: x, state: x ? graphState(x, c) : null, tag: "", detail: "", items: [], noun: "", hold: null, why: "", ...o };
   };
   const stackUp = edges.filter((e) => e.kind === "prStack" && e.from === n.id);
   const stackDown = edges.filter((e) => e.kind === "prStack" && e.to === n.id);
   const conflicts = edges.filter((e) => e.kind === "fileConflict" && (e.from === n.id || e.to === n.id));
   const codeDeps = edges.filter((e) => e.kind === "codeDep" && e.from === n.id);
   const codeBy = edges.filter((e) => e.kind === "codeDep" && e.to === n.id);
-  const linked = n.blockedBy.length > 0 || n.unlocks.length > 0 || n.subIssues.length > 0 || !!n.parent || stackUp.length > 0 || stackDown.length > 0;
-  const why = n.trackBy === "component" && !linked ? "" : (LANE_BY[n.trackBy] ?? "");
+  const suggest: DepEntry[] = [];
   const rows: DepRow[] = DEP_ROWS.map(([k, name]) => {
-    const ids = k === "parent" ? (n.parent ? [n.parent] : []) : n[k];
-    return { key: k, name, list: ids.filter(Boolean).map((id) => entry(id, depSource(edges, n, k, id))), more: false };
+    const ids = (k === "parent" ? (n.parent ? [n.parent] : []) : n[k]).filter(Boolean);
+    const list: DepEntry[] = [];
+    for (const id of ids) {
+      const src = depSource(edges, n, k, id);
+      const body = src === "body";
+      const e = entry(id, k, src, body ? { tag: BODY_TAG } : {});
+      if (body && k === "blockedBy" && e.node?.state === "closed") suggest.push({ ...e, tag: "", why: "Closed blocker, from issue text" });
+      else if (body && k === "subIssues" && e.node?.parent && refKey(e.node.parent) !== refKey(n.id)) suggest.push({ ...e, tag: "", why: "Also listed here in the issue text" });
+      else list.push(e);
+    }
+    return { key: k, name, list, more: (k === "blockedBy" && n.moreBlockers) || (k === "subIssues" && n.moreSubIssues) };
   });
   const push = (key: string, name: string, list: DepEntry[]) => {
     if (list.length) rows.push({ key, name, list, more: false });
   };
-  push("prStack", "PR stack", stackUp.map((e) => entry(e.to, e.source || "git", prStackDetail(e), prStackDetail(e))));
-  push("stackedBy", "Stacked", stackDown.map((e) => entry(e.from, e.source || "git", prStackDetail(e), prStackDetail(e))));
-  push(
-    "fileConflict",
-    "File conflicts",
-    conflicts.map((e) => entry(e.from === n.id ? e.to : e.from, e.source || "code", listDetail(e.files ?? [], 4), listDetail(e.files ?? [], 0))),
-  );
-  push("codeDep", "Code deps", codeDeps.map((e) => entry(e.to, e.source || "code", listDetail(codeList(e), 4), listDetail(codeList(e), 0))));
-  push("codeDepBy", "Code used by", codeBy.map((e) => entry(e.from, e.source || "code", listDetail(codeList(e), 4), listDetail(codeList(e), 0))));
-  for (const r of rows) r.more = (r.key === "blockedBy" && n.moreBlockers) || (r.key === "subIssues" && n.moreSubIssues);
+  push("prStack", "PR stack", stackUp.map((e) => entry(e.to, "prStack", e.source || "git", { detail: prStackDetail(e) })));
+  push("stackedBy", "Stacked", stackDown.map((e) => entry(e.from, "stackedBy", e.source || "git", { detail: prStackDetail(e) })));
+  const held: DepEntry[] = [];
+  for (const e of conflicts) {
+    const other = e.from === n.id ? e.to : e.from;
+    const hold = holdsOf(c, n.id, other) ? "holds" : holdsOf(c, other, n.id) ? "waits" : null;
+    const d = entry(other, "fileConflict", e.source || "code", { items: e.files ?? [], noun: "file", hold, why: "Edits the same files" });
+    (hold ? held : suggest).push(d);
+  }
+  push("fileConflict", "File conflict", held);
+  for (const e of codeDeps) suggest.push(entry(e.to, "codeDep", e.source || "code", { items: codeList(e), noun: "code reference", why: "This issue uses its code" }));
+  for (const e of codeBy) suggest.push(entry(e.from, "codeDepBy", e.source || "code", { items: codeList(e), noun: "code reference", why: "Uses this issue's code" }));
   return {
-    lane: n.track ? `Lane ${n.track}${why ? `, from ${why}` : ""}.` : "",
+    lane: laneSaid(n),
     warnings: (n.warnings ?? []).map((w) => ({ kind: w.kind, message: w.message })),
     rows: rows.filter((r) => r.list.length || r.more),
+    suggested: rankSuggested(suggest, edges, repoOf(n.id)),
     moreUrl: safeUrl(n.url),
+  };
+}
+
+export function hubFiles(edges: readonly GraphEdge[], repo: string): Set<string> {
+  const touch = new Map<string, Set<string>>();
+  for (const e of edges) {
+    if (e.kind !== "fileConflict" || repoOf(e.from) !== repo) continue;
+    for (const f of e.files ?? []) {
+      const s = touch.get(f) ?? new Set<string>();
+      s.add(refKey(e.from)).add(refKey(e.to));
+      touch.set(f, s);
+    }
+  }
+  return new Set([...touch].filter(([, s]) => s.size >= HUB_ISSUES).map(([f]) => f));
+}
+
+function rankSuggested(list: DepEntry[], edges: readonly GraphEdge[], repo: string): Suggested {
+  const hubs = hubFiles(edges, repo);
+  const isHub = (e: DepEntry) => e.act === "fileConflict" && e.items.length > 0 && e.items.every((f) => hubs.has(f));
+  const folded = list.filter(isHub);
+  const ranked = list
+    .filter((e) => !isHub(e))
+    .map((e, i) => ({ e, i, r: liveRank(e) }))
+    .sort((a, b) => b.r - a.r || a.i - b.i);
+  const live = ranked.filter((x) => x.r > 0).map((x) => x.e);
+  const shown = live.slice(0, SHOWN_SUGGESTIONS);
+  const rest = ranked.map((x) => x.e).filter((e) => !shown.includes(e));
+  const files = [...new Set(folded.flatMap((e) => e.items))].sort();
+  return {
+    total: list.length,
+    shown,
+    rest,
+    hub: folded.length ? { files, list: folded } : null,
+    said: list.length ? suggestedSaid(list) : "",
   };
 }
 

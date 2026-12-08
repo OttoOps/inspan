@@ -128,7 +128,7 @@ describe("Inspector drawer", () => {
     const workers = within(d).getByRole("region", { name: /Workers/ });
     expect(within(workers).getByText("PR 1/2 build")).toBeInTheDocument();
     const deps = within(d).getByRole("region", { name: "Dependencies" });
-    expect(within(deps).getByText("Lane core, from its track label.")).toBeInTheDocument();
+    expect(within(deps).getByText("Track: core.")).toBeInTheDocument();
     expect(within(deps).getByRole("group", { name: "Blocked by, 1 issue" })).toHaveTextContent("widgets#7ready");
     const down = within(d).getByRole("region", { name: /Downstream impact/ });
     expect(down).toHaveTextContent("1 direct · 2 transitive");
@@ -256,18 +256,29 @@ describe("Inspector drawer", () => {
     await user.click(await rowButton(user));
     const d = drawer();
     const deps = d.querySelector<HTMLElement>(".insp-deps")!;
-    const acts = [...deps.querySelectorAll<HTMLButtonElement>("button[data-edge-act]")];
-    expect(acts.map((b) => [b.textContent, b.dataset.writes])).toEqual([
+    const acts = () => [...deps.querySelectorAll<HTMLButtonElement>("button[data-edge-act]")].map((b) => [b.textContent, b.dataset.writes]);
+    expect(acts()).toEqual([
+      ["Remove GitHub link", "github"],
+      ["Remove GitHub link", "github"],
+    ]);
+    const sug = within(deps).getByRole("button", { name: "Suggested links (3)" });
+    expect(sug).toHaveAttribute("aria-expanded", "false");
+    await user.click(sug);
+    expect(within(deps).getByRole("group", { name: "Suggested links, 3 links" })).toHaveTextContent("Only a file overlap can hold this issue back");
+    expect(acts()).toEqual([
       ["Remove GitHub link", "github"],
       ["Remove GitHub link", "github"],
       ["Review blocker for GitHub", "github"],
       ["Ignore (board only)", "board"],
       ["Review blocker for GitHub", "github"],
       ["Ignore (board only)", "board"],
+    ]);
+    await user.click(within(deps).getByRole("button", { name: "Show 1 more link" }));
+    expect(acts().slice(6)).toEqual([
       ["Make blocker on GitHub", "github"],
       ["Ignore (board only)", "board"],
     ]);
-    expect(acts.every((b) => b.querySelector("svg") === null)).toBe(true);
+    expect([...deps.querySelectorAll("button[data-edge-act]")].every((b) => b.querySelector("svg") === null)).toBe(true);
     expect(within(deps).getByRole("button", { name: "Remove GitHub link: blocked-by link with widgets#7" })).toBeInTheDocument();
 
     await user.click(within(deps).getByRole("button", { name: "Review blocker for GitHub: mark widgets#13 blocked by widgets#12" }));
@@ -301,6 +312,61 @@ describe("Inspector drawer", () => {
     const restore = within(d).getByRole("button", { name: "Restore (board only): fileConflict link with widgets#8" });
     expect(restore).toHaveTextContent("Restore (board only)");
     expect(restore).toHaveAttribute("data-writes", "board");
+  });
+
+  it("shows what holds an issue and keeps the guesses collapsed and counted", async () => {
+    const { tree, flow } = epic();
+    flow.graph!.nodes.push(node(15, "run-1", { ticket: null, title: "Issue 15" }), node(16, "run-1", { ticket: null, flowList: "queue" }));
+    flow.graph!.edges = [
+      { from: "acme/widgets#12", to: "acme/widgets#15", kind: "fileConflict", source: "code", files: ["src/a.rs", "src/b.rs"] },
+      { from: "acme/widgets#15", to: "acme/widgets#16", kind: "fileConflict", source: "code", files: ["src/c.rs"] },
+      { from: "acme/widgets#15", to: "acme/widgets#14", kind: "codeDep", source: "code", modules: ["parse"] },
+    ];
+    flow.blocked = [
+      {
+        repo: "acme/widgets",
+        number: 15,
+        label: "widgets#15",
+        url: "https://github.com/acme/widgets/issues/15",
+        title: "Issue 15",
+        blockers: [],
+        moreBlockers: false,
+        external: false,
+        fileConflicts: [{ repo: "acme/widgets", number: 12, label: "widgets#12", url: "https://github.com/acme/widgets/issues/12", files: ["src/a.rs", "src/b.rs"] }],
+        priority: null,
+        milestone: null,
+        createdAt: "2026-12-01T00:00:00Z",
+        parent: null,
+        unblockedBy: [],
+      },
+    ];
+    for (const n of flow.graph!.nodes) if (n.id === "acme/widgets#15") n.flowList = "blocked";
+    const { user } = await mount({ flow: true, tree }, { flow, openers: [[{ kind: "issue", key: "acme/widgets#15" }, "issue 15"]] });
+    await user.click(screen.getByRole("button", { name: "issue 15" }));
+    const d = drawer();
+    expect(within(d).getByRole("region", { name: "Flow" })).toHaveTextContent("Held by a file conflict with a running ticket.");
+    const deps = within(d).getByRole("region", { name: "Dependencies" });
+    const hold = within(deps).getByRole("group", { name: "File conflict, 1 issue" });
+    expect(hold).toHaveTextContent("widgets#12");
+    expect(within(hold).getByText("Holds this issue")).toHaveAttribute("title", expect.stringContaining("serialization is on"));
+    expect(within(hold).queryByText("src/a.rs, src/b.rs")).toBeNull();
+    await user.click(within(hold).getByRole("button", { name: "Show 2 files shared with widgets#12" }));
+    expect(within(hold).getByText("src/a.rs, src/b.rs")).toBeVisible();
+    expect(within(hold).getByRole("button", { name: "Review blocker for GitHub: mark widgets#15 blocked by widgets#12" })).toHaveAttribute("data-writes", "github");
+    expect(deps.querySelectorAll(".insp-dep")).toHaveLength(1);
+
+    const sug = within(deps).getByRole("button", { name: "Suggested links (2)" });
+    expect(within(deps).queryByText("widgets#16")).toBeNull();
+    await user.click(sug);
+    const group = within(deps).getByRole("group", { name: "Suggested links, 2 links" });
+    expect(group).toHaveTextContent("then this issue waits while the other one runs, and the flow queue never offers or launches the two together.");
+    expect(within(group).getByText("Edits the same files")).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "Ignore (board only): file overlap with widgets#16" })).toHaveAttribute("data-writes", "board");
+    expect(within(group).queryByText("widgets#14")).toBeNull();
+    await user.click(within(group).getByRole("button", { name: "Show 1 more link" }));
+    expect(within(group).getByText("This issue uses its code")).toBeInTheDocument();
+    expect(within(group).getByRole("button", { name: "Make blocker on GitHub: mark widgets#15 blocked by widgets#14" })).toHaveAttribute("data-writes", "github");
+    expect(d.querySelector(".insp-tag")?.textContent ?? "").not.toBe("code");
   });
 
   it("resolves a card to its ticket and shades that card", async () => {
