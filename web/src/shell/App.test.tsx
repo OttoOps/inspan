@@ -31,6 +31,10 @@ function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {})
   return { store, sources };
 }
 
+async function frames(n: number) {
+  for (let i = 0; i < n; i++) await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+}
+
 afterEach(() => setShortcutsOn(true));
 
 describe("App shell", () => {
@@ -270,6 +274,8 @@ describe("Board views", () => {
     expect(selected()).toHaveTextContent("New issues");
     await user.keyboard("gd");
     expect(selected()).toHaveTextContent("Dispatch");
+    await frames(1);
+    expect(document.activeElement?.closest("#view-dispatch")).not.toBeNull();
     (document.activeElement as HTMLElement).blur();
     await user.keyboard("3");
     expect(selected()).toHaveTextContent("Queue");
@@ -310,9 +316,6 @@ describe("Board views", () => {
     const user = userEvent.setup();
     const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "queue" }) });
     await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));
-    const frames = async (n: number) => {
-      for (let i = 0; i < n; i++) await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
-    };
     await user.click(screen.getByRole("link", { name: "Skip to Launch routing" }));
     await frames(2);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Show launch routing" }));
@@ -399,6 +402,7 @@ describe("Board views", () => {
     const dismissedIssues = [newIssue("n3", "acme/ledger", 3, { dismissed: true }), newIssue("n4", "acme/widgets", 4, { dismissed: true })];
     await act(async () => sources.last().emit("state", { ...withIssues(), dismissedIssues }));
     await user.keyboard("2");
+    await frames(1);
     await user.click(screen.getByRole("button", { name: "Show 2 dismissed issues" }));
     const pane = document.querySelector<HTMLElement>('[data-pane="newIssues"]')!;
     expect(pane.querySelector(".pane-bar")).toHaveTextContent("2 dismissed");
