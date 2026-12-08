@@ -760,7 +760,19 @@ impl GhLink {
         let link = links.join("gh");
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_inspan"), &link).unwrap();
         let fake = real.join("gh");
-        std::fs::write(&fake, "#!/bin/sh\necho \"token=${GH_TOKEN:-none} args=$*\"\n").unwrap();
+        let script = format!(
+            concat!(
+                "#!/bin/sh\n",
+                "dir=\"${{GH_CONFIG_DIR:-/nonexistent}}\"\n",
+                "case \"$1 $2\" in\n",
+                "\"reference \") [ -n \"$GH_FAKE_BROKEN\" ] && exit 1; cat '{}' \"$dir/reference.md\" 2>/dev/null; exit 0;;\n",
+                "\"alias list\") cat \"$dir/aliases.yml\" 2>/dev/null; exit 0;;\n",
+                "esac\n",
+                "echo \"token=${{GH_TOKEN:-none}} args=$*\"\n",
+            ),
+            GH_REFERENCE
+        );
+        std::fs::write(&fake, script).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut paths = vec![links, real];
@@ -1077,70 +1089,6 @@ fn gh_arguments_name_the_owner() {
     ] {
         assert!(!own_login_command(&args(command)), "{command:?}");
     }
-    let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n    issue foo:bar: '!gh issue list'\n    \"pr x: y\": pr list\n# note\nhttp_unix_socket:\n    x: y\n";
-    let aliases = inspan::agent_github::alias_keys(config);
-    assert_eq!(aliases, ["co", "issue mine", "issue foo:bar", "pr x: y"]);
-    assert!(inspan::agent_github::alias_command(&args(&["issue", "foo:bar"]), &aliases));
-    assert!(inspan::agent_github::alias_command(&args(&["issue", "mine", "-L", "5"]), &aliases));
-    assert!(!inspan::agent_github::alias_command(&args(&["issue", "list"]), &aliases));
-    assert!(!inspan::agent_github::alias_command(&args(&["issue"]), &aliases));
-    let escaped = inspan::agent_github::alias_keys(concat!(
-        "aliases:\n",
-        "    issue foo\\:bar: '!gh issue list'\n",
-        "    issue sp\\ ace: '!echo'\n",
-        "    issue \"q r\": '!echo'\n",
-        "    issue 'm n': '!echo'\n",
-        "    \"issue t\\\\\\tu\": '!echo'\n",
-        "    'it''s x': '!echo'\n",
-        "    'issue how\\:to # comment': '!echo'\n",
-        "    \"issue ff\\\\\\fx\": '!echo'\n",
-        "    \"issue a\\fb\\x41\\u00e9\": '!echo'\n",
-        "    ? \"issue\\rcr\\\\:x\"\n",
-        "    : '!echo'\n",
-        "    ? |-\n",
-        "        issue\n",
-        "        nl\\:x\n",
-        "    : '!echo'\n",
-        "    ? |4-\n",
-        "          issue\n",
-        "          nl3\\:z\n",
-        "    : '!echo'\n",
-    ));
-    assert_eq!(
-        escaped,
-        [
-            r"issue foo\:bar",
-            r"issue sp\ ace",
-            r#"issue "q r""#,
-            "issue 'm n'",
-            "issue t\\\tu",
-            "it's x",
-            r"issue how\:to # comment",
-            "issue ff\\\x0cx",
-            "issue a\x0cbA\u{e9}",
-            "issue\rcr\\:x",
-            "issue\nnl\\:x",
-            "issue\nnl3\\:z",
-        ]
-    );
-    for command in [
-        &["issue", "foo:bar"][..],
-        &["issue", "sp"],
-        &["issue", "q"],
-        &["issue", "m", "-L", "5"],
-        &["issue", "t\tu"],
-        &["issue", "how:to"],
-        &["issue", "ff\x0cx"],
-        &["issue", "a\x0cbA\u{e9}"],
-        &["issue", "cr:x"],
-        &["issue", "nl:x"],
-        &["issue", "nl3:z"],
-    ] {
-        assert!(inspan::agent_github::alias_command(&args(command), &escaped), "{command:?}");
-    }
-    for command in [&["issue", "foo"][..], &["issue", "sp ace"], &["issue", "q r"], &["issue", "t"]] {
-        assert!(!inspan::agent_github::alias_command(&args(command), &escaped), "{command:?}");
-    }
     assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
     assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
     assert!(!own_login_command(&args(&["pr", "list"])));
@@ -1396,6 +1344,266 @@ async fn the_credential_helper_stays_out_of_a_checkout_with_two_owners() {
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
 }
 
+const GH_REFERENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/gh-2.106.1-help-reference.md");
+
+fn alias_node(path: &str, expansion: &str) -> String {
+    alias_node_at(path.split(' ').count(), path, expansion)
+}
+
+fn alias_node_at(depth: usize, path: &str, expansion: &str) -> String {
+    let depth = "#".repeat(depth + 1);
+    let kind = if expansion.starts_with('!') { "Shell alias" } else { "Alias" };
+    format!("{depth} gh {path}\n\n{kind} for {expansion:?}\n\n")
+}
+
+fn gh_commands(nodes: &str) -> Vec<inspan::agent_github::GhCommand> {
+    let base = std::fs::read_to_string(GH_REFERENCE).unwrap();
+    inspan::agent_github::gh_reference(&format!("{base}{nodes}")).expect("the reference parses")
+}
+
+fn gh_config(aliases: &str, nodes: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("aliases.yml"), aliases).unwrap();
+    std::fs::write(dir.path().join("reference.md"), nodes).unwrap();
+    dir
+}
+
+fn words(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn built_in_aliases_resolve_to_their_commands() {
+    use inspan::agent_github::{own_login_command, resolve_aliases};
+    let commands = gh_commands("");
+    let resolve = |a: &[&str]| resolve_aliases(&words(a), &commands, &[]);
+    for (alias, canonical) in [
+        (&["agent", "list"][..], &["agent-task", "list"][..]),
+        (&["agents", "view", "1"], &["agent-task", "view", "1"]),
+        (&["ext", "ls"], &["extension", "list"]),
+        (&["extensions", "uninstall", "x"], &["extension", "remove", "x"]),
+        (&["cs", "ls"], &["codespace", "list"]),
+        (&["pr", "co", "3"], &["pr", "checkout", "3"]),
+        (&["pr", "new", "-t", "x"], &["pr", "create", "-t", "x"]),
+        (&["pr", "-R", "acme/widgets", "list"], &["pr", "-R", "acme/widgets", "list"]),
+        (&["-R", "acme/widgets", "pr", "view", "3"], &["-R", "acme/widgets", "pr", "view", "3"]),
+        (&["issue", "ls", "--", "co"], &["issue", "list", "--", "co"]),
+        (&["repo", "new", "acme/x"], &["repo", "create", "acme/x"]),
+        (&["repo", "autolink", "ls"], &["repo", "autolink", "list"]),
+        (&["secret", "remove", "X"], &["secret", "delete", "X"]),
+        (&["label", "ls"], &["label", "list"]),
+        (&["api", "repos/acme/ls"], &["api", "repos/acme/ls"]),
+    ] {
+        assert_eq!(resolve(alias), Some(words(canonical)), "{alias:?}");
+        assert_eq!(own_login_command(&resolve(alias).unwrap()), own_login_command(&words(canonical)), "{alias:?}");
+    }
+    assert_eq!(resolve(&["pr", "ls", "co"]), Some(words(&["pr", "list", "co"])), "only the command path resolves");
+    for unplaced in [
+        &[][..],
+        &["nope", "ls"],
+        &["pr"],
+        &["repo", "autolink"],
+        &["issue", "", "view", "1"],
+        &["pr", "-", "view", "1"],
+        &["pr", "-R", "acme/widgets", "ls"],
+        &["pr", "--add-assignee", "co", "edit", "3"],
+        &["pr", "--", "view"],
+    ] {
+        assert_eq!(resolve(unplaced), None, "a command the link cannot place: {unplaced:?}");
+    }
+}
+
+#[test]
+fn the_reference_parser_refuses_forms_it_cannot_read() {
+    use inspan::agent_github::{GhKind, gh_reference};
+    let base = std::fs::read_to_string(GH_REFERENCE).unwrap();
+    let commands = gh_reference(&base).unwrap();
+    let find = |path: &[&str]| commands.iter().find(|c| c.path == words(path)).cloned().unwrap();
+    assert_eq!(find(&["agent-task"]).aliases, ["agent-tasks", "agent", "agents"]);
+    assert_eq!(find(&["codespace", "list"]).aliases, ["ls"]);
+    assert_eq!(find(&["codespace", "ports", "forward"]).kind, GhKind::Command);
+    let with = gh_commands(&format!("{}{}", alias_node("pv", "pr view"), alias_node("issue sh", "!echo")));
+    assert!(with.iter().any(|c| c.path == words(&["pv"]) && c.kind == GhKind::Alias));
+    assert!(with.iter().any(|c| c.path == words(&["issue", "sh"]) && c.kind == GhKind::ShellAlias));
+    assert_eq!(gh_reference(""), None);
+    assert_eq!(gh_reference("# gh reference\n\n## gh issue <command>\n\nManage issues\n"), None, "no gh pr");
+    assert_eq!(gh_reference(&format!("{base}### gh nowhere sub\n\nx\n")), None, "a heading with no parent");
+    assert_eq!(gh_reference(&format!("{base}## hub pr\n\nx\n")), None, "a heading that is not gh's");
+    assert_eq!(gh_reference(&format!("{base}#### gh pr view\n\nx\n")), None, "a heading too deep for its words");
+    let no_short = gh_reference(&format!("{base}## gh zz\n\n## gh zy\n\nAlias for \"pr view\"\n")).unwrap();
+    assert!(no_short.iter().any(|c| c.path == words(&["zz"]) && c.kind == GhKind::Command));
+    assert!(no_short.iter().any(|c| c.path == words(&["zy"]) && c.kind == GhKind::Alias));
+    let aliases_only = gh_reference(&format!("{base}## gh zx\n\nAliases\n\ngh zw, gh zv\n\n")).unwrap();
+    assert!(aliases_only.iter().any(|c| c.path == words(&["zx"]) && c.aliases == ["zw", "zv"]));
+}
+
+#[test]
+fn gh_alias_list_reads_every_form_gh_prints() {
+    use inspan::agent_github::gh_alias_list;
+    let printed = concat!(
+        "bang: '!echo'\n",
+        "crlf: \"pr view\\r\\n--json x\"\n",
+        "ctl: \"pr view \\x01\"\n",
+        "? |\n",
+        "    folded key\n",
+        ": pr view\n",
+        "hash: 'pr view #x'\n",
+        "'issue a: b': issue view\n",
+        "issue foo\\:bar: '!gh issue list'\n",
+        "lead: '  pr view'\n",
+        "leadnl: |4-\n",
+        "\n",
+        "     pr view\n",
+        "? |-\n",
+        "    multi\n",
+        "    key\n",
+        ": pr view\n",
+        "quoteish: '''pr'' view'\n",
+        "tab: \"pr\\tview\"\n",
+        "trail: |\n",
+        "    pr view\n",
+        "trail2: |+\n",
+        "    pr view\n",
+        "\n",
+        "tru: \"true\"\n",
+        "uni: pr view \u{2713}\n",
+    );
+    let pairs = gh_alias_list(printed).unwrap();
+    let expected: Vec<(String, String)> = [
+        ("bang", "!echo"),
+        ("crlf", "pr view\r\n--json x"),
+        ("ctl", "pr view \x01"),
+        ("folded key\n", "pr view"),
+        ("hash", "pr view #x"),
+        ("issue a: b", "issue view"),
+        ("issue foo\\:bar", "!gh issue list"),
+        ("lead", "  pr view"),
+        ("leadnl", "\n pr view"),
+        ("multi\nkey", "pr view"),
+        ("quoteish", "'pr' view"),
+        ("tab", "pr\tview"),
+        ("trail", "pr view\n"),
+        ("trail2", "pr view\n\n"),
+        ("tru", "true"),
+        ("uni", "pr view \u{2713}"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(pairs, expected);
+    assert_eq!(gh_alias_list(""), Some(Vec::new()));
+    assert_eq!(gh_alias_list("{}\n"), Some(Vec::new()));
+    for unreadable in [
+        "- pv\n",
+        "pv: [pr, view]\n",
+        "pv: !!binary cHIgdmlldw==\n",
+        "pv: &a pr view\nx: *a\n",
+        "pv: pr view\n---\nco: pr checkout\n",
+        "pv: 'pr view\n",
+    ] {
+        assert_eq!(gh_alias_list(unreadable), None, "{unreadable:?}");
+    }
+}
+
+#[test]
+fn user_aliases_expand_to_the_commands_they_stand_for() {
+    use inspan::agent_github::resolve_aliases;
+    let defined = [
+        ("pv", "pr view"),
+        ("issue mine", "issue list --mention @me"),
+        ("sh", "!echo hi"),
+        ("issue foo\\:bar", "!gh issue list"),
+        ("multi", "pr view\n--json title"),
+        ("d", "pr diff $1 -R acme/widgets"),
+        ("chain", "pv"),
+        ("ping", "pong"),
+        ("pong", "ping"),
+        ("'q r'", "issue view"),
+        ("cut", "pr view 'unclosed"),
+        ("issue sh", "!echo"),
+        ("e", "issue '' sh"),
+        ("dash", "pr - view"),
+        ("assign", "pr --add-assignee co edit"),
+    ];
+    let nodes: String = defined
+        .iter()
+        .map(|(k, v)| match *k {
+            "issue foo\\:bar" => alias_node("issue foo:bar", v),
+            "'q r'" => alias_node_at(1, "q r", v),
+            k => alias_node(k, v),
+        })
+        .collect();
+    let commands = gh_commands(&nodes);
+    let mut aliases: Vec<(String, String)> = defined.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    aliases.push(("issue hidden".into(), "issue view".into()));
+    aliases.push(("agent foo".into(), "pr view".into()));
+    let resolve = |a: &[&str]| resolve_aliases(&words(a), &commands, &aliases);
+    assert_eq!(resolve(&["pv", "3"]), Some(words(&["pr", "view", "3"])));
+    assert_eq!(resolve(&["pv", "3", "-R", "acme/w"]), Some(words(&["pr", "view", "3", "-R", "acme/w"])));
+    assert_eq!(resolve(&["issue", "mine", "-L", "5"]), Some(words(&["issue", "list", "--mention", "@me", "-L", "5"])));
+    assert_eq!(resolve(&["multi", "3"]), Some(words(&["pr", "view", "--json", "title", "3"])));
+    assert_eq!(
+        resolve(&["d", "7", "x"]),
+        Some(words(&["pr", "diff", "7", "-R", "acme/widgets", "x"])),
+        "gh stops substituting once no $ is left, and appends the rest"
+    );
+    assert_eq!(resolve(&["d"]), None, "gh refuses an alias missing its $1");
+    assert_eq!(resolve(&["q", "1"]), Some(words(&["issue", "view", "1"])), "gh names the alias by its first word");
+    for stays in [
+        &["sh"][..],
+        &["sh", "x"],
+        &["issue", "foo:bar"],
+        &["ping"],
+        &["cut"],
+        &["issue", "hidden"],
+        &["agent", "foo"],
+        &["-R", "acme/w", "pv", "3"],
+        &["issue", "-R", "acme/w", "mine"],
+        &["--", "pv"],
+        &["chain", "3"],
+        &["e"],
+        &["dash"],
+        &["assign", "3"],
+        &["issue", "", "sh"],
+    ] {
+        assert_eq!(resolve(stays), None, "{stays:?}");
+    }
+    for key in ["pr", "'pr x'"] {
+        let shadow = [(key.to_string(), "!echo".to_string())];
+        assert_eq!(
+            resolve_aliases(&words(&["pr", "view", "3"]), &commands, &shadow),
+            None,
+            "a key whose name is a command's keeps the user login: {key}"
+        );
+    }
+    use inspan::agent_github::takes_a_probe;
+    for key in ["'reference x'", "'alias x'", "reference", "\\alias"] {
+        assert!(takes_a_probe(key), "{key}");
+    }
+    for key in ["alias x", "reference x", "pv", "references"] {
+        assert!(!takes_a_probe(key), "{key}");
+    }
+    let twice = [("pv".to_string(), "pr view".to_string()), ("'pv'".to_string(), "pr diff".to_string())];
+    assert_eq!(resolve_aliases(&words(&["pv"]), &commands, &twice), None, "two keys for one alias that disagree");
+    let unknown = gh_commands("## gh pv\n\nExtension pv\n\n### gh issue sh\n\nRuns a shell\n\n");
+    for command in [&["pv", "3"][..], &["issue", "sh"]] {
+        assert_eq!(
+            resolve_aliases(&words(command), &unknown, &aliases),
+            None,
+            "an alias key that matches a command the reference does not call an alias: {command:?}"
+        );
+    }
+    let extension = gh_commands("## gh zork\n\nExtension zork\n\n## gh zz\n\nAlias for \"zork\"\n\n");
+    let to_extension = [("zz".to_string(), "zork".to_string())];
+    for command in [&["zork", "list"][..], &["zz", "list"]] {
+        assert_eq!(
+            resolve_aliases(&words(command), &extension, &to_extension),
+            None,
+            "an extension, or an alias of one, keeps the user login: {command:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_gh_link_keeps_your_login_for_forms_the_app_may_not_serve() {
     let cli = Cli::new().await;
@@ -1416,9 +1624,15 @@ async fn the_gh_link_keeps_your_login_for_forms_the_app_may_not_serve() {
         assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{command:?}");
         assert!(err.is_empty(), "{command:?}: {err}");
     }
-    let gh_config = tempfile::tempdir().unwrap();
-    let config = "aliases:\n    issue foo\\:bar: '!gh issue list'\n    issue sp\\ ace: '!echo'\n    'issue how\\:to # c': '!echo'\n";
-    std::fs::write(gh_config.path().join("config.yml"), config).unwrap();
+    let gh_config = gh_config(
+        "issue foo\\:bar: '!gh issue list'\nissue sp\\ ace: '!echo'\n'issue how\\:to # c': '!echo'\n",
+        &[
+            alias_node("issue foo:bar", "!gh issue list"),
+            alias_node_at(2, "issue sp ace", "!echo"),
+            alias_node("issue how:to", "!echo"),
+        ]
+        .concat(),
+    );
     let with_config = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", gh_config.path().to_str().unwrap())];
     let (_, out, _) = gh.run(&cli, &["issue", "foo:bar"], &with_config).await;
     assert_eq!(out, "token=none args=issue foo:bar\n", "an escaped alias key still matches");
@@ -1426,6 +1640,20 @@ async fn the_gh_link_keeps_your_login_for_forms_the_app_may_not_serve() {
     assert_eq!(out, "token=none args=issue sp\n", "gh names the alias by the first word of its last token");
     let (_, out, _) = gh.run(&cli, &["issue", "how:to"], &with_config).await;
     assert_eq!(out, "token=none args=issue how:to\n", "a comment ends the alias key");
+    for command in [&["agent", "list"][..], &["agent-task", "list"]] {
+        let (_, out, err) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "a built-in alias routes as its command");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    let (_, out, err) = gh.run(&cli, &["pr", "list"], &[(THREAD, "thread-1"), ("GH_FAKE_BROKEN", "1")]).await;
+    assert_eq!(out, "token=none args=pr list\n", "a gh the link cannot ask keeps the user login");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("gh reference failed") && err.contains("your own GitHub login"), "{err}");
+    let probe_alias = self::gh_config("\"'reference x'\": '!echo taken'\n", "");
+    let probe_env = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", probe_alias.path().to_str().unwrap())];
+    let (_, out, err) = gh.run(&cli, &["pr", "list"], &probe_env).await;
+    assert_eq!(out, "token=none args=pr list\n", "an alias that can take a probe's name keeps the user login");
+    assert!(err.contains("can take the place of gh alias or gh reference"), "{err}");
     local_git(&gh.repo, &["remote", "set-url", "origin", "https://github.com/stranger/x.git"]);
     for local in ["acme/widgets", "../acme/widgets", "./acme/widgets"] {
         local_git(&gh.repo, &["remote", "add", "upstream", local]);
@@ -1709,16 +1937,43 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh skips a mark on a remote with no URL");
     git(&["config", "--remove-section", "remote.upstream"]);
-    let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/gadgets/pull/3"], &env).await;
-    assert_eq!(out, "token=none args=pv https://github.com/acme/gadgets/pull/3\n", "an alias keeps the user login");
-    let gh_config = tempfile::tempdir().unwrap();
-    std::fs::write(gh_config.path().join("config.yml"), "aliases:\n    issue mine: issue list --mention @me\n")
-        .unwrap();
+    let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/widgets/pull/3"], &env).await;
+    assert_eq!(
+        out, "token=none args=pv https://github.com/acme/widgets/pull/3\n",
+        "an unknown command keeps the user login"
+    );
+    let gh_config = gh_config(
+        "issue mine: issue list --mention @me\npv: pr view\n",
+        &[alias_node("issue mine", "issue list --mention @me"), alias_node("pv", "pr view")].concat(),
+    );
     let with_config = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", gh_config.path().to_str().unwrap())];
     let (_, out, _) = gh.run(&cli, &["issue", "mine"], &with_config).await;
-    assert_eq!(out, "token=none args=issue mine\n", "a nested alias keeps the user login");
+    assert_eq!(
+        out,
+        format!("token={} args=issue list --mention @me\n", Fake::token(1)),
+        "a nested alias routes, and runs, as its command"
+    );
+    let (_, out, _) = gh.run(&cli, &["pv", "3"], &with_config).await;
+    assert_eq!(out, format!("token={} args=pr view 3\n", Fake::token(1)), "an alias routes as its command");
+    let (_, out, _) = gh.run(&cli, &["pr", "co", "3"], &with_config).await;
+    assert_eq!(out, format!("token={} args=pr checkout 3\n", Fake::token(1)), "a built-in alias too");
+    let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/widgets/pull/3"], &with_config).await;
+    assert_eq!(out, format!("token={} args=pr view https://github.com/acme/widgets/pull/3\n", Fake::token(1)));
+    let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/gadgets/pull/3"], &with_config).await;
+    assert_eq!(
+        out, "token=none args=pv https://github.com/acme/gadgets/pull/3\n",
+        "the alias checks the repository its URL names"
+    );
     let (_, out, _) = gh.run(&cli, &["issue", "list"], &with_config).await;
     assert_eq!(out, format!("token={} args=issue list\n", Fake::token(1)));
+    if cfg!(target_os = "linux") {
+        let doubles = self::gh_config("big: pr view $1$1\n", &alias_node("big", "pr view $1$1"));
+        let doubles_env = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", doubles.path().to_str().unwrap())];
+        let branch = "a".repeat(100_000);
+        let (_, out, err) = gh.run(&cli, &["big", &branch], &doubles_env).await;
+        assert_eq!(out, format!("token=none args=big {branch}\n"), "an expansion the system cannot launch");
+        assert!(err.contains("could not start with the expanded command"), "{err}");
+    }
     git(&["remote", "add", "upstream", "ssh://git@github.com:22/acme/gadgets.git"]);
     git(&["config", "remote.upstream.gh-resolved", "base"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;

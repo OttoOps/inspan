@@ -163,8 +163,9 @@ That covers account commands such as `gh ssh-key` and `gh gist`,
 `gh repo create`, `fork` and `list`, `gh discussion`, whose URLs the link
 does not read, `gh label clone`, whose source repository the link does not
 check, the commands that start another program, such as `gh browse`,
-`gh copilot` and `gh extension`, `gh auth`, `gh config`, and every alias and
-extension. A command with a `--web` or `-w` argument anywhere, also inside
+`gh copilot` and `gh extension`, `gh auth`, `gh config`, and every
+extension. An alias of a command routes as that command, as described
+below. A command with a `--web` or `-w` argument anywhere, also inside
 bundled flags such as `-cw` and after `--`, runs with your own login too,
 because the browser's session decides what it can open. That includes
 `gh run list -w`, where `-w` names a workflow, and a `-w` given as the value
@@ -217,19 +218,57 @@ has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
 host other than github.com, and every one with a `--hostname` argument
 naming another host, wherever it appears. So do the `gh auth` and `gh config`
 commands, including `gh auth git-credential`, which git runs as a credential
-helper after inspan's own helper has decided. An alias that extends a routed
-command, such as `gh issue mine`, runs with your own login too, because the
-link does not follow what an alias expands to. The link reads aliases from
-`gh`'s `config.yml` and splits each key into words the way `gh` does, with
-its quotes, backslash escapes and `#` comments, so `issue foo\:bar` matches
-`gh issue foo:bar`. As in `gh`, the alias is named by the last word up to
-its first space, so `issue foo\ bar` matches `gh issue foo`. When one
+helper after inspan's own helper has decided. When one
 remote carries several `gh repo set-default` marks, the link uses the last,
 as `gh` does. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
 owner's installation without checking a repository. When a pull request or
 issue URL argument, or a `gh issue transfer` destination, names another
 repository of the same owner, the installation has to reach both.
+
+**Aliases route as the commands they stand for.** Before it routes a
+command, the link asks the `gh` on `PATH` for your aliases
+(`gh alias list`) and then for its commands (`gh reference`), on every call, so an alias you just set or an extension you just installed
+counts at once. A built-in alias resolves to its command: `gh agent` routes
+as `gh agent-task`, `gh ext` as `gh extension`, `gh pr co` as
+`gh pr checkout`. An alias you set, such as `pv: pr view` or
+`issue mine: issue list --mention @me`, expands the way `gh` expands it:
+`$1`, `$2` and so on take the arguments until no `$` is left, and the
+remaining arguments follow. The expanded command then goes through every
+rule above, so `gh pv https://github.com/OWNER/NAME/pull/3` checks
+`OWNER/NAME`. When the App's token goes with the command, the link runs
+`gh` with the expanded command and the built-in names, such as
+`gh pr view 3` for `gh pv 3`. If the system cannot start `gh` with the
+expanded command, for example because an alias repeats a long argument
+past the system's limit, the link prints one line on standard error and
+runs the command as you gave it, with your own login. These keep your own
+login:
+
+- a shell alias, one whose expansion starts with `!`, because it runs
+  another program;
+- an alias of an alias, because `gh` registers it only some of the time;
+- an extension, and an alias of one, which `gh reference` describes as
+  `Extension NAME`;
+- a command whose words match an alias key the link did not expand, such
+  as an alias `gh reference` does not list or does not call an alias, and
+  a key `gh` ignores because it names a command;
+- an alias, built-in or yours, whose name comes after an option or `--`,
+  such as `gh -R OWNER/NAME pv`, `gh issue -R OWNER/NAME mine` or
+  `gh pr -R OWNER/NAME ls`, because the link cannot tell whether the word
+  is the command or the option's value, as in
+  `gh pr --add-assignee co edit 3`;
+- a command the link cannot follow down to one of `gh`'s commands, such as
+  one with an empty or `-` argument among its command words, or a group
+  such as `gh pr` on its own;
+- two alias keys that name the same alias and expand differently, and an
+  expansion `gh` refuses, such as one missing its `$1`;
+- a command with an argument that is not valid UTF-8;
+- every command, after one line on standard error, when `gh alias list` or
+  `gh reference` fails, when the two together take over 10 seconds, or when
+  either prints something the
+  link cannot read, or when an alias key can take the name of `gh alias`
+  or `gh reference`, such as the single quoted word `'reference x'`, which
+  `gh` names `reference`.
 
 **Your own login stays the fallback.** In an agent session, `gh` and git use
 your own login, after one line on standard error, when:
