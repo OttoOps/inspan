@@ -537,6 +537,7 @@ Print that environment, and prepare the folders it names, with:
 ```sh
 inspan github-app reviewer-env
 inspan github-app reviewer-env --json
+inspan github-app reviewer-env --codex-args
 inspan github-app reviewer-env -- codex exec ...
 ```
 
@@ -556,12 +557,26 @@ It sets:
 - `INSPAN_REVIEWER=1`, which marks the process as a review thread.
 
 With a command after `--`, it runs that command in the environment instead
-of printing it, and runs nothing when it cannot prepare the folders.
+of printing it, and runs nothing when it cannot prepare the folders. When
+the command is `codex`, inspan also passes the `--codex-args` overrides
+ahead of the command's own arguments, so Codex's `shell_environment_policy`
+cannot drop the variables from the commands the reviewer runs, and starts
+nothing when the command's own arguments would.
 
 In T3 Code's settings, add a provider instance for each driver a reviewer
 runs on, such as a `codex-review` instance of the Codex driver, and give it
 these variables. `--json` prints them as the list T3 keeps in an instance's
 `environment`.
+
+A Codex instance needs one more setting. Codex does not hand its own
+environment to the shell commands its model runs: it builds theirs with
+its `shell_environment_policy`, and `inherit = "core"` or `"none"`, an
+`exclude` or an `include_only` there drops the variables above, so `gh` and
+git fall back to your own login. It also replays your login shell's
+exports over them. Only the policy's `set` entries survive both.
+`--codex-args` prints two `-c` arguments that pin the variables with `set`
+and clear `include_only`. Add them to the instance's **Launch arguments**
+in T3's settings (ADR 0047).
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
@@ -569,6 +584,22 @@ matches: every variable above set to its value, empty ones included, no
 variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, and an
 absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
 no other config.
+For a Codex instance it also checks that the agent's shell commands keep
+those variables. It reads the `shell_environment_policy` from
+`/etc/codex/config.toml`, the instance's CODEX_HOME `config.toml` (its
+CODEX_HOME path, shadow home, `CODEX_HOME` variable, the T3 server's
+`CODEX_HOME`, or `.codex` under the `HOME` Codex gets), the profile file a
+`--profile` launch argument selects, and the launch arguments' `-c`
+overrides, skipping the home's files when `--ignore-user-config` tells
+Codex to, taking `T3CODE_CODEX_LAUNCH_ARGS` from the instance's
+environment or the T3 server as T3 does. It accepts the instance only when
+the policy's `set` pins every variable above to its value. A Codex home T3
+manages, a `/etc/codex/requirements.toml` or `managed_config.toml` that
+sets the policy, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
+`CODEX_HOME` or `HOME` that is not an absolute path, no `CODEX_HOME` and no
+`HOME` (on Windows, no `CODEX_HOME`),
+or a T3 server environment inspan cannot read when one of those comes from
+it, leaves the instance out.
 It checks the environment T3 will start the agent with: when T3 runs
 under an administrator's managed policy (`/etc/t3code/policy.json`,
 `/Library/Application Support/T3Code/policy.json` on macOS, or
@@ -603,4 +634,11 @@ login; the reviewer reads the change from its checkout instead.
 The reviewer runs as you, so a command that reads a credential file by its
 path, such as `~/.config/gh/hosts.yml` or the App's private key, or one that
 puts your own git config back, still reaches it. A `gh` login kept in the
-system keyring stays reachable through the keyring.
+system keyring stays reachable through the keyring. For a Codex reviewer,
+inspan does not read Codex's project config (`.codex/config.toml` in a
+trusted checkout), enterprise cloud config or macOS managed preferences;
+the `--codex-args` overrides rank above the first two. Nor does it read your
+shell's startup files: Codex runs commands in your login shell, and a file
+such as zsh's `.zshenv` that exports `GH_TOKEN` or changes a reviewer
+variable overrides what `set` pins, as it would for any reviewer whose
+shell reads it.

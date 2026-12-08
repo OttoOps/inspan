@@ -707,13 +707,17 @@ impl Wf {
     }
 
     pub(crate) fn reviewer_instances(&self) -> Option<Vec<String>> {
+        self.reviewer_screen().map(|(free, _)| free)
+    }
+
+    pub(crate) fn reviewer_screen(&self) -> Option<(Vec<String>, BTreeMap<String, String>)> {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
         if !source.settings_are_the_servers() {
             tracing::warn!(
                 "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
                  inspan reads under T3CODE_HOME"
             );
-            return Some(Vec::new());
+            return Some((Vec::new(), BTreeMap::new()));
         }
         let policy = crate::reviewer_env::managed_policy();
         if let crate::reviewer_env::Policy::Unreadable(at) = &policy {
@@ -722,7 +726,7 @@ impl Wf {
                  instance's environment, and inspan cannot read it"
             );
         }
-        Some(crate::reviewer_env::credential_free(&source.instance_settings(), &policy))
+        Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &source.codex_host()))
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {

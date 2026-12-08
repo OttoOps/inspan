@@ -1,0 +1,589 @@
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use toml::{Table, Value as Toml};
+
+const CODEX_HOME: &str = "CODEX_HOME";
+const LAUNCH_ARGS_ENV: &str = "T3CODE_CODEX_LAUNCH_ARGS";
+const POLICY: &str = "shell_environment_policy";
+const DEFAULT_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
+#[cfg(not(windows))]
+const CORE: &[&str] =
+    &["PATH", "SHELL", "TMPDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "LOGNAME", "USER"];
+#[cfg(windows)]
+const CORE: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SHELL",
+    "COMSPEC",
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "USERNAME",
+    "USERDOMAIN",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "PROGRAMDATA",
+    "LOCALAPPDATA",
+    "APPDATA",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "POWERSHELL",
+    "PWSH",
+];
+
+/// What inspan knows of the machine a Codex reviewer starts on: Codex's
+/// system folder and the environment of the process that starts Codex (the
+/// T3 server, or inspan itself for `reviewer-env -- codex`). `Err` says why
+/// that environment cannot be read; a variable it would supply then makes the
+/// instance unjudgeable.
+#[derive(Clone, Debug)]
+pub struct CodexHost {
+    pub system_dir: Option<PathBuf>,
+    pub server_env: Result<BTreeMap<String, String>, String>,
+}
+
+impl Default for CodexHost {
+    fn default() -> CodexHost {
+        CodexHost { system_dir: None, server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])) }
+    }
+}
+
+const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME"];
+
+impl CodexHost {
+    pub fn production() -> CodexHost {
+        let server_env = match crate::t3_http::t3_server_pid() {
+            None => Err("inspan found no running T3 Code server".to_string()),
+            Some(pid) => SERVER_VARIABLES
+                .iter()
+                .filter_map(|name| {
+                    crate::platform::process_env(pid, name).map(|v| v.map(|v| (name.to_string(), v))).transpose()
+                })
+                .collect::<anyhow::Result<_>>()
+                .map_err(|e| format!("{e:#}")),
+        };
+        CodexHost { system_dir: Some(system_dir()), server_env }
+    }
+
+    pub fn local() -> CodexHost {
+        let server_env =
+            SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
+        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env) }
+    }
+}
+
+#[cfg(windows)]
+fn system_dir() -> PathBuf {
+    let data = std::env::var_os("ProgramData").map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from);
+    data.join("OpenAI").join("Codex")
+}
+
+#[cfg(not(windows))]
+fn system_dir() -> PathBuf {
+    PathBuf::from("/etc/codex")
+}
+
+struct Launch<'a> {
+    config: &'a Value,
+    environment: &'a Value,
+    host: &'a CodexHost,
+    managed: bool,
+}
+
+impl Launch<'_> {
+    fn instance_var(&self, name: &str) -> Result<Option<Option<String>>, String> {
+        let entries = self.environment.as_array().map(Vec::as_slice).unwrap_or_default();
+        match entries.iter().rev().find(|e| e["name"].as_str().is_some_and(|n| same_name(n, name))) {
+            None => Ok(None),
+            Some(e) => match e["value"].as_str() {
+                Some(v) => Ok(Some(Some(v.to_string()))),
+                None => Err(format!("its {name} is a secret inspan cannot read")),
+            },
+        }
+    }
+
+    fn server_var(&self, name: &str) -> Result<Option<String>, String> {
+        if self.managed && name == LAUNCH_ARGS_ENV {
+            return Ok(None);
+        }
+        match &self.host.server_env {
+            Ok(env) => Ok(env.get(name).cloned()),
+            Err(why) => Err(format!(
+                "{why}, so inspan cannot tell whether the T3 server's {name} changes this instance; set {name} in the instance's environment"
+            )),
+        }
+    }
+
+    fn var(&self, name: &str) -> Result<Option<String>, String> {
+        match self.instance_var(name)? {
+            Some(value) => Ok(value),
+            None => self.server_var(name),
+        }
+    }
+
+    fn setting(&self, key: &str) -> Option<&str> {
+        self.config[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    fn launch_args(&self) -> Result<String, String> {
+        let over = self.var(LAUNCH_ARGS_ENV)?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        Ok(over.unwrap_or_else(|| self.setting("launchArgs").unwrap_or_default().to_string()))
+    }
+
+    fn expand(&self, path: &str) -> Result<PathBuf, String> {
+        let home = || {
+            self.server_var("HOME")?
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("inspan cannot find the home folder {path} names"))
+        };
+        let out = match path {
+            "~" => home()?,
+            p if p.starts_with("~/") || p.starts_with("~\\") => home()?.join(&p[2..]),
+            p => PathBuf::from(p),
+        };
+        if out.is_absolute() {
+            Ok(lexical(&out))
+        } else {
+            Err(format!("its Codex home {path} is not an absolute path"))
+        }
+    }
+
+    fn homes(&self) -> Result<Vec<PathBuf>, String> {
+        let shadow = self.setting("shadowHomePath");
+        let shared = match (self.setting("homePath"), shadow) {
+            (Some(p), _) => Some(self.expand(p)?),
+            (None, Some(_)) => Some(self.expand("~/.codex")?),
+            (None, None) => match self.var(CODEX_HOME)?.filter(|h| !h.is_empty()) {
+                Some(p) if Path::new(&p).is_absolute() => Some(PathBuf::from(p)),
+                Some(p) => return Err(format!("its {CODEX_HOME} {p:?} is not an absolute path")),
+                None if cfg!(windows) => {
+                    return Err(format!(
+                        "it sets no {CODEX_HOME}, and inspan cannot read the Windows profile Codex falls back to"
+                    ));
+                }
+                None => match self.var("HOME")?.filter(|h| !h.is_empty()) {
+                    Some(h) if Path::new(&h).is_absolute() => Some(lexical(&Path::new(&h).join(".codex"))),
+                    Some(h) => return Err(format!("its HOME {h:?} is not an absolute path")),
+                    None => return Err(format!("neither {CODEX_HOME} nor HOME names its Codex home")),
+                },
+            },
+        };
+        let mut homes = Vec::new();
+        if let Some(shadow) = shadow {
+            homes.push(self.expand(shadow)?);
+        }
+        homes.extend(shared);
+        Ok(homes)
+    }
+}
+
+fn lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The environment a Codex shell command gets (`inherited`), and the part of
+/// it the policy's `set` pins (`pinned`). Codex replays a login shell's
+/// exports over inherited values, and only `set` entries win after that.
+pub struct Shell {
+    pub inherited: Value,
+    pub pinned: Value,
+}
+
+pub fn shell_environment(
+    config: &Value,
+    environment: &Value,
+    managed: bool,
+    host: &CodexHost,
+) -> Result<Shell, String> {
+    if config["setupMode"] == json!("managed") {
+        return Err(format!("T3 manages its Codex home, so inspan cannot read the {POLICY} its shell commands get"));
+    }
+    let launch = Launch { config, environment, host, managed };
+    judge_layers(&launch.homes()?, &tokenize(&launch.launch_args()?), environment, host)
+}
+
+pub fn command_shell_environment(args: &[String], environment: &Value, host: &CodexHost) -> Result<Shell, String> {
+    let launch = Launch { config: &Value::Null, environment, host, managed: false };
+    judge_layers(&launch.homes()?, args, environment, host)
+}
+
+fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host: &CodexHost) -> Result<Shell, String> {
+    let Args { overrides, profile, ignore_user_config } = parse_args(tokens);
+    let homes = if ignore_user_config { &[][..] } else { homes };
+    if let Some(dir) = &host.system_dir {
+        for name in ["requirements.toml", "managed_config.toml"] {
+            let path = dir.join(name);
+            if read(&path)?.is_some_and(|t| t.contains_key(POLICY)) {
+                return Err(format!("{} sets {POLICY}, which inspan does not judge", path.display()));
+            }
+        }
+    }
+    let mut merged = Toml::Table(Table::new());
+    let mut layers: Vec<PathBuf> = host.system_dir.iter().map(|d| d.join("config.toml")).collect();
+    layers.extend(find(homes, "config.toml"));
+    if let Some(profile) = profile {
+        layers.extend(find(homes, &format!("{profile}.config.toml")));
+    }
+    for path in layers {
+        if let Some(table) = read(&path)? {
+            merge(&mut merged, Toml::Table(table), &mut Vec::new());
+        }
+    }
+    merge(&mut merged, overrides, &mut Vec::new());
+    let policy = ShellPolicy::parse(merged.get(POLICY))?;
+    Ok(Shell { inherited: policy.apply(environment), pinned: policy.apply(&json!([])) })
+}
+
+fn find(homes: &[PathBuf], name: &str) -> Option<PathBuf> {
+    homes.iter().map(|h| h.join(name)).find(|p| p.exists())
+}
+
+fn read(path: &Path) -> Result<Option<Table>, String> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("inspan cannot read {} ({e})", path.display())),
+        Ok(text) => {
+            text.parse::<Table>().map(Some).map_err(|e| format!("{} is not TOML ({})", path.display(), e.message()))
+        }
+    }
+}
+
+fn tokenize(input: &str) -> Vec<String> {
+    let chars: Vec<char> = input.chars().collect();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut quoted = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if c == '\\' && next.is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) => {
+                current.extend(next);
+                i += 1;
+            }
+            Some(_) => current.push(c),
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                quoted = true;
+            }
+            None if c.is_whitespace() => {
+                if !current.is_empty() || quoted {
+                    tokens.push(std::mem::take(&mut current));
+                    quoted = false;
+                }
+            }
+            None if c == '\\' && next.is_some_and(|n| n.is_whitespace() || n == '\'' || n == '"') => {
+                current.extend(next);
+                i += 1;
+            }
+            None => current.push(c),
+        }
+        i += 1;
+    }
+    if !current.is_empty() || quoted {
+        tokens.push(current);
+    }
+    tokens
+}
+
+struct Args {
+    overrides: Toml,
+    profile: Option<String>,
+    ignore_user_config: bool,
+}
+
+fn parse_args(tokens: &[String]) -> Args {
+    let mut layer = Toml::Table(Table::new());
+    let mut profile = None;
+    let mut ignore_user_config = false;
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = tokens[i].as_str();
+        if t == "--" {
+            break;
+        }
+        let value = |long: &str, short: &str| -> Option<(Option<String>, usize)> {
+            if t == long || t == short {
+                return Some((tokens.get(i + 1).cloned(), 2));
+            }
+            let attached = t
+                .strip_prefix(&format!("{long}="))
+                .or_else(|| t.strip_prefix(short).map(|r| r.strip_prefix('=').unwrap_or(r)));
+            attached.map(|v| (Some(v.to_string()), 1))
+        };
+        if let Some((v, step)) = value("--config", "-c") {
+            if let Some((key, raw)) = v.as_deref().and_then(|v| v.split_once('=')) {
+                let key = key.trim();
+                if !key.is_empty() {
+                    set_path(&mut layer, key, parse_value(raw.trim()));
+                }
+            }
+            i += step;
+        } else if let Some((v, step)) = value("--profile", "-p") {
+            profile = v.filter(|p| !p.is_empty());
+            i += step;
+        } else if t == "--ignore-user-config" {
+            ignore_user_config = true;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    Args { overrides: layer, profile, ignore_user_config }
+}
+
+fn parse_value(raw: &str) -> Toml {
+    format!("_x_ = {raw}")
+        .parse::<Table>()
+        .ok()
+        .and_then(|mut t| t.remove("_x_"))
+        .unwrap_or_else(|| Toml::String(raw.trim().trim_matches(|c| c == '"' || c == '\'').to_string()))
+}
+
+fn set_path(root: &mut Toml, path: &str, value: Toml) {
+    let segments: Vec<&str> = path.split('.').collect();
+    let mut current = root;
+    for (n, segment) in segments.iter().enumerate() {
+        if !current.is_table() {
+            *current = Toml::Table(Table::new());
+        }
+        let Toml::Table(table) = current else { unreachable!() };
+        if n + 1 == segments.len() {
+            table.insert(segment.to_string(), value);
+            return;
+        }
+        current = table.entry(segment.to_string()).or_insert_with(|| Toml::Table(Table::new()));
+    }
+}
+
+fn merge(base: &mut Toml, overlay: Toml, path: &mut Vec<String>) {
+    if path.len() == 1
+        && path[0] == POLICY
+        && let (Toml::Table(base), Toml::Table(overlay)) = (&mut *base, &overlay)
+    {
+        if overlay.contains_key("filters") {
+            base.remove("exclude");
+            base.remove("include_only");
+        } else if overlay.contains_key("exclude") || overlay.contains_key("include_only") {
+            base.remove("filters");
+        }
+    }
+    let filters = path.len() == 2 && path[0] == POLICY && path[1] == "filters";
+    match (base, overlay) {
+        (Toml::Table(base), Toml::Table(overlay)) => {
+            for (key, value) in overlay {
+                let key = if filters { key.to_lowercase() } else { key };
+                match base.get_mut(&key) {
+                    Some(existing) if existing.is_table() && value.is_table() => {
+                        path.push(key);
+                        merge(existing, value, path);
+                        path.pop();
+                    }
+                    _ => {
+                        base.insert(key, value);
+                    }
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+enum Inherit {
+    All,
+    Core,
+    None,
+}
+
+struct ShellPolicy {
+    inherit: Inherit,
+    ignore_default_excludes: bool,
+    exclude: Vec<String>,
+    set: Vec<(String, String)>,
+    include_only: Vec<String>,
+}
+
+impl ShellPolicy {
+    fn parse(value: Option<&Toml>) -> Result<ShellPolicy, String> {
+        let empty = Table::new();
+        let table = match value {
+            None => &empty,
+            Some(Toml::Table(t)) => t,
+            Some(_) => return Err(format!("its Codex config's {POLICY} is not a table")),
+        };
+        let bad = |field: &str| format!("its Codex config's {POLICY}.{field} is not one Codex reads");
+        let inherit = match table.get("inherit").map(|v| v.as_str()) {
+            None | Some(Some("all")) => Inherit::All,
+            Some(Some("core")) => Inherit::Core,
+            Some(Some("none")) => Inherit::None,
+            Some(_) => return Err(bad("inherit")),
+        };
+        let ignore_default_excludes = match table.get("ignore_default_excludes") {
+            None => true,
+            Some(v) => v.as_bool().ok_or_else(|| bad("ignore_default_excludes"))?,
+        };
+        let patterns = |field: &str| -> Result<Vec<String>, String> {
+            match table.get(field) {
+                None => Ok(Vec::new()),
+                Some(Toml::Array(items)) => {
+                    items.iter().map(|v| v.as_str().map(String::from).ok_or_else(|| bad(field))).collect()
+                }
+                Some(_) => Err(bad(field)),
+            }
+        };
+        let (mut exclude, mut include_only) = (patterns("exclude")?, patterns("include_only")?);
+        if let Some(filters) = table.get("filters") {
+            if table.contains_key("exclude") || table.contains_key("include_only") {
+                return Err(format!("its Codex config mixes {POLICY}.filters with exclude or include_only"));
+            }
+            for (pattern, action) in filters.as_table().ok_or_else(|| bad("filters"))? {
+                match action.as_str() {
+                    Some("include") => include_only.push(pattern.clone()),
+                    Some("exclude") => exclude.push(pattern.clone()),
+                    _ => return Err(bad("filters")),
+                }
+            }
+        }
+        let set = match table.get("set") {
+            None => Vec::new(),
+            Some(Toml::Table(t)) => t
+                .iter()
+                .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())).ok_or_else(|| bad("set")))
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err(bad("set")),
+        };
+        Ok(ShellPolicy { inherit, ignore_default_excludes, exclude, set, include_only })
+    }
+
+    fn apply(&self, environment: &Value) -> Value {
+        let name = |e: &Value| e["name"].as_str().unwrap_or_default().to_string();
+        let any = |n: &str, patterns: &[&str]| patterns.iter().any(|p| wildmatch(p, n));
+        let exclude: Vec<&str> = self.exclude.iter().map(String::as_str).collect();
+        let include_only: Vec<&str> = self.include_only.iter().map(String::as_str).collect();
+        let mut out: Vec<Value> = environment
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| match self.inherit {
+                Inherit::All => true,
+                Inherit::None => false,
+                Inherit::Core => CORE.iter().any(|c| c.eq_ignore_ascii_case(&name(e))),
+            })
+            .cloned()
+            .collect();
+        if !self.ignore_default_excludes {
+            out.retain(|e| !any(&name(e), DEFAULT_EXCLUDES));
+        }
+        out.retain(|e| !any(&name(e), &exclude));
+        for (key, value) in &self.set {
+            out.retain(|e| !same_name(&name(e), key));
+            out.push(json!({"name": key, "value": value}));
+        }
+        if !include_only.is_empty() {
+            out.retain(|e| any(&name(e), &include_only));
+        }
+        Value::Array(out)
+    }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
+}
+
+fn wildmatch(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.chars().flat_map(char::to_lowercase).collect();
+    let n: Vec<char> = name.chars().flat_map(char::to_lowercase).collect();
+    let (mut pi, mut ni, mut star, mut mark) = (0, 0, None, 0);
+    while ni < n.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == n[ni]) {
+            pi += 1;
+            ni += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ni;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ni = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|c| *c == '*')
+}
+
+pub fn overrides(variables: &[(String, String)]) -> [String; 2] {
+    let table: Table = variables.iter().map(|(k, v)| (k.clone(), Toml::String(v.clone()))).collect();
+    [format!("{POLICY}.set={}", Toml::Table(table)), format!("{POLICY}.include_only=[]")]
+}
+
+pub fn launch_arg(variables: &[(String, String)]) -> String {
+    let quote = |o: &str| {
+        if o.contains('\'') {
+            let escaped: String = o
+                .chars()
+                .flat_map(|c| if matches!(c, '"' | '\\' | '$' | '`') { vec!['\\', c] } else { vec![c] })
+                .collect();
+            format!("\"{escaped}\"")
+        } else {
+            format!("'{o}'")
+        }
+    };
+    overrides(variables).iter().map(|o| format!("-c {}", quote(o))).collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_match_like_codex() {
+        assert!(wildmatch("*TOKEN*", "gh_token"));
+        assert!(wildmatch("GH_?ONFIG_DIR", "GH_CONFIG_DIR"));
+        assert!(!wildmatch("GH_*", "GIT_CONFIG_GLOBAL"));
+        assert!(wildmatch("*", ""));
+    }
+
+    #[test]
+    fn launch_args_split_like_t3() {
+        let args = r#"-c 'a.b="x y"' --profile=rev -c"k=v" "-p" two\ words"#;
+        assert_eq!(tokenize(args), ["-c", r#"a.b="x y""#, "--profile=rev", "-ck=v", "-p", "two words"]);
+        let Args { overrides, profile, ignore_user_config } = parse_args(&tokenize(args));
+        assert_eq!(profile.as_deref(), Some("two words"));
+        assert_eq!(overrides["a"]["b"].as_str(), Some("x y"));
+        assert_eq!(overrides["k"].as_str(), Some("v"));
+        assert!(!ignore_user_config);
+        assert!(parse_args(&tokenize("exec --ignore-user-config")).ignore_user_config);
+    }
+
+    #[test]
+    fn the_printed_launch_arg_reads_back_as_the_variables() {
+        let vars = vec![("GH_TOKEN".to_string(), String::new()), ("GH_CONFIG_DIR".into(), "/s/it's \"gh\"".into())];
+        let layer = parse_args(&tokenize(&launch_arg(&vars))).overrides;
+        assert_eq!(layer[POLICY]["set"]["GH_TOKEN"].as_str(), Some(""));
+        assert_eq!(layer[POLICY]["set"]["GH_CONFIG_DIR"].as_str(), Some("/s/it's \"gh\""));
+    }
+}

@@ -57,6 +57,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 unicase = "2"
 webpki-roots = "1"
+toml = { version = "1", default-features = false, features = ["display", "parse", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

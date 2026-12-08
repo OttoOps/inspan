@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -5,6 +6,9 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
 use crate::github_app::REVIEWER_ENV;
+
+mod codex;
+pub use codex::CodexHost;
 
 pub const DIR: &str = "reviewer";
 const GH_DIR: &str = "gh";
@@ -136,6 +140,10 @@ fn git_helpers(config: &Path) -> Option<Vec<String>> {
 }
 
 pub fn leak(environment: &Value) -> Option<String> {
+    judge(environment)
+}
+
+fn judge(environment: &Value) -> Option<String> {
     let entries = environment.as_array().map(Vec::as_slice).unwrap_or_default();
     let mut seen = std::collections::BTreeSet::new();
     for name in entries.iter().filter_map(|e| e["name"].as_str()) {
@@ -284,11 +292,15 @@ pub fn effective_environment(instance: &Value, policy: &Value) -> Value {
         return instance["environment"].clone();
     }
     let locked = pin["locked"] == json!(true);
+    let launch_locked = locked && pin.get("launchArgs").is_some();
     let name = |e: &Value| variable_key(e["name"].as_str().unwrap_or_default());
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     for e in instance["environment"].as_array().into_iter().flatten() {
         let key = name(e);
+        if launch_locked && key == variable_key(LAUNCH_ARGS_OVERRIDE) {
+            continue;
+        }
         match pins.iter().find(|p| locked && name(p) == key) {
             None => out.push(e.clone()),
             Some(p) if !seen.contains(&key) => out.push(p.clone()),
@@ -300,20 +312,129 @@ pub fn effective_environment(instance: &Value, policy: &Value) -> Value {
     Value::Array(out)
 }
 
-pub fn credential_free(provider_instances: &Value, policy: &Policy) -> Vec<String> {
+pub fn codex_shell_environment(instance: &Value, environment: &Value, host: &CodexHost) -> Result<Value, String> {
+    codex::shell_environment(&instance["config"], environment, false, host).map(|s| s.inherited)
+}
+
+pub fn codex_launch_arg(state_dir: &Path) -> String {
+    codex::launch_arg(&variables(state_dir))
+}
+
+pub fn codex_cli_args(state_dir: &Path) -> Vec<String> {
+    codex::overrides(&variables(state_dir)).into_iter().flat_map(|o| ["-c".to_string(), o]).collect()
+}
+
+pub fn runs_codex(program: &str) -> bool {
+    Path::new(program).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("codex"))
+}
+
+pub fn codex_command_refusal(state_dir: &Path, args: &[String], host: &CodexHost) -> Option<String> {
+    let environment = t3_environment(state_dir);
+    match codex::command_shell_environment(args, &environment, host) {
+        Err(why) => Some(why),
+        Ok(shell) => judge(&shell.pinned).map(|why| format!("{PINNED} {why}")),
+    }
+}
+
+const PINNED: &str = "its Codex shell_environment_policy does not pin the reviewer environment with `set`, so its shell commands can lose it or get a login shell's exports instead:";
+const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
+
+fn effective_config(instance: &Value, policy: &Value) -> Value {
+    let driver = instance["driver"].as_str().unwrap_or_default();
+    let pin = &policy["limits"]["providers"]["instances"][driver];
+    let mut config = instance["config"].as_object().cloned().unwrap_or_default();
+    let pinned = |field: &str| pin.get(field).filter(|v| !v.is_null()).cloned();
+    let empty = |v: Option<&Value>| v.is_none_or(|v| v.is_null() || v == "" || v.as_array().is_some_and(Vec::is_empty));
+    let mut owned: Vec<&str> = Vec::new();
+    if !policy["limits"]["maxRuntimeMode"].is_null() {
+        owned.extend(["binaryPath", "launchArgs", "homePath", "shadowHomePath", "commandPath", "commandArgs"]);
+        if pin.is_object() {
+            owned.push("setupMode");
+        }
+    } else if pin.is_object() && pin["locked"] == json!(true) {
+        owned.extend(["binaryPath", "launchArgs"].into_iter().filter(|f| pin.get(f).is_some()));
+        owned.push("setupMode");
+        let home_locked = pin["environment"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == variable_key("CODEX_HOME")));
+        if home_locked {
+            owned.extend(["homePath", "shadowHomePath"]);
+        }
+    } else if pin.is_object() {
+        for field in ["binaryPath", "launchArgs"] {
+            if let Some(value) = pinned(field)
+                && empty(config.get(field))
+            {
+                config.insert(field.into(), value);
+            }
+        }
+    }
+    for field in &owned {
+        match pinned(field) {
+            Some(value) => config.insert(field.to_string(), value),
+            None => config.remove(*field),
+        };
+    }
+    Value::Object(config)
+}
+
+pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<String> {
+    let environment = effective_environment(instance, policy);
+    if let Some(why) = leak(&environment) {
+        return Some(why);
+    }
+    if instance["driver"].as_str() != Some("codex") {
+        return None;
+    }
+    let config = effective_config(instance, policy);
+    match codex::shell_environment(&config, &environment, !policy.is_null(), host) {
+        Err(why) => Some(why),
+        Ok(shell) => judge(&shell.pinned).map(|why| format!("{PINNED} {why}")),
+    }
+}
+
+pub fn refusals(provider_instances: &Value, policy: &Policy, host: &CodexHost) -> BTreeMap<String, String> {
     let doc = match policy {
-        Policy::None => &Value::Null,
         Policy::Doc(doc) => doc,
-        Policy::Unreadable(_) => return Vec::new(),
+        Policy::None | Policy::Unreadable(_) => &Value::Null,
     };
     provider_instances
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(_, i)| i["enabled"] != json!(false) && leak(&effective_environment(i, doc)).is_none())
-        .map(|(id, _)| id.clone())
+        .filter(|(_, i)| i["enabled"] != json!(false))
+        .filter_map(|(id, i)| {
+            let why = match policy {
+                Policy::Unreadable(at) => {
+                    Some(format!("T3 runs under a managed policy at {at}, which inspan cannot read"))
+                }
+                _ => refusal(i, doc, host),
+            };
+            why.map(|w| (id.clone(), w))
+        })
         .collect()
 }
 
-pub const SETUP_HINT: &str =
-    "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints";
+pub fn credential_free(provider_instances: &Value, policy: &Policy, host: &CodexHost) -> Vec<String> {
+    screen(provider_instances, policy, host).0
+}
+
+pub fn screen(
+    provider_instances: &Value,
+    policy: &Policy,
+    host: &CodexHost,
+) -> (Vec<String>, BTreeMap<String, String>) {
+    let refused = refusals(provider_instances, policy, host);
+    let free = provider_instances
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(id, i)| i["enabled"] != json!(false) && !refused.contains_key(*id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    (free, refused)
+}
+
+pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, and a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints";
