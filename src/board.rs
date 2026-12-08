@@ -2511,13 +2511,18 @@ impl Wf {
             (Some(a), Some(b)) => self.same_issue_slug(a, b),
             _ => l == label || issue.is_some_and(|a| self.same_issue_slug(a, l)),
         };
-        let moved = |l: &Link| l.identity.issue_node.as_deref().zip(node).is_some_and(|(a, b)| a != b);
+        let elsewhere = |a: Option<&str>| a.zip(node).is_some_and(|(a, b)| a != b);
+        let moved = |l: &Link| elsewhere(l.identity.issue_node.as_deref());
         let links = self.store.children(BOARD, true)?;
         if let Some(l) = links.iter().find(|l| same(&l.label, l.identity.issue.as_deref()) && !moved(l)) {
             bail!("{} is already on the board; close or finish it before launching it again", l.label);
         }
         let pending = self.store.pending_all()?;
-        if let Some(p) = pending.iter().find(|p| p.parent == BOARD && same(&p.label, p.identity.issue.as_deref())) {
+        if let Some(p) = pending.iter().find(|p| {
+            p.parent == BOARD
+                && same(&p.label, p.identity.issue.as_deref())
+                && !elsewhere(p.identity.issue_node.as_deref())
+        }) {
             bail!("{} was launched and has not joined yet; the board reports it if it never does", p.label);
         }
         if let Some((l, _)) = self.claimed_launches(own.as_slice()).iter().find(|(l, i)| same(l, Some(i))) {
