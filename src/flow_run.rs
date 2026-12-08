@@ -628,7 +628,7 @@ fn subs_read(g: &Graph, epic: &str) -> bool {
         }
         for s in &n.sub_issues {
             let Some(sub) = nodes.get(&s.to_ascii_lowercase()).copied() else { return false };
-            if !sub.tracked && sub.state != Some("closed") {
+            if sub.more_sub_issues || (!sub.tracked && sub.state != Some("closed")) {
                 return false;
             }
             if seen.insert(node_key(&sub.repo, sub.number)) && is_epic(sub, &nodes) {
@@ -2409,6 +2409,23 @@ mod tests {
         assert!(subs_read(&graph(gnode("acme/tools#20", "open", true, &[])), "acme/widgets#10"));
         assert!(subs_read(&graph(gnode("acme/tools#20", "closed", false, &[])), "acme/widgets#10"));
         assert!(!subs_read(&graph(gnode("acme/tools#20", "open", false, &[])), "acme/widgets#10"));
+    }
+
+    #[test]
+    fn a_nested_epic_with_unread_children_keeps_a_run_card_open() {
+        let mut nested = gnode("acme/widgets#11", "open", true, &["acme/widgets#12"]);
+        nested.more_sub_issues = true;
+        let g = Graph {
+            nodes: vec![
+                gnode("acme/widgets#10", "open", true, &["acme/widgets#11"]),
+                nested,
+                gnode("acme/widgets#12", "closed", true, &[]),
+            ],
+            edges: Vec::new(),
+            warnings: Vec::new(),
+            dismissed_edges: Vec::new(),
+        };
+        assert!(!subs_read(&g, "acme/widgets#10"));
     }
 
     #[test]
