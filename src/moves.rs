@@ -20,6 +20,8 @@ pub struct Offer {
     pub pool: String,
     pub instance_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reviewer: bool,
 }
 
 fn offered_key(thread: &str, run: &str) -> String {
@@ -79,8 +81,14 @@ impl Wf {
         let title = t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(thread).to_string();
         let label = link.as_ref().map_or(title.clone(), |l| l.label.clone());
         let url = t.link.clone().or_else(|| link.as_ref().and_then(|l| l.link.clone()));
-        let offer =
-            Offer { thread: thread.into(), run: run.into(), pool: pick.pool, instance_id: instance.into(), title };
+        let offer = Offer {
+            thread: thread.into(),
+            run: run.into(),
+            pool: pick.pool,
+            instance_id: instance.into(),
+            title,
+            reviewer: pick.reviewer,
+        };
         let mut failed = None;
         if policy == MoveOnLimit::Auto {
             match self.move_thread(None, &offer).await {
@@ -193,7 +201,7 @@ impl Wf {
         }
         let why = "is the member the thread stopped on";
         let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
-        let reviewer = self.store.pick_by_thread(old)?.is_some_and(|p| p.reviewer);
+        let reviewer = o.reviewer || self.store.pick_by_thread(old)?.is_some_and(|p| p.reviewer);
         let picked = self.pick_avoiding(&o.pool, Some(avoid), reviewer).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {

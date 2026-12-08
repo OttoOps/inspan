@@ -116,7 +116,7 @@ fn git_helpers(config: &Path) -> Option<Vec<String>> {
     let out = Command::new("git")
         .args(["config", "--file"])
         .arg(config)
-        .args(["--includes", "-z", "--get-regexp", r"^credential\..*helper$"])
+        .args(["--no-includes", "-z", "--get-regexp", r"^(credential\..*helper|include\..*|includeif\..*)$"])
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -178,7 +178,9 @@ pub fn leak(environment: &Value) -> Option<String> {
     }
     match git_helpers(Path::new(git)) {
         None => Some(format!("git cannot read {GIT_CONFIG_GLOBAL} {git}")),
-        Some(helpers) if !helpers.is_empty() => Some(format!("{GIT_CONFIG_GLOBAL} {git} names a credential helper")),
+        Some(helpers) if !helpers.is_empty() => {
+            Some(format!("{GIT_CONFIG_GLOBAL} {git} names a credential helper or includes other config"))
+        }
         Some(_) => None,
     }
 }
@@ -199,6 +201,29 @@ const POLICY_FILE: &str = "/etc/t3code/policy.json";
 const POLICY_PROFILE: &str = "/Library/Managed Preferences/com.t3tools.t3code.plist";
 
 pub fn managed_policy() -> Policy {
+    let runtime = crate::t3_http::t3_home().join("userdata").join("server-runtime.json");
+    let runtime = std::fs::read_to_string(runtime).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let modified = std::fs::metadata(POLICY_FILE).and_then(|m| m.modified()).ok();
+    loaded_policy(policy_on_disk(), modified, runtime.as_ref())
+}
+
+pub fn loaded_policy(disk: Policy, modified: Option<std::time::SystemTime>, runtime: Option<&Value>) -> Policy {
+    let Some(runtime) = runtime else { return disk };
+    let loaded = !runtime["managedPolicy"].is_null();
+    if loaded != !matches!(disk, Policy::None) {
+        return Policy::Unreadable(format!(
+            "{POLICY_FILE}, which is not the policy T3 loaded when it started; restart T3"
+        ));
+    }
+    let started = runtime["startedAt"].as_str().and_then(crate::clock::parse_ts);
+    let modified = modified.and_then(|m| jiff::Timestamp::try_from(m).ok());
+    if loaded && modified.is_some_and(|m| started.is_none_or(|s| m > s)) {
+        return Policy::Unreadable(format!("{POLICY_FILE}, which changed after T3 started; restart T3"));
+    }
+    disk
+}
+
+fn policy_on_disk() -> Policy {
     #[cfg(windows)]
     {
         let key = r"HKLM\SOFTWARE\Policies\T3Tools\T3Code";

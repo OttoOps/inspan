@@ -713,7 +713,7 @@ impl Wf {
                 "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
                  inspan reads under T3CODE_HOME"
             );
-            return None;
+            return Some(Vec::new());
         }
         let policy = crate::reviewer_env::managed_policy();
         if let crate::reviewer_env::Policy::Unreadable(at) = &policy {

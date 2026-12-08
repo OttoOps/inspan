@@ -1447,7 +1447,9 @@ async fn a_review_thread_moves_only_to_another_credential_free_member() {
 
     limit_stop_on(&h, &threads[0]);
     mark(&h).await;
-    let id = move_cards(&h)[0].id.clone();
+    let card = move_cards(&h)[0].clone();
+    assert!(card.offer.as_ref().is_some_and(|o| o.reviewer), "the offer keeps the restriction if the pick is pruned");
+    let id = card.id;
     let out = h.app.wf.answer(&id, "move").await.unwrap();
     assert_eq!(out["instanceId"], "codex-c", "{out}");
     assert!(out["reason"].as_str().unwrap().contains("codex-b runs with GitHub credentials"), "{out}");

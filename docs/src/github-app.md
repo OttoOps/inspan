@@ -357,7 +357,8 @@ these variables. `--json` prints them as the list T3 keeps in an instance's
 settings and returns `reviewerInstances`, the instances whose environment
 matches: every variable above set to its value, empty ones included, no
 variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, and an
-absolute `GIT_CONFIG_GLOBAL` whose helpers, with its includes, are none.
+absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
+no other config.
 It checks the environment T3 will start the agent with: when T3 runs
 under an administrator's managed policy (`/etc/t3code/policy.json`,
 `/Library/Application Support/T3Code/policy.json` on macOS, or
@@ -365,14 +366,16 @@ under an administrator's managed policy (`/etc/t3code/policy.json`,
 the policy's provider pins and `maxRuntimeMode` first, as T3 does. A
 policy inspan cannot read (a macOS configuration profile, the Windows
 registry, or a file it cannot parse) leaves no instance in the list. T3
-reads its policy when it starts, so restart T3 after an administrator
-changes it. With `INSPAN_T3_ORIGIN` naming a T3 server other than the one
-whose settings inspan reads, there is no list, and the review loop stops. It
+reads its policy when it starts and records it in `server-runtime.json`;
+when the file was added, removed or changed since then, the list is empty
+until T3 restarts. With `INSPAN_T3_ORIGIN` naming a T3 server other than
+the one whose settings inspan reads, the list is empty too. It
 chooses the reviewer only among those instances, and gives a `problem`
 when none runs the reviewer's model, so the review loop stops rather than
 start a reviewer with your login. `wf.pick` with `reviewer: true` picks
 only such pool members, and throws when inspan cannot read T3's settings.
-The pick records that it was for a reviewer, so a review thread that
+The pick, and any move offer made from it, records that it was for a
+reviewer, so a review thread that
 stops on a usage limit moves only to another such instance, and does not
 move at all when inspan cannot check one.
 
