@@ -7760,11 +7760,11 @@ async fn a_run_counts_a_member_whose_ticket_waits_on_a_person_as_blocked() {
 async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
     let cold = flowing(2);
     cold.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
-    assert!(cold.app.wf.flow_board().await.is_err(), "no cached view to fall back on");
+    assert!(cold.app.wf.flow_board(false).await.is_err(), "no cached view to fall back on");
 
     let h = flowing(2);
     issue(&h, REPO, 1, &[FLOW], 1);
-    let fresh = h.app.wf.flow_board().await.unwrap();
+    let fresh = h.app.wf.flow_board(false).await.unwrap();
     assert_eq!(fresh["stale"], false, "{fresh}");
     let synced = fresh["syncedAt"].clone();
     assert!(synced.is_string(), "{fresh}");
@@ -7773,13 +7773,13 @@ async fn the_board_flow_serves_the_last_good_view_as_stale_when_github_fails() {
 
     h.clock.advance_minutes(30);
     h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
-    let cached = h.app.wf.flow_board().await.unwrap();
+    let cached = h.app.wf.flow_board(false).await.unwrap();
     assert_eq!(cached["stale"], true, "{cached}");
     assert_eq!(cached["syncedAt"], synced);
     assert_eq!(labels(&cached["queue"]), ["widgets#1"]);
 
     h.github.clear_faults();
-    let again = h.app.wf.flow_board().await.unwrap();
+    let again = h.app.wf.flow_board(false).await.unwrap();
     assert_eq!(again["stale"], false);
     assert_ne!(again["syncedAt"], synced);
 }
@@ -7838,6 +7838,7 @@ async fn the_board_flow_never_serves_a_view_from_before_a_flow_write() {
     s.h.clock.advance_minutes(5);
     let removed = edge(json!({"action": "remove", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"})).await;
     assert_eq!(removed["status"], "removed", "{removed}");
+    s.h.clock.advance_minutes(1);
     down();
     let (st, cached) = get_flow().await;
     assert_eq!(st, 200, "{cached}");
@@ -7859,30 +7860,30 @@ async fn a_skip_or_a_peer_write_drops_the_last_good_flow_view() {
     let down = || h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
 
     let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
-    assert_eq!(labels(&h.app.wf.flow_board().await.unwrap()["queue"]), ["widgets#1", "widgets#2"]);
+    assert_eq!(labels(&h.app.wf.flow_board(false).await.unwrap()["queue"]), ["widgets#1", "widgets#2"]);
     h.app.wf.answer(&card, "skip").await.unwrap();
     down();
-    assert!(h.app.wf.flow_board().await.is_err(), "a skip drops the view from before it");
+    assert!(h.app.wf.flow_board(false).await.is_err(), "a skip drops the view from before it");
 
     h.github.clear_faults();
-    assert_eq!(labels(&h.app.wf.flow_board().await.unwrap()["queue"]), ["widgets#2"]);
+    assert_eq!(labels(&h.app.wf.flow_board(false).await.unwrap()["queue"]), ["widgets#2"]);
     let peer = h.peer();
     let args = json!({"action": "add", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"});
     assert!(peer.wf.edit_flow_edge(serde_json::from_value(args).unwrap()).await.unwrap().ok);
     down();
-    assert!(h.app.wf.flow_board().await.is_err(), "a write through another process drops the view from before it");
+    assert!(h.app.wf.flow_board(false).await.is_err(), "a write through another process drops the view from before it");
 
     h.github.clear_faults();
-    assert_eq!(h.app.wf.flow_board().await.unwrap()["maxTickets"], 1);
+    assert_eq!(h.app.wf.flow_board(false).await.unwrap()["maxTickets"], 1);
     let flow = json!({"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"});
     std::fs::write(h.dir.path().join("inspan-config.json"), json!({"maxTicketsTotal": 8, "flow": flow}).to_string())
         .unwrap();
     h.app.wf.reload_config().await.unwrap();
     down();
-    assert!(h.app.wf.flow_board().await.is_err(), "a flow config change drops the view from before it");
+    assert!(h.app.wf.flow_board(false).await.is_err(), "a flow config change drops the view from before it");
 
     h.github.clear_faults();
-    assert_eq!(h.app.wf.flow_board().await.unwrap()["free"], 2);
+    assert_eq!(h.app.wf.flow_board(false).await.unwrap()["free"], 2);
     std::fs::write(
         h.dir.path().join("inspan-config.json"),
         json!({"maxTicketsTotal": 8, "maxActiveWork": 3, "flow": flow}).to_string(),
@@ -7890,7 +7891,330 @@ async fn a_skip_or_a_peer_write_drops_the_last_good_flow_view() {
     .unwrap();
     h.app.wf.reload_config().await.unwrap();
     down();
-    assert!(h.app.wf.flow_board().await.is_err(), "a cap change drops the view from before it");
+    assert!(h.app.wf.flow_board(false).await.is_err(), "a cap change drops the view from before it");
+}
+
+fn scans(h: &H) -> usize {
+    h.github.operations().iter().filter(|op| *op == "flowIssues").count()
+}
+
+async fn one_scan(h: &H) -> usize {
+    let before = scans(h);
+    h.app.wf.flow(true).await.unwrap();
+    let one = scans(h) - before;
+    assert!(one > 0, "a flow scan reads the flow repos");
+    one
+}
+
+#[tokio::test]
+async fn concurrent_flow_reads_share_one_scan() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").gate(&gate));
+    let before = scans(&h);
+    let (views, ()) = within("the shared scan", async {
+        tokio::join!(futures_util::future::join_all((0..5).map(|_| h.app.wf.flow(true))), async {
+            gate.arrived().await;
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(scans(&h) - before, one, "five concurrent reads ran one scan");
+    for v in views {
+        assert_eq!(labels(&v.unwrap()["queue"]), ["widgets#1"]);
+    }
+
+    let before = scans(&h);
+    for _ in 0..3 {
+        h.app.wf.flow(true).await.unwrap();
+    }
+    assert_eq!(scans(&h) - before, 3 * one, "a read after a scan finished starts its own");
+}
+
+#[tokio::test]
+async fn a_failed_shared_scan_fails_every_joined_read_and_the_next_read_scans_again() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").gate(&gate));
+    h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+    let before = scans(&h);
+    let (views, ()) = within("the failed scan", async {
+        tokio::join!(futures_util::future::join_all((0..3).map(|_| h.app.wf.flow(true))), async {
+            gate.arrived().await;
+            gate.release();
+        })
+    })
+    .await;
+    let joined = scans(&h) - before;
+    for v in views {
+        assert!(format!("{:#}", v.unwrap_err()).contains("GitHub is down"));
+    }
+    let before = scans(&h);
+    assert!(h.app.wf.flow(true).await.is_err());
+    assert_eq!(joined, scans(&h) - before, "the joined reads shared the one failed scan");
+
+    h.github.clear_faults();
+    assert_eq!(labels(&h.app.wf.flow(true).await.unwrap()["queue"]), ["widgets#1"]);
+}
+
+#[tokio::test]
+async fn a_cancelled_shared_scan_hands_its_readers_to_a_new_one() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let before = scans(&h);
+    let leader = h.app.wf.flow(true);
+    let follower = h.app.wf.flow(true);
+    let (follower, ()) = within("the handed-over scan", async {
+        let mut leader = Box::pin(leader);
+        let mut follower = Box::pin(follower);
+        tokio::select! {
+            _ = &mut leader => panic!("the gated scan finished before its release"),
+            _ = gate.arrived() => {}
+        }
+        tokio::select! {
+            biased;
+            _ = &mut follower => panic!("the follower finished while the scan was parked"),
+            () = std::future::ready(()) => {}
+        }
+        drop(leader);
+        tokio::join!(follower, async {})
+    })
+    .await;
+    assert_eq!(labels(&follower.unwrap()["queue"]), ["widgets#1"]);
+    assert!(scans(&h) - before >= one, "the follower ran a scan of its own");
+    assert!(!gate.is_released(), "the follower did not wait on the cancelled scan");
+}
+
+#[tokio::test]
+async fn a_dropped_refresh_leaves_the_running_scan_joinable() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    h.app.wf.flow_board(false).await.unwrap();
+    h.clock.advance_minutes(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").gate(&gate));
+    let (passive, later) = within("the joined scan", async {
+        let mut passive = Box::pin(h.app.wf.flow_board(false));
+        let mut forced = Box::pin(h.app.wf.flow_board(true));
+        let mut later = Box::pin(h.app.wf.flow_board(false));
+        tokio::select! {
+            _ = &mut passive => panic!("the passive scan finished before its release"),
+            _ = gate.arrivals(1) => {}
+        }
+        tokio::select! {
+            _ = &mut forced => panic!("the forced scan finished before its release"),
+            _ = gate.arrivals(2) => {}
+        }
+        drop(forced);
+        tokio::select! {
+            _ = &mut later => panic!("the later read finished before the release"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+        }
+        assert_eq!(gate.count(), 2, "the later read joined the passive scan instead of starting one");
+        gate.release();
+        tokio::join!(passive, later)
+    })
+    .await;
+    assert_eq!(labels(&passive.unwrap()["queue"]), ["widgets#1"]);
+    assert_eq!(labels(&later.unwrap()["queue"]), ["widgets#1"]);
+}
+
+#[tokio::test]
+async fn a_worker_part_change_drops_the_cached_scan() {
+    let h = flowing(4);
+    issue(&h, REPO, 100, &[], 1);
+    issue(&h, REPO, 101, &[FLOW], 2);
+    issue(&h, REPO, 102, &[FLOW], 3);
+    h.fake.put(inspan::fake::thread("mcp:t101", "running", T0));
+    h.wf(
+        "mcp:t101",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#101", "role": "ticket", "issue": "acme/widgets#101",
+               "parentIssue": "acme/widgets#100", "part": "1/2"}),
+    )
+    .await;
+    let first = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(labels(&first["queue"]), ["widgets#102"], "{first}");
+
+    let params = h.app.wf.config().link_params("ticket", "worker").unwrap();
+    h.app
+        .store
+        .pending_put(&Pending {
+            parent: "mcp:overseer".into(),
+            label: "widgets#102".into(),
+            role: "worker".into(),
+            params,
+            at: T0.into(),
+            reported: false,
+            thread: None,
+            link: None,
+            project: None,
+            identity: inspan::store::Identity {
+                issue: Some("acme/widgets#102".into()),
+                parent_issue: Some("acme/widgets#100".into()),
+                part: Some("2/2".into()),
+                issue_node: None,
+            },
+            brief: None,
+            nudged: None,
+            unlinked: false,
+            launch: Default::default(),
+            launch_id: None,
+            profile: None,
+        })
+        .unwrap();
+    let after = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(labels(&after["blocked"]), ["widgets#102"], "a new part link drops the cached scan: {after}");
+}
+
+#[tokio::test]
+async fn the_board_flow_serves_a_recent_scan_with_fresh_cards() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+
+    let first = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(first["waitingByCause"]["personLaunchOffers"], 0, "{first}");
+    issue(&h, REPO, 2, &[FLOW], 2);
+    let card = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+
+    let before = scans(&h);
+    let cached = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(scans(&h), before, "a read inside the TTL serves the last scan");
+    assert_eq!(cached["syncedAt"], first["syncedAt"]);
+    assert_eq!(labels(&cached["queue"]), ["widgets#1"], "an edit made on GitHub waits for the TTL");
+    assert_eq!(cached["waitingByCause"]["personLaunchOffers"], 1, "cards are read fresh: {cached}");
+    assert!(h.app.wf.snapshot().unwrap()["cards"].as_array().unwrap().iter().any(|c| c["id"] == card.as_str()));
+
+    h.clock.advance_minutes(1);
+    let before = scans(&h);
+    let expired = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(scans(&h) - before, one, "a read past the TTL scans again");
+    assert_eq!(labels(&expired["queue"]), ["widgets#1", "widgets#2"]);
+}
+
+#[tokio::test]
+async fn refresh_one_on_the_board_flow_skips_the_cache() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+    let s = &crate::board::start(h).await;
+    let get = move |path: &'static str| async move {
+        let r = s.http.get(format!("{}{path}", s.base)).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+
+    let (st, _) = get("/api/flow").await;
+    assert_eq!(st, 200);
+    issue(&s.h, REPO, 2, &[FLOW], 2);
+    let before = scans(&s.h);
+    let (_, cached) = get("/api/flow").await;
+    assert_eq!((scans(&s.h) - before, labels(&cached["queue"])), (0, vec!["widgets#1".to_string()]));
+
+    let before = scans(&s.h);
+    let (st, fresh) = get("/api/flow?refresh=1").await;
+    assert_eq!(st, 200, "{fresh}");
+    assert_eq!(scans(&s.h) - before, one, "refresh=1 runs a new scan");
+    assert_eq!(labels(&fresh["queue"]), ["widgets#1", "widgets#2"]);
+
+    let before = scans(&s.h);
+    let (_, after) = get("/api/flow").await;
+    assert_eq!((scans(&s.h) - before, labels(&after["queue"]).len()), (0, 2), "the refreshed scan is cached");
+
+    for bad in ["/api/flow?refresh=yes", "/api/flow?refresh=0", "/api/flow?refresh=1&refresh=1", "/api/flow?x=1"] {
+        let (st, body) = get(bad).await;
+        assert_eq!(st, 400, "{bad}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn concurrent_board_flow_gets_run_one_scan() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let one = one_scan(&h).await;
+    h.clock.advance_minutes(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").gate(&gate));
+    let s = crate::board::start(h).await;
+    let before = scans(&s.h);
+    let get = || async {
+        let r = s.http.get(format!("{}/api/flow", s.base)).send().await.unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap())
+    };
+    let (views, ()) = within("the shared board scan", async {
+        tokio::join!(futures_util::future::join_all((0..5).map(|_| get())), async {
+            gate.arrived().await;
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(scans(&s.h) - before, one, "five concurrent board reads ran one scan");
+    for (st, v) in views {
+        assert_eq!((st, labels(&v["queue"])), (200, vec!["widgets#1".to_string()]));
+    }
+}
+
+#[tokio::test]
+async fn every_flow_mutation_drops_the_cached_scan() {
+    let h = flowing(4);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+    h.github.set_body(REPO, 3, "## Flow\n- Blocked by: #1\n");
+    let s = crate::board::start(h).await;
+    let post = |path: &'static str, body: Value| {
+        let http = s.http.clone();
+        let url = format!("{}{path}", s.base);
+        let (origin, csrf) = (s.base.clone(), s.csrf());
+        async move {
+            let r =
+                http.post(url).header("Origin", origin).header("X-Inspan-CSRF", csrf).json(&body).send().await.unwrap();
+            assert_eq!(r.status(), 200, "{path}");
+            r.json::<Value>().await.unwrap()
+        }
+    };
+    let queue = || async { labels(&s.get("/api/flow").await["queue"]) };
+    assert_eq!(queue().await, ["widgets#1", "widgets#2"]);
+
+    let mutations: Vec<(&str, Value)> = vec![
+        ("/api/flow/edge", json!({"action": "dismiss", "from": "acme/widgets#3", "to": "#1", "kind": "blockedBy"})),
+        ("/api/flow/edge", json!({"action": "add", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"})),
+        ("/api/flow/issue", json!({"issue": "acme/widgets#1", "priority": "high"})),
+        ("/api/flow/opt-in", json!({"issue": "acme/widgets#1", "on": false})),
+        ("/api/flow/sync-links", json!({})),
+    ];
+    for (i, (path, body)) in mutations.into_iter().enumerate() {
+        let n = 10 + i as u64;
+        issue(&s.h, REPO, n, &[FLOW], 10 + i as u32);
+        let label = format!("widgets#{n}");
+        assert!(!queue().await.contains(&label), "{path}: the GitHub edit waits for the TTL");
+        post(path, body).await;
+        assert!(queue().await.contains(&label), "{path}: the write dropped the cached scan");
+    }
+
+    issue(&s.h, REPO, 19, &[FLOW], 19);
+    assert!(!queue().await.contains(&"widgets#19".to_string()));
+    let args = json!({"action": "restore", "from": "acme/widgets#3", "to": "#1", "kind": "blockedBy"});
+    assert!(s.h.peer().wf.edit_flow_edge(serde_json::from_value(args).unwrap()).await.unwrap().ok);
+    assert!(queue().await.contains(&"widgets#19".to_string()), "a write through another process drops the cached scan");
+
+    issue(&s.h, REPO, 20, &[FLOW], 20);
+    assert!(!queue().await.contains(&"widgets#20".to_string()));
+    let started = result(&s.h.exec("async () => wf.flow.start({ lane: 'acme/widgets: Independent', slots: 1 })").await);
+    let run = started["run"]["id"].as_str().unwrap().to_string();
+    assert!(queue().await.contains(&"widgets#20".to_string()), "a run start drops the cached scan: {started}");
+
+    issue(&s.h, REPO, 21, &[FLOW], 21);
+    assert!(!queue().await.contains(&"widgets#21".to_string()));
+    result(&s.h.exec(&format!("async () => wf.flow.pause({{ run: '{run}' }})")).await);
+    assert!(queue().await.contains(&"widgets#21".to_string()), "a run pause drops the cached scan");
 }
 
 #[tokio::test]

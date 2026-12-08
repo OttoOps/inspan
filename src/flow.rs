@@ -17,7 +17,9 @@ use crate::flow_run::{FlowRun, NoticeReads, RunState, RunTarget, RunViews, plan_
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
+mod cache;
 mod scope;
+pub(crate) use cache::{Fresh, ScanCache};
 pub(crate) use scope::{ReadScope, RepoRead};
 
 pub const EXTERNAL: &str = "blocked: external";
@@ -505,6 +507,14 @@ struct SourceControlEdgesParts {
     analyzed_issues: HashSet<String>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
+}
+
+struct Built {
+    view: FlowView,
+    triage: Option<TriageSnapshot>,
+    run: Option<RunViews>,
+    at: String,
+    scan: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -4069,26 +4079,33 @@ impl Wf {
     }
 
     pub async fn flow(&self, with_graph: bool) -> Result<Value> {
-        Ok(serde_json::to_value(self.flow_view(with_graph).await?)?)
+        let built = self.flow_view_inner(with_graph, false, None, None, Fresh::Join).await?;
+        Ok(serde_json::to_value(built.view)?)
     }
 
     pub(crate) async fn flow_view(&self, with_graph: bool) -> Result<FlowView> {
-        Ok(self.flow_view_inner(with_graph, false, None, None).await?.0)
+        Ok(self.flow_view_inner(with_graph, false, None, None, Fresh::New).await?.view)
+    }
+
+    pub(crate) async fn flow_view_at(&self, fresh: Fresh) -> Result<(FlowView, String, u64)> {
+        let built = self.flow_view_inner(true, false, None, None, fresh).await?;
+        Ok((built.view, built.at, built.scan))
     }
 
     pub(crate) async fn flow_triage_snapshot(&self) -> Result<TriageSnapshot> {
-        let (_, snap, _) = self.flow_view_inner(true, true, None, None).await?;
-        snap.ok_or_else(|| anyhow!("flow graph unavailable"))
+        let built = self.flow_view_inner(true, true, None, None, Fresh::Join).await?;
+        built.triage.ok_or_else(|| anyhow!("flow graph unavailable"))
     }
 
     pub(crate) async fn flow_run_views(
         &self,
         target: &RunTarget,
         scope: Option<&ReadScope>,
+        fresh: Fresh,
     ) -> Result<(FlowView, RunViews)> {
-        let (view, _, run) = self.flow_view_inner(true, false, Some(target), scope).await?;
-        let run = run.ok_or_else(|| anyhow!("the flow is off: the config sets no flow.maxTickets"))?;
-        Ok((view, run))
+        let built = self.flow_view_inner(true, false, Some(target), scope, fresh).await?;
+        let run = built.run.ok_or_else(|| anyhow!("the flow is off: the config sets no flow.maxTickets"))?;
+        Ok((built.view, run))
     }
 
     async fn flow_view_inner(
@@ -4097,89 +4114,41 @@ impl Wf {
         capture_triage: bool,
         target: Option<&RunTarget>,
         scope: Option<&ReadScope>,
-    ) -> Result<(FlowView, Option<TriageSnapshot>, Option<RunViews>)> {
+        fresh: Fresh,
+    ) -> Result<Built> {
         let cfg = self.config().flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
         if !queue_enabled && !with_graph {
-            return Ok((
-                FlowView {
-                    enabled: false,
-                    launch: None,
-                    max_tickets: 0,
-                    max_tickets_total: self.config().max_tickets_total,
-                    active: 0,
-                    free: 0,
-                    running: Vec::new(),
-                    queue: Vec::new(),
-                    blocked: Vec::new(),
-                    skipped: Vec::new(),
-                    runs: Vec::new(),
-                    parent_held: HashSet::new(),
-                    held_blockers: Vec::new(),
-                    graph: None,
-                    rollups: Default::default(),
-                },
-                None,
-                None,
-            ));
+            return Ok(Built { view: self.flow_off_view(), triage: None, run: None, at: self.now(), scan: 0 });
         }
-        let mut reads = self.flow_reads(cfg.as_ref(), with_graph, scope).await?;
-        let tickets = self.stored_tickets()?;
-        let (closed, mut extra) = self.ticket_reads(&reads, &tickets, with_graph).await?;
-        let aliases = self.repo_aliases_snapshot();
-        reads.aliases = aliases;
-        let dismissed_rows = self.store.flow_dismissed_edges()?;
-        self.resolve_body_dependencies(&mut reads, &mut extra, with_graph, &dismissed_rows).await?;
-        let with_file_conflicts = with_graph || cfg.as_ref().is_some_and(|c| c.serialize_file_conflicts);
-        let sc = self
-            .resolve_source_control(
-                &mut reads,
-                &mut extra,
-                &closed,
-                SourceControlOpts { with_file_conflicts, with_code_deps: with_graph },
-                &dismissed_rows,
-            )
-            .await?;
-        let aliases = reads.aliases.clone();
-        let covered = reads.covered.clone();
-        let mut all = reads.reads.clone();
-        all.extend(extra);
-        self.note_read_titles(&all);
-        self.note_issue_nodes(&all);
-        self.note_ticket_nodes(&tickets, &all, &aliases);
-        self.refresh_run_nodes().await;
-        let tickets = placed_by_node(tickets, all.iter().map(|r| &r.issue));
+        let (scan, tickets) = if with_graph && scope.is_none() {
+            self.flow_scan_shared(fresh).await?
+        } else {
+            let tickets = self.stored_tickets()?;
+            (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)
+        };
+        let aliases = &scan.reads.aliases;
+        let covered = &scan.reads.covered;
+        let (closed, sc) = (&scan.closed, &scan.sc);
+        let tickets = placed_by_node(tickets, scan.all.iter().map(|r| &r.issue));
         let bodies = if capture_triage {
-            all.iter()
+            scan.all
+                .iter()
                 .filter(|r| r.state != Some("closed") && covered.contains(&r.issue.repo))
                 .map(|r| (node_key(&r.issue.repo, r.issue.number), r.body_text.clone()))
                 .collect()
         } else {
             BTreeMap::new()
         };
+        let reads = scan.reads.clone();
         let again = target.is_some().then(|| reads.clone());
         let mut view = match cfg.as_ref().filter(|c| c.queue_enabled()) {
-            Some(c) => self.flow_build(c, reads, tickets.clone(), &closed, &sc, Build::Read)?,
-            None => FlowView {
-                enabled: false,
-                launch: None,
-                max_tickets: 0,
-                max_tickets_total: self.config().max_tickets_total,
-                active: 0,
-                free: 0,
-                running: Vec::new(),
-                queue: Vec::new(),
-                blocked: Vec::new(),
-                skipped: Vec::new(),
-                runs: Vec::new(),
-                parent_held: HashSet::new(),
-                held_blockers: Vec::new(),
-                graph: None,
-                rollups: Default::default(),
-            },
+            Some(c) => self.flow_build(c, reads, tickets.clone(), closed, sc, Build::Read)?,
+            None => self.flow_off_view(),
         };
+        let at = scan.at.clone();
         if !with_graph {
-            return Ok((view, None, None));
+            return Ok(Built { view, triage: None, run: None, at, scan: scan.id });
         }
         let mut lists: BTreeMap<String, &'static str> = BTreeMap::new();
         for (name, list) in [("queue", &view.queue), ("skipped", &view.skipped)] {
@@ -4188,16 +4157,16 @@ impl Wf {
         lists.extend(view.blocked.iter().map(|b| (node_key(&b.issue.repo, b.issue.number), "blocked")));
         let mut g = graph(
             GraphInputs {
-                covered: &covered,
-                aliases: &aliases,
+                covered,
+                aliases,
                 tickets: &tickets,
                 lists: &lists,
-                sc: &sc,
+                sc,
                 opt_in: cfg.as_ref().and_then(|c| c.opt_in.as_ref()),
             },
-            all,
+            scan.all.clone(),
         );
-        g.dismissed_edges = dismissed_edges_for_graph_from(&dismissed_rows, &g, &covered, &aliases);
+        g.dismissed_edges = dismissed_edges_for_graph_from(&scan.dismissed, &g, covered, aliases);
         let triage = if capture_triage {
             let mut repo_trees: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for repo in &covered.all {
@@ -4218,14 +4187,34 @@ impl Wf {
                 let (members, pre) = crate::flow_run::target_members(&g, target)?;
                 let keys: HashSet<String> = members.iter().map(|m| m.key()).collect();
                 let epic = matches!(target, RunTarget::Epic { .. });
-                let forced = self.flow_build(c, reads, tickets, &closed, &sc, Build::Forced { keys: &keys, epic })?;
+                let forced = self.flow_build(c, reads, tickets, closed, sc, Build::Forced { keys: &keys, epic })?;
                 let conflicts = c.serialize_file_conflicts.then(|| sc.conflict_adj());
                 Some(RunViews { members, pre, forced, conflicts })
             }
             _ => None,
         };
         view.graph = Some(g);
-        Ok((view, triage, run))
+        Ok(Built { view, triage, run, at, scan: scan.id })
+    }
+
+    fn flow_off_view(&self) -> FlowView {
+        FlowView {
+            enabled: false,
+            launch: None,
+            max_tickets: 0,
+            max_tickets_total: self.config().max_tickets_total,
+            active: 0,
+            free: 0,
+            running: Vec::new(),
+            queue: Vec::new(),
+            blocked: Vec::new(),
+            skipped: Vec::new(),
+            runs: Vec::new(),
+            parent_held: HashSet::new(),
+            held_blockers: Vec::new(),
+            graph: None,
+            rollups: Default::default(),
+        }
     }
 
     async fn launch_blocked(

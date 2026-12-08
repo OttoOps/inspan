@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::board::{Card, STALL_THRESHOLD_MINS, parse_github_issue_only};
 use crate::clock::parse_ts;
-use crate::flow::{BlockedIssue, FlowView, GraphNode, canonicalize_repo, node_key};
+use crate::flow::{BlockedIssue, FlowView, Fresh, GraphNode, canonicalize_repo, node_key};
 use crate::flow_run::{RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, RunTarget, RunView};
 use crate::wf::Wf;
 
@@ -1158,22 +1158,22 @@ pub(crate) struct FlowLast {
     view: FlowView,
     at: String,
     writes: u64,
+    scan: u64,
 }
 
 impl Wf {
     pub(crate) async fn fresh_flow_view(&self) -> Result<FlowView> {
-        Ok(self.read_flow_view().await?.0)
+        Ok(self.read_flow_view(Fresh::Join).await?.0)
     }
 
-    async fn read_flow_view(&self) -> Result<(FlowView, String)> {
+    async fn read_flow_view(&self, fresh: Fresh) -> Result<(FlowView, String)> {
         let writes = self.store.flow_writes().ok();
-        let view = self.flow_view(true).await?;
-        let at = self.now();
+        let (view, at, scan) = self.flow_view_at(fresh).await?;
         let mut last = self.flow_last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(writes) = writes
-            && last.as_ref().is_none_or(|l| l.writes <= writes)
+            && last.as_ref().is_none_or(|l| (l.writes, l.scan) <= (writes, scan))
         {
-            *last = Some(FlowLast { view: view.clone(), at: at.clone(), writes });
+            *last = Some(FlowLast { view: view.clone(), at: at.clone(), writes, scan });
         }
         Ok((view, at))
     }
@@ -1186,8 +1186,9 @@ impl Wf {
         last.clone()
     }
 
-    pub async fn flow_board(&self) -> Result<Value> {
-        let (mut view, synced_at, stale) = match self.read_flow_view().await {
+    pub async fn flow_board(&self, refresh: bool) -> Result<Value> {
+        let fresh = if refresh { Fresh::New } else { Fresh::Cached };
+        let (mut view, synced_at, stale) = match self.read_flow_view(fresh).await {
             Ok((view, at)) => (view, at, false),
             Err(e) => match self.last_flow_view() {
                 Some(FlowLast { view, at, .. }) => {

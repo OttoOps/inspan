@@ -863,6 +863,8 @@ pick and a launch card take the same path, because both launch through
   runs, and reuses a read of a repository that is under a minute old. A
   preview that takes more than 6 seconds or fails launches the epic as a
   plain ticket. `wf.flow.preview` and starting a run read the whole flow.
+  `wf.flow.preview` reuses a whole-flow read under 20 seconds old when no
+  flow write came after it. Starting a run always reads the flow again.
 
 While an epic run is active or paused, its members stay in the queue when the
 epic or a nested epic has a ticket of its own. A lane run still leaves out the

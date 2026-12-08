@@ -1384,8 +1384,23 @@ async fn list_new_issues(State(web): State<Web>) -> Response {
     }
 }
 
-async fn get_flow(State(web): State<Web>) -> Response {
-    match web.app.wf.flow_board().await {
+fn refresh_query(query: Option<&str>) -> Result<bool, String> {
+    let mut refresh = false;
+    for pair in query.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
+        match pair.split_once('=') {
+            Some(("refresh", "1")) if !refresh => refresh = true,
+            _ => return Err("the only query parameter is refresh, once, as ?refresh=1".into()),
+        }
+    }
+    Ok(refresh)
+}
+
+async fn get_flow(State(web): State<Web>, uri: axum::http::Uri) -> Response {
+    let refresh = match refresh_query(uri.query()) {
+        Ok(r) => r,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.flow_board(refresh).await {
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => error(StatusCode::BAD_GATEWAY, web.app.t3.redact(format!("{e:#}"))),
     }
