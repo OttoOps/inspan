@@ -405,6 +405,12 @@ takes none of the sub-issues and launches no workers.
      `await wf.flow.start({ epic: "<owner>/<repo>#<n>" })`. Its start
      message follows; go to item 3 when it arrives.
    - "split serially": write the split below.
+   - `No flow run for epic ...`, inspan's own message: nothing is left for
+     a run to start, for the reasons it gives (most often each open
+     sub-issue already has its own ticket). Show the user an action line
+     with those reasons: `reply "split serially" to work the epic's
+     open sub-issues in this thread, or "close" to stop here`. "close"
+     runs step 5 items 6 and 7.
 3. **Post the split.** Read the run from `await wf.flow.runs()`. Post it as
    an issue comment through the Publishing section: the run id, each member
    with its status and what it waits on, and the nested epics the run goes
