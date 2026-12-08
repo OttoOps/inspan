@@ -2236,8 +2236,16 @@ ticket off the thread list in T3 with `t3_thread_organize` and `settle`. When
 T3 refuses that call, the ticket stays unsettled and the next watcher pass tries
 again; **Settle** on a row shows the error.
 
-A thread can settle itself through `execute` with
-`t3.thread_organize({ action: "settle" })`, with no `threadId` or its own. T3
+A workflow thread settles itself at the end of its work by calling T3's
+`t3_thread_organize` tool directly, with `settle` and no `threadId`, as its
+turn's last call, and T3 applies it when the turn ends. A failed turn, or a
+user message queued for the thread first, leaves it active. The role skills say to
+do it that way, and to use `execute` only when the direct tool is not listed.
+
+A thread can also settle itself through `execute` with
+`t3.call("t3_thread_organize", { action: "settle" })`, with no `threadId` or
+its own. inspan takes the caller from the `X-T3-Thread` header or the
+`execute` call's `thread` argument. T3
 refuses that mid-turn, so inspan records the settle with the turn's run,
 keeps it across a restart, and settles the thread at the first watcher pass
 after the turn ends. It drops the settle when the turn fails or is rolled back,

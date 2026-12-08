@@ -60,6 +60,22 @@ thread at every turn end, so a settled thread is not a finished one: only a
 The full code-mode guide, the board, and installing inspan:
 [codemode.md](codemode.md).
 
+## Organizing this thread
+
+A role pins, unpins and settles its own thread with the `t3_thread_organize`
+tool, called directly with no `threadId`, never through `execute`. Only a
+direct call tells T3 which thread is calling: through `execute`, a pin or
+unpin with no `threadId` fails with `target_required`. T3 holds a direct
+settle until the turn ends, so the settle is the turn's last call, after any
+`handoff` or `closed` message. A failed turn, or a user message queued for
+the thread before the settle lands, leaves the thread active.
+
+When the `t3_thread_organize` tool is not listed, skip any pin or unpin. A
+settle step then settles through `execute` instead, still as the turn's last
+call, with `t3.call("t3_thread_organize", { action: "settle" })`. inspan
+knows the calling thread there, holds the settle, and applies it once the
+turn ends.
+
 ## The link calls
 
 Run every call below inside `mcp__inspan__execute`, or pipe the same
