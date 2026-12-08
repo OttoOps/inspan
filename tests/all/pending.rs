@@ -66,6 +66,7 @@ fn record(at: &str) -> PickRecord {
         handle: None,
         thread: None,
         moved_from: None,
+        reviewer: false,
     }
 }
 

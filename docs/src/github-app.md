@@ -370,16 +370,24 @@ these variables. `--json` prints them as the list T3 keeps in an instance's
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
 matches: every variable above set to its value, empty ones included, no
-variable set twice, a `GH_CONFIG_DIR` with no `hosts.yml`, and a
-`GIT_CONFIG_GLOBAL` whose helpers, with its includes, are none. It
+variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, and an
+absolute `GIT_CONFIG_GLOBAL` whose helpers, with its includes, are none.
+It checks the environment T3 will start the agent with: when T3 runs
+under an administrator's managed policy (`/etc/t3code/policy.json`, or
+`/Library/Application Support/T3Code/policy.json` on macOS), inspan applies
+the policy's provider pins and `maxRuntimeMode` first, as T3 does. A
+policy inspan cannot read (a macOS configuration profile, the Windows
+registry, or a file it cannot parse) leaves no instance in the list. It
 chooses the reviewer only among those instances, and gives a `problem`
 when none runs the reviewer's model, so the review loop stops rather than
 start a reviewer with your login. `wf.pick` with `reviewer: true` picks
 only such pool members, and throws when inspan cannot read T3's settings.
-A thread that stopped on a usage limit while running on such an instance
-moves only to another such instance.
+The pick records that it was for a reviewer, so a review thread that
+stops on a usage limit moves only to another such instance, and does not
+move at all when inspan cannot check one.
 
-**Reading pull requests.** In a review thread the `gh` link mints a
+**Reading pull requests.** In a review thread, including one started with
+`reviewer-env -- <command>` outside T3, the `gh` link mints a
 read-only installation token for the repository, as
 [Route agents through the App](#route-agents-through-the-app) describes for
 other agents. Without an installation that reaches the repository, `gh`

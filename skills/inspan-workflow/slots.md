@@ -110,8 +110,16 @@ slot with its `modelSelection` (`null` when unset, so the review skill runs
 its reviewer on its own default). When `model` is a mixed pool with
 members of another driver than the caller's, its `modelSelection` carries
 `avoidDriver`, the caller's driver; pass it to
-`wf.pick({ pool, avoidDriver })` so the reviewer runs on another provider
-than the worker.
+`wf.pick({ pool, avoidDriver, reviewer })` so the reviewer runs on another
+provider than the worker.
+
+A reviewer runs with no GitHub credentials. In T3 the slot also returns
+`reviewerInstances`, the provider instances whose environment holds none
+(the one `inspan github-app reviewer-env` prints), and resolves the reviewer
+only onto one of them. A pool's `modelSelection` then carries
+`reviewer: true`: pass it to `wf.pick`, which then keeps only those
+members. When none of them runs the reviewer model, `modelSelection` is
+`null` and `problem` says how to set one up.
 
 `models.reviewer` can also be an ordered list of models and pools, a
 fallback chain. inspan reads the calling thread's model family (`claude`,
@@ -119,8 +127,8 @@ fallback chain. inspan reads the calling thread's model family (`claude`,
 of another family, comparing drivers where a family cannot be read. `model`
 is then that entry, with `chain`, `chosen`, `skipped` (each entry passed
 over, with its reason) and `reason`. A chosen pool's `modelSelection`
-carries `avoidFamily` and `avoidDriver`; pass what it carries to
-`wf.pick`. When every entry that can run shares the caller's family,
+carries `avoidFamily`, `avoidDriver` and `reviewer`; pass what it
+carries to `wf.pick`. When every entry that can run shares the caller's family,
 `model` is the first of them and `model.warning` says the review is not
 independent: note it in the review report. When none can run, `model` has
 a `problem` naming each entry's. The worker turns `model` and `args` into the review

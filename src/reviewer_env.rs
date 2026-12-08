@@ -32,12 +32,16 @@ const FIXED: &[(&str, &str)] = &[
 const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 const GIT_CONFIG_GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 
+fn reviewer_dir(state_dir: &Path) -> PathBuf {
+    std::path::absolute(state_dir).unwrap_or_else(|_| state_dir.to_path_buf()).join(DIR)
+}
+
 pub fn gh_config_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join(DIR).join(GH_DIR)
+    reviewer_dir(state_dir).join(GH_DIR)
 }
 
 pub fn git_config_global(state_dir: &Path) -> PathBuf {
-    state_dir.join(DIR).join(GITCONFIG)
+    reviewer_dir(state_dir).join(GITCONFIG)
 }
 
 pub fn variables(state_dir: &Path) -> Vec<(String, String)> {
@@ -55,16 +59,24 @@ pub fn t3_environment(state_dir: &Path) -> Value {
 }
 
 pub fn prepare(state_dir: &Path) -> Result<()> {
+    let dir = reviewer_dir(state_dir);
     let gh = gh_config_dir(state_dir);
-    std::fs::create_dir_all(&gh).with_context(|| format!("creating {}", gh.display()))?;
-    let dir = gh.parent().unwrap_or(&gh);
-    for d in [dir, gh.as_path()] {
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
+    }
+    for d in [dir.as_path(), gh.as_path()] {
+        match std::fs::create_dir(d) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(e).with_context(|| format!("creating {}", d.display()));
+            }
+            _ => {}
+        }
         let meta = std::fs::symlink_metadata(d).with_context(|| format!("reading {}", d.display()))?;
         if !meta.is_dir() {
             anyhow::bail!("{} is not a plain directory; remove it so inspan can create one", d.display());
         }
     }
-    restrict(dir, &gh)?;
+    restrict(&dir, &gh)?;
     if holds_gh_login(&gh) {
         anyhow::bail!("{} holds a gh login (hosts.yml); remove it so review threads have none", gh.display());
     }
@@ -150,11 +162,17 @@ pub fn leak(environment: &Value) -> Option<String> {
     }
     let gh = value(GH_CONFIG_DIR).filter(|v| !v.trim().is_empty());
     let Some(gh) = gh else { return Some(format!("{GH_CONFIG_DIR} is not set")) };
+    if !Path::new(gh).is_absolute() {
+        return Some(format!("{GH_CONFIG_DIR} {gh} is not an absolute path"));
+    }
     if holds_gh_login(Path::new(gh)) {
         return Some(format!("{GH_CONFIG_DIR} {gh} holds a gh login"));
     }
     let git = value(GIT_CONFIG_GLOBAL).filter(|v| !v.trim().is_empty());
     let Some(git) = git else { return Some(format!("{GIT_CONFIG_GLOBAL} is not set")) };
+    if !Path::new(git).is_absolute() {
+        return Some(format!("{GIT_CONFIG_GLOBAL} {git} is not an absolute path"));
+    }
     if !Path::new(git).is_file() {
         return Some(format!("{GIT_CONFIG_GLOBAL} {git} is not a file"));
     }
@@ -165,12 +183,97 @@ pub fn leak(environment: &Value) -> Option<String> {
     }
 }
 
-pub fn credential_free(provider_instances: &Value) -> Vec<String> {
+pub enum Policy {
+    None,
+    Doc(Value),
+    Unreadable(String),
+}
+
+#[cfg(target_os = "macos")]
+const POLICY_FILE: &str = "/Library/Application Support/T3Code/policy.json";
+#[cfg(not(any(windows, target_os = "macos")))]
+const POLICY_FILE: &str = "/etc/t3code/policy.json";
+#[cfg(target_os = "macos")]
+const POLICY_PROFILE: &str = "/Library/Managed Preferences/com.t3tools.t3code.plist";
+
+pub fn managed_policy() -> Policy {
+    #[cfg(windows)]
+    {
+        let key = r"HKLM\SOFTWARE\Policies\T3Tools\T3Code";
+        let status = Command::new("reg").args(["query", key]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        match status.map(|s| s.code()) {
+            Ok(Some(1)) => Policy::None,
+            Ok(Some(0)) => Policy::Unreadable(format!("registry key {key}")),
+            _ => Policy::Unreadable(format!("registry key {key}, which inspan cannot check")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        if Path::new(POLICY_PROFILE).exists() {
+            return Policy::Unreadable(POLICY_PROFILE.into());
+        }
+        match std::fs::read_to_string(POLICY_FILE) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::None,
+            Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(doc) if doc["settings"].get("providerInstances").is_some() => {
+                    Policy::Unreadable(format!("{POLICY_FILE}, whose settings set providerInstances"))
+                }
+                Ok(doc) => Policy::Doc(doc),
+                Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
+            },
+        }
+    }
+}
+
+fn variable_key(name: &str) -> String {
+    if cfg!(windows) { name.to_ascii_uppercase() } else { name.to_string() }
+}
+
+pub fn effective_environment(instance: &Value, policy: &Value) -> Value {
+    let driver = instance["driver"].as_str().unwrap_or_default();
+    let pin = &policy["limits"]["providers"]["instances"][driver];
+    let pins: Vec<Value> = pin["environment"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| json!({"name": e["name"], "value": e["value"]}))
+        .collect();
+    if !policy["limits"]["maxRuntimeMode"].is_null() {
+        return Value::Array(pins);
+    }
+    if !pin.is_object() {
+        return instance["environment"].clone();
+    }
+    let locked = pin["locked"] == json!(true);
+    let name = |e: &Value| variable_key(e["name"].as_str().unwrap_or_default());
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for e in instance["environment"].as_array().into_iter().flatten() {
+        let key = name(e);
+        match pins.iter().find(|p| locked && name(p) == key) {
+            None => out.push(e.clone()),
+            Some(p) if !seen.contains(&key) => out.push(p.clone()),
+            Some(_) => {}
+        }
+        seen.insert(key);
+    }
+    out.extend(pins.iter().filter(|p| !seen.contains(&name(p))).cloned());
+    Value::Array(out)
+}
+
+pub fn credential_free(provider_instances: &Value, policy: &Policy) -> Vec<String> {
+    let doc = match policy {
+        Policy::None => &Value::Null,
+        Policy::Doc(doc) => doc,
+        Policy::Unreadable(_) => return Vec::new(),
+    };
     provider_instances
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(_, i)| i["enabled"] != json!(false) && leak(&i["environment"]).is_none())
+        .filter(|(_, i)| i["enabled"] != json!(false) && leak(&effective_environment(i, doc)).is_none())
         .map(|(id, _)| id.clone())
         .collect()
 }

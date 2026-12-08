@@ -105,6 +105,14 @@ class RoleSkillTests(unittest.TestCase):
         for gone in ("resolve_reviewer", ".review-loop.json", "review-loop/config.json", "cbrip", "/home/", "~/"):
             self.assertNotIn(gone, text)
 
+    def test_review_loop_never_launches_a_reviewer_with_github_credentials(self):
+        text = " ".join((SKILLS / "review-loop" / "SKILL.md").read_text().split())
+        for part in ("wf.pick({ pool, avoidDriver, avoidFamily, reviewer })", "`reviewerInstances`",
+                     "`inspan github-app reviewer-env -- codex exec", "a slot call that fails is the blocker",
+                     "do not fall back to the built-in default there"):
+            self.assertIn(part, text)
+        self.assertNotIn("use the built-in default and say why", text)
+
     def test_review_loop_briefs_keep_the_reviewer_inside_cargo_lane(self):
         text = (SKILLS / "review-loop" / "SKILL.md").read_text()
         brief = text[text.index("Round 1 brief"):text.index("## 4. Answer findings")]
@@ -727,8 +735,8 @@ class WorkProfileTests(unittest.TestCase):
     def test_the_worker_hands_the_review_skill_its_model_and_args(self):
         review = self.flat(self.worker, "### Independent review")
         for token in ("`git diff --name-only <base>`", "`git ls-files --others --exclude-standard`",
-                      'await wf.slot("review", { files })', "`await wf.pick({ pool, avoidDriver, avoidFamily })`",
-                      "passing `avoidDriver` and `avoidFamily` only when the selection carries them",
+                      'await wf.slot("review", { files })', "`await wf.pick({ pool, avoidDriver, avoidFamily, reviewer })`",
+                      "passing `avoidDriver`, `avoidFamily` and `reviewer` only when the selection carries them",
                       "When `models.reviewer` is a list, `model` is the entry inspan chose",
                       "`provider=<instanceId> model=<model>`", "`effort=<value>`",
                       "**`args` set:** append it, as it is, after any model arguments",
@@ -790,8 +798,8 @@ class WorkProfileTests(unittest.TestCase):
             self.assertRegex(self.catalog_rs, rf"{re.escape(method)}\(input: \{{[^}}]*profile\?: string")
         self.assertIn("`wf.launchTicket`, `wf.dispatch`, `wf.init`, `wf.join` and `wf.openChild` take an optional `profile`",
                       text)
-        self.assertIn("avoidDriver?: string; avoidFamily?: string", self.catalog_rs)
-        self.assertIn("`wf.pick({ pool, avoidDriver?, avoidFamily? })`", text)
+        self.assertIn("avoidDriver?: string; avoidFamily?: string; reviewer?: boolean", self.catalog_rs)
+        self.assertIn("`wf.pick({ pool, avoidDriver?, avoidFamily?, reviewer? })`", text)
         self.assertIn("profile ${string}", self.catalog_rs)
         self.assertIn("`modelSource` is `profile <name>`", text)
         self.assertIn("`wf.slot(name, { repo?, instance?, skills?, files?, profile? })`", text)

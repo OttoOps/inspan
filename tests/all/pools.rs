@@ -1413,12 +1413,11 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_driver() {
 }
 
 #[tokio::test]
-async fn a_thread_on_a_credential_free_instance_moves_only_to_another() {
+async fn a_review_thread_moves_only_to_another_credential_free_member() {
     let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
                          {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"},
                          {"instanceId": "codex-c", "model": ASTRA, "effort": "xhigh"}]);
-    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}},
-                   "board": {"pool": "frontier"}});
+    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}}});
     let h = H::build(Vec::new(), Config::from_value(c).unwrap());
     h.fake.set_providers(vec![codex("codex-a"), codex("codex-b"), codex("codex-c")]);
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
@@ -1430,16 +1429,35 @@ async fn a_thread_on_a_credential_free_instance_moves_only_to_another() {
     let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env},
         "codex-b": {"driver": "codex"}, "codex-c": {"driver": "codex", "environment": env}}});
     std::fs::write(&settings, instances.to_string()).unwrap();
-    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
-    let ticket = launch(&h, 44).await;
-    assert_eq!(ticket["instanceId"], "codex-a", "{ticket}");
-    let old = ticket["thread"].as_str().unwrap().to_string();
-    limit_stop_on(&h, &old);
+    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings.clone()))));
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let launched = h
+            .exec(
+                "async () => { const p = await wf.pick({ pool: 'frontier', reviewer: true });
+                   const r = await t3.call('t3_thread_launch', { projectId: 'p-widgets', title: 'review', message: 'm',
+                     modelSelection: p.modelSelection });
+                   return wf.picked({ pick: p.pick, thread: r.threadId }); }",
+            )
+            .await;
+        let r = result(&launched);
+        assert_eq!(r["instanceId"], "codex-a", "{r}");
+        threads.push(r["thread"].as_str().unwrap().to_string());
+    }
+
+    limit_stop_on(&h, &threads[0]);
     mark(&h).await;
     let id = move_cards(&h)[0].id.clone();
     let out = h.app.wf.answer(&id, "move").await.unwrap();
     assert_eq!(out["instanceId"], "codex-c", "{out}");
     assert!(out["reason"].as_str().unwrap().contains("codex-b runs with GitHub credentials"), "{out}");
+
+    std::fs::write(&settings, "not json").unwrap();
+    limit_stop_on(&h, &threads[1]);
+    mark(&h).await;
+    let id = move_cards(&h)[0].id.clone();
+    let err = format!("{:#}", h.app.wf.answer(&id, "move").await.unwrap_err());
+    assert!(err.contains("without GitHub credentials"), "{err}");
 }
 
 #[tokio::test]
