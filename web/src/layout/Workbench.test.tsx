@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -18,6 +20,7 @@ import { BUILTIN_ARRANGEMENTS } from "./presets";
 import type { PrefStorage } from "../theme/prefs";
 import { CACHE_PREFIX } from "./document";
 import { PaneNavContext } from "./nav";
+import { SummaryView } from "./PaneFrame";
 import { Workbench, type WorkbenchProps } from "./Workbench";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 
@@ -709,3 +712,12 @@ describe("phone tab bar", () => {
   });
 });
 
+
+describe("SummaryView", () => {
+  it("names its signal in a title so the width rail, which hides the word, still says it", () => {
+    render(<SummaryView summary={{ count: 0, text: "1 to check", urgency: "blocker" }} />);
+    const word = screen.getByText("1 to check");
+    expect(word.closest(".pane-signal")).toHaveAttribute("title", "1 to check");
+    expect(readFileSync(resolve(__dirname, "workbench.css"), "utf8")).not.toMatch(/\[data-folded="width"\] \.pane-signal-word[^{]*\{ display: none/);
+  });
+});

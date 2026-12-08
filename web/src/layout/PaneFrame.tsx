@@ -19,7 +19,7 @@ export function SummaryView({ summary }: { summary: PaneSummary }) {
         </span>
       ) : null}
       {summary.urgency ? (
-        <span className={`pane-signal is-${summary.urgency}`}>
+        <span className={`pane-signal is-${summary.urgency}`} title={summary.text}>
           <Icon name={SIGNAL[summary.urgency]} small />
           <span className="pane-signal-word">{summary.text}</span>
         </span>
