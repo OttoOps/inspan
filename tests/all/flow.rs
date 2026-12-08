@@ -6971,6 +6971,63 @@ async fn a_finish_notice_a_watcher_heard_is_not_sent_again_to_a_later_watcher() 
 }
 
 #[tokio::test]
+async fn an_epic_run_skips_members_caught_in_a_cycle_formed_after_it_started() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_parent(REPO, 13, (REPO, 10));
+    h.github.set_blockers(REPO, 13, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(titles(&h), ["widgets#11: Issue 11"]);
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["progress"]["waiting"], 2, "{runs}");
+    h.github.set_blockers(REPO, 12, &[(REPO, 11), (REPO, 13)]);
+    h.github.set_blockers(REPO, 13, &[(REPO, 11), (REPO, 12)]);
+
+    finish(&h, 11).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "widgets#12 and widgets#13 block each other: {runs}");
+    for m in &runs[0]["members"].as_array().unwrap()[1..] {
+        assert_eq!((m["status"].as_str(), m["reason"].as_str()), (Some("skipped"), Some("cycle")), "{runs}");
+    }
+    assert_eq!(titles(&h), ["widgets#11: Issue 11"]);
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(
+        msgs[0].contains("Sub-issues acme/widgets#12, acme/widgets#13 were skipped and are still open"),
+        "{msgs:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_lane_run_skips_a_cycle_through_a_member_held_by_its_parents_ticket() {
+    let h = flowing(4);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[LANE], n as u32);
+    }
+    issue(&h, REPO, 20, &[], 9);
+    h.github.set_blockers(REPO, 2, &[(REPO, 1)]);
+    h.github.set_blockers(REPO, 3, &[(REPO, 1)]);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    ticket(&h, "mcp:t20", "widgets#20").await;
+    h.github.set_parent(REPO, 3, (REPO, 20));
+    h.github.set_blockers(REPO, 2, &[(REPO, 1), (REPO, 3)]);
+    h.github.set_blockers(REPO, 3, &[(REPO, 1), (REPO, 2)]);
+
+    finish(&h, 1).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "widgets#3 waits on its parent's ticket and on widgets#2: {runs}");
+    for m in &runs[0]["members"].as_array().unwrap()[1..] {
+        assert_eq!((m["status"].as_str(), m["reason"].as_str()), (Some("skipped"), Some("cycle")), "{runs}");
+    }
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+}
+
+#[tokio::test]
 async fn an_epic_run_with_a_waiting_member_stays_open_beside_a_skipped_one() {
     let h = flowing(4);
     two_sub_epic(&h);
