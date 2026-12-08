@@ -95,7 +95,7 @@ fn manual(l: &Link) -> String {
     if cfg!(windows) {
         format!("Copy-Item -Recurse -LiteralPath '{from}' -Destination '{to}'")
     } else {
-        format!("cp -R '{from}' '{to}'")
+        format!("cp -RL -- '{from}' '{to}'")
     }
 }
 
@@ -146,7 +146,7 @@ pub fn describe_check(agent: &Agent, links: &[Link]) -> String {
                 l.path.display()
             )),
             LinkState::Taken => out.push_str(&format!(
-                "info: {} is not a link to {}, so {} loads that copy instead; remove it and run inspan skills update to link it\n",
+                "info: {} is not a link to {}, so {} loads that copy instead; remove it and run inspan skills update, which links it or prints the command that copies it\n",
                 l.path.display(),
                 l.target.display(),
                 agent.name
@@ -181,11 +181,10 @@ pub fn describe(agent: &Agent, l: &Linked) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn manual_copies_on_unix_and_escapes_quotes() {
         let l = Link {
@@ -196,11 +195,10 @@ mod tests {
         };
         assert_eq!(
             manual(&l),
-            r"cp -R '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
+            r"cp -RL -- '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn manual_copy_runs_where_links_fail() {
         let dir = tempfile::tempdir().unwrap();
@@ -208,6 +206,7 @@ mod tests {
         std::fs::create_dir_all(target.join("scripts")).unwrap();
         std::fs::write(target.join("SKILL.md"), "skill").unwrap();
         std::fs::write(target.join("scripts").join("run.sh"), "run").unwrap();
+        std::os::unix::fs::symlink("SKILL.md", target.join("linked.md")).unwrap();
         let path = dir.path().join("agent's skills").join("inspan-worker");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let l = Link { skill: "inspan-worker".into(), path: path.clone(), target, state: LinkState::Missing };
@@ -216,5 +215,7 @@ mod tests {
         assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(path.join("SKILL.md")).unwrap(), "skill");
         assert_eq!(std::fs::read_to_string(path.join("scripts").join("run.sh")).unwrap(), "run");
+        assert!(!std::fs::symlink_metadata(path.join("linked.md")).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(path.join("linked.md")).unwrap(), "skill");
     }
 }
