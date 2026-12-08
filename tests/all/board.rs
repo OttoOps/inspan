@@ -7080,11 +7080,11 @@ async fn a_launch_resolver_whose_reply_was_lost_records_one_read_only_thread_whe
     let s = twin_board().await;
     s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
     let got = launch(&s, json!(["something vague"])).await;
-    assert!(got[0]["error"].as_str().is_some_and(|e| e.contains("did not confirm")), "{got:?}");
     assert!(!s.h.app.store.read_only_thread("launch:1").unwrap());
     assert!(s.h.fake.sent().is_empty());
     let stored = s.h.app.store.ask_launches().unwrap();
     assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!((&got[0]["pending"], &got[0]["resolve"]), (&json!(true), &json!(stored[0].client_request_id)));
 
     s.h.app.wf.resume_launches().await.unwrap();
     let launches = || s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
@@ -7103,6 +7103,150 @@ async fn a_launch_resolver_whose_reply_was_lost_records_one_read_only_thread_whe
 
     s.h.app.wf.resume_launches().await.unwrap();
     assert_eq!((launches(), s.h.fake.sent().len()), (2, 1));
+}
+
+async fn pooled_resolver_board() -> Srv {
+    let c = json!({
+        "pools": {"opus": {"driver": "claudeAgent", "model": "claude-opus-5-5", "effort": "high",
+                           "members": [{"instanceId": "claude-a", "weight": 1}]}},
+        "board": {"askPool": "opus"},
+    });
+    let s = start(H::build(Vec::new(), Config::from_value(c).unwrap())).await;
+    s.h.fake.set_providers(vec![inspan::fake::provider("claude-a", "claudeAgent", &["claude-opus-5-5"])]);
+    s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    s.h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    s
+}
+
+#[tokio::test]
+async fn an_unconfirmed_launch_resolver_is_followed_through_its_handle_to_the_answer() {
+    let s = pooled_resolver_board().await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(2).fail_after_effect(Failure::down("the reply was lost")));
+    let lines = ["the login bug, widgets issue 12", "widgets issue 380 or so"];
+    let got = launch(&s, json!(lines)).await;
+    let stored = s.h.app.store.ask_launches().unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let handle = stored[0].client_request_id.clone();
+    assert!(handle.starts_with("inspan-launch-resolve-"), "{handle}");
+    for (slot, x) in got.iter().enumerate() {
+        assert_eq!(
+            x,
+            &json!({"ok": false, "pending": true, "issue": lines[slot], "resolution": "model",
+                    "resolve": handle, "slot": slot})
+        );
+    }
+    let path = format!("/api/launch/{handle}");
+    let status: Value = s.get(&path).await;
+    assert_eq!((&status["done"], &status["results"]), (&json!(false), &json!(got)), "{status}");
+
+    let again = launch(&s, json!(lines)).await;
+    assert_eq!(again, got, "resubmitting the same lines follows the same resolver");
+    let launches = || s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
+    assert_eq!(launches(), 2, "resubmitting resends the stored request");
+    assert_eq!(s.h.fake.launched().len(), 1, "the resend reuses the stored request id");
+    assert_eq!(s.h.app.store.picks("opus", 10).unwrap().len(), 1, "no second pool pick");
+    assert!(s.h.fake.sent().is_empty());
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(launches(), 3);
+    assert_eq!(s.h.fake.launched().len(), 1, "the resend reuses the stored request id");
+    assert_eq!(s.h.fake.sent().len(), 1, "the resolver is briefed once");
+    let status: Value = s.get(&path).await;
+    assert_eq!(status["done"], false, "{status}");
+    assert_eq!(status["results"][0]["resolve"], "l1", "{status}");
+    let again = launch(&s, json!(lines)).await;
+    assert_eq!(again[1]["resolve"], "l1", "a confirmed resolver is still followed: {again:?}");
+    assert_eq!((launches(), s.h.fake.sent().len()), (3, 1));
+
+    answer_scratch(
+        &s,
+        "launch:1",
+        r#"{"lines": [
+  {"line": 1, "issues": [{"issue": "acme/widgets#12", "project": "p-widgets"}]},
+  {"line": 2, "question": "Is it #380 or #381?", "options": [
+    {"project": "p-widgets", "issue": "acme/widgets#380"},
+    {"project": "p-widgets", "issue": "acme/widgets#381"}
+  ]}
+]}"#,
+    );
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status: Value = s.get(&path).await;
+    assert_eq!(status["done"], true, "{status}");
+    let one = &status["results"][0]["launches"][0];
+    assert_eq!(
+        (&status["results"][0]["ok"], &one["label"], &one["resolved"], &one["issue"]),
+        (&json!(true), &json!("widgets#12"), &json!("acme/widgets#12"), &json!(lines[0])),
+        "{status}"
+    );
+    assert_eq!(
+        status["results"][1],
+        json!({"ok": false, "issue": lines[1], "resolution": "clarify", "question": "Is it #380 or #381?",
+               "options": [{"project": "p-widgets", "title": "p-widgets", "issue": "acme/widgets#380"},
+                           {"project": "p-widgets", "title": "p-widgets", "issue": "acme/widgets#381"}]})
+    );
+    let by_seq: Value = s.get("/api/launch/l1").await;
+    assert_eq!(by_seq["results"], status["results"]);
+}
+
+#[tokio::test]
+async fn a_stalled_launch_resolver_start_does_not_hold_up_other_lines() {
+    let s = twin_board().await;
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let stalled = launch(&s, json!(["something vague"]));
+    let other = async {
+        gate.arrived().await;
+        let got = launch(&s, json!(["another vague line"])).await;
+        gate.release();
+        got
+    };
+    let (stalled, other) = tokio::join!(stalled, other);
+    assert_eq!((&other[0]["pending"], &other[0]["resolve"]), (&json!(true), &json!("l1")), "{other:?}");
+    assert_eq!((&stalled[0]["pending"], &stalled[0]["resolve"]), (&json!(true), &json!("l2")), "{stalled:?}");
+}
+
+#[tokio::test]
+async fn an_identical_post_queued_behind_a_resolver_that_settles_shares_its_answer() {
+    let s = twin_board().await;
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&gate));
+    let first = launch(&s, json!(["something vague"]));
+    let queued = async {
+        gate.arrived().await;
+        let queued = launch(&s, json!(["something vague"]));
+        let settle = async {
+            answer_scratch(&s, "launch:1", r#"{"lines": [{"line": 1, "error": "No issue number."}]}"#);
+            s.h.app.wf.check_asks(None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            gate.release();
+        };
+        tokio::join!(queued, settle).0
+    };
+    let (first, queued) = tokio::join!(first, queued);
+    assert_eq!(first[0]["resolve"], "l1", "{first:?}");
+    assert_eq!(queued[0]["error"], "No issue number.", "{queued:?}");
+    assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
+}
+
+#[tokio::test]
+async fn an_unconfirmed_launch_resolver_t3_refuses_on_resend_settles_its_handle() {
+    let s = pooled_resolver_board().await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(2).fail(Failure::refused("t3_thread_launch: launch refused")));
+    let got = launch(&s, json!(["something vague"])).await;
+    let handle = got[0]["resolve"].as_str().unwrap().to_string();
+
+    let again = launch(&s, json!(["something vague"])).await;
+    assert_eq!(again[0]["error"].as_str().map(|e| e.contains("T3 refused")), Some(true), "{again:?}");
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty());
+    let status: Value = s.get(&format!("/api/launch/{handle}")).await;
+    assert_eq!(status["done"], true, "{status}");
+    let error = status["results"][0]["error"].as_str().unwrap();
+    assert!(error.contains("T3 refused") && error.contains("launch refused"), "{status}");
+    let held = s.h.exec("async () => tools.call('t3.t3_thread_list', {})").await;
+    assert!(!held.is_error, "a refused resolver holds nothing: {}", held.text);
+    let fresh = launch(&s, json!(["something vague"])).await;
+    assert_ne!(fresh[0]["resolve"], json!(handle), "a refused resolver is not followed again: {fresh:?}");
 }
 
 #[tokio::test]

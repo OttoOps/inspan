@@ -2294,6 +2294,10 @@ impl Store {
     }
 
     pub fn ask_launch_refund(&self, request: &str) -> Result<bool> {
+        self.ask_launch_refund_settling(request, None)
+    }
+
+    pub fn ask_launch_refund_settling(&self, request: &str, settled: Option<&Value>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> =
@@ -2303,8 +2307,18 @@ impl Store {
             rollback_pick(&tx, h.seq, &h.pool, &h.debit)?;
         }
         tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
+        if let Some(data) = settled {
+            tx.execute("INSERT INTO asks (thread, open, data) VALUES ('', 0, ?1)", [data.to_string()])?;
+        }
         self.commit(tx)?;
         Ok(true)
+    }
+
+    pub fn ask_launch_get(&self, request: &str) -> Result<Option<AskLaunch>> {
+        let raw: Option<String> = self.with(|c| {
+            c.query_row("SELECT data FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()
+        })?;
+        raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
     }
 
     pub fn ask_launches(&self) -> Result<Vec<AskLaunch>> {
@@ -2416,6 +2430,21 @@ impl Store {
             c.execute("INSERT INTO asks (thread, open, data) VALUES (?1, 1, ?2)", params![thread, data.to_string()])?;
             Ok(c.last_insert_rowid())
         })
+    }
+
+    pub fn launch_resolve_of_request(&self, request: &str) -> Result<Option<(i64, Value)>> {
+        let row: Option<(i64, String)> = self.with(|c| {
+            c.query_row(
+                &format!(
+                    "SELECT seq, data FROM asks WHERE {LAUNCH_ASK} AND json_extract(data, '$.clientRequestId') = ?1 \
+                     ORDER BY seq DESC LIMIT 1"
+                ),
+                [request],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        row.map(|(seq, d)| Ok((seq, serde_json::from_str(&d)?))).transpose()
     }
 
     pub fn ask_update(&self, seq: i64, open: bool, data: &Value) -> Result<()> {

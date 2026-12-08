@@ -680,7 +680,8 @@ impl Wf {
             brief: triage_dag_brief(&context, projects.as_deref()),
             send_request_id: format!("inspan-triage-send-{}", random_id()),
         };
-        let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
+        let (seq, data, thread) =
+            self.launch_scratch(launch, &scratch, &resolved).await?.map_err(|why| anyhow!(why))?;
         let data = self.brief_triage(&scratch, seq, &thread, data).await?;
         let mut out = triage_view(seq, &data);
         if let Some(p) = &resolved.picked {

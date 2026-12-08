@@ -444,28 +444,110 @@ fn finish_line(line: &mut Value) -> bool {
     true
 }
 
-fn line_view(seq: i64, slot: usize, line: &Value) -> Value {
+fn line_view(handle: &str, slot: usize, line: &Value) -> Value {
     if line["state"] == "done" {
         let mut r = line["result"].clone();
         r["issue"] = line["line"].clone();
         return r;
     }
     json!({"ok": false, "pending": true, "issue": line["line"], "resolution": "model",
-           "resolve": format!("l{seq}"), "slot": slot})
+           "resolve": handle, "slot": slot})
 }
 
-fn views(seq: i64, data: &Value) -> Vec<Value> {
-    data["lines"].as_array().into_iter().flatten().enumerate().map(|(slot, l)| line_view(seq, slot, l)).collect()
+fn views(handle: &str, data: &Value) -> Vec<Value> {
+    data["lines"].as_array().into_iter().flatten().enumerate().map(|(slot, l)| line_view(handle, slot, l)).collect()
+}
+
+fn same_lines(data: &Value, lines: &[(String, Option<String>)]) -> bool {
+    let stored = data["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
+    stored.len() == lines.len()
+        && stored.iter().zip(lines).all(|(s, (line, answer))| {
+            s["line"].as_str() == Some(line.as_str()) && s["answer"].as_str() == answer.as_deref()
+        })
+}
+
+struct BatchLock<'a> {
+    wf: &'a Wf,
+    key: String,
+    held: tokio::sync::OwnedMutexGuard<Option<String>>,
+}
+
+impl<'a> BatchLock<'a> {
+    async fn take(wf: &'a Wf, lines: &[(String, Option<String>)]) -> BatchLock<'a> {
+        let key = json!(lines).to_string();
+        let lock = {
+            let mut locks = wf.launch_resolve_locks.lock().unwrap_or_else(|e| e.into_inner());
+            locks.entry(key.clone()).or_default().clone()
+        };
+        BatchLock { wf, key, held: lock.lock_owned().await }
+    }
+}
+
+impl Drop for BatchLock<'_> {
+    fn drop(&mut self) {
+        let mut locks = self.wf.launch_resolve_locks.lock().unwrap_or_else(|e| e.into_inner());
+        if locks.get(&self.key).is_some_and(|l| std::sync::Arc::strong_count(l) <= 2) {
+            locks.remove(&self.key);
+        }
+    }
+}
+
+pub(crate) fn refused_launch_resolve(data: &mut Value, why: &str, now: &str) {
+    data["status"] = json!("failed");
+    data["threadStopped"] = json!(true);
+    data["at"] = json!(now);
+    fail_launch_lines(
+        data,
+        &truncate_chars(&format!("T3 refused the board model's thread: {why}"), MAX_ERROR_CHARS),
+        now,
+    );
 }
 
 impl Wf {
-    pub async fn start_launch_resolve(&self, lines: Vec<(String, Option<String>)>) -> Result<(i64, Vec<Value>)> {
+    fn launch_resolve_holding(&self, lines: &[(String, Option<String>)]) -> Result<Option<String>> {
+        let waiting =
+            self.store.ask_launches()?.into_iter().find(|a| {
+                a.scratch.as_ref().is_some_and(|s| s.kind == LAUNCH_RESOLVE_KIND && same_lines(&s.data, lines))
+            });
+        if let Some(a) = waiting {
+            return Ok(Some(a.client_request_id));
+        }
+        let unsettled = self.store.launch_resolves_unsettled()?.into_iter().find(|(_, data)| same_lines(data, lines));
+        Ok(unsettled.map(|(seq, _)| format!("l{seq}")))
+    }
+
+    async fn follow_launch_resolve(&self, handle: &str) -> Result<Option<(Option<i64>, Vec<Value>)>> {
+        let resent = self.store.ask_launch_get(handle)?.is_some();
+        if resent {
+            self.resend_scratch_request(handle).await?;
+        }
+        let Some((now, data)) = self.launch_resolve_of(handle)? else { return Ok(None) };
+        let seq = now.strip_prefix('l').and_then(|n| n.parse().ok()).filter(|_| resent);
+        Ok(Some((seq, views(&now, &data))))
+    }
+
+    pub async fn start_launch_resolve(
+        &self,
+        lines: Vec<(String, Option<String>)>,
+    ) -> Result<(Option<i64>, Vec<Value>)> {
+        let mut one = BatchLock::take(self, &lines).await;
+        let held = match one.held.clone() {
+            Some(shared) => Some(shared),
+            None => self.launch_resolve_holding(&lines)?,
+        };
+        if let Some(handle) = held {
+            *one.held = Some(handle.clone());
+            if let Some(running) = self.follow_launch_resolve(&handle).await? {
+                return Ok(running);
+            }
+        }
         let resolved = self.resolve_ask_model().await?;
         let mut projects = Vec::new();
         for p in self.projects().await? {
             let issue41 = self.project_remote(&p).await.map(|r| issue_ref(&r, 41));
             projects.push(json!({"id": p["id"], "title": project_name(&p), "issue41": issue41}));
         }
+        let request_id = format!("inspan-launch-resolve-{}", random_id());
         let first = lines.first().map(|(l, _)| l.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
         let launch = Launch {
             place: Place::Scratch,
@@ -474,7 +556,7 @@ impl Wf {
             message: None,
             runtime_mode: Some("approval-required".into()),
             interaction_mode: Some("plan".into()),
-            client_request_id: Some(format!("inspan-launch-resolve-{}", random_id())),
+            client_request_id: Some(request_id.clone()),
         };
         let listed: Vec<Value> = projects.iter().map(|p| json!({"id": p["id"], "title": p["title"]})).collect();
         let data = json!({
@@ -496,13 +578,20 @@ impl Wf {
             brief: launch_resolve_brief(&lines, &projects, &self.config().trackers),
             send_request_id: format!("inspan-launch-resolve-send-{}", random_id()),
         };
-        let (seq, data, thread) = self.launch_scratch(launch, &scratch, &resolved).await?;
+        let (seq, data, thread) = match self.launch_scratch(launch, &scratch, &resolved).await? {
+            Ok(launched) => launched,
+            Err(_) => {
+                *one.held = Some(request_id.clone());
+                return Ok((None, views(&request_id, &scratch.data)));
+            }
+        };
+        *one.held = Some(request_id);
         let data = self.brief_launch_resolve(&scratch, seq, &thread, data).await?;
         if let Some(p) = &resolved.picked {
             self.note_pool_launch(&mut json!({}), p, "Launch resolver", &thread);
         }
         self.changed();
-        Ok((seq, views(seq, &data)))
+        Ok((Some(seq), views(&format!("l{seq}"), &data)))
     }
 
     pub(crate) async fn brief_launch_resolve(
@@ -529,14 +618,21 @@ impl Wf {
         Ok(data)
     }
 
+    fn launch_resolve_of(&self, id: &str) -> Result<Option<(String, Value)>> {
+        if let Some(seq) = id.strip_prefix('l').and_then(|n| n.parse::<i64>().ok()) {
+            let found = self.store.ask_get(seq)?.filter(|(_, d)| d["kind"] == LAUNCH_RESOLVE_KIND);
+            return Ok(found.map(|(_, data)| (format!("l{seq}"), data)));
+        }
+        let waiting = self.store.ask_launches()?.into_iter().find(|a| a.client_request_id == id);
+        if let Some(scratch) = waiting.and_then(|a| a.scratch).filter(|s| s.kind == LAUNCH_RESOLVE_KIND) {
+            return Ok(Some((id.to_string(), scratch.data)));
+        }
+        Ok(self.store.launch_resolve_of_request(id)?.map(|(seq, data)| (format!("l{seq}"), data)))
+    }
+
     pub fn launch_resolve_view(&self, id: &str) -> Result<Value> {
-        let seq: i64 = id.strip_prefix('l').and_then(|n| n.parse().ok()).ok_or_else(|| anyhow!("no launch {id:?}"))?;
-        let (_, data) = self
-            .store
-            .ask_get(seq)?
-            .filter(|(_, d)| d["kind"] == LAUNCH_RESOLVE_KIND)
-            .ok_or_else(|| anyhow!("no launch {id:?}"))?;
-        let results = views(seq, &data);
+        let (handle, data) = self.launch_resolve_of(id)?.ok_or_else(|| anyhow!("no launch {id:?}"))?;
+        let results = views(&handle, &data);
         let done = results.iter().all(|r| r["pending"] != true);
         let mut out = json!({"id": id, "done": done, "results": results});
         if let Some(why) = data.get("stopError") {
