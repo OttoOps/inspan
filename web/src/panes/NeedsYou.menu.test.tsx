@@ -116,4 +116,23 @@ describe("Needs you card menu", () => {
     await user.click(within(tile("c1")).getByRole("button", { name: "Inspect widgets#12, the top bottleneck" }));
     expect(inspected).toEqual([{ kind: "card", key: "c1" }]);
   });
+
+  it("inspects the top bottleneck's issue when its card does not resolve to it", async () => {
+    const flow = flowView({
+      graph: { nodes: [], edges: [], warnings: [] },
+      topBottleneck: {
+        issueId: "acme/widgets#40",
+        cardId: "c1",
+        initiativeId: "i1",
+        directCount: 1,
+        directIssues: ["acme/widgets#41"],
+        transitiveCount: 1,
+        transitiveIssues: ["acme/widgets#41"],
+        crossScopeIssues: [],
+      },
+    });
+    const { user, inspected } = await mountPane(<NeedsYou />, boardState({ flow: true, tree: [], cards: [card({ kind: "blocker" })] }), { flow });
+    await user.click(within(tile("c1")).getByRole("button", { name: "Inspect widgets#12, the top bottleneck" }));
+    expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#40" }]);
+  });
 });

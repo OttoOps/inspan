@@ -9,11 +9,11 @@ import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, Notice } from "../store/store";
-import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
-import { isInspected, useInspector } from "./inspect";
+import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { ctlItem } from "./rowItems";
@@ -212,7 +212,7 @@ interface TileProps {
   ask: Ask;
   send: CardSend | null;
   title: string;
-  bottleneck: string | null;
+  bottleneck: { text: string; target: InspectTarget } | null;
   offline: boolean;
   undoSecs: number;
   now: number;
@@ -545,11 +545,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         {bottleneck ? (
           <p className="nc-bn">
             <span className="nc-btag">Top bottleneck:</span>
-            <span className="nc-bchain" title={bottleneck}>
-              {bottleneck}
+            <span className="nc-bchain" title={bottleneck.text}>
+              {bottleneck.text}
             </span>
             {stale ? null : (
-              <button type="button" className="nc-btn nc-quiet nc-bnbtn" aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(target, e.currentTarget)}>
+              <button type="button" className="nc-btn nc-quiet nc-bnbtn" aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(bottleneck.target, e.currentTarget)}>
                 Inspect
               </button>
             )}
@@ -724,7 +724,13 @@ export function NeedsYou() {
     if (first) focusStop(first);
   });
   const asks = useMemo(() => new Map(shown.map(({ card: c }) => [cardKey(c), parseAsk(c, true)])), [shown]);
-  const bn = useMemo(() => (cards && tree ? bottleneckOf(cards, fx, tree) : null), [cards, tree, fx]);
+  const bn = useMemo(() => {
+    const b = cards && tree ? bottleneckOf(cards, fx, tree) : null;
+    const host = b ? cards?.find((c) => c.id === b.cardId) : undefined;
+    if (!b || !host || !tree) return null;
+    const target: InspectTarget = refKey(fx.nodeOf(host, tree)?.id) === refKey(b.issueId) ? { kind: "card", key: b.cardId } : { kind: "issue", key: b.issueId };
+    return { cardId: b.cardId, text: b.text, target };
+  }, [cards, tree, fx]);
   const pane = useRef<HTMLDivElement>(null);
   const tileActs = useRef<ActsMap>(new Map()).current;
   const { inspect } = useInspector();
@@ -861,7 +867,7 @@ export function NeedsYou() {
                 ask={asks.get(key) ?? parseAsk(card, true)}
                 send={send}
                 title={ticketTitle(ticketOf(card, tree))}
-                bottleneck={bn?.cardId === card.id ? bn.text : null}
+                bottleneck={bn?.cardId === card.id ? bn : null}
                 offline={offline}
                 undoSecs={board.service.undoSecs || 5}
                 now={now}

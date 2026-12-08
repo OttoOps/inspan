@@ -115,6 +115,21 @@ test("opens the full message for a card", async ({ page }) => {
   await expect(more).toBeFocused();
 });
 
+test("shows the tile's whole title in the full message and keeps the message readable on a short screen", async ({ page }) => {
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
+  const title = "Ship the docs fix once the canary has run in every region and the dashboards stay green ".repeat(3).trim();
+  const cards = gateCards(1);
+  cards[0] = { ...cards[0]!, label: `widgets#10: ${title}` };
+  await serveCards(page, cards);
+  await page.setViewportSize({ width: 390, height: 320 });
+  await card(page, "c0").getByRole("button", { name: "Open full message" }).click();
+  const dialog = page.getByRole("dialog", { name: `widgets#10 ${title}` });
+  await expect(dialog.getByRole("heading", { level: 2 })).toHaveText(title);
+  const body = dialog.locator(".nc-dlg-body");
+  expect((await body.evaluate((el) => el.clientHeight))).toBeGreaterThan(100);
+  await expect(dialog.getByText("The whole ask, word for word.")).toBeAttached();
+});
+
 test("opens the full message from the card's own button on a short card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await serveCards(page, gateCards(1));
@@ -460,7 +475,7 @@ test.describe("container reflow", () => {
   test("gives cards one height whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const long = "Hold the deploy until the canary has run in every region and the dashboards stay green for a full day";
-    const base = gateCards(6);
+    const base = gateCards(7);
     const cards = [
       { ...base[0]!, label: "widgets#10: Ship the docs fix", text: "Merge #80?" },
       { ...base[1]!, label: `widgets#11: ${long}`, text: `${long}, then merge #81?` },
@@ -468,10 +483,11 @@ test.describe("container reflow", () => {
       { ...base[3]!, label: "release-notes", text: "Merge #83?" },
       { ...base[4]!, label: "release-notes", text: `${long}, then merge #84?` },
       { ...base[5]!, label: "widgets#15: Ship the docs fix", text: `${long}, then merge #85?` },
+      { ...base[6]!, label: "widgets#16: Ship the docs fix once the canary has run, after [[card:c0]]", text: "Hold the deploy until the canary has run in every region, after [[card:c0]]", at: "2026-12-01T11:00:00Z" },
     ];
     await serveCards(page, cards);
     const tiles = page.locator('[data-pane="needs"] article.nc');
-    await expect(tiles).toHaveCount(6);
+    await expect(tiles).toHaveCount(7);
 
     const lines = (id: string, part: string) =>
       card(page, id)
@@ -488,6 +504,12 @@ test.describe("container reflow", () => {
     await expect(card(page, "c2").locator(".nc-q")).toHaveText("");
     await expect(card(page, "c3").locator(".nc-nokey")).toBeVisible();
     await expect(card(page, "c3").locator(".nc-num")).toHaveCount(0);
+    for (const part of [".nc-title", ".nc-q"]) {
+      const slot = card(page, "c6").locator(part);
+      const [box, chip] = await Promise.all([slot.boundingBox(), slot.locator('.ref[data-ref="card"]').boundingBox()]);
+      expect(chip!.y).toBeGreaterThan(box!.y + box!.height / 2 - 1);
+      expect(chip!.y + chip!.height).toBeLessThanOrEqual(box!.y + box!.height + 0.5);
+    }
 
     const boxes = await tiles.evaluateAll((els) =>
       els.map((el) => {
