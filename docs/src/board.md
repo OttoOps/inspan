@@ -1986,7 +1986,8 @@ The top level gains:
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
 - `topBottleneck`: the open issue that holds up the most work. An issue that
-  touches active work ranks ahead of backlog: it, or an open issue it unlocks, has
+  touches active work ranks ahead of backlog: it holds at least one open issue,
+  and it, or an open issue it unlocks through open issues, has
   an open ticket, sits in the flow queue or on a launch offer, or belongs to an
   initiative with an open ticket other than an epic watcher, an active run, or
   a queued issue. Standalone is not an initiative here, so only its issue's own

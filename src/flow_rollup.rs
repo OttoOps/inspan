@@ -526,13 +526,21 @@ impl<'a> Graphed<'a> {
     }
 
     fn reachable(&self, k: &str) -> BTreeSet<String> {
+        self.walk(k, |_| true)
+    }
+
+    fn open_reachable(&self, k: &str) -> BTreeSet<String> {
+        self.walk(k, |uk| self.open(uk))
+    }
+
+    fn walk(&self, k: &str, enter: impl Fn(&str) -> bool) -> BTreeSet<String> {
         let mut seen = BTreeSet::new();
         let mut q = VecDeque::from([k.to_string()]);
         while let Some(cur) = q.pop_front() {
             let Some(n) = self.nodes.get(&cur) else { continue };
             for u in &n.unlocks {
                 let uk = self.key(u).unwrap_or_else(|| u.to_ascii_lowercase());
-                if uk != k && seen.insert(uk.clone()) {
+                if uk != k && enter(&uk) && seen.insert(uk.clone()) {
                     q.push_back(uk);
                 }
             }
@@ -697,7 +705,8 @@ impl Ctx<'_> {
                 || self.cards.offers.iter().any(|(_, o)| o == k)
                 || self.node_init.get(k).is_some_and(|i| i != AD_HOC && self.active.contains(i))
         };
-        active(k) || self.reach.get(k).is_some_and(|r| r.iter().any(|v| self.g.open(v) && active(v)))
+        let held = self.g.open_reachable(k);
+        !held.is_empty() && (active(k) || held.iter().any(|v| active(v)))
     }
 
     fn bottleneck_rank(&self, k: &str) -> BottleneckRank {
@@ -1533,6 +1542,38 @@ mod tests {
         let tree = [ticket("t3", Some("acme/w#3"), Some("acme/w#100"), "running", NOW)];
         annotate(&mut v, &tree, &[], &HashMap::new(), now());
         assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/w#1");
+
+        let mut nodes = backlog_and_active_epics();
+        let mut closed = node("acme/x#9");
+        closed.state = Some("closed");
+        closed.unlocks = vec!["acme/w#3".into()];
+        nodes.push(closed);
+        nodes.iter_mut().find(|n| n.id == "acme/b#201").unwrap().unlocks.push("acme/x#9".into());
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/w#1");
+    }
+
+    #[test]
+    fn an_active_issue_holding_only_closed_work_does_not_outrank_open_backlog_work() {
+        let mut nodes = backlog_and_active_epics();
+        nodes.iter_mut().find(|n| n.id == "acme/w#2").unwrap().state = Some("closed");
+        let mut v = view(true, Some(nodes));
+        let tree = [ticket("t3", Some("acme/w#3"), Some("acme/w#100"), "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/b#201");
+    }
+
+    #[test]
+    fn an_open_grandchild_under_a_closed_sub_issue_keeps_its_epic_open() {
+        let mut nodes = finished_epic();
+        let mut grandchild = node("acme/d#310");
+        grandchild.parent = Some("acme/d#301".into());
+        nodes.push(grandchild);
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        let epic = init(&v, "epic:acme/d#300");
+        assert_eq!((epic.progress.done, epic.progress.total, epic.completed), (2, Some(3), None));
     }
 
     #[test]
