@@ -163,7 +163,7 @@ function pickProject(projects: readonly T3Project[], wanted: string | null): T3P
   return projects.find((p) => p.id === w) ?? projects.find((p) => !!p.title && p.title.toLowerCase() === wl) ?? null;
 }
 
-export function shorthandProject(raw: string, d: ModelsView | null): T3Project | null {
+export function shorthandProject(raw: string, d: ModelsView | null, aliases: readonly RepoOverride[] | null = d?.repoOverrides ?? null): T3Project | null {
   const name = launchShorthand(raw);
   if (!name || !d) return null;
   const projects = d.projects ?? [];
@@ -172,7 +172,7 @@ export function shorthandProject(raw: string, d: ModelsView | null): T3Project |
   const sameRepo = (r: unknown) => typeof r === "string" && (same(r) || same(r.split("/").pop()));
   const hits = new Map<string, T3Project>();
   for (const p of projects) if (same(p.id) || same(p.title) || (p.remote && sameRepo(p.remote.path))) hits.set(p.id, p);
-  for (const o of d.repoOverrides ?? []) {
+  for (const o of aliases ?? []) {
     if (o.projectId && sameRepo(o.repo) && !hits.has(o.projectId)) hits.set(o.projectId, projects.find((p) => p.id === o.projectId) ?? { id: o.projectId });
   }
   const jira = pickProject(projects, mapValueCI(d.trackers?.jira, name));
@@ -291,54 +291,63 @@ export interface ModelState {
   error: string | null;
 }
 
-export function launchModelLine(refs: readonly string[], picks: ReadonlyMap<string, string>, st: ModelState): ModelPart[] {
-  const d = st.data;
-  if (!d) return st.error ? [{ t: "err", s: st.error }] : [{ t: "text", s: "Model: loading..." }];
-  const t = d.ticket ?? {};
-  const ovrs = d.repoOverrides ?? [];
+export interface OverrideMatch {
+  matched: RepoOverride[];
+  uses: number[];
+  rest: string[];
+  pending: string[];
+}
+
+function githubFallback(d: ModelsView, ovrs: readonly RepoOverride[], scope: string): RepoOverride | null {
+  const sl = scope.toLowerCase();
+  const hostOf = (id: string) => (d.projects ?? []).find((p) => p.id === id)?.remote?.host?.toLowerCase() ?? null;
+  return (
+    ovrs.find((x) => {
+      if (!x.repo || x.repo.toLowerCase() !== sl) return false;
+      const host = hostOf(x.projectId);
+      return !host || host === "github.com";
+    }) ?? null
+  );
+}
+
+export function matchOverrides(refs: readonly string[], picks: ReadonlyMap<string, string>, d: ModelsView, ovrs: readonly RepoOverride[]): OverrideMatch {
   const matched: RepoOverride[] = [];
-  let others = false;
-  const take = (o: RepoOverride | null) => {
-    if (!o) others = true;
-    else if (!matched.includes(o)) matched.push(o);
+  const seen: Set<string>[] = [];
+  const rest: string[] = [];
+  const pending: string[] = [];
+  const wait = (raw: string) => {
+    if (!pending.includes(raw)) pending.push(raw);
+  };
+  const take = (raw: string, o: RepoOverride | null) => {
+    if (!o) {
+      if (!rest.includes(raw)) rest.push(raw);
+    } else {
+      if (!matched.includes(o)) {
+        matched.push(o);
+        seen.push(new Set());
+      }
+      seen[matched.indexOf(o)]!.add(raw);
+    }
   };
   for (const raw of refs) {
     const parsed = parseIssueRef(raw);
     if (!parsed) {
-      const p = shorthandProject(raw, d);
-      take(p ? (ovrs.find((x) => x.projectId === p.id) ?? null) : null);
+      const p = shorthandProject(raw, d, ovrs);
+      if (p) take(raw, ovrs.find((x) => x.projectId === p.id) ?? null);
+      else wait(raw);
       continue;
     }
     const picked = picks.get(raw);
     if (picked) {
-      take(ovrs.find((x) => x.projectId === picked) ?? null);
+      take(raw, ovrs.find((x) => x.projectId === picked) ?? null);
       continue;
     }
     const resolved = resolveIssueProject(parsed, d);
-    if (resolved) take(ovrs.find((x) => x.projectId === resolved.id) ?? null);
-    else if (parsed.tracker === "github") take(ovrs.find((x) => !!x.repo && x.repo.toLowerCase() === parsed.scope.toLowerCase()) ?? null);
-    else take(null);
+    if (resolved) take(raw, ovrs.find((x) => x.projectId === resolved.id) ?? null);
+    else if (parsed.tracker === "github") take(raw, githubFallback(d, ovrs, parsed.scope));
+    else wait(raw);
   }
-  const fmt = (m: ModelChoice) => formatModelChoice(m, d);
-  if (matched.length === 1 && !others) {
-    const o = matched[0]!;
-    if (o.error) return [{ t: "err", s: `${o.title} (${sourceLabel(o.source)}): ${o.error}` }];
-    return [{ t: "text", s: `${o.title}: ` }, { t: "val", s: fmt(o) }, { t: "ovr", s: ` (${sourceLabel(o.source)} overrides ${sourceLabel(t.source)})` }, ...warn(o)];
-  }
-  if (matched.length) {
-    const parts = matched.map((o) => `${o.title} uses ${sourceLabel(o.source)} (${o.error ? "error" : fmt(o)})`);
-    if (others) parts.push(`others use ${fmt(t)} (${sourceLabel(t.source)})`);
-    const warns = matched.filter((o) => !o.error).flatMap((o) => warn(o, o.title));
-    if (others && !t.error) warns.push(...warn(t, "Others"));
-    return [{ t: "ovr", s: parts.join("; ") }, ...warns];
-  }
-  const out: ModelPart[] = t.error
-    ? [{ t: "err", s: `Model error (${sourceLabel(t.source)}): ${t.error}` }]
-    : [{ t: "text", s: "Model: " }, { t: "val", s: fmt(t) }, { t: "text", s: ` (${sourceLabel(t.source)})` }, ...warn(t)];
-  if (ovrs.length === 1) out.push({ t: "ovr", s: ` · ${ovrs[0]!.title} overrides via ${sourceLabel(ovrs[0]!.source)}` });
-  else if (ovrs.length > 1) out.push({ t: "ovr", s: ` · ${ovrs.length} repos override` });
-  if (st.error) out.push({ t: "err", s: ` · ${st.error}` });
-  return out;
+  return { matched, uses: seen.map((x) => x.size), rest, pending };
 }
 
 export function askModelLine(st: ModelState): ModelPart[] {

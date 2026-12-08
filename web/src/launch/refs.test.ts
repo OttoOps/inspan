@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelsView } from "../api/board";
-import { askModelLine, launchEntries, launchModelLine, launchShorthand, parseIssueRef, projectOptions, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
+import { askModelLine, launchEntries, launchShorthand, matchOverrides, parseIssueRef, projectOptions, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
 
 const text = (parts: ModelPart[]) => parts.map((p) => p.s).join("");
 
@@ -91,26 +91,22 @@ describe("projects", () => {
   });
 });
 
-describe("model lines", () => {
-  it("says loading, then the ticket model and its source", () => {
-    expect(text(launchModelLine([], new Map(), { data: null, error: null }))).toBe("Model: loading...");
-    expect(text(launchModelLine([], new Map(), { data: models(), error: null }))).toBe("Model: Claude · opus · high (default)");
+describe("matchOverrides", () => {
+  it("splits typed refs into matched repo overrides and the rest", () => {
+    const o = { projectId: "p-widgets", title: "widgets", repo: "acme/widgets", mode: "pool", pool: "fast", source: "user" };
+    const d = models({ repoOverrides: [o] });
+    expect(matchOverrides(["acme/widgets#4"], new Map(), d, [o])).toEqual({ matched: [o], uses: [1], rest: [], pending: [] });
+    expect(matchOverrides(["widgets issue 4", "acme/other#1"], new Map(), d, [o])).toEqual({ matched: [o], uses: [1], rest: ["acme/other#1"], pending: [] });
+    expect(matchOverrides(["PROJ-2"], new Map([["PROJ-2", "p-widgets"]]), d, [o])).toEqual({ matched: [o], uses: [1], rest: [], pending: [] });
+    expect(matchOverrides(["acme/widgets#4", "acme/widgets#5", "acme/widgets#4"], new Map(), d, [o])).toEqual({ matched: [o], uses: [2], rest: [], pending: [] });
+    expect(matchOverrides(["OTHER-9", "nothing issue 3"], new Map(), d, [o])).toEqual({ matched: [], uses: [], rest: [], pending: ["OTHER-9", "nothing issue 3"] });
+    expect(matchOverrides([], new Map(), d, [o])).toEqual({ matched: [], uses: [], rest: [], pending: [] });
   });
+});
 
-  it("names a repo override that every typed ref uses", () => {
-    const d = models({ repoOverrides: [{ projectId: "p-widgets", title: "widgets", repo: "acme/widgets", mode: "pool", pool: "fast", source: "user" }] });
-    expect(text(launchModelLine(["acme/widgets#4"], new Map(), { data: d, error: null }))).toBe("widgets: pool fast (user config overrides default)");
-    expect(text(launchModelLine(["acme/widgets#4", "acme/other#1"], new Map(), { data: d, error: null }))).toBe(
-      "widgets uses user config (pool fast); others use Claude · opus · high (default)",
-    );
-    expect(text(launchModelLine([], new Map(), { data: d, error: null }))).toBe("Model: Claude · opus · high (default) · widgets overrides via user config");
-  });
-
-  it("warns at reserve and shows refresh errors", () => {
-    const d = models({ ticket: { mode: "model", instanceId: "claude-1", model: "opus", source: "default", status: "reserve", usageLeft: 3, reserve: 5 } });
-    const parts = launchModelLine([], new Map(), { data: d, error: "Could not refresh models: down" });
-    expect(parts.find((p) => p.t === "warn")?.s).toBe("At reserve: 3% left, 5% reserve");
-    expect(text(parts)).toContain(" · Could not refresh models: down");
+describe("ask model line", () => {
+  it("shows the Ask model, its source, and refresh errors", () => {
+    const d = models();
     expect(text(askModelLine({ data: d, error: null }))).toBe("Ask: Claude · sonnet (board setting)");
     expect(text(askModelLine({ data: null, error: "Could not refresh models: down" }))).toBe("Could not refresh models: down");
   });

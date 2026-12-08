@@ -455,14 +455,27 @@ could not be read, a single note under the results lists the forms Launch
 takes. The screen reader announcement gives the same short reasons in one
 sentence.
 
-  Before you launch, the board shows which model
-  and source (`.inspan.json`, `AGENTS.md`, `user config`, `board setting`,
-  or `default`) the launch will use; when an issue's repository overrides
-  `models.ticket` in its `.inspan.json` or `AGENTS.md`, the board says so.
+  Before you launch, two badges show which models the launch will use:
+  **Ticket** for the ticket thread and **Worker** for its PR workers. Each
+  shows a pool name, or a short model name and its effort. Hover, focus or
+  tap a badge to see what Settings shows for that role: the mode, the
+  pool's driver, model, effort, strategy and member count or the
+  instance, model and effort, and the source, one of `.inspan.json`,
+  `AGENTS.md`, `user config`, `board setting` or `default`. When the
+  typed issues' repository overrides `models.ticket` or `models.worker` in
+  its `.inspan.json` or `AGENTS.md`, that badge shows the override and a
+  dot. Issues that resolve to different choices show `mixed`, and the
+  tooltip lists each repository's choice. A badge whose slot has an error
+  shows `error` with a red dot. Once issues are typed, both badges also get
+  a red dot when the T3 projects behind repo overrides could not load. The
+  Worker badge shows the worker setting for the repository; a
+  [work profile](config.md#work-profiles) the ticket gives one PR can still
+  pick another worker model for it.
   When a model that is not a pool runs on an instance inside its
-  [reserve](config.md#instance-reserves), the Launch and Ask model lines
-  and the current choices in Settings add an amber dot and
-  `At reserve: 6% left, 10% reserve`. Launching stays allowed. While any
+  [reserve](config.md#instance-reserves), its Launch badge gets an amber
+  dot and its tooltip says `At reserve: 6% left, 10% reserve`. The Ask
+  model line and the current choices in Settings add the same dot and
+  text. Launching stays allowed. While any
   such model has a reserve above 0, the board rereads the models every
   minute, so the warning comes and goes with usage without a reload.
   The model pickers in [Settings](#settings), which the **Change** links

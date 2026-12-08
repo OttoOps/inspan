@@ -7,6 +7,8 @@ const GITLAB = "https://gitlab.acme.example/acme/gears/-/issues/3";
 const MODELS = {
   instanceLabels: { "claude-1": "Claude" },
   ticket: { mode: "model", instanceId: "claude-1", model: "opus", effort: "high", source: "default" },
+  worker: { mode: "pool", pool: "claude", model: "opus", effort: "high", source: "user" },
+  pools: [{ name: "claude", driver: "claudeAgent", model: "opus", effort: "high", strategy: "weighted", members: [{ instanceId: "claude-1" }, { instanceId: "claude-2" }] }],
   ask: { mode: "model", instanceId: "claude-1", model: "sonnet", source: "board" },
   projects: [
     { id: "p-widgets", title: "widgets", remote: { host: "github.com", path: "acme/widgets" } },
@@ -62,7 +64,18 @@ test("launches refs, picks a project, and answers a clarifying question", async 
   await page.keyboard.press("l");
   const d = drawer(page);
   await expect(d).toHaveAccessibleName("Launch tickets");
-  await expect(d.locator('[data-model="launch"]')).toContainText("Model: Claude · opus · high (default)");
+  await expect(d.getByRole("button", { name: "Ticket model: opus · high" })).toBeVisible();
+  const worker = d.getByRole("button", { name: "Worker model: pool claude" });
+  await worker.hover();
+  await expect(d.getByRole("tooltip")).toHaveText(/Worker launches\s+Mode: pool claude\s+claudeAgent · opus · high · weighted \(2 members\)\s+Source: user config/);
+  await expect(worker).toHaveAccessibleDescription(/^Worker launches Mode: pool claude/);
+  const wb = (await worker.boundingBox())!;
+  const tb = (await d.getByRole("tooltip").boundingBox())!;
+  await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
+  await page.mouse.move(wb.x + wb.width / 2, tb.y + tb.height / 2, { steps: 8 });
+  await expect(d.getByRole("tooltip")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(d.getByRole("tooltip")).toHaveCount(0);
   const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
   await expect(box).toBeFocused();
   await box.fill(`acme/widgets#4\nDOCS-2\n${GITLAB}\nwidgets issue 9`);
@@ -120,4 +133,22 @@ test("keeps Show all, and focus on it, for a short answer that overflows its box
   await page.keyboard.press("Enter");
   await expect(more).toHaveAttribute("aria-expanded", "false");
   await expect(more).toBeFocused();
+});
+
+test("toggles a badge's tooltip with each tap", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "touch taps");
+  await serve(page);
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  const worker = d.getByRole("button", { name: "Worker model: pool claude" });
+  const tip = d.getByRole("tooltip");
+  await worker.tap();
+  await expect(tip).toHaveText(/Worker launches/);
+  await worker.tap();
+  await expect(tip).toHaveCount(0);
+  await worker.tap();
+  await expect(tip).toHaveText(/Worker launches/);
+  await worker.tap();
+  await expect(tip).toHaveCount(0);
 });

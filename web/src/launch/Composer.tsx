@@ -11,7 +11,8 @@ import { useOptionalSettings } from "../settings/SettingsProvider";
 import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
-import { askModelLine, instanceName, launchEntries, launchModelLine, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
+import { launchBadges, type Badge, type LaunchRole } from "./badges";
+import { askModelLine, instanceName, launchEntries, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -43,10 +44,10 @@ function Parts({ parts }: { parts: ModelPart[] }) {
   );
 }
 
-function ModelLine({ parts, which }: { parts: ModelPart[]; which: ComposerMode }) {
+function AskModelLine({ parts }: { parts: ModelPart[] }) {
   const settings = useOptionalSettings();
   return (
-    <div className="model-line" data-model={which}>
+    <div className="model-line" data-model="ask">
       <span>
         <Parts parts={parts} />
       </span>
@@ -54,9 +55,109 @@ function ModelLine({ parts, which }: { parts: ModelPart[]; which: ComposerMode }
         type="button"
         className="cmp-link"
         aria-haspopup="dialog"
-        aria-label={`Change the ${which === "ask" ? "Ask" : "launch"} model in Settings`}
-        onClick={(e) => settings?.show(which === "ask" ? "ask" : "ticket", e.currentTarget)}
+        aria-label="Change the Ask model in Settings"
+        onClick={(e) => settings?.show("ask", e.currentTarget)}
       >
+        Change
+      </button>
+    </div>
+  );
+}
+
+function placeTip(el: HTMLElement) {
+  el.style.left = "";
+  el.removeAttribute("data-place");
+  const line = el.closest(".model-line")?.getBoundingClientRect();
+  const port = el.closest(".cmp-body")?.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  if (line && r.right > line.right) el.style.left = `${-Math.min(r.right - line.right, r.left - line.left)}px`;
+  if (!port || r.bottom <= port.bottom) return;
+  const anchor = el.parentElement?.getBoundingClientRect();
+  if (anchor && anchor.top - port.top >= r.height) el.setAttribute("data-place", "above");
+}
+
+function ModelBadge({ b, shown, show, touch }: { b: Badge; shown: boolean; show: (on: boolean) => void; touch: React.RefObject<boolean> }) {
+  const tip = useId();
+  const box = useRef<HTMLSpanElement>(null);
+  const text = b.tip.join("\n");
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!shown || !el) return;
+    placeTip(el);
+    const again = () => placeTip(el);
+    window.addEventListener("resize", again);
+    return () => window.removeEventListener("resize", again);
+  }, [shown, text]);
+  return (
+    <span
+      className="mbadge-wrap"
+      onPointerEnter={(e) => {
+        if (e.pointerType === "mouse") show(true);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType === "mouse") show(false);
+      }}
+    >
+      <button
+        type="button"
+        className="mbadge"
+        data-role={b.role}
+        data-override={b.override || undefined}
+        data-status={b.status ?? undefined}
+        aria-label={`${b.name} model: ${b.summary}`}
+        aria-describedby={tip}
+        aria-expanded={shown}
+        onPointerDown={(e) => {
+          touch.current = e.pointerType !== "mouse";
+        }}
+        onFocus={() => {
+          if (!touch.current) show(true);
+        }}
+        onBlur={() => show(false)}
+        onClick={(e) => {
+          if (touch.current || e.detail === 0) show(!shown);
+        }}
+      >
+        <span className="mb-role">{b.name}</span>
+        <span className="mb-sep" aria-hidden="true">
+          ·
+        </span>
+        <span className="mb-sum">{b.summary}</span>
+        {b.override ? <span className="mb-dot" data-mark="override" aria-hidden="true" /> : null}
+        {b.status ? <span className="mb-dot" data-mark={b.status} aria-hidden="true" /> : null}
+      </button>
+      <span ref={box} className="mb-tip" role="tooltip" id={tip} hidden={!shown}>
+        <span className="mb-tip-box">{text}</span>
+      </span>
+    </span>
+  );
+}
+
+function LaunchModels({ badges, active }: { badges: Badge[]; active: boolean }) {
+  const settings = useOptionalSettings();
+  const [open, setOpen] = useState<LaunchRole | null>(null);
+  const touch = useRef(false);
+  const live = active ? open : null;
+  useEffect(() => {
+    if (!active) setOpen(null);
+  }, [active]);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      touch.current = false;
+      if (e.key !== "Escape" || e.isComposing || !live) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [live]);
+  return (
+    <div className="model-line" data-model="launch">
+      {badges.map((b) => (
+        <ModelBadge key={b.role} b={b} touch={touch} shown={live === b.role} show={(on) => setOpen((cur) => (on ? b.role : cur === b.role ? null : cur))} />
+      ))}
+      <button type="button" className="cmp-link" aria-haspopup="dialog" aria-label="Change the launch model in Settings" onClick={(e) => settings?.show("ticket", e.currentTarget)}>
         Change
       </button>
     </div>
@@ -342,7 +443,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
       <div ref={picker}>
         <ProjectPicker refs={refs} models={models} err={err} />
       </div>
-      <ModelLine which="launch" parts={launchModelLine(refs, picks, models)} />
+      <LaunchModels badges={launchBadges(refs, picks, models)} active={!hidden} />
     </form>
   );
 }
@@ -436,7 +537,7 @@ function AskForm({ hidden }: { hidden: boolean }) {
       <div ref={box}>
         <DictBox slot={SLOTS.ask} onFocusField={() => field.el.current?.focus()} />
       </div>
-      <ModelLine which="ask" parts={askModelLine(models)} />
+      <AskModelLine parts={askModelLine(models)} />
     </form>
   );
 }
