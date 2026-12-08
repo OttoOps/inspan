@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.0](https://github.com/OttoOps/inspan/compare/v0.49.0...v0.50.0) - 2026-12-08
+
+### Added
+
+- *(build)* build the web app in release builds
+- *(board)* [**breaking**] serve the web app at /
+
+### Fixed
+
+- *(web)* keep the rail's signal words at 260px
+- *(web)* name refused replies in the pane rail
+- *(web)* keep refused replies seen and focusable
+- *(flow)* recheck watchers before card answers
+- *(board)* recheck watchers when cap is full
+- *(board)* show / refusals whose card is gone
+- *(web)* rename duplicate offline in Shell
+
+### Other
+
+- *(web)* cover a late refusal beside a newer reply
+- *(web)* cover a refusal after its moved card goes
+- describe the board as the web app at /
+- *(board)* cover the launch cap recheck alone
+- *(board)* cover the epic-preview cap recheck
+
 ## [0.49.0](https://github.com/OttoOps/inspan/compare/v0.48.0...v0.49.0) - 2026-12-05
 
 ### Added
