@@ -248,3 +248,21 @@ test("fits the phone width", async ({ page }, testInfo) => {
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(wide).toBeLessThanOrEqual(0);
 });
+
+for (const [name, extra] of [["alone", { blocked: [], skipped: [] }], ["beside Blocked and Skipped", {}]] as const) {
+  test(`keeps the Ready list a third of the strip ${name}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "resizes a desktop viewport");
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    await serveQueue(page, flow(extra));
+    await page.goto("#queue");
+    const strip = pane(page, "flow").locator(".fq-strip");
+    await expect(strip.locator(".fq-col")).toHaveCount(name === "alone" ? 1 : 3);
+    const grid = await strip.evaluate((el) => ({ x: el.getBoundingClientRect().left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el).columnGap) }));
+    const third = (grid.width - 2 * grid.gap) / 3;
+    const cols = await strip.locator(".fq-col").evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.left, w: r.width })));
+    cols.forEach((c, i) => {
+      expect(c.w).toBeCloseTo(third, 0);
+      expect(c.x).toBeCloseTo(grid.x + i * (third + grid.gap), 0);
+    });
+  });
+}
