@@ -34,7 +34,7 @@ async function setup(api: Partial<BoardApi> = {}, state: Partial<BoardState> = {
   store.start();
   render(
     <BoardStoreProvider store={store}>
-      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", labels: false }} storage={null} />
     </BoardStoreProvider>,
   );
   const emit = (over: Partial<BoardState> = {}) => act(async () => sources.last().emit("state", boardState({ ...state, ...over })));

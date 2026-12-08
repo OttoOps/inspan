@@ -204,6 +204,7 @@ function prefsSaid(patch: Partial<Prefs>): string {
   if (patch.theme) return `Theme: ${THEME_WORD[patch.theme]}.`;
   if (patch.skin) return `Layout: ${SKIN_WORD[patch.skin]}.`;
   if (patch.density) return patch.density === "compact" ? "Compact rows." : "Comfortable rows.";
+  if (patch.labels !== undefined) return patch.labels ? "Text labels shown." : "Text labels hidden.";
   return "";
 }
 

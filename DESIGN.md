@@ -260,6 +260,8 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - **Danger (`.btn.danger`):** `Vermilion Fill` (`#c93830`) with `pure-white` (`#ffffff`) bold text, used strictly for primary blocker resolutions.
 - **Quiet & Small (`.btn.quiet`, `.btn.sm`):** Borderless transparent ghost actions for secondary utilities (`Pause`, `Reply`, `Details`, `Dismiss`); `.sm` tightens height to `28px` with `0 10px` padding and `12px` type.
 
+- **Icon buttons (`.icon-btn`, `IconButton`):** One shared control draws an icon-only action. Its label is the accessible name, and it shows as a tooltip above the button on hover (after `300ms`) and at once on keyboard focus, or below it when the scrolling pane's top edge would clip it: `12px` `600` text on `--surface` with a `1px` `--border-strong` edge, `3px` corners and `--shadow-pop`. The tooltip sits beside the button, not inside it, so a click on it does nothing. Hover and keyboard focus each keep it open, and placement is measured again as the pane scrolls; it hides while the pane has scrolled the button out of view or text labels are on. Escape hides it until hover and focus both end. When the button itself has focus, the tooltip takes that Escape from the board's row and search handlers; anywhere else the key goes on to its usual handler. The **Show text labels** header toggle (`data-labels="on"`, stored as `t3board.labels`) puts the label beside the icon instead.
+
 ### Status Pills
 - `.status-pill` renders as an inline-flex `3px`-radius monospace badge (`11px`, `700`, uppercase, `0.02em` tracking, `2px 8px` padding) combining a `13px` semantic icon, explicit label, tinted surface, and `1px` tinted border across six states: `gate`, `ready`, `running`, `review`, `blocked`, and `merged`.
 
@@ -269,7 +271,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 ### Decision Gate Cards & 5-Second Undo
 - `.gate-card` uses a full four-sided `1px` border (`#5e4419` ochre for gates, `#6b2929` vermilion for `.kind-blocker`), `14px 18px` padding, a `28x28` filled icon badge (diamond or warning triangle), human headline, single-line metadata with external PR link, primary option buttons, and quiet `Reply` / `Details` / `Dismiss` triggers.
 - Clicking any answer replaces the card body in place with a DOM-stable 5-second `.undo-bar` countdown (`100ms` interval updates on `.undo-fill` and remaining seconds without re-rendering or stealing keyboard focus from the `Undo` button) before committing and emitting a `.toast`.
-- On `/v2`, each Needs you tile (ADR 0037, ADR 0046) shows an always-on quiet **Full message** button under its ask: the `message` document glyph beside the label, `ink-secondary` text with no fill or border, `32px` tall, and at least `44x44` under a coarse pointer. It opens the full-message dialog, and the inspector's card items carry the same button before Go to card.
+- On `/v2`, each Needs you tile (ADR 0037, ADR 0046) shows an always-on quiet **Open full message** icon button under its ask: the `message` document glyph in a `32x32` square, `ink-secondary` with no fill or border, and at least `44x44` under a coarse pointer. It opens the full-message dialog, and the inspector's card items carry a labelled Full message button before Go to card.
 - When zero decisions wait, `.needs-zone` renders `.all-clear` (`#0f1d16` fill, `#224f3a` border, `#6ee0a8` ink).
 
 ### Issue Groups

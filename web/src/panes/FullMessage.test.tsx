@@ -34,7 +34,7 @@ describe("Full message from the drawer", () => {
     window.innerWidth = 390;
     render(
       <BoardStoreProvider store={store}>
-        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", labels: false }} storage={null} />
       </BoardStoreProvider>,
     );
     await act(async () => sources.last().emit("state", boardState({ tree: [ticket(12, { status: "idle" })], cards: [card({ ticket: "th-12" })] })));
@@ -61,7 +61,7 @@ describe("Full message from the drawer", () => {
     store.start();
     render(
       <BoardStoreProvider store={store}>
-        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch" }} storage={null} />
+        <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "dispatch", labels: false }} storage={null} />
       </BoardStoreProvider>,
     );
     await act(async () => sources.last().emit("state", boardState({ cards: [card()] })));

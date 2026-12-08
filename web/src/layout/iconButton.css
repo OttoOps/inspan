@@ -1,0 +1,16 @@
+.icon-btn-wrap { position: relative; display: inline-flex; max-width: 100%; }
+.icon-btn-text { display: none; }
+:root[data-labels="on"] .icon-btn-text { display: inline; }
+.icon-btn-tip {
+  position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 30;
+  display: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  background: var(--surface); box-shadow: var(--shadow-pop);
+  color: var(--fg); font: 600 12px/16px var(--sans); white-space: nowrap;
+}
+.icon-btn-tip::before { content: ""; position: absolute; right: 0; bottom: -6px; left: 0; height: 6px; }
+.icon-btn-wrap[data-tip] > .icon-btn-tip { display: block; }
+.icon-btn-wrap[data-tip="below"] > .icon-btn-tip { top: calc(100% + 4px); bottom: auto; }
+.icon-btn-wrap[data-tip="below"] > .icon-btn-tip::before { top: -6px; bottom: auto; }
+:root[data-labels="on"] .icon-btn-tip { display: none; }

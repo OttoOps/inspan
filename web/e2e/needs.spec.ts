@@ -65,7 +65,7 @@ test("keeps the title still through Undo and tabs answers, more, then Full messa
   await serveCards(page, cards);
   const c0 = card(page, "c0");
   const answer = c0.getByRole("button", { name: "merge, reply to c0 widgets#10" });
-  const full = c0.getByRole("button", { name: "Full message for c0 widgets#10" });
+  const full = c0.getByRole("button", { name: "Open full message" });
   await expect(full).toBeVisible();
   await answer.focus();
   await page.keyboard.press("Tab");
@@ -118,7 +118,7 @@ test("opens the full message for a card", async ({ page }) => {
 test("opens the full message from the card's own button on a short card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await serveCards(page, gateCards(1));
-  const full = card(page, "c0").getByRole("button", { name: "Full message for c0 widgets#10" });
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
   await expect(full).toBeVisible();
   await expect(full).toHaveAttribute("aria-haspopup", "dialog");
   await full.click();
@@ -177,10 +177,138 @@ test("shows the full message in view when the browser has no showModal", async (
 test("gives the card's Full message a 44px target on the phone", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   await serveCards(page, gateCards(1));
-  const full = card(page, "c0").getByRole("button", { name: "Full message for c0 widgets#10" });
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
   await expect(full).toBeVisible();
   const box = await full.boundingBox();
   expect(box && box.width >= 44 && box.height >= 44).toBe(true);
+});
+
+const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-tip");
+
+test("draws the card's Full message as an icon with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hovers with a mouse");
+  await serveCards(page, gateCards(1));
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
+  const tip = tipOf(page, "c0");
+  await expect(full).toBeVisible();
+  await expect(tip).toBeHidden();
+  const box = await full.boundingBox();
+  expect(box && Math.round(box.width)).toBe(32);
+  await full.hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText("Open full message");
+  await page.mouse.move(0, 0);
+  await expect(tip).toBeHidden();
+  await full.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(full).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(full).toBeFocused();
+});
+
+test("Escape over a hovered tooltip hides it and still reaches the board, and a click on it opens nothing", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hovers with a mouse");
+  await serveCards(page, gateCards(1));
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
+  const tip = tipOf(page, "c0");
+  const answer = card(page, "c0").getByRole("button", { name: "merge, reply to c0 widgets#10" });
+  await answer.focus();
+  await full.hover();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(answer).not.toBeFocused();
+  await page.mouse.move(0, 0);
+  await full.hover();
+  await expect(tip).toBeVisible();
+  await tip.click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("puts the tooltip below the button when the pane's top edge would clip it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hovers with a mouse");
+  await serveCards(page, gateCards(20));
+  const body = page.locator('[data-pane="needs"] .pane-body');
+  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
+  await full.evaluate((el) => {
+    const scroller = el.closest(".pane-body") as HTMLElement;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
+  });
+  await full.hover();
+  const tip = tipOf(page, "c4");
+  await expect(tip).toBeVisible();
+  const [t, b, area] = await Promise.all([tip.boundingBox(), full.boundingBox(), body.boundingBox()]);
+  expect(t && b && t.y).toBeGreaterThanOrEqual(b!.y + b!.height);
+  expect(t && area && t.y + t.height).toBeLessThanOrEqual(area!.y + area!.height);
+});
+
+test("moves an open tooltip below the button when the pane scrolls it to the top edge", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  await serveCards(page, gateCards(20));
+  const body = page.locator('[data-pane="needs"] .pane-body');
+  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
+  await full.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(full).toBeFocused();
+  const tip = tipOf(page, "c4");
+  await expect(tip).toBeVisible();
+  await full.evaluate((el) => {
+    const scroller = el.closest(".pane-body") as HTMLElement;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
+  });
+  await expect(card(page, "c4").locator(".icon-btn-wrap")).toHaveAttribute("data-tip", "below");
+  const [t, area] = await Promise.all([tip.boundingBox(), body.boundingBox()]);
+  expect(t && area && t.y).toBeGreaterThanOrEqual(area!.y);
+});
+
+test("hides a focused button's tooltip once the pane scrolls the button out of view", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  await serveCards(page, gateCards(20));
+  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
+  await full.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(tipOf(page, "c4")).toBeVisible();
+  await full.evaluate((el) => {
+    const scroller = el.closest(".pane-body") as HTMLElement;
+    scroller.scrollTop += el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + 2;
+  });
+  await expect(tipOf(page, "c4")).toBeHidden();
+  await expect(full).toBeFocused();
+});
+
+test("Escape in an open card menu closes the menu even over a hovered tooltip", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hovers with a mouse");
+  await serveCards(page, gateCards(2));
+  await card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await card(page, "c1").getByRole("button", { name: "Open full message" }).hover();
+  await expect(tipOf(page, "c1")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(tipOf(page, "c1")).toBeHidden();
+});
+
+test("shows the Full message label once text labels are on, after a reload too", async ({ page }) => {
+  await serveCards(page, gateCards(1));
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
+  const label = full.locator(".icon-btn-text");
+  await expect(label).toBeHidden();
+  const toggle = page.getByRole("button", { name: "Show text labels" });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(label).toBeVisible();
+  await expect(label).toHaveText("Open full message");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
+  await expect(page.getByRole("button", { name: "Show text labels" })).toHaveAttribute("aria-pressed", "true");
+  await expect(card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text")).toBeVisible();
 });
 
 async function slot(page: Page, width: number) {

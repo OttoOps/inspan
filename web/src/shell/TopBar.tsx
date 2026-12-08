@@ -94,6 +94,16 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
           <Icon name="density" />
         </button>
         <button
+          className="hbtn ib labels-btn"
+          type="button"
+          aria-pressed={prefs.labels}
+          aria-label="Show text labels"
+          title="Show text labels"
+          onClick={() => setPrefs({ labels: !prefs.labels })}
+        >
+          <Icon name="labels" />
+        </button>
+        <button
           className="hbtn ib"
           type="button"
           aria-label={`Theme: ${theme}. Switch to ${THEME_WORD[NEXT_THEME[prefs.theme]]}`}

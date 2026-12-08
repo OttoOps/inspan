@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { cardInstance, cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon } from "../layout/icons";
+import { IconButton } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
@@ -526,10 +527,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </p>
         ) : null}
         {stale ? null : (
-          <button type="button" className="nc-btn nc-quiet nc-full" aria-label={`Full message for ${name}`} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)}>
-            <Icon name="message" small />
-            Full message
-          </button>
+          <IconButton icon="message" label="Open full message" className="nc-btn nc-quiet nc-full" aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
         )}
         {bottleneck ? (
           <p className="nc-bn">

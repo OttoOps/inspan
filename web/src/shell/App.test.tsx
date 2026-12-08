@@ -10,12 +10,12 @@ import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardLayouts, boardState, card, flowView, newIssue } from "../test/fixtures";
 import { ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
-import type { PrefStorage, Prefs } from "../theme/prefs";
+import { loadPrefs, PREF_KEYS, type PrefStorage, type Prefs } from "../theme/prefs";
 import { App } from "./App";
 import { fakeApi, memoryStorage } from "./harness";
 import { setShortcutsOn, SHORTCUTS_KEY } from "./shortcuts";
 
-const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch" };
+const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", labels: false };
 
 function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi> } = {}) {
   const sources = fakeEventSources();
@@ -98,6 +98,25 @@ describe("App shell", () => {
     await user.click(screen.getByRole("button", { name: "Layout: Dispatch. Switch to Workspace" }));
     expect(root.dataset.layout).toBe("workspace");
     expect(screen.getByRole("button", { name: "Layout: Workspace. Switch to Dispatch" })).toBeInTheDocument();
+  });
+
+  it("shows text labels on icon buttons from the top bar and keeps the choice", async () => {
+    const user = userEvent.setup();
+    const data: Record<string, string> = {};
+    const storage: PrefStorage = { getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
+    renderApp(undefined, { storage });
+    const root = document.documentElement;
+    const labels = screen.getByRole("button", { name: "Show text labels" });
+    expect(labels).toHaveAttribute("aria-pressed", "false");
+    expect(root.hasAttribute("data-labels")).toBe(false);
+    await user.click(labels);
+    expect(labels).toHaveAttribute("aria-pressed", "true");
+    expect(root.dataset.labels).toBe("on");
+    expect(data[PREF_KEYS.labels]).toBe("on");
+    expect(loadPrefs(storage).labels).toBe(true);
+    await user.click(labels);
+    expect(root.hasAttribute("data-labels")).toBe(false);
+    expect(data[PREF_KEYS.labels]).toBe("off");
   });
 
   it("toggles Edit Layout from the top bar and drops it at phone width", async () => {
@@ -540,6 +559,8 @@ describe("shell parity with the full board", () => {
     expect(said()).toBe("Compact rows.");
     await user.click(screen.getByRole("button", { name: /^Layout: Dispatch/ }));
     expect(said()).toBe("Layout: Workspace.");
+    await user.click(screen.getByRole("button", { name: "Show text labels" }));
+    expect(said()).toBe("Text labels shown.");
   });
 
   it("counts the waiting cards in the page title", async () => {

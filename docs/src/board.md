@@ -20,7 +20,7 @@ to `/`.
 
 The page is a command bar over four views. The bar holds the view tabs, Ask,
 Launch, Edit layout on Dispatch, and the update, skills, notification,
-density, theme, layout, settings and shortcut buttons. Each tab
+density, text labels, theme, layout, settings and shortcut buttons. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
 with no ticket, Queue & Graph the issues ready to launch, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
@@ -112,7 +112,8 @@ Each Collapse button reports its state with `aria-expanded`.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
   describes, followed by a link to the PR or issue the message names and the
   quieter Reply and Dismiss controls. Under the ask, every card shows a
-  **Full message** button that opens [the full message](#the-full-message).
+  document icon, **Open full message**, that opens
+  [the full message](#the-full-message).
   A click on the card's top
   line, with its ticket number, opens the card in
   [the inspector](#the-inspector), and the card's [menu](#context-menus) has
@@ -494,6 +495,12 @@ Dark, and this browser remembers the choice. A browser that blocks storage
 still switches, but goes back to Dark on reload. The density button, or `d`,
 switches the rows between comfortable and compact. At 640 px and below the
 button hides.
+
+Some controls show only an icon. Hover one, or move keyboard focus to it, for
+a tooltip with its name; Escape hides the tooltip. The text labels button,
+next to the density button, puts each such control's name beside its icon,
+and this browser remembers the choice. So far the card's Open full message
+button is one of them.
 
 The layout button, next to the theme button, switches between two looks of
 the same board, and this browser remembers the choice. A browser that never
@@ -1009,7 +1016,7 @@ line.
 
 ### The full message
 
-A card's **Full message** button opens its whole message in a dialog, laid
+A card's **Open full message** button opens its whole message in a dialog, laid
 out for a quick read:
 
 - **Your call** leads, framed in the card's color. It shows the question,

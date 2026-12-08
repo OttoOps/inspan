@@ -93,7 +93,8 @@
 .nc-age { color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; }
 .nc-more { position: relative; display: inline-flex; }
 .nc-btn.nc-dots { width: 32px; padding: 0; font-size: 16px; }
-.nc-btn.nc-full { margin-left: -6px; padding: 0 6px; }
+.nc-btn.nc-full { width: 32px; margin-left: -8px; padding: 0; }
+:root[data-labels="on"] .nc-btn.nc-full { width: auto; margin-left: -6px; padding: 0 6px; }
 @media (pointer: coarse) {
   .nc-btn.nc-full { min-width: 44px; min-height: 44px; }
 }

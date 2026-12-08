@@ -8,13 +8,23 @@ function memory(seed: Record<string, string> = {}): PrefStorage & { data: Record
 }
 
 describe("prefs", () => {
-  it("defaults to the dark Dispatch skin at comfortable density", () => {
-    expect(loadPrefs(memory())).toEqual({ theme: "dark", density: "comfortable", skin: "dispatch" });
+  it("defaults to the dark Dispatch skin at comfortable density, icons without text labels", () => {
+    expect(loadPrefs(memory())).toEqual({ theme: "dark", density: "comfortable", skin: "dispatch", labels: false });
   });
 
   it("reads the keys the live board writes", () => {
-    const storage = memory({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace" });
-    expect(loadPrefs(storage)).toEqual({ theme: "light", density: "compact", skin: "workspace" });
+    const storage = memory({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace", [PREF_KEYS.labels]: "on" });
+    expect(loadPrefs(storage)).toEqual({ theme: "light", density: "compact", skin: "workspace", labels: true });
+  });
+
+  it("stores text labels on and off, and reads them back", () => {
+    const storage = memory();
+    savePrefs(storage, { labels: true });
+    expect(storage.data).toEqual({ [PREF_KEYS.labels]: "on" });
+    expect(loadPrefs(storage).labels).toBe(true);
+    savePrefs(storage, { labels: false });
+    expect(storage.data).toEqual({ [PREF_KEYS.labels]: "off" });
+    expect(loadPrefs(storage).labels).toBe(false);
   });
 
   it("survives storage that throws", () => {
@@ -37,14 +47,15 @@ describe("prefs", () => {
     expect(resolveDark("light", true)).toBe(false);
   });
 
-  it("sets the theme, skin and density attributes the tokens key on", () => {
+  it("sets the theme, skin, density and labels attributes the tokens key on", () => {
     const root = document.createElement("html");
-    applyPrefs(root, { theme: "light", density: "compact", skin: "workspace" }, true);
-    expect(root.dataset).toMatchObject({ theme: "light", layout: "workspace", density: "compact" });
-    applyPrefs(root, { theme: "system", density: "comfortable", skin: "dispatch" }, true);
+    applyPrefs(root, { theme: "light", density: "compact", skin: "workspace", labels: true }, true);
+    expect(root.dataset).toMatchObject({ theme: "light", layout: "workspace", density: "compact", labels: "on" });
+    applyPrefs(root, { theme: "system", density: "comfortable", skin: "dispatch", labels: false }, true);
     expect(root.dataset.theme).toBe("dark");
     expect(root.dataset.layout).toBe("dispatch");
     expect(root.hasAttribute("data-density")).toBe(false);
+    expect(root.hasAttribute("data-labels")).toBe(false);
   });
 
   it("takes the server's layout when none is stored, and writes only what changed", () => {
@@ -67,7 +78,7 @@ describe("prefs", () => {
   it("sets the browser theme color for the theme and skin", () => {
     const doc = document.implementation.createHTMLDocument();
     doc.head.innerHTML = '<meta name="theme-color" content="#000000">';
-    applyPrefs(doc.documentElement, { theme: "light", density: "comfortable", skin: "workspace" }, true);
+    applyPrefs(doc.documentElement, { theme: "light", density: "comfortable", skin: "workspace", labels: false }, true);
     expect(doc.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe("#ffffff");
     expect(themeColor(true, "dispatch")).toBe("#131c2b");
     expect(themeColor(false, "dispatch")).toBe("#182232");
@@ -81,23 +92,26 @@ describe("the boot script", () => {
     localStorage.clear();
     for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v);
     const root = document.documentElement;
-    for (const a of ["data-theme", "data-layout", "data-density"]) root.removeAttribute(a);
+    for (const a of ["data-theme", "data-layout", "data-density", "data-labels"]) root.removeAttribute(a);
     document.head.innerHTML = `<meta name="theme-color" content="#000000"><meta name="inspan-layout" content="${layout}">`;
     new Function(boot)();
     const color = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
-    return { theme: root.dataset.theme, layout: root.dataset.layout, density: root.dataset.density, color };
+    return { theme: root.dataset.theme, layout: root.dataset.layout, density: root.dataset.density, labels: root.dataset.labels, color };
   };
 
   it("paints the stored prefs before the app loads, as loadPrefs and applyPrefs would", () => {
-    expect(run({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace" }, "dispatch")).toMatchObject({
+    expect(run({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace", [PREF_KEYS.labels]: "on" }, "dispatch")).toMatchObject({
       theme: "light",
       layout: "workspace",
       density: "compact",
+      labels: "on",
       color: "#ffffff",
     });
     expect(run({}, "workspace")).toMatchObject({ theme: "dark", layout: "workspace", color: "#0d1117" });
     const plain = run({}, "{{LAYOUT}}");
     expect(plain).toMatchObject({ theme: "dark", layout: "dispatch", color: "#131c2b" });
     expect(plain.density).toBeUndefined();
+    expect(plain.labels).toBeUndefined();
+    expect(run({ [PREF_KEYS.labels]: "off" }, "dispatch").labels).toBeUndefined();
   });
 });
