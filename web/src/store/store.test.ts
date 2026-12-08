@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cardKey, type BoardApi, type IssueReply } from "../api/board";
+import { cardKey, type BoardApi, type IssueReply, type ModelsView } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -1241,5 +1241,17 @@ describe("new issue actions", () => {
   it("passes on a request error", async () => {
     const { store } = setup({ api: { newIssue: vi.fn(async () => Promise.reject(new ApiError("http", "new issue n1 is already dismissed", 400, null))) } });
     await expect(store.issueAction({ kind: "dismiss", id: "n1" })).rejects.toThrow("already dismissed");
+  });
+
+  it("takes a saved models reply unless the snapshot holds a newer revision of the same session", async () => {
+    const models = vi.fn(async () => ({ modelsRev: 3, modelsSession: "s1", instanceLabels: {} }) as ModelsView);
+    const { store } = setup({ api: { models } });
+    await store.refreshModels();
+    store.acceptModels({ modelsRev: 2, modelsSession: "s1", worker: { mode: "pool", pool: "old" } } as ModelsView);
+    expect(store.getState().models.data?.modelsRev).toBe(3);
+    store.acceptModels({ modelsRev: 4, modelsSession: "s1", worker: { mode: "pool", pool: "new" } } as ModelsView);
+    expect(store.getState().models.data?.worker?.pool).toBe("new");
+    store.acceptModels({ modelsRev: 1, modelsSession: "s2", worker: { mode: "pool", pool: "restarted" } } as ModelsView);
+    expect(store.getState().models.data?.worker?.pool).toBe("restarted");
   });
 });

@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BoardApi, LaunchResults, ModelsView } from "../api/board";
+import type { BoardApi, LaunchResults } from "../api/board";
+import type { ModelsData } from "../settings/models";
 import type { BoardState } from "../api/generated/BoardState";
 import type { LayoutClient } from "../api/layouts";
 import { App } from "../shell/App";
@@ -12,9 +13,15 @@ import { boardLayouts, boardState } from "../test/fixtures";
 import { pr, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 
-const MODELS: ModelsView = {
-  instanceLabels: { "claude-1": "Claude" },
+const MODELS: ModelsData = {
+  instanceLabels: { "claude-1": "Claude", "codex-1": "Codex" },
+  providers: [
+    { id: "claude-1", models: [{ id: "opus", efforts: ["high"] }] },
+    { id: "codex-1", models: [{ id: "gpt-5", efforts: ["medium"] }] },
+  ],
+  pools: [{ name: "claude", driver: "claudeAgent", model: "opus", effort: "high", strategy: "weighted", members: [{ instanceId: "claude-1" }, { instanceId: "claude-2" }] }],
   ticket: { mode: "model", instanceId: "claude-1", model: "opus", effort: "high", source: "default" },
+  worker: { mode: "pool", pool: "claude", model: "opus", effort: "high", source: "user" },
   ask: { mode: "model", instanceId: "claude-1", model: "sonnet", source: "board" },
   projects: [
     { id: "p-widgets", title: "widgets", remote: { host: "github.com", path: "acme/widgets" } },
@@ -45,6 +52,10 @@ async function setup(api: Partial<BoardApi> = {}, state: Partial<BoardState> = {
 const drawer = () => screen.getByRole("dialog", { name: /Launch tickets|Ask your agent/ });
 const top = (which: "launch" | "ask") => document.querySelector<HTMLButtonElement>(`.top [data-composer="${which}"]`)!;
 const go = () => document.getElementById("launch-btn")!;
+const badge = (role: "Ticket" | "Worker") => within(drawer()).getByRole("button", { name: new RegExp(`^${role} model: `) });
+const tipOf = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby")!)!;
+const desc = (el: HTMLElement) => (tipOf(el).textContent ?? "").replace(/\s+/g, " ");
+const issues = () => screen.getByRole("textbox", { name: "Issues to launch, one per line" });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -60,7 +71,8 @@ describe("Launch and Ask drawer", () => {
     expect(drawer()).toHaveAccessibleName("Launch tickets");
     expect(launch).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("textbox", { name: "Issues to launch, one per line" })).toHaveFocus();
-    expect(drawer().querySelector('[data-model="launch"]')).toHaveTextContent("Model: Claude · opus · high (default)");
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: pool claude");
     expect(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" })).toHaveAttribute("aria-haspopup", "dialog");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Launch tickets" })).toBeNull();
@@ -319,4 +331,151 @@ describe("Launch and Ask drawer", () => {
     await act(async () => vi.advanceTimersByTimeAsync(60000));
     expect(models.mock.calls.length).toBe(before + 1);
   });
+
+  it("shows Ticket and Worker badges whose tooltip matches Settings on focus, hover and tap", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("launch"));
+    const worker = badge("Worker");
+    expect(worker).toHaveTextContent("Worker·pool claude");
+    expect(desc(worker)).toBe("Worker launches Mode: pool claude claudeAgent · opus · high · weighted (2 members) Source: user config");
+    expect(desc(badge("Ticket"))).toBe("Ticket launches Mode: specific model Claude · opus · high Source: default");
+    expect(tipOf(worker)).toHaveAttribute("role", "tooltip");
+    expect(tipOf(worker)).not.toBeVisible();
+
+    await user.hover(worker);
+    expect(tipOf(worker)).toBeVisible();
+    await user.unhover(worker);
+    expect(tipOf(worker)).not.toBeVisible();
+
+    act(() => worker.focus());
+    expect(tipOf(worker)).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(tipOf(worker)).not.toBeVisible();
+    expect(drawer()).toBeInTheDocument();
+    act(() => worker.blur());
+
+    const tap = () => {
+      fireEvent.pointerDown(worker, { pointerType: "touch" });
+      fireEvent.mouseOver(worker);
+      fireEvent.focus(worker);
+      fireEvent.click(worker, { detail: 1 });
+    };
+    tap();
+    expect(tipOf(worker)).toBeVisible();
+    fireEvent.mouseOut(worker);
+    tap();
+    expect(tipOf(worker)).not.toBeVisible();
+    tap();
+    expect(tipOf(worker)).toBeVisible();
+    tap();
+    expect(tipOf(worker)).not.toBeVisible();
+  });
+
+  it("marks the badge a typed issue's repo override changes", async () => {
+    const user = userEvent.setup();
+    const workerRepoOverrides = [{ projectId: "p-widgets", title: "widgets", repo: "acme/widgets", mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "AGENTS.md" }];
+    await setup({ models: vi.fn(async () => ({ ...MODELS, workerRepoOverrides })) });
+    await user.click(top("launch"));
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: pool claude");
+    expect(badge("Worker")).not.toHaveAttribute("data-override");
+    await user.type(issues(), "acme/widgets#4");
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: gpt-5 · medium");
+    expect(badge("Worker")).toHaveAttribute("data-override", "true");
+    expect(desc(badge("Worker"))).toMatch(/Repo override: widgets \(acme\/widgets\) overrides user config .*Source: AGENTS\.md/);
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: opus · high");
+    expect(badge("Ticket")).not.toHaveAttribute("data-override");
+    await user.type(issues(), "{Enter}acme/other#1");
+    expect(badge("Worker")).toHaveAccessibleName("Worker model: mixed");
+    expect(desc(badge("Worker"))).toMatch(/widgets \(acme\/widgets\): Codex · gpt-5 · medium · AGENTS\.md acme\/other#1: pool claude · claudeAgent · opus · high · weighted \(2 members\) · user config/);
+  });
+
+  it("marks a slot error on its badge and keeps the message in the tooltip", async () => {
+    const user = userEvent.setup();
+    await setup({ models: vi.fn(async () => ({ ...MODELS, ticket: { source: "user", error: "no such pool: gone" } })) });
+    await user.click(top("launch"));
+    expect(badge("Ticket")).toHaveAccessibleName("Ticket model: error");
+    expect(badge("Ticket")).toHaveAttribute("data-status", "error");
+    expect(desc(badge("Ticket"))).toBe("Ticket launches Error: no such pool: gone Source: user config");
+    expect(badge("Ticket")).toHaveTextContent(/^Ticket·error$/);
+    expect(badge("Worker")).not.toHaveAttribute("data-status");
+  });
+
+  it("repaints both badges when Settings saves a model, with no reload", async () => {
+    const user = userEvent.setup();
+    let current: ModelsData = MODELS;
+    const putModel = vi.fn(async () => {
+      current = { ...MODELS, modelsRev: 2, worker: { mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "user" } };
+      return JSON.parse(JSON.stringify(current));
+    });
+    await setup({ models: vi.fn(async () => current), putModel });
+    await user.click(top("launch"));
+    await user.click(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" }));
+    const sec = await screen.findByRole("region", { name: "Worker launches" });
+    await user.click(within(sec).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(sec).getByLabelText("Instance"), "codex-1");
+    await user.click(within(sec).getByRole("button", { name: "Save worker model" }));
+    expect(putModel).toHaveBeenCalledWith("worker", { mode: "model", provider: "codex-1", model: "gpt-5" });
+    await waitFor(() => expect(document.querySelector('[data-role="worker"]')).toHaveAccessibleName("Worker model: gpt-5 · medium"));
+    expect(document.querySelector('[data-role="ticket"]')).toHaveAccessibleName("Ticket model: opus · high");
+  });
+
+  it("closes a hover-opened tooltip on Escape without closing the drawer, and shows one tooltip at a time", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("launch"));
+    expect(issues()).toHaveFocus();
+    await user.hover(badge("Worker"));
+    expect(tipOf(badge("Worker"))).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(tipOf(badge("Worker"))).not.toBeVisible();
+    expect(drawer()).toBeInTheDocument();
+    expect(issues()).toHaveFocus();
+    await user.unhover(badge("Worker"));
+
+    act(() => badge("Ticket").focus());
+    expect(tipOf(badge("Ticket"))).toBeVisible();
+    await user.hover(badge("Worker"));
+    expect(tipOf(badge("Worker"))).toBeVisible();
+    expect(tipOf(badge("Ticket"))).not.toBeVisible();
+    await user.unhover(badge("Worker"));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Launch tickets" })).toBeNull();
+  });
+
+  it("keeps a saved model on the badge when the refresh after the save fails", async () => {
+    const user = userEvent.setup();
+    let saved = false;
+    const putModel = vi.fn(async () => {
+      saved = true;
+      return JSON.parse(JSON.stringify({ ...MODELS, modelsRev: 2, worker: { mode: "model", instanceId: "codex-1", model: "gpt-5", effort: "medium", source: "user" } }));
+    });
+    const models = vi.fn(async () => {
+      if (saved) throw new Error("down");
+      return { ...MODELS, modelsRev: 1 };
+    });
+    await setup({ models, putModel });
+    await user.click(top("launch"));
+    await user.click(within(drawer()).getByRole("button", { name: "Change the launch model in Settings" }));
+    const sec = await screen.findByRole("region", { name: "Worker launches" });
+    await user.click(within(sec).getByRole("button", { name: "Specific model" }));
+    await user.selectOptions(within(sec).getByLabelText("Instance"), "codex-1");
+    await user.click(within(sec).getByRole("button", { name: "Save worker model" }));
+    await waitFor(() => expect(models.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(document.querySelector('[data-role="worker"]')).toHaveAccessibleName("Worker model: gpt-5 · medium"));
+  });
+
+  it("drops a Launch tooltip when the drawer switches to Ask, so Escape closes the drawer", async () => {
+    const user = userEvent.setup();
+    await setup();
+    await user.click(top("launch"));
+    await user.hover(badge("Worker"));
+    expect(tipOf(badge("Worker"))).toBeVisible();
+    act(() => within(drawer()).getByRole("button", { name: "Ask", pressed: false }).focus());
+    await user.keyboard("{Enter}");
+    expect(drawer()).toHaveAccessibleName("Ask your agent");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /Launch tickets|Ask your agent/ })).toBeNull();
+  });
 });
+

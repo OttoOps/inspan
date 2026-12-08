@@ -198,6 +198,8 @@ export interface BoardStoreOptions {
 
 type SnapshotKey = "flow" | "usage" | "models" | "layouts";
 
+const sessionOf = (d: ModelsView | null) => (d as { modelsSession?: string | null } | null)?.modelsSession ?? null;
+
 export interface BoardStore {
   getState(): BoardStoreState;
   subscribe(listener: () => void): () => void;
@@ -208,6 +210,7 @@ export interface BoardStore {
   refreshFlow(): Promise<void>;
   refreshUsage(window?: UsageWindow): Promise<void>;
   refreshModels(): Promise<void>;
+  acceptModels(data: ModelsView): void;
   watchFlow(): () => void;
   runAction(id: string, act: RunAct): Promise<RunReply>;
   startTriage(): Promise<JsonValue>;
@@ -662,6 +665,12 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     modelsRetryAt = failed ? now() + MODELS_RETRY_MS : null;
   }
 
+  function acceptModels(data: ModelsView): void {
+    const cur = state.models.data;
+    const older = cur && sessionOf(cur) === sessionOf(data) && typeof cur.modelsRev === "number" && typeof data.modelsRev === "number" && cur.modelsRev > data.modelsRev;
+    if (!older) set({ models: { data, at: now(), error: null, loading: false } });
+  }
+
   function clearLayoutsRetry(): void {
     if (layoutsRetry !== null) clearTimeout(layoutsRetry);
     layoutsRetry = null;
@@ -800,6 +809,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     refreshFlow,
     refreshUsage,
     refreshModels,
+    acceptModels,
     watchFlow() {
       flowWatchers += 1;
       if (flowWatchers === 1 && state.connection === "live" && !state.board?.flow) void refreshFlow();

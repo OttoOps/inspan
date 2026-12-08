@@ -58,7 +58,10 @@ export function ModelPickers({ focus, opened = 0, askHeld, onAskSaving, onAskSav
     (reply: unknown): ModelsData | null => {
       const d = asModelsData(reply);
       const usable = d && SLOTS.some((s) => d[s] && typeof d[s] === "object") ? d : null;
-      if (usable) setOverlay({ data: usable, base: store.getState().models.at });
+      if (usable) {
+        setOverlay({ data: usable, base: store.getState().models.at });
+        store.acceptModels(usable);
+      }
       void store.refreshModels();
       return usable;
     },
