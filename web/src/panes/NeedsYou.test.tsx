@@ -16,6 +16,7 @@ import { createBoardStore } from "../store/store";
 import { ticket } from "../test/tickets";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
+import { FullProvider } from "./FullMessage";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 import { VoiceProvider } from "../voice/Voice";
 import { Dictation, MOVED, type ContextLike, type DictEnv } from "../voice/dictation";
@@ -122,17 +123,19 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
   const user = userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
   render(
     <BoardStoreProvider store={store}>
-      {opts.dictation ? (
-        <VoiceProvider storage={null} dictation={opts.dictation}>
-          <Summary />
-          <Host />
-        </VoiceProvider>
-      ) : (
-        <>
-          <Summary />
-          <Host />
-        </>
-      )}
+      <FullProvider>
+        {opts.dictation ? (
+          <VoiceProvider storage={null} dictation={opts.dictation}>
+            <Summary />
+            <Host />
+          </VoiceProvider>
+        ) : (
+          <>
+            <Summary />
+            <Host />
+          </>
+        )}
+      </FullProvider>
     </BoardStoreProvider>,
   );
   await act(async () => {
@@ -347,13 +350,38 @@ describe("Needs you pane", () => {
     expect(more).toHaveFocus();
   });
 
-  it("offers Full ask after the ask when the prompt says more than the tile shows", async () => {
+  it("shows Full message under the ask on a long card", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish" }];
     const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
-    const full = screen.getByRole("button", { name: "Full ask for c1 widgets#12" });
+    const full = screen.getByRole("button", { name: "Full message for c1 widgets#12" });
+    expect(full).toHaveTextContent("Full message");
+    expect(full).toHaveAttribute("aria-haspopup", "dialog");
     expect(full.previousElementSibling).toHaveTextContent("The docs fix.");
     await user.click(full);
     expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
+  });
+
+  it("shows Full message on a short card, opens the dialog and gets focus back on close", async () => {
+    const { api, user } = await mount(boardState({ cards: [card({ options: [], text: "Pick a name" })] }));
+    const c = screen.getByRole("article");
+    const full = within(c).getByRole("button", { name: "Full message for c1 widgets#12" });
+    expect(full.closest(".nc-body")).not.toBeNull();
+    expect(within(c).queryByRole("button", { name: /^Full ask/ })).toBeNull();
+    await user.click(full);
+    await tick(0);
+    const dialog = screen.getByRole("dialog", { name: "widgets#12" });
+    expect(api.message).toHaveBeenCalledWith("m1");
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(full).toHaveFocus();
+  });
+
+  it("shows Full message on a card without a message handle", async () => {
+    const { api, user } = await mount(boardState({ cards: [card({ handle: null })] }));
+    await user.click(screen.getByRole("button", { name: "Full message for c1 widgets#12" }));
+    await tick(0);
+    expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
+    expect(api.message).not.toHaveBeenCalled();
   });
 
   it("draws board reference tokens on the tile and in the full message", async () => {
@@ -568,6 +596,7 @@ describe("Needs you pane", () => {
       expect(vi.mocked(v.env.voice.status).mock.calls.length).toBe(probes);
       expect(within(tile).queryByRole("button", { name: "Stop dictating" })).toBeNull();
       expect(within(tile).getByRole("group", { name: "Dictation" })).toHaveTextContent(MOVED);
+      expect(within(tile).queryByRole("button", { name: "Full message for c1 widgets#12" })).toBeNull();
       await user.click(within(tile).getByRole("button", { name: "More for c1 widgets#12" }));
       expect(screen.getByRole("menuitem", { name: "Full message for c1 widgets#12" })).toHaveAttribute("aria-disabled", "true");
     });

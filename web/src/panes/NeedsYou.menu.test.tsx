@@ -34,7 +34,7 @@ describe("Needs you card menu", () => {
     );
     fireEvent.contextMenu(tile("c1").querySelector(".nc-title")!, { clientX: 30, clientY: 40 });
     expect(screen.getByRole("menu", { name: "Actions for card c1 widgets#12" })).toBeInTheDocument();
-    expect(names()).toEqual(["merge", "hold", "Reply…", "Dismiss", "Inspect", "Show in Tickets", "Full ask and context", "Open thread"]);
+    expect(names()).toEqual(["merge", "hold", "Reply…", "Dismiss", "Inspect", "Show in Tickets", "Full message", "Open thread"]);
     expect(screen.getByRole("menuitem", { name: "Open thread widgets#12 for c1" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-12");
     await user.click(screen.getByRole("menuitem", { name: "Show widgets#12 in Tickets, card c1" }));
     expect(go).toHaveBeenCalledWith("th-12", "widgets#12", "issues");
@@ -65,10 +65,10 @@ describe("Needs you card menu", () => {
     expect(api.dismissCard).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the full ask from the menu", async () => {
+  it("opens the full message from the menu", async () => {
     const { user } = await mountPane(<NeedsYou />, state);
     fireEvent.contextMenu(tile("c1").querySelector(".nc-title")!);
-    await user.click(screen.getByRole("menuitem", { name: "Full ask and context for c1 widgets#12" }));
+    await user.click(screen.getByRole("menuitem", { name: "Full message for c1 widgets#12" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 

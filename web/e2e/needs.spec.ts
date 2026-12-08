@@ -54,7 +54,7 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
   await expect(card(page, "c1").getByRole("button", { name: "merge, reply to c1 widgets#11" })).toBeVisible();
 });
 
-test("keeps the title still through Undo and tabs answers, more, then Full ask", async ({ page, isMobile }) => {
+test("keeps the title still through Undo and tabs answers, more, then Full message", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses a desktop viewport");
   await page.setViewportSize({ width: 2000, height: 1250 });
   const cards = gateCards(1);
@@ -65,7 +65,7 @@ test("keeps the title still through Undo and tabs answers, more, then Full ask",
   await serveCards(page, cards);
   const c0 = card(page, "c0");
   const answer = c0.getByRole("button", { name: "merge, reply to c0 widgets#10" });
-  const full = c0.getByRole("button", { name: "Full ask for c0 widgets#10" });
+  const full = c0.getByRole("button", { name: "Full message for c0 widgets#10" });
   await expect(full).toBeVisible();
   await answer.focus();
   await page.keyboard.press("Tab");
@@ -113,6 +113,45 @@ test("opens the full message for a card", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(more).toBeFocused();
+});
+
+test("opens the full message from the card's own button on a short card", async ({ page }) => {
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
+  await serveCards(page, gateCards(1));
+  const full = card(page, "c0").getByRole("button", { name: "Full message for c0 widgets#10" });
+  await expect(full).toBeVisible();
+  await expect(full).toHaveAttribute("aria-haspopup", "dialog");
+  await full.click();
+  const dialog = page.getByRole("dialog", { name: "widgets#10" });
+  await expect(dialog.getByText("The whole ask, word for word.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(full).toBeFocused();
+});
+
+test("Escape from the full message over the drawer returns to the drawer's button", async ({ page }) => {
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
+  await serveCards(page, gateCards(1));
+  await card(page, "c0").locator(".nc-title").click();
+  const drawer = page.locator(".insp[role=dialog]");
+  await expect(drawer).toBeVisible();
+  const full = drawer.getByRole("button", { name: "Full message for card c0 widgets#10" });
+  await full.click();
+  const dialog = page.locator("dialog.nc-dlg");
+  await expect(dialog.getByText("The whole ask, word for word.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(drawer).toBeVisible();
+  await expect(full).toBeFocused();
+});
+
+test("gives the card's Full message a 44px target on the phone", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await serveCards(page, gateCards(1));
+  const full = card(page, "c0").getByRole("button", { name: "Full message for c0 widgets#10" });
+  await expect(full).toBeVisible();
+  const box = await full.boundingBox();
+  expect(box && box.width >= 44 && box.height >= 44).toBe(true);
 });
 
 async function slot(page: Page, width: number) {

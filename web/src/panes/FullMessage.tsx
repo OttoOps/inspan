@@ -1,0 +1,345 @@
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { cardInstance, cardKey } from "../api/board";
+import { isApiError } from "../api/errors";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { Icon, type IconName } from "../layout/icons";
+import { useBoard, useBoardStore } from "../store/react";
+import { cardName, cardWord, parseAsk, safeUrl, toneOf, untok, type Ask, type Tone } from "./needs";
+import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { Lines, Markdown } from "./Markdown";
+import { useInspector } from "./inspect";
+import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
+import { ThreadLink } from "./NeedsYou";
+import "./needs.css";
+
+export type OpenFull = (key: string, from: HTMLElement | null) => void;
+
+const FullContext = createContext<OpenFull>(() => {});
+
+export function useOpenFull(): OpenFull {
+  return useContext(FullContext);
+}
+
+export function canShowModal(): boolean {
+  return typeof HTMLDialogElement !== "undefined" && typeof HTMLDialogElement.prototype.showModal === "function";
+}
+
+const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
+
+function errorText(e: unknown): string {
+  return isApiError(e) || e instanceof Error ? e.message : String(e);
+}
+
+function KindPill({ card, tone }: { card: PlacedCard; tone: Tone }) {
+  return (
+    <span className={`nc-kw is-${tone}`}>
+      <Icon name={TONE_ICON[tone]} small />
+      {cardWord(card)}
+    </span>
+  );
+}
+
+type Loaded = { state: "loading" } | { state: "ok"; text: string; from?: string | null } | { state: "error"; text: string };
+type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null } | { state: "error"; text: string } | { state: "remote" };
+
+function FullMessage({
+  card,
+  ask,
+  blocked,
+  onClose,
+  onLeave,
+  onAnswer,
+}: {
+  card: PlacedCard;
+  ask: Ask;
+  blocked: "offline" | "sending" | null;
+  onClose: () => void;
+  onLeave: () => void;
+  onAnswer: (n: number) => void;
+}) {
+  const store = useBoardStore();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const hid = useId();
+  const [msg, setMsg] = useState<Loaded>({ state: "loading" });
+  const [thread, setThread] = useState<ThreadContext>({ state: "loading" });
+  const close = useRef(onClose);
+  close.current = onClose;
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d) return;
+    if (!d.open) {
+      if (typeof d.showModal === "function") d.showModal();
+      else d.setAttribute("open", "");
+    }
+    heading.current?.focus();
+    return () => {
+      if (d.open && typeof d.close === "function") d.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!card.handle) return;
+    let live = true;
+    store.readMessage(card.handle).then(
+      (m) => live && setMsg({ state: "ok", text: m.body, from: m.from ?? null }),
+      (e: unknown) => live && setMsg({ state: "error", text: errorText(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, card.handle]);
+
+  useEffect(() => {
+    let live = true;
+    store.readCardContext(card.id).then(
+      (m) =>
+        live &&
+        setThread(m === null ? { state: "remote" } : { state: "ok", text: typeof m.message === "string" ? m.message : "", thread: m.thread ?? null }),
+      (e: unknown) => live && setThread({ state: "error", text: errorText(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [store, card.id, card.at, card.token]);
+
+  const expected = card.handle ? (msg.state === "ok" ? (msg.from ?? null) : null) : (card.worker?.thread ?? card.ticket);
+  const unverified = !!card.handle && msg.state === "error";
+  const vouched = thread.state === "ok" && (card.handle ? msg.state === "ok" && !!expected && thread.thread === expected : (thread.thread ?? null) === expected);
+  const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
+  const said0 = vouched ? thread.text.trim() : "";
+  const same = said0 !== "" && msg.state === "ok" && said0 === untok(msg.text).trim();
+  const note =
+    thread.state === "loading" || (card.handle && msg.state === "loading")
+      ? "Loading the thread's last message."
+      : unverified && thread.state === "ok"
+        ? "The thread's last message is not shown because the full message did not load."
+      : moved
+        ? "This card has changed since it was shown. Reopen it for the thread's last message."
+      : thread.state === "remote"
+        ? "The thread's last message shows only on this machine's board."
+        : thread.state === "error"
+          ? `The thread's last message did not load: ${thread.text}`
+          : !said0
+            ? "The thread has no message to show."
+            : same
+              ? "The thread's last message is the message above."
+              : "";
+  const link = safeUrl(card.link);
+  const tone = toneOf(card);
+  const named = splitLabel(card.label);
+  const options = card.ticket || card.flow ? card.options : [];
+  const ok = !!card.handle && msg.state === "ok";
+  const raw = ok && mdTooBig(msg.text);
+  const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
+  const act = (ok ? actionText(msg.text) : null) ?? card.text;
+  const full = ok && untok(act) !== untok(card.text) ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }, true) : ask;
+  const said = optWhy(act, options);
+  const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
+  const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
+  const here = full.link && safeUrl(full.link.href) ? full.link : null;
+
+  return (
+    <RefTime at={card.at}>
+    <RefLeave.Provider value={() => leave.current()}>
+    <dialog
+      ref={dialog}
+      className="nc-dlg"
+      aria-labelledby={hid}
+      onCancel={(e) => {
+        e.preventDefault();
+        close.current();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        close.current();
+      }}
+      onClick={(e) => {
+        if (e.target === dialog.current) close.current();
+      }}
+    >
+      <div className="nc-dlg-top">
+        {named?.ref ? <span className="badge nc-dlg-ref">{named.ref}</span> : null}
+        <h2 id={hid} ref={heading} tabIndex={-1} aria-label={named?.ref ? `${named.ref} ${named.title}` : undefined}>
+          {named ? named.title : (card.label ?? `Card ${card.id}`)}
+        </h2>
+        <KindPill card={card} tone={toneOf(card)} />
+        <button type="button" className="nc-btn nc-quiet nc-dlg-close" onClick={() => close.current()}>
+          Close
+        </button>
+      </div>
+      <div className="nc-dlg-body">
+        <section className={`nc-decide k-${tone}`} aria-label={tone === "report" ? "Reported" : "Your call"}>
+          <h3>{tone === "report" ? "Reported" : "Your call"}</h3>
+          {parts.ask ? (
+            <p className="nc-dlg-ask">
+              <Lines lines={parts.ask} />
+            </p>
+          ) : rows ? null : (
+            <p className="nc-dlg-ask">{full.ask ? <RefText text={full.ask} /> : card.id}</p>
+          )}
+          {options.length ? (
+            <div className="nc-dlg-opts" role="group" aria-label="Answers">
+              {options.map((o, i) => {
+                const w = why[i];
+                return (
+                  <div className="nc-dlg-opt" key={o}>
+                    <button
+                      type="button"
+                      className="nc-btn nc-answer"
+                      aria-label={`${o}, reply to ${cardName(card)}`}
+                      aria-disabled={blocked ? "true" : undefined}
+                      onClick={() => {
+                        if (!blocked) onAnswer(i + 1);
+                      }}
+                    >
+                      {o}
+                    </button>
+                    {w || parts.subs[i]?.length ? (
+                      <div className="nc-dlg-why">
+                        {w ? typeof w === "string" ? <RefText text={w} /> : <Lines lines={w} /> : null}
+                        {parts.subs[i]?.length ? <Markdown blocks={parts.subs[i] ?? []} kv className="md nc-md" /> : null}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {options.length && blocked ? (
+            <p className="nc-dlg-meta" role="status">
+              {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
+            </p>
+          ) : null}
+          {!ok && full.detail ? <p className="nc-dlg-meta">
+              <RefText text={full.detail} />
+            </p> : null}
+          {here ? (
+            <p className="nc-dlg-here">
+              <ThreadLink href={here.href} label={linkName(here.href, here.text)}>
+                {"↗ " + linkName(here.href, here.text)}
+              </ThreadLink>
+            </p>
+          ) : null}
+        </section>
+        {card.handle && !(ok && !raw && parts.blocks.length === 0) ? (
+          <section>
+            <h3>Details</h3>
+            {raw ? (
+              <pre className="nc-raw">{untok(msg.text)}</pre>
+            ) : ok ? (
+              <Markdown blocks={parts.blocks} kv className="md nc-md" />
+            ) : (
+              <p className="nc-dlg-meta" data-state={msg.state}>
+                {msg.state === "loading" ? "Loading..." : untok(msg.text)}
+              </p>
+            )}
+          </section>
+        ) : null}
+        <section>
+          <h3>Thread&apos;s last message</h3>
+          {said0 && !same ? (
+            mdTooBig(said0) ? (
+              <pre className="nc-raw nc-quote">{said0}</pre>
+            ) : (
+              <Markdown blocks={mdBlocks(said0)} kv className="md nc-md nc-quote" />
+            )
+          ) : null}
+          {note ? <p className="nc-dlg-meta">{note}</p> : null}
+        </section>
+      </div>
+      {link ? (
+        <p className="nc-dlg-link">
+          <ThreadLink href={link} label={`Open the thread for ${cardName(card)}`}>
+            {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
+          </ThreadLink>
+        </p>
+      ) : null}
+    </dialog>
+    </RefLeave.Provider>
+    </RefTime>
+  );
+}
+
+interface Want {
+  key: string;
+  from: HTMLElement | null;
+  gen: number;
+}
+
+type After = { kind: "back"; id: string; from: HTMLElement | null; go: boolean } | { kind: "answer"; id: string; key: string; n: number; from: HTMLElement | null };
+
+const usable = (el: HTMLElement | null): el is HTMLElement => !!el?.isConnected && !el.closest("[hidden]");
+
+function press(tile: HTMLElement, key: string, n: number): boolean {
+  if (tile.closest<HTMLElement>(".nc-item")?.dataset.key !== key) return false;
+  const btn = tile.querySelector<HTMLButtonElement>(`button[data-opt="${n}"]`);
+  if (!btn) return false;
+  btn.focus();
+  btn.click();
+  return true;
+}
+
+export function FullProvider({ children }: { children: ReactNode }) {
+  const cards = useBoard((s) => s.board?.cards);
+  const sends = useBoard((s) => s.sends);
+  const offline = useBoard((s) => s.connection !== "live");
+  const auth = useBoard((s) => s.auth);
+  const cardGo = useContext(CardGo);
+  const { close: closeInspector } = useInspector();
+  const [want, setWant] = useState<Want | null>(null);
+  const gen = useRef(0);
+  const after = useRef<After | null>(null);
+  const card = want && !auth ? (cards?.find((c) => cardKey(c) === want.key) ?? null) : null;
+
+  useEffect(() => {
+    if (want && !card) setWant(null);
+  }, [want, card]);
+
+  const open = useCallback<OpenFull>((key, from) => {
+    after.current = null;
+    setWant({ key, from, gen: ++gen.current });
+  }, []);
+
+  const shut = (go: boolean) => {
+    if (want && card) after.current = { kind: "back", id: card.id, from: want.from, go };
+    setWant(null);
+  };
+
+  const answer = (n: number) => {
+    if (!want || !card) return;
+    after.current = { kind: "answer", id: card.id, key: want.key, n, from: want.from };
+    setWant(null);
+    closeInspector(false);
+  };
+
+  useLayoutEffect(() => {
+    const a = after.current;
+    if (!a || want) return;
+    after.current = null;
+    if (a.kind === "back") {
+      if (usable(a.from)) a.from.focus();
+      else if (a.go) cardGo?.(a.id);
+      return;
+    }
+    if (cardGo) return cardGo(a.id, (tile) => void press(tile, a.key, a.n));
+    const item = [...document.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.dataset.key === a.key);
+    const tile = item?.querySelector<HTMLElement>("article.nc:not([data-stale])");
+    if (!(tile && press(tile, a.key, a.n)) && usable(a.from)) a.from.focus();
+  });
+
+  const blocked = !card ? null : offline ? "offline" : sends.some((x) => x.id === card.id && x.inst === cardInstance(card) && x.phase !== "failed") ? "sending" : null;
+  return (
+    <FullContext.Provider value={open}>
+      {children}
+      {want && card ? (
+        <FullMessage key={want.gen} card={card} ask={parseAsk(card, true)} blocked={blocked} onClose={() => shut(true)} onLeave={() => shut(false)} onAnswer={answer} />
+      ) : null}
+    </FullContext.Provider>
+  );
+}

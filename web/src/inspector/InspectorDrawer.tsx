@@ -1,9 +1,10 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import type { IssueStep } from "../api/board";
+import { cardKey, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
+import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { sameTarget, useInspector, type InspectTarget } from "../panes/inspect";
 import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
@@ -231,6 +232,29 @@ function LaunchBtns({ t, label, env }: { t: Ticket; label: string; env: Env }) {
   );
 }
 
+function FullBtn({ c }: { c: PlacedCard }) {
+  const open = useOpenFull();
+  const { close } = useInspector();
+  const key = cardKey(c);
+  const live = useBoard((s) => !!s.board?.cards.some((x) => cardKey(x) === key));
+  if (!live) return null;
+  return (
+    <button
+      type="button"
+      className="insp-btn"
+      aria-label={`Full message for card ${cardLabel(c)}`}
+      aria-haspopup="dialog"
+      onClick={(e) => {
+        if (canShowModal()) return open(key, e.currentTarget);
+        close(false);
+        open(key, null);
+      }}
+    >
+      Full message
+    </button>
+  );
+}
+
 function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; env: Env }) {
   const k = cardView(c);
   return (
@@ -238,9 +262,12 @@ function CardItem({ c, inspected, env }: { c: PlacedCard; inspected: boolean; en
       <Mark state={k.mark} word={k.word} pill />
       <span className="insp-dq">{k.ask.ask}</span>
       {k.ask.detail ? <span className="insp-meta">{k.ask.detail}</span> : null}
-      <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
-        {`Go to card ${c.id}`}
-      </Btn>
+      <span className="insp-cacts">
+        <FullBtn c={c} />
+        <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
+          {`Go to card ${c.id}`}
+        </Btn>
+      </span>
     </li>
   );
 }
@@ -494,6 +521,7 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
             Open T3 thread
           </T3Link>
         ) : null}
+        <FullBtn c={c} />
         <Btn label={`Go to card ${cardLabel(c)} in Needs you`} onClick={() => env.goCard(c.id)}>
           {`Go to card ${c.id}`}
         </Btn>
@@ -930,6 +958,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     const d = dialog.current;
     if (!d) return;
     const a = document.activeElement;
+    if (a?.closest("dialog[open]")) return;
     if (!a || a === document.body || !d.contains(a) || a.closest("[hidden]")) title.current?.focus();
   });
 
@@ -937,6 +966,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     if (!current) return;
     const trap = (e: FocusEvent) => {
       const d = dialog.current;
+      if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
       if (d && e.target instanceof Node && !d.contains(e.target)) title.current?.focus();
     };
     document.addEventListener("focusin", trap);

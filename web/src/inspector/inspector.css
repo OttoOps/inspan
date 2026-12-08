@@ -106,6 +106,7 @@ a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-w[data-inspected], .insp-card[data-inspected] { background: var(--surface-hover); }
 .insp-w > .insp-rc { grid-column: 1 / -1; margin-top: 4px; }
 .insp-card { justify-items: start; }
+.insp-cacts { display: flex; flex-wrap: wrap; gap: 8px; }
 .insp-dq { font-weight: 600; overflow-wrap: anywhere; }
 
 .insp-split {
