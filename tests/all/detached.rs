@@ -96,6 +96,7 @@ fn launch_harness() -> H {
 
 fn launch_args() -> LaunchArgs {
     LaunchArgs {
+        node: None,
         issue: "acme/widgets#41".into(),
         parent_issue: None,
         part: None,

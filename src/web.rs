@@ -1126,6 +1126,7 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         }
     };
     let args = LaunchArgs {
+        node: None,
         issue: issue.clone(),
         parent_issue: None,
         part: None,

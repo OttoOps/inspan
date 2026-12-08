@@ -323,11 +323,18 @@ pub struct Identity {
     pub parent_issue: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_node: Option<String>,
 }
 
 impl Identity {
     pub fn or(self, other: Identity) -> Identity {
+        let same = match (&self.issue, &other.issue) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            _ => true,
+        };
         Identity {
+            issue_node: if same { self.issue_node.or(other.issue_node) } else { self.issue_node },
             issue: self.issue.or(other.issue),
             parent_issue: self.parent_issue.or(other.parent_issue),
             part: self.part.or(other.part),
@@ -1300,6 +1307,22 @@ impl Store {
         self.commit(tx)?;
         self.saved(ln, saved);
         Ok(Some(dropped))
+    }
+
+    pub fn link_set_issue_node(&self, child: &str, parent: &str, issue: &str, node: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
+        let Some(mut ln) = raw.map(|s| serde_json::from_str::<Link>(&s)).transpose()? else { return Ok(false) };
+        let same = ln.identity.issue.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(issue));
+        if ln.closed || ln.parent != parent || ln.identity.issue_node.is_some() || !same {
+            return Ok(false);
+        }
+        ln.identity.issue_node = Some(node.to_string());
+        tx.execute("UPDATE links SET data = ?2 WHERE child = ?1", params![child, serde_json::to_string(&ln)?])?;
+        self.commit(tx)?;
+        Ok(true)
     }
 
     fn save_link(tx: &rusqlite::Transaction, ln: &Link) -> Result<Option<(String, bool)>> {
@@ -3321,6 +3344,18 @@ fn add_credits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_identity_keeps_an_issue_node_only_beside_its_own_issue() {
+        let old =
+            Identity { issue: Some("acme/widgets#1".into()), issue_node: Some("I_1".into()), ..Default::default() };
+        let same = Identity { issue: Some("Acme/Widgets#1".into()), ..Default::default() };
+        let other = Identity { issue: Some("acme/widgets#2".into()), ..Default::default() };
+
+        assert_eq!(same.or(old.clone()).issue_node.as_deref(), Some("I_1"));
+        assert_eq!(Identity::default().or(old.clone()).issue_node.as_deref(), Some("I_1"));
+        assert_eq!(other.or(old).issue_node, None);
+    }
 
     fn schema_objects(store: &Store) -> Vec<(String, String, String, String)> {
         store

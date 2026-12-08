@@ -262,6 +262,7 @@ impl Wf {
                 continue;
             }
             let args = LaunchArgs {
+                node: None,
                 issue: format!("{repo}#{number}"),
                 parent_issue: None,
                 part: None,

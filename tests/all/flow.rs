@@ -1789,6 +1789,7 @@ async fn recreated_old_repo_evicts_cached_alias_during_launch_routing() {
         .app
         .wf
         .launch_ticket(inspan::board::LaunchArgs {
+            node: None,
             issue: format!("{REPO}#7"),
             parent_issue: None,
             part: None,
@@ -1842,6 +1843,7 @@ async fn pre_rename_open_ticket_matches_canonical_issue_in_plan_graph_and_launch
         .app
         .wf
         .launch_ticket(inspan::board::LaunchArgs {
+            node: None,
             issue: format!("{REPO}#1"),
             parent_issue: None,
             part: None,
@@ -3314,6 +3316,7 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
                     issue: Some(format!("acme/widgets#{num}")),
                     parent_issue: Some("acme/widgets#100".into()),
                     part: Some(part.into()),
+                    issue_node: None,
                 },
                 brief: None,
                 nudged: None,
@@ -3755,7 +3758,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
             thread: Some("mcp:p10".into()),
             link: Some("https://t3/mcp:p10".into()),
             project: Some("p-widgets".into()),
-            identity: inspan::store::Identity { issue: Some("acme/widgets#10".into()), parent_issue: None, part: None },
+            identity: inspan::store::Identity { issue: Some("acme/widgets#10".into()), ..Default::default() },
             brief: None,
             nudged: None,
             unlinked: false,
@@ -9259,6 +9262,7 @@ async fn a_cancel_notice_rechecks_an_unchecked_slug_a_flow_read_cached_as_its_ow
 #[tokio::test]
 async fn a_recreated_slug_is_rechecked_and_flagged_again_once_github_redirects_it_to_the_run() {
     let h = a_run_moved_off_a_cached_redirect().await;
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
     h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
     h.wf("mcp:u10", "join", json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": REPO_10})).await;
     assert!(tree_row(&h, "mcp:u10")["isEpicWatcher"].is_null());
@@ -9348,4 +9352,180 @@ async fn a_launch_through_a_cached_redirect_github_still_confirms_finds_the_new_
 
     assert_eq!((&r["ok"], &r["projectId"]), (&json!(true), &json!("p-gizmos")), "{r}");
     assert_eq!(repo_checks(&h, before), [REPO, GIZMOS]);
+}
+
+#[tokio::test]
+async fn a_member_with_an_open_ticket_in_a_renamed_repo_gets_no_second_ticket_after_a_restart() {
+    let mut h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+    join_launched(&h, 11).await;
+    h.github.add_repo(GIZMOS);
+    for n in 10..=12 {
+        h.github.set_issue(GIZMOS, h.github.issue(REPO, n).unwrap());
+    }
+    h.github.set_parent(GIZMOS, 11, (GIZMOS, 10));
+    h.github.set_parent(GIZMOS, 12, (GIZMOS, 10));
+    h.github.set_blockers(GIZMOS, 12, &[(GIZMOS, 11)]);
+    h.github.remove_repo(REPO);
+    h.config = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"repos": [GIZMOS, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    h.reopen();
+    h.remotes.set("/src/widgets", "git@github.com:acme/gizmos.git");
+
+    reconcile(&h).await;
+    h.app.wf.board_tick().await.unwrap();
+    next(&h).await;
+
+    assert_eq!(titles(&h).len(), 1, "gizmos#11 already has a ticket: {:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_ticket_on_the_issue_that_took_the_epics_old_slug_is_neither_shown_nor_counted_as_its_watcher() {
+    let h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.add_repo(GIZMOS);
+    for n in 10..=12 {
+        h.github.set_issue(GIZMOS, h.github.issue(REPO, n).unwrap());
+    }
+    h.github.alias_repo(REPO, GIZMOS);
+    reconcile(&h).await;
+    result(&h.exec("async () => wf.flow.pause({ run: 'run-1' })").await);
+    result(&h.exec("async () => wf.flow.resume({ run: 'run-1' })").await);
+    h.github.remove_repo(REPO);
+    for n in 10..=12 {
+        issue(&h, REPO, n, &[], n as u32);
+    }
+    let before = slots_used(&h).as_u64().unwrap();
+    h.fake.put(inspan::fake::thread("mcp:u10", "running", T0));
+    h.wf(
+        "mcp:u10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+
+    assert_ne!(tree_row(&h, "mcp:u10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:u10"));
+    assert_eq!(slots_used(&h), before + 1, "the replacement's ticket holds a slot");
+}
+
+#[tokio::test]
+async fn a_watcher_whose_join_time_read_failed_is_stored_on_a_later_board_tick() {
+    let mut h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
+    h.fake.put(inspan::fake::thread("mcp:w10", "running", T0));
+    h.wf(
+        "mcp:w10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    h.github.clear_faults_on("issueNode");
+    h.app.wf.board_tick().await.unwrap();
+    rename_unseen_then_old_slug_taken(&mut h);
+    reconcile(&h).await;
+    h.app.wf.board_tick().await.unwrap();
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(told(&h, "mcp:w10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:w10"));
+}
+
+#[tokio::test]
+async fn tickets_with_no_issue_do_not_use_up_the_ticks_node_reads() {
+    let mut h = capped(16, 2, "ask");
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    for n in 1..=9 {
+        ticket(&h, &format!("mcp:x{n}"), &format!("chore-{n}")).await;
+    }
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
+    h.fake.put(inspan::fake::thread("mcp:w10", "running", T0));
+    h.wf(
+        "mcp:w10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    h.github.clear_faults_on("issueNode");
+    h.app.wf.board_tick().await.unwrap();
+    rename_unseen_then_old_slug_taken(&mut h);
+    reconcile(&h).await;
+    h.app.wf.board_tick().await.unwrap();
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+
+    assert!(told(&h, "mcp:w10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:w10"));
+}
+
+#[tokio::test]
+async fn the_issue_that_took_a_ticketed_issues_old_slug_still_launches_after_a_restart() {
+    let mut h = flowing(2);
+    issue(&h, REPO, 11, &[], 1);
+    h.fake.put(inspan::fake::thread("mcp:t11", "running", T0));
+    h.wf(
+        "mcp:t11",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#11", "role": "ticket", "issue": "acme/widgets#11"}),
+    )
+    .await;
+    flow(&h).await;
+    assert!(h.app.store.link_get("mcp:t11").unwrap().unwrap().identity.issue_node.is_some());
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 11, &[FLOW], 11);
+
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.reopen();
+    let r = h.app.wf.answer(&card, "launch").await.unwrap();
+
+    assert_eq!(titles(&h).len(), 1, "{r} {:?}", titles(&h));
+    assert!(titles(&h)[0].contains("widgets#11"), "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_watcher_that_rejoins_on_another_issue_loses_the_watcher_badge() {
+    let h = flowing(2);
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.fake.put(inspan::fake::thread("mcp:w10", "running", T0));
+    let join = |issue: &str| json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": issue});
+    h.wf("mcp:w10", "join", join("acme/widgets#10")).await;
+    assert_eq!(tree_row(&h, "mcp:w10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:w10"));
+
+    h.wf("mcp:w10", "join", join("acme/widgets#13")).await;
+
+    assert_ne!(tree_row(&h, "mcp:w10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:w10"));
+}
+
+#[tokio::test]
+async fn an_auto_flow_launches_the_issue_that_took_a_ticketed_issues_old_slug() {
+    let h = flowing_with(2, "auto");
+    issue(&h, REPO, 11, &[], 1);
+    h.fake.put(inspan::fake::thread("mcp:t11", "running", T0));
+    h.wf(
+        "mcp:t11",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#11", "role": "ticket", "issue": "acme/widgets#11"}),
+    )
+    .await;
+    flow(&h).await;
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 11, &[FLOW], 11);
+
+    let picked = next(&h).await;
+
+    assert_eq!(titles(&h).len(), 1, "{picked} {:?}", titles(&h));
 }

@@ -26,6 +26,7 @@ pub const SPLIT_SERIALLY: &str = "split serially";
 const NESTED_EPIC: &str = "Its own sub-issues run in this run";
 const RUN_WATCHER: &str = "flow_run_watcher:";
 const NODE_RECHECK: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
+const NODE_READS_PER_TICK: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -326,8 +327,10 @@ pub struct RunCard {
 #[derive(Default)]
 pub(crate) struct RunWatch {
     epics: HashSet<String>,
+    bare: HashSet<String>,
+    nodes: HashMap<String, u64>,
     carded: HashSet<String>,
-    threads: HashSet<String>,
+    threads: HashMap<String, Vec<Option<HashSet<String>>>>,
     renames: HashMap<String, String>,
 }
 
@@ -450,6 +453,16 @@ impl Drop for PublishRepoChanges<'_> {
             self.wf.changed();
         }
     }
+}
+
+fn ticket_issue(ln: &Link) -> Option<(String, String, u64)> {
+    let parsed = parse_github_issue_only(ln.identity.issue.as_deref()?.trim())?;
+    let (owner, repo, number) = parsed.github_parts()?;
+    Some((owner.to_string(), repo.to_string(), number))
+}
+
+fn node_try_key(ln: &Link) -> String {
+    format!("{} {}", ln.child, ln.identity.issue.as_deref().unwrap_or_default().to_ascii_lowercase())
 }
 
 fn canon_key(aliases: &HashMap<String, String>, k: &str) -> String {
@@ -798,8 +811,18 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
     let preview = graph.is_some();
     let nodes: HashMap<String, &GraphNode> =
         graph.map(|g| g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect()).unwrap_or_default();
-    let running: HashSet<String> = view.running.iter().map(|t| node_key(&t.repo, t.number)).collect();
-    let busy = if preview { 0 } else { members.iter().filter(|m| running.contains(&m.key())).count() };
+    let mut running: HashMap<String, Vec<Option<&str>>> = HashMap::new();
+    for t in &view.running {
+        running.entry(node_key(&t.repo, t.number)).or_default().push(t.node.as_deref());
+    }
+    let ticket_nodes: HashSet<&str> = view.running.iter().filter_map(|t| t.node.as_deref()).collect();
+    let runs = |m: &RunIssue| {
+        m.node.as_deref().is_some_and(|n| ticket_nodes.contains(n))
+            || running
+                .get(&m.key())
+                .is_some_and(|ns| ns.iter().any(|n| n.is_none() || m.node.is_none() || *n == m.node.as_deref()))
+    };
+    let busy = if preview { 0 } else { members.iter().filter(|m| runs(m)).count() };
     let room = slots.saturating_sub(busy).min(cap_free).min(most);
     let cycles = cycle_keys(view);
     let mut status: HashMap<String, RunEntry> = HashMap::new();
@@ -871,7 +894,7 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
             let k = m.key();
             if preview && elsewhere.contains(&k) {
                 RunEntry::skipped(m.clone(), "inRun", "Already in another open run")
-            } else if running.contains(&k) {
+            } else if runs(m) {
                 if preview {
                     RunEntry::skipped(m.clone(), "running", OPT_IN_RUNNING)
                 } else {
@@ -1733,10 +1756,26 @@ impl Wf {
         let runs: Vec<FlowRun> = self.flow_runs()?.into_iter().rev().filter(|r| r.holds()).collect();
         watch.renames = self.run_renames(&runs);
         for run in runs.iter().filter(|r| r.epic().is_some()) {
-            watch.threads.extend(self.run_watchers(run));
+            let nested_nodes = || run.nested.iter().map(|i| i.node.clone());
+            let ids: Option<HashSet<String>> = run
+                .epic_node
+                .clone()
+                .filter(|_| nested_nodes().all(|n| n.is_some()))
+                .map(|e| std::iter::once(e).chain(nested_nodes().flatten()).collect());
+            for t in self.run_watchers(run) {
+                watch.threads.entry(t).or_default().push(ids.clone());
+            }
+            let epic_node = run.epic_node.clone().zip(run.epic_number());
+            let nested = run.nested.iter().filter_map(|i| Some((i.node.clone()?, i.number)));
+            watch.nodes.extend(epic_node.into_iter().chain(nested));
             let Some(epic) = run.live_epic(&watch.renames).filter(|_| run.placed()) else { continue };
-            for k in std::iter::once(epic).chain(run.nested.iter().map(RunIssue::key)) {
-                watch.epics.extend(key_forms(&watch.renames, &k));
+            let nested = run.nested.iter().map(|i| (i.key(), i.node.is_none()));
+            for (k, bare) in std::iter::once((epic, run.epic_node.is_none())).chain(nested) {
+                let forms = key_forms(&watch.renames, &k);
+                if bare {
+                    watch.bare.extend(forms.iter().cloned());
+                }
+                watch.epics.extend(forms);
             }
         }
         watch.carded = self.cards()?.into_iter().filter(|c| c.run.is_some()).filter_map(|c| c.ticket).collect();
@@ -1745,6 +1784,12 @@ impl Wf {
 
     pub(crate) fn watches_run(&self, ln: &Link, watch: &RunWatch) -> bool {
         let on_run = || match ln.identity.issue.as_deref() {
+            Some(issue) if ln.identity.issue_node.is_some() => {
+                let number = parse_github_issue_only(issue).and_then(|i| i.github_parts().map(|(_, _, n)| n));
+                let id = ln.identity.issue_node.as_deref().unwrap_or_default();
+                (number.is_some() && watch.nodes.get(id).copied() == number)
+                    || self.epic_canon_key(issue).is_ok_and(|k| watch.bare.contains(&k))
+            }
             Some(issue) => self.epic_canon_key(issue).is_ok_and(|k| watch.epics.contains(&k)),
             None => {
                 let (repo, _) = self.place(ln.project.as_deref(), &self.live_of(&ln.child).unwrap_or(Value::Null));
@@ -1757,8 +1802,13 @@ impl Wf {
             }
         };
         let carded = ln.gate.as_deref() == Some(EPIC_GATE) && watch.carded.contains(&ln.child);
-        let known = watch.threads.contains(&ln.child);
-        !ln.closed && ln.parent == BOARD && (carded || known || (!watch.epics.is_empty() && on_run()))
+        let held_by = |ids: &Option<HashSet<String>>| match (ids, ln.identity.issue_node.as_deref()) {
+            (Some(ids), Some(node)) => ids.contains(node),
+            _ => true,
+        };
+        let known = watch.threads.get(&ln.child).is_some_and(|runs| runs.iter().any(held_by));
+        let any = !watch.epics.is_empty() || !watch.nodes.is_empty();
+        !ln.closed && ln.parent == BOARD && (carded || known || (any && on_run()))
     }
 
     pub(crate) fn epic_offer_on_join(&self, ln: &Link) -> Result<()> {
@@ -1934,29 +1984,113 @@ impl Wf {
         if ln.closed || ln.parent != BOARD {
             return;
         }
-        let parsed = ln.identity.issue.as_deref().and_then(|i| parse_github_issue_only(i.trim()));
-        let Some((owner, repo, number)) = parsed.as_ref().and_then(|p| p.github_parts()) else { return };
-        let runs: Vec<FlowRun> = match self.flow_runs() {
-            Ok(runs) => runs.into_iter().filter(|r| r.holds() && r.epic_node.is_some()).collect(),
+        let Some(runs) = self.node_runs() else { return };
+        if let Ok(Some((node, number))) = self.ticket_node(ln).await {
+            self.note_watcher_on(&ln.child, &node, number, &runs);
+            self.changed();
+        }
+    }
+
+    pub(crate) async fn fill_ticket_nodes(&self) {
+        let Some(runs) = self.node_runs() else { return };
+        let links = match self.store.children(BOARD, true) {
+            Ok(links) => links,
             Err(e) => {
-                tracing::warn!("flow: reading the runs for {}'s join failed: {e:#}", ln.label);
+                tracing::warn!("flow: reading the board's tickets to place their issues failed: {e:#}");
                 return;
             }
         };
-        if runs.is_empty() {
-            return;
+        let mut changed = false;
+        for ln in links.iter().filter(|l| l.identity.issue_node.is_some()) {
+            if let (Some(node), Some((_, _, number))) = (&ln.identity.issue_node, ticket_issue(ln)) {
+                changed |= self.note_watcher_on(&ln.child, node, number, &runs);
+            }
         }
-        let node = match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
+        let now = self.clock.now();
+        let tries = self.ticket_node_tries.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let last = |l: &Link| tries.get(&node_try_key(l)).copied();
+        let mut due: Vec<&Link> = links
+            .iter()
+            .filter(|l| l.identity.issue_node.is_none() && ticket_issue(l).is_some())
+            .filter(|l| !last(l).is_some_and(|(at, gone)| gone && now.duration_since(at) < NODE_RECHECK))
+            .collect();
+        due.sort_by_key(|l| last(l).map(|(at, _)| at));
+        for ln in due.into_iter().take(NODE_READS_PER_TICK) {
+            match self.ticket_node(ln).await {
+                Ok(Some((node, number))) => {
+                    self.note_watcher_on(&ln.child, &node, number, &runs);
+                    changed = true;
+                }
+                Ok(None) => {}
+                Err(gone) if gone => {}
+                Err(_) => break,
+            }
+        }
+        if changed {
+            self.changed();
+        }
+    }
+
+    fn node_runs(&self) -> Option<Vec<FlowRun>> {
+        let noded = |r: &FlowRun| {
+            r.epic_node.is_some()
+                || !r.tracked.is_empty()
+                || r.members.iter().chain(&r.nested).any(|i| i.node.is_some())
+        };
+        match self.flow_runs() {
+            Ok(runs) => {
+                let held: Vec<FlowRun> = runs.into_iter().filter(|r| r.holds() && noded(r)).collect();
+                (!held.is_empty()).then_some(held)
+            }
+            Err(e) => {
+                tracing::warn!("flow: reading the runs to match tickets to them failed: {e:#}");
+                None
+            }
+        }
+    }
+
+    pub(crate) fn save_ticket_node(&self, thread: &str, issue: &str, node: &str) -> bool {
+        match self.store.link_set_issue_node(thread, BOARD, issue, node) {
+            Ok(saved) => saved,
+            Err(e) => {
+                tracing::warn!("flow: storing {thread}'s issue node id failed: {e:#}");
+                false
+            }
+        }
+    }
+
+    async fn ticket_node(&self, ln: &Link) -> std::result::Result<Option<(String, u64)>, bool> {
+        let (Some(issue), Some((owner, repo, number))) = (ln.identity.issue.as_deref(), ticket_issue(ln)) else {
+            return Ok(None);
+        };
+        if let Some(id) = &ln.identity.issue_node {
+            return Ok(Some((id.clone(), number)));
+        }
+        let key = node_try_key(ln);
+        let node = match crate::github::read_issue_node(&*self.github, &owner, &repo, number).await {
             Ok(node) => node.id,
             Err(e) => {
+                let gone = !e.permission && crate::board::not_found(&e);
+                let now = self.clock.now();
+                self.ticket_node_tries.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (now, gone));
                 tracing::warn!("flow: reading {}'s issue to match it to a run failed: {}", ln.label, e.message);
-                return;
+                return Err(gone);
             }
         };
-        let epic = |r: &&FlowRun| r.epic_node.as_deref() == Some(node.as_str()) && r.epic_number() == Some(number);
+        self.ticket_node_tries.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+        Ok(self.save_ticket_node(&ln.child, issue, &node).then_some((node, number)))
+    }
+
+    fn note_watcher_on(&self, thread: &str, node: &str, number: u64, runs: &[FlowRun]) -> bool {
+        let epic = |r: &&FlowRun| r.epic_node.as_deref() == Some(node) && r.epic_number() == Some(number);
+        let mut added = false;
         for r in runs.iter().filter(epic) {
-            self.add_run_watchers(&r.id(), std::slice::from_ref(&ln.child));
+            if !self.run_watchers(r).iter().any(|t| t == thread) {
+                self.add_run_watchers(&r.id(), &[thread.to_string()]);
+                added = true;
+            }
         }
+        added
     }
 
     pub(crate) async fn epic_launch(&self, repo: &str, number: u64) -> Option<EpicLaunch> {

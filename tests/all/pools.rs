@@ -2017,6 +2017,7 @@ async fn a_launch_refused_at_its_reservation_rolls_back_its_pick() {
     let gate = Gate::new();
     h.fake.fault(Rule::on("orchestrator_capabilities").call(seen + 1).gate(&gate));
     let args = LaunchArgs {
+        node: None,
         issue: "acme/widgets#1".into(),
         parent_issue: None,
         part: None,
