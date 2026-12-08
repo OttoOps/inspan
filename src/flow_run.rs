@@ -725,6 +725,22 @@ fn not_listed(
     }
 }
 
+fn cycle_keys(view: &FlowView) -> HashSet<String> {
+    let edges: Vec<(String, String)> = view
+        .blocked
+        .iter()
+        .flat_map(|b| {
+            let from = node_key(&b.issue.repo, b.issue.number);
+            b.blockers.iter().map(move |r| (from.clone(), node_key(&r.repo, r.number)))
+        })
+        .chain(view.held_blockers.iter().cloned())
+        .collect();
+    let mut keys: Vec<String> = edges.iter().flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
+    keys.sort();
+    keys.dedup();
+    crate::flow_body::find_cycles(&keys, &edges).into_iter().flat_map(|c| c.all_nodes).collect()
+}
+
 pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: &mut HashSet<String>) -> RunPlan {
     let RunPlanInputs { view, graph, slots, cap_free, most, conflicts, elsewhere } = inputs;
     let preview = graph.is_some();
@@ -733,6 +749,7 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
     let running: HashSet<String> = view.running.iter().map(|t| node_key(&t.repo, t.number)).collect();
     let busy = if preview { 0 } else { members.iter().filter(|m| running.contains(&m.key())).count() };
     let room = slots.saturating_sub(busy).min(cap_free).min(most);
+    let cycles = cycle_keys(view);
     let mut status: HashMap<String, RunEntry> = HashMap::new();
     let mut start = Vec::new();
     let by_key: HashMap<String, &RunIssue> = members.iter().map(|m| (m.key(), m)).collect();
@@ -762,7 +779,7 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
         let node = nodes.get(&k);
         let entry = if b.external || node.is_some_and(|n| n.external) {
             RunEntry::skipped((*m).clone(), "external", OPT_IN_EXTERNAL)
-        } else if node.is_some_and(|n| n.warnings.iter().any(|w| w.kind == WARN_CYCLE)) {
+        } else if cycles.contains(&k) || node.is_some_and(|n| n.warnings.iter().any(|w| w.kind == WARN_CYCLE)) {
             RunEntry::skipped((*m).clone(), "cycle", "In a dependency cycle")
         } else {
             let mut on: Vec<String> = b.blockers.iter().map(|r| r.label.clone()).collect();
@@ -810,6 +827,8 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 }
             } else if let Some(e) = status.remove(&k) {
                 e
+            } else if !preview && view.parent_held.contains(&k) && cycles.contains(&k) {
+                RunEntry::skipped(m.clone(), "cycle", "In a dependency cycle")
             } else if !preview && view.parent_held.contains(&k) {
                 RunEntry::new(m.clone(), RUN_WAITING, "Waits for its parent's ticket to finish")
             } else {

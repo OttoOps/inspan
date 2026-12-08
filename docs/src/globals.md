@@ -801,6 +801,10 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   while its ticket holds an open blocker or gate card, so `done`, `running`,
   `blocked`, `ready`, `waiting` and `skipped` add up to `total`.
   A member is `done` once it has no ticket and is no longer open in the flow.
+  A waiting member turns `skipped` once it sits in a dependency cycle among
+  the flow's issues, even one that formed after the run started. A cycle
+  that runs through an issue the flow leaves out, such as one outside the
+  `flow.optIn` filters or one with its own ticket, is not caught mid-run.
   A run turns `done` once every member is `done` or `skipped`. `wf.flow()` returns the same list
   in `runs`, and leaves `runs` out when there are none.
 

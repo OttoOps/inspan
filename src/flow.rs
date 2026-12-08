@@ -261,6 +261,8 @@ pub struct FlowView {
     pub runs: Vec<crate::flow_run::RunView>,
     #[serde(skip)]
     pub(crate) parent_held: HashSet<String>,
+    #[serde(skip)]
+    pub(crate) held_blockers: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
     #[serde(flatten)]
@@ -1805,6 +1807,7 @@ fn plan_flow(
     let mut skip_overlay: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut marked_held = HashSet::new();
     let mut parent_held = HashSet::new();
+    let mut held_blockers = Vec::new();
     for r in r.reads {
         let has = |want: &str| r.labels.iter().any(|l| l.eq_ignore_ascii_case(want));
         let slug_key = node_key(&r.issue.repo, r.issue.number);
@@ -1815,6 +1818,9 @@ fn plan_flow(
             let parent = node_key(&p.repo, p.number);
             open.contains(&parent) && !crate::flow_run::unheld_under(unheld, &slug_key, &parent)
         }) {
+            let to = r.open_blockers.iter().map(|b| node_key(&b.repo, b.number));
+            let to = to.chain(r.pr_stack.iter().map(|p| node_key(&p.repo, p.number)));
+            held_blockers.extend(to.map(|t| (slug_key.clone(), t)));
             parent_held.insert(slug_key);
             continue;
         }
@@ -1916,6 +1922,7 @@ fn plan_flow(
         skipped,
         runs: Vec::new(),
         parent_held,
+        held_blockers,
         graph: None,
         rollups: Default::default(),
     };
@@ -4030,6 +4037,7 @@ impl Wf {
                     skipped: Vec::new(),
                     runs: Vec::new(),
                     parent_held: HashSet::new(),
+                    held_blockers: Vec::new(),
                     graph: None,
                     rollups: Default::default(),
                 },
@@ -4085,6 +4093,7 @@ impl Wf {
                 skipped: Vec::new(),
                 runs: Vec::new(),
                 parent_held: HashSet::new(),
+                held_blockers: Vec::new(),
                 graph: None,
                 rollups: Default::default(),
             },

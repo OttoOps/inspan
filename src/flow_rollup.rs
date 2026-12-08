@@ -1223,6 +1223,7 @@ mod tests {
             skipped: Vec::new(),
             runs: Vec::new(),
             parent_held: HashSet::new(),
+            held_blockers: Vec::new(),
             graph: nodes.map(|nodes| crate::flow::Graph {
                 nodes,
                 edges: Vec::new(),

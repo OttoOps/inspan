@@ -1917,8 +1917,9 @@ The top level gains:
   `crossGroupEdgesOut`.
   - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
     `idle`, `paused`, `waiting`, `ready` and `skipped`. `skipped` counts a
-    run's members the run skipped as external, on a launch card, or as left
-    open after its ticket finished, and any other issue the flow skipped on a
+    run's members the run skipped as external, in a dependency cycle (one
+    that formed after the run started included), on a launch card, or as
+    left open after its ticket finished, and any other issue the flow skipped on a
     launch card, none of which count as `waiting`. Each row counts only the
     issues whose `initiativeId` it is, so an issue a run holds counts in that
     run alone. A run counts its members, and an epic run also the rest of its
