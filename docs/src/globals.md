@@ -860,7 +860,10 @@ pick and a launch card take the same path, because both launch through
   ticket.
 - The preview at launch reads only the repositories in `flow.repos` that the
   epic's sub-issues and their blockers reach, plus those of other active
-  runs, and reuses a read of a repository that is under a minute old. A
+  runs, and reuses a read of a repository that is under a minute old. When
+  a whole-flow read is running, or finished under 20 seconds ago with no flow
+  write since, and it read the epic as it is now, the preview uses that read
+  instead. A
   preview that takes more than 6 seconds or fails launches the epic as a
   plain ticket. `wf.flow.preview` and starting a run read the whole flow.
   `wf.flow.preview` reuses a whole-flow read under 20 seconds old when no
