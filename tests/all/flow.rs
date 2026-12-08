@@ -6493,6 +6493,36 @@ async fn an_epic_preview_reads_no_flow_repo_outside_its_tree() {
 }
 
 #[tokio::test]
+async fn an_epic_preview_joins_a_running_board_scan() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let (board, r) = within("the preview that joined the board scan", async {
+        tokio::join!(h.app.wf.flow_board(false), async {
+            gate.arrived().await;
+            let mut launch = Box::pin(launch_epic(&h, 10));
+            tokio::select! {
+                r = &mut launch => {
+                    gate.release();
+                    r
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                    gate.release();
+                    launch.await
+                }
+            }
+        })
+    })
+    .await;
+    board.unwrap();
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+    assert_eq!(repo_reads(&h, REPO), 1, "the preview read the board scan's widgets read");
+}
+
+#[tokio::test]
 async fn an_epic_preview_follows_a_sub_issue_into_its_repo() {
     let h = three_repos();
     epic(&h);
@@ -8117,6 +8147,34 @@ async fn a_scan_retried_after_a_flow_write_keeps_the_stale_fallback() {
     h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
     let stale = h.app.wf.flow_board(true).await.unwrap();
     assert_eq!(stale["stale"], true, "the retried scan's view is the fallback: {stale}");
+}
+
+#[tokio::test]
+async fn a_reload_during_a_scan_keeps_that_scans_caps() {
+    let h = flowing(2);
+    for n in 1..=3u32 {
+        issue(&h, REPO, n.into(), &[FLOW], n);
+    }
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let (view, ()) = within("the scan a reload overtook", async {
+        tokio::join!(h.app.wf.flow_board(false), async {
+            gate.arrived().await;
+            let flow = json!({"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 1, "launch": "ask"});
+            std::fs::write(
+                h.dir.path().join("inspan-config.json"),
+                json!({"maxTicketsTotal": 8, "maxActiveWork": 1, "flow": flow}).to_string(),
+            )
+            .unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            gate.release();
+        })
+    })
+    .await;
+    let view = view.unwrap();
+    assert_eq!(view["free"], 2, "{view}");
+    let next = h.app.wf.flow_board(false).await.unwrap();
+    assert_eq!(next["free"], 1, "{next}");
 }
 
 #[tokio::test]
