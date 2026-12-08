@@ -426,10 +426,11 @@ starts each Antigravity thread with its own `GEMINI_HOME`, whose
 these links too. Where links cannot be made, as on Windows without Developer
 Mode or on a filesystem that refuses symlinks, they print a command that copies
 each skill folder instead: `Copy-Item -Recurse` on Windows, and elsewhere
-`cp -RH`, which follows a skill folder that is itself a link but copies links
-inside it as links, so it never copies a file from outside the skill. The
-bundled skills hold no links; a link you added inside one is reported by `cp`
-and left out where symlinks are refused. A copy does not follow later updates; remove it and run `inspan skills update` to get
+`cp -R`, which copies links inside a skill as links, so it never copies a file
+from outside the skill. The bundled skills hold no links. Where symlinks are
+refused, `cp` cannot copy a link you added inside a skill and reports it, and
+some `cp` versions stop there, so copy the rest of that skill by hand. A copy
+does not follow later updates; remove it and run `inspan skills update` to get
 the command again.
 
 When `npx skills` (or a copy by hand) installed the skills on an older
