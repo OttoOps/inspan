@@ -455,7 +455,14 @@ impl Wf {
         }
     }
 
-    async fn choose_reviewers(&self, ctx: &Ctx, eff: &mut Value, caps: &Caps, only: Option<&[String]>) {
+    async fn choose_reviewers(
+        &self,
+        ctx: &Ctx,
+        eff: &mut Value,
+        caps: &Caps,
+        worker_caps: &Caps,
+        only: Option<&[String]>,
+    ) {
         let has_chain = |models: &Value| models[slots::REVIEWER_ROLE]["chain"].is_array();
         let mut sets: Vec<&Value> = vec![&eff["models"]];
         sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
@@ -469,10 +476,10 @@ impl Wf {
         let mut searched = Searches::new();
         for models in &sets {
             let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
-                Some(p) => self.pool_sides(p, caps, &mut searched).await,
+                Some(p) => self.pool_sides(p, worker_caps, &mut searched).await,
                 None => None,
             };
-            callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
+            callers.push(Caller::worker(models, worker_caps, worker_pool.as_deref()));
             let chain = models[slots::REVIEWER_ROLE]["chain"].as_array().into_iter().flatten();
             names.extend(chain.filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
         }
@@ -569,7 +576,7 @@ impl Wf {
                     .await?;
                 let caps = self.caps_for(&r, None).await;
                 let mut v = r.all_with(&caps, active.as_ref());
-                self.choose_reviewers(&ctx, &mut v, &caps, None).await;
+                self.choose_reviewers(&ctx, &mut v, &caps, &caps, None).await;
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -616,8 +623,12 @@ impl Wf {
                     None => caps,
                 };
                 let mut eff = view.base_json(&caps);
+                if free.is_some() {
+                    let mut whole = view.models_json(&full_caps);
+                    eff["models"]["worker"] = whole["worker"].take();
+                }
                 if matches!(a.name.as_str(), "review" | "models") {
-                    self.choose_reviewers(&ctx, &mut eff, &caps, free.as_deref()).await;
+                    self.choose_reviewers(&ctx, &mut eff, &caps, &full_caps, free.as_deref()).await;
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
