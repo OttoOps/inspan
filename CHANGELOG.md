@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.55.0](https://github.com/OttoOps/inspan/compare/v0.54.0...v0.55.0) - 2026-12-08
+
+### Added
+
+- *(board)* label drawer dependency actions
+
+### Fixed
+
+- *(board)* name the real forge on cards
+
 ## [0.54.0](https://github.com/OttoOps/inspan/compare/v0.53.0...v0.54.0) - 2026-12-08
 
 ### Added
