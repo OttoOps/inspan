@@ -1919,9 +1919,12 @@ The top level gains:
   `crossGroupEdgesOut` and `completed`. A finished epic carries
   `completed: true` and health `done`, and its row comes after every other row
   except Standalone. An epic is finished when it has no open ticket, no run
-  and no launch offer, its root is not in the flow queue, the graph read its
-  whole sub-issue tree, every sub-issue in it is closed, including any another
-  initiative holds, and `done` equals a `total` above zero.
+  and no launch offer, its root is not in the flow queue, no sub-issue list
+  the graph read was cut short, every sub-issue the graph knows is closed,
+  including any another initiative holds, and `done` equals a `total` above
+  zero. The flow reads a closed issue's parent but not its sub-issues, so an
+  open issue under two closed levels of sub-issues is not linked to the epic
+  and does not keep it from finishing.
   - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
     `idle`, `paused`, `waiting`, `ready` and `skipped`. `skipped` counts a
     run's members the run skipped as external, in a dependency cycle (one
