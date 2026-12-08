@@ -1839,7 +1839,7 @@ impl Wf {
                 );
                 continue;
             }
-            let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default());
+            let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default()).uncached();
             let target = RunTarget::Epic { epic: rc.epic.clone() };
             match self.run_preview_locked(cfg, target, None, Some(&scope)).await {
                 Ok((p, view)) => out.extend(spent(&p, &view).map(|why| (card.seq, why))),

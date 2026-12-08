@@ -41,6 +41,7 @@ pub(crate) struct ReadScope {
     epic: String,
     mark: Option<String>,
     runs: Vec<String>,
+    uncached: bool,
 }
 
 impl ReadScope {
@@ -55,7 +56,12 @@ impl ReadScope {
             mark: head.read.as_ref().map(mark),
             epic_repo: head.repo,
             runs,
+            uncached: false,
         }
+    }
+
+    pub(crate) fn uncached(self) -> Self {
+        ReadScope { uncached: true, ..self }
     }
 
     pub(super) fn seeds(&self) -> Vec<String> {
@@ -218,6 +224,9 @@ impl Wf {
     }
 
     pub(super) fn repo_read_cached(&self, repo: &str, scope: &ReadScope) -> Option<(String, Vec<Read>, RepoPrs)> {
+        if scope.uncached {
+            return None;
+        }
         let hit =
             self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()).get(&repo.to_ascii_lowercase()).cloned()?;
         let age = self.clock.now().duration_since(hit.at);
