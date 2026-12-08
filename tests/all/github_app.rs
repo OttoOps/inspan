@@ -910,7 +910,8 @@ async fn the_gh_link_falls_back_with_one_warning() {
 fn gh_arguments_name_the_owner() {
     use inspan::agent_github::{Target, args_owner};
     let repo = |o: &str, n: &str| Target::repo(o, Some(n));
-    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let args = |a: &[&str]| gh_view(a).unwrap_or_else(|| panic!("the link reads {a:?}"));
+    let raw = |a: &[&str]| words(a);
     assert_eq!(args_owner(&args(&["pr", "view", "-R", "acme/w"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["pr", "view", "--repo=acme/w"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["pr", "view", "-Racme/w"]), None), repo("acme", "w"));
@@ -970,13 +971,21 @@ fn gh_arguments_name_the_owner() {
     assert_eq!(repo_spec_owner("https://github.com/widgets"), Target::Unknown);
     assert_eq!(
         args_owner(&args(&["issue", "list", "--author", "-R=acme/widgets"]), Some("solo/tool")),
-        Target::Elsewhere
+        repo("solo", "tool"),
+        "gh's table sizes --author, so its value is no -R"
     );
-    assert_eq!(
-        args_owner(&args(&["pr", "view", "--unknown", "https://github.com/acme/x/pull/3"]), None),
-        Target::Elsewhere
-    );
-    assert_eq!(args_owner(&args(&["repo", "view", "--unknown", "acme/x"]), None), Target::Elsewhere);
+    for unread in [
+        &["pr", "view", "--unknown", "https://github.com/acme/x/pull/3"][..],
+        &["repo", "view", "--unknown", "acme/x"],
+        &["repo", "view", "acme/x", "--weird", "feat/y"],
+        &["pr", "list", "--watch"],
+        &["pr", "list", "-L"],
+        &["pr", "view", "---x"],
+        &["pr", "view", "--=x"],
+        &["pr", "view", "-é"],
+    ] {
+        assert_eq!(gh_view(unread), None, "an option gh's table does not hold keeps your login: {unread:?}");
+    }
     assert_eq!(
         args_owner(&args(&["pr", "view", "--web", "https://github.com/acme/x/pull/3"]), None),
         repo("acme", "x")
@@ -987,7 +996,65 @@ fn gh_arguments_name_the_owner() {
     assert_eq!(repo_spec_owner("acme/w.git"), Target::Repo { owner: "acme".into(), name: Some("w".into()) });
     assert_eq!(args_owner(&args(&["repo", "view", "acme/x", "--json", "name"]), Some("solo/tool")), repo("acme", "x"));
     assert_eq!(args_owner(&args(&["repo", "clone", "https://github.com/acme/x.git"]), None), repo("acme", "x"));
-    assert_eq!(args_owner(&args(&["repo", "view", "--json", "name"]), Some("solo/tool")), repo("solo", "tool"));
+    assert_eq!(args_owner(&args(&["repo", "view", "--json", "name"]), Some("solo/tool")), Target::Unknown);
+    assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}"]), Some("solo/tool")), repo("solo", "tool"));
+    assert_eq!(args_owner(&args(&["pr", "list", "--repo="]), Some("solo/tool")), repo("solo", "tool"));
+    assert_eq!(args_owner(&args(&["pr", "list", "--repo="]), None), Target::Unknown);
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "https://github.com/acme/w%69dgets"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "list"]), Some("acme")), Target::Elsewhere);
+    assert_eq!(
+        args_owner(&args(&["pr", "unlock", "https://github.com/acme/w/issues/3", "-R", "solo/tool"]), None),
+        repo("acme", "w")
+    );
+    assert_eq!(gh_view(&["repo", "view", "-R", "acme/w"]), None, "gh repo view has no -R");
+    assert_eq!(gh_view(&["api", "-R", "acme/w", "rate_limit"]), None, "gh api has no -R");
+    let legacy = std::fs::read_to_string(GH_REFERENCE).unwrap().replace("[=true|false]", "");
+    let legacy = inspan::agent_github::gh_reference(&legacy).expect("the older format parses");
+    let older = |a: &[&str]| inspan::agent_github::gh_args(&words(a), &legacy, &[]).map(|g| g.view);
+    assert_eq!(
+        older(&["pr", "view", "3", "-R", "acme/w", "--comments"]),
+        Some(words(&["pr", "view", "--repo=acme/w", "--comments=true", "3"])),
+        "gh before [=true|false] prints a bool as a bare line"
+    );
+    assert!(older(&["api", "repos/acme/w", "--paginate"]).is_some());
+    let bare = gh_commands("## gh zz [flags]\n\nTest\n\n      --plain   A bare line\n\n");
+    assert_eq!(
+        inspan::agent_github::gh_args(&words(&["zz", "--plain", "x"]), &bare, &[]),
+        None,
+        "a bare line stays unsized"
+    );
+    assert_eq!(
+        args_owner(&args(&["pr", "view", "https://github.com/acme/w.git/pull/3", "-R", "acme/w"]), None),
+        Target::Elsewhere
+    );
+    let conflict = |a: &[&str]| inspan::agent_github::url_conflict(&args(a), "acme");
+    let named = |a: &[&str]| inspan::agent_github::named_repos(&args(a), "acme", Some("w"));
+    assert!(conflict(&["issue", "develop", "3", "--branch-repo", "solo/tool", "-R", "acme/w"]));
+    assert!(conflict(&["issue", "develop", "3", "--branch-repo", "w", "-R", "acme/w"]));
+    assert_eq!(named(&["issue", "develop", "3", "--branch-repo", "acme/x", "-R", "acme/w"]), ["w", "x"]);
+    assert!(conflict(&["issue", "edit", "3", "--parent", "https://github.com/solo/tool/issues/4"]));
+    assert!(conflict(&["issue", "create", "--blocked-by", "1,https://github.com/solo/tool/issues/4"]));
+    assert!(conflict(&["issue", "edit", "3", "--add-sub-issue", "\"https://github.com/acme/w/issues/4\""]));
+    assert_eq!(named(&["issue", "edit", "3", "--remove-blocking", "2,https://github.com/acme/x/issues/4"]), ["w", "x"]);
+    assert!(!conflict(&["issue", "edit", "3", "--add-blocked-by", "1,#2"]));
+    assert!(conflict(&["issue", "edit", "3", "--add-blocked-by", "1,https://github.com/acme/x/issues/4\n"]));
+    assert!(!conflict(&["issue", "develop", "3", "--branch-repo", "solo/tool", "--branch-repo", ""]));
+    assert!(conflict(&["issue", "develop", "3", "--branch-repo", "https://ssh.github.com/acme/x"]));
+    assert!(conflict(&["issue", "develop", "3", "--branch-repo", "git@ssh.github.com:acme/x"]));
+    let scp = "git@github.com:solo/x?q=https://github.com/acme/y";
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", scp]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "github.com/acme/w"]), None), repo("acme", "w"));
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "HTTPS://github.com/acme/w/"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "https://github.com/acme/w/"]), None), repo("acme", "w"));
+    for rejected in ["github.com/acme/w/", "https://github.com/acme//w", "acme/w/", "/acme/w", "a/b/c/d"] {
+        assert_eq!(args_owner(&args(&["pr", "list", "-R", rejected]), None), Target::Elsewhere, "{rejected}");
+    }
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "ssh://git@github.com/acme/w"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "list"]), Some("acme/ssh.github.com")), repo("acme", "ssh.github.com"));
+    assert!(conflict(&["issue", "develop", "3", "--branch-repo", "acme/x.git"]));
+    assert_eq!(named(&["issue", "develop", "3", "--branch-repo", "https://github.com/acme/x.git"]), ["w", "x"]);
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "acme/w.git"]), None), Target::Elsewhere);
+    assert_eq!(args_owner(&args(&["pr", "list", "-R", "https://github.com/acme/w.git"]), None), repo("acme", "w"));
     assert_eq!(args_owner(&args(&["repo", "list", "acme/x"]), None), Target::Unknown);
     assert_eq!(args_owner(&args(&["api", "repos/acme/gadgets"]), Some("acme/widgets")), repo("acme", "gadgets"));
     assert_eq!(args_owner(&args(&["api", "repos/{owner}/{repo}"]), Some("acme/widgets")), repo("acme", "widgets"));
@@ -998,7 +1065,8 @@ fn gh_arguments_name_the_owner() {
         ("issue", "https://www.github.com/acme/x/issues/3"),
         ("issue", "https://github.com/acme/x/pull/3"),
     ] {
-        assert_eq!(args_owner(&args(&[command, "view", url]), Some("solo/tool")), repo("solo", "tool"), "{url}");
+        assert_eq!(args_owner(&args(&[command, "view", url]), Some("solo/tool")), repo("acme", "x"), "{url}");
+        assert_eq!(args_owner(&args(&[command, "view", url, "-R", "solo/tool"]), None), repo("acme", "x"), "{url}");
         assert_eq!(args_owner(&args(&[command, "view", url]), None), repo("acme", "x"), "{url}");
     }
     assert_eq!(args_owner(&args(&["pr", "view", "http://github.com/acme/x/issues/3"]), None), Target::Unknown);
@@ -1006,7 +1074,9 @@ fn gh_arguments_name_the_owner() {
     assert!(url_conflict(&args(&["pr", "view", "https://github.com/solo/tool/issues/3"]), "acme"));
     assert_eq!(args_owner(&args(&["pr", "list", "--search", "-R=acme/x"]), None), Target::Unknown);
     assert_eq!(args_owner(&args(&["pr", "list", "-S", "-Racme/x", "-R", "acme/w"]), None), repo("acme", "w"));
-    assert!(url_conflict(&args(&["pr", "view", "-R", "acme/w", "HTTPS://GitHub.com/solo/tool/pull/3"]), "acme"));
+    let beside = args(&["pr", "view", "-R", "acme/w", "HTTPS://GitHub.com/solo/tool/pull/3"]);
+    assert_eq!(args_owner(&beside, None), repo("solo", "tool"), "the URL beats -R, as in gh");
+    assert!(!url_conflict(&beside, "solo"));
     assert_eq!(args_owner(&args(&["pr", "list", "-R=acme/x"]), Some("solo/tool")), repo("acme", "x"));
     assert_eq!(args_owner(&args(&["pr", "list", "-R", "acme/w", "-R", "acme/x"]), None), repo("acme", "x"));
     assert_eq!(args_owner(&args(&["pr", "list", "--repo=acme/w", "-Racme/x"]), None), repo("acme", "x"));
@@ -1048,18 +1118,18 @@ fn gh_arguments_name_the_owner() {
     assert!(!host_elsewhere(&args(&["api", "--hostname", "GitHub.com", "user"])));
     assert!(!host_elsewhere(&args(&["api", "user"])));
     assert!(
-        host_elsewhere(&args(&["pr", "create", "--body", "--hostname=example.invalid"])),
-        "unclear keeps your login"
+        host_elsewhere(&raw(&["pr", "create", "--body", "--hostname=example.invalid"])),
+        "before it reads the command, the link keeps your login for any --hostname"
     );
-    assert!(host_elsewhere(&args(&["api", "--hostname"])));
+    assert!(host_elsewhere(&raw(&["api", "--hostname"])));
     use inspan::agent_github::own_login_command;
     assert!(own_login_command(&args(&["auth", "token", "-h", "sample.ghe.com"])));
-    assert!(own_login_command(&args(&["pv", "https://github.com/acme/x/pull/3"])));
-    assert!(own_login_command(&args(&["co", "12"])));
+    assert!(own_login_command(&raw(&["pv", "https://github.com/acme/x/pull/3"])));
+    assert!(own_login_command(&raw(&["co", "12"])));
     assert!(!own_login_command(&args(&["pr", "checkout", "12"])));
-    assert!(!own_login_command(&args(&["--version"])));
-    assert!(own_login_command(&args(&["extension", "exec", "dash"])));
-    assert!(own_login_command(&args(&["copilot", "explain", "ls"])));
+    assert!(!own_login_command(&raw(&["--version"])));
+    assert!(own_login_command(&raw(&["extension", "exec", "dash"])));
+    assert!(own_login_command(&raw(&["copilot", "explain", "ls"])));
     for command in [
         &["browse"][..],
         &["ssh-key", "list"],
@@ -1088,11 +1158,9 @@ fn gh_arguments_name_the_owner() {
         &["run", "view", "-w", "1"],
         &["pr", "view", "-cw", "3"],
         &["pr", "create", "-f", "--web"],
-        &["pr", "create", "-t", "-w"],
         &["pr", "create", "-t", "--", "-w"],
-        &["pr", "view", "3", "--", "--web"],
-        &["repo", "clone", "acme/widgets", "--", "--template", "-w"],
         &["pr", "create", "--title", "--", "-w"],
+        &["pr", "view", "--web=false", "3"],
     ] {
         assert!(own_login_command(&args(command)), "{command:?}");
     }
@@ -1100,15 +1168,30 @@ fn gh_arguments_name_the_owner() {
         &["label", "list"][..],
         &["label", "create", "bug"],
         &["pr", "create", "--title", "-w"],
-        &["pr", "list", "--watch"],
+        &["pr", "create", "-t", "-w"],
+        &["pr", "checks", "--watch"],
         &["pr", "list", "-Racme/widgets"],
+        &["run", "list", "-w", "ci.yml"],
+        &["pr", "view", "3", "--", "--web"],
+        &["repo", "clone", "acme/widgets", "--", "--template", "-w"],
     ] {
         assert!(!own_login_command(&args(command)), "{command:?}");
     }
     assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
-    assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
+    assert!(own_login_command(&raw(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
     assert!(!own_login_command(&args(&["pr", "list"])));
     assert!(host_elsewhere(&args(&["auth", "status", "--hostname", "acme.ghe.com"])));
+    let duplicate = args(&["issue", "close", "3", "--duplicate-of", "https://github.com/solo/tool/issues/1"]);
+    assert!(url_conflict(&duplicate, "acme"), "gh reads the issue --duplicate-of names");
+    let artifact = args(&["issue", "artifact", "create", "3", "https://github.com/solo/tool/issues/9"]);
+    assert_eq!(
+        args_owner(&artifact, Some("acme/widgets")),
+        repo("acme", "widgets"),
+        "only the selector names the repo"
+    );
+    assert!(url_conflict(&artifact, "acme"), "another issue URL still has to share the owner");
+    let edits = args(&["issue", "edit", "3", "https://github.com/solo/tool/issues/4", "-R", "acme/w"]);
+    assert_eq!(args_owner(&edits, None), repo("solo", "tool"), "gh issue edit takes the first URL's repository");
     use inspan::agent_github::named_repos;
     let both = args(&["pr", "diff", "-R", "acme/w", "https://github.com/ACME/x/pull/3"]);
     assert_eq!(named_repos(&both, "acme", Some("w")), vec!["w".to_string(), "x".to_string()]);
@@ -1130,10 +1213,6 @@ fn gh_arguments_name_the_owner() {
         names.sort();
         assert!(names.contains(&"gadgets".to_string()), "{edit:?}: {names:?}");
     }
-    assert!(
-        url_conflict(&args(&["repo", "view", "acme/x", "--weird", "feat/y"]), "acme"),
-        "an unclear value keeps your login"
-    );
     assert!(!url_conflict(&args(&["repo", "view", "acme/x", "-b", "feat/y"]), "acme"));
     for sync in [
         args(&["repo", "sync", "acme/widgets", "--source", "acme/gadgets"]),
@@ -1388,11 +1467,17 @@ fn words(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| s.to_string()).collect()
 }
 
+fn gh_view(a: &[&str]) -> Option<Vec<String>> {
+    static COMMANDS: std::sync::OnceLock<Vec<inspan::agent_github::GhCommand>> = std::sync::OnceLock::new();
+    let commands = COMMANDS.get_or_init(|| gh_commands(""));
+    inspan::agent_github::gh_args(&words(a), commands, &[]).map(|g| g.view)
+}
+
 #[test]
 fn built_in_aliases_resolve_to_their_commands() {
-    use inspan::agent_github::{own_login_command, resolve_aliases};
+    use inspan::agent_github::{gh_args, own_login_command};
     let commands = gh_commands("");
-    let resolve = |a: &[&str]| resolve_aliases(&words(a), &commands, &[]);
+    let resolve = |a: &[&str]| gh_args(&words(a), &commands, &[]).map(|g| g.run);
     for (alias, canonical) in [
         (&["agent", "list"][..], &["agent-task", "list"][..]),
         (&["agents", "view", "1"], &["agent-task", "view", "1"]),
@@ -1409,6 +1494,12 @@ fn built_in_aliases_resolve_to_their_commands() {
         (&["secret", "remove", "X"], &["secret", "delete", "X"]),
         (&["label", "ls"], &["label", "list"]),
         (&["api", "repos/acme/ls"], &["api", "repos/acme/ls"]),
+        (&["-R", "acme/widgets", "pr", "co", "3"], &["-R", "acme/widgets", "pr", "checkout", "3"]),
+        (&["pr", "-R", "acme/widgets", "ls"], &["pr", "-R", "acme/widgets", "list"]),
+        (&["pr", "--add-assignee", "co", "edit", "3"], &["pr", "--add-assignee", "co", "edit", "3"]),
+        (&["issue", "", "view", "1"], &["issue", "", "view", "1"]),
+        (&["pr", "-", "co", "1"], &["pr", "-", "checkout", "1"]),
+        (&["--help", "pr", "ls"], &["--help", "pr", "list"]),
     ] {
         assert_eq!(resolve(alias), Some(words(canonical)), "{alias:?}");
         assert_eq!(own_login_command(&resolve(alias).unwrap()), own_login_command(&words(canonical)), "{alias:?}");
@@ -1419,11 +1510,10 @@ fn built_in_aliases_resolve_to_their_commands() {
         &["nope", "ls"],
         &["pr"],
         &["repo", "autolink"],
-        &["issue", "", "view", "1"],
-        &["pr", "-", "view", "1"],
-        &["pr", "-R", "acme/widgets", "ls"],
-        &["pr", "--add-assignee", "co", "edit", "3"],
+        &["pr", "--comments", "view", "3"],
+        &["--version", "pr"],
         &["pr", "--", "view"],
+        &["-R"],
     ] {
         assert_eq!(resolve(unplaced), None, "a command the link cannot place: {unplaced:?}");
     }
@@ -1523,7 +1613,9 @@ fn gh_alias_list_reads_every_form_gh_prints() {
 
 #[test]
 fn user_aliases_expand_to_the_commands_they_stand_for() {
-    use inspan::agent_github::resolve_aliases;
+    use inspan::agent_github::gh_args;
+    let resolve_aliases =
+        |a: &[String], c: &[inspan::agent_github::GhCommand], d: &[(String, String)]| gh_args(a, c, d).map(|g| g.run);
     let defined = [
         ("pv", "pr view"),
         ("issue mine", "issue list --mention @me"),
@@ -1565,6 +1657,14 @@ fn user_aliases_expand_to_the_commands_they_stand_for() {
     );
     assert_eq!(resolve(&["d"]), None, "gh refuses an alias missing its $1");
     assert_eq!(resolve(&["q", "1"]), Some(words(&["issue", "view", "1"])), "gh names the alias by its first word");
+    for (given, run) in [
+        (&["-R", "acme/w", "pv", "3"][..], &["pr", "view", "-R", "acme/w", "3"][..]),
+        (&["issue", "-R", "acme/w", "mine"], &["issue", "list", "--mention", "@me", "-R", "acme/w"]),
+        (&["assign", "3"], &["pr", "--add-assignee", "co", "edit", "3"]),
+        (&["dash"], &["pr", "-", "view"]),
+    ] {
+        assert_eq!(resolve(given), Some(words(run)), "gh hands an alias every argument but its name: {given:?}");
+    }
     for stays in [
         &["sh"][..],
         &["sh", "x"],
@@ -1573,13 +1673,9 @@ fn user_aliases_expand_to_the_commands_they_stand_for() {
         &["cut"],
         &["issue", "hidden"],
         &["agent", "foo"],
-        &["-R", "acme/w", "pv", "3"],
-        &["issue", "-R", "acme/w", "mine"],
         &["--", "pv"],
         &["chain", "3"],
         &["e"],
-        &["dash"],
-        &["assign", "3"],
         &["issue", "", "sh"],
     ] {
         assert_eq!(resolve(stays), None, "{stays:?}");
@@ -1670,11 +1766,10 @@ async fn the_gh_link_keeps_your_login_for_forms_the_app_may_not_serve() {
     let (_, out, err) = gh.run(&cli, &["pr", "list"], &probe_env).await;
     assert_eq!(out, "token=none args=pr list\n", "an alias that can take a probe's name keeps the user login");
     assert!(err.contains("can take the place of gh alias or gh reference"), "{err}");
-    local_git(&gh.repo, &["remote", "set-url", "origin", "https://github.com/stranger/x.git"]);
-    for local in ["acme/widgets", "../acme/widgets", "./acme/widgets"] {
+    for local in ["stranger/x", "../stranger/x", "./stranger/x", "file:///srv/stranger/x"] {
         local_git(&gh.repo, &["remote", "add", "upstream", local]);
         let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
-        assert_eq!(out, "token=none args=pr list\n", "a local remote is not a GitHub repository: {local}");
+        assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh skips a local remote: {local}");
         assert!(err.is_empty(), "{local}: {err}");
         local_git(&gh.repo, &["remote", "remove", "upstream"]);
     }
@@ -1710,12 +1805,15 @@ async fn the_credential_helper_follows_push_url_rewrites() {
 async fn the_gh_link_keeps_your_login_when_a_url_names_another_owner() {
     let cli = Cli::new().await;
     let gh = GhLink::new();
-    let url = "https://github.com/solo/tool/pull/3";
-    let (ok, out, err) =
-        gh.run(&cli, &["pr", "view", "-R", "acme/widgets", "--comments", url], &[(THREAD, "thread-1")]).await;
+    let env = [(THREAD, "thread-1")];
+    let attach = ["issue", "artifact", "create", "3", "https://github.com/solo/tool/issues/9", "-R", "acme/widgets"];
+    let (ok, out, err) = gh.run(&cli, &attach, &env).await;
     assert!(ok, "{err}");
-    assert_eq!(out, format!("token=none args=pr view -R acme/widgets --comments {url}\n"));
+    assert_eq!(out, format!("token=none args={}\n", attach.join(" ")), "a URL that is not the selector");
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+    let view = ["pr", "view", "-R", "acme/widgets", "--comments", "https://github.com/solo/tool/pull/3"];
+    let (_, out, err) = gh.run(&cli, &view, &env).await;
+    assert_eq!(out, format!("token={} args={}\n", Fake::token(1), view.join(" ")), "the selector URL wins: {err}");
 }
 
 #[tokio::test]
@@ -2005,16 +2103,19 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     assert_eq!(out, "token=none args=pr list\n", "the last gh-resolved value wins");
     git(&["config", "--unset-all", "remote.origin.gh-resolved"]);
     git(&["config", "remote.origin.gh-resolved", "base"]);
-    git(&["remote", "add", "local", "../elsewhere"]);
-    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "a remote the link cannot read keeps the user login");
-    git(&["remote", "remove", "local"]);
-    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
-    git(&["remote", "add", "mirror", "https://api.github.com/acme/widgets"]);
-    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "a remote on a GitHub host gh may skip keeps the user login");
-    git(&["remote", "remove", "mirror"]);
+    git(&["config", "--unset-all", "remote.origin.gh-resolved"]);
+    for (name, url) in [
+        ("upstream", "../elsewhere"),
+        ("upstream", "https://api.github.com/acme/gadgets"),
+        ("upstream", "https://ssh.github.com/acme/gadgets"),
+        ("upstream", "https://github.com/acme/gadgets/tree/main"),
+        ("github", "https://gist.github.com/acme/gadgets"),
+    ] {
+        git(&["remote", "add", name, url]);
+        let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+        assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh skips {url}: {err}");
+        git(&["remote", "remove", name]);
+    }
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
     assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
@@ -2582,4 +2683,156 @@ async fn the_gh_link_keeps_your_login_where_gh_picks_another_host_or_repository(
     }
     let (_, out, _) = gh.run(&cli, &["variable", "list", "-R", "acme/widgets"], &env).await;
     assert_eq!(out, format!("token={} args=variable list -R acme/widgets\n", Fake::token(1)));
+}
+
+#[test]
+fn the_link_picks_the_remote_gh_picks() {
+    use inspan::agent_github::{Target, choose_remote};
+    let listed = |remotes: &[(&str, &str)]| -> String {
+        remotes.iter().map(|(name, url)| format!("{name}\t{url} (fetch)\n{name}\t{url} (push)\n")).collect()
+    };
+    let ssh = |host: &str| match host {
+        "work" | "ssh.github.com" => Some(if host == "work" { "github.com" } else { host }.to_string()),
+        h => Some(h.to_string()),
+    };
+    let pick = |remotes: &[(&str, &str)], marks: &str, hosts: &[&str]| {
+        let hosts: Vec<String> = hosts.iter().map(|h| h.to_string()).collect();
+        choose_remote(&listed(remotes), marks, &hosts, false, ssh)
+    };
+    let widgets = Target::repo("acme", Some("widgets"));
+    let gadgets = Target::repo("acme", Some("gadgets"));
+    let origin = ("origin", "https://github.com/acme/widgets.git");
+    for skipped in [
+        "../acme/gadgets",
+        "acme/gadgets",
+        "file:///srv/acme/gadgets",
+        "https://api.github.com/acme/gadgets",
+        "https://ssh.github.com/acme/gadgets",
+        "https://WWW.GitHub.com/acme/gadgets",
+        "https://github.com/acme/gadgets/tree/main",
+        "https://github.com:x/acme/gadgets",
+        "https://gitlab.example.com/acme/gadgets",
+    ] {
+        assert_eq!(pick(&[("upstream", skipped), origin], "", &[]), widgets, "gh skips {skipped}");
+    }
+    for kept in [
+        "git@work:acme/gadgets.git",
+        "ssh://git@ssh.github.com:443/acme/gadgets.git",
+        "git+ssh://git@github.com/acme/gadgets",
+        "https://www.github.com/acme/gadgets/",
+        "ftp://github.com/acme/gadgets",
+    ] {
+        assert_eq!(pick(&[("upstream", kept), origin], "", &[]), gadgets, "gh reads {kept}");
+    }
+    let unresolved = choose_remote(&listed(&[("upstream", "git@work:acme/gadgets")]), "", &[], false, |_| None);
+    assert_eq!(unresolved, Target::Elsewhere, "without ssh gh keeps the alias, a host it does not know");
+    let tenant = ("upstream", "https://ghe.example.com/acme/gadgets");
+    assert_eq!(pick(&[tenant, origin], "", &[]), widgets);
+    assert_eq!(pick(&[tenant, origin], "", &["ghe.example.com"]), Target::Elsewhere, "a host gh knows stays in");
+    for unsure in ["https://[::1]/acme/gadgets", "https://gh%2ecom/acme/gadgets"] {
+        assert_eq!(pick(&[("upstream", unsure), origin], "", &[]), Target::Elsewhere, "{unsure}");
+        assert_eq!(pick(&[origin, ("zeta", unsure)], "", &[]), widgets, "ranked after the pick: {unsure}");
+    }
+    let split = "upstream\t../x (fetch)\nupstream\thttps://github.com/acme/gadgets (push)\n";
+    assert_eq!(choose_remote(split, "", &[], false, ssh), gadgets, "gh falls back to the push URL");
+    let spaced = "upstream\thttps://github.com/acme/a b (fetch)\n";
+    assert_eq!(choose_remote(spaced, "", &[], false, ssh), Target::Unknown, "gh reads the URL as b");
+    let local = format!("upstream\t../other workspace/repo.git (fetch)\n{}", listed(&[origin]));
+    assert_eq!(choose_remote(&local, "", &[], false, ssh), widgets, "a path with a space is skipped");
+    let api = "upstream\thttps://api.github.com/acme/api (fetch)\nupstream\thttps://github.com/acme/gadgets (push)\n";
+    let api = format!("{api}{}", listed(&[origin]));
+    assert_eq!(choose_remote(&api, "", &[], false, ssh), widgets, "a fetch URL with a repository wins");
+    let empty = "remote.origin.gh-resolved base\nremote.origin.gh-resolved \n";
+    assert_eq!(pick(&[("upstream", "https://github.com/acme/gadgets"), origin], empty, &[]), gadgets);
+    assert_eq!(
+        pick(&[origin, ("zeta", "https://github.com/acme/gadgets")], "remote.zeta.gh-resolved \n", &[]),
+        widgets
+    );
+    let many: Vec<(String, String)> =
+        (0..13).map(|i| (format!("r{i:02}"), format!("https://github.com/acme/r{i:02}"))).collect();
+    let many: Vec<(&str, &str)> = many.iter().map(|(n, u)| (n.as_str(), u.as_str())).collect();
+    assert_eq!(pick(&many, "", &[]), Target::Elsewhere, "gh's unstable sort may pick any of 13 ties");
+    assert_eq!(pick(&many[..12], "", &[]), Target::repo("acme", Some("r00")), "12 sort stably");
+    let local: Vec<(String, String)> = (0..11).map(|i| (format!("l{i:02}"), format!("../l{i:02}"))).collect();
+    let local: Vec<(&str, &str)> = local.iter().map(|(n, u)| (n.as_str(), u.as_str())).collect();
+    let tied = [("aaa", "https://github.com/acme/aaa"), ("bbb", "https://github.com/acme/bbb")];
+    let mixed: Vec<(&str, &str)> = tied.iter().copied().chain(local.iter().copied()).collect();
+    assert_eq!(pick(&mixed, "", &[]), Target::Elsewhere, "skipped remotes count toward gh's sort");
+    let mut split = String::new();
+    for i in 0..11 {
+        split.push_str(&format!("n{i}\thttps://github.com/acme/n{i} (fetch)\n"));
+        if i == 1 {
+            split.push_str("n1\t../some path (push)\nn1\t../n1 (push)\n");
+        }
+    }
+    assert_eq!(choose_remote(&split, "", &[], false, ssh), Target::Elsewhere, "gh sorts 13 entries");
+    let with_origin: Vec<(&str, &str)> = many.iter().copied().chain([origin]).collect();
+    assert_eq!(pick(&with_origin, "", &[]), widgets, "origin outranks the ties");
+    let bare = format!("upstream\t\n{}", listed(&[origin]));
+    assert_eq!(choose_remote(&bare, "remote.upstream.gh-resolved base\n", &[], false, ssh), widgets, "no URL");
+    let two = [("alpha", "https://github.com/acme/gadgets"), ("my.fork", "https://github.com/acme/widgets")];
+    assert_eq!(pick(&two, "remote.my.fork.gh-resolved base\n", &[]), gadgets, "gh reads the name up to its next dot");
+    assert_eq!(pick(&two, "remote.alpha.gh-resolved acme/widgets\n", &[]), widgets);
+    let both = listed(&[("upstream", "https://github.com/acme/gadgets"), origin]);
+    assert_eq!(choose_remote(&both, "", &[], true, ssh), Target::Elsewhere, "gh asks when it can prompt");
+    assert_eq!(choose_remote(&both, "remote.origin.gh-resolved base\n", &[], true, ssh), widgets);
+    assert_eq!(choose_remote("", "", &[], false, ssh), Target::Unknown);
+}
+
+#[tokio::test]
+async fn the_gh_link_reads_options_urls_and_remotes_as_gh_does() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let app = |args: &[&str]| format!("token={} args={}\n", Fake::token(1), args.join(" "));
+    for command in [
+        &["-R", "acme/widgets", "pr", "view", "3"][..],
+        &["pr", "view", "https://github.com/acme/widgets/pull/3", "-R", "stranger/x"],
+        &["issue", "view", "https://github.com/acme/widgets/issues/3", "--repo=stranger/x"],
+        &["pr", "list", "--app", "dependabot", "-R", "acme/widgets"],
+        &["pr", "--add-assignee", "solo", "edit", "3"],
+        &["run", "list", "-w", "ci.yml"],
+        &["repo", "delete", "acme/widgets", "--confirm"],
+    ] {
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(ok, "{command:?}: {err}");
+        assert_eq!(out, app(command), "{command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    let (_, out, err) = gh
+        .run(
+            &cli,
+            &["pr", "view", "https://github.com/acme/widgets/pull/3"],
+            &[(THREAD, "thread-1"), ("GH_REPO", "stranger/x")],
+        )
+        .await;
+    assert_eq!(out, app(&["pr", "view", "https://github.com/acme/widgets/pull/3"]), "the URL beats GH_REPO: {err}");
+    for command in [
+        &["issue", "close", "3", "--duplicate-of", "https://github.com/stranger/x/issues/1"][..],
+        &["issue", "develop", "3", "--issue-repo", "stranger/x"],
+        &["pr", "view", "--unknown", "3"],
+    ] {
+        let (_, out, err) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    local_git(&gh.repo, &["remote", "add", "upstream", "https://api.github.com/stranger/x"]);
+    local_git(&gh.repo, &["remote", "add", "github", "../stranger/x"]);
+    let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, app(&["pr", "list"]), "gh skips both remotes and uses origin: {err}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"r\xff");
+        let added = std::process::Command::new("git")
+            .current_dir(&gh.repo)
+            .args(["remote", "add"])
+            .arg(name)
+            .arg("https://github.com/stranger/x")
+            .status()
+            .expect("git runs");
+        assert!(added.success());
+        let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+        assert_eq!(out, "token=none args=pr list\n", "remote names that are not UTF-8: {err}");
+    }
 }

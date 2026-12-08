@@ -170,39 +170,95 @@ does not read, `gh label clone`, whose source repository the link does not
 check, the commands that start another program, such as `gh browse`,
 `gh copilot` and `gh extension`, `gh auth`, `gh config`, and every
 extension. An alias of a command routes as that command, as described
-below. A command with a `--web` or `-w` argument anywhere, also inside
-bundled flags such as `-cw` and after `--`, runs with your own login too,
-because the browser's session decides what it can open. That includes
-`gh run list -w`, where `-w` names a workflow, and a `-w` given as the value
-of a short option, such as `-t -w`.
+below. A command that sets its `--web` option, as `-w`, inside bundled
+flags such as `-cw`, or as `--web` in any form, even `--web=false`, runs
+with your own login too, because the browser's session decides what it can
+open.
+
+**Options are read as `gh` reads them.** The link takes each command's
+options from the tables `gh reference` prints, adds `--help`, adds `-R`/`--repo`
+to the commands that inherit it from `gh`, such as every `gh pr`, `gh issue`
+and `gh run` command but not `gh repo view`, and parses the arguments the way
+`gh`'s own parser does: `--name=value`, `--name value`, bundled short
+options, `-fvalue`, `-f=value`, and `--`. So it knows that `-w` names a
+workflow in `gh run list -w ci.yml`, that `-w` is the title in
+`gh pr create -t -w`, that the `-R` in `gh pr list --search -R` is a search,
+and that `acme/widgets` in `gh pr --add-assignee acme/widgets edit 3` is a
+value, not a command. An option `gh` accepts before the command words, such
+as `gh -R OWNER/NAME pr view 3`, counts as it does for `gh`. A command keeps
+your own login when one of its options is one the link cannot size:
+
+- an option the command's `gh reference` entry does not list, such as one
+  `gh` hides from its help, except the hidden `--confirm` of `gh issue
+  delete`, `gh label delete` and `gh repo archive`, `delete`, `rename` and
+  `unarchive`, which the link knows;
+- an option whose line in `gh reference` the link cannot read, which makes
+  every option of that command unreadable;
+- an option that needs a value and has none, or other option syntax `gh`
+  rejects.
+
+Older `gh` versions print a bool option with no `[=true|false]`, so when
+the whole reference shows none, the link reads an option line with no value
+as a bool, as those versions parse it.
+
+The link does not check option values or the number of arguments. A
+command whose arguments `gh` rejects while parsing them, such as
+`--limit abc`, fails in `gh` before it reaches GitHub. A value `gh` checks
+later, such as an unreadable `--parent` reference, can fail after `gh` has
+looked up the repository the link checked.
 
 To find the repository for `gh`, the link looks at these, in order:
 
 1. the `OWNER/NAME` or URL argument of a routed `gh repo` command,
 2. a `repos/OWNER/...` endpoint given to `gh api`,
-3. `-R` or `--repo`, the last one when the command repeats it, but not
-   the value of another option such as `--search`. A `-R`, a URL or, for
-   `gh repo`, an `OWNER/NAME` right after an option the link does not know
-   keeps your own login, because the link cannot tell whether that option
-   takes a value,
-4. `GH_REPO`,
-5. a URL argument on github.com that the command reads: a pull request URL
-   for `gh pr`, or an issue or pull request URL for `gh issue`, but not
-   the value of a text option such as `--body` or `--title`,
-6. the current repository's default, as `gh` picks it: the repository `gh
-   repo set-default` chose, else the remote named `upstream`, `github` or
-   `origin`, in that order, else the first remote by name. Only remotes
-   whose fetch URL names a github.com repository count, also with a port,
-   a user name, `www.`, `ssh.github.com` over SSH, an SCP-style
-   `HOST:OWNER/NAME` or a `git://` scheme. A remote URL needs a scheme or
-   an SCP-style `HOST:PATH` to count, so a local path such as
-   `../acme/widgets`, `acme/widgets` or `C:/work/widgets` never reads as a
-   GitHub repository.
-   A remote on any other github.com subdomain, or one whose URL the link
-   cannot read, such as a local path, keeps the command on your own login.
-   When
-   several counted remotes carry a `gh repo set-default` mark, the same
-   order picks one.
+3. a URL on github.com that picks the pull request or issue. For a `gh pr`
+   command it is the first argument, when that is a pull request URL, or an
+   issue URL for `gh pr lock` and `unlock`. For a `gh issue` command it is
+   the first argument, after the subcommand for `gh issue artifact`, or the
+   first URL among the arguments of `gh issue edit`, when it is an issue or
+   pull request URL. As in `gh`,
+   this URL wins over `-R`, `--repo` and `GH_REPO`. The value of an option,
+   such as `--body` or `--title`, never picks one. A URL whose repository
+   name ends in `.git` keeps your own login, because `gh` asks GitHub for
+   that name as written,
+4. `-R` or `--repo`, the last one when the command repeats it; an empty
+   value counts as none, as in `gh`,
+5. `GH_REPO`, for `gh api` and for the commands that inherit `-R` from
+   `gh`'s repository override, such as `gh pr`, `gh issue` and `gh run`,
+   the only ones `gh` applies it to. It does not fill in the `-R` that
+   `gh attestation` defines for itself. An `-R` or `GH_REPO` value keeps your own login
+   unless it is `OWNER/NAME`, `HOST/OWNER/NAME` or an `https://` or
+   `http://` URL, made only of letters, digits, `-`, `.`, `_` and `/`, that
+   names a whole repository on github.com. So does a bare
+   `OWNER/NAME.git`, which `gh` reads with the `.git`,
+6. the current repository's default, as `gh` picks it. The link reads
+   `git remote -v` and each remote's fetch URL, or its push URL when the
+   fetch URL names no `OWNER/NAME` on any host. It keeps the remotes whose
+   URL names a repository on github.com, also with a port, a user name,
+   `www.`, an SCP-style `HOST:OWNER/NAME` or a `git://` scheme, and the
+   remotes on a host `gh` is logged in to. It skips the rest, as `gh` does:
+   a local path such as `../acme/widgets`, `acme/widgets` or
+   `C:/work/widgets`, another host such as `gist.github.com` or
+   `api.github.com`, and a github.com URL whose path is not two segments,
+   such as `/acme/widgets/tree/main`. An SSH URL's host goes through
+   `ssh -G`, as `gh` does, so a `Host` alias in your SSH config counts and
+   `ssh.github.com` reads as github.com; when `ssh` cannot run, the host
+   stays as written. Of the kept remotes, the first one with a
+   `gh repo set-default` mark wins, and an empty mark counts as none. The link ranks remotes named `upstream`,
+   `github` and `origin` first, in that order, then the rest by name. With
+   no mark, the link takes the first kept remote in that order, but only
+   when `gh` cannot prompt; when it can, `gh` asks GitHub about the
+   remotes' network and may ask you, so the link keeps your own login.
+   With more than 12 remotes, `gh`'s sort can put remotes of the same rank
+   in any order, so when two of them could be picked the link keeps your
+   own login. The count follows `gh`'s, in which each run of
+   `git remote -v` lines that `gh` reads under one name counts once, also for remotes the link
+   skips, and the link may count more than `gh` but never fewer.
+   When `git remote -v` or the marks print text that is not valid UTF-8,
+   the link keeps your own login.
+   The chosen remote keeps your own login when it is on a host other than
+   github.com, names an owner or repository GitHub does not allow, or has a
+   URL the link reads only in part, such as one with an IPv6 host.
 
 In a `gh api` endpoint, `{owner}` and `{repo}` take their values from the
 rest of the list, the way `gh` fills them in, also inside a longer segment
@@ -218,7 +274,11 @@ own login rather than on the wrong installation.
 
 A command that names no owner, such as `gh search repos`, or a repository on
 another host, runs with your own login. So does a command with a pull request
-or issue URL argument whose owner differs from the one the link picked. So does every `gh` call that already
+or issue URL argument whose owner differs from the one the link picked, such
+as a second URL to `gh issue edit`, the `--duplicate-of` of `gh issue close`,
+a `--parent`, `--blocked-by`, `--blocking` or sub-issue URL to
+`gh issue create` or `edit`, or a `gh issue develop --branch-repo` of another
+owner. So does every `gh` call that already
 has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
 host other than github.com. Without `GH_HOST`, `gh` defaults to the only host
 it knows when it knows just one, from `hosts.yml` or the `hosts` key of
@@ -237,7 +297,8 @@ remote carries several `gh repo set-default` marks, the link uses the last,
 as `gh` does. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
 owner's installation without checking a repository. When a pull request or
-issue URL argument, or a `gh issue transfer` destination, names another
+issue URL argument, one of those option URLs, a `--branch-repo`, or a
+`gh issue transfer` destination, names another
 repository of the same owner, the installation has to reach both.
 
 **Aliases route as the commands they stand for.** Before it routes a
@@ -266,11 +327,11 @@ login:
 - a command whose words match an alias key the link did not expand, such
   as an alias `gh reference` does not list or does not call an alias, and
   a key `gh` ignores because it names a command;
-- an alias, built-in or yours, whose name comes after an option or `--`,
-  such as `gh -R OWNER/NAME pv`, `gh issue -R OWNER/NAME mine` or
-  `gh pr -R OWNER/NAME ls`, because the link cannot tell whether the word
-  is the command or the option's value, as in
-  `gh pr --add-assignee co edit 3`;
+- an alias, built-in or yours, whose name comes after an option the link
+  cannot size, because it cannot tell whether the word is the command or
+  the option's value. After an option it can size, such as
+  `gh -R OWNER/NAME pv` or `gh issue -R OWNER/NAME mine`, the alias
+  resolves as `gh` resolves it;
 - a command the link cannot follow down to one of `gh`'s commands, such as
   one with an empty or `-` argument among its command words, or a group
   such as `gh pr` on its own;
