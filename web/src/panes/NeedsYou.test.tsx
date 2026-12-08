@@ -672,6 +672,25 @@ describe("Needs you pane", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("notes a late refusal for a moved card while a newer reply to it waits on Undo", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const answerCard = vi
+      .fn<BoardApi["answerCard"]>(async () => ({ ok: true }))
+      .mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)));
+    const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12 again" }));
+    const refusal = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
+    await act(async () => refuse(new ApiError("http", refusal, 404)));
+    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
+    expect(screen.getByRole("button", { name: /^Undo reply/ })).toBeInTheDocument();
+    await tick(5000);
+    expect(answerCard).toHaveBeenCalledTimes(2);
+    expect(answerCard).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-1.1" }), { text: "merge" });
+  });
+
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
