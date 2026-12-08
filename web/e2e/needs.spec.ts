@@ -457,6 +457,57 @@ test.describe("container reflow", () => {
     expect(tall!.h - short!.h).toBeGreaterThan(100);
   });
 
+  test("gives cards one height whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const long = "Hold the deploy until the canary has run in every region and the dashboards stay green for a full day";
+    const base = gateCards(6);
+    const cards = [
+      { ...base[0]!, label: "widgets#10: Ship the docs fix", text: "Merge #80?" },
+      { ...base[1]!, label: `widgets#11: ${long}`, text: `${long}, then merge #81?` },
+      { ...base[2]!, label: "widgets#12: Ship the docs fix", text: "" },
+      { ...base[3]!, label: "release-notes", text: "Merge #83?" },
+      { ...base[4]!, label: "release-notes", text: `${long}, then merge #84?` },
+      { ...base[5]!, label: "widgets#15: Ship the docs fix", text: `${long}, then merge #85?` },
+    ];
+    await serveCards(page, cards);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(6);
+
+    const lines = (id: string, part: string) =>
+      card(page, id)
+        .locator(part)
+        .evaluate((el) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set([...range.getClientRects()].filter((r) => r.height > 0 && r.bottom <= el.getBoundingClientRect().bottom + 1).map((r) => Math.round(r.top))).size;
+        });
+    expect(await lines("c0", ".nc-title")).toBe(1);
+    expect(await lines("c1", ".nc-title")).toBe(2);
+    expect(await lines("c0", ".nc-q")).toBe(1);
+    expect(await lines("c1", ".nc-q")).toBe(2);
+    await expect(card(page, "c2").locator(".nc-q")).toHaveText("");
+    await expect(card(page, "c3").locator(".nc-nokey")).toBeVisible();
+    await expect(card(page, "c3").locator(".nc-num")).toHaveCount(0);
+
+    const boxes = await tiles.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        const opt = el.querySelector('button[data-opt="1"]')!.getBoundingClientRect();
+        return { y: Math.round(r.top), h: r.height, opt: opt.top };
+      }),
+    );
+    for (const b of boxes) expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
+    const rows = [...new Set(boxes.map((b) => b.y))].map((y) => boxes.filter((b) => b.y === y));
+    expect(rows.some((row) => row.length > 1)).toBe(true);
+    for (const row of rows) for (const b of row) expect(b.opt).toBeCloseTo(row[0]!.opt, 0);
+
+    await slot(page, 260);
+    const list = await page.locator('[data-pane="needs"] .nc-list').evaluate((el) => el.clientWidth);
+    const narrow = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: Math.round(r.left), w: r.width })));
+    expect(new Set(narrow.map((b) => b.x)).size).toBe(1);
+    for (const b of narrow) expect(b.w).toBeCloseTo(list, 0);
+  });
+
   test("reflows within narrow dock slots at a desktop viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const cards = gateCards(1);

@@ -43,7 +43,7 @@ describe("Full message from the drawer", () => {
     await user.click(await screen.findByRole("button", { name: "Inspect widgets#12: Ticket 12" }));
     const drawer = screen.getByRole("dialog", { name: "Ticket 12" });
     await user.click(within(drawer).getByRole("button", { name: "Full message for card c1 widgets#12" }));
-    const msg = await screen.findByRole("dialog", { name: "widgets#12" });
+    const msg = await screen.findByRole("dialog", { name: "widgets#12 Ticket 12" });
     await user.click(within(msg).getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     const undo = await screen.findByRole("button", { name: "Undo reply “merge” to c1" });

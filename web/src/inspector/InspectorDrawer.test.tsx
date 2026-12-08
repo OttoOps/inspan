@@ -403,11 +403,11 @@ describe("Inspector drawer", () => {
       expect(full.closest(".icon-btn-wrap")?.nextElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
       await user.click(full);
       await settle();
-      const msg = screen.getByRole("dialog", { name: "widgets#12" });
+      const msg = screen.getByRole("dialog", { name: "widgets#12 Ticket 12" });
       expect(api.message).toHaveBeenCalledWith("m1");
       expect(within(msg).getByRole("heading", { level: 2 })).toHaveFocus();
       fireEvent.keyDown(msg, { key: "Escape" });
-      expect(screen.queryByRole("dialog", { name: "widgets#12" })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: "widgets#12 Ticket 12" })).toBeNull();
       expect(screen.getByRole("dialog", { name: "Ticket 12" })).toBeInTheDocument();
       expect(full).toHaveFocus();
     });

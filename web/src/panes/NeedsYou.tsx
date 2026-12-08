@@ -15,7 +15,7 @@ import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
 import { isInspected, useInspector } from "./inspect";
 import "./needs.css";
-import { REPLY_EVENT, RefText, RefTime, TicketGo } from "./RefChip";
+import { REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { ctlItem } from "./rowItems";
 import { GONE_MS, useLiveEdge } from "./liveEdge";
 import { flashMs } from "./NewIssues";
@@ -39,6 +39,21 @@ type ActsMap = Map<string, { current: TileActs }>;
 type Slot = { key: string; card: PlacedCard; stale: boolean } | { key: string; gone: string };
 
 const quote = (s: string) => `“${s}”`;
+
+export interface TileText {
+  heading: string;
+  lead: string;
+  rest: string;
+  said: string;
+}
+
+export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
+  const heading = title || splitLabel(card.label)?.title || "";
+  const short = tileAsk(card, ask.ask || "");
+  const lead = heading || short || ask.detail || card.id;
+  const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
+  return { heading, lead, rest, said: heading ? rest : short || ask.detail };
+}
 
 export function ThreadLink({
   href,
@@ -241,11 +256,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const options = answerable ? card.options : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
-  const named = splitLabel(card.label);
-  const heading = title || named?.title || "";
-  const short = tileAsk(card, ask.ask || "");
-  const lead = heading || short || ask.detail || card.id;
-  const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
+  const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const [whole, setWhole] = useState(false);
 
@@ -517,15 +528,17 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {send.error}
         </p>
       ) : null}
-      <p className="nc-title nc-open" title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
-        <RefText text={lead} />
-      </p>
+      <RefTab.Provider value={-1}>
+        <p className="nc-title nc-open" title={heading ? untok(lead) : plain(card.text)} onClick={openDetails}>
+          <RefText text={lead} />
+        </p>
+      </RefTab.Provider>
       <div className="nc-body">
-        {rest ? (
-          <p className="nc-q nc-open" title={plain(card.text)} onClick={openDetails}>
-            <RefText text={rest} />
+        <RefTab.Provider value={-1}>
+          <p className="nc-q nc-open" title={rest ? plain(card.text) : undefined} onClick={openDetails}>
+            {rest ? <RefText text={rest} /> : null}
           </p>
-        ) : null}
+        </RefTab.Provider>
         {stale ? null : (
           <IconButton icon="message" label="Open full message" className="nc-btn nc-quiet nc-full" aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
         )}
