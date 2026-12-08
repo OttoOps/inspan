@@ -1984,7 +1984,8 @@ The top level gains:
     and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
-- `topBottleneck`: the open issue that holds up the most work. An issue that
+- `topBottleneck`: the open issue that holds up the most open work. Only an
+  issue that blocks at least one open issue is a candidate. An issue that
   touches active work ranks ahead of backlog: it holds at least one open issue,
   and it, or an open issue it unlocks through open issues, has
   an open ticket, sits in the flow queue or on a launch offer, or belongs to an

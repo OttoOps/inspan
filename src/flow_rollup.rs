@@ -718,7 +718,7 @@ impl Ctx<'_> {
     }
 
     fn top_of<'k>(&self, keys: impl Iterator<Item = &'k String>) -> Option<String> {
-        keys.filter(|k| self.g.open(k) && self.reach.get(*k).is_some_and(|r| !r.is_empty()))
+        keys.filter(|k| self.g.open(k) && !self.g.open_reachable(k).is_empty())
             .min_by_key(|k| self.bottleneck_rank(k))
             .cloned()
     }
@@ -1557,6 +1557,11 @@ mod tests {
     fn an_active_issue_holding_only_closed_work_does_not_outrank_open_backlog_work() {
         let mut nodes = backlog_and_active_epics();
         nodes.iter_mut().find(|n| n.id == "acme/w#2").unwrap().state = Some("closed");
+        let mut gone = node("acme/w#5");
+        gone.state = Some("closed");
+        nodes.push(gone);
+        nodes.iter_mut().find(|n| n.id == "acme/w#1").unwrap().unlocks.push("acme/w#5".into());
+        nodes.iter_mut().find(|n| n.id == "acme/b#201").unwrap().unlocks.truncate(1);
         let mut v = view(true, Some(nodes));
         let tree = [ticket("t3", Some("acme/w#3"), Some("acme/w#100"), "running", NOW)];
         annotate(&mut v, &tree, &[], &HashMap::new(), now());
