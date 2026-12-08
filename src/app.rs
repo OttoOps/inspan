@@ -10,6 +10,7 @@ use crate::catalog::{Catalog, aliases};
 use crate::clock::{Clock, iso};
 use crate::config::{Config, MIN_TIMEOUT_MS, OpenLinks, RemoteMode};
 use crate::desktop::{Desktop, WindowsDesktop, app_link};
+use crate::detach::Carded;
 use crate::github::{GhCli, GitHub};
 use crate::gitlab::{GitLab, GlabCli};
 use crate::sandbox::{self, Host, Limits, NoHost, Run};
@@ -582,9 +583,22 @@ impl App {
         self: &Arc<Self>,
         lines: Vec<(String, Option<String>)>,
     ) -> anyhow::Result<Vec<Value>> {
-        let (seq, pending) = self.wf.start_launch_resolve(lines).await?;
-        self.spawn_ask_poll(seq);
-        Ok(pending)
+        let app = self.clone();
+        let v = self
+            .wf
+            .detached("launch resolve", move |_| async move {
+                let (seq, pending) =
+                    app.wf.start_launch_resolve(lines).await.map_err(|e| match e.downcast::<Carded>() {
+                        Ok(c) => anyhow::Error::new(Carded(app.redact(c.0))),
+                        Err(e) => anyhow::anyhow!(app.redact(format!("{e:#}"))),
+                    })?;
+                if let Some(seq) = seq {
+                    app.spawn_ask_poll(seq);
+                }
+                Ok(json!({"lines": pending}))
+            })
+            .await?;
+        Ok(serde_json::from_value(v["lines"].clone())?)
     }
 
     pub async fn start_flow_triage(self: &Arc<Self>) -> anyhow::Result<Value> {

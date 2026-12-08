@@ -3881,6 +3881,7 @@ impl Wf {
             .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
             .collect();
         for (a, _busy) in asks {
+            let Ok(Some(a)) = self.store.ask_launch_get(&a.client_request_id) else { continue };
             match a.scratch.clone() {
                 Some(scratch) => self.resend_scratch(a, scratch).await,
                 None => self.resend_ask(a).await,
@@ -4208,7 +4209,7 @@ impl Wf {
         launch: Launch,
         scratch: &ScratchLaunch,
         resolved: &ResolvedLaunch,
-    ) -> Result<(i64, Value, String)> {
+    ) -> Result<std::result::Result<(i64, Value, String), String>> {
         let what = scratch_name(&scratch.kind);
         let request_id = launch.client_request_id.clone().unwrap_or_default();
         let _busy = Launching::claim(self, ask_launch_key(&request_id));
@@ -4227,10 +4228,12 @@ impl Wf {
             Dispatch::Unconfirmed(why) => {
                 resolved.keep_pick();
                 tracing::warn!(request = %request_id, "{what}: T3 did not confirm the launch, keeping request {request_id} to resend: {why}");
-                bail!("{}", unconfirmed_text(what, &why));
+                self.changed();
+                return Ok(Err(unconfirmed_text(what, &why)));
             }
             Dispatch::Refused(why) => {
-                match self.store.ask_launch_refund(&request_id) {
+                let settled = self.refused_scratch(&request_id, scratch, &why);
+                match self.store.ask_launch_refund_settling(&request_id, settled.as_ref()) {
                     Ok(true) => resolved.keep_pick(),
                     Ok(false) => {}
                     Err(e) => {
@@ -4245,7 +4248,26 @@ impl Wf {
         let (seq, data) = self
             .record_scratch(&request_id, scratch, &thread, &json!(r.link))?
             .ok_or_else(|| anyhow!("{what}: launch request {request_id} was already recorded"))?;
-        Ok((seq, data, thread))
+        Ok(Ok((seq, data, thread)))
+    }
+
+    fn refused_scratch(&self, request_id: &str, scratch: &ScratchLaunch, why: &str) -> Option<Value> {
+        (scratch.kind == crate::launch_line::LAUNCH_RESOLVE_KIND).then(|| {
+            let mut data = scratch.data.clone();
+            data["clientRequestId"] = json!(request_id);
+            crate::launch_line::refused_launch_resolve(&mut data, &self.t3.redact(why.to_string()), &self.now());
+            data
+        })
+    }
+
+    pub(crate) async fn resend_scratch_request(&self, id: &str) -> Result<()> {
+        let Some(_busy) = Launching::claim(self, ask_launch_key(id)) else { return Ok(()) };
+        if let Some(a) = self.store.ask_launch_get(id)?
+            && let Some(scratch) = a.scratch.clone()
+        {
+            self.resend_scratch(a, scratch).await;
+        }
+        Ok(())
     }
 
     fn record_scratch(
@@ -4256,6 +4278,9 @@ impl Wf {
         link: &Value,
     ) -> Result<Option<(i64, Value)>> {
         let mut data = scratch.data.clone();
+        if scratch.kind == crate::launch_line::LAUNCH_RESOLVE_KIND {
+            data["clientRequestId"] = json!(request_id);
+        }
         data["thread"] = json!(thread);
         data["link"] = link.clone();
         data["at"] = json!(self.now());
@@ -4298,7 +4323,8 @@ impl Wf {
             }
             Dispatch::Refused(why) => {
                 tracing::warn!(request = %id, "{what}: T3 refused request {id}, rolling back: {why}");
-                match self.store.ask_launch_refund(id) {
+                let settled = self.refused_scratch(id, &scratch, &why);
+                match self.store.ask_launch_refund_settling(id, settled.as_ref()) {
                     Ok(true) => {}
                     Ok(false) => return,
                     Err(e) => {
