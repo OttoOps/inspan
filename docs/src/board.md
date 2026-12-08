@@ -1712,7 +1712,8 @@ initiatives arrives Grouped and a smaller one arrives with every issue drawn;
 once you pick Grouped or All issues, this browser keeps that choice.
 
 - **Grouped.** One summary node per initiative, in the order the Initiatives
-  table uses, then initiatives with no open ticket and Standalone last.
+  table uses, then initiatives with no open ticket, then finished epics
+  (`Done`), and Standalone last.
   Together they hold every graph node: each shows its name, derived health,
   scope and graph node count, progress, the execution slots its tickets hold
   (`+w`, titled `+ watcher`, when an epic watcher is among them, which holds
@@ -1725,7 +1726,8 @@ once you pick Grouped or All issues, this browser keeps that choice.
   them, one line names the critical holding edge: the top bottleneck, what it
   blocks directly and in all, and the initiative it crosses into, with Go to
   card for its Needs you card. The heading counts the issues, edges and
-  active initiatives.
+  active initiatives. Its issue count, and the 20-issue threshold that picks
+  Grouped, leave out a finished epic's closed sub-issues.
 - **Expanded.** Clicking a summary node, Expand, or **Critical path:
   widgets#103 (6 held)** folds the summaries into one strip and opens that
   initiative's dependencies in five columns: Root & epic watcher, Top
@@ -1913,8 +1915,11 @@ The top level gains:
 
 - `initiatives`: one row per initiative that holds an open ticket or an open
   issue, with `id`, `name`, `kind`, `repo`, `runId`, `epicId`, `dueOn`,
-  `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId` and
-  `crossGroupEdgesOut`.
+  `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId`,
+  `crossGroupEdgesOut` and `completed`. A finished epic, one with no open
+  ticket, no run, and every issue it counts closed (`done` equals a `total`
+  above zero), carries `completed: true` and health `done`, and its row comes
+  after every other row except Standalone.
   - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
     `idle`, `paused`, `waiting`, `ready` and `skipped`. `skipped` counts a
     run's members the run skipped as external, on a launch card, or as left
@@ -1959,7 +1964,8 @@ The top level gains:
     of its issues, `advancing` with a ticket whose thread or any unfinished worker
     is running, launching or waiting, a `failed` ticket included,
     `stalled` when every ticket has
-    been silent for at least `stallThresholdMins`, and otherwise `idle`. A
+    been silent for at least `stallThresholdMins`, `done` for a finished
+    epic, and otherwise `idle`. A
     stalled row carries `stalledMins`, the shortest silence among its
     tickets, each timed from its last progress or, with none yet, its
     launch. `health.reason` says why in a few
@@ -1976,7 +1982,13 @@ The top level gains:
     and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
-- `topBottleneck`: the open issue that holds up the most work. An issue whose
+- `topBottleneck`: the open issue that holds up the most work. An issue that
+  touches active work ranks ahead of backlog: it, or an issue it unlocks, has
+  an open ticket, sits in the flow queue or on a launch offer, or belongs to an
+  initiative with an open ticket other than an epic watcher, an active run, or
+  a queued issue. Standalone is not an initiative here, so only its issue's own
+  ticket or queue entry counts. With no such issue the backlog's top
+  bottleneck wins. Within each tier, an issue whose
   ticket holds a blocker card ranks first, then one with any other card, then
   one with none. Ties go to the higher transitive count, then the higher
   direct count, then the older card. It carries

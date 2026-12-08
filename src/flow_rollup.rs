@@ -75,6 +75,8 @@ pub struct InitiativeRollup {
     pub cross_group_edges_out: Option<Vec<CrossGroupEdge>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_threads: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -674,8 +676,11 @@ struct Ctx<'a> {
     reach: &'a HashMap<String, BTreeSet<String>>,
     live_threads: &'a HashMap<String, String>,
     ticketed: &'a HashSet<String>,
+    active: &'a HashSet<String>,
     now: Timestamp,
 }
+
+type BottleneckRank = (bool, CardRank, Reverse<usize>, Reverse<usize>, Option<Timestamp>, String);
 
 impl Ctx<'_> {
     fn thread_of(&self, k: &str) -> Option<&str> {
@@ -685,11 +690,22 @@ impl Ctx<'_> {
             .or_else(|| self.g.nodes.get(k).and_then(|n| n.ticket.as_ref()).and_then(|t| t.thread.as_deref()))
     }
 
-    fn bottleneck_rank(&self, k: &str) -> (CardRank, Reverse<usize>, Reverse<usize>, Option<Timestamp>, String) {
+    fn holds_active(&self, k: &str) -> bool {
+        let active = |k: &str| {
+            self.ticketed.contains(k)
+                || self.g.nodes.get(k).is_some_and(|n| n.flow_list == Some("queue") && n.state != Some("closed"))
+                || self.cards.offers.iter().any(|(_, o)| o == k)
+                || self.node_init.get(k).is_some_and(|i| i != AD_HOC && self.active.contains(i))
+        };
+        active(k) || self.reach.get(k).is_some_and(|r| r.iter().any(|v| active(v)))
+    }
+
+    fn bottleneck_rank(&self, k: &str) -> BottleneckRank {
         let (rank, card) = self.cards.rank(self.thread_of(k));
         let direct = self.g.nodes.get(k).map_or(0, |n| n.unlocks.len());
         let trans = self.reach.get(k).map_or(0, BTreeSet::len);
-        (rank, Reverse(trans), Reverse(direct), card.and_then(|c| parse_ts(&c.at)), k.to_string())
+        let idle = !self.holds_active(k);
+        (idle, rank, Reverse(trans), Reverse(direct), card.and_then(|c| parse_ts(&c.at)), k.to_string())
     }
 
     fn top_of<'k>(&self, keys: impl Iterator<Item = &'k String>) -> Option<String> {
@@ -746,6 +762,7 @@ impl Ctx<'_> {
             top_bottleneck_issue_id: None,
             cross_group_edges_out: None,
             ticket_threads: None,
+            completed: None,
         };
         let mut nested: Vec<NestedEpic> = Vec::new();
         let nested_of = |nk: &str| {
@@ -897,6 +914,14 @@ impl Ctx<'_> {
         p.ready = p.graph_ready.len();
         p.done = p.graph_done.len();
         p.skipped = p.graph_skipped.len();
+        if r.kind == "epic" && tickets.is_empty() && p.total.is_some_and(|t| t > 0 && t == p.done) {
+            r.completed = Some(true);
+            r.health = InitiativeHealth {
+                state: "done",
+                stalled_mins: None,
+                reason: format!("All {} done · no open ticket", p.done),
+            };
+        }
         r.repo = repos.into_iter().collect::<Vec<_>>().join(", ");
         r.progress = p;
         r.nested_epics = (!nested.is_empty()).then_some(nested);
@@ -1004,6 +1029,20 @@ pub(crate) fn annotate(
     for t in &tickets {
         groups.entry(ticket_initiative(t, &node_init, &g, &m, &view.runs, &epic_issues, &up)).or_default().push(t);
     }
+    let queued = g
+        .nodes
+        .iter()
+        .filter(|(k, n)| g.open(k) && n.flow_list == Some("queue"))
+        .map(|(k, _)| k)
+        .chain(cards.offers.iter().map(|(_, k)| k))
+        .filter_map(|k| node_init.get(k).cloned());
+    let active: HashSet<String> = groups
+        .iter()
+        .filter(|(_, ts)| ts.iter().any(|t| !t.watcher))
+        .map(|(id, _)| id.clone())
+        .chain(view.runs.iter().filter(|r| matches!(r.state, RunState::Active)).map(|r| format!("run:{}", r.id)))
+        .chain(queued)
+        .collect();
     let live_threads: HashMap<String, String> =
         tickets.iter().filter_map(|t| Some((t.node.clone()?, t.thread.clone()?))).collect();
     let ticketed: HashSet<String> = tickets.iter().filter_map(|t| t.node.clone()).collect();
@@ -1016,6 +1055,7 @@ pub(crate) fn annotate(
         reach: &reach,
         live_threads: &live_threads,
         ticketed: &ticketed,
+        active: &active,
         now,
     };
     for (k, i) in &node_init {
@@ -1026,6 +1066,7 @@ pub(crate) fn annotate(
     let mut ids: Vec<&String> = groups.keys().collect();
     ids.sort_by(|a, b| kind_rank(a, &view.runs).cmp(&kind_rank(b, &view.runs)));
     let mut initiatives: Vec<InitiativeRollup> = ids.into_iter().map(|id| ctx.rollup(id, &groups[id])).collect();
+    initiatives.sort_by_key(|i| (i.id == AD_HOC, i.completed.is_some()));
     if !view.enabled {
         for i in &mut initiatives {
             i.progress.total = None;
@@ -1349,6 +1390,86 @@ mod tests {
             assert!(rows.contains(&n.reach.initiative_id.as_deref().unwrap()), "{n:?} not in {rows:?}");
         }
         assert_eq!(init(&v, AD_HOC).slots, InitiativeSlots::default());
+    }
+
+    fn backlog_and_active_epics() -> Vec<GraphNode> {
+        let mut nodes = epic_of("acme/w#100", &["acme/w#1", "acme/w#3"]);
+        nodes[1].unlocks = vec!["acme/w#2".into()];
+        nodes.push(node("acme/w#2"));
+        let mut backlog = epic_of("acme/b#200", &["acme/b#201"]);
+        backlog[1].unlocks = (202..=206).map(|n| format!("acme/b#{n}")).collect();
+        nodes.extend(backlog);
+        nodes.extend((202..=206).map(|n| node(&format!("acme/b#{n}"))));
+        nodes
+    }
+
+    #[test]
+    fn an_idle_backlog_epic_does_not_win_the_top_bottleneck_over_an_active_initiative() {
+        let mut v = view(true, Some(backlog_and_active_epics()));
+        let tree = [ticket("t3", Some("acme/w#3"), Some("acme/w#100"), "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let top = v.rollups.top_bottleneck.as_ref().unwrap();
+        assert_eq!((top.issue_id.as_str(), top.initiative_id.as_str()), ("acme/w#1", "epic:acme/w#100"));
+        assert_eq!(init(&v, "epic:acme/b#200").top_bottleneck_issue_id.as_deref(), Some("acme/b#201"));
+    }
+
+    #[test]
+    fn the_top_bottleneck_falls_back_to_the_backlog_with_no_active_work() {
+        let mut v = view(true, Some(backlog_and_active_epics()));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/b#201");
+    }
+
+    #[test]
+    fn an_active_run_or_a_queued_issue_marks_its_initiative_active_for_the_top_bottleneck() {
+        let mut v = view(true, Some(backlog_and_active_epics()));
+        v.runs.push(run_on("run-1", RunTarget::Epic { epic: "acme/w#100".into() }, &[("acme/w#3", RUN_START)]));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/w#1");
+
+        let mut nodes = backlog_and_active_epics();
+        nodes.iter_mut().find(|n| n.id == "acme/w#3").unwrap().flow_list = Some("queue");
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/w#1");
+    }
+
+    #[test]
+    fn a_backlog_bottleneck_holding_active_work_downstream_stays_in_the_active_tier() {
+        let mut nodes = backlog_and_active_epics();
+        nodes.iter_mut().find(|n| n.id == "acme/b#201").unwrap().unlocks.push("acme/w#3".into());
+        let mut v = view(true, Some(nodes));
+        let tree = [ticket("t3", Some("acme/w#3"), Some("acme/w#100"), "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        assert_eq!(v.rollups.top_bottleneck.as_ref().unwrap().issue_id, "acme/b#201");
+    }
+
+    #[test]
+    fn a_finished_epic_with_no_open_ticket_is_flagged_done_and_listed_after_active_work() {
+        let mut nodes = epic_of("acme/d#300", &["acme/d#301", "acme/d#302"]);
+        for n in &mut nodes[1..] {
+            n.state = Some("closed");
+        }
+        nodes.extend(epic_of("acme/w#100", &["acme/w#1", "acme/w#3"]));
+        nodes.push(node("acme/s#1"));
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        let done = init(&v, "epic:acme/d#300");
+        assert_eq!(done.completed, Some(true));
+        assert_eq!((done.progress.done, done.progress.total), (2, Some(2)));
+        assert_eq!(done.health.state, "done");
+        assert_eq!(done.health.reason, "All 2 done · no open ticket");
+        assert_eq!(init(&v, "epic:acme/w#100").completed, None);
+        let rows: Vec<&str> = v.rollups.initiatives.as_ref().unwrap().iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(rows, ["epic:acme/w#100", "epic:acme/d#300", AD_HOC]);
+
+        let mut nodes = epic_of("acme/d#300", &["acme/d#301"]);
+        nodes[1].state = Some("closed");
+        let mut v = view(true, Some(nodes));
+        let tree = [ticket("t300", Some("acme/d#300"), None, "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let live = init(&v, "epic:acme/d#300");
+        assert_eq!((live.completed, live.health.state), (None, "advancing"));
     }
 
     #[test]

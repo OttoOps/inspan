@@ -96,7 +96,9 @@ export function zoomModel(d: GraphData, c: Ctx): ZoomModel | null {
   const groups = order.map((id) => byId.get(id)).filter((g): g is ZGroup => !!g && (g.nodes.length > 0 || !!g.live));
   const edges = d.edges.filter((e) => e.kind === "blockedBy" || e.kind === "prStack" || e.kind === "parent").length;
   const rows = new Map(initRows(c.d, { fx: c.fx, cards: c.board.cards, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).map((x) => [x.id, x]));
-  return { groups, owner, idx, up, rows, edges, nodes: d.nodes.length, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
+  const finished = (n: GraphNode) => n.state === "closed" && !!byId.get(owner.get(refKey(n.id)) ?? AD_HOC)?.init?.completed;
+  const open = d.nodes.filter((n) => !finished(n as GraphNode)).length;
+  return { groups, owner, idx, up, rows, edges, nodes: open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
 }
 
 export function zoomName(g: Pick<ZGroup, "id" | "live" | "init">): string {

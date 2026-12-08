@@ -55,6 +55,22 @@ describe("graph zoom model", () => {
     expect([m.nodes, m.active]).toEqual([7, 1]);
   });
 
+  it("lists a finished epic after live work and leaves its closed issues out of the node count", () => {
+    const done = rollup("epic:done", { epicId: id(8), completed: true, health: { state: "done", reason: "All 2 done · no open ticket" } });
+    const { m, c } = setup({
+      initiatives: [rollup("run-a", { epicId: id(7) }), rollup("run-b", { epicId: null }), done],
+      graph: {
+        nodes: [...nodes(), free(8, "epic:done", { subIssues: [id(9), id(10)] }), free(9, "epic:done", { state: "closed" }), free(10, "epic:done", { state: "closed" })],
+        edges: [],
+        warnings: [],
+      },
+    });
+    expect(m.groups.map((g) => g.id)).toEqual(["run-a", "run-b", "epic:done", "ad_hoc"]);
+    expect(m.nodes).toBe(8);
+    const t = zoomTile(m, group(m, "epic:done"), c);
+    expect([t.word, t.count]).toEqual(["Done", 3]);
+  });
+
   it("has no model outside the flow graph or without initiatives", () => {
     const { c } = setup();
     expect(zoomModel({ mode: "tickets", nodes: [], edges: [], warnings: [], dismissed: [] }, c)).toBeNull();
