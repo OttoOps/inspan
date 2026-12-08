@@ -1963,8 +1963,9 @@ impl Wf {
         let updated = th["updatedAt"].as_str();
         ln.last_seen = updated.map(String::from);
         let status = th["status"].as_str().unwrap_or("");
-        let busy =
-            ACTIVE.contains(&status) || truthy(&th["blockedOnThreadWait"]) || truthy(&th["pendingBackgroundTasks"]);
+        let own_wait = truthy(&th["blockedOnThreadWait"]) || truthy(&th["pendingBackgroundTasks"]);
+        let busy = ACTIVE.contains(&status) || own_wait;
+        let asks = truthy(&th["pendingRequestCount"]) || (status == "waiting" && !own_wait);
         if !busy {
             ln.busy_since = None;
         } else if ln.busy_since.is_none() {
@@ -1976,7 +1977,7 @@ impl Wf {
         }
         let idle = self.mins(updated).unwrap_or(0.0);
         let latest_run = th["latestRunId"].as_str().map(String::from);
-        if truthy(&th["pendingRequestCount"]) || status == "waiting" {
+        if asks {
             if idle >= p.down as f64 {
                 let text = format!(
                     "{} is waiting on an answer to a question or approval in its own thread for {idle:.0} min: {}",
