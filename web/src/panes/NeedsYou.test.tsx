@@ -1143,6 +1143,20 @@ describe("Needs you pane", () => {
   const gateCard = () =>
     card({ text: gateLine, options: ["open the PR", "review again"], label: "widgets#12: mutation grading that finishes", link: "https://app.t3.codes/threads/p/t" });
 
+  it("leaves the tile's ask out of the full message when its decision already says it", async () => {
+    const line = '**ACTION NEEDED:** Pick the deploy region, here: https://github.com/acme/widgets/pull/81';
+    const body = [line, "**Decide:** Pick the deploy region."].join("\n");
+    const { user } = await mount(boardState({ cards: [card({ text: line, options: ["east", "west"], label: "widgets#12: Deploy" })] }), {
+      api: { message: vi.fn(async () => ({ body, from: "worker-1" })) },
+    });
+    expect(screen.getByRole("article").querySelector(".nc-q")).toHaveTextContent("Pick the deploy region");
+    await pick(user, "c1 widgets#12: Deploy", "Full message for c1 widgets#12: Deploy");
+    await tick(0);
+    const call = within(screen.getByRole("dialog", { name: "widgets#12 Deploy" })).getByRole("region", { name: "Your call" });
+    expect(within(call).getByText("Pick the deploy region.")).toBeInTheDocument();
+    expect(call.querySelector(".nc-dlg-tile")).toBeNull();
+  });
+
   it("leads the full message with the decision and lays out its details", async () => {
     const body = [
       gateLine,

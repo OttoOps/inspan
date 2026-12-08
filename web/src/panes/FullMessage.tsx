@@ -5,7 +5,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import { cardName, cardWord, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
-import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
@@ -148,7 +148,7 @@ function FullMessage({
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
-  const shownAsk = parts.ask || rows ? "" : askNorm(full.ask || "");
+  const shownAsk = parts.ask ? askNorm(parts.ask.map(mdPlain).join(" ")) : rows ? "" : askNorm(full.ask || "");
   const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) ? tile.said : "";
   const ref = named?.ref ?? (tile.heading && tileKey(card.label) ? card.label : null);
 

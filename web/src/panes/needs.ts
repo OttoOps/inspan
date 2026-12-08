@@ -368,6 +368,7 @@ export function sortCards(cards: readonly PlacedCard[], fx: FlowIndex, tree: rea
 
 export interface Bottleneck {
   cardId: string;
+  issueId: string;
   text: string;
 }
 
@@ -420,7 +421,7 @@ export function bottleneckOf(cards: readonly PlacedCard[], fx: FlowIndex, tree: 
     `${shortRef(tb.issueId)} holds ${tb.directCount ?? direct.length} direct (${direct.map(label).join(", ")})` +
     ` · ${total} total` +
     (adds.length ? ` (adds ${adds.join(", ")})` : "");
-  return { cardId: host.id, text };
+  return { cardId: host.id, issueId: tb.issueId, text };
 }
 
 export function answeredText(head: string, label: string): string {
