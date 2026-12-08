@@ -698,6 +698,10 @@ impl Ctx<'_> {
             .cloned()
     }
 
+    fn owns(&self, id: &str, k: &str) -> bool {
+        self.node_init.get(k).is_some_and(|i| i == id)
+    }
+
     fn count(&self, p: &mut InitiativeProgress, k: &str) {
         let Some(n) = self.g.nodes.get(k) else { return };
         if self.ticketed.contains(k) {
@@ -707,6 +711,8 @@ impl Ctx<'_> {
             p.graph_done.push(n.id.clone());
         } else if n.flow_list == Some("queue") {
             p.graph_ready.push(n.id.clone());
+        } else if n.flow_list == Some("skipped") {
+            p.graph_skipped.push(n.id.clone());
         } else {
             p.graph_waiting.push(n.id.clone());
         }
@@ -768,10 +774,14 @@ impl Ctx<'_> {
             "run" => {
                 if let Some(run) = self.m.runs.iter().map(|&i| &self.runs[i]).find(|r| r.id == rest) {
                     r.run_id = Some(run.id.clone());
-                    p.total = Some(run.members.len());
+                    p.total = Some(0);
+                    let mut seen = HashSet::new();
                     for e in &run.members {
                         let k = g.renames.key(&e.issue.repo, e.issue.number);
                         repos.insert(g.renames.repo(&e.issue.repo));
+                        if !seen.insert(k.clone()) {
+                            continue;
+                        }
                         match e.status {
                             _ if self.ticketed.contains(&k) => {}
                             RUN_RUNNING | RUN_WAITING => p.graph_waiting.push(g.id_of(&k)),
@@ -797,6 +807,14 @@ impl Ctx<'_> {
                                 .chain(nested_keys)
                                 .any(|k| g.nodes.get(&k).is_some_and(|n| n.more_sub_issues));
                             p.more_sub_issues = more.then_some(true);
+                            if let Some(root) = k {
+                                for d in g.descendants(&root).iter().filter(|d| self.owns(id, d)) {
+                                    if seen.insert(d.clone()) {
+                                        self.count(&mut p, d);
+                                    }
+                                }
+                                seen.insert(root);
+                            }
                         }
                         RunTarget::Lane { lane } => {
                             r.kind = "lane_run";
@@ -805,6 +823,11 @@ impl Ctx<'_> {
                     }
                     for n in &run.nested {
                         nested.push(nested_of(&g.renames.key(&n.repo, n.number)));
+                    }
+                    for k in members.iter().filter(|k| g.open(k)) {
+                        if seen.insert(k.clone()) {
+                            self.count(&mut p, k);
+                        }
                     }
                 }
             }
@@ -817,15 +840,21 @@ impl Ctx<'_> {
                         r.name = root_node.title.clone().unwrap_or_else(|| short(rest).to_string());
                         repos.insert(root_node.repo.clone());
                         let desc = g.descendants(&root);
-                        p.total = Some(desc.len());
+                        p.total = Some(0);
                         let more = root_node.more_sub_issues
                             || desc.iter().any(|k| g.nodes.get(k).is_some_and(|n| n.more_sub_issues));
                         p.more_sub_issues = more.then_some(true);
                         for k in &desc {
-                            self.count(&mut p, k);
+                            if self.owns(id, k) {
+                                self.count(&mut p, k);
+                            }
                             if g.nodes.get(k).is_some_and(|n| !n.sub_issues.is_empty()) {
                                 nested.push(nested_of(k));
                             }
+                        }
+                        let tree: HashSet<&String> = desc.iter().chain([&root]).collect();
+                        for k in members.iter().filter(|k| g.open(k) && !tree.contains(k)) {
+                            self.count(&mut p, k);
                         }
                     }
                     None => r.name = short(rest).to_string(),
@@ -850,10 +879,19 @@ impl Ctx<'_> {
                     }
                 }
             }
-            _ => {}
+            _ => {
+                for k in members.iter().filter(|k| g.open(k)) {
+                    self.count(&mut p, k);
+                }
+            }
         }
-        for t in tickets.iter().filter(|t| !t.watcher) {
+        let work = tickets.iter().filter(|t| !t.watcher);
+        for t in work.clone() {
             tally(&mut p, t.state);
+        }
+        if let Some(total) = p.total.as_mut() {
+            *total =
+                work.count() + p.graph_done.len() + p.graph_ready.len() + p.graph_waiting.len() + p.graph_skipped.len();
         }
         p.waiting += p.graph_waiting.len();
         p.ready = p.graph_ready.len();
@@ -1513,7 +1551,7 @@ mod tests {
             run.progress,
             InitiativeProgress {
                 done: 1,
-                total: Some(5),
+                total: Some(6),
                 running: 2,
                 waiting: 2,
                 skipped: 1,
@@ -2141,5 +2179,171 @@ mod tests {
             (1, Some(4), 1, 2, &["acme/w#2".to_string()][..], &["acme/w#3".to_string()][..]),
             "a closed issue with an open ticket counts by its ticket: {p:?}"
         );
+    }
+
+    fn run_issue(id: &str) -> RunIssue {
+        let n = node(id);
+        RunIssue {
+            id: n.id,
+            repo: n.repo,
+            number: n.number,
+            label: n.label,
+            url: n.url,
+            title: String::new(),
+            node: None,
+        }
+    }
+
+    fn run_on(id: &str, target: RunTarget, members: &[(&str, &'static str)]) -> RunView {
+        RunView {
+            id: id.into(),
+            target,
+            slots: 2,
+            state: RunState::Active,
+            started_at: NOW.into(),
+            updated_at: NOW.into(),
+            progress: RunProgress::default(),
+            members: members
+                .iter()
+                .map(|(m, status)| RunEntry {
+                    issue: run_issue(m),
+                    status,
+                    reason: None,
+                    on: Vec::new(),
+                    why: String::new(),
+                })
+                .collect(),
+            nested: Vec::new(),
+            epic_node: None,
+        }
+    }
+
+    fn sum(p: &InitiativeProgress) -> usize {
+        p.done + p.running + p.blocked + p.failed + p.needs_you + p.idle + p.paused + p.waiting + p.ready + p.skipped
+    }
+
+    fn epic_of(root: &str, children: &[&str]) -> Vec<GraphNode> {
+        let mut epic = node(root);
+        epic.sub_issues = children.iter().map(|c| c.to_string()).collect();
+        let mut out = vec![epic];
+        out.extend(children.iter().map(|c| {
+            let mut n = node(c);
+            n.parent = Some(root.into());
+            n
+        }));
+        out
+    }
+
+    #[test]
+    fn an_epic_runs_progress_covers_every_ticket_and_descendant_it_groups() {
+        let mut nodes = epic_of("acme/w#10", &["acme/w#11", "acme/w#12", "acme/w#13", "acme/w#14"]);
+        nodes[4].state = Some("closed");
+        let mut v = view(true, Some(nodes));
+        v.runs.push(run_on("run-8", RunTarget::Epic { epic: "acme/w#10".into() }, &[("acme/w#11", RUN_RUNNING)]));
+        let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
+        watcher["isEpicWatcher"] = json!(true);
+        let tree = [
+            watcher,
+            ticket("t11", Some("acme/w#11"), Some("acme/w#10"), "running", NOW),
+            ticket("t12", Some("acme/w#12"), Some("acme/w#10"), "running", NOW),
+        ];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let run = init(&v, "run:run-8");
+        let p = &run.progress;
+        assert_eq!(run.slots.used, 2);
+        assert_eq!((p.done, p.total, p.running, p.waiting), (1, Some(4), 2, 1), "{p:?}");
+        assert_eq!(
+            (&p.graph_waiting[..], &p.graph_done[..]),
+            (&["acme/w#13".to_string()][..], &["acme/w#14".to_string()][..])
+        );
+        assert_eq!(Some(sum(p)), p.total);
+    }
+
+    #[test]
+    fn a_live_ticket_on_an_epic_root_counts_in_its_progress_and_its_watcher_does_not() {
+        let mut nodes = epic_of("acme/w#20", &["acme/w#21"]);
+        nodes[1].state = Some("closed");
+        let worker = ticket("t20", Some("acme/w#20"), None, "running", NOW);
+        let mut v = view(true, Some(nodes.clone()));
+        annotate(&mut v, std::slice::from_ref(&worker), &[], &HashMap::new(), now());
+        let epic = init(&v, "epic:acme/w#20");
+        let p = &epic.progress;
+        assert_eq!((epic.health.state, epic.slots.used), ("advancing", 1));
+        assert_eq!((p.done, p.total, p.running), (1, Some(2), 1), "{p:?}");
+        let mut watcher = worker;
+        watcher["isEpicWatcher"] = json!(true);
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &[watcher], &[], &HashMap::new(), now());
+        let p = &init(&v, "epic:acme/w#20").progress;
+        assert_eq!((p.done, p.total, p.running), (1, Some(1), 0), "{p:?}");
+    }
+
+    #[test]
+    fn an_epic_leaves_descendants_another_run_holds_to_that_run() {
+        let mut nodes = epic_of("acme/w#30", &["acme/w#31", "acme/w#32", "acme/w#33"]);
+        nodes[2].state = Some("closed");
+        let mut v = view(true, Some(nodes));
+        v.runs.push(run_on(
+            "run-9",
+            RunTarget::Lane { lane: "ops".into() },
+            &[("acme/w#31", RUN_RUNNING), ("acme/w#32", RUN_DONE)],
+        ));
+        let old = "2026-11-25T12:00:00Z";
+        let tree = [ticket("t31", Some("acme/w#31"), Some("acme/w#30"), "running", old)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let run = &init(&v, "run:run-9").progress;
+        assert_eq!((run.running, run.done, run.total), (1, 1, Some(2)), "{run:?}");
+        let epic = init(&v, "epic:acme/w#30");
+        let p = &epic.progress;
+        assert_eq!((p.running, p.done, p.waiting, p.total), (0, 0, 1, Some(1)), "{p:?}");
+        assert_eq!(&p.graph_waiting[..], &["acme/w#33".to_string()][..]);
+        assert_ne!(epic.health.state, "stalled");
+    }
+
+    #[test]
+    fn standalone_counts_its_open_unticketed_nodes() {
+        let mut queued = node("acme/w#3");
+        queued.flow_list = Some("queue");
+        let mut closed = node("acme/w#4");
+        closed.state = Some("closed");
+        let mut v = view(true, Some(vec![ticketed(node("acme/w#1"), "t1"), node("acme/w#2"), queued, closed]));
+        let tree = [ticket("t1", Some("acme/w#1"), None, "running", NOW)];
+        annotate(&mut v, &tree, &[], &HashMap::new(), now());
+        let p = &init(&v, AD_HOC).progress;
+        assert_eq!((p.running, p.waiting, p.ready, p.done, p.total), (1, 1, 1, 0, None), "{p:?}");
+        assert_eq!(
+            (&p.graph_waiting[..], &p.graph_ready[..]),
+            (&["acme/w#2".to_string()][..], &["acme/w#3".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn an_epic_counts_an_open_issue_its_track_folds_in() {
+        let mut nodes = epic_of("acme/w#40", &["acme/w#41"]);
+        for n in &mut nodes {
+            n.track = "ops".into();
+            n.track_by = "label";
+        }
+        let mut loose = node("acme/w#42");
+        loose.track = "ops".into();
+        loose.track_by = "label";
+        nodes.push(loose);
+        let mut v = view(true, Some(nodes));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        assert_eq!(reach_of(&v, "acme/w#42").initiative_id.as_deref(), Some("epic:acme/w#40"));
+        let p = &init(&v, "epic:acme/w#40").progress;
+        assert_eq!((p.waiting, p.total), (2, Some(2)), "{p:?}");
+    }
+
+    #[test]
+    fn an_epic_runs_skipped_descendant_stays_skipped() {
+        let mut nodes = epic_of("acme/w#50", &["acme/w#51", "acme/w#52"]);
+        nodes[2].flow_list = Some("skipped");
+        let mut v = view(true, Some(nodes));
+        v.runs.push(run_on("run-10", RunTarget::Epic { epic: "acme/w#50".into() }, &[("acme/w#51", RUN_WAITING)]));
+        annotate(&mut v, &[], &[], &HashMap::new(), now());
+        let p = &init(&v, "run:run-10").progress;
+        assert_eq!((p.waiting, p.skipped, p.total), (1, 1, Some(2)), "{p:?}");
+        assert_eq!(&p.graph_skipped[..], &["acme/w#52".to_string()][..]);
     }
 }
