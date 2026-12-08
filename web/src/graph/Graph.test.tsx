@@ -836,6 +836,36 @@ describe("Dependency graph pane", () => {
       expect(bar()).toHaveTextContent("2 selected");
     });
 
+    it("forgets a selected issue that leaves the graph, even when it comes back", async () => {
+      const v = ten(false);
+      const without8 = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.filter((n) => n.number !== 8) } };
+      const flow = vi.fn(async () => ten(false));
+      const { store } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { flow } });
+      await settle();
+      fireEvent.click(btn(2), { ctrlKey: true });
+      fireEvent.click(btn(8), { ctrlKey: true });
+      flow.mockResolvedValueOnce(without8);
+      await act(() => store.refreshFlow());
+      await settle();
+      expect(selectedIds()).toEqual(["acme/widgets#2"]);
+      await act(() => store.refreshFlow());
+      await settle();
+      expect(btn(8)).not.toHaveClass("sel");
+      expect(selectedIds()).toEqual(["acme/widgets#2"]);
+      expect(bar()).toHaveTextContent("1 selected");
+    });
+
+    it("offers no flow opt-in when every selected issue's opt-in is locked", async () => {
+      const v = ten(false);
+      const noLabel = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => ({ ...n, optIn: { on: false, inFlow: false, locked: "flow.optIn sets no label to toggle" } })) } };
+      await mountPane(<GraphPane />, flowState(), { flow: noLabel });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      expect(within(bar()).queryByRole("button", { name: /to the flow$|from the flow$/ })).toBeNull();
+      expect(within(bar()).getByRole("button", { name: "Set the track on 2 selected issues" })).toBeInTheDocument();
+    });
+
     it("runs a bulk action from the menu of a selected issue", async () => {
       const bulkFlow = vi.fn(async () => ({ ok: true, action: "setPriority", results: [res(4), res(5)], flow: null }));
       const { user } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { bulkFlow } });

@@ -224,8 +224,14 @@ export function GraphPane() {
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const bulk = useMemo(() => {
     const ns = picked.flatMap((id) => nodes.get(id) ?? []);
-    return { canOptIn: ns.some((n) => !!n.optIn), canEdit: data.mode === "flow", launch: ns.filter(launchable).length };
+    return { canOptIn: ns.some((n) => !!n.optIn && !n.optIn.locked), canEdit: data.mode === "flow", launch: ns.filter(launchable).length };
   }, [picked, nodes, data.mode]);
+  const loaded = !!snap.data;
+  useEffect(() => {
+    if (!loaded) return;
+    if (picked.length !== sel.length) setSel(picked);
+    if (anchor && !selectable(nodes.get(anchor))) setAnchor(null);
+  }, [loaded, picked, sel, anchor, nodes, setSel, setAnchor]);
   const tracks = useMemo(() => [...new Set(data.nodes.flatMap((n) => (n.trackBy === "label" && n.track ? [n.track] : [])))].sort(), [data.nodes]);
 
   const zm = useMemo(() => (ctx ? zoomModel(data, ctx) : null), [data, ctx]);
