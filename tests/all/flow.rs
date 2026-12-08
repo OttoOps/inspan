@@ -6150,6 +6150,24 @@ async fn a_flow_pick_closes_a_run_card_once_nothing_is_left_to_start() {
 }
 
 #[tokio::test]
+async fn a_run_card_stays_while_a_body_defined_sub_issue_is_open() {
+    let h = flowing(4);
+    epic(&h);
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_body(REPO, 13, "## Flow\n- Parent: #10\n");
+    launch_epic(&h, 10).await;
+    let watcher = join_launched(&h, 10).await;
+    h.github.close_issue(REPO, 11);
+    h.github.close_issue(REPO, 12);
+
+    next(&h).await;
+
+    assert_eq!(run_cards(&h).len(), 1);
+    let msgs = told(&h, &watcher);
+    assert!(!msgs.iter().any(|m| m.contains("No flow run for epic")), "{msgs:?}");
+}
+
+#[tokio::test]
 async fn an_epic_whose_run_is_already_open_launches_its_ticket_as_the_watcher() {
     let h = flowing(2);
     epic(&h);

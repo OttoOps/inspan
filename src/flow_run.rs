@@ -614,6 +614,35 @@ fn read_all(skipped: &[RunEntry]) -> bool {
     !skipped.iter().any(|e| e.reason == Some("unread"))
 }
 
+fn subs_read(g: &Graph, epic: &str) -> bool {
+    let nodes: HashMap<String, &GraphNode> = g.nodes.iter().map(|n| (node_key(&n.repo, n.number), n)).collect();
+    let Ok(key) = epic_key(epic) else { return false };
+    let Some(root) = nodes.get(&key).copied() else { return false };
+    if root.sub_issues.is_empty() {
+        return false;
+    }
+    let (mut seen, mut stack) = (HashSet::from([key]), vec![root]);
+    while let Some(n) = stack.pop() {
+        if n.more_sub_issues {
+            return false;
+        }
+        for s in &n.sub_issues {
+            let Some(sub) = nodes.get(&s.to_ascii_lowercase()).copied() else { return false };
+            if seen.insert(node_key(&sub.repo, sub.number)) && is_epic(sub, &nodes) {
+                stack.push(sub);
+            }
+        }
+    }
+    true
+}
+
+fn spent(p: &RunPreview, view: &FlowView) -> Option<String> {
+    let RunTarget::Epic { epic } = &p.target else { return None };
+    let g = view.graph.as_ref()?;
+    let empty = p.start.is_empty() && p.wait.is_empty();
+    (empty && read_all(&p.skipped) && subs_read(g, epic)).then(|| nothing_left(&p.skipped))
+}
+
 fn no_run_body(epic: &str, why: &str) -> String {
     format!(
         "No flow run for epic {epic}: nothing is left for a run to start ({why}), so its run card is closed. \
@@ -1752,13 +1781,15 @@ impl Wf {
         Ok(())
     }
 
-    async fn close_spent_run_card(&self, card: &Card, why: &str) -> Result<bool> {
+    async fn close_spent_run_card(&self, seq: i64, why: &str) -> Result<bool> {
+        let Some(card) = self.cards()?.into_iter().find(|c| c.seq == seq && c.run.is_some()) else { return Ok(false) };
         let note = format!("closed: nothing to run ({why})");
         if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&note), &self.now())? {
             return Ok(false);
         }
         self.changed();
         let epic = card.run.as_ref().map(|r| r.epic.as_str()).unwrap_or_default();
+        tracing::info!("flow: closed run card {} for {epic}: {why}", card.id);
         let Some(t) = card.ticket.as_deref() else { return Ok(true) };
         if !self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) {
             return Ok(true);
@@ -1776,7 +1807,7 @@ impl Wf {
         Ok(true)
     }
 
-    pub(crate) async fn spent_run_cards(&self, cfg: &FlowConfig) -> Vec<(Card, String)> {
+    pub(crate) async fn spent_run_cards(&self, cfg: &FlowConfig) -> Vec<(i64, String)> {
         let cards = match self.cards() {
             Ok(c) => c,
             Err(e) => {
@@ -1798,28 +1829,26 @@ impl Wf {
                     continue;
                 }
             };
-            if head.open() == 0 {
-                out.push((card, "every sub-issue is closed".to_string()));
+            if !head.read() {
+                tracing::warn!(
+                    "flow: {}'s issue did not come back in its sub-issue read, so its run card stays",
+                    rc.epic
+                );
                 continue;
             }
             let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default());
             let target = RunTarget::Epic { epic: rc.epic.clone() };
             match self.run_preview_locked(cfg, target, None, Some(&scope)).await {
-                Ok((p, _)) if p.start.is_empty() && p.wait.is_empty() && read_all(&p.skipped) => {
-                    out.push((card, nothing_left(&p.skipped)))
-                }
-                Ok(_) => {}
+                Ok((p, view)) => out.extend(spent(&p, &view).map(|why| (card.seq, why))),
                 Err(e) => tracing::warn!("flow: previewing {}'s run for its run card failed: {e:#}", rc.epic),
             }
         }
         out
     }
 
-    pub(crate) async fn close_spent_run_cards(&self, spent: &[(Card, String)]) -> Result<()> {
-        for (card, why) in spent {
-            if self.close_spent_run_card(card, why).await? {
-                tracing::info!("flow: closed run card {} for {:?}: {why}", card.id, card.run.as_ref().map(|r| &r.epic));
-            }
+    pub(crate) async fn close_spent_run_cards(&self, spent: &[(i64, String)]) -> Result<()> {
+        for (seq, why) in spent {
+            self.close_spent_run_card(*seq, why).await?;
         }
         Ok(())
     }
@@ -2054,11 +2083,9 @@ impl Wf {
         if members.is_empty() {
             let why = nothing_left(&preview.skipped);
             let mut closed = false;
-            if let Some(seq) = card.filter(|_| read_all(&preview.skipped)) {
+            if let (Some(seq), Some(spent)) = (card, spent(&preview, &view)) {
                 let _g = self.lock.lock().await;
-                if let Some(c) = self.cards()?.into_iter().find(|c| c.seq == seq) {
-                    closed = self.close_spent_run_card(&c, &why).await?;
-                }
+                closed = self.close_spent_run_card(seq, &spent).await?;
             }
             let tail = if closed { "; its run card is closed" } else { "" };
             bail!("nothing to run: every issue in {target} is skipped ({why}){tail}");
