@@ -182,8 +182,10 @@ parent and a child, and the service keeps every link and message in its store.
   you can also sync body-parsed links (`POST /api/flow/sync-links`), edit edges
   and tracks directly from the inspector (`POST /api/flow/edge`,
   `POST /api/flow/issue`), toggle an issue's flow opt-in label
-  (`POST /api/flow/opt-in`), or run read-only **Triage DAG** proposals
-  (`POST /api/flow/triage`) before confirming writes.
+  (`POST /api/flow/opt-in`), change the opt-in, track or priority of
+  several issues at once or launch them (`POST /api/flow/bulk`), or run
+  read-only **Triage DAG** proposals (`POST /api/flow/triage`) before
+  confirming writes.
 - `wf.issueStatus({ url, status })` sets a GitHub issue's native Status, such
   as `"In progress"` or `"Done"`, through `setIssueStatus`. The service matches
   `status` against the repository's planning statuses without regard to case,

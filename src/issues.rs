@@ -2124,7 +2124,7 @@ impl Wf {
         let (repo, number) = flow_issue_target(&args.issue, CTX)?;
         let outcome = {
             let _pick = self.flow_lock.lock().await;
-            self.opt_in_issue(&repo, number, &label, args.on, None).await?
+            self.opt_in_issue(&repo, number, &label, args.on, None, None).await?
         };
         let (flow, refresh_error) = self.refreshed_flow().await?;
         Ok(FlowOptInResponse {
@@ -2149,9 +2149,10 @@ impl Wf {
         label: &str,
         on: bool,
         seen: Option<&crate::flow::FlowView>,
+        expect: Option<&str>,
     ) -> Result<OptInOutcome> {
         let _issue_guard = self.issue_edit_lock(repo, number).lock_owned().await;
-        self.toggle_opt_in_label(repo, number, label, on, seen, None).await
+        self.toggle_opt_in_label(repo, number, label, on, seen, expect, seen.is_some()).await
     }
 
     pub(crate) async fn issue_has_label(&self, repo: &str, number: u64, label: &str) -> Result<bool> {
@@ -2160,6 +2161,7 @@ impl Wf {
         Ok(node.labels.iter().any(|l| l.name.eq_ignore_ascii_case(label)))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn toggle_opt_in_label(
         &self,
         repo: &str,
@@ -2168,6 +2170,7 @@ impl Wf {
         on: bool,
         seen: Option<&crate::flow::FlowView>,
         expect: Option<&str>,
+        recheck_board: bool,
     ) -> Result<OptInOutcome> {
         let mut caches = WireCaches::new();
         let node = match self.resolve_issue_cached(&mut caches, repo, number).await {
@@ -2191,6 +2194,9 @@ impl Wf {
         }
         if node.closed {
             return Ok(OptInOutcome::refused(canon, crate::flow::OPT_IN_CLOSED));
+        }
+        if recheck_board && self.board_holds_issue(&canon).unwrap_or(true) {
+            return Ok(OptInOutcome::refused(canon, crate::flow::OPT_IN_RUNNING));
         }
         let read;
         let view = match seen {

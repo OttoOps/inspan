@@ -3093,6 +3093,16 @@ impl Wf {
         self.claims().iter().filter(|c| !except.contains(&c.id)).map(|c| (c.label.clone(), c.issue.clone())).collect()
     }
 
+    pub(crate) fn board_holds_issue(&self, slug: &str) -> Result<bool> {
+        let pending = self.store.pending_all()?;
+        let links = self.store.children(BOARD, true)?;
+        Ok(links
+            .iter()
+            .filter_map(|l| l.identity.issue.as_deref())
+            .chain(pending.iter().filter(|p| p.parent == BOARD).filter_map(|p| p.identity.issue.as_deref()))
+            .any(|i| self.same_issue_slug(i, slug)))
+    }
+
     pub(crate) fn launch_taken(&self, raw: &str) -> bool {
         parse_issue(raw).is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), None).is_err())
     }
@@ -3525,7 +3535,7 @@ impl Wf {
         }))
     }
 
-    async fn ticket_cap_full_rechecked(&self, own: Option<u64>) -> Result<Option<String>> {
+    pub(crate) async fn ticket_cap_full_rechecked(&self, own: Option<u64>) -> Result<Option<String>> {
         if self.ticket_cap_full(own)?.is_none() {
             return Ok(None);
         }
