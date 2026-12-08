@@ -1035,7 +1035,8 @@ The button sits under the ask on every card, and the card's `⋯` menu, its
 dialog. Opened from the inspector, the dialog sits over it: `Esc` or Close
 closes only the dialog and puts focus back on the inspector's button. In a
 browser without modal dialogs, the inspector closes before the dialog opens,
-and closing the dialog puts focus on the card. An
+and closing the dialog puts focus on the card, or on the Needs you pane
+when the filter hides the card. An
 answer from the dialog closes the dialog and the inspector, shows the card on
 the board, and presses the card's own answer button, so the reply waits in
 the card's undo window. When the board has no tile for the card, because the
