@@ -234,10 +234,15 @@
 .nc-open { cursor: pointer; }
 .nc[data-inspected] { background: var(--surface-hover); }
 
-.nc-toast-dock { position: sticky; top: 0; z-index: 3; height: 0; margin-bottom: -10px; }
-.nc-toast {
-  position: absolute; top: 0; right: 0; max-width: min(460px, 100%); flex-wrap: wrap;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+.nc-toast-dock {
+  position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 3;
+  display: flex; justify-content: center; pointer-events: none;
+}
+.nc-toast-dock:empty { display: none; }
+.nc-alert.nc-toast {
+  max-width: min(460px, 100%); flex-wrap: wrap; pointer-events: auto;
+  background: linear-gradient(var(--emerald-bg), var(--emerald-bg)) var(--surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.28);
 }
 .nc-toast-main { display: flex; align-items: flex-start; gap: var(--sp-sm); flex: 1 1 12em; min-width: 0; }
 .nc-toast-main > .ico { flex: none; margin-top: 2px; }
