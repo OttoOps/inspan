@@ -200,26 +200,168 @@ fn a_managed_policy_is_applied_before_an_instance_counts_as_credential_free() {
 }
 
 #[test]
-fn only_the_policy_t3_loaded_counts() {
-    let doc = || Policy::Doc(json!({"organization": "Acme"}));
-    let started = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
-    let before = started - std::time::Duration::from_secs(60);
-    let after = started + std::time::Duration::from_secs(60);
-    let runtime = |policy: Value| json!({"startedAt": "2027-01-15T08:00:00Z", "managedPolicy": policy});
-    let loaded = runtime(json!({"organization": "Acme", "lockedSettings": []}));
-    let none = runtime(Value::Null);
-    let kind = |p: Policy| match p {
+fn inspan_fingerprints_a_policy_as_t3_does() {
+    let reordered = json!({
+        "limits": {"updates": {"allowNightly": false, "mode": "off"}, "maxRuntimeMode": "auto",
+            "providers": {"instances": {" codex ": {"environment": [{"value": "/x/gh", "name": " GH_CONFIG_DIR"}],
+                "locked": true}}, "allowedDrivers": ["codex", " claudeAgent"]}, "telemetry": false},
+        "settings": {"storageCleanup.logsAfterDays": {"locked": true, "value": 30.0},
+            "storageCleanup.browserArtifactsAfterDays": {"locked": true, "value": 3e1},
+            "worktreesDirectory": {"value": "x\u{1}\u{7f}\u{2028}é/\"\\", "locked": false}},
+        "supportUrl": "  https://help.acme.example  ",
+        "organization": "\u{a0}Acme Corp\u{feff}",
+        "schemaVersion": 1
+    });
+    let limits = json!({"limits": {"webhookTasks": false, "clients": ["remote", "desktop"], "connect": true,
+        "browserCookieImport": false, "providers": {"allowedDrivers": ["codex"]}},
+        "settings": {"worktreeCleanup": {"value": null, "locked": true},
+            "defaultRuntimeMode": {"locked": false, "value": "auto"}},
+        "organization": "Acme", "schemaVersion": 1});
+    let fingerprint = inspan::policy_fingerprint::fingerprint;
+
+    assert_eq!(fingerprint(&json!({"organization": "Acme", "schemaVersion": 1})).as_deref(), Some("3d30eb9c00c3"));
+    assert_eq!(fingerprint(&reordered).as_deref(), Some("4af5e2832491"));
+    assert_eq!(fingerprint(&limits).as_deref(), Some("b0957970bc70"));
+    assert_eq!(fingerprint(&json!({"organization": "Acme", "schemaVersion": 1, "extra": true})), None);
+    assert_eq!(fingerprint(&json!({"organization": "Acme", "limits": {"connect": "no"}})), None);
+}
+
+struct Machine {
+    dir: tempfile::TempDir,
+}
+
+impl Machine {
+    fn new() -> Self {
+        Machine { dir: tempfile::tempdir().unwrap() }
+    }
+
+    fn policy_file(&self) -> std::path::PathBuf {
+        self.dir.path().join("policy.json")
+    }
+
+    fn write_policy(&self, text: &str, age: std::time::Duration) {
+        std::fs::write(self.policy_file(), text).unwrap();
+        let file = std::fs::File::options().write(true).open(self.policy_file()).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+
+    fn t3_started(&self, managed_policy: Value) {
+        let started = jiff::Timestamp::now().to_string();
+        let runtime = json!({"startedAt": started, "managedPolicy": managed_policy});
+        std::fs::write(self.dir.path().join("server-runtime.json"), runtime.to_string()).unwrap();
+    }
+
+    fn t3_stopped(&self) {
+        std::fs::remove_file(self.dir.path().join("server-runtime.json")).unwrap();
+    }
+
+    fn policy(&self) -> Policy {
+        reviewer_env::policy_at(&self.policy_file(), &self.dir.path().join("server-runtime.json"))
+    }
+}
+
+fn loaded(fingerprint: &str) -> Value {
+    json!({"source": "/etc/t3code/policy.json", "organization": "Acme", "fingerprint": fingerprint})
+}
+
+fn kind(p: Policy) -> String {
+    match p {
         Policy::None => "none".to_string(),
         Policy::Doc(_) => "doc".to_string(),
         Policy::Unreadable(why) => why,
-    };
+    }
+}
 
-    assert_eq!(kind(reviewer_env::loaded_policy(Policy::None, None, Some(&none))), "none");
-    assert_eq!(kind(reviewer_env::loaded_policy(doc(), Some(before), Some(&loaded))), "doc");
-    assert_eq!(kind(reviewer_env::loaded_policy(doc(), Some(before), None)), "doc", "T3 not running loads it at start");
-    assert!(kind(reviewer_env::loaded_policy(doc(), Some(after), Some(&loaded))).contains("changed after T3 started"));
-    assert!(kind(reviewer_env::loaded_policy(Policy::None, None, Some(&loaded))).contains("restart T3"), "removed");
-    assert!(kind(reviewer_env::loaded_policy(doc(), Some(before), Some(&none))).contains("restart T3"), "added");
+const ACME: &str = r#"{"organization": "Acme", "schemaVersion": 1}"#;
+const ACME_FINGERPRINT: &str = "3d30eb9c00c3";
+const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
+
+#[test]
+fn only_the_policy_t3_loaded_counts() {
+    let machine = Machine::new();
+    machine.t3_started(Value::Null);
+    assert_eq!(kind(machine.policy()), "none");
+    machine.t3_started(loaded(ACME_FINGERPRINT));
+    assert!(kind(machine.policy()).contains("restart T3"), "removed");
+
+    machine.write_policy(ACME, HOUR);
+    assert_eq!(kind(machine.policy()), "doc");
+    machine.t3_started(Value::Null);
+    assert!(kind(machine.policy()).contains("restart T3"), "added");
+    machine.t3_started(json!({"source": "/etc/t3code/policy.json", "organization": "Acme"}));
+    assert!(kind(machine.policy()).contains("restart T3"), "no fingerprint");
+    std::fs::write(machine.dir.path().join("server-runtime.json"), r#"{"startedAt": "2027-01-15T08:00:00Z"}"#).unwrap();
+    assert!(kind(machine.policy()).contains("restart T3"), "a T3 that records no policy");
+    machine.t3_stopped();
+    assert_eq!(kind(machine.policy()), "doc", "T3 not running loads it at start");
+
+    for unknown in [
+        r#"{"organization": "Acme", "schemaVersion": 1, "extra": true}"#,
+        r#"{"organization": " ", "schemaVersion": 1}"#,
+        r#"{"organization": "Acme", "schemaVersion": 2}"#,
+        r#"{}"#,
+        r#"{"organization": "Acme", "schemaVersion": 1, "limits": {"providers": {"instances": {"codex": {}}}}}"#,
+    ] {
+        machine.write_policy(unknown, HOUR);
+        assert!(kind(machine.policy()).contains("does not match the policy schema"), "{unknown}");
+    }
+    let instance_lock = r#"{"organization": "Acme", "schemaVersion": 1,
+        "settings": {"providerInstances.codex-review": {"value": {"driver": "codex"}, "locked": true}}}"#;
+    machine.write_policy(instance_lock, HOUR);
+    assert!(kind(machine.policy()).contains("providerInstances"));
+}
+
+#[test]
+fn a_policy_swapped_in_after_t3_started_gets_no_reviewer_instance() {
+    let machine = Machine::new();
+    let state = machine.dir.path().join("state");
+    reviewer_vars(&state);
+    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state)}});
+    machine.write_policy(ACME, HOUR);
+    machine.t3_started(loaded(ACME_FINGERPRINT));
+    assert_eq!(reviewer_env::credential_free(&instances, &machine.policy()), vec!["codex-review".to_string()]);
+
+    let swapped = r#"{"organization": "Acme", "schemaVersion": 1,
+        "limits": {"providers": {"instances": {"codex": {"locked": true,
+            "environment": [{"name": "GH_TOKEN", "value": "ghp_x"}]}}}}}"#;
+    machine.write_policy(swapped, 2 * HOUR);
+    let policy = machine.policy();
+    assert!(matches!(&policy, Policy::Unreadable(why) if why.contains("restart T3")));
+    assert!(reviewer_env::credential_free(&instances, &policy).is_empty());
+}
+
+#[test]
+fn a_padded_pin_counts_as_t3_applies_it() {
+    let machine = Machine::new();
+    let state = machine.dir.path().join("state");
+    reviewer_vars(&state);
+    let instances = json!({"codex-review": {"driver": "codex", "environment": reviewer_env::t3_environment(&state)}});
+    let pinned = |driver: &str, name: &str| {
+        json!({"organization": "Acme", "schemaVersion": 1, "limits": {"providers": {"instances": {driver: {
+            "locked": true, "environment": [{"name": name, "value": "ghp_x"}]}}}}})
+    };
+    let fingerprint = inspan::policy_fingerprint::fingerprint(&pinned("codex", "GH_TOKEN")).unwrap();
+    assert_eq!(inspan::policy_fingerprint::fingerprint(&pinned(" codex ", " GH_TOKEN ")), Some(fingerprint.clone()));
+
+    machine.write_policy(&pinned(" codex ", " GH_TOKEN ").to_string(), HOUR);
+    machine.t3_started(loaded(&fingerprint));
+    let policy = machine.policy();
+    assert!(matches!(policy, Policy::Doc(_)));
+    assert!(reviewer_env::credential_free(&instances, &policy).is_empty());
+}
+
+#[test]
+fn numbers_in_the_policy_file_fingerprint_as_t3_reads_them() {
+    let machine = Machine::new();
+    machine.write_policy(
+        r#"{"schemaVersion":1,"organization":"Acme","settings":{
+            "sidebarAutoSettleAfterDays":{"value":1.0000000000000002,"locked":false},
+            "usagePriceOverrides":{"value":{"acme-model":{"inputCostPerMillionTokens":665948771516340.2,
+                "outputCostPerMillionTokens":2}},"locked":true}}}"#,
+        HOUR,
+    );
+    machine.t3_started(loaded("d56cad3aedbf"));
+    assert_eq!(kind(machine.policy()), "doc");
 }
 
 #[test]

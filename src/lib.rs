@@ -52,6 +52,7 @@ pub mod migrate;
 pub mod moves;
 pub mod pairing;
 pub mod platform;
+pub mod policy_fingerprint;
 pub mod pools;
 pub mod reach;
 pub mod reconcile;

@@ -201,29 +201,6 @@ const POLICY_FILE: &str = "/etc/t3code/policy.json";
 const POLICY_PROFILE: &str = "/Library/Managed Preferences/com.t3tools.t3code.plist";
 
 pub fn managed_policy() -> Policy {
-    let runtime = crate::t3_http::t3_home().join("userdata").join("server-runtime.json");
-    let runtime = std::fs::read_to_string(runtime).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
-    let modified = std::fs::metadata(POLICY_FILE).and_then(|m| m.modified()).ok();
-    loaded_policy(policy_on_disk(), modified, runtime.as_ref())
-}
-
-pub fn loaded_policy(disk: Policy, modified: Option<std::time::SystemTime>, runtime: Option<&Value>) -> Policy {
-    let Some(runtime) = runtime else { return disk };
-    let loaded = !runtime["managedPolicy"].is_null();
-    if loaded != !matches!(disk, Policy::None) {
-        return Policy::Unreadable(format!(
-            "{POLICY_FILE}, which is not the policy T3 loaded when it started; restart T3"
-        ));
-    }
-    let started = runtime["startedAt"].as_str().and_then(crate::clock::parse_ts);
-    let modified = modified.and_then(|m| jiff::Timestamp::try_from(m).ok());
-    if loaded && modified.is_some_and(|m| started.is_none_or(|s| m > s)) {
-        return Policy::Unreadable(format!("{POLICY_FILE}, which changed after T3 started; restart T3"));
-    }
-    disk
-}
-
-fn policy_on_disk() -> Policy {
     #[cfg(windows)]
     {
         let key = r"HKLM\SOFTWARE\Policies\T3Tools\T3Code";
@@ -238,15 +215,51 @@ fn policy_on_disk() -> Policy {
     if Path::new(POLICY_PROFILE).exists() {
         return Policy::Unreadable(POLICY_PROFILE.into());
     }
-    match std::fs::read_to_string(POLICY_FILE) {
+    let runtime = crate::t3_http::t3_home().join("userdata").join("server-runtime.json");
+    policy_at(Path::new(POLICY_FILE), &runtime)
+}
+
+pub fn policy_at(policy_file: &Path, runtime_file: &Path) -> Policy {
+    let disk = policy_in(policy_file);
+    let runtime = std::fs::read_to_string(runtime_file).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let Some(runtime) = runtime else { return disk };
+    let loaded = &runtime["managedPolicy"];
+    let stale = match &disk {
+        Policy::None => !loaded.is_null(),
+        Policy::Unreadable(_) => loaded.is_null(),
+        Policy::Doc(doc) => loaded["fingerprint"]
+            .as_str()
+            .is_none_or(|f| crate::policy_fingerprint::fingerprint(doc).as_deref() != Some(f)),
+    };
+    if stale {
+        return Policy::Unreadable(format!(
+            "{}, which is not the policy T3 loaded when it started; restart T3",
+            policy_file.display()
+        ));
+    }
+    disk
+}
+
+fn policy_in(file: &Path) -> Policy {
+    let at = file.display();
+    match std::fs::read_to_string(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::None,
-        Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
+        Err(e) => Policy::Unreadable(format!("{at} ({e})")),
         Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(doc) if doc["settings"].get("providerInstances").is_some() => {
-                Policy::Unreadable(format!("{POLICY_FILE}, whose settings set providerInstances"))
+            Ok(doc)
+                if doc["settings"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .any(|(path, _)| path == "providerInstances" || path.starts_with("providerInstances.")) =>
+            {
+                Policy::Unreadable(format!("{at}, whose settings set providerInstances"))
             }
-            Ok(doc) => Policy::Doc(doc),
-            Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
+            Ok(doc) => match crate::policy_fingerprint::normalize(&doc) {
+                Some(doc) => Policy::Doc(doc),
+                None => Policy::Unreadable(format!("{at}, which does not match the policy schema inspan knows")),
+            },
+            Err(e) => Policy::Unreadable(format!("{at} ({e})")),
         },
     }
 }

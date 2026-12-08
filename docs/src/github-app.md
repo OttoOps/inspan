@@ -575,10 +575,12 @@ under an administrator's managed policy (`/etc/t3code/policy.json`,
 `C:\Program Files\T3Code\policy.json` on Windows), inspan applies
 the policy's provider pins and `maxRuntimeMode` first, as T3 does. A
 policy inspan cannot read (a macOS configuration profile, the Windows
-registry, or a file it cannot parse) leaves no instance in the list. T3
-reads its policy when it starts and records it in `server-runtime.json`;
-when the file was added, removed or changed since then, the list is empty
-until T3 restarts. With `INSPAN_T3_ORIGIN` naming a T3 server other than
+registry, or a file it cannot parse or that holds a field inspan does not
+know) leaves no instance in the list. T3
+reads its policy when it starts and records its fingerprint in
+`server-runtime.json`. Inspan fingerprints the file the same way. When the
+file was added, removed or changed since then, whatever its modification
+time, or T3 recorded no fingerprint, the list is empty until T3 restarts. With `INSPAN_T3_ORIGIN` naming a T3 server other than
 the one whose settings inspan reads, the list is empty too. It
 chooses the reviewer only among those instances, and gives a `problem`
 when none runs the reviewer's model, so the review loop stops rather than
