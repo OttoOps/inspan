@@ -18,8 +18,8 @@ const SETTLED: &[&str] = &["SUCCESS", "CANCELLED", "SKIPPED", "NEUTRAL"];
 const PR_FIELDS: &str = "fragment F on PullRequest { id state isDraft headRefOid mergeStateStatus reviewDecision \
 isMergeQueueEnabled isInMergeQueue mergeQueueEntry { position } mergeCommit { oid } mergedAt closedAt \
 timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes { ... on RemovedFromMergeQueueEvent { \
-reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } } \
-fragment T on PullRequest { reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
+reason createdAt } } } closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } }";
+const THREAD_FIELDS: &str = "fragment T on PullRequest { reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
 baseRef { refUpdateRule { requiresConversationResolution } rules(first: 20) { pageInfo { hasNextPage } \
 nodes { type parameters { ... on PullRequestParameters { requiredReviewThreadResolution } } } } } }";
 const VIEW_PR: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
@@ -212,6 +212,27 @@ fn detail(repo: &Value) -> std::result::Result<Detail, String> {
     })
 }
 
+fn viewed(resp: &Value) -> Viewed {
+    let (thread_errs, errs): (Vec<&Value>, Vec<&Value>) =
+        resp["errors"].as_array().into_iter().flatten().partition(|e| e["path"][1] == "threads");
+    if !errs.is_empty() {
+        return Viewed::Refused(errors(&json!({"errors": errs})).unwrap_or_default());
+    }
+    let repo = &resp["data"]["repository"];
+    if repo["pullRequest"].is_null() {
+        return Viewed::NotFound;
+    }
+    match detail(repo) {
+        Ok(mut d) => {
+            if !thread_errs.is_empty() {
+                d.change.blocking_threads = None;
+            }
+            Viewed::Found(Box::new(d))
+        }
+        Err(e) => Viewed::Refused(e),
+    }
+}
+
 fn login(v: &Value) -> Option<String> {
     v["author"]["login"].as_str().map(String::from)
 }
@@ -298,7 +319,8 @@ threads: pullRequest(number: $n{i}) {{ ...T }} }}",
         vars.insert(format!("r{i}"), json!(name));
         vars.insert(format!("n{i}"), json!(r.number));
     }
-    let query = format!("query Reconcile({}) {{ {} }} {PR_FIELDS}", params.join(", "), fields.join(" "));
+    let query =
+        format!("query Reconcile({}) {{ {} }} {PR_FIELDS} {THREAD_FIELDS}", params.join(", "), fields.join(" "));
     (query, Value::Object(vars))
 }
 
@@ -522,19 +544,12 @@ impl CodeHost for GithubHost {
                 bail!("{}", not_github(r));
             }
             let (owner, name) = owner_name(r);
-            let query = format!("{VIEW_PR} {} }} }} }}", checks("$number"));
+            let query = format!(
+                "{VIEW_PR} {} }} threads: pullRequest(number: $number) {{ ...T }} }} }} {THREAD_FIELDS}",
+                checks("$number")
+            );
             let resp = self.0.graphql(&query, json!({"owner": owner, "name": name, "number": r.number})).await?;
-            if let Some(e) = errors(&resp) {
-                return Ok(Viewed::Refused(e));
-            }
-            let repo = &resp["data"]["repository"];
-            if repo["pullRequest"].is_null() {
-                return Ok(Viewed::NotFound);
-            }
-            Ok(match detail(repo) {
-                Ok(d) => Viewed::Found(Box::new(d)),
-                Err(e) => Viewed::Refused(e),
-            })
+            Ok(viewed(&resp))
         })
     }
 
@@ -806,6 +821,27 @@ mod tests {
 
         let read = batch_read(&resp(json!(["p0", "pullRequest", "mergeStateStatus"])), 0);
         assert!(matches!(read, Read::Failed(_)), "{read:?}");
+    }
+
+    #[test]
+    fn the_view_reads_threads_and_an_error_under_them_leaves_the_count_unknown() {
+        let mut pr = github_pr("abc", "BLOCKED", false);
+        pr["files"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": []});
+        let threads = with_threads(base_ref(false, true), review_threads(&[false, true]));
+        let ok = viewed(&json!({"data": {"repository": {"pullRequest": pr.clone(), "threads": threads}}}));
+        let Viewed::Found(d) = ok else { panic!("{ok:?}") };
+        assert_eq!(d.change.blocking_threads, Some(1));
+
+        let resp = |path: Value| {
+            json!({"data": {"repository": {"pullRequest": pr.clone(), "threads": null}},
+                   "errors": [{"path": path, "message": "no access"}]})
+        };
+        let read = viewed(&resp(json!(["repository", "threads", "baseRef"])));
+        let Viewed::Found(d) = read else { panic!("an error under threads keeps the read: {read:?}") };
+        assert_eq!((d.change.merge_state.as_str(), d.change.blocking_threads), ("BLOCKED", None));
+
+        let read = viewed(&resp(json!(["repository", "pullRequest", "mergeStateStatus"])));
+        assert!(matches!(read, Viewed::Refused(ref e) if e == "no access"), "{read:?}");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
-use inspan::fake::{Failure, Rule, check_run, github_pr, project, pull_request, thread};
+use inspan::fake::{Failure, Rule, base_ref, check_run, github_pr, project, pull_request, review_threads, thread};
 use serde_json::{Value, json};
 
 const REPO: &str = "acme/widgets";
@@ -1693,4 +1693,143 @@ async fn dismissing_a_tickets_merge_card_never_points_its_gate_at_another_ticket
     let t = h.app.store.link_get(TICKET).unwrap().unwrap();
     assert_eq!((t.gate.as_deref(), t.gate_pr), (Some("merge"), None));
     assert_eq!(h.app.store.link_get(ticket2).unwrap().unwrap().gate_pr, Some((REPO.to_string(), 8)));
+}
+
+fn review_thread(resolved: bool, path: &str, line: u64, author: &str) -> Value {
+    json!({"id": format!("PRRT_{path}"), "isResolved": resolved, "isOutdated": false, "path": path, "line": line,
+           "opening": {"totalCount": 1, "nodes": [{"url": format!("https://github.com/acme/widgets/pull/7#{path}"),
+                                                  "body": "Please fix this.", "author": {"login": author}}]},
+           "latest": {"nodes": [{"body": "Please fix this.", "author": {"login": author}}]}})
+}
+
+fn threads_on_base(h: &H, base: Value, threads: Value) {
+    h.github.update_pr(
+        REPO,
+        7,
+        json!({"mergeStateStatus": "BLOCKED", "baseRef": base,
+               "reviewThreads": {"pageInfo": {"hasNextPage": false}, "nodes": threads}}),
+    );
+}
+
+#[tokio::test]
+async fn ready_with_threads_the_base_requires_resolved_is_refused_and_names_them() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    threads_on_base(
+        &h,
+        base_ref(false, true),
+        json!([
+            review_thread(false, "src/lib.rs", 12, "coderabbitai[bot]"),
+            review_thread(true, "src/old.rs", 3, "coderabbitai[bot]"),
+            review_thread(false, "src/main.rs", 40, "alice"),
+        ]),
+    );
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "refused", "{r}");
+    let reason = r["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with(
+            "acme/widgets#7 has 2 unresolved review threads, and its base branch requires every review thread \
+             resolved, so GitHub blocks the merge: "
+        ),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("src/lib.rs:12 by coderabbitai[bot] (https://github.com/acme/widgets/pull/7#src/lib.rs)"),
+        "{reason}"
+    );
+    assert!(reason.contains("src/main.rs:40 by alice"), "{reason}");
+    assert!(!reason.contains("src/old.rs"), "a resolved thread is not named: {reason}");
+    assert!(reason.contains("a thread a person opened is theirs to resolve"), "{reason}");
+    assert!(cards(&h).is_empty());
+    assert!(to(&h, TICKET).is_empty());
+    assert_eq!(gate_of(&h, WORKER), None);
+}
+
+#[tokio::test]
+async fn classic_protection_requiring_resolution_holds_ready_too() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    threads_on_base(&h, base_ref(true, false), json!([review_thread(false, "src/lib.rs", 12, "alice")]));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "refused", "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("has 1 unresolved review thread, and"), "{r}");
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn open_threads_on_a_base_that_does_not_require_resolution_hold_nothing() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.update_pr(REPO, 7, json!({"baseRef": base_ref(false, false), "reviewThreads": review_threads(&[false])}));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "gated", "{r}");
+    assert_eq!(cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn ready_once_every_required_thread_is_resolved_opens_the_merge_card() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    threads_on_base(&h, base_ref(false, true), json!([review_thread(false, "src/lib.rs", 12, "alice")]));
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "refused");
+
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "CLEAN", "reviewThreads": review_threads(&[true, true])}));
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "gated", "{r}");
+    assert_eq!(cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn an_unknown_thread_count_keeps_the_merge_card_with_githubs_block_named() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let mut more_rules = base_ref(false, false);
+    more_rules["rules"]["pageInfo"]["hasNextPage"] = json!(true);
+    threads_on_base(&h, more_rules, json!([review_thread(false, "src/lib.rs", 12, "alice")]));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "gated", "{r}");
+    let text = cards(&h)[0]["text"].as_str().unwrap().to_string();
+    assert!(text.contains("(GitHub blocks it: merge state BLOCKED; an admin can merge it over the block"), "{text}");
+}
+
+#[tokio::test]
+async fn a_waiting_ready_whose_checks_pass_with_threads_open_goes_back_to_the_worker() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    threads_on_base(&h, base_ref(false, true), json!([review_thread(false, "src/lib.rs", 12, "coderabbitai[bot]")]));
+    h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "waiting");
+
+    h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+    h.app.wf.reconcile().await.unwrap();
+
+    assert!(cards(&h).is_empty());
+    let back = to(&h, WORKER);
+    assert_eq!(back.len(), 1, "{back:?}");
+    assert!(
+        back[0].contains(
+            "inspan could not open the merge gate for https://github.com/acme/widgets/pull/7: acme/widgets#7 has 1 \
+             unresolved review thread"
+        ),
+        "{}",
+        back[0]
+    );
+    assert!(back[0].contains("src/lib.rs:12 by coderabbitai[bot]"), "{}", back[0]);
+    assert!(to(&h, TICKET).is_empty());
 }

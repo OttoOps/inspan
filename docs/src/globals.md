@@ -466,7 +466,7 @@ itself. Each step lands in the ticket's digest as a "handled for you" line.
 | `ready` | Reads the PR on its forge, resolves the [delivery slot](config.md#workflow-layer) for its changed files, and opens the ticket's merge card with the answers the slot calls for | `gated` with the `card` and its `options` |
 | `ready`, a check that counts still running | Marks the PR; PR reconcile opens the card once every check that counts finishes | `waiting` |
 | `ready`, a check that counts failed | Nothing on the board; a failure reconcile finds later comes back as a reply | `failing` with the `checks` |
-| `ready`, draft, moved head or merge conflict | Nothing | `refused` with a `reason` |
+| `ready`, draft, moved head, merge conflict, or unresolved review threads the base requires resolved | Nothing | `refused` with a `reason` |
 
 A check counts when the PR's base branch requires it, through a ruleset or
 branch protection. When the base requires no checks, every check on the head
@@ -485,6 +485,21 @@ hold. A PR whose merge state is `BLOCKED` or `BEHIND` with every check that
 counts passed still gets its card, and the card names the block. For each reviewer whose
 latest review requests changes, it names the reviewer and the commit that
 review is on, as the current head or an earlier head.
+
+On GitHub, `ready` also reads the PR's review threads and its base branch's
+rules. When the base requires every review thread resolved, through a
+ruleset's `required_review_thread_resolution` or branch protection's
+conversation resolution, and a thread is still open, `ready` is refused.
+Its `reason` names each open thread, up to 10, by path, line, author and
+URL, and tells the worker to resolve the bot threads its fixes answered and
+to name the threads a person opened to the user. A refusal that PR reconcile
+reaches after a `waiting` ready comes to the worker as a reply. Open threads
+on a base that does not require them resolved hold nothing. When the read
+cannot tell, because the base has more than 20 rules and none of the first
+20 requires resolution, the PR has more than 100 threads and none of the
+first 100 is open, or GitHub refused the threads read, `ready` goes on as if
+no thread held it: the card still names a `BLOCKED` merge state. GitLab
+merge requests skip this check.
 
 For a GitLab merge request, the service reads the merge request, its changed
 files and its pipelines over REST with `glab api`. It judges the checks on

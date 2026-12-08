@@ -2593,6 +2593,9 @@ impl FakeGitHub {
                 st.stamp_required(&repo, &mut pr, query, "$number");
             }
             let mut repository = meta;
+            if query.contains("threads: pullRequest(number: $number) { ...T }") {
+                repository["threads"] = pr.clone();
+            }
             repository["pullRequest"] = pr;
             return Ok(json!({"data": {"repository": repository}}));
         }
