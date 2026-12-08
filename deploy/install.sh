@@ -155,7 +155,15 @@ verify_provenance() {
     echo "gh is missing or not signed in; skipped the provenance check (gh attestation verify)."
     return
   fi
-  gh attestation verify "$1" -R "$REPO" >/dev/null || die "gh attestation verify failed for $(basename "$1")"
+  if ! err="$(gh attestation verify "$1" -R "$REPO" 2>&1 >/dev/null)"; then
+    case "$err" in
+      *'unknown command "attestation"'*)
+        echo "gh has no attestation command (it came in gh 2.49.0); skipped the provenance check. Upgrade gh to check it."
+        return
+        ;;
+    esac
+    die "gh attestation verify failed for $(basename "$1"): $err"
+  fi
   echo "Provenance OK: $(basename "$1") has a build attestation from $REPO"
 }
 
