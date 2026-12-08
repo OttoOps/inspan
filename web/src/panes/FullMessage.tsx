@@ -4,12 +4,12 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardWord, parseAsk, safeUrl, toneOf, untok, type Ask, type Tone } from "./needs";
+import { cardName, cardWord, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
-import { ThreadLink } from "./NeedsYou";
+import { ThreadLink, tileText, type TileText } from "./NeedsYou";
 import "./needs.css";
 
 export type OpenFull = (key: string, from: HTMLElement | null) => void;
@@ -25,6 +25,8 @@ export function canShowModal(): boolean {
 }
 
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
+
+const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
 
 function errorText(e: unknown): string {
   return isApiError(e) || e instanceof Error ? e.message : String(e);
@@ -45,6 +47,7 @@ type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread:
 function FullMessage({
   card,
   ask,
+  tile,
   blocked,
   onClose,
   onLeave,
@@ -52,6 +55,7 @@ function FullMessage({
 }: {
   card: PlacedCard;
   ask: Ask;
+  tile: TileText;
   blocked: "offline" | "sending" | null;
   onClose: () => void;
   onLeave: () => void;
@@ -144,6 +148,9 @@ function FullMessage({
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
+  const shownAsk = parts.ask || rows ? "" : askNorm(full.ask || "");
+  const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) ? tile.said : "";
+  const ref = named?.ref ?? (tile.heading && tileKey(card.label) ? card.label : null);
 
   return (
     <RefTime at={card.at}>
@@ -167,9 +174,9 @@ function FullMessage({
       }}
     >
       <div className="nc-dlg-top">
-        {named?.ref ? <span className="badge nc-dlg-ref">{named.ref}</span> : null}
-        <h2 id={hid} ref={heading} tabIndex={-1} aria-label={named?.ref ? `${named.ref} ${named.title}` : undefined}>
-          {named ? named.title : (card.label ?? `Card ${card.id}`)}
+        {ref ? <span className="badge nc-dlg-ref">{ref}</span> : null}
+        <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${untok(tile.heading)}` : undefined}>
+          {tile.heading ? <RefText text={tile.heading} /> : (card.label ?? `Card ${card.id}`)}
         </h2>
         <KindPill card={card} tone={toneOf(card)} />
         <button type="button" className="nc-btn nc-quiet nc-dlg-close" onClick={() => close.current()}>
@@ -186,6 +193,11 @@ function FullMessage({
           ) : rows ? null : (
             <p className="nc-dlg-ask">{full.ask ? <RefText text={full.ask} /> : card.id}</p>
           )}
+          {tileSaid ? (
+            <p className="nc-dlg-meta nc-dlg-tile">
+              On the card: <RefText text={tileSaid} />
+            </p>
+          ) : null}
           {options.length ? (
             <div className="nc-dlg-opts" role="group" aria-label="Answers">
               {options.map((o, i) => {
@@ -306,6 +318,7 @@ class FullGuard extends Component<{ onFail: () => void; children: ReactNode }, {
 
 export function FullProvider({ children, backRef }: { children: ReactNode; backRef?: MutableRefObject<() => boolean> }) {
   const cards = useBoard((s) => s.board?.cards);
+  const tree = useBoard((s) => s.board?.tree);
   const sends = useBoard((s) => s.sends);
   const offline = useBoard((s) => s.connection !== "live");
   const auth = useBoard((s) => s.auth);
@@ -366,13 +379,14 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
     if (!(tile && press(tile, a.key, a.n)) && usable(a.from)) a.from.focus();
   });
 
+  const ask = card ? parseAsk(card, true) : null;
   const blocked = !card ? null : offline ? "offline" : sends.some((x) => x.id === card.id && x.inst === cardInstance(card) && x.phase !== "failed") ? "sending" : null;
   return (
     <FullContext.Provider value={open}>
       {children}
-      {want && card ? (
+      {want && card && ask ? (
         <FullGuard key={want.gen} onFail={shut}>
-          <FullMessage card={card} ask={parseAsk(card, true)} blocked={blocked} onClose={shut} onLeave={leave} onAnswer={answer} />
+          <FullMessage card={card} ask={ask} tile={tileText(card, ask, tree ? ticketTitle(ticketOf(card, tree)) : "")} blocked={blocked} onClose={shut} onLeave={leave} onAnswer={answer} />
         </FullGuard>
       ) : null}
     </FullContext.Provider>

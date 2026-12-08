@@ -33,6 +33,8 @@ export const RefLeave = createContext<(() => void) | null>(null);
 
 export const REPLY_EVENT = "inspan:reply";
 
+export const RefTab = createContext<-1 | undefined>(undefined);
+
 function useLeave(): () => boolean {
   const composer = useOptionalComposer();
   const leave = useContext(RefLeave);
@@ -93,6 +95,7 @@ function useCardGo(): (c: PlacedCard, then?: (tile: HTMLElement) => void) => voi
 
 function CardActs({ c, name }: { c: PlacedCard; name: string }) {
   const go = useCardGo();
+  const tab = useContext(RefTab);
   const answerable = !!(c.ticket || c.flow);
   return (
     <>
@@ -100,6 +103,7 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
         <button
           key={o}
           type="button"
+          tabIndex={tab}
           className="ref-btn"
           aria-label={`Show the ${o} answer on ${name}`}
           title={`Show the ${o} answer on ${name}`}
@@ -114,6 +118,7 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
       {c.ticket ? (
         <button
           type="button"
+          tabIndex={tab}
           className="ref-btn ref-quiet"
           aria-label={`Reply in your own words to ${name}`}
           onClick={(e) => {
@@ -139,14 +144,16 @@ function Dot({ state }: { state: MarkState }) {
 }
 
 function Ext({ href, label, className, children }: { href: string; label: string; className?: string; children?: string }) {
+  const tab = useContext(RefTab);
   return (
-    <a className={className} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}>
+    <a className={className} href={href} tabIndex={tab} target="_blank" rel="noopener noreferrer" aria-label={label} title={label}>
       {children}
     </a>
   );
 }
 
 function Chip({ r }: { r: Ref }) {
+  const tab = useContext(RefTab);
   const ticketGo = useTicketGo();
   const cardGo = useCardGo();
   const [held, setHeld] = useState(0);
@@ -161,7 +168,7 @@ function Chip({ r }: { r: Ref }) {
     return (
       <span className="ref" data-ref="pr" title={name}>
         <Dot state={mark} />
-        <ThreadLink href={pr.url} label={`Open ${name}`}>{changeNum(pr)}</ThreadLink>
+        <ThreadLink href={pr.url} label={`Open ${name}`} tabIndex={tab}>{changeNum(pr)}</ThreadLink>
       </span>
     );
   }
@@ -194,6 +201,7 @@ function Chip({ r }: { r: Ref }) {
       <span className="ref" data-ref="card" title={name}>
         <button
           type="button"
+          tabIndex={tab}
           className="rl linkish"
           aria-label={`Go to ${name}`}
           onClick={(e) => {
@@ -210,7 +218,7 @@ function Chip({ r }: { r: Ref }) {
   }
   const name = `${r.label}, ${r.word}`;
   const open = r.link ? (
-    <ThreadLink href={r.link} label={`Open ${r.kind === "worker" ? "worker thread" : "thread"} ${name}`}>
+    <ThreadLink href={r.link} label={`Open ${r.kind === "worker" ? "worker thread" : "thread"} ${name}`} tabIndex={tab}>
       {r.label}
     </ThreadLink>
   ) : (
@@ -234,6 +242,7 @@ function Chip({ r }: { r: Ref }) {
       {t.thread ? (
         <button
           type="button"
+          tabIndex={tab}
           className="ri go"
           aria-label={goSaid}
           title={goSaid}

@@ -373,7 +373,7 @@ describe("Needs you pane", () => {
     expect(full).toHaveAttribute("aria-haspopup", "dialog");
     expect(full.closest(".icon-btn-wrap")?.previousElementSibling).toHaveTextContent("The docs fix.");
     await user.click(full);
-    expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "widgets#12 Publish" })).toBeInTheDocument();
   });
 
   it("shows Full message on a short card, opens the dialog and gets focus back on close", async () => {
@@ -417,10 +417,12 @@ describe("Needs you pane", () => {
     const c = screen.getByRole("article", { name: /^widgets#12, / });
     expect(c).toHaveAccessibleName(expect.stringContaining("widgets#14 lands"));
     expect(within(c).getByRole("link", { name: "Open thread widgets#14, running" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-14");
+    expect(within(c).getByRole("link", { name: "Open thread widgets#14, running" })).toHaveAttribute("tabindex", "-1");
     await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
     const d = await screen.findByRole("dialog", { name: "widgets#12" });
     await tick(0);
     expect(within(d).getAllByRole("link", { name: "Open thread widgets#14, running" }).length).toBeGreaterThan(0);
+    for (const l of within(d).getAllByRole("link", { name: "Open thread widgets#14, running" })) expect(l).not.toHaveAttribute("tabindex");
     expect(d).not.toHaveTextContent("[[");
   });
 
@@ -1169,6 +1171,9 @@ describe("Needs you pane", () => {
     const dialog = screen.getByRole("dialog", { name: "widgets#12 Mutation grading that finishes" });
     const call = within(dialog).getByRole("region", { name: "Your call" });
     expect(within(call).getByText("Open the PR now, or run one more review round?")).toBeInTheDocument();
+    const tileAsk = screen.getByRole("article").querySelector(".nc-q")?.textContent ?? "";
+    expect(tileAsk).not.toBe("");
+    expect(call.querySelector(".nc-dlg-tile")).toHaveTextContent(`On the card: ${tileAsk}`);
     const rows = within(call).getAllByRole("button").map((b) => [b.textContent, b.nextElementSibling?.textContent ?? null]);
     expect(rows).toEqual([
       ["open the PR", "the S3 fix ships without a reviewer re-check"],
