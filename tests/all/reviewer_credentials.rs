@@ -341,3 +341,59 @@ async fn without_a_credential_free_instance_the_reviewer_cannot_run() {
     let text = format!("{out:?}");
     assert!(text.contains("without GitHub credentials"), "{text}");
 }
+
+#[tokio::test]
+async fn a_chain_that_runs_only_with_credentials_points_at_reviewer_env() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = harness(&dir.path().join("state"), None);
+    let chain = json!([{"model": SOL, "effort": "high"}, {"model": CLAUDE}]);
+    let repo = configure(&h, json!({"models": {"reviewer": chain}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["reviewerInstances"], json!([]), "{r}");
+    assert!(r["model"]["modelSelection"].is_null(), "{r}");
+    assert!(r["model"]["chosen"].is_null(), "{r}");
+    let problem = r["model"]["problem"].as_str().unwrap();
+    assert!(problem.contains("GitHub credentials"), "{problem}");
+    assert!(problem.contains("inspan github-app reviewer-env --json"), "{problem}");
+    assert!(!problem.contains("offers no enabled provider"), "{problem}");
+    for (i, model) in [(0, format!("{SOL} at effort high")), (1, CLAUDE.to_string())] {
+        let why = format!("every T3 provider instance that runs {model} has GitHub credentials");
+        assert_eq!(r["model"]["skipped"][i]["reason"], json!(why), "{r}");
+    }
+}
+
+#[tokio::test]
+async fn a_chain_names_the_credentialed_entry_it_skips() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let h = harness(&state, Some(reviewer_env::t3_environment(&state)));
+    let chain = json!([{"model": CLAUDE}, {"model": SOL, "effort": "high"}]);
+    let repo = configure(&h, json!({"models": {"reviewer": chain}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["model"]["chosen"], json!(1), "{r}");
+    assert_eq!(r["model"]["modelSelection"]["instanceId"], "codex-review", "{r}");
+    let why = format!("every T3 provider instance that runs {CLAUDE} has GitHub credentials");
+    assert_eq!(r["model"]["skipped"][0]["reason"], json!(why), "{r}");
+    assert!(r["model"]["reason"].as_str().unwrap().contains(&why), "{r}");
+    assert!(r["model"]["problem"].is_null(), "{r}");
+
+    let chain = json!([{"provider": "claude-a", "model": CLAUDE}, {"model": SOL, "effort": "high"}]);
+    configure(&h, json!({"models": {"reviewer": chain}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["model"]["chosen"], json!(1), "{r}");
+    let reason = r["model"]["skipped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("matches provider claude-a") && !reason.contains("drop the provider"), "{reason}");
+
+    h.fake.set_providers(vec![
+        provider("codex", "codex", &[SOL]),
+        provider("codex-review", "codex", &[SOL]),
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("sol-a", "other", &[SOL]),
+    ]);
+    let chain = json!([{"provider": "sol-a", "model": SOL, "effort": "high"}, {"model": CLAUDE}]);
+    configure(&h, json!({"models": {"reviewer": chain}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    let reason = r["model"]["skipped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("matches provider sol-a") && reason.contains("drop the provider"), "{reason}");
+}
