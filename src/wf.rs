@@ -244,6 +244,12 @@ pub(crate) fn thread_is_busy(th: &Thread) -> bool {
         || th.pending_request_count.is_some_and(|n| n > 0)
 }
 
+pub(crate) fn thread_awaits_input(th: &Thread) -> bool {
+    let own_wait =
+        th.blocked_on_thread_wait == Some(true) || th.pending_background_tasks.as_ref().is_some_and(|t| !t.is_empty());
+    th.pending_request_count.is_some_and(|n| n > 0) || (th.status == "waiting" && !own_wait)
+}
+
 pub(crate) fn thread_is_stopped(th: &Thread) -> bool {
     const TERMINAL: &[&str] = &["idle", "completed", "interrupted", "failed", "cancelled", "rolled_back"];
     let no_wait = th.blocked_on_thread_wait == Some(false);

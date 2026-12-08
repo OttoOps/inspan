@@ -4497,7 +4497,7 @@ impl Wf {
                     true
                 }
                 _ => {
-                    let s = if status == "waiting" { "waiting" } else { "running" };
+                    let s = if crate::wf::thread_awaits_input(&th) { "waiting" } else { "running" };
                     if data["status"] != s {
                         data["status"] = json!(s);
                         if self.store.ask_update_if_open_unsettled(seq, true, &data)? {
