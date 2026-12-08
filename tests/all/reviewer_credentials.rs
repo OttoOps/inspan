@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::common::*;
 use inspan::config::Config;
 use inspan::fake::provider;
-use inspan::reviewer_env;
+use inspan::reviewer_env::{self, Policy};
 use serde_json::{Value, json};
 
 const SOL: &str = "gpt-6.2-sol";
@@ -163,6 +163,7 @@ fn setup_writes_through_no_link_it_finds() {
     let err = reviewer_env::prepare(&linked).unwrap_err();
     assert!(format!("{err:#}").contains("not a plain directory"), "{err:#}");
     assert!(!elsewhere.join("gitconfig").exists());
+    assert!(!elsewhere.join("gh").exists());
 }
 
 #[test]
@@ -173,7 +174,29 @@ fn the_printed_environment_is_one_t3_accepts_as_credential_free() {
     let env = reviewer_env::t3_environment(&state);
     assert_eq!(reviewer_env::leak(&env), None);
     let instances = json!({"codex-review": {"driver": "codex", "environment": env}, "codex": {"driver": "codex"}});
-    assert_eq!(reviewer_env::credential_free(&instances), vec!["codex-review".to_string()]);
+    assert_eq!(reviewer_env::credential_free(&instances, &Policy::None), vec!["codex-review".to_string()]);
+}
+
+#[test]
+fn a_managed_policy_is_applied_before_an_instance_counts_as_credential_free() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_vars(&state);
+    let env = reviewer_env::t3_environment(&state);
+    let instances = json!({"codex-review": {"driver": "codex", "environment": env}});
+    let free = |doc: Value| reviewer_env::credential_free(&instances, &Policy::Doc(doc));
+    let pinned = |locked: bool, name: &str, value: &str| {
+        json!({"limits": {"providers": {"instances": {"codex": {"locked": locked,
+            "environment": [{"name": name, "value": value}]}}}}})
+    };
+
+    assert_eq!(free(json!({"organization": "Acme"})), vec!["codex-review".to_string()]);
+    assert_eq!(free(pinned(false, "GH_TOKEN", "ghp_x")), vec!["codex-review".to_string()], "a fill pin keeps ours");
+    assert_eq!(free(pinned(false, "CODEX_HOME", "/opt/codex")), vec!["codex-review".to_string()]);
+    assert!(free(pinned(true, "GH_TOKEN", "ghp_x")).is_empty(), "a locked pin replaces ours");
+    assert_eq!(free(pinned(true, "CODEX_HOME", "/opt/codex")), vec!["codex-review".to_string()]);
+    assert!(free(json!({"limits": {"maxRuntimeMode": "full-access"}})).is_empty(), "T3 then drops the instance's own");
+    assert!(reviewer_env::credential_free(&instances, &Policy::Unreadable("policy.json".into())).is_empty());
 }
 
 #[test]
@@ -197,6 +220,8 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
     assert!(reviewer_env::leak(&twice).unwrap().contains("more than once"));
     assert!(with("INSPAN_REVIEWER", Value::Null).is_some());
     assert!(with("GH_CONFIG_DIR", Value::Null).is_some());
+    assert!(with("GH_CONFIG_DIR", json!("reviewer/gh")).unwrap().contains("absolute"));
+    assert!(with("GIT_CONFIG_GLOBAL", json!("reviewer/gitconfig")).unwrap().contains("absolute"));
 
     let helpers = dir.path().join("helpers.gitconfig");
     std::fs::write(&helpers, "[credential]\n\thelper = store\n").unwrap();

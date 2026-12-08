@@ -658,7 +658,7 @@ pub fn credential_answer(token: &InstallationToken) -> String {
 }
 
 pub fn agent_session() -> bool {
-    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty());
+    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty()) || reviewer_session();
     let off = std::env::var(OPT_OUT_ENV)
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"));
     thread && !off

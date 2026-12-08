@@ -329,6 +329,7 @@ impl Wf {
         &self,
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
+        only: Option<&[String]>,
     ) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
@@ -349,7 +350,7 @@ impl Wf {
                 .collect();
             json!({"providers": providers})
         };
-        let check = scoped(&base);
+        let check = within(scoped(&base), only);
         let search = match spec {
             None => slots::default_model_needs_search(&check).then(|| slots::DEFAULT_MODEL.to_string()),
             Some(s) if s.contains_key("pool") => None,
@@ -367,7 +368,7 @@ impl Wf {
         Caps::Got(scoped(&base))
     }
 
-    async fn caps_for(&self, r: &Resolved) -> Caps {
+    async fn caps_for(&self, r: &Resolved, only: Option<&[String]>) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
@@ -385,7 +386,7 @@ impl Wf {
                 })
             };
             for model in searches {
-                if needs_search(&base, &model)
+                if needs_search(&within(base.clone(), only), &model)
                     && let Ok(extra) = self.harness().capabilities(Some(&model)).await
                 {
                     slots::merge_caps(&mut base, &to_json(&extra));
@@ -523,9 +524,9 @@ impl Wf {
         }
     }
 
-    async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
+    async fn pool_has_other_driver(&self, pool: &str, driver: &str, only: Option<&[String]>) -> bool {
         let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
-        for m in &pool.members {
+        for m in pool.members.iter().filter(|m| only.is_none_or(|o| o.contains(&m.instance_id))) {
             if self.driver_of(&m.instance_id).await.is_some_and(|d| d != driver) {
                 return true;
             }
@@ -566,7 +567,7 @@ impl Wf {
                 let active = self
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
-                let caps = self.caps_for(&r).await;
+                let caps = self.caps_for(&r, None).await;
                 let mut v = r.all_with(&caps, active.as_ref());
                 self.choose_reviewers(&ctx, &mut v, &caps, None).await;
                 warnings.extend(reviewer_warnings(&v));
@@ -597,18 +598,18 @@ impl Wf {
                     None
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
+                let free = if a.name == "review" { self.reviewer_instances() } else { None };
                 let caps = match a.name.as_str() {
-                    "models" => self.caps_for(&view).await,
+                    "models" => self.caps_for(&view, None).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
-                        Some(m) if m.chain.is_some() => self.caps_for(&view).await,
+                        Some(m) if m.chain.is_some() => self.caps_for(&view, free.as_deref()).await,
                         Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
-                            self.caps_for_spec(m.spec.as_ref(), false).await
+                            self.caps_for_spec(m.spec.as_ref(), false, free.as_deref()).await
                         }
                         _ => Caps::Unchecked,
                     },
                     _ => Caps::Unchecked,
                 };
-                let free = if a.name == "review" { self.reviewer_instances() } else { None };
                 let full_caps = caps.clone();
                 let caps = match &free {
                     Some(free) => only_providers(caps, free),
@@ -633,7 +634,7 @@ impl Wf {
                         && out["model"]["chain"].is_null()
                         && let (Some(driver), Some(pool)) =
                             (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
-                        && self.pool_has_other_driver(pool, driver).await
+                        && self.pool_has_other_driver(pool, driver, free.as_deref()).await
                     {
                         out["model"]["modelSelection"] = json!({
                             "pool": pool,
@@ -684,14 +685,16 @@ impl Wf {
     }
 }
 
+fn within(mut caps: Value, only: Option<&[String]>) -> Value {
+    if let (Some(free), Some(providers)) = (only, caps["providers"].as_array_mut()) {
+        providers.retain(|p| p["providerInstanceId"].as_str().is_some_and(|id| free.iter().any(|f| f == id)));
+    }
+    caps
+}
+
 fn only_providers(caps: Caps, free: &[String]) -> Caps {
     match caps {
-        Caps::Got(mut c) => {
-            if let Some(providers) = c["providers"].as_array_mut() {
-                providers.retain(|p| p["providerInstanceId"].as_str().is_some_and(|id| free.iter().any(|f| f == id)));
-            }
-            Caps::Got(c)
-        }
+        Caps::Got(c) => Caps::Got(within(c, Some(free))),
         other => other,
     }
 }

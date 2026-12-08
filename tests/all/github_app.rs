@@ -809,6 +809,9 @@ async fn a_review_thread_gets_only_read_only_tokens() {
     let read = json!({"permissions": {"actions": "read", "checks": "read", "contents": "read", "issues": "read",
         "metadata": "read", "pull_requests": "read", "statuses": "read"}});
     assert_eq!(cli.s.fake.mint_bodies.lock().unwrap().clone(), vec![read.clone()]);
+    let (ok, out, err) = gh.run(&cli, &["pr", "view", "7"], &[("INSPAN_REVIEWER", "1")]).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("token={} args=pr view 7\n", Fake::token(1)), "a reviewer outside T3 reads too");
 
     let (ok, out, err) = cli.run_env(&["github-app", "token", "--owner", "acme"], "", &reviewer).await;
     assert!(!ok && out.is_empty() && err.contains("--read-only"), "{err}");

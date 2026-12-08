@@ -95,8 +95,9 @@ Take the spec from the first source that applies:
    ```
 
    When the call fails (no `execute` tool and no `inspan` on `PATH`, the
-   service is down, or it throws), use the built-in default and say why in
-   the report. Otherwise its `model` is the reviewer model slot:
+   service is down, or it throws), that is the blocker: report why, name
+   `inspan github-app reviewer-env` as the fix, and stop (see **No GitHub
+   credentials** below). Otherwise its `model` is the reviewer model slot:
    - `null`: the built-in default.
    - a `problem` on it, or a `modelSelection` of `null`: the reviewer
      cannot run as configured. Report the `problem` as the blocker and

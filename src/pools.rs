@@ -708,7 +708,14 @@ impl Wf {
 
     pub(crate) fn reviewer_instances(&self) -> Option<Vec<String>> {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-        Some(crate::reviewer_env::credential_free(&source.instance_settings()))
+        let policy = crate::reviewer_env::managed_policy();
+        if let crate::reviewer_env::Policy::Unreadable(at) = &policy {
+            tracing::warn!(
+                "no review thread can run: T3 runs under a managed policy at {at}, which can change a provider \
+                 instance's environment, and inspan cannot read it"
+            );
+        }
+        Some(crate::reviewer_env::credential_free(&source.instance_settings(), &policy))
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
@@ -801,7 +808,7 @@ impl Wf {
     }
 
     pub async fn pick(&self, name: &str) -> Result<Picked> {
-        self.pick_avoiding(name, None, None).await
+        self.pick_avoiding(name, None, false).await
     }
 
     pub async fn pick_unlike(
@@ -822,22 +829,26 @@ impl Wf {
     ) -> Result<Picked> {
         let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
         let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        let only = match reviewer {
-            false => None,
-            true => Some(self.reviewer_instances().ok_or_else(|| {
-                anyhow!("cannot pick a reviewer from pool {name}: inspan cannot read T3's provider instance settings to check which run without GitHub credentials")
-            })?),
-        };
+        let only = self.reviewer_only(name, reviewer)?;
         self.pick_from(name, None, driver, family.as_deref(), only.as_deref()).await
     }
 
-    pub(crate) async fn pick_avoiding(
-        &self,
-        name: &str,
-        avoid: Option<Avoid<'_>>,
-        only: Option<&[String]>,
-    ) -> Result<Picked> {
-        self.pick_from(name, avoid, None, None, only).await
+    fn reviewer_only(&self, name: &str, reviewer: bool) -> Result<Option<Vec<String>>> {
+        if !reviewer {
+            return Ok(None);
+        }
+        let free = self.reviewer_instances().ok_or_else(|| {
+            anyhow!(
+                "cannot pick a reviewer from pool {name}: inspan cannot read T3's provider instance settings \
+                 to check which run without GitHub credentials"
+            )
+        })?;
+        Ok(Some(free))
+    }
+
+    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>, reviewer: bool) -> Result<Picked> {
+        let only = self.reviewer_only(name, reviewer)?;
+        self.pick_from(name, avoid, None, None, only.as_deref()).await
     }
 
     pub(crate) async fn could_pick(
@@ -879,6 +890,7 @@ impl Wf {
                 handle: None,
                 thread: None,
                 moved_from: None,
+                reviewer: only.is_some(),
             },
             &debit,
         )?;

@@ -2769,7 +2769,7 @@ impl Wf {
         if let Some(e) = &effort {
             spec.insert("effort".into(), json!(e));
         }
-        let caps = self.caps_for_spec(Some(&spec), exact_instance).await;
+        let caps = self.caps_for_spec(Some(&spec), exact_instance, None).await;
         let caps_val = match &caps {
             Caps::Got(v) => v,
             Caps::Failed(e) => bail!("T3 capabilities unreachable: {e}"),
@@ -2920,7 +2920,7 @@ impl Wf {
                     self.resolve_specific_model(provider, model, effort, exact_instance, hint, source).await
                 }
                 BaseSpec::Default => {
-                    let caps = self.caps_for_spec(None, false).await;
+                    let caps = self.caps_for_spec(None, false, None).await;
                     let caps_val = match &caps {
                         Caps::Got(v) => v,
                         Caps::Failed(e) => bail!("T3 capabilities unreachable: {e}"),
