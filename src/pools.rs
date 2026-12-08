@@ -801,7 +801,7 @@ impl Wf {
     }
 
     pub async fn pick(&self, name: &str) -> Result<Picked> {
-        self.pick_avoiding(name, None).await
+        self.pick_avoiding(name, None, None).await
     }
 
     pub async fn pick_unlike(
@@ -822,12 +822,22 @@ impl Wf {
     ) -> Result<Picked> {
         let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
         let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        let only = if reviewer { self.reviewer_instances() } else { None };
+        let only = match reviewer {
+            false => None,
+            true => Some(self.reviewer_instances().ok_or_else(|| {
+                anyhow!("cannot pick a reviewer from pool {name}: inspan cannot read T3's provider instance settings to check which run without GitHub credentials")
+            })?),
+        };
         self.pick_from(name, None, driver, family.as_deref(), only.as_deref()).await
     }
 
-    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
-        self.pick_from(name, avoid, None, None, None).await
+    pub(crate) async fn pick_avoiding(
+        &self,
+        name: &str,
+        avoid: Option<Avoid<'_>>,
+        only: Option<&[String]>,
+    ) -> Result<Picked> {
+        self.pick_from(name, avoid, None, None, only).await
     }
 
     pub(crate) async fn could_pick(
@@ -835,8 +845,9 @@ impl Wf {
         name: &str,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
+        only: Option<&[String]>,
     ) -> Result<()> {
-        self.plan(name, None, avoid_driver, avoid_family, None, false).await.map(|_| ())
+        self.plan(name, None, avoid_driver, avoid_family, only, false).await.map(|_| ())
     }
 
     async fn pick_from(

@@ -1413,6 +1413,36 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_driver() {
 }
 
 #[tokio::test]
+async fn a_thread_on_a_credential_free_instance_moves_only_to_another() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-c", "model": ASTRA, "effort": "xhigh"}]);
+    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "frontier"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![codex("codex-a"), codex("codex-b"), codex("codex-c")]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let state = h.dir.path().join("reviewer-state");
+    inspan::reviewer_env::prepare(&state).unwrap();
+    let env = inspan::reviewer_env::t3_environment(&state);
+    let settings = h.dir.path().join("t3-settings.json");
+    let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env},
+        "codex-b": {"driver": "codex"}, "codex-c": {"driver": "codex", "environment": env}}});
+    std::fs::write(&settings, instances.to_string()).unwrap();
+    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
+    let ticket = launch(&h, 44).await;
+    assert_eq!(ticket["instanceId"], "codex-a", "{ticket}");
+    let old = ticket["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let id = move_cards(&h)[0].id.clone();
+    let out = h.app.wf.answer(&id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-c", "{out}");
+    assert!(out["reason"].as_str().unwrap().contains("codex-b runs with GitHub credentials"), "{out}");
+}
+
+#[tokio::test]
 async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_model_family() {
     let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
                          {"instanceId": "codex-c", "model": "claude-sonnet-5-5", "effort": "high"},

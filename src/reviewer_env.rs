@@ -10,9 +10,25 @@ pub const DIR: &str = "reviewer";
 const GH_DIR: &str = "gh";
 const GITCONFIG: &str = "gitconfig";
 const GITCONFIG_TEXT: &str = "[credential]\n\thelper =\n";
-pub const BLANKED: &[&str] =
-    &["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GIT_ASKPASS"];
-const FIXED: &[(&str, &str)] = &[("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0"), (REVIEWER_ENV, "1")];
+pub const BLANKED: &[&str] = &[
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_VALUE_0",
+    "GIT_CONFIG_VALUE_1",
+];
+const FIXED: &[(&str, &str)] = &[
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_CONFIG_COUNT", "2"),
+    ("GIT_CONFIG_KEY_0", "credential.helper"),
+    ("GIT_CONFIG_KEY_1", "core.askPass"),
+    (REVIEWER_ENV, "1"),
+];
 const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 const GIT_CONFIG_GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 
@@ -41,19 +57,34 @@ pub fn t3_environment(state_dir: &Path) -> Value {
 pub fn prepare(state_dir: &Path) -> Result<()> {
     let gh = gh_config_dir(state_dir);
     std::fs::create_dir_all(&gh).with_context(|| format!("creating {}", gh.display()))?;
-    restrict(&gh)?;
+    let dir = gh.parent().unwrap_or(&gh);
+    for d in [dir, gh.as_path()] {
+        let meta = std::fs::symlink_metadata(d).with_context(|| format!("reading {}", d.display()))?;
+        if !meta.is_dir() {
+            anyhow::bail!("{} is not a plain directory; remove it so inspan can create one", d.display());
+        }
+    }
+    restrict(dir, &gh)?;
     if holds_gh_login(&gh) {
         anyhow::bail!("{} holds a gh login (hosts.yml); remove it so review threads have none", gh.display());
     }
     let git = git_config_global(state_dir);
-    std::fs::write(&git, GITCONFIG_TEXT).with_context(|| format!("writing {}", git.display()))?;
+    let tmp = dir.join(format!(".{GITCONFIG}.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, GITCONFIG_TEXT.as_bytes()))
+        .with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, &git).with_context(|| format!("writing {}", git.display()))?;
     Ok(())
 }
 
 #[cfg(unix)]
-fn restrict(dir: &Path) -> Result<()> {
+fn restrict(dir: &Path, gh: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    for d in [dir.parent().unwrap_or(dir), dir] {
+    for d in [dir, gh] {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
             .with_context(|| format!("restricting {}", d.display()))?;
     }
@@ -61,7 +92,7 @@ fn restrict(dir: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn restrict(_dir: &Path) -> Result<()> {
+fn restrict(_dir: &Path, _gh: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -94,6 +125,12 @@ fn git_helpers(config: &Path) -> Option<Vec<String>> {
 
 pub fn leak(environment: &Value) -> Option<String> {
     let entries = environment.as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    for name in entries.iter().filter_map(|e| e["name"].as_str()) {
+        if !seen.insert(name.to_ascii_uppercase()) {
+            return Some(format!("{name} is set more than once"));
+        }
+    }
     let entry = |name: &str| entries.iter().find(|e| e["name"].as_str() == Some(name));
     let value = |name: &str| {
         entry(name).and_then(|e| {
@@ -102,8 +139,8 @@ pub fn leak(environment: &Value) -> Option<String> {
         })
     };
     for name in BLANKED {
-        if entry(name).is_some() && value(name) != Some("") {
-            return Some(format!("{name} is not blank"));
+        if value(name) != Some("") {
+            return Some(format!("{name} is not set to empty"));
         }
     }
     for (name, want) in FIXED {

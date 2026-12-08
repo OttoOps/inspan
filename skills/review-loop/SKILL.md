@@ -142,11 +142,11 @@ provider instance it launches on, whose environment
 `reviewerInstances` lists the instances whose environment holds no
 credential. Look the slot up (as in 2) even when the arguments name the
 reviewer, unless the caller already passed its `provider` from that slot.
-When the list is present, the reviewer's provider must be in it; a provider
-outside it, or an empty list, is the blocker, naming
-`inspan github-app reviewer-env` as the fix. When the slot cannot be read,
-say in the report that the reviewer's credentials were not checked. In the
-reviewer, `gh` reads a repository with a read-only App token.
+The reviewer's provider must be in that list. In T3, a provider outside
+it, an empty list, a slot result without the list, or a slot call that
+fails is the blocker, naming `inspan github-app reviewer-env` as the fix:
+do not fall back to the built-in default there. In the reviewer, `gh`
+reads a repository with a read-only App token.
 
 Bind the spec (each pick, for a pool) to the live catalog with
 `orchestrator_capabilities`:
@@ -245,10 +245,11 @@ there is no catalog, so the spec's ids are used as they are. Then:
   `model` alias (`opus`, `sonnet`, `haiku`, `fable`) and the spec's
   `effort`. Keep its ID for later rounds. A model with no alias has no
   route here. It keeps your GitHub credentials; say so in the report.
-- **Codex reviewer:** `env $(inspan github-app reviewer-env) codex exec
-  -m <model> -s workspace-write -c model_reasoning_effort=<effort>` from
-  the repo root, with the brief as its prompt, so it runs with no GitHub
-  credentials. `workspace-write` lets it write probes to a temp directory;
+- **Codex reviewer:** `inspan github-app reviewer-env -- codex exec -m
+  <model> -s workspace-write -c model_reasoning_effort=<effort>` from the
+  repo root, with the brief as its prompt, so it runs with no GitHub
+  credentials. When `reviewer-env` fails, it starts nothing: report it as
+  the blocker. `workspace-write` lets it write probes to a temp directory;
   the brief's "Review only" line keeps it out of the repo. Later rounds are
   fresh runs that carry the ledger.
 - Any other provider, or no route at all: report the blocker. Do not

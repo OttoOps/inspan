@@ -104,7 +104,8 @@ of them. It always asks GitHub again, so it also records a repository newly
 added to the selection.
 
 `--read-only` mints a token that can only read: Actions, Checks, Contents,
-Issues, Metadata, Pull requests and Statuses. A
+Issues, Metadata, Pull requests and Statuses, each only where the
+installation grants it. A
 [review thread](#review-threads-run-without-github-credentials) can mint no
 other kind, so there `token` without `--read-only` exits 1.
 
@@ -340,18 +341,26 @@ Print that environment, and prepare the folders it names, with:
 ```sh
 inspan github-app reviewer-env
 inspan github-app reviewer-env --json
+inspan github-app reviewer-env -- codex exec ...
 ```
 
 It sets:
 
 - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
-  `GITHUB_ENTERPRISE_TOKEN` and `GIT_ASKPASS` to empty;
+  `GITHUB_ENTERPRISE_TOKEN`, `GIT_ASKPASS`, `SSH_ASKPASS` and
+  `GIT_CONFIG_PARAMETERS` to empty, so no inherited `git -c` helper survives;
 - `GH_CONFIG_DIR` to an empty folder, `reviewer/gh` in the
   [state directory](config.md#state), so `gh` finds no login;
 - `GIT_CONFIG_GLOBAL` to `reviewer/gitconfig` beside it, which names no
   credential helper, with `GIT_CONFIG_NOSYSTEM=1` and
-  `GIT_TERMINAL_PROMPT=0`, so `git credential fill` answers nothing;
+  `GIT_TERMINAL_PROMPT=0`;
+- `GIT_CONFIG_COUNT=2` with `credential.helper` and `core.askPass` set to
+  empty at command scope, which git reads last, so a helper a repository's
+  own config names is dropped too and `git credential fill` answers nothing;
 - `INSPAN_REVIEWER=1`, which marks the process as a review thread.
+
+With a command after `--`, it runs that command in the environment instead
+of printing it, and runs nothing when it cannot prepare the folders.
 
 In T3 Code's settings, add a provider instance for each driver a reviewer
 runs on, such as a `codex-review` instance of the Codex driver, and give it
@@ -360,18 +369,22 @@ these variables. `--json` prints them as the list T3 keeps in an instance's
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
-matches: no token variable set to a value, the marker and git settings as
-above, a `GH_CONFIG_DIR` with no `hosts.yml`, and a `GIT_CONFIG_GLOBAL`
-whose helpers, with its includes, are none. It moves a reviewer selection
-onto such an instance of the same driver, and gives a `problem` when there
-is none, so the review loop stops rather than start a reviewer with your
-login. `wf.pick` with `reviewer: true` picks only such pool members.
+matches: every variable above set to its value, empty ones included, no
+variable set twice, a `GH_CONFIG_DIR` with no `hosts.yml`, and a
+`GIT_CONFIG_GLOBAL` whose helpers, with its includes, are none. It
+chooses the reviewer only among those instances, and gives a `problem`
+when none runs the reviewer's model, so the review loop stops rather than
+start a reviewer with your login. `wf.pick` with `reviewer: true` picks
+only such pool members, and throws when inspan cannot read T3's settings.
+A thread that stopped on a usage limit while running on such an instance
+moves only to another such instance.
 
 **Reading pull requests.** In a review thread the `gh` link mints a
 read-only installation token for the repository, as
 [Route agents through the App](#route-agents-through-the-app) describes for
-other agents. Without an installation, `gh` runs with no credentials, which
-reads public repositories only.
+other agents. Without an installation that reaches the repository, `gh`
+runs with no credentials, and most `gh` commands then stop and ask for a
+login; the reviewer reads the change from its checkout instead.
 
 **What it does not stop.** These are environment settings, not a sandbox.
 The reviewer runs as you, so a command that reads a credential file by its

@@ -193,7 +193,8 @@ impl Wf {
         }
         let why = "is the member the thread stopped on";
         let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
-        let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
+        let only = self.reviewer_instances().filter(|free| free.contains(&o.instance_id));
+        let picked = self.pick_avoiding(&o.pool, Some(avoid), only.as_deref()).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {
             Some(new) => new,

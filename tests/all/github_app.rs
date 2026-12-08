@@ -67,6 +67,7 @@ struct Fake {
     renamed: Mutex<BTreeMap<String, String>>,
     relative_redirect: Mutex<bool>,
     mint_bodies: Mutex<Vec<Value>>,
+    granted: Mutex<Option<Value>>,
 }
 
 impl Fake {
@@ -161,6 +162,14 @@ async fn access_token(
     (StatusCode::CREATED, Json(body)).into_response()
 }
 
+async fn installation_info(State(fake): State<Arc<Fake>>, UrlPath(id): UrlPath<u64>) -> Response {
+    let granted = fake.granted.lock().unwrap().clone().unwrap_or_else(|| {
+        json!({"actions": "read", "checks": "read", "contents": "write", "issues": "write", "metadata": "read",
+               "pull_requests": "write", "statuses": "read", "workflows": "write"})
+    });
+    Json(json!({"id": id, "permissions": granted})).into_response()
+}
+
 async fn app_info(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
     fake.auth.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_string());
     Json(json!({"id": 12345, "slug": "acme-agents", "name": "Acme agents"})).into_response()
@@ -172,6 +181,7 @@ async fn start(fake: Fake) -> (Arc<Fake>, String) {
         .route("/repos/{owner}/{name}/installation", get(repo_installation))
         .route("/{kind}/{owner}/installation", get(installation))
         .route("/app/installations/{id}/access_tokens", post(access_token))
+        .route("/app/installations/{id}", get(installation_info))
         .route("/app", get(app_info))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -810,6 +820,14 @@ async fn a_review_thread_gets_only_read_only_tokens() {
     assert!(ok);
     assert_eq!(out, format!("{}\n", Fake::token(2)), "a full token never comes from the read-only entry");
     assert_eq!(cli.s.fake.mint_bodies.lock().unwrap().clone(), vec![read, Value::Null]);
+
+    let fake = Fake::new();
+    *fake.granted.lock().unwrap() = Some(json!({"contents": "write", "metadata": "read", "pull_requests": "read"}));
+    let narrow = Cli::with(Setup::with(fake).await);
+    let (ok, _, err) = narrow.run_env(&["github-app", "token", "--owner", "acme", "--read-only"], "", &reviewer).await;
+    assert!(ok, "{err}");
+    let asked = json!({"permissions": {"contents": "read", "metadata": "read", "pull_requests": "read"}});
+    assert_eq!(narrow.s.fake.mint_bodies.lock().unwrap().clone(), vec![asked], "only what the installation grants");
 
     let (ok, out, err) = cli
         .run_env(

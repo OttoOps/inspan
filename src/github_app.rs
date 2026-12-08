@@ -42,17 +42,16 @@ impl Access {
         }
     }
 
-    fn request(self) -> Option<Value> {
-        match self {
-            Access::Full => None,
-            Access::Read => {
-                let permissions: serde_json::Map<String, Value> =
-                    READ_PERMISSIONS.iter().map(|p| (p.to_string(), json!("read"))).collect();
-                Some(json!({ "permissions": permissions }))
-            }
-        }
+    fn request(granted: &Value) -> Option<Value> {
+        let permissions: serde_json::Map<String, Value> = READ_PERMISSIONS
+            .iter()
+            .filter(|p| granted[**p].is_string())
+            .map(|p| (p.to_string(), json!("read")))
+            .collect();
+        (!permissions.is_empty()).then(|| json!({ "permissions": permissions }))
     }
 }
+
 const API_VERSION: &str = "2022-11-28";
 const MESSAGE_CAP: usize = 200;
 const REDIRECTS: usize = 3;
@@ -376,7 +375,24 @@ impl GithubApp {
     async fn mint(&self, installation: u64, now: Timestamp, access: Access) -> Result<Option<Minted>> {
         let jwt = self.jwt(now)?;
         let path = format!("/app/installations/{installation}/access_tokens");
-        let (status, body, _) = self.send(Method::POST, &path, &jwt, access.request().as_ref()).await?;
+        let request = match access {
+            Access::Full => None,
+            Access::Read => {
+                let at = format!("/app/installations/{installation}");
+                let (status, body) = self.call(Method::GET, &at, &jwt).await?;
+                if status == StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                if !status.is_success() {
+                    bail!(github_error(&Method::GET, &at, status, &body));
+                }
+                match Access::request(&body["permissions"]) {
+                    Some(r) => Some(r),
+                    None => bail!("the GitHub App's installation {installation} grants none of the read permissions"),
+                }
+            }
+        };
+        let (status, body, _) = self.send(Method::POST, &path, &jwt, request.as_ref()).await?;
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
