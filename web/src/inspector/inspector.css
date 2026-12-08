@@ -175,6 +175,24 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 .insp-depbtn:hover .insp-chip { border-color: var(--accent); }
 .insp-gone-dep { color: var(--fg-2); }
 .insp-detail { color: var(--fg-2); font: 400 11px/15px var(--mono); overflow-wrap: anywhere; }
+.insp-hold {
+  flex: none; padding: 0 5px; border: 1px solid var(--ochre-bd); border-radius: var(--r-sm);
+  background: var(--ochre-bg); color: var(--fg); font: 600 11px/16px var(--sans); white-space: nowrap;
+}
+.insp-tog {
+  display: inline; padding: 0; border: 0; background: none; color: var(--accent);
+  font: inherit; font-size: 12.5px; text-align: left; cursor: pointer;
+}
+.insp-tog::before { content: "\25B8"; display: inline-block; margin-right: 4px; transition: transform 120ms var(--ease-out); }
+.insp-tog[aria-expanded="true"]::before { transform: rotate(90deg); }
+.insp-tog:hover { text-decoration: underline; text-underline-offset: 2px; }
+.insp-sug { display: grid; gap: 6px; justify-items: start; min-width: 0; padding-top: 6px; border-top: 1px solid var(--border); }
+.insp-sug > .insp-tog { color: var(--fg-2); font-weight: 600; }
+.insp-sug-body { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.insp-sug-body > div { display: grid; gap: 6px; min-width: 0; }
+.insp-sug-list { display: grid; gap: 4px; min-width: 0; }
+.insp-sug-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: 13px; line-height: 18px; }
+.insp-why { color: var(--fg-2); }
 
 .insp-down { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 18px; }
 .insp-down th { padding: 4px 8px; text-align: left; color: var(--fg-2); font: 600 11px/15px var(--sans); border-bottom: 1px solid var(--border); }

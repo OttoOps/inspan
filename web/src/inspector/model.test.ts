@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { Ticket } from "../panes/tickets";
-import { ticketPr } from "./model";
+import type { BlockedIssue } from "../api/generated/BlockedIssue";
+import type { GraphEdge } from "../api/generated/GraphEdge";
+import type { GraphNode } from "../api/generated/GraphNode";
+import { FlowIndex } from "../panes/needs";
+import { dispatchOf, type Ticket } from "../panes/tickets";
+import { boardState, flowView } from "../test/fixtures";
+import { node, NOW } from "../test/tickets";
+import { ctxOf, depsOf, laneSaid, SHOWN_SUGGESTIONS, ticketPr, type Deps } from "./model";
 
 const pr = (n: number) => ({ url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" });
 
@@ -23,5 +29,144 @@ describe("ticketPr", () => {
   it("falls back to the ticket's own pull request", () => {
     expect(ticketPr(t, null)?.number).toBe(81);
     expect(ticketPr(t, null, "https://example.test/not-a-change")).toBeNull();
+  });
+});
+
+const id = (n: number) => `acme/widgets#${n}`;
+const free = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, ...over });
+const fc = (a: number, b: number, files: string[]): GraphEdge => ({ from: id(a), to: id(b), kind: "fileConflict", source: "code", files });
+const cd = (a: number, b: number): GraphEdge => ({ from: id(a), to: id(b), kind: "codeDep", source: "code", modules: [`mod${b}`] });
+
+function held(n: number, by: number[]): BlockedIssue {
+  return {
+    repo: "acme/widgets",
+    number: n,
+    label: `widgets#${n}`,
+    url: `https://github.com/acme/widgets/issues/${n}`,
+    title: `Issue ${n}`,
+    blockers: [],
+    moreBlockers: false,
+    external: false,
+    fileConflicts: by.map((b) => ({ repo: "acme/widgets", number: b, label: `widgets#${b}`, url: `https://github.com/acme/widgets/issues/${b}`, files: ["src/a.rs"] })),
+    priority: null,
+    milestone: null,
+    createdAt: "2026-12-01T00:00:00Z",
+    parent: null,
+    unblockedBy: [],
+  };
+}
+
+function deps(nodes: GraphNode[], edges: GraphEdge[], at: number, blocked: BlockedIssue[] = []): Deps {
+  const view = flowView({ graph: { nodes, edges, warnings: [] }, blocked });
+  const board = boardState({ flow: true, tree: [] });
+  const fx = new FlowIndex(view);
+  const d = dispatchOf(board.tree, board.cards, fx, { stallThresholdMins: board.stallThresholdMins, now: NOW });
+  return depsOf(fx.nodes.get(id(at))!, ctxOf(board, fx, d, NOW));
+}
+
+const ids = (list: readonly { id: string }[]) => list.map((e) => e.id);
+
+describe("depsOf", () => {
+  it("keeps real links on top and moves guesses into suggestions", () => {
+    const nodes = [
+      free(50, { blockedBy: [id(9), id(10), id(14)], parent: id(11) }),
+      free(9, { unlocks: [id(50)] }),
+      free(10),
+      free(11),
+      node(12, null),
+      free(13, { flowList: "queue" }),
+      free(14, { state: "closed" }),
+    ];
+    const edges: GraphEdge[] = [
+      { from: id(50), to: id(10), kind: "blockedBy", source: "body" },
+      { from: id(50), to: id(14), kind: "blockedBy", source: "body" },
+      { from: id(50), to: id(11), kind: "parent", source: "body" },
+      fc(50, 12, ["src/a.rs"]),
+      { from: id(50), to: id(13), kind: "codeDep", source: "code", symbols: ["parse"] },
+    ];
+    const d = deps(nodes, edges, 50);
+    expect(d.rows.map((r) => [r.key, ids(r.list), r.list.map((e) => e.tag)])).toEqual([
+      ["blockedBy", [id(9), id(10)], ["", "from issue text"]],
+      ["parent", [id(11)], ["from issue text"]],
+    ]);
+    expect(d.suggested.total).toBe(3);
+    expect(d.suggested.shown.map((e) => [e.act, e.id, e.why])).toEqual([
+      ["fileConflict", id(12), "Edits the same files"],
+      ["codeDep", id(13), "This issue uses its code"],
+    ]);
+    expect(d.suggested.shown[1]?.noun).toBe("code reference");
+    expect(d.suggested.rest.map((e) => [e.act, e.id, e.why, e.tag])).toEqual([["blockedBy", id(14), "Closed blocker, from issue text", ""]]);
+    expect(d.suggested.said).toBe(
+      "These links come from shared files, code references and the issue text. Only a file overlap can hold this issue back, and only with file-conflict serialization on: then this issue waits while the other one runs, and the flow queue never offers or launches the two together.",
+    );
+    expect(deps([free(50), free(13)], [cd(13, 50)], 50).suggested.shown.concat(deps([free(50), free(13)], [cd(13, 50)], 50).suggested.rest).map((e) => [e.act, e.id, e.why])).toEqual([["codeDepBy", id(13), "Uses this issue's code"]]);
+    expect(deps([free(50), free(13)], [cd(50, 13)], 50).suggested.said).toBe("These links come from code references. They do not affect launching.");
+  });
+
+  it("keeps a sub-issue whose primary parent is elsewhere out of the top group", () => {
+    const nodes = [free(60, { subIssues: [id(61), id(62)] }), free(61, { parent: id(70) }), free(62, { parent: id(60) }), free(70)];
+    const edges: GraphEdge[] = [
+      { from: id(61), to: id(60), kind: "parent", source: "body" },
+      { from: id(62), to: id(60), kind: "parent", source: "body" },
+    ];
+    const d = deps(nodes, edges, 60);
+    expect(d.rows.map((r) => [r.key, ids(r.list)])).toEqual([["subIssues", [id(62)]]]);
+    expect(d.suggested.rest.map((e) => [e.act, e.id, e.why])).toEqual([["subIssues", id(61), "Also listed here in the issue text"]]);
+    expect(d.suggested.said).toBe("These links come from the issue text. They hold nothing back from launching. A sub-issue listed in the issue text still joins a run launched from this epic.");
+  });
+
+  it("marks a file conflict that holds the issue and keeps it on top", () => {
+    const nodes = [free(50), node(1, null), free(2)];
+    const edges = [fc(1, 50, ["src/a.rs"]), fc(50, 2, ["src/a.rs"])];
+    const d = deps(nodes, edges, 50, [held(50, [1])]);
+    expect(d.rows.map((r) => [r.key, r.name, r.list.map((e) => [e.id, e.hold])])).toEqual([["fileConflict", "File conflict", [[id(1), "holds"]]]]);
+    expect(ids(d.suggested.rest)).toEqual([id(2)]);
+    expect(d.suggested.shown).toEqual([]);
+
+    const running = deps([node(50, null), free(2)], [fc(50, 2, ["src/a.rs"])], 50, [held(2, [50])]);
+    expect(running.rows.map((r) => r.list.map((e) => [e.id, e.hold]))).toEqual([[[id(2), "waits"]]]);
+    expect(running.suggested.total).toBe(0);
+  });
+
+  it("folds hub files, ranks running before queued and counts the rest", () => {
+    const hub = Array.from({ length: 20 }, (_, i) => 100 + i);
+    const code = Array.from({ length: 8 }, (_, i) => 200 + i);
+    const nodes = [free(50, { blockedBy: [id(9)] }), free(9), node(1, null), free(2, { flowList: "queue" }), ...hub.map((n) => free(n)), ...code.map((n) => free(n))];
+    const edges = [
+      ...hub.map((n) => fc(50, n, ["src/board.rs", "src/web.rs"])),
+      fc(50, 2, ["src/board.rs", "src/y.rs"]),
+      fc(1, 50, ["src/board.rs", "src/x.rs"]),
+      ...code.map((n) => cd(50, n)),
+    ];
+    const d = deps(nodes, edges, 50);
+    expect(d.rows.flatMap((r) => r.list)).toHaveLength(1);
+    expect(d.suggested.total).toBe(30);
+    expect(ids(d.suggested.shown)).toEqual([id(1), id(2)]);
+    expect(ids(d.suggested.rest)).toEqual(code.map(id));
+    expect(d.suggested.hub?.files).toEqual(["src/board.rs", "src/web.rs"]);
+    expect(ids(d.suggested.hub?.list ?? [])).toEqual(hub.map(id));
+    expect(d.suggested.shown[0]?.items).toEqual(["src/board.rs", "src/x.rs"]);
+  });
+
+  it("counts hub files within the inspected issue's repository", () => {
+    const other = (r: string, n: number) => ({ ...free(n), id: `acme/${r}#${n}`, repo: `acme/${r}` });
+    const far = ["a", "b", "c"].flatMap((r) => [other(r, 1), other(r, 2)]);
+    const edges = [fc(50, 1, ["src/index.ts"]), ...["a", "b", "c"].map((r): GraphEdge => ({ from: `acme/${r}#1`, to: `acme/${r}#2`, kind: "fileConflict", source: "code", files: ["src/index.ts"] }))];
+    const d = deps([free(50), node(1, null), ...far], edges, 50);
+    expect(d.suggested.hub).toBeNull();
+    expect(ids(d.suggested.shown)).toEqual([id(1)]);
+  });
+
+  it("caps the shown suggestions", () => {
+    const live = Array.from({ length: SHOWN_SUGGESTIONS + 2 }, (_, i) => 300 + i);
+    const d = deps([free(50), ...live.map((n) => node(n, null))], live.map((n) => cd(50, n)), 50);
+    expect(ids(d.suggested.shown)).toEqual(live.slice(0, SHOWN_SUGGESTIONS).map(id));
+    expect(ids(d.suggested.rest)).toEqual(live.slice(SHOWN_SUGGESTIONS).map(id));
+  });
+
+  it("says the track in plain words", () => {
+    expect(laneSaid(free(1, { track: "board-ux", trackBy: "label" }))).toBe("Track: board-ux.");
+    expect(laneSaid(free(1, { track: "epic-a", trackBy: "epic" }))).toBe("Track: epic-a, grouped by its parent epic.");
+    expect(laneSaid(free(1, { track: "", trackBy: "none" }))).toBe("");
   });
 });
