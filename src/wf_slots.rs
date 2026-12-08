@@ -645,6 +645,15 @@ impl Wf {
                 }
                 if let Some(free) = &free {
                     hold_to_credential_free(&mut out["model"], free, &full_caps);
+                    let sel = out["model"]["modelSelection"].clone();
+                    if let Some(pool) = sel["pool"].as_str()
+                        && let Err(e) = self
+                            .could_pick(pool, sel["avoidDriver"].as_str(), sel["avoidFamily"].as_str(), Some(free))
+                            .await
+                    {
+                        out["model"]["modelSelection"] = Value::Null;
+                        out["model"]["problem"] = json!(format!("{e:#}"));
+                    }
                     out["reviewerInstances"] = json!(free);
                 }
                 if profiled {

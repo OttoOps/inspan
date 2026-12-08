@@ -191,6 +191,8 @@ pub enum Policy {
 
 #[cfg(target_os = "macos")]
 const POLICY_FILE: &str = "/Library/Application Support/T3Code/policy.json";
+#[cfg(windows)]
+const POLICY_FILE: &str = r"C:\Program Files\T3Code\policy.json";
 #[cfg(not(any(windows, target_os = "macos")))]
 const POLICY_FILE: &str = "/etc/t3code/policy.json";
 #[cfg(target_os = "macos")]
@@ -202,28 +204,25 @@ pub fn managed_policy() -> Policy {
         let key = r"HKLM\SOFTWARE\Policies\T3Tools\T3Code";
         let status = Command::new("reg").args(["query", key]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         match status.map(|s| s.code()) {
-            Ok(Some(1)) => Policy::None,
-            Ok(Some(0)) => Policy::Unreadable(format!("registry key {key}")),
-            _ => Policy::Unreadable(format!("registry key {key}, which inspan cannot check")),
+            Ok(Some(1)) => {}
+            Ok(Some(0)) => return Policy::Unreadable(format!("registry key {key}")),
+            _ => return Policy::Unreadable(format!("registry key {key}, which inspan cannot check")),
         }
     }
-    #[cfg(not(windows))]
-    {
-        #[cfg(target_os = "macos")]
-        if Path::new(POLICY_PROFILE).exists() {
-            return Policy::Unreadable(POLICY_PROFILE.into());
-        }
-        match std::fs::read_to_string(POLICY_FILE) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::None,
+    #[cfg(target_os = "macos")]
+    if Path::new(POLICY_PROFILE).exists() {
+        return Policy::Unreadable(POLICY_PROFILE.into());
+    }
+    match std::fs::read_to_string(POLICY_FILE) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Policy::None,
+        Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(doc) if doc["settings"].get("providerInstances").is_some() => {
+                Policy::Unreadable(format!("{POLICY_FILE}, whose settings set providerInstances"))
+            }
+            Ok(doc) => Policy::Doc(doc),
             Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
-            Ok(text) => match serde_json::from_str::<Value>(&text) {
-                Ok(doc) if doc["settings"].get("providerInstances").is_some() => {
-                    Policy::Unreadable(format!("{POLICY_FILE}, whose settings set providerInstances"))
-                }
-                Ok(doc) => Policy::Doc(doc),
-                Err(e) => Policy::Unreadable(format!("{POLICY_FILE} ({e})")),
-            },
-        }
+        },
     }
 }
 

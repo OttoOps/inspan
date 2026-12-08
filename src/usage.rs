@@ -24,6 +24,10 @@ pub trait UsageSource: Send + Sync {
     fn instance_settings(&self) -> Value {
         Value::Null
     }
+
+    fn settings_are_the_servers(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,11 +45,12 @@ pub trait DriverUsage: Send + Sync {
 pub struct T3Usage {
     settings: PathBuf,
     drivers: BTreeMap<String, Arc<dyn DriverUsage>>,
+    local: bool,
 }
 
 impl T3Usage {
     pub fn new(settings: PathBuf) -> T3Usage {
-        T3Usage { settings, drivers: BTreeMap::new() }
+        T3Usage { settings, drivers: BTreeMap::new(), local: false }
     }
 
     pub fn with(mut self, driver: &str, source: Arc<dyn DriverUsage>) -> T3Usage {
@@ -55,8 +60,9 @@ impl T3Usage {
 
     pub fn production() -> T3Usage {
         let settings = crate::t3_http::t3_home().join("userdata").join("settings.json");
-        T3Usage::new(settings)
-            .with(crate::claude_usage::DRIVER, Arc::new(crate::claude_usage::ClaudeUsage::production()))
+        let usage = T3Usage::new(settings)
+            .with(crate::claude_usage::DRIVER, Arc::new(crate::claude_usage::ClaudeUsage::production()));
+        T3Usage { local: true, ..usage }
     }
 
     fn instances(&self) -> Result<Value> {
@@ -87,6 +93,10 @@ impl UsageSource for T3Usage {
             });
             Ok(futures_util::future::join_all(reads).await.into_iter().flatten().collect())
         })
+    }
+
+    fn settings_are_the_servers(&self) -> bool {
+        !self.local || crate::t3_http::settings_are_the_servers()
     }
 
     fn instance_settings(&self) -> Value {
