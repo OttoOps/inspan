@@ -106,6 +106,22 @@ async fn settle_done_reaches_a_closed_ask_behind_eight_open_ones() {
 }
 
 #[tokio::test]
+async fn an_ask_thread_in_a_background_wait_is_running_not_waiting_for_input() {
+    let h = H::new();
+    let a = h.app.wf.ask("What is running?").await.unwrap();
+    let thread = a["thread"].as_str().unwrap().to_string();
+    h.fake.update(
+        &thread,
+        json!({"status": "waiting", "pendingRequestCount": 0, "pendingBackgroundTasks": [{"id": "b1"}]}),
+    );
+    h.app.wf.check_asks(None).await.unwrap();
+    assert_eq!(h.app.store.ask_get(1).unwrap().unwrap().1["status"], "running");
+    h.fake.update(&thread, json!({"pendingRequestCount": 1}));
+    h.app.wf.check_asks(None).await.unwrap();
+    assert_eq!(h.app.store.ask_get(1).unwrap().unwrap().1["status"], "waiting");
+}
+
+#[tokio::test]
 async fn the_state_carries_the_undo_secs_setting() {
     let config = Config::from_value(json!({"board": {"undoSecs": 7}})).unwrap();
     let s = start(H::build(Vec::new(), config)).await;
