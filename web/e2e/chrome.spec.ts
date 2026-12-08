@@ -286,3 +286,65 @@ for (const theme of THEMES) {
     expect(await contrast(nav.locator('[aria-current="page"] .side-label'))).toBeGreaterThanOrEqual(4.5);
   });
 }
+
+test.describe("icon toolbar", () => {
+  const tools = ["Ask", "Launch", "Edit layout"] as const;
+
+  test("draws Ask, Launch and Edit layout as icons with a tooltip that names the shortcut", async ({ page, isMobile }) => {
+    test.skip(isMobile, "hovers with a mouse");
+    await open(page);
+    for (const name of tools) {
+      const b = page.locator(".top").getByRole("button", { name, exact: true });
+      await expect(b.locator(".icon-btn-text")).toBeHidden();
+      expect((await b.boundingBox())!.width).toBeLessThanOrEqual(34);
+    }
+    const ask = page.locator(".top").getByRole("button", { name: "Ask", exact: true });
+    await ask.hover();
+    const tip = ask.locator("xpath=..").locator(".icon-btn-tip");
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveText("Aska");
+    const t = (await tip.boundingBox())!;
+    expect(t.y).toBeGreaterThanOrEqual((await ask.boundingBox())!.y);
+    expect(t.x + t.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  });
+
+  test("keeps an open tooltip inside the viewport when its name changes", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a desktop keyboard");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await open(page);
+    const theme = page.locator(".top").getByRole("button", { name: /^Theme: Dark/ });
+    await theme.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(theme).toBeFocused();
+    await page.keyboard.press("t");
+    const tip = page.locator(".top .icon-btn-tip", { hasText: "Theme: Light" });
+    await expect(tip).toBeVisible();
+    const t = (await tip.boundingBox())!;
+    expect(t.x + t.width).toBeLessThanOrEqual(1280);
+  });
+
+  test("shows the toolbar words with text labels on, at every width and after a reload", async ({ page }) => {
+    await open(page);
+    await page.getByRole("button", { name: "Show text labels" }).click();
+    for (const width of [1800, 1600, 1150, 1100, 800, 700, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const name of width > 720 ? tools : tools.filter((t) => t !== "Edit layout")) {
+        const text = page.locator(".top").getByRole("button", { name, exact: true }).locator(".icon-btn-text");
+        await expect(text, `${name} at ${width}`).toBeVisible();
+        expect((await text.boundingBox())!.width, `${name} at ${width}`).toBeGreaterThan(8);
+      }
+      const words = page.locator(".top .hbtn .hl");
+      expect(await words.count()).toBeGreaterThan(0);
+      for (const w of await words.all()) expect((await w.boundingBox())!.width, `${await w.textContent()} at ${width}`).toBeGreaterThan(8);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), `page width at ${width}`).toBeLessThanOrEqual(width);
+      for (const b of await page.locator(".top button:visible").all()) {
+        const r = (await b.boundingBox())!;
+        expect(r.x, `${await b.getAttribute("aria-label")} left at ${width}`).toBeGreaterThanOrEqual(0);
+        expect(r.x + r.width, `${await b.getAttribute("aria-label")} right at ${width}`).toBeLessThanOrEqual(width);
+      }
+    }
+    await page.reload();
+    await expect(page.locator(".top").getByRole("button", { name: "Launch", exact: true }).locator(".icon-btn-text")).toBeVisible();
+  });
+});

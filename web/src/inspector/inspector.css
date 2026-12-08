@@ -55,6 +55,8 @@
 a.insp-btn, a.insp-btn:hover { color: var(--fg); text-decoration: none; }
 .insp-btn:hover { background: var(--surface-hover); }
 .insp-btn[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
+.insp-btn.insp-ic { width: 32px; padding: 0; }
+:root[data-labels="on"] .insp-btn.insp-ic { width: auto; padding: 0 12px; }
 .insp-btn.insp-quiet { height: 26px; padding: 0 8px; border-color: transparent; background: transparent; color: var(--fg-2); font-size: 12px; }
 .insp-btn.insp-quiet:hover { background: var(--surface-hover); color: var(--fg); }
 .insp-btn.insp-need { height: 26px; background: var(--ochre-bg); border-color: var(--ochre-bd); color: var(--ochre-text); font-weight: 700; }
@@ -305,6 +307,7 @@ button.insp-rc-sum:hover { text-decoration: underline; text-underline-offset: 2p
 }
 @media (pointer: coarse) {
   .insp-btn, .insp-top .insp-btn { min-height: 44px; height: auto; }
+  .insp-btn.insp-ic { min-width: 44px; }
   .insp-btn.insp-quiet, .insp-btn.insp-sm { min-height: 44px; }
   .insp-act { min-height: 36px; height: auto; }
   .insp-split { height: 32px; border-radius: 16px; }

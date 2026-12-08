@@ -400,7 +400,7 @@ describe("Inspector drawer", () => {
       const needs = within(d).getByRole("region", { name: /Needs you/ });
       const full = within(needs).getByRole("button", { name: "Full message for card c1 widgets#12" });
       expect(full).toHaveAttribute("aria-haspopup", "dialog");
-      expect(full.nextElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
+      expect(full.closest(".icon-btn-wrap")?.nextElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
       await user.click(full);
       await settle();
       const msg = screen.getByRole("dialog", { name: "widgets#12" });
@@ -418,7 +418,7 @@ describe("Inspector drawer", () => {
       await user.click(screen.getByRole("button", { name: "card c5" }));
       const acts = within(drawer()).getByRole("group", { name: "Actions" });
       const full = within(acts).getByRole("button", { name: "Full message for card c5 gizmo#5" });
-      expect(full.nextElementSibling).toHaveAccessibleName("Go to card c5 gizmo#5 in Needs you");
+      expect(full.closest(".icon-btn-wrap")?.nextElementSibling).toHaveAccessibleName("Go to card c5 gizmo#5 in Needs you");
       await user.click(full);
       await settle();
       expect(screen.getByRole("dialog", { name: "gizmo#5" })).toBeInTheDocument();

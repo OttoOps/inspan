@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { changeNum, changeRef, forgeTag } from "../forge";
+import { IconButton } from "../layout/IconButton";
+import type { IconName } from "../layout/icons";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
@@ -193,22 +195,24 @@ function actionKey(a: TicketAction): string {
   return "label" in a ? `${a.kind}:${a.label}` : `${a.kind}:${a.thread}`;
 }
 
+const ACT_ICON: Record<TicketAction["kind"], IconName> = { pause: "pause", resume: "resume", close: "close", retry: "retry", drop: "drop", settle: "clear", restore: "retry" };
+
 function ActBtn({ action, label, aria, ctx }: { action: TicketAction; label: string; aria: string; ctx: RowCtx }) {
   const key = actionKey(action);
   const busy = ctx.busy.has(key);
   return (
-    <button
-      type="button"
+    <IconButton
+      icon={ACT_ICON[action.kind]}
+      label={label}
+      name={aria}
+      small
       className="ix-act"
       data-act={action.kind}
-      aria-label={aria}
       aria-disabled={busy || undefined}
       onClick={() => {
         if (!busy) ctx.act(key, action, aria);
       }}
-    >
-      {label}
-    </button>
+    />
   );
 }
 
