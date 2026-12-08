@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
@@ -7,6 +7,7 @@ import { Initiatives } from "../panes/Initiatives";
 import { IssuesInProgress } from "../panes/IssuesInProgress";
 import { isInspected, useInspector, type InspectTarget } from "../panes/inspect";
 import { modalOpen } from "../shell/keys";
+import { stubShowModal } from "../test/dialog";
 import { boardState, card, newIssue } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { InspectorDrawer } from "./InspectorDrawer";
@@ -256,6 +257,70 @@ describe("Inspector drawer", () => {
     await user.click(within(needs).getByRole("button", { name: "Go to card c1 widgets#12 in Needs you" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(goToCard).toHaveBeenCalledWith("c1");
+  });
+
+  describe("Full message", () => {
+    let unstub: () => void = () => {};
+    beforeEach(() => {
+      unstub = stubShowModal();
+    });
+    afterEach(() => unstub());
+
+    it("opens the full message over the drawer from a card under its ticket, and Escape closes only the dialog", async () => {
+      const tree = [ticket(12, { status: "idle" })];
+      const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+      const { user, api } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+      await user.click(screen.getByRole("button", { name: "card c1" }));
+      const d = screen.getByRole("dialog", { name: "Ticket 12" });
+      const needs = within(d).getByRole("region", { name: /Needs you/ });
+      const full = within(needs).getByRole("button", { name: "Full message for card c1 widgets#12" });
+      expect(full).toHaveAttribute("aria-haspopup", "dialog");
+      expect(full.nextElementSibling).toHaveAccessibleName("Go to card c1 widgets#12 in Needs you");
+      await user.click(full);
+      await settle();
+      const msg = screen.getByRole("dialog", { name: "widgets#12" });
+      expect(api.message).toHaveBeenCalledWith("m1");
+      expect(within(msg).getByRole("heading", { level: 2 })).toHaveFocus();
+      fireEvent.keyDown(msg, { key: "Escape" });
+      expect(screen.queryByRole("dialog", { name: "widgets#12" })).toBeNull();
+      expect(screen.getByRole("dialog", { name: "Ticket 12" })).toBeInTheDocument();
+      expect(full).toHaveFocus();
+    });
+
+    it("opens the full message from a card shown on its own", async () => {
+      const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Review https://github.com/acme/gizmo/pull/9 please" });
+      const { user } = await mount({ cards: [c] }, { openers: [[{ kind: "card", key: "c5" }, "card c5"]] });
+      await user.click(screen.getByRole("button", { name: "card c5" }));
+      const acts = within(drawer()).getByRole("group", { name: "Actions" });
+      const full = within(acts).getByRole("button", { name: "Full message for card c5 gizmo#5" });
+      expect(full.nextElementSibling).toHaveAccessibleName("Go to card c5 gizmo#5 in Needs you");
+      await user.click(full);
+      await settle();
+      expect(screen.getByRole("dialog", { name: "gizmo#5" })).toBeInTheDocument();
+      await user.click(within(screen.getByRole("dialog", { name: "gizmo#5" })).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("dialog", { name: "gizmo#5" })).toBeNull();
+      expect(full).toHaveFocus();
+    });
+
+    it("offers no Full message on a card the drawer kept after it resolved", async () => {
+      const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Review https://github.com/acme/gizmo/pull/9 please" });
+      const { user, emit } = await mount({ cards: [c] }, { openers: [[{ kind: "card", key: "c5" }, "card c5"]] });
+      await user.click(screen.getByRole("button", { name: "card c5" }));
+      expect(within(drawer()).getByRole("button", { name: "Full message for card c5 gizmo#5" })).toBeInTheDocument();
+      await emit(boardState({ cards: [], rev: 2 }));
+      expect(within(drawer()).getByRole("button", { name: "Go to card c5 gizmo#5 in Needs you" })).toHaveAttribute("aria-disabled", "true");
+      expect(within(drawer()).queryByRole("button", { name: "Full message for card c5 gizmo#5" })).toBeNull();
+    });
+  });
+
+  it("closes the drawer before a full message it cannot show modally", async () => {
+    const c = card({ id: "c5", ticket: "elsewhere", label: "gizmo#5", text: "Review please" });
+    const { user } = await mount({ cards: [c] }, { openers: [[{ kind: "card", key: "c5" }, "card c5"]] });
+    await user.click(screen.getByRole("button", { name: "card c5" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Full message for card c5 gizmo#5" }));
+    await settle();
+    expect(screen.queryByRole("dialog", { name: "gizmo#5" })).toBeInTheDocument();
+    expect(document.querySelector(".insp")).toBeNull();
   });
 
   it("shows a card whose ticket is not on the board at the card level", async () => {

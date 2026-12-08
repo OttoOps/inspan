@@ -10,6 +10,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { LayoutClient } from "../api/layouts";
+import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, type InspectTarget } from "../panes/inspect";
 import { PaneMemoryProvider } from "../panes/memory";
 import type { Ticket, TreePr, TreeWorker } from "../panes/tickets";
@@ -142,7 +143,9 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
   render(
     <BoardStoreProvider store={store}>
       <InspectProvider onInspect={(t) => inspected.push(t)}>
-        <PaneMemoryProvider>{ui}</PaneMemoryProvider>
+        <FullProvider>
+          <PaneMemoryProvider>{ui}</PaneMemoryProvider>
+        </FullProvider>
       </InspectProvider>
     </BoardStoreProvider>,
   );

@@ -57,6 +57,8 @@ export function knownCardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | 
   return null;
 }
 
+export const cardName = (c: Pick<PlacedCard, "id" | "label">) => (c.label ? `${c.id} ${c.label}` : c.id);
+
 export function cardWord(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
   return knownCardWord(card) ?? (card.kind === "gate" ? "Gate" : cap(card.kind));
 }

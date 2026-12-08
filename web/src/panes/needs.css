@@ -65,8 +65,6 @@
   align-self: stretch; overflow: hidden; overflow-wrap: anywhere;
   color: var(--fg-2); font-size: 13px; line-height: 18px;
 }
-.nc-full { padding: 0; border: 0; background: none; color: var(--accent); font: 13px/18px var(--sans); cursor: pointer; }
-.nc-full:hover { text-decoration: underline; }
 
 .nc-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -95,6 +93,10 @@
 .nc-age { color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; }
 .nc-more { position: relative; display: inline-flex; }
 .nc-btn.nc-dots { width: 32px; padding: 0; font-size: 16px; }
+.nc-btn.nc-full { margin-left: -6px; padding: 0 6px; }
+@media (pointer: coarse) {
+  .nc-btn.nc-full { min-width: 44px; min-height: 44px; }
+}
 .nc-menu {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 20;
   display: grid; min-width: min(220px, 100cqi); max-width: 100cqi; padding: 4px;

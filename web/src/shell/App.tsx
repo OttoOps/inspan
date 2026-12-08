@@ -8,6 +8,7 @@ import { PaneNavContext, PaneNavHost, PaneNavHostContext } from "../layout/nav";
 import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/rowNav";
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
+import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { useShowFinished } from "../panes/Finished";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
@@ -518,6 +519,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
     <CardGo.Provider value={goToCard}>
       <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
+      <FullProvider>
       <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view} data-offline={paneOffline ? "" : undefined}>
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (
@@ -591,6 +593,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
         </PartGuard>
         <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
       </div>
+      </FullProvider>
       </TicketGo.Provider>
       </GoCheck.Provider>
     </CardGo.Provider>
