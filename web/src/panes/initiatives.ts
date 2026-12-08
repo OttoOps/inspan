@@ -10,6 +10,7 @@ export const HEALTH: Record<string, [Mark, string]> = {
   stalled: ["pause", "Stalled"],
   advancing: ["adv", "Advancing"],
   idle: ["idle", "Idle"],
+  done: ["idle", "Done"],
 };
 
 const TALLY: Record<string, string> = { idle: "idle", pause: "paused" };
