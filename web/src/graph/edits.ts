@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import type { EdgeEdit, EdgeReply, IssueEdit, IssueEditReply, OptInReply } from "../api/board";
+import { FLOW_FORGE } from "../forge";
 import { usePaneMemory } from "../panes/memory";
 import { edgeLabel } from "../panes/queue";
 import { useBoard, useBoardStore } from "../store/react";
@@ -118,7 +119,7 @@ export function useEdits(): Edits {
         if (!res) return { res, said: put(false, "Another graph change is still saving.") };
         if (res.ok) {
           const lbl = `“${res.label ?? ""}”`;
-          let text = res.status === "unchanged" ? `${lbl} is already ${on ? "on" : "off"} this issue.` : on ? `Added ${lbl} on GitHub.` : `Removed ${lbl} on GitHub.`;
+          let text = res.status === "unchanged" ? `${lbl} is already ${on ? "on" : "off"} this issue.` : on ? `Added ${lbl} on ${FLOW_FORGE.name}.` : `Removed ${lbl} on ${FLOW_FORGE.name}.`;
           if (res.refreshError) text += ` Refreshing the graph failed: ${res.refreshError}`;
           return { res, said: put(!res.refreshError, text) };
         }

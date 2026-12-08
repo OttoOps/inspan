@@ -3,6 +3,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { GraphWarning } from "../api/generated/GraphWarning";
+import { FLOW_FORGE } from "../forge";
 import { ticketIssueKey, ticketNode, type GNode } from "../inspector/model";
 import { fileConflictDetail, prStackDetail } from "../panes/queue";
 import type { Ticket } from "../panes/tickets";
@@ -172,7 +173,7 @@ export function edgeTooltip(e: GraphEdge): string {
     const d = codeDepDetail(e, 6);
     return d ? `Code dependency hint (code): ${d}` : "Code dependency hint (code)";
   }
-  return `${e.kind === "blockedBy" ? "Blocked by" : "Parent"}${source === "body" ? " (parsed from body)" : source === "github" ? " (GitHub)" : ` (${source})`}`;
+  return `${e.kind === "blockedBy" ? "Blocked by" : "Parent"}${source === "body" ? " (parsed from body)" : source === "github" ? ` (${FLOW_FORGE.name})` : ` (${source})`}`;
 }
 
 export interface Marks {
@@ -239,7 +240,7 @@ export function epicRef(n: GNode | GraphNode, nodes: ReadonlyMap<string, GNode> 
 }
 
 export function graphNote(mode: GraphMode, lanes: number, failed: boolean): string {
-  if (mode === "tickets") return "No GitHub repositories found for the graph, so this shows the open tickets with no links, one lane per repository.";
+  if (mode === "tickets") return `No ${FLOW_FORGE.name} repositories found for the graph, so this shows the open tickets with no links, one lane per repository.`;
   if (mode === "loading") return "Reading the dependency graph. Until it loads, this shows the open tickets, one lane per repository.";
   if (mode === "error") return "Could not read the dependency graph, so this shows the open tickets, one lane per repository.";
   const said = `${lanes} lane${lanes === 1 ? "" : "s"} by track, epic, milestone or links. Hover or focus an issue to trace it, or click it to pin the trace.`;
@@ -330,7 +331,7 @@ export interface EdgeAct {
   review: boolean;
 }
 
-const BLOCK_ON_GH = "Make blocker on GitHub";
+const BLOCK_ON_GH = `Make blocker on ${FLOW_FORGE.name}`;
 const IGNORE = "Ignore (board only)";
 
 export function edgeActs(tup: EdgeTuple | null, src: string, label: string, name: (id: string) => string): EdgeAct[] {
@@ -340,27 +341,27 @@ export function edgeActs(tup: EdgeTuple | null, src: string, label: string, name
   const toLbl = name(tup.to);
   const holds = tup.kind === "blockedBy" || tup.kind === "fileConflict";
   const ignore = (aria: string, title: string, what: string) =>
-    act("dismiss", aria, title, IGNORE, what, false, `Board only: GitHub is not changed.${holds ? " Launch readiness skips an ignored link." : ""}`);
+    act("dismiss", aria, title, IGNORE, what, false, `Board only: ${FLOW_FORGE.name} is not changed.${holds ? " Launch readiness skips an ignored link." : ""}`);
   if (src === "body") {
     const dir = tup.kind === "parent" ? `set ${toLbl} as parent of ${fromLbl}` : `mark ${fromLbl} blocked by ${toLbl}`;
     return [
-      act("confirm", `Confirm inferred ${tup.kind} link: ${dir}`, `Confirm: ${dir} on GitHub`, tup.kind === "parent" ? "Set parent on GitHub" : BLOCK_ON_GH, dir),
+      act("confirm", `Confirm inferred ${tup.kind} link: ${dir}`, `Confirm: ${dir} on ${FLOW_FORGE.name}`, tup.kind === "parent" ? `Set parent on ${FLOW_FORGE.name}` : BLOCK_ON_GH, dir),
       ignore(`Dismiss inferred ${tup.kind} link with ${label}`, "Dismiss inferred edge", `inferred ${tup.kind} link with ${label}`),
     ];
   }
   if (src === "code" && tup.kind === "fileConflict") {
     const dir = `mark ${tup.from} blocked by ${tup.to}`;
     return [
-      act("confirm", `Confirm fileConflict: ${dir}`, `Review and confirm: ${dir} on GitHub`, "Review blocker for GitHub", `mark ${fromLbl} blocked by ${toLbl}`, true),
+      act("confirm", `Confirm fileConflict: ${dir}`, `Review and confirm: ${dir} on ${FLOW_FORGE.name}`, `Review blocker for ${FLOW_FORGE.name}`, `mark ${fromLbl} blocked by ${toLbl}`, true),
       ignore(`Dismiss advisory fileConflict with ${label}`, "Dismiss advisory edge", `file overlap with ${label}`),
     ];
   }
   if (src === "code" && tup.kind === "codeDep") {
     const dir = `mark ${fromLbl} blocked by ${toLbl}`;
-    return [act("confirm", `Confirm codeDep: ${dir}`, `Confirm: ${dir} on GitHub`, BLOCK_ON_GH, dir), ignore(`Dismiss advisory codeDep with ${label}`, "Dismiss advisory edge", `code dependency with ${label}`)];
+    return [act("confirm", `Confirm codeDep: ${dir}`, `Confirm: ${dir} on ${FLOW_FORGE.name}`, BLOCK_ON_GH, dir), ignore(`Dismiss advisory codeDep with ${label}`, "Dismiss advisory edge", `code dependency with ${label}`)];
   }
   if (src === "github" && (tup.kind === "blockedBy" || tup.kind === "parent")) {
-    return [act("remove", `Remove GitHub ${tup.kind} link with ${label}`, "Remove native GitHub link", "Remove GitHub link", `${tup.kind === "parent" ? "parent" : "blocked-by"} link with ${label}`)];
+    return [act("remove", `Remove ${FLOW_FORGE.name} ${tup.kind} link with ${label}`, `Remove native ${FLOW_FORGE.name} link`, `Remove ${FLOW_FORGE.name} link`, `${tup.kind === "parent" ? "parent" : "blocked-by"} link with ${label}`)];
   }
   return [];
 }

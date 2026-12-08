@@ -1,3 +1,4 @@
+import { FLOW_FORGE } from "../forge";
 import {
   CONF_LEGACY,
   CONF_MEMBER_STATE,
@@ -257,9 +258,9 @@ export function flowReposNote(m: ConfModel): string {
   const explicit = getAt(m.draft ?? undefined, ["flow", "repos"]);
   if (Array.isArray(explicit) && explicit.length) return "Using the explicit repository list below instead of T3 project discovery.";
   const repos = discoveredRepos(m);
-  if (repos === null) return "By default, Flow discovers GitHub repositories from active T3 projects.";
+  if (repos === null) return `By default, Flow discovers ${FLOW_FORGE.name} repositories from active T3 projects.`;
   if (repos.length) return `Auto-discovering from active T3 projects: ${repos.join(", ")}.`;
-  return "Auto-discovering from active T3 projects (no GitHub remotes found yet).";
+  return `Auto-discovering from active T3 projects (no ${FLOW_FORGE.name} remotes found yet).`;
 }
 
 function flow(m: ConfModel): Item[] {
@@ -344,7 +345,7 @@ function flow(m: ConfModel): Item[] {
         text(sec, at("optIn", "label"), {
           label: "Opt-in label",
           placeholder: "All open issues",
-          help: "Only open issues with this GitHub label enter the queue, blocked, or skipped lists.",
+          help: `Only open issues with this ${FLOW_FORGE.name} label enter the queue, blocked, or skipped lists.`,
         }),
         text(sec, at("optIn", "milestone"), {
           label: "Opt-in milestone",

@@ -3,6 +3,7 @@ import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { onForge } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
@@ -135,7 +136,7 @@ function Row({ i, now, busy, act, arrive }: { i: NewIssueView; now: number; busy
       <div className="ni-1">
         <span className="ni-l" title={refOf(i)}>
           {gh ? (
-            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} on GitHub`}>
+            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
               {i.label}
             </a>
           ) : (
@@ -401,7 +402,7 @@ export function NewIssues() {
         label: `Actions for ${i.label}`,
         items: [
           { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect({ kind: "new", key: i.id }, opener) },
-          gh ? { id: "github", label: "Open on GitHub", href: gh, name: `Open issue ${i.label} on GitHub` } : null,
+          gh ? { id: "forge", label: `Open ${onForge(gh)}`, href: gh, name: `Open issue ${i.label} ${onForge(gh)}` } : null,
           th ? { id: "thread", label: "Open filing thread", href: th, thread: true, name: `Open the thread that filed ${i.label}` } : null,
           "sep",
           i.dismissed ? null : { id: "launch", label: L.launch, name: L.launchSaid, disabled: busy.includes(actKey(i.id, "launch")), run: () => act(i, "launch", L.launchSaid) },

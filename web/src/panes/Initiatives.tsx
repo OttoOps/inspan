@@ -1,5 +1,6 @@
 import { useMemo, type MouseEvent } from "react";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
+import { FLOW_FORGE } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { stamp } from "../shell/time";
 import { useBoard } from "../store/react";
@@ -110,7 +111,7 @@ export function Initiatives() {
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const { rows } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
-  const fresh = v && (v.stale || flow?.error) ? `GitHub sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
+  const fresh = v && (v.stale || flow?.error) ? `${FLOW_FORGE.name} sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
   const body = rows.filter((x) => !x.foot);
   const foot = rows.filter((x) => x.foot);
@@ -118,7 +119,7 @@ export function Initiatives() {
   return (
     <div className="ini-pane">
       {fresh ? (
-        <p className="ini-fresh" title={v?.syncedAt ? `Last GitHub sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
+        <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}
         </p>
       ) : null}

@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { SyncReply } from "../api/board";
 import type { GraphEdge } from "../api/generated/GraphEdge";
+import { FLOW_FORGE, onForge } from "../forge";
 import { graphState, graphTarget, graphTicket, isPendingNode, type Ctx } from "../inspector/model";
 import { isInspected, useInspector } from "../panes/inspect";
 import { Mark } from "../panes/Mark";
@@ -97,9 +98,9 @@ function syncSummary(res: SyncReply): { text: string; bad: boolean } {
   const total = res.total ?? 0;
   const links = (n: number) => `${n} parsed ${n === 1 ? "link" : "links"}`;
   if (!bad) {
-    if (synced && already) return { text: `Synced ${links(synced)} to GitHub (${already} already linked).`, bad };
-    if (synced) return { text: `Synced ${links(synced)} to GitHub.`, bad };
-    if (already) return { text: `All ${already} parsed ${already === 1 ? "link was" : "links were"} already linked on GitHub.`, bad };
+    if (synced && already) return { text: `Synced ${links(synced)} to ${FLOW_FORGE.name} (${already} already linked).`, bad };
+    if (synced) return { text: `Synced ${links(synced)} to ${FLOW_FORGE.name}.`, bad };
+    if (already) return { text: `All ${already} parsed ${already === 1 ? "link was" : "links were"} already linked on ${FLOW_FORGE.name}.`, bad };
     return { text: "No parsed links needed syncing.", bad };
   }
   if (res.refreshError && !failed) return { text: `Synced ${links(synced)}, but refreshing the graph failed.`, bad };
@@ -336,7 +337,7 @@ export function GraphPane() {
 
   const pick = useCallback(
     (id: string, how: "toggle" | "range") => {
-      if (!selectable(nodes.get(id))) return setSaid(`${label(id)} cannot be selected: it is not a GitHub issue.`);
+      if (!selectable(nodes.get(id))) return setSaid(`${label(id)} cannot be selected: it is not a ${FLOW_FORGE.name} issue.`);
       const next = how === "toggle" ? toggleSel(picked, id) : rangeSel(picked, shown.lay, nodes, anchor, id);
       setSel(next);
       if (how === "toggle") setAnchor(id);
@@ -495,7 +496,7 @@ export function GraphPane() {
         items: [
           { id: "inspect", label: "Inspect", run: () => open(id, el) },
           flat && selectable(n) ? { id: "select", label: isSel ? "Deselect" : picked.length ? "Add to selection" : "Select", run: () => pick(id, "toggle") } : null,
-          u ? { id: "github", label: "Open on GitHub", href: u, name: `Open issue ${name} on GitHub` } : null,
+          u ? { id: "forge", label: `Open ${onForge(u)}`, href: u, name: `Open issue ${name} ${onForge(u)}` } : null,
           th ? { id: "thread", label: "Open T3 thread", href: th, thread: true, name: `Open the T3 thread for ${name}` } : null,
           launchRef && ref && !n.ticket && n.state !== "closed" ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${name}`, run: () => launchRef(ref, el) } : null,
           ep ? { id: "epic", label: "Launch epic…", name: `Launch epic ${name} as a flow run`, run: () => openRun({ kind: "epic", epic: ep }, el) } : null,
@@ -696,9 +697,9 @@ export function GraphPane() {
               {`Clear trace of ${pinned.label || pinned.id}`}
             </button>
           ) : null}
-          {syncing !== null || parsed ? (
+          {FLOW_FORGE.subIssues && (syncing !== null || parsed) ? (
             <button ref={syncBtn} type="button" className="ni-btn" data-quiet="" aria-disabled={syncing !== null || edits.busy || undefined} onClick={sync}>
-              {syncing !== null ? `Syncing ${syncing || parsed} parsed ${(syncing || parsed) === 1 ? "link" : "links"}...` : `Sync ${parsed} parsed ${parsed === 1 ? "link" : "links"} to GitHub`}
+              {syncing !== null ? `Syncing ${syncing || parsed} parsed ${(syncing || parsed) === 1 ? "link" : "links"}...` : `Sync ${parsed} parsed ${parsed === 1 ? "link" : "links"} to ${FLOW_FORGE.name}`}
             </button>
           ) : null}
           {canTriage ? (

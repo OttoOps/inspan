@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { forgeTag } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AGE_TICK_MS, useNow } from "./hooks";
@@ -49,6 +50,7 @@ function Row({ r, now }: { r: PrRow; now: number }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
   const badge = prBadge(r);
+  const tag = r.pr ? forgeTag(r.pr.url) : "";
   const title = prTitle(r);
   const parent = prParent(r);
   const pt = titleOf(r.t);
@@ -72,13 +74,13 @@ function Row({ r, now }: { r: PrRow; now: number }) {
       data-kind={r.s.kind}
       data-thread={r.t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
-      aria-label={`${badge}: ${title}, ${r.s.word}, of ${parent}`}
+      aria-label={`${badge}${tag}: ${title}, ${r.s.word}, of ${parent}`}
       onClick={click}
     >
       <div className="pr-1">
         <span className="pr-b num">
           {url ? (
-            <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${badge}`}>
+            <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${badge}${tag}`}>
               {badge}
             </a>
           ) : (
@@ -86,7 +88,7 @@ function Row({ r, now }: { r: PrRow; now: number }) {
           )}
         </span>
         {target ? (
-          <button type="button" className="pr-t" aria-label={`Inspect ${badge}: ${title}`} onClick={(e) => open(e.currentTarget)}>
+          <button type="button" className="pr-t" aria-label={`Inspect ${badge}${tag}: ${title}`} onClick={(e) => open(e.currentTarget)}>
             {title}
           </button>
         ) : (

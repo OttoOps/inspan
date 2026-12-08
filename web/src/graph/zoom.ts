@@ -1,5 +1,6 @@
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
+import { FLOW_FORGE } from "../forge";
 import { blockerChains, graphState, graphTicket, type Ctx } from "../inspector/model";
 import { countsOf, HEALTH, initRows, type InitRow } from "../panes/initiatives";
 import { ticketPill } from "../panes/issues";
@@ -253,7 +254,7 @@ export function zoomTile(m: ZoomModel, g: ZGroup, c: Ctx): ZoomTile {
   const states = x.held.filter(([n]) => n > 0).map(([n, w]) => `${n} ${w}`);
   const facts = [x.lead, slotsText(x, " +w"), `${x.run} run`, ...states, `${x.wait} wait`];
   const spoken = [x.lead, slotsText(x, " + watcher"), ...facts.slice(2)];
-  const note = x.tag ? `${x.tag} · local state only (no GitHub dependency edges)` : edges.length ? edges.join(" · ") : x.att.text;
+  const note = x.tag ? `${x.tag} · local state only (no ${FLOW_FORGE.name} dependency edges)` : edges.length ? edges.join(" · ") : x.att.text;
   const tone = x.tag ? "" : edges.length ? (g.out.length ? "a-blk" : "a-in") : x.att.tone;
   const said = [x.name, x.word, `${x.meta ? `${x.meta}, ` : ""}${plural(count, "graph node", "graph nodes")}`, spoken.join(", "), note].filter(Boolean).join(". ");
   return { id: g.id, name: x.name, mark: x.mark, word: x.word, meta: x.meta, count, facts, spoken, note, tone, adhoc: g.id === AD_HOC, said };
@@ -441,7 +442,7 @@ export function zoomOpen(m: ZoomModel, g: ZGroup, top: GraphNode | null, trace: 
       `Critical path: ${shortRef(lead.id)} holds ${p.direct.length} direct + ${p.trans.length - p.direct.length} transitive (${p.trans.length} total${cross.length ? `, incl. ${cross.join(", ")} in another group` : ""})`,
     );
   }
-  if (x.tag) note.push(`${x.tag} · local state only (no GitHub dependency edges)`);
+  if (x.tag) note.push(`${x.tag} · local state only (no ${FLOW_FORGE.name} dependency edges)`);
   const off = p.off.length ? `Not drawn: ${[done ? `${done} done` : "", other ? `${other} other` : ""].filter(Boolean).join(", ")}` : "";
   return { head, note: note.join(" · "), off, cols: p.cols.map(([h, list]) => [h, list.map((n) => zoomNode(m, g, n, p, lead, c))]) };
 }

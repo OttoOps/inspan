@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
+import { FLOW_FORGE } from "../forge";
 import { FIELD_KEY, useEdits, type FieldAsk } from "../graph/edits";
 import { edgeActs, edgeTuple } from "../graph/model";
 import { usePaneMemory } from "../panes/memory";
@@ -281,7 +282,7 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
           <>
             <span data-review="" tabIndex={-1}>{`Confirm fileConflict: ${pc.from} blocked by ${pc.to}`}</span>
             <Busy busy={busy} kind="confirm-fc" onClick={() => void edits.edge(n.id, { action: "confirm", from: pc.from, to: pc.to, kind: "fileConflict" }).then(announce)}>
-              Confirm on GitHub
+              {`Confirm on ${FLOW_FORGE.name}`}
             </Busy>
             <Busy busy={busy} quiet kind="flip-fc" onClick={() => {
                 flipping.current = true;
@@ -311,7 +312,7 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
             {dismissed.map((e) => (
               <li key={`${e.kind}:${e.from}:${e.to}`}>
                 <span>{`${e.kind} ${label(e.from.toLowerCase() === low ? e.to : e.from)}`}</span>
-                <Act label={`Restore (board only): ${e.kind} link with ${label(e.from.toLowerCase() === low ? e.to : e.from)}`} title="Board only: GitHub is not changed." busy={busy} act="restore" from={e.from} to={e.to} kind={e.kind} writes="board" onClick={() => void edits.edge(n.id, { action: "restore", from: e.from, to: e.to, kind: e.kind }).then(announce)}>
+                <Act label={`Restore (board only): ${e.kind} link with ${label(e.from.toLowerCase() === low ? e.to : e.from)}`} title={`Board only: ${FLOW_FORGE.name} is not changed.`} busy={busy} act="restore" from={e.from} to={e.to} kind={e.kind} writes="board" onClick={() => void edits.edge(n.id, { action: "restore", from: e.from, to: e.to, kind: e.kind }).then(announce)}>
                   Restore (board only)
                 </Act>
               </li>

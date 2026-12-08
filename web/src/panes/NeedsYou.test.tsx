@@ -173,6 +173,22 @@ describe("Needs you pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
   });
 
+  it("names a GitLab merge request on its merge tile", async () => {
+    const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
+    const text = `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", or review it first, here: ${url}`;
+    await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
+    const c = screen.getByRole("article", { name: /^gizmo#7, Merge MR !48 on GitLab at head d4db97c\b/ });
+    expect(within(c).getByText("Merge MR !48 on GitLab")).toHaveClass("nc-kind");
+    expect(c).not.toHaveTextContent(/PR #|GitHub/);
+  });
+
+  it("names a merge tile's change from its here link, not an earlier link", async () => {
+    const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
+    const text = `**ACTION NEEDED:** merge #48 at head d4db97c (ported from https://github.com/acme/widgets/pull/12): reply "merge", or review it first, here: ${url}`;
+    await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
+    expect(within(screen.getByRole("article", { name: /^gizmo#7, / })).getByText("Merge MR !48 on GitLab")).toHaveClass("nc-kind");
+  });
+
   it("renders a tile with its number, repo, kind, ask, age and answers", async () => {
     await mount(boardState({ cards: [card()] }));
     const c = screen.getByRole("article", { name: "widgets#12, Merge PR #81 at d4db97c? Checks are green." });

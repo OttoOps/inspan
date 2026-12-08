@@ -3,6 +3,7 @@ import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { gitlabIssueUrl, onForge } from "../forge";
 import { initRows, type InitRow } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
 import { issueLayout, markOf, prChip, stateWord, ticketPill, WORDS, type IssueGroup, type PrChip, type RowDeco } from "../panes/issues";
@@ -144,6 +145,12 @@ export function issueUrl(label: string, repo: string | null | undefined): string
   const known = /^[\w.-]+\/[\w.-]+$/.test(repo ?? "") ? (repo ?? "") : "";
   if (!r && known && (!m[2] || m[2].toLowerCase() === (known.split("/")[1] ?? "").toLowerCase())) r = known;
   return r ? `https://github.com/${r}/issues/${m[3]}` : null;
+}
+
+export function ticketIssueUrl(t: Pick<Ticket, "issue" | "label" | "repo" | "tracker">): string | null {
+  const tracker = (t.tracker ?? "").toLowerCase();
+  if (tracker === "gitlab" || (!tracker && gitlabIssueUrl(t.issue))) return gitlabIssueUrl(t.issue);
+  return !tracker || tracker === "github" ? issueUrl(t.label, t.repo) : null;
 }
 
 export function partTag(t: Ticket, w: Worker | null): string {
@@ -317,7 +324,7 @@ export function ticketNode(t: Ticket): GNode {
     repo,
     number: null,
     label: t.label,
-    url: issue?.url ?? issueUrl(t.label, repo) ?? "",
+    url: issue?.url ?? ticketIssueUrl(t) ?? "",
     title: titleOf(t),
     state: "open",
     tracked: true,
@@ -401,7 +408,7 @@ export function flowSaid(n: GraphNode, c: Ctx): string {
   const out: string[] = [];
   const warns = n.warnings ?? [];
   const view = c.fx.view;
-  if (n.state === "closed") out.push("Closed on GitHub.");
+  if (n.state === "closed") out.push(`Closed ${onForge(n.url)}.`);
   if (n.ticket && isPendingNode(n)) out.push(pendingSaid(n.ticket));
   else if (n.flowList === "queue") out.push("In the ready queue: opted in, no open blocker and no ticket yet.");
   else if (n.flowList === "blocked") {

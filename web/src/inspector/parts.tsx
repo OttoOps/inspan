@@ -1,4 +1,5 @@
 import { createContext, useContext, type MouseEvent, type ReactNode } from "react";
+import { changeNum, changeRef, forgeLabel, forgeTag, onForge } from "../forge";
 import { prChip } from "../panes/issues";
 import { Mark } from "../panes/Mark";
 import { safeUrl } from "../panes/needs";
@@ -111,9 +112,9 @@ export function IdChips({ ids, owner }: { ids: Ids | null; owner: string }) {
   if (!ids) return null;
   const of = owner ? ` for ${owner}` : "";
   const chips = [
-    ids.issue && { url: ids.issue.url, text: `#${ids.issue.n}`, name: `Issue ${ids.issue.ref}${of} on GitHub` },
-    ids.pr && { url: ids.pr.url, text: `PR #${ids.pr.number}`, name: `PR #${ids.pr.number}${of} on GitHub` },
-    ids.parent && { url: ids.parent.url, text: `of #${ids.parent.n}`, name: `Parent issue ${ids.parent.ref}${of} on GitHub` },
+    ids.issue && { url: ids.issue.url, text: `#${ids.issue.n}`, name: `Issue ${ids.issue.ref}${of} ${onForge(ids.issue.url)}` },
+    ids.pr && { url: ids.pr.url, text: changeRef(ids.pr), name: `${changeRef(ids.pr)}${of} ${onForge(ids.pr.url)}` },
+    ids.parent && { url: ids.parent.url, text: `of #${ids.parent.n}`, name: `Parent issue ${ids.parent.ref}${of} ${onForge(ids.parent.url)}` },
   ].filter((x): x is { url: string; text: string; name: string } => !!x);
   if (!chips.length) return null;
   return (
@@ -150,21 +151,21 @@ export function PrPill({ pr, owner, scope, panel, dis }: { pr: TreePr | null | u
     const chip = prChip(p);
     if (!chip) return null;
     return (
-      <ExtLink className="insp-prl" href={chip.pr.url} label={`PR #${p.number} ${chip.said}${owner ? ` for ${owner}` : ""}`}>
-        <Mark state={chip.mark} word={`#${p.number} ${chip.word}`} pill />
+      <ExtLink className="insp-prl" href={chip.pr.url} label={`${changeRef(p)} ${chip.said}${owner ? ` for ${owner}` : ""}${forgeTag(p.url)}`}>
+        <Mark state={chip.mark} word={`${changeNum(p)} ${chip.word}`} pill />
       </ExtLink>
     );
   }
   const key = rcKey(scope, p);
   const open = dis.open(key);
-  const said = `${rcCount(rc.total || rc.items.length, "requested change", "requested changes")} on PR #${p.number}`;
+  const said = `${rcCount(rc.total || rc.items.length, "requested change", "requested changes")} on ${changeRef(p)}`;
   return (
     <span className={`insp-split s-${splitTone(p)}`}>
       <Btn className="insp-rc-tog" expanded={open} controls={panel} label={`${open ? "Hide" : "Show"} ${said}`} onClick={() => dis.flip("open", key)}>
         <Icon d="chevron" />
       </Btn>
-      <ExtLink className="insp-rc-pr" href={p.url} label={`Open PR #${p.number} on GitHub, changes requested${owner ? ` for ${owner}` : ""}`}>
-        <span className="insp-rc-w">{`#${p.number} changes${rc.total ? ` · ${rc.total}` : ""}`}</span>
+      <ExtLink className="insp-rc-pr" href={p.url} label={`Open ${changeRef(p)} ${onForge(p.url)}, changes requested${owner ? ` for ${owner}` : ""}`}>
+        <span className="insp-rc-w">{`${changeNum(p)} changes${rc.total ? ` · ${rc.total}` : ""}`}</span>
       </ExtLink>
     </span>
   );
@@ -181,13 +182,15 @@ function RcBody({ rc, pr, n, k, id, dis }: { rc: Rc; pr: string; n: number; k: s
   const u = safeUrl(pr) ?? "";
   const shown = rc.items.length;
   const capped = rc.total !== null && rc.total > shown;
+  const f = forgeLabel(u);
+  const ref = changeRef({ url: u, number: n });
   return (
     <div className="insp-rc" id={id}>
       <div className="insp-rc-head">
         <span className="insp-rc-n num">{rcCount(rc.total || shown, "requested change", "requested changes")}</span>
         {capped ? <span className="insp-rc-cap num">{`showing ${shown} of ${rc.total}`}</span> : null}
-        <ExtLink className="insp-rc-prl" href={u} label={`Open PR #${n} on GitHub`}>
-          {`PR #${n}`}
+        <ExtLink className="insp-rc-prl" href={u} label={`Open ${ref} on ${f.name}`}>
+          {ref}
           <Icon d="external" />
         </ExtLink>
       </div>
@@ -199,8 +202,8 @@ function RcBody({ rc, pr, n, k, id, dis }: { rc: Rc; pr: string; n: number; k: s
       {capped && rc.total !== null ? (
         <p className="insp-rc-more">
           <span className="num">{`${rcCount(rc.total - shown, "more thread", "more threads")} not shown`}</span>
-          <ExtLink href={u} label={`View all requested changes on PR #${n} on GitHub`}>
-            View all on GitHub
+          <ExtLink href={u} label={`View all requested changes on ${ref} on ${f.name}`}>
+            {`View all on ${f.name}`}
           </ExtLink>
         </p>
       ) : null}
@@ -215,7 +218,7 @@ function RcRow({ it, pr, k, pid, dis }: { it: RcItem; pr: string; k: string; pid
   const reply = it.reply?.body ? it.reply : null;
   const excerpt = typeof it.excerpt === "string" ? it.excerpt : "";
   const has = !!(excerpt || reply);
-  const where = it.path ? it.path + (it.line != null ? `:${it.line}` : "") : "PR review";
+  const where = it.path ? it.path + (it.line != null ? `:${it.line}` : "") : `${forgeLabel(url).change} review`;
   return (
     <li className={`insp-rc-i${it.outdated ? " insp-rc-out" : ""}`} data-id={String(it.id)}>
       <span className="insp-rc-ic">
@@ -230,7 +233,7 @@ function RcRow({ it, pr, k, pid, dis }: { it: RcItem; pr: string; k: string; pid
           <span className="insp-rc-sum">{it.summary}</span>
         )}
         <div className="insp-rc-meta">
-          <ExtLink className="insp-rc-loc" href={url} label={`Open review thread ${where} on GitHub`}>
+          <ExtLink className="insp-rc-loc" href={url} label={`Open review thread ${where} ${onForge(url)}`}>
             {where}
           </ExtLink>
           {it.author ? <span>{it.author}</span> : null}
@@ -248,7 +251,7 @@ function RcRow({ it, pr, k, pid, dis }: { it: RcItem; pr: string; k: string; pid
           </div>
         ) : null}
       </div>
-      <ExtLink className="insp-rc-go" href={url} label={`Open thread on GitHub: ${it.summary}`}>
+      <ExtLink className="insp-rc-go" href={url} label={`Open thread ${onForge(url)}: ${it.summary}`}>
         <Icon d="external" />
       </ExtLink>
     </li>

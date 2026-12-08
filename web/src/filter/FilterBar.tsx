@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BoardContext } from "../api/generated/BoardContext";
+import { onForge } from "../forge";
 import { useRevealPane } from "../layout/nav";
 import { feedOf, settledItems } from "../panes/activity";
 import { isFail } from "../panes/needs";
@@ -11,7 +12,7 @@ import { useBoard } from "../store/react";
 import { describeSpec } from "./contexts";
 import { editedOf, type FilterController } from "./controller";
 import { useBoardFilter, useFilterController, useFilterState, useHiddenCards } from "./FilterProvider";
-import { lookupOf, reposOf, type Lookup } from "./lookup";
+import { gitlabRepos, lookupOf, reposOf, type Lookup } from "./lookup";
 import { CARD_KINDS, filtering, knownPlaces, PHASES, placeHit, projectValues, type FacetKey, type Known, type ProjectValue } from "./match";
 import "./filter.css";
 
@@ -343,7 +344,7 @@ export function useBoardMiss(): BoardMiss | null {
     if (board.newIssues.some(f.newIssue) || board.dismissedIssues.some(f.newIssue)) return null;
     if (flowRowsOf(board.flow ? flow : null).some((r) => f.flowIssue(r.i, r.phase))) return null;
     if (feedOf(board).some(f.feed) || settledItems(board, "").some(f.settled)) return null;
-    return { q, lookup: q ? lookupOf(q, reposOf(knownPlaces(board))) : null };
+    return { q, lookup: q ? lookupOf(q, reposOf(knownPlaces(board), gitlabRepos([...board.tree, ...board.settled.tickets]))) : null };
   }, [filter.q, f, view, flow]);
 }
 
@@ -463,12 +464,12 @@ export function FilterBar() {
         <p className="fb-miss" role="status">
           <span>Nothing on the board matches {miss.lookup ? miss.lookup.label : miss.q ? `“${miss.q}”` : "the filter"}.</span>
           {miss.lookup?.url ? (
-            <a href={miss.lookup.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${miss.lookup.label} on GitHub`}>
-              Open on GitHub
+            <a href={miss.lookup.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${miss.lookup.label} ${onForge(miss.lookup.url)}`}>
+              {`Open ${onForge(miss.lookup.url)}`}
             </a>
           ) : null}
           {miss.lookup?.choices?.map((c) => (
-            <a key={c.url} href={c.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${c.label} on GitHub`}>
+            <a key={c.url} href={c.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${c.label} ${onForge(c.url)}`}>
               {`Open ${c.label}`}
             </a>
           ))}

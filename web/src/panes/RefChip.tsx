@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useState, type ReactNod
 import { cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useOptionalComposer } from "../launch/ComposerProvider";
+import { changeNum, changeRef, forgeTag, onForge } from "../forge";
 import { useBoard } from "../store/react";
 import { useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
@@ -156,18 +157,18 @@ function Chip({ r }: { r: Ref }) {
   }, [held]);
   if (r.kind === "pr") {
     const { pr, mark, word } = r.chip;
-    const name = `PR #${pr.number}, ${word}`;
+    const name = `${changeRef(pr)}, ${word}${forgeTag(pr.url)}`;
     return (
       <span className="ref" data-ref="pr" title={name}>
         <Dot state={mark} />
-        <ThreadLink href={pr.url} label={`Open ${name}`}>{`#${pr.number}`}</ThreadLink>
+        <ThreadLink href={pr.url} label={`Open ${name}`}>{changeNum(pr)}</ThreadLink>
       </span>
     );
   }
   if (r.kind === "issue")
     return (
       <span className="ref" data-ref="issue" title={`Issue ${r.ref}`}>
-        <Ext href={r.url} label={`Issue ${r.ref} on GitHub`}>
+        <Ext href={r.url} label={`Issue ${r.ref} ${onForge(r.url)}`}>
           {r.label}
         </Ext>
       </span>
@@ -246,7 +247,7 @@ function Chip({ r }: { r: Ref }) {
       <span className="sr" role="status">
         {held ? HELD_SAID : ""}
       </span>
-      {r.gh ? <Ext className="ri gh" href={r.gh} label={`Issue ${r.issue} on GitHub`} /> : null}
+      {r.gh ? <Ext className="ri gh" href={r.gh} label={`Issue ${r.issue} ${onForge(r.gh)}`} /> : null}
     </span>
   );
 }

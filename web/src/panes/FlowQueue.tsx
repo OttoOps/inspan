@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { FLOW_FORGE, onForge } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
@@ -34,7 +35,7 @@ import "./queue.css";
 
 const ALL_OPEN: Readonly<Record<"blocked" | "skipped", boolean>> = { blocked: true, skipped: true };
 
-export const FLOW_OFF = "Flow queue is off. Nothing is queued or launched from GitHub; use Launch to start work.";
+export const FLOW_OFF = `Flow queue is off. Nothing is queued or launched from ${FLOW_FORGE.name}; use Launch to start work.`;
 
 function RefLink({ r, home }: { r: RefLike; home: string | null }) {
   const text = refText(r, home);
@@ -99,7 +100,7 @@ function FlowRow({ i, n, facts, node, external, slot, hot, target }: RowProps) {
       <span className="fq-1">
         <span className="fq-l" title={id}>
           {gh ? (
-            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} on GitHub`}>
+            <a href={gh} target="_blank" rel="noopener noreferrer" aria-label={`Open issue ${i.label} ${onForge(gh)}`}>
               {i.label}
             </a>
           ) : (
@@ -219,7 +220,7 @@ export function FlowQueue() {
         label: `Actions for ${i.label}`,
         items: [
           node ? { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect(targetOf(node), opener) } : null,
-          gh ? { id: "github", label: "Open on GitHub", href: gh, name: `Open issue ${i.label} on GitHub` } : null,
+          gh ? { id: "forge", label: `Open ${onForge(gh)}`, href: gh, name: `Open issue ${i.label} ${onForge(gh)}` } : null,
           launchRef && !(node && (node.ticket || node.state === "closed")) ? { id: "launch", label: "Launch…", name: `Launch a ticket for ${i.label}`, run: () => launchRef(key, opener) } : null,
           "sep",
           ...[...refs].map(([href, text]) => ({ id: `ref:${href}`, label: `Open ${text}`, href })),
@@ -246,7 +247,7 @@ export function FlowQueue() {
 
   if (!board) return <p className="pane-note">Loading the board.</p>;
 
-  const err = !board.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : v?.stale ? "Could not read the flow queue from GitHub, so this is the last read." : null;
+  const err = !board.flow ? null : snap.error ? `Could not read the flow queue: ${snap.error.message}` : v?.stale ? `Could not read the flow queue from ${FLOW_FORGE.name}, so this is the last read.` : null;
   const showErr = err && err !== closedErr ? err : null;
   const busy = snap.loading;
 
@@ -259,7 +260,7 @@ export function FlowQueue() {
   const ctl = (
     <div className="fq-ctl">
       {board.flow ? (
-        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label="Refresh the flow queue from GitHub" aria-disabled={busy || undefined} onClick={refresh}>
+        <button ref={refreshBtn} type="button" className="ni-btn" data-quiet="" aria-label={`Refresh the flow queue from ${FLOW_FORGE.name}`} aria-disabled={busy || undefined} onClick={refresh}>
           Refresh
         </button>
       ) : null}
