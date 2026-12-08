@@ -148,7 +148,7 @@
   .pane-title { font-size: 15.5px; }
 }
 @container pane (max-width: 260px) {
-  .pane-signal-word { display: none; }
+  .pane:not([data-folded="width"]) .pane-signal-word { display: none; }
   .pane-title .ico { display: none; }
 }
 

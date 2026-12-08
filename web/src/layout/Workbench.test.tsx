@@ -718,6 +718,8 @@ describe("SummaryView", () => {
     render(<SummaryView summary={{ count: 0, text: "1 to check", urgency: "blocker" }} />);
     const word = screen.getByText("1 to check");
     expect(word.closest(".pane-signal")).toHaveAttribute("title", "1 to check");
-    expect(readFileSync(resolve(__dirname, "workbench.css"), "utf8")).not.toMatch(/\[data-folded="width"\] \.pane-signal-word[^{]*\{ display: none/);
+    const css = readFileSync(resolve(__dirname, "workbench.css"), "utf8");
+    expect(css).not.toMatch(/\[data-folded="width"\] \.pane-signal-word[^{]*\{ display: none/);
+    for (const rule of css.matchAll(/[^{}]*\.pane-signal-word[^{}]*\{[^}]*display: none/g)) expect(rule[0]).toContain(':not([data-folded="width"])');
   });
 });
