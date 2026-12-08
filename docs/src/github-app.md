@@ -373,11 +373,15 @@ matches: every variable above set to its value, empty ones included, no
 variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, and an
 absolute `GIT_CONFIG_GLOBAL` whose helpers, with its includes, are none.
 It checks the environment T3 will start the agent with: when T3 runs
-under an administrator's managed policy (`/etc/t3code/policy.json`, or
-`/Library/Application Support/T3Code/policy.json` on macOS), inspan applies
+under an administrator's managed policy (`/etc/t3code/policy.json`,
+`/Library/Application Support/T3Code/policy.json` on macOS, or
+`C:\Program Files\T3Code\policy.json` on Windows), inspan applies
 the policy's provider pins and `maxRuntimeMode` first, as T3 does. A
 policy inspan cannot read (a macOS configuration profile, the Windows
-registry, or a file it cannot parse) leaves no instance in the list. It
+registry, or a file it cannot parse) leaves no instance in the list. T3
+reads its policy when it starts, so restart T3 after an administrator
+changes it. With `INSPAN_T3_ORIGIN` naming a T3 server other than the one
+whose settings inspan reads, there is no list, and the review loop stops. It
 chooses the reviewer only among those instances, and gives a `problem`
 when none runs the reviewer's model, so the review loop stops rather than
 start a reviewer with your login. `wf.pick` with `reviewer: true` picks

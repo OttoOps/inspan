@@ -109,7 +109,8 @@ class RoleSkillTests(unittest.TestCase):
         text = " ".join((SKILLS / "review-loop" / "SKILL.md").read_text().split())
         for part in ("wf.pick({ pool, avoidDriver, avoidFamily, reviewer })", "`reviewerInstances`",
                      "`inspan github-app reviewer-env -- codex exec", "a slot call that fails is the blocker",
-                     "do not fall back to the built-in default there"):
+                     "do not fall back to the built-in default there",
+                     "again just before every `delegate_task`, each reviewer of each round"):
             self.assertIn(part, text)
         self.assertNotIn("use the built-in default and say why", text)
 

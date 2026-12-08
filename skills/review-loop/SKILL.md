@@ -141,9 +141,10 @@ login, no git credential helper, no `GH_TOKEN`. In T3 that comes from the
 provider instance it launches on, whose environment
 `inspan github-app reviewer-env` prints. The `review` slot's
 `reviewerInstances` lists the instances whose environment holds no
-credential. Look the slot up (as in 2) even when the arguments name the
-reviewer, unless the caller already passed its `provider` from that slot.
-The reviewer's provider must be in that list. In T3, a provider outside
+credential. Look the slot up (as in 2) again just before every
+`delegate_task`, each reviewer of each round, even when the arguments or
+the caller named the reviewer: an instance's environment can change
+between rounds. The reviewer's provider must be in that call's list. In T3, a provider outside
 it, an empty list, a slot result without the list, or a slot call that
 fails is the blocker, naming `inspan github-app reviewer-env` as the fix:
 do not fall back to the built-in default there. In the reviewer, `gh`

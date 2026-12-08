@@ -303,6 +303,12 @@ async fn without_a_credential_free_instance_the_reviewer_cannot_run() {
     let problem = r["model"]["problem"].as_str().unwrap();
     assert!(problem.contains("GitHub credentials") && problem.contains("reviewer-env"), "{problem}");
 
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert!(r["model"]["modelSelection"].is_null(), "{r}");
+    let problem = r["model"]["problem"].as_str().unwrap();
+    assert!(problem.contains("without GitHub credentials"), "{problem}");
+
     let out = h.exec_as(WORKER, "async () => wf.pick({ pool: \"frontier\", reviewer: true })").await;
     let text = format!("{out:?}");
     assert!(text.contains("without GitHub credentials"), "{text}");
