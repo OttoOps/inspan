@@ -95,7 +95,7 @@ fn manual(l: &Link) -> String {
     if cfg!(windows) {
         format!("Copy-Item -Recurse -LiteralPath '{from}' -Destination '{to}'")
     } else {
-        format!("cp -RH -- '{from}' '{to}'")
+        format!("cp -R -- '{from}' '{to}'")
     }
 }
 
@@ -195,22 +195,19 @@ mod tests {
         };
         assert_eq!(
             manual(&l),
-            r"cp -RH -- '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
+            r"cp -R -- '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
         );
     }
 
     #[test]
     fn manual_copy_runs_where_links_fail() {
         let dir = tempfile::tempdir().unwrap();
-        let clone = dir.path().join("clone").join("inspan-worker");
-        std::fs::create_dir_all(clone.join("scripts")).unwrap();
-        std::fs::write(clone.join("SKILL.md"), "skill").unwrap();
-        std::fs::write(clone.join("scripts").join("run.sh"), "run").unwrap();
-        std::fs::write(dir.path().join("private"), "secret").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("private"), clone.join("outside")).unwrap();
         let target = dir.path().join("it's skills").join("inspan-worker");
-        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&clone, &target).unwrap();
+        std::fs::create_dir_all(target.join("scripts")).unwrap();
+        std::fs::write(target.join("SKILL.md"), "skill").unwrap();
+        std::fs::write(target.join("scripts").join("run.sh"), "run").unwrap();
+        std::fs::write(dir.path().join("private"), "secret").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("private"), target.join("outside")).unwrap();
         let path = dir.path().join("agent's skills").join("inspan-worker");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let l = Link { skill: "inspan-worker".into(), path: path.clone(), target, state: LinkState::Missing };
