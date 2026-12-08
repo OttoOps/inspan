@@ -1887,14 +1887,12 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             let dir = state_dir(&state);
             inspan::reviewer_env::prepare(&dir)?;
             if let Some((program, args)) = command.split_first() {
+                let host = inspan::reviewer_env::CodexHost::local();
+                if let Some(why) = inspan::reviewer_env::command_refusal(&dir, program, args, &host) {
+                    anyhow::bail!("not starting {program}: {why}");
+                }
                 let mut cmd = std::process::Command::new(program);
                 if inspan::reviewer_env::runs_codex(program) {
-                    let mut full = inspan::reviewer_env::codex_cli_args(&dir);
-                    full.extend(args.iter().cloned());
-                    let host = inspan::reviewer_env::CodexHost::local();
-                    if let Some(why) = inspan::reviewer_env::codex_command_refusal(&dir, &full, &host) {
-                        anyhow::bail!("not starting {program}: {why}");
-                    }
                     cmd.args(inspan::reviewer_env::codex_cli_args(&dir));
                 }
                 cmd.args(args).envs(inspan::reviewer_env::variables(&dir));

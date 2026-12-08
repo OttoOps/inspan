@@ -7,6 +7,7 @@ use toml::{Table, Value as Toml};
 const CODEX_HOME: &str = "CODEX_HOME";
 const LAUNCH_ARGS_ENV: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 const POLICY: &str = "shell_environment_policy";
+const LOGIN_SHELL: &str = "allow_login_shell";
 const DEFAULT_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
 #[cfg(not(windows))]
 const CORE: &[&str] =
@@ -38,20 +39,29 @@ const CORE: &[&str] = &[
     "PWSH",
 ];
 
-/// What inspan knows of the machine a Codex reviewer starts on: Codex's
-/// system folder and the environment of the process that starts Codex (the
-/// T3 server, or inspan itself for `reviewer-env -- codex`). `Err` says why
-/// that environment cannot be read; a variable it would supply then makes the
-/// instance unjudgeable.
+/// What inspan knows of the machine a reviewer starts on: Codex's system
+/// folder, the environment of the process that starts the agent (the T3
+/// server, or inspan itself for `reviewer-env -- <command>`), and the shells
+/// whose startup files inspan checks. `Err` says why that environment cannot
+/// be read; a variable it would supply then makes the instance unjudgeable.
+/// `startup` lists files each shell check runs first, as a system startup
+/// file would.
 #[derive(Clone, Debug)]
 pub struct CodexHost {
     pub system_dir: Option<PathBuf>,
     pub server_env: Result<BTreeMap<String, String>, String>,
+    pub shells: Vec<PathBuf>,
+    pub startup: Vec<PathBuf>,
 }
 
 impl Default for CodexHost {
     fn default() -> CodexHost {
-        CodexHost { system_dir: None, server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])) }
+        CodexHost {
+            system_dir: None,
+            server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])),
+            shells: Vec::new(),
+            startup: Vec::new(),
+        }
     }
 }
 
@@ -69,14 +79,47 @@ impl CodexHost {
                 .collect::<anyhow::Result<_>>()
                 .map_err(|e| format!("{e:#}")),
         };
-        CodexHost { system_dir: Some(system_dir()), server_env }
+        CodexHost { system_dir: Some(system_dir()), server_env, shells: installed_shells(), startup: Vec::new() }
     }
 
     pub fn local() -> CodexHost {
         let server_env =
             SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
-        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env) }
+        CodexHost {
+            system_dir: Some(system_dir()),
+            server_env: Ok(server_env),
+            shells: installed_shells(),
+            startup: Vec::new(),
+        }
     }
+}
+
+const SHELL_DIRS: &[&str] = &["/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"];
+
+fn candidates(name: &str) -> impl Iterator<Item = PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(SHELL_DIRS.iter().map(PathBuf::from))
+        .map(move |d| d.join(name))
+        .filter(|p| p.is_absolute() && p.is_file())
+}
+
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    candidates(name).next()
+}
+
+pub fn installed_shells() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    ["zsh", "bash"]
+        .into_iter()
+        .flat_map(candidates)
+        .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+        .collect()
 }
 
 #[cfg(windows)]
@@ -200,12 +243,22 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// The environment a Codex shell command gets (`inherited`), and the part of
-/// it the policy's `set` pins (`pinned`). Codex replays a login shell's
-/// exports over inherited values, and only `set` entries win after that.
+/// The environment a Codex shell command gets (`inherited`), the part of it
+/// the policy's `set` pins (`pinned`), and whether a command may run in a
+/// login shell (`login`). Codex replays a login shell's exports over
+/// inherited values, and only `set` entries win after that.
 pub struct Shell {
     pub inherited: Value,
     pub pinned: Value,
+    pub login: bool,
+}
+
+impl Shell {
+    pub fn login_refusal(&self) -> Option<String> {
+        self.login.then(|| format!(
+            "its Codex config does not set {LOGIN_SHELL} = false, so a command can run in a login shell, whose startup files run after Codex sets the environment"
+        ))
+    }
 }
 
 pub fn shell_environment(
@@ -249,8 +302,9 @@ fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host:
         }
     }
     merge(&mut merged, overrides, &mut Vec::new());
+    let login = merged.get(LOGIN_SHELL).and_then(Toml::as_bool) != Some(false);
     let policy = ShellPolicy::parse(merged.get(POLICY))?;
-    Ok(Shell { inherited: policy.apply(environment), pinned: policy.apply(&json!([])) })
+    Ok(Shell { inherited: policy.apply(environment), pinned: policy.apply(&json!([])), login })
 }
 
 fn find(homes: &[PathBuf], name: &str) -> Option<PathBuf> {
@@ -535,9 +589,13 @@ fn wildmatch(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|c| *c == '*')
 }
 
-pub fn overrides(variables: &[(String, String)]) -> [String; 2] {
+pub fn overrides(variables: &[(String, String)]) -> [String; 3] {
     let table: Table = variables.iter().map(|(k, v)| (k.clone(), Toml::String(v.clone()))).collect();
-    [format!("{POLICY}.set={}", Toml::Table(table)), format!("{POLICY}.include_only=[]")]
+    [
+        format!("{POLICY}.set={}", Toml::Table(table)),
+        format!("{POLICY}.include_only=[]"),
+        format!("{LOGIN_SHELL}=false"),
+    ]
 }
 
 pub fn launch_arg(variables: &[(String, String)]) -> String {
