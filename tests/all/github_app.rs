@@ -875,6 +875,10 @@ fn gh_arguments_name_the_owner() {
     assert_eq!(args_owner(&args(&["pr", "view", "https://user@github.com/acme/x/pull/3"]), None), repo("acme", "x"));
     assert_eq!(repo_spec_owner("deploy@github.com:acme/w.git"), repo("acme", "w"));
     assert_eq!(repo_spec_owner("github.com:acme/w"), repo("acme", "w"));
+    for spec in ["https://gitserver/widgets", "ssh://git@gitserver/widgets.git", "gitserver:widgets"] {
+        assert_eq!(repo_spec_owner(spec), Target::Elsewhere, "{spec}");
+    }
+    assert_eq!(repo_spec_owner("https://github.com/widgets"), Target::Unknown);
     assert_eq!(
         args_owner(&args(&["issue", "list", "--author", "-R=acme/widgets"]), Some("solo/tool")),
         Target::Elsewhere
@@ -984,7 +988,34 @@ fn gh_arguments_name_the_owner() {
     for command in [&["repo", "view", "acme/x"][..], &["pr", "merge", "3"], &["issue", "list"], &["api", "graphql"]] {
         assert!(!own_login_command(&args(command)), "{command:?}");
     }
-    assert!(!own_login_command(&args(&["discussion", "list"])));
+    for command in [
+        &["discussion", "view", "https://github.com/solo/tool/discussions/3"][..],
+        &["label", "clone", "solo/tool"],
+        &["label", "clone", "solo/tool", "-R", "acme/w"],
+        &["pr", "view", "--web", "3"],
+        &["pr", "view", "--web=true", "3"],
+        &["issue", "list", "-w"],
+        &["repo", "view", "-w", "acme/x"],
+        &["run", "view", "-w", "1"],
+        &["pr", "view", "-cw", "3"],
+        &["pr", "create", "-f", "--web"],
+        &["pr", "create", "-t", "-w"],
+        &["pr", "create", "-t", "--", "-w"],
+        &["pr", "view", "3", "--", "--web"],
+        &["repo", "clone", "acme/widgets", "--", "--template", "-w"],
+        &["pr", "create", "--title", "--", "-w"],
+    ] {
+        assert!(own_login_command(&args(command)), "{command:?}");
+    }
+    for command in [
+        &["label", "list"][..],
+        &["label", "create", "bug"],
+        &["pr", "create", "--title", "-w"],
+        &["pr", "list", "--watch"],
+        &["pr", "list", "-Racme/widgets"],
+    ] {
+        assert!(!own_login_command(&args(command)), "{command:?}");
+    }
     let config = "version: 1\naliases:\n    co: pr checkout\n\n    'issue mine': issue list --mention @me\n    issue foo:bar: '!gh issue list'\n    \"pr x: y\": pr list\n# note\nhttp_unix_socket:\n    x: y\n";
     let aliases = inspan::agent_github::alias_keys(config);
     assert_eq!(aliases, ["co", "issue mine", "issue foo:bar", "pr x: y"]);
@@ -992,6 +1023,63 @@ fn gh_arguments_name_the_owner() {
     assert!(inspan::agent_github::alias_command(&args(&["issue", "mine", "-L", "5"]), &aliases));
     assert!(!inspan::agent_github::alias_command(&args(&["issue", "list"]), &aliases));
     assert!(!inspan::agent_github::alias_command(&args(&["issue"]), &aliases));
+    let escaped = inspan::agent_github::alias_keys(concat!(
+        "aliases:\n",
+        "    issue foo\\:bar: '!gh issue list'\n",
+        "    issue sp\\ ace: '!echo'\n",
+        "    issue \"q r\": '!echo'\n",
+        "    issue 'm n': '!echo'\n",
+        "    \"issue t\\\\\\tu\": '!echo'\n",
+        "    'it''s x': '!echo'\n",
+        "    'issue how\\:to # comment': '!echo'\n",
+        "    \"issue ff\\\\\\fx\": '!echo'\n",
+        "    \"issue a\\fb\\x41\\u00e9\": '!echo'\n",
+        "    ? \"issue\\rcr\\\\:x\"\n",
+        "    : '!echo'\n",
+        "    ? |-\n",
+        "        issue\n",
+        "        nl\\:x\n",
+        "    : '!echo'\n",
+        "    ? |4-\n",
+        "          issue\n",
+        "          nl3\\:z\n",
+        "    : '!echo'\n",
+    ));
+    assert_eq!(
+        escaped,
+        [
+            r"issue foo\:bar",
+            r"issue sp\ ace",
+            r#"issue "q r""#,
+            "issue 'm n'",
+            "issue t\\\tu",
+            "it's x",
+            r"issue how\:to # comment",
+            "issue ff\\\x0cx",
+            "issue a\x0cbA\u{e9}",
+            "issue\rcr\\:x",
+            "issue\nnl\\:x",
+            "issue\nnl3\\:z",
+        ]
+    );
+    for command in [
+        &["issue", "foo:bar"][..],
+        &["issue", "sp"],
+        &["issue", "q"],
+        &["issue", "m", "-L", "5"],
+        &["issue", "t\tu"],
+        &["issue", "how:to"],
+        &["issue", "ff\x0cx"],
+        &["issue", "a\x0cbA\u{e9}"],
+        &["issue", "cr:x"],
+        &["issue", "nl:x"],
+        &["issue", "nl3:z"],
+    ] {
+        assert!(inspan::agent_github::alias_command(&args(command), &escaped), "{command:?}");
+    }
+    for command in [&["issue", "foo"][..], &["issue", "sp ace"], &["issue", "q r"], &["issue", "t"]] {
+        assert!(!inspan::agent_github::alias_command(&args(command), &escaped), "{command:?}");
+    }
     assert!(own_login_command(&args(&["auth", "status", "-t", "--hostname", "sample.ghe.com"])));
     assert!(own_login_command(&args(&["config", "get", "-h", "sample.ghe.com", "git_protocol"])));
     assert!(!own_login_command(&args(&["pr", "list"])));
@@ -1237,6 +1325,55 @@ async fn the_credential_helper_stays_out_of_a_checkout_with_two_owners() {
     let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
     assert!(ok && out.is_empty() && err.is_empty(), "{out} {err}");
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+    for local in ["solo/tool", "C:/work/tool", " "] {
+        local_git(&gh.repo, &["remote", "set-url", "upstream", local]);
+        let mut cmd = command(Path::new(env!("CARGO_BIN_EXE_inspan")), &cli.config, cli.s.dir.path());
+        cmd.args(["github-app", "credential", "get"]).env(THREAD, "thread-1").current_dir(&gh.repo);
+        let (ok, out, err) = finish(cmd, "protocol=https\nhost=github.com\n\n").await;
+        assert!(ok && out.is_empty() && err.is_empty(), "a local remote {local:?} keeps the user login: {out} {err}");
+    }
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_gh_link_keeps_your_login_for_forms_the_app_may_not_serve() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (_, out, _) = gh.run(&cli, &["pr", "view", "3"], &env).await;
+    assert_eq!(out, format!("token={} args=pr view 3\n", Fake::token(1)));
+    for command in [
+        &["discussion", "view", "https://github.com/solo/tool/discussions/3"][..],
+        &["pr", "view", "--web", "3"],
+        &["pr", "view", "-cw", "3"],
+        &["pr", "create", "-t", "--", "-w"],
+        &["issue", "list", "-w"],
+        &["label", "clone", "solo/tool"],
+    ] {
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(ok, "{err}");
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    let gh_config = tempfile::tempdir().unwrap();
+    let config = "aliases:\n    issue foo\\:bar: '!gh issue list'\n    issue sp\\ ace: '!echo'\n    'issue how\\:to # c': '!echo'\n";
+    std::fs::write(gh_config.path().join("config.yml"), config).unwrap();
+    let with_config = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", gh_config.path().to_str().unwrap())];
+    let (_, out, _) = gh.run(&cli, &["issue", "foo:bar"], &with_config).await;
+    assert_eq!(out, "token=none args=issue foo:bar\n", "an escaped alias key still matches");
+    let (_, out, _) = gh.run(&cli, &["issue", "sp"], &with_config).await;
+    assert_eq!(out, "token=none args=issue sp\n", "gh names the alias by the first word of its last token");
+    let (_, out, _) = gh.run(&cli, &["issue", "how:to"], &with_config).await;
+    assert_eq!(out, "token=none args=issue how:to\n", "a comment ends the alias key");
+    local_git(&gh.repo, &["remote", "set-url", "origin", "https://github.com/stranger/x.git"]);
+    for local in ["acme/widgets", "../acme/widgets", "./acme/widgets"] {
+        local_git(&gh.repo, &["remote", "add", "upstream", local]);
+        let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+        assert_eq!(out, "token=none args=pr list\n", "a local remote is not a GitHub repository: {local}");
+        assert!(err.is_empty(), "{local}: {err}");
+        local_git(&gh.repo, &["remote", "remove", "upstream"]);
+    }
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 1, "only the first command looked up an installation");
 }
 
 #[tokio::test]

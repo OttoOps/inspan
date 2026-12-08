@@ -148,14 +148,20 @@ before.
 It leaves `useHttpPath` set when it was set before `setup` ran.
 
 The link routes only commands that act on one repository: `gh api`,
-`cache`, `discussion`, `issue`, `label`, `pr`, `release`, `run` and
-`workflow`, and the `gh repo` commands that name an existing repository,
-`view`, `clone`, `sync`, `edit`, `delete`, `archive`, `unarchive`,
-`rename`, `set-default`, `deploy-key` and `autolink`. Every other command
-runs with your own login. That covers account commands such as `gh ssh-key`
-and `gh gist`, `gh repo create`, `fork` and `list`, the commands that start
-another program, such as `gh browse`, `gh copilot` and `gh extension`,
-`gh auth`, `gh config`, and every alias and extension.
+`cache`, `issue`, `label`, `pr`, `release`, `run` and `workflow`, and the
+`gh repo` commands that name an existing repository, `view`, `clone`,
+`sync`, `edit`, `delete`, `archive`, `unarchive`, `rename`, `set-default`,
+`deploy-key` and `autolink`. Every other command runs with your own login.
+That covers account commands such as `gh ssh-key` and `gh gist`,
+`gh repo create`, `fork` and `list`, `gh discussion`, whose URLs the link
+does not read, `gh label clone`, whose source repository the link does not
+check, the commands that start another program, such as `gh browse`,
+`gh copilot` and `gh extension`, `gh auth`, `gh config`, and every alias and
+extension. A command with a `--web` or `-w` argument anywhere, also inside
+bundled flags such as `-cw` and after `--`, runs with your own login too,
+because the browser's session decides what it can open. That includes
+`gh run list -w`, where `-w` names a workflow, and a `-w` given as the value
+of a short option, such as `-t -w`.
 
 To find the repository for `gh`, the link looks at these, in order:
 
@@ -175,9 +181,13 @@ To find the repository for `gh`, the link looks at these, in order:
    `origin`, in that order, else the first remote by name. Only remotes
    whose fetch URL names a github.com repository count, also with a port,
    a user name, `www.`, `ssh.github.com` over SSH, an SCP-style
-   `HOST:OWNER/NAME` or a `git://` scheme. A remote on any other github.com
-   subdomain, or one whose URL the link cannot read, keeps the command on
-   your own login. When
+   `HOST:OWNER/NAME` or a `git://` scheme. A remote URL needs a scheme or
+   an SCP-style `HOST:PATH` to count, so a local path such as
+   `../acme/widgets`, `acme/widgets` or `C:/work/widgets` never reads as a
+   GitHub repository.
+   A remote on any other github.com subdomain, or one whose URL the link
+   cannot read, such as a local path, keeps the command on your own login.
+   When
    several counted remotes carry a `gh repo set-default` mark, the same
    order picks one.
 
@@ -203,8 +213,12 @@ commands, including `gh auth git-credential`, which git runs as a credential
 helper after inspan's own helper has decided. An alias that extends a routed
 command, such as `gh issue mine`, runs with your own login too, because the
 link does not follow what an alias expands to. The link reads aliases from
-`gh`'s `config.yml`. When one remote carries several `gh repo set-default`
-marks, the link uses the last, as `gh` does. A command
+`gh`'s `config.yml` and splits each key into words the way `gh` does, with
+its quotes, backslash escapes and `#` comments, so `issue foo\:bar` matches
+`gh issue foo:bar`. As in `gh`, the alias is named by the last word up to
+its first space, so `issue foo\ bar` matches `gh issue foo`. When one
+remote carries several `gh repo set-default` marks, the link uses the last,
+as `gh` does. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
 owner's installation without checking a repository. When a pull request or
 issue URL argument, or a `gh issue transfer` destination, names another
@@ -291,7 +305,7 @@ It answers nothing, and git goes on to its other helpers, when:
 - the process is not in an agent session, or `INSPAN_GITHUB_APP` is `off`;
 - the host is not github.com;
 - the request has no path and the repository's remotes name more than one
-  owner, or none;
+  owner, or none, or one of them is a local path;
 - the owner has no installation of the App;
 - the owner's installation is set to selected repositories, and the
   repository is not one of them, or the request has no path;
