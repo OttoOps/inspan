@@ -1212,9 +1212,9 @@ describe("Needs you pane", () => {
     expect(screen.queryByText("Top bottleneck:")).not.toBeInTheDocument();
   });
 
-  it("lays the tiles in an auto-fit grid that wraps answers inside a narrow tile", () => {
+  it("lays the tiles in an auto-fill grid that wraps answers inside a narrow tile", () => {
     const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
-    expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
+    expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(min\(340px, 100%\), 1fr\)\)/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: normal/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*background: var\(--fg\);[^}]*color: var\(--surface-2\)/);
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
