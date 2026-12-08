@@ -45,6 +45,7 @@ export interface ZoomModel {
   rows: Map<string, InitRow>;
   edges: number;
   nodes: number;
+  open: number;
   active: number;
 }
 
@@ -98,7 +99,7 @@ export function zoomModel(d: GraphData, c: Ctx): ZoomModel | null {
   const rows = new Map(initRows(c.d, { fx: c.fx, cards: c.board.cards, stallThresholdMins: c.board.stallThresholdMins, now: c.now }).map((x) => [x.id, x]));
   const finished = (n: GraphNode) => n.state === "closed" && !!byId.get(owner.get(refKey(n.id)) ?? AD_HOC)?.init?.completed;
   const open = d.nodes.filter((n) => !finished(n as GraphNode)).length;
-  return { groups, owner, idx, up, rows, edges, nodes: open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
+  return { groups, owner, idx, up, rows, edges, nodes: d.nodes.length, open, active: groups.filter((g) => g.id !== AD_HOC && g.live).length };
 }
 
 export function zoomName(g: Pick<ZGroup, "id" | "live" | "init">): string {
@@ -112,7 +113,7 @@ export function zoomModeOf(m: ZoomModel | null, s: ZoomState): ZoomMode {
   if (s.open && m.groups.some((g) => g.id === s.open)) return "expanded";
   const want = s.view ?? s.pref;
   if (want === "all" || want === "grouped") return want;
-  return m.nodes > ZOOM_AUTO_NODES && m.groups.length >= 2 ? "grouped" : "all";
+  return m.open > ZOOM_AUTO_NODES && m.groups.length >= 2 ? "grouped" : "all";
 }
 
 export function zoomTop(m: ZoomModel, c: Ctx): GraphNode | null {

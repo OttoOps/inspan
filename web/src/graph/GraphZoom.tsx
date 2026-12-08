@@ -46,7 +46,7 @@ export function ZoomBar({
   return (
     <span className="gzbar">
       {mode !== "all" ? (
-        <span className="gzmeta">{`${plural(m.nodes, "issue", "issues")} · ${plural(m.edges, "edge", "edges")} · ${plural(m.active, "active initiative", "active initiatives")}`}</span>
+        <span className="gzmeta">{`${plural(m.open, "issue", "issues")} · ${plural(m.edges, "edge", "edges")} · ${plural(m.active, "active initiative", "active initiatives")}`}</span>
       ) : null}
       <span className="ni-seg" role="group" aria-label="Graph zoom level">
         <button type="button" className="ni-seg-btn" aria-pressed={mode === "grouped"} onClick={() => onSet("grouped")}>
