@@ -145,6 +145,23 @@ test("Escape from the full message over the drawer returns to the drawer's butto
   await expect(full).toBeFocused();
 });
 
+test("shows the full message in view when the browser has no showModal", async ({ page }) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+  });
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
+  await serveCards(page, gateCards(1));
+  await card(page, "c0").locator(".nc-title").click();
+  const drawer = page.locator(".insp[role=dialog]");
+  await drawer.getByRole("button", { name: "Full message for card c0 widgets#10" }).click();
+  await expect(drawer).toHaveCount(0);
+  const dialog = page.locator("dialog.nc-dlg");
+  await expect(dialog.getByText("The whole ask, word for word.")).toBeInViewport();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card(page, "c0")).toBeFocused();
+});
+
 test("gives the card's Full message a 44px target on the phone", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   await serveCards(page, gateCards(1));
