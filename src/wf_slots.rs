@@ -709,6 +709,9 @@ fn only_providers(caps: Caps, free: &[String]) -> Caps {
 }
 
 fn hold_to_credential_free(model: &mut Value, free: &[String], full_caps: &Caps) {
+    if model["chain"].is_array() {
+        name_credentialed_candidates(model, free, full_caps);
+    }
     let sel = model["modelSelection"].clone();
     if sel["pool"].is_string() {
         model["modelSelection"]["reviewer"] = json!(true);
@@ -732,6 +735,70 @@ fn hold_to_credential_free(model: &mut Value, free: &[String], full_caps: &Caps)
             "every T3 provider instance that runs {name} has GitHub credentials; {}",
             crate::reviewer_env::SETUP_HINT
         ));
+    }
+}
+
+fn name_credentialed_candidates(model: &mut Value, free: &[String], full_caps: &Caps) {
+    let Some(caps) = full_caps.get() else { return };
+    let free_caps = within(caps.clone(), Some(free));
+    let held = |spec: &Value| {
+        let spec = spec.as_object().filter(|s| !s.contains_key("pool"))?;
+        let mut what = spec.get("model").and_then(Value::as_str)?.to_string();
+        if let Some(e) = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) {
+            what.push_str(&format!(" at effort {e}"));
+        }
+        let runnable = slots::check_model(spec, &free_caps).is_some() && slots::check_model(spec, caps).is_none();
+        let unpinned = || {
+            let mut s = spec.clone();
+            s.remove("provider");
+            slots::check_model(&s, &free_caps).is_none()
+        };
+        runnable.then(|| match spec.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            Some(p) if unpinned() => format!(
+                "every T3 provider instance that matches provider {p} and runs {what} has GitHub credentials; \
+                 name a credential-free instance as its provider, or drop the provider"
+            ),
+            Some(p) => {
+                format!("every T3 provider instance that matches provider {p} and runs {what} has GitHub credentials")
+            }
+            None => format!("every T3 provider instance that runs {what} has GitHub credentials"),
+        })
+    };
+    let mut any = false;
+    for c in model["chain"].as_array_mut().into_iter().flatten() {
+        if c["problem"].is_string()
+            && let Some(why) = held(&c["spec"])
+        {
+            c["problem"] = json!(why);
+            any = true;
+        }
+    }
+    if !any {
+        return;
+    }
+    let chain = model["chain"].clone();
+    let mut skipped = Vec::new();
+    for s in model["skipped"].as_array_mut().into_iter().flatten() {
+        let i = s["index"].as_u64().unwrap_or_default() as usize;
+        if let Some(why) = chain[i]["problem"].as_str() {
+            s["reason"] = json!(why);
+        }
+        skipped.push(format!("[{i}] {}: {}", slots::spec_label(&s["spec"]), s["reason"].as_str().unwrap_or_default()));
+    }
+    let skipped = skipped.join("; ");
+    match model["chosen"].as_u64() {
+        Some(i) => {
+            let mut reason = format!("chose [{i}] {}", slots::spec_label(&chain[i as usize]["spec"]));
+            if !skipped.is_empty() {
+                reason.push_str(&format!("; skipped {skipped}"));
+            }
+            model["reason"] = json!(reason);
+        }
+        None => {
+            model["reason"] = json!(format!("skipped {skipped}"));
+            model["problem"] =
+                json!(format!("no reviewer candidate can run: {skipped}; {}", crate::reviewer_env::SETUP_HINT));
+        }
     }
 }
 

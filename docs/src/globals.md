@@ -344,7 +344,11 @@ parent and a child, and the service keeps every link and message in its store.
   `models.worker`'s when the call has no caller). `spec`, `problem` and
   `modelSelection` are the chosen entry's, and `modelSelection` is `null`
   when no entry can run. A pool entry with no member that can run (as
-  `wf.pick` judges it) is skipped. A chosen pool's `modelSelection` adds
+  `wf.pick` judges it) is skipped. In `wf.slot("review")`, an entry that
+  names a model which runs only on instances that hold GitHub credentials
+  is skipped with that reason, and when no entry can run and at least one
+  was skipped for that reason, `problem` ends with how to set up a
+  credential-free instance. A chosen pool's `modelSelection` adds
   `avoidFamily` and `avoidDriver`, the caller's. When every entry that can
   run shares the caller's family, `model.warning` says so and `warnings`
   repeats it.

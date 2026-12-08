@@ -303,4 +303,4 @@ pub fn credential_free(provider_instances: &Value, policy: &Policy) -> Vec<Strin
 }
 
 pub const SETUP_HINT: &str =
-    "run `inspan github-app reviewer-env` and give a T3 provider instance the environment it prints";
+    "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints";
