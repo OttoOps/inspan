@@ -425,7 +425,10 @@ starts each Antigravity thread with its own `GEMINI_HOME`, whose
 `config/skills` links back to `~/.gemini/config/skills`, so the threads see
 these links too. Where links cannot be made, as on Windows without Developer
 Mode or on a filesystem that refuses symlinks, they print a command that copies
-each skill folder instead (`Copy-Item -Recurse` on Windows, `cp -R` elsewhere).
+each skill folder instead: `Copy-Item -Recurse` on Windows, and elsewhere
+`cp -RL`, which copies the files that links inside a skill point to. A copy
+does not follow later updates; remove it and run `inspan skills update` to get
+the command again.
 
 When `npx skills` (or a copy by hand) installed the skills on an older
 machine, Inspan has no manifest for them. `status` reports that install, the
