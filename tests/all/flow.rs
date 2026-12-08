@@ -7152,6 +7152,172 @@ async fn a_finish_notice_a_watcher_heard_is_not_sent_again_to_a_later_watcher() 
     assert!(!told(&h, "mcp:t11").iter().any(|m| m.contains("finished")), "{:?}", told(&h, "mcp:t11"));
 }
 
+async fn promptly<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(5), f)
+        .await
+        .unwrap_or_else(|_| panic!("{what} waited on a hung GitHub read"))
+}
+
+fn hang_node_reads(h: &H) -> Gate {
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNodes").call(1).gate(&gate));
+    gate
+}
+
+#[tokio::test]
+async fn a_hung_github_read_for_a_runs_start_notice_holds_up_no_join_or_pick() {
+    let h = flowing(2);
+    epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    let gate = hang_node_reads(&h);
+
+    let (started, ()) = within("the run start", async {
+        tokio::join!(h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })"), async {
+            gate.arrived().await;
+            promptly("a join", ticket(&h, "mcp:other", "other")).await;
+            promptly("a pick", next(&h)).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    let started = result(&started);
+    assert_eq!(started["watchers"], json!(["mcp:t10"]), "{started}");
+    assert_eq!(told(&h, "mcp:t10").iter().filter(|m| m.contains("Flow run run-1 started")).count(), 1);
+}
+
+#[tokio::test]
+async fn a_run_cancelled_while_its_start_notice_reads_github_never_says_it_started() {
+    let h = flowing(2);
+    epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNodes").call(1).gate(&gate));
+
+    let (started, ()) = within("the run start", async {
+        tokio::join!(h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })"), async {
+            gate.arrived().await;
+            let c = result(&promptly("a cancel", h.exec("async () => wf.flow.cancel({ run: 'run-1' })")).await);
+            assert_eq!(c["run"]["state"], "cancelled", "{c}");
+            gate.release();
+        })
+    })
+    .await;
+
+    let started = result(&started);
+    assert!(started.get("watchers").is_none(), "{started}");
+    let msgs = told(&h, "mcp:t10");
+    assert!(!msgs.iter().any(|m| m.contains("Flow run run-1 started")), "{msgs:?}");
+    assert_eq!(msgs.iter().filter(|m| m.contains("was cancelled")).count(), 1, "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_hung_github_read_for_a_runs_finish_notice_holds_up_no_join_or_pick() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    relabel(&h, 12, &[FLOW, "blocked: external"]);
+    let gate = hang_node_reads(&h);
+
+    within("the finish", async {
+        tokio::join!(finish(&h, 11), async {
+            gate.arrived().await;
+            promptly("a join", ticket(&h, "mcp:other", "other")).await;
+            promptly("a pick", next(&h)).await;
+            gate.release();
+        })
+    })
+    .await;
+    reconcile(&h).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "done", "{runs}");
+    let msgs: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("Flow run run-1 finished")).collect();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+}
+
+#[tokio::test]
+async fn a_pick_whose_notice_read_outlasts_a_lane_runs_cancel_launches_nothing_it_released() {
+    let h = flowing_with(4, "auto");
+    two_sub_epic(&h);
+    for n in 1..=2 {
+        issue(&h, REPO, n, &[LANE], n as u32 + 20);
+    }
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
+    finish(&h, 11).await;
+    assert_eq!(titles(&h), ["widgets#11: Issue 11", "widgets#1: Issue 1", "widgets#12: Issue 12"]);
+    let gate = hang_node_reads(&h);
+
+    within("the epic run's finish", async {
+        tokio::join!(finish(&h, 12), async {
+            gate.arrived().await;
+            let c = result(&promptly("a cancel", h.exec("async () => wf.flow.cancel({ run: 'run-2' })")).await);
+            assert_eq!(c["run"]["state"], "cancelled", "{c}");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(gh_labels(&h, REPO, 2).iter().all(|l| l != FLOW), "the cancel took widgets#2's label");
+    assert!(!titles(&h).iter().any(|t| t.starts_with("widgets#2:")), "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_hung_github_read_for_a_nested_epics_notice_holds_up_no_join_or_pick() {
+    let h = flowing(4);
+    for n in 10..=14 {
+        issue(&h, REPO, n, &[], n as u32 - 9);
+    }
+    h.github.set_parent(REPO, 11, (REPO, 10));
+    h.github.set_parent(REPO, 14, (REPO, 10));
+    h.github.set_parent(REPO, 12, (REPO, 11));
+    h.github.set_parent(REPO, 13, (REPO, 11));
+    h.github.set_blockers(REPO, 14, &[(REPO, 11)]);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    finish(&h, 12).await;
+    let gate = hang_node_reads(&h);
+
+    within("the last sub-issue's finish", async {
+        tokio::join!(finish(&h, 13), async {
+            gate.arrived().await;
+            promptly("a join", ticket(&h, "mcp:other", "other")).await;
+            promptly("a pick", next(&h)).await;
+            gate.release();
+        })
+    })
+    .await;
+    reconcile(&h).await;
+
+    let notes: Vec<String> = told(&h, "mcp:t10").into_iter().filter(|m| m.contains("nested epic widgets#11")).collect();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+}
+
+#[tokio::test]
+async fn a_hung_github_read_for_a_cancel_notice_holds_up_no_join_or_pick() {
+    let h = flowing(2);
+    epic(&h);
+    ticket(&h, "mcp:t10", "widgets#10").await;
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    let gate = hang_node_reads(&h);
+
+    let (cancelled, ()) = within("the cancel", async {
+        tokio::join!(h.exec("async () => wf.flow.cancel({ run: 'run-1' })"), async {
+            gate.arrived().await;
+            promptly("a join", ticket(&h, "mcp:other", "other")).await;
+            promptly("a pick", next(&h)).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    let cancelled = result(&cancelled);
+    assert_eq!(cancelled["run"]["state"], "cancelled", "{cancelled}");
+    assert_eq!(told(&h, "mcp:t10").iter().filter(|m| m.contains("was cancelled")).count(), 1);
+}
+
 #[tokio::test]
 async fn an_epic_run_skips_members_caught_in_a_cycle_formed_after_it_started() {
     let h = flowing(4);
@@ -8041,6 +8207,79 @@ async fn renamed_run_with_old_slug_watcher() -> H {
 }
 
 const GIZMOS: &str = "acme/gizmos";
+
+#[tokio::test]
+async fn an_old_slug_watcher_hears_the_cancel_when_a_join_checks_its_redirect_meanwhile() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("repoCanonical").call(1).gate_after_effect(&gate));
+
+    let (cancelled, ()) = within("the cancel", async {
+        tokio::join!(h.exec("async () => wf.flow.cancel({ run: 'run-1' })"), async {
+            gate.arrived().await;
+            h.fake.put(inspan::fake::thread("mcp:r11", "running", T0));
+            let joined =
+                json!({"parent": BOARD, "label": "acme/widgets#11", "role": "ticket", "issue": "acme/widgets#11"});
+            promptly("a join", h.wf("mcp:r11", "join", joined)).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(result(&cancelled)["run"]["state"], "cancelled");
+    let heard = told(&h, "mcp:w10");
+    assert_eq!(heard.iter().filter(|m| m.contains("was cancelled")).count(), 1, "{heard:?}");
+}
+
+#[tokio::test]
+async fn an_overtaken_redirect_answer_a_join_agreed_with_needs_no_second_check() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("repoCanonical").call(1).gate_after_effect(&gate));
+
+    let (cancelled, ()) = within("the cancel", async {
+        tokio::join!(h.exec("async () => wf.flow.cancel({ run: 'run-1' })"), async {
+            gate.arrived().await;
+            h.fake.put(inspan::fake::thread("mcp:r11", "running", T0));
+            let joined =
+                json!({"parent": BOARD, "label": "acme/widgets#11", "role": "ticket", "issue": "acme/widgets#11"});
+            promptly("a join", h.wf("mcp:r11", "join", joined)).await;
+            h.github
+                .fault(Rule::on("repoCanonical").nth(inspan::fake::Nth::From(1)).fail(Failure::down("GitHub is down")));
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(result(&cancelled)["run"]["state"], "cancelled");
+    let heard = told(&h, "mcp:w10");
+    assert_eq!(heard.iter().filter(|m| m.contains("was cancelled")).count(), 1, "{heard:?}");
+}
+
+#[tokio::test]
+async fn a_late_redirect_answer_never_overwrites_a_slug_confirmed_meanwhile() {
+    let h = renamed_run_with_old_slug_watcher().await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("repoCanonical").call(1).gate_after_effect(&gate));
+
+    let (cancelled, ()) = within("the cancel", async {
+        tokio::join!(h.exec("async () => wf.flow.cancel({ run: 'run-1' })"), async {
+            gate.arrived().await;
+            h.github.add_repo(REPO);
+            h.github.unalias_repo(REPO);
+            h.github.set_issue(REPO, github_issue(10, "Recreated 10", &[], "2026-10-01T09:00:00Z"));
+            h.fake.put(inspan::fake::thread("mcp:r10", "running", T0));
+            let joined =
+                json!({"parent": BOARD, "label": "acme/widgets#10", "role": "ticket", "issue": "acme/widgets#10"});
+            promptly("a join", h.wf("mcp:r10", "join", joined)).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(result(&cancelled)["run"]["state"], "cancelled");
+    assert!(!told(&h, "mcp:r10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:r10"));
+}
 
 #[tokio::test]
 async fn the_board_adds_the_renamed_repos_slug_beside_an_old_slug_issue() {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -56,6 +56,7 @@ pub(crate) const NO_BUTTONS: &str = "this gate's card has no reply buttons, so t
     send it again with options: [\"<answer>\", ...], or quote each answer after reply on its **ACTION NEEDED:** line";
 const MAX_TEXT: usize = 2000;
 const DISPATCH_TOPIC: usize = 40;
+const REPO_CHECK_TRIES: usize = 3;
 const ANSWER_CAP: usize = 1500;
 const CARD_CONTEXT_CHARS: usize = 12000;
 const PROJECT_RETRY_MINS: f64 = 30.0;
@@ -1880,7 +1881,13 @@ impl Wf {
     }
 
     pub(crate) fn record_github_repo_alias(&self, requested: &str, canonical: &str) {
+        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        self.write_github_repo_alias(&mut revisions, requested, canonical);
+    }
+
+    fn write_github_repo_alias(&self, revisions: &mut HashMap<String, u64>, requested: &str, canonical: &str) {
         let key = requested.to_ascii_lowercase();
+        *revisions.entry(key.clone()).or_default() += 1;
         let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
         let mut confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
         if requested.eq_ignore_ascii_case(canonical) {
@@ -1893,13 +1900,39 @@ impl Wf {
     }
 
     pub(crate) fn forget_github_repo_alias(&self, repo: &str) {
+        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        self.drop_github_repo_alias(&mut revisions, repo);
+    }
+
+    fn drop_github_repo_alias(&self, revisions: &mut HashMap<String, u64>, repo: &str) {
         let key = repo.to_ascii_lowercase();
+        *revisions.entry(key.clone()).or_default() += 1;
         self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
     }
 
     pub(crate) fn mark_github_repo_unchecked(&self, repo: &str) {
-        self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_ascii_lowercase());
+        let key = repo.to_ascii_lowercase();
+        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        *revisions.entry(key.clone()).or_default() += 1;
+        self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+    }
+
+    fn stored_github_repo_answer_is(&self, repo: &str, canonical: &str) -> bool {
+        let key = repo.to_ascii_lowercase();
+        let aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
+        let confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
+        let stored = if canonical.eq_ignore_ascii_case(repo) {
+            confirmed.contains(&key)
+        } else {
+            aliases.get(&key).is_some_and(|a| a.eq_ignore_ascii_case(canonical))
+        };
+        stored && !self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).contains(&key)
+    }
+
+    fn repo_revision(&self, repo: &str) -> u64 {
+        let revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        revisions.get(&repo.to_ascii_lowercase()).copied().unwrap_or_default()
     }
 
     pub(crate) fn unchecked_github_repos(&self) -> std::collections::HashSet<String> {
@@ -1939,22 +1972,36 @@ impl Wf {
         let Some((owner, name)) = repo.split_once('/') else {
             return Ok(None);
         };
-        let resp = self.github.graphql(REPO_CANONICAL_QUERY, json!({"owner": owner, "name": name})).await?;
-        let canonical = resp["data"]["repository"]["nameWithOwner"].as_str().filter(|s| s.contains('/'));
-        match canonical {
-            Some(fresh) => {
-                self.record_github_repo_alias(repo, fresh);
-                self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo.to_ascii_lowercase());
-                Ok(Some(fresh.to_string()))
+        for _ in 0..REPO_CHECK_TRIES {
+            let asked = self.repo_revision(repo);
+            let resp = self.github.graphql(REPO_CANONICAL_QUERY, json!({"owner": owner, "name": name})).await?;
+            let canonical = resp["data"]["repository"]["nameWithOwner"].as_str().filter(|s| s.contains('/'));
+            let failed = resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND"));
+            if canonical.is_none() && failed {
+                bail!("{}", crate::github::errors(&resp).unwrap_or_default());
             }
-            None if resp["errors"].as_array().is_some_and(|es| es.iter().any(|e| e["type"] != "NOT_FOUND")) => {
-                bail!("{}", crate::github::errors(&resp).unwrap_or_default())
+            let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+            if revisions.get(&repo.to_ascii_lowercase()).copied().unwrap_or_default() != asked {
+                if let Some(fresh) = canonical
+                    && self.stored_github_repo_answer_is(repo, fresh)
+                {
+                    return Ok(Some(fresh.to_string()));
+                }
+                continue;
             }
-            None => {
-                self.forget_github_repo_alias(repo);
-                Ok(None)
-            }
+            return match canonical {
+                Some(fresh) => {
+                    self.write_github_repo_alias(&mut revisions, repo, fresh);
+                    self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).remove(&repo.to_ascii_lowercase());
+                    Ok(Some(fresh.to_string()))
+                }
+                None => {
+                    self.drop_github_repo_alias(&mut revisions, repo);
+                    Ok(None)
+                }
+            };
         }
+        bail!("{repo} was checked again each time GitHub answered, so no answer is current")
     }
 
     pub(crate) fn same_issue_slug(&self, a: &str, b: &str) -> bool {

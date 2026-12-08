@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ pub const RUN_SKIPPED: &str = "skipped";
 pub const RUN_DONE: &str = "done";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
 const KEEP_FINISHED: usize = 10;
+const NOTICE_TRIES: usize = 3;
 pub const START_RUN: &str = "start run";
 pub const SPLIT_SERIALLY: &str = "split serially";
 const NESTED_EPIC: &str = "Its own sub-issues run in this run";
@@ -383,6 +384,27 @@ fn key_settled(k: &str, entries: &[RunEntry], closed: &HashSet<String>, read_ok:
         Some(e) => settled(e, read_ok),
         None => closed.contains(k),
     }
+}
+
+fn nested_ready<'a>(
+    run: &'a FlowRun,
+    entries: &[RunEntry],
+    closed: &HashSet<String>,
+    read_ok: impl Fn(&str) -> bool,
+) -> Vec<(&'a RunIssue, bool)> {
+    let under = |n: &RunIssue, f: &dyn Fn(&String) -> bool| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(f));
+    let done = |k: &String| !run.unsure.contains(k) && key_done(k, entries, closed, &read_ok);
+    let settled = |k: &String| !run.unsure.contains(k) && key_settled(k, entries, closed, &read_ok);
+    let mut ready: Vec<(usize, &RunIssue)> = run
+        .nested
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| !run.told.contains(&n.key()))
+        .filter(|(_, n)| run.holds() || run.warned.contains(&n.key()))
+        .filter(|(_, n)| under(n, &done) || (!run.warned.contains(&n.key()) && under(n, &settled)))
+        .collect();
+    ready.sort_by_key(|(i, _)| std::cmp::Reverse(*i));
+    ready.into_iter().map(|(_, n)| (n, under(n, &done))).collect()
 }
 
 fn skipped_keys<'a>(entries: impl IntoIterator<Item = &'a RunEntry>) -> Vec<String> {
@@ -961,8 +983,36 @@ impl RunAction {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct NoticeRead {
+    row: String,
+    placed: Placement,
+    basis: RenameBasis,
+    fresh: FlowRun,
+    renames: HashMap<String, String>,
+}
+
+type Placement = (String, Option<String>, BTreeSet<String>);
+type RenameBasis = (HashMap<String, String>, HashSet<String>);
+
+fn placement(run: &FlowRun) -> Placement {
+    (serde_json::to_string(run).unwrap_or_default(), run.live.clone(), run.unsure.iter().cloned().collect())
+}
+
+pub(crate) type NoticeReads = HashMap<i64, NoticeRead>;
+
+enum Late {
+    Heard,
+    Wait,
+    Tell(String),
+}
+
 impl Wf {
     pub(crate) fn flow_runs(&self) -> Result<Vec<FlowRun>> {
+        Ok(self.run_rows()?.into_iter().map(|(run, _)| run).collect())
+    }
+
+    fn run_rows(&self) -> Result<Vec<(FlowRun, String)>> {
         let aliases = self.repo_aliases_snapshot();
         let stored = self.store.flow_runs()?;
         let nodes = self.issue_nodes.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -973,12 +1023,51 @@ impl Wf {
                 Ok(mut run) => {
                     run.seq = seq;
                     resolve_run(&mut run, &aliases, &nodes, &misses);
-                    out.push(run);
+                    out.push((run, data));
                 }
                 Err(e) => tracing::warn!("flow: run-{seq} is unreadable: {e:#}"),
             }
         }
         Ok(out)
+    }
+
+    pub(crate) async fn notice_reads(&self, want: &HashSet<i64>) -> Result<NoticeReads> {
+        let mut out = HashMap::new();
+        for (run, row) in self.run_rows()?.into_iter().filter(|(r, _)| want.contains(&r.seq)) {
+            let fresh = self.fresh_nodes(&run).await;
+            let renames = match fresh.epic() {
+                Some(_) => self.verified_notice_renames(&fresh).await?,
+                None => HashMap::new(),
+            };
+            let (placed, basis) = (placement(&run), self.rename_basis());
+            out.insert(run.seq, NoticeRead { row, placed, basis, fresh, renames });
+        }
+        Ok(out)
+    }
+
+    fn rename_basis(&self) -> RenameBasis {
+        (self.repo_identities(), self.unchecked_github_repos())
+    }
+
+    async fn notice_read(&self, seq: i64) -> Result<Option<NoticeRead>> {
+        Ok(self.notice_reads(&HashSet::from([seq])).await?.remove(&seq))
+    }
+
+    fn still_current(&self, seq: i64, read: &NoticeRead) -> Result<bool> {
+        let same_row = self.store.flow_runs()?.iter().any(|(s, row)| *s == seq && *row == read.row);
+        Ok(same_row && self.rename_basis() == read.basis)
+    }
+
+    fn current_notice_read(&self, run: &FlowRun, reads: &NoticeReads) -> Result<Option<NoticeRead>> {
+        let why = match reads.get(&run.seq) {
+            Some(read) if !self.still_current(run.seq, read)? => "it changed while its notice was read from GitHub",
+            Some(read) if placement(run) != read.placed => "GitHub moved its issues while its notice was read",
+            Some(read) => return Ok(Some(read.clone())),
+            None => "its notice was not read from GitHub before the pass",
+        };
+        tracing::info!("flow: run {} waits a pass to send its notice: {why}", run.id());
+        self.flow_soon();
+        Ok(None)
     }
 
     fn save_run(&self, run: &FlowRun) -> Result<()> {
@@ -1056,9 +1145,12 @@ impl Wf {
         entries: &[RunEntry],
         closed: &HashSet<String>,
         read_ok: impl Fn(&str) -> bool,
+        reads: &NoticeReads,
     ) -> Result<()> {
         let before = run;
-        let mut run = self.fresh_nodes(run).await;
+        let Some(NoticeRead { fresh: mut run, renames, .. }) = self.current_notice_read(run, reads)? else {
+            return Ok(());
+        };
         if run.shifted(before, entries) {
             tracing::info!("flow: run {} waits a pass to finish: GitHub moved or could not place its issues", run.id());
             return Ok(());
@@ -1074,10 +1166,7 @@ impl Wf {
             .filter(|k| run.within.get(k).is_some_and(|ks| ks.iter().any(open)))
             .collect();
         run.warned.extend(warn);
-        let notice = match self.run_epic_ref(&run)? {
-            Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
-            None => None,
-        };
+        let notice = self.run_epic_ref(&run)?.map(|epic| (epic, renames));
         run.unheard = notice.is_some();
         run.skipped = match notice {
             Some(_) => entries.iter().filter(|e| e.status == RUN_SKIPPED).map(|e| e.issue.key()).collect(),
@@ -1114,11 +1203,40 @@ impl Wf {
         &self,
         runs: &[FlowRun],
         reads: &(HashSet<i64>, HashSet<String>),
+        notices: &NoticeReads,
     ) -> Result<()> {
         for run in runs.iter().filter(|r| r.unheard) {
-            Box::pin(self.late_notice(run, runs, reads)).await?;
+            Box::pin(self.late_notice(run, runs, reads, notices)).await?;
         }
         Ok(())
+    }
+
+    pub(crate) fn late_notices_due(
+        &self,
+        runs: &[FlowRun],
+        reads: &(HashSet<i64>, HashSet<String>),
+    ) -> Result<Vec<i64>> {
+        let mut due = Vec::new();
+        for run in runs.iter().filter(|r| r.unheard) {
+            if let Late::Tell(_) = self.late(run, runs, reads)? {
+                due.push(run.seq);
+            }
+        }
+        Ok(due)
+    }
+
+    fn late(&self, run: &FlowRun, runs: &[FlowRun], reads: &(HashSet<i64>, HashSet<String>)) -> Result<Late> {
+        let finished = matches!(run.state, RunState::Done | RunState::Cancelled);
+        let rerun =
+            |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
+        let Some(epic) = self.run_epic_ref(run)?.filter(|e| finished && !rerun(e)) else {
+            return Ok(Late::Heard);
+        };
+        let unread = run.state == RunState::Done && !reads.0.contains(&run.seq);
+        if unread || self.epic_watchers(run, &self.notice_renames(run)?)?.0.is_empty() {
+            return Ok(Late::Wait);
+        }
+        Ok(Late::Tell(epic))
     }
 
     async fn late_notice(
@@ -1126,21 +1244,18 @@ impl Wf {
         run: &FlowRun,
         runs: &[FlowRun],
         reads: &(HashSet<i64>, HashSet<String>),
+        notices: &NoticeReads,
     ) -> Result<()> {
-        let finished = matches!(run.state, RunState::Done | RunState::Cancelled);
-        let rerun =
-            |e: &String| runs.iter().any(|r| r.seq > run.seq && !r.members.is_empty() && self.run_on_epic(r, e));
-        let Some(epic) = self.run_epic_ref(run)?.filter(|e| finished && !rerun(e)) else {
-            return self.save_heard(run);
+        let epic = match self.late(run, runs, reads)? {
+            Late::Heard => return self.save_heard(run),
+            Late::Wait => return Ok(()),
+            Late::Tell(epic) => epic,
         };
-        let (read, closed) = reads;
-        let unread = run.state == RunState::Done && !read.contains(&run.seq);
-        if unread || self.epic_watchers(run, &self.notice_renames(run)?)?.0.is_empty() {
+        let closed = &reads.1;
+        let Some(NoticeRead { fresh, renames, .. }) = self.current_notice_read(run, notices)? else {
             return Ok(());
-        }
-        let fresh = self.fresh_nodes(run).await;
+        };
         let epic = self.run_epic_ref(&fresh)?.unwrap_or(epic);
-        let renames = self.verified_notice_renames(&fresh).await?;
         let body = if run.state == RunState::Done {
             let open = fresh.members.iter().filter(|m| run.skipped.contains(&m.key()) && !closed.contains(&m.key()));
             finished_body(run, &epic, &open.map(|m| format!("{}#{}", m.repo, m.number)).collect::<Vec<_>>())
@@ -1173,37 +1288,36 @@ impl Wf {
         Ok(())
     }
 
+    pub(crate) fn nested_due(
+        &self,
+        run: &FlowRun,
+        entries: &[RunEntry],
+        closed: &HashSet<String>,
+        read_ok: impl Fn(&str) -> bool,
+    ) -> Result<bool> {
+        Ok(self.run_epic_ref(run)?.is_some() && !nested_ready(run, entries, closed, read_ok).is_empty())
+    }
+
     pub(crate) async fn nested_done(
         &self,
         run: &FlowRun,
         entries: &[RunEntry],
         closed: &HashSet<String>,
         read_ok: impl Fn(&str) -> bool,
+        reads: &NoticeReads,
     ) -> Result<()> {
         let Some(epic) = self.run_epic_ref(run)? else { return Ok(()) };
-        let under =
-            |n: &RunIssue, f: &dyn Fn(&String) -> bool| run.within.get(&n.key()).is_some_and(|ks| ks.iter().all(f));
-        let done = |k: &String| !run.unsure.contains(k) && key_done(k, entries, closed, &read_ok);
-        let settled = |k: &String| !run.unsure.contains(k) && key_settled(k, entries, closed, &read_ok);
-        let mut ready: Vec<(&RunIssue, usize)> = run
-            .nested
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| !run.told.contains(&n.key()))
-            .filter(|(_, n)| run.holds() || run.warned.contains(&n.key()))
-            .filter(|(_, n)| under(n, &done) || (!run.warned.contains(&n.key()) && under(n, &settled)))
-            .map(|(i, n)| (n, i))
-            .collect();
+        let ready = nested_ready(run, entries, closed, read_ok);
         if ready.is_empty() {
             return Ok(());
         }
-        ready.sort_by_key(|(_, i)| std::cmp::Reverse(*i));
-        let fresh = self.fresh_nodes(run).await;
+        let Some(NoticeRead { fresh, renames, .. }) = self.current_notice_read(run, reads)? else {
+            return Ok(());
+        };
         if fresh.shifted(run, entries) {
             return Ok(());
         }
         let epic = self.run_epic_ref(&fresh)?.unwrap_or(epic);
-        let renames = self.verified_notice_renames(&fresh).await?;
         if self.epic_watchers(&fresh, &renames)?.0.is_empty() {
             return Ok(());
         }
@@ -1228,8 +1342,8 @@ impl Wf {
         body.push_str(&skipped_clause(&skipped));
         self.tell_watchers(&fresh, &renames, &body, None).await?;
         let mut saved = run.clone();
-        for (n, _) in &ready {
-            if under(n, &done) {
+        for (n, done) in &ready {
+            if *done {
                 saved.told.push(n.key());
             } else {
                 saved.warned.push(n.key());
@@ -1469,10 +1583,25 @@ impl Wf {
         Ok((tickets, cards))
     }
 
-    async fn tell_epic_watchers(&self, run: &FlowRun, body: &str, note: Option<&str>) -> Result<Vec<String>> {
-        let fresh = self.fresh_nodes(run).await;
-        let renames = self.verified_notice_renames(&fresh).await?;
-        self.tell_watchers(&fresh, &renames, body, note).await
+    async fn tell_started(&self, run: &FlowRun) -> Result<Vec<String>> {
+        let mut tries = 1;
+        let (_g, read) = loop {
+            if tries == NOTICE_TRIES {
+                let g = self.lock.lock().await;
+                break (g, self.notice_read(run.seq).await?);
+            }
+            let early = self.notice_read(run.seq).await?;
+            let g = self.lock.lock().await;
+            match early {
+                Some(read) if self.still_current(run.seq, &read)? => break (g, Some(read)),
+                _ => tries += 1,
+            }
+        };
+        let Some(NoticeRead { fresh, renames, .. }) = read.filter(|r| r.fresh.holds()) else {
+            return Ok(Vec::new());
+        };
+        let note = format!("answered: {START_RUN} ({})", run.id());
+        self.tell_watchers(&fresh, &renames, &started_body(run), Some(&note)).await
     }
 
     async fn tell_watchers(
@@ -2217,10 +2346,7 @@ impl Wf {
         self.flow_event(&format!("Flow run {} started for {}: {} issues", run.id(), run.target, run.members.len()));
         let mut told = Vec::new();
         if run.epic().is_some() {
-            let _g = self.lock.lock().await;
-            told = self
-                .tell_epic_watchers(&run, &started_body(&run), Some(&format!("answered: {START_RUN} ({})", run.id())))
-                .await?;
+            told = self.tell_started(&run).await?;
         }
         let pick = match Box::pin(self.flow_pick(None)).await {
             Ok(v) => v,
@@ -2234,23 +2360,48 @@ impl Wf {
     }
 
     pub async fn run_set(&self, id: &str, action: RunAction) -> Result<Value> {
-        let held = self.flow_lock.lock().await;
-        let mut run = self.find_run(id)?;
         let (from, to, word) = match action {
             RunAction::Pause => (&[RunState::Active][..], RunState::Paused, "paused"),
             RunAction::Resume => (&[RunState::Paused][..], RunState::Active, "resumed"),
             RunAction::Cancel => (&[RunState::Active, RunState::Paused][..], RunState::Cancelled, "cancelled"),
         };
-        let retry = action == RunAction::Cancel && run.state == RunState::Cancelled && !run.opted_in.is_empty();
-        if !from.contains(&run.state) && !retry {
-            bail!("flow run {} is {}, so it cannot be {word}", run.id(), json!(run.state).as_str().unwrap_or("?"));
-        }
-        if action == RunAction::Cancel {
-            run = self.fresh_nodes(&run).await;
-        }
-        let epic = if action == RunAction::Cancel { self.run_epic_ref(&run)? } else { None };
-        let notice = match epic {
-            Some(epic) => Some((epic, self.verified_notice_renames(&run).await?)),
+        let allowed = |run: &FlowRun| -> Result<bool> {
+            let retry = action == RunAction::Cancel && run.state == RunState::Cancelled && !run.opted_in.is_empty();
+            if !from.contains(&run.state) && !retry {
+                bail!("flow run {} is {}, so it cannot be {word}", run.id(), json!(run.state).as_str().unwrap_or("?"));
+            }
+            Ok(retry)
+        };
+        let mut tries = 1;
+        let (held, mut run, retry, read) = loop {
+            let cancel = action == RunAction::Cancel;
+            let early = match cancel && tries < NOTICE_TRIES {
+                true => {
+                    let run = self.find_run(id)?;
+                    allowed(&run)?;
+                    self.notice_read(run.seq).await?
+                }
+                false => None,
+            };
+            let held = self.flow_lock.lock().await;
+            let run = self.find_run(id)?;
+            let retry = allowed(&run)?;
+            let read = match early {
+                Some(read) if self.still_current(run.seq, &read)? => Some(read),
+                Some(_) => {
+                    tries += 1;
+                    continue;
+                }
+                None if cancel => self.notice_read(run.seq).await?,
+                None => None,
+            };
+            break (held, run, retry, read);
+        };
+        let notice = match read {
+            Some(read) => {
+                run = read.fresh.clone();
+                self.run_epic_ref(&run)?.map(|epic| (epic, read))
+            }
             None => None,
         };
         run.state = to;
@@ -2269,11 +2420,11 @@ impl Wf {
         }
         drop(held);
         self.flow_event(&format!("Flow run {} {word} for {}", run.id(), run.target));
-        if let Some((epic, renames)) = notice {
+        if let Some((epic, read)) = notice {
             let _g = self.lock.lock().await;
             if self.find_run(&run.id())?.unheard {
                 let body = cancelled_body(&run, &epic);
-                if !self.tell_watchers(&run, &renames, &body, Some("the run was cancelled")).await?.is_empty() {
+                if !self.tell_watchers(&run, &read.renames, &body, Some("the run was cancelled")).await?.is_empty() {
                     self.save_heard(&run)?;
                 }
             }

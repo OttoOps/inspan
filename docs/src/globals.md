@@ -879,7 +879,12 @@ another repository takes the old name, even when Inspan never saw the
 rename, and never launches or counts the issue that took a member's old
 slug. The flow's reads record where each node ID lives, the board looks up
 the ones they miss and checks them all again every 10 minutes, and every
-notice, cancel and finish looks the run's IDs up again first. A launch reads
+notice, cancel and finish looks the run's IDs up again first. Inspan does
+those lookups while it holds neither the board lock nor the flow's pick lock,
+so a slow GitHub answer holds up no join or pick. When the run, its
+repositories, or where GitHub places its issues changed while they ran, a
+finish or notice waits for the next pick, and a start or cancel looks again,
+the third time while it holds the lock. A launch reads
 the launched issue's own node ID and joins the run whose epic has it at the
 same issue number.
 Each ticket a run tells, each ticket launched on its epic while it is open,

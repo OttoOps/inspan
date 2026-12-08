@@ -13,7 +13,7 @@ use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
-use crate::flow_run::{FlowRun, RunState, RunTarget, RunViews, plan_active_runs};
+use crate::flow_run::{FlowRun, NoticeReads, RunState, RunTarget, RunViews, plan_active_runs};
 use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
@@ -439,6 +439,13 @@ impl CoveredRepos {
     fn tracked_set(&self) -> HashSet<String> {
         self.all.iter().map(|r| r.to_ascii_lowercase()).collect()
     }
+}
+
+struct RunInputs<'a> {
+    closed: &'a HashSet<String>,
+    late: &'a (HashSet<i64>, HashSet<String>),
+    most: Option<usize>,
+    conflicts: Option<&'a BTreeMap<String, HashSet<String>>>,
 }
 
 #[derive(Clone)]
@@ -4530,7 +4537,44 @@ impl Wf {
         self.detached("flow pick", move |me| async move { me.flow_pick_inline(most).await }).await
     }
 
+    fn notices_due(
+        &self,
+        cfg: &FlowConfig,
+        reads: &Reads,
+        closed: &HashSet<String>,
+        sc: &SourceControlEdges,
+        runs_in: RunInputs<'_>,
+    ) -> Result<HashSet<i64>> {
+        let runs = self.flow_runs()?;
+        if !runs.iter().any(|r| r.state == RunState::Active || r.owes_notices() || r.unheard) {
+            return Ok(HashSet::new());
+        }
+        let view = self.flow_build(cfg, reads.clone(), self.open_tickets()?, closed, sc, Build::Read)?;
+        let read_ok = |r: &str| reads.covered.contains(r);
+        let mut chosen = HashSet::new();
+        let most = runs_in.most.unwrap_or(usize::MAX);
+        let active = plan_active_runs(&runs, &view, self.flow_room()?, most, runs_in.conflicts, &mut chosen);
+        let mut want: HashSet<i64> = self.late_notices_due(&runs, runs_in.late)?.into_iter().collect();
+        for (run, plan) in &active.plans {
+            if Self::run_finished(run, &plan.entries, runs_in.closed, read_ok)
+                || self.nested_due(run, &plan.entries, runs_in.closed, read_ok)?
+            {
+                want.insert(run.seq);
+            }
+        }
+        for run in runs.iter().filter(|r| r.state == RunState::Done && r.owes_notices()) {
+            if self.nested_due(run, &[], runs_in.closed, read_ok)? {
+                want.insert(run.seq);
+            }
+        }
+        Ok(want)
+    }
+
     async fn flow_pick_inline(&self, most: Option<usize>) -> Result<Value> {
+        self.flow_pass(most, None).await
+    }
+
+    async fn flow_pass(&self, most: Option<usize>, carried: Option<NoticeReads>) -> Result<Value> {
         let Some(cfg) = self.config().flow.clone().filter(FlowConfig::queue_enabled) else {
             let _pick = self.flow_lock.lock().await;
             let _g = self.lock.lock().await;
@@ -4568,6 +4612,24 @@ impl Wf {
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;
         let late_reads = self.late_skipped_reads().await?;
+        let notices = match carried {
+            Some(notices) => notices,
+            None => {
+                let due = self.notices_due(
+                    &cfg,
+                    &reads,
+                    &closed,
+                    &sc,
+                    RunInputs { closed: &closed_tracked, late: &late_reads, most, conflicts: conflict_adj.as_ref() },
+                )?;
+                if !due.is_empty() {
+                    drop(flow_held);
+                    let notices = self.notice_reads(&due).await?;
+                    return Box::pin(self.flow_pass(most, Some(notices))).await;
+                }
+                NoticeReads::new()
+            }
+        };
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
         let read_ok = reads.covered.clone();
@@ -4581,16 +4643,16 @@ impl Wf {
         let mut run_picks: Vec<(FlowIssue, String)> = Vec::new();
         for (run, plan) in active.plans {
             if Self::run_finished(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r)) {
-                self.finish_run(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r)).await?;
+                self.finish_run(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r), &notices).await?;
                 continue;
             }
-            Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r))).await?;
+            Box::pin(self.nested_done(run, &plan.entries, &closed_tracked, |r| read_ok.contains(r), &notices)).await?;
             run_picks.extend(plan.start.into_iter().map(|i| (i, run.id())));
         }
         for run in runs.iter().filter(|r| r.state == RunState::Done && r.owes_notices()) {
-            Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r))).await?;
+            Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r), &notices)).await?;
         }
-        Box::pin(self.tell_late_watchers(&runs, &late_reads)).await?;
+        Box::pin(self.tell_late_watchers(&runs, &late_reads, &notices)).await?;
         Box::pin(self.close_spent_run_cards(&spent)).await?;
         let room = self.flow_room()?;
         run_picks.truncate(room);
