@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.54.0](https://github.com/OttoOps/inspan/compare/v0.53.0...v0.54.0) - 2026-12-08
+
+### Added
+
+- match gh's -R, URL and remote parsing
+- *(board)* show Full message on every card
+
+### Fixed
+
+- *(slots)* point credentialed chains at reviewer-env
+- *(board)* place the fallback dialog by attribute
+- *(board)* harden the Full message dialog
+- *(flow)* read fresh before closing a run card
+- *(flow)* keep run card on paginated sub-issues
+- *(flow)* close run cards atomically and fully read
+- *(flow)* keep run cards on partial reads
+- *(flow)* close run cards with nothing to run
+
+### Other
+
+- *(board)* tie pane focus to a removed tile
+- *(board)* note focus for a hidden card
+- *(board)* drop :modal rules in fallback test
+- *(board)* describe the non-modal Full message
+- *(board)* note answers to a held hidden card
+- *(adr)* add a Full message button to tiles
+- *(skills)* call the settle tool directly
+
 ## [0.53.0](https://github.com/OttoOps/inspan/compare/v0.52.0...v0.53.0) - 2026-12-08
 
 ### Added
