@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -8,12 +9,14 @@ use serde_json::{Value, json};
 use crate::github_app::REVIEWER_ENV;
 
 mod codex;
-pub use codex::CodexHost;
+pub use codex::{CodexHost, installed_shells};
 
 pub const DIR: &str = "reviewer";
 const GH_DIR: &str = "gh";
 const GITCONFIG: &str = "gitconfig";
 const GITCONFIG_TEXT: &str = "[credential]\n\thelper =\n";
+const ZDOTDIR_DIR: &str = "zdotdir";
+const ZSH_STARTUP: &[&str] = &[".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"];
 pub const BLANKED: &[&str] = &[
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -24,6 +27,8 @@ pub const BLANKED: &[&str] = &[
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_VALUE_0",
     "GIT_CONFIG_VALUE_1",
+    "BASH_ENV",
+    "ENV",
 ];
 const FIXED: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -35,6 +40,7 @@ const FIXED: &[(&str, &str)] = &[
 ];
 const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 const GIT_CONFIG_GLOBAL: &str = "GIT_CONFIG_GLOBAL";
+const ZDOTDIR: &str = "ZDOTDIR";
 
 fn reviewer_dir(state_dir: &Path) -> PathBuf {
     std::path::absolute(state_dir).unwrap_or_else(|_| state_dir.to_path_buf()).join(DIR)
@@ -48,10 +54,15 @@ pub fn git_config_global(state_dir: &Path) -> PathBuf {
     reviewer_dir(state_dir).join(GITCONFIG)
 }
 
+pub fn zdotdir(state_dir: &Path) -> PathBuf {
+    reviewer_dir(state_dir).join(ZDOTDIR_DIR)
+}
+
 pub fn variables(state_dir: &Path) -> Vec<(String, String)> {
     let mut vars: Vec<(String, String)> = BLANKED.iter().map(|n| (n.to_string(), String::new())).collect();
     vars.push((GH_CONFIG_DIR.into(), gh_config_dir(state_dir).to_string_lossy().into_owned()));
     vars.push((GIT_CONFIG_GLOBAL.into(), git_config_global(state_dir).to_string_lossy().into_owned()));
+    vars.push((ZDOTDIR.into(), zdotdir(state_dir).to_string_lossy().into_owned()));
     vars.extend(FIXED.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     vars
 }
@@ -65,10 +76,11 @@ pub fn t3_environment(state_dir: &Path) -> Value {
 pub fn prepare(state_dir: &Path) -> Result<()> {
     let dir = reviewer_dir(state_dir);
     let gh = gh_config_dir(state_dir);
+    let zdot = zdotdir(state_dir);
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
-    for d in [dir.as_path(), gh.as_path()] {
+    for d in [dir.as_path(), gh.as_path(), zdot.as_path()] {
         match std::fs::create_dir(d) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
                 return Err(e).with_context(|| format!("creating {}", d.display()));
@@ -80,9 +92,12 @@ pub fn prepare(state_dir: &Path) -> Result<()> {
             anyhow::bail!("{} is not a plain directory; remove it so inspan can create one", d.display());
         }
     }
-    restrict(&dir, &gh)?;
+    restrict(&[&dir, &gh, &zdot])?;
     if holds_gh_login(&gh) {
         anyhow::bail!("{} holds a gh login (hosts.yml); remove it so review threads have none", gh.display());
+    }
+    if let Some(file) = zsh_startup_in(&zdot) {
+        anyhow::bail!("{} holds {file}; remove it so review threads' zsh runs no startup file", zdot.display());
     }
     let git = git_config_global(state_dir);
     let tmp = dir.join(format!(".{GITCONFIG}.{}", std::process::id()));
@@ -98,9 +113,9 @@ pub fn prepare(state_dir: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn restrict(dir: &Path, gh: &Path) -> Result<()> {
+fn restrict(dirs: &[&Path]) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    for d in [dir, gh] {
+    for d in dirs {
         std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))
             .with_context(|| format!("restricting {}", d.display()))?;
     }
@@ -108,12 +123,16 @@ fn restrict(dir: &Path, gh: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn restrict(_dir: &Path, _gh: &Path) -> Result<()> {
+fn restrict(_dirs: &[&Path]) -> Result<()> {
     Ok(())
 }
 
 fn holds_gh_login(dir: &Path) -> bool {
     dir.join("hosts.yml").exists()
+}
+
+fn zsh_startup_in(dir: &Path) -> Option<&'static str> {
+    ZSH_STARTUP.iter().copied().find(|f| std::fs::symlink_metadata(dir.join(f)).is_ok())
 }
 
 fn git_helpers(config: &Path) -> Option<Vec<String>> {
@@ -175,6 +194,17 @@ fn judge(environment: &Value) -> Option<String> {
     }
     if holds_gh_login(Path::new(gh)) {
         return Some(format!("{GH_CONFIG_DIR} {gh} holds a gh login"));
+    }
+    let zdot = value(ZDOTDIR).filter(|v| !v.trim().is_empty());
+    let Some(zdot) = zdot else { return Some(format!("{ZDOTDIR} is not set")) };
+    if !Path::new(zdot).is_absolute() {
+        return Some(format!("{ZDOTDIR} {zdot} is not an absolute path"));
+    }
+    if !Path::new(zdot).is_dir() {
+        return Some(format!("{ZDOTDIR} {zdot} is not a folder"));
+    }
+    if let Some(file) = zsh_startup_in(Path::new(zdot)) {
+        return Some(format!("{ZDOTDIR} {zdot} holds {file}, which zsh runs at startup"));
     }
     let git = value(GIT_CONFIG_GLOBAL).filter(|v| !v.trim().is_empty());
     let Some(git) = git else { return Some(format!("{GIT_CONFIG_GLOBAL} is not set")) };
@@ -328,11 +358,19 @@ pub fn runs_codex(program: &str) -> bool {
     Path::new(program).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("codex"))
 }
 
-pub fn codex_command_refusal(state_dir: &Path, args: &[String], host: &CodexHost) -> Option<String> {
+pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &CodexHost) -> Option<String> {
     let environment = t3_environment(state_dir);
-    match codex::command_shell_environment(args, &environment, host) {
+    if !runs_codex(program) {
+        return startup_change(&environment, host);
+    }
+    let mut full = codex_cli_args(state_dir);
+    full.extend(args.iter().cloned());
+    match codex::command_shell_environment(&full, &environment, host) {
         Err(why) => Some(why),
-        Ok(shell) => judge(&shell.pinned).map(|why| format!("{PINNED} {why}")),
+        Ok(shell) => judge(&shell.pinned)
+            .map(|why| format!("{PINNED} {why}"))
+            .or_else(|| shell.login_refusal())
+            .or_else(|| startup_change(&shell.inherited, host)),
     }
 }
 
@@ -386,13 +424,120 @@ pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<Str
         return Some(why);
     }
     if instance["driver"].as_str() != Some("codex") {
-        return None;
+        return startup_change(&environment, host);
     }
     let config = effective_config(instance, policy);
     match codex::shell_environment(&config, &environment, !policy.is_null(), host) {
         Err(why) => Some(why),
-        Ok(shell) => judge(&shell.pinned).map(|why| format!("{PINNED} {why}")),
+        Ok(shell) => judge(&shell.pinned)
+            .map(|why| format!("{PINNED} {why}"))
+            .or_else(|| shell.login_refusal())
+            .or_else(|| startup_change(&shell.inherited, host)),
     }
+}
+
+const PROBE: &str = r#"e=$1; shift; for f in "$@"; do . "$f"; done; exec "$e" -0"#;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn reviewer_names() -> impl Iterator<Item = &'static str> {
+    BLANKED
+        .iter()
+        .copied()
+        .chain([GH_CONFIG_DIR, GIT_CONFIG_GLOBAL, ZDOTDIR])
+        .chain(FIXED.iter().map(|(name, _)| *name))
+}
+
+pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
+    if host.shells.is_empty() {
+        return None;
+    }
+    let entries: Vec<(&str, &str)> = shell_env
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((e["name"].as_str()?, e["value"].as_str()?)))
+        .filter(|(n, v)| !n.is_empty() && !n.contains(['=', '\0']) && !v.contains('\0'))
+        .collect();
+    let given = |name: &str| entries.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let Some(env_program) = codex::find_program("env") else {
+        return Some("inspan cannot find `env`, so it cannot check what the shell's startup files change".into());
+    };
+    let home = given("HOME")
+        .map(String::from)
+        .or_else(|| host.server_env.as_ref().ok().and_then(|e| e.get("HOME").cloned()))
+        .or_else(|| std::env::var("HOME").ok());
+    for shell in &host.shells {
+        let mut cmd = Command::new(shell);
+        cmd.env_clear();
+        if let Some(path) = std::env::var_os("PATH") {
+            cmd.env("PATH", path);
+        }
+        if let Some(home) = &home {
+            cmd.env("HOME", home);
+        }
+        cmd.envs(entries.iter().copied())
+            .arg("-c")
+            .arg(PROBE)
+            .arg("inspan-startup-probe")
+            .arg(&env_program)
+            .args(&host.startup);
+        let got = match run_probe(cmd) {
+            Ok(got) => got,
+            Err(why) => {
+                return Some(format!("inspan cannot check what {}'s startup files change: {why}", shell.display()));
+            }
+        };
+        if let Some(name) = reviewer_names().find(|n| given(n) != got.get(*n).map(String::as_str)) {
+            return Some(format!(
+                "{} changes {name} when it starts, in a startup file inspan cannot turn off, such as /etc/zshenv",
+                shell.display()
+            ));
+        }
+    }
+    None
+}
+
+fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
+    use std::io::Read;
+    let mut child =
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
+    let mut stdout = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(out) = stdout.as_mut() {
+            let _ = out.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            outcome => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match outcome {
+                    Err(e) => e.to_string(),
+                    _ => format!("it did not finish within {} s", PROBE_TIMEOUT.as_secs()),
+                });
+            }
+        }
+    };
+    let out = rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|_| "a startup file left its output open".to_string())?;
+    if !status.success() {
+        return Err(format!("it exited with {status}"));
+    }
+    Ok(out
+        .split(|b| *b == 0)
+        .filter_map(|line| {
+            let line = String::from_utf8_lossy(line);
+            line.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect())
 }
 
 pub fn refusals(provider_instances: &Value, policy: &Policy, host: &CodexHost) -> BTreeMap<String, String> {

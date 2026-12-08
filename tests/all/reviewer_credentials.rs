@@ -414,6 +414,16 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
     std::fs::write(&conditional, rule).unwrap();
     assert!(with("GIT_CONFIG_GLOBAL", json!(conditional)).unwrap().contains("includes other config"));
 
+    assert!(with("ZDOTDIR", Value::Null).unwrap().contains("ZDOTDIR"), "zsh would read ~/.zshenv");
+    assert!(with("ZDOTDIR", json!("reviewer/zdotdir")).unwrap().contains("absolute"));
+    assert!(with("ZDOTDIR", json!(dir.path().join("missing"))).unwrap().contains("not a folder"));
+    let startup = dir.path().join("zdot");
+    std::fs::create_dir_all(&startup).unwrap();
+    std::fs::write(startup.join(".zshenv"), "export GH_TOKEN=ghp_x\n").unwrap();
+    assert!(with("ZDOTDIR", json!(startup)).unwrap().contains(".zshenv"));
+    assert!(with("BASH_ENV", json!("/home/me/.bashrc")).unwrap().contains("BASH_ENV"));
+    assert!(with("ENV", Value::Null).is_some());
+
     let logged_in = dir.path().join("gh");
     std::fs::create_dir_all(&logged_in).unwrap();
     std::fs::write(logged_in.join("hosts.yml"), "github.com: {}\n").unwrap();
@@ -424,7 +434,7 @@ fn host_at(home: &Path, extra: &[(&str, &str)]) -> CodexHost {
     let mut env: std::collections::BTreeMap<String, String> =
         extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     env.insert("HOME".into(), home.to_string_lossy().into_owned());
-    CodexHost { system_dir: None, server_env: Ok(env) }
+    CodexHost { system_dir: None, server_env: Ok(env), ..CodexHost::default() }
 }
 
 fn codex_instance(env: &Value, config: Value) -> Value {
@@ -442,7 +452,7 @@ fn codex_refusal(instance: &Value, host: &CodexHost) -> Option<String> {
 fn pinned_set(state: &Path) -> String {
     let set: toml::Table =
         reviewer_env::variables(state).into_iter().map(|(k, v)| (k, toml::Value::String(v))).collect();
-    format!("[shell_environment_policy.set]\n{set}")
+    format!("allow_login_shell = false\n[shell_environment_policy.set]\n{set}")
 }
 
 #[test]
@@ -475,10 +485,15 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
         assert!(codex_refusal(&codex_instance(&env, at_home.clone()), &host).is_some(), "{policy}");
         assert_eq!(codex_refusal(&codex_instance(&env, with_args("")), &host), None, "the printed args win: {policy}");
     }
+    let login = with_args("-c allow_login_shell=true");
+    assert!(codex_refusal(&codex_instance(&env, login), &host).unwrap().contains("login shell"), "a later -c wins");
     let dropped = with_args("-c 'shell_environment_policy.include_only=[\"PATH\"]'");
     assert!(codex_refusal(&codex_instance(&env, dropped), &host).unwrap().contains("does not pin"), "a later -c wins");
     write("config.toml", &pinned_set(&state));
     assert_eq!(codex_refusal(&codex_instance(&env, at_home.clone()), &host), None, "a set in config.toml pins too");
+    write("config.toml", &pinned_set(&state).replace("allow_login_shell = false\n", ""));
+    let why = codex_refusal(&codex_instance(&env, at_home.clone()), &host).unwrap();
+    assert!(why.contains("allow_login_shell"), "Codex runs a login shell by default: {why}");
 
     write("config.toml", "");
     write("review.config.toml", &pinned_set(&state));
@@ -515,7 +530,11 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
     let organization = json!({"organization": "Acme"});
     assert_eq!(screened(&codex_instance(&env, with_args("")), organization, &server), None, "T3 drops its override");
 
-    let unknown = CodexHost { system_dir: None, server_env: Err("inspan found no running T3 Code server".into()) };
+    let unknown = CodexHost {
+        system_dir: None,
+        server_env: Err("inspan found no running T3 Code server".into()),
+        ..CodexHost::default()
+    };
     let why = codex_refusal(&codex_instance(&env, with_args("")), &unknown).unwrap();
     assert!(why.contains("T3CODE_CODEX_LAUNCH_ARGS"), "{why}");
     assert_eq!(codex_refusal(&with_override(""), &unknown), None, "nothing it would read is left to T3");
@@ -640,6 +659,111 @@ fn a_codex_reviewer_under_inherit_core_with_the_printed_launch_args_cannot_print
         let (ok, shown) = shell_command(home, &shell, "gh", &["auth", "token"]);
         assert!(!ok && !shown.contains(PERSONAL), "{shown}");
     }
+}
+
+fn shell_named(name: &str) -> Option<std::path::PathBuf> {
+    let found = reviewer_env::installed_shells().into_iter().find(|p| p.file_name().is_some_and(|f| f == name));
+    if found.is_none() {
+        eprintln!("skipped: no {name} installed");
+    }
+    found
+}
+
+const PRINT_TOKEN: [&str; 2] = ["-c", "print -r -- \"[$GH_TOKEN]\""];
+
+#[cfg(unix)]
+#[test]
+fn a_zshenv_that_exports_a_token_cannot_reach_a_reviewers_shell_commands() {
+    let Some(zsh) = shell_named("zsh") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    for file in [".zshenv", ".zprofile", ".zshrc", ".zlogin"] {
+        std::fs::write(home.join(file), format!("export GH_TOKEN={PERSONAL}\n")).unwrap();
+    }
+    let state = home.join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let program = zsh.to_str().unwrap();
+    let (_, shown) = shell_command(home, &json!([]), program, &PRINT_TOKEN);
+    assert!(shown.contains(PERSONAL), "without the reviewer env, zsh reads ~/.zshenv: {shown}");
+    let (ok, shown) = shell_command(home, &env, program, &PRINT_TOKEN);
+    assert!(ok && shown.trim() == "[]", "{shown}");
+
+    let host = CodexHost { shells: vec![zsh.clone()], ..host_at(home, &[]) };
+    let codex = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
+    assert_eq!(codex_refusal(&codex, &host), None, "ZDOTDIR keeps ~/.zshenv from running");
+    let shell = reviewer_env::codex_shell_environment(&codex, &env, &host).unwrap();
+    let (ok, shown) = shell_command(home, &shell, program, &PRINT_TOKEN);
+    assert!(ok && shown.trim() == "[]", "{shown}");
+    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+    assert_eq!(reviewer_env::credential_free(&claude, &Policy::None, &host), vec!["claude-review".to_string()]);
+
+    let mut unpinned = env.clone();
+    unpinned.as_array_mut().unwrap().retain(|e| e["name"] != "ZDOTDIR");
+    let (_, shown) = shell_command(home, &unpinned, program, &PRINT_TOKEN);
+    assert!(shown.contains(PERSONAL), "{shown}");
+    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": unpinned}});
+    let (free, refused) = reviewer_env::screen(&claude, &Policy::None, &host);
+    assert!(free.is_empty() && refused["claude-review"].contains("ZDOTDIR"), "{refused:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reviewer_whose_shell_runs_a_startup_file_that_changes_a_reviewer_variable_is_refused() {
+    let shells = reviewer_env::installed_shells();
+    if shells.is_empty() {
+        eprintln!("skipped: no zsh or bash installed");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let codex = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
+    let instances = json!({"codex-review": codex, "claude-review": {"driver": "claudeAgent", "environment": env}});
+    let system = dir.path().join("zshenv");
+    for shell in shells {
+        let host = |startup: &str| {
+            std::fs::write(&system, startup).unwrap();
+            CodexHost { shells: vec![shell.clone()], startup: vec![system.clone()], ..host_at(dir.path(), &[]) }
+        };
+        let (free, refused) = reviewer_env::screen(&instances, &Policy::None, &host("PATH=\"$PATH\"\n"));
+        assert_eq!(free.len(), 2, "{}: {refused:?}", shell.display());
+        for startup in [
+            format!("export GH_TOKEN={PERSONAL}"),
+            "export GH_CONFIG_DIR=\"$HOME/.config/gh\"".to_string(),
+            "unset GIT_CONFIG_GLOBAL".to_string(),
+            "export ZDOTDIR=\"$HOME\"".to_string(),
+            "export INSPAN_REVIEWER=0".to_string(),
+        ] {
+            let (free, refused) = reviewer_env::screen(&instances, &Policy::None, &host(&startup));
+            assert!(free.is_empty(), "{}: {startup}", shell.display());
+            assert!(refused.values().all(|why| why.contains("when it starts")), "{refused:?}");
+        }
+        let (free, refused) = reviewer_env::screen(&instances, &Policy::None, &host("exit 3\n"));
+        assert!(free.is_empty() && refused.values().all(|why| why.contains("cannot check")), "{refused:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn reviewer_env_starts_a_zsh_that_skips_the_users_zshenv() {
+    let Some(zsh) = shell_named("zsh") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(".zshenv"), format!("export GH_TOKEN={PERSONAL}\n")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_inspan"))
+        .args(["github-app", "reviewer-env", "--state-dir"])
+        .arg(dir.path().join("state"))
+        .arg("--")
+        .arg(&zsh)
+        .args(PRINT_TOKEN)
+        .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env("HOME", dir.path())
+        .env_remove("ZDOTDIR")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "[]\n");
 }
 
 #[cfg(unix)]
