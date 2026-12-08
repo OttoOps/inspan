@@ -91,6 +91,7 @@ These steps need an owner of the OttoOps organization. Each one is done once.
 ```sh
 inspan github-app token --owner OttoOps
 inspan github-app token --repo OttoOps/inspan
+inspan github-app token --repo OttoOps/inspan --read-only
 ```
 
 `token` prints an installation token for the account that owns the
@@ -102,10 +103,15 @@ installation is set to selected repositories and that repository is not one
 of them. It always asks GitHub again, so it also records a repository newly
 added to the selection.
 
+`--read-only` mints a token that can only read: Actions, Checks, Contents,
+Issues, Metadata, Pull requests and Statuses. A
+[review thread](#review-threads-run-without-github-credentials) can mint no
+other kind, so there `token` without `--read-only` exits 1.
+
 `token` caches tokens in `github-app-tokens.json` in the
 [state directory](config.md#state), with mode `0600`, and reuses a cached token
 until 5 minutes before it expires, so a run of commands mints one token an hour
-for each installation. With each token it keeps whether the installation
+for each installation, and one read-only token beside it. With each token it keeps whether the installation
 covers all of the account's repositories or only selected ones, as GitHub
 reports it when the token is minted. The cache also keeps each installation
 lookup. When a cached installation stops answering because the App was
@@ -302,7 +308,8 @@ the path is there unless you unset it.
 
 It answers nothing, and git goes on to its other helpers, when:
 
-- the process is not in an agent session, or `INSPAN_GITHUB_APP` is `off`;
+- the process is not in an agent session, `INSPAN_GITHUB_APP` is `off`, or
+  it is a review thread (`INSPAN_REVIEWER` is `1`);
 - the host is not github.com;
 - the request has no path and the repository's remotes name more than one
   owner, or none, or one of them is a local path;
@@ -318,3 +325,56 @@ It answers nothing, and git goes on to its other helpers, when:
 The last five print one line on standard error.
 
 It ignores `store` and `erase`.
+
+## Review threads run without GitHub credentials
+
+A review thread reads code and reports findings, so it needs no way to write
+to GitHub. T3 Code's `delegate_task`, which the review loop uses to start a
+reviewer, has no way to set the reviewer's environment, and the review
+role only changes its prompt. A T3 provider instance does carry an
+environment that T3 sets on every agent it starts, so reviewers run on
+provider instances of their own, whose environment holds no credential.
+
+Print that environment, and prepare the folders it names, with:
+
+```sh
+inspan github-app reviewer-env
+inspan github-app reviewer-env --json
+```
+
+It sets:
+
+- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
+  `GITHUB_ENTERPRISE_TOKEN` and `GIT_ASKPASS` to empty;
+- `GH_CONFIG_DIR` to an empty folder, `reviewer/gh` in the
+  [state directory](config.md#state), so `gh` finds no login;
+- `GIT_CONFIG_GLOBAL` to `reviewer/gitconfig` beside it, which names no
+  credential helper, with `GIT_CONFIG_NOSYSTEM=1` and
+  `GIT_TERMINAL_PROMPT=0`, so `git credential fill` answers nothing;
+- `INSPAN_REVIEWER=1`, which marks the process as a review thread.
+
+In T3 Code's settings, add a provider instance for each driver a reviewer
+runs on, such as a `codex-review` instance of the Codex driver, and give it
+these variables. `--json` prints them as the list T3 keeps in an instance's
+`environment`.
+
+**What inspan enforces.** `wf.slot("review")` reads T3's provider instance
+settings and returns `reviewerInstances`, the instances whose environment
+matches: no token variable set to a value, the marker and git settings as
+above, a `GH_CONFIG_DIR` with no `hosts.yml`, and a `GIT_CONFIG_GLOBAL`
+whose helpers, with its includes, are none. It moves a reviewer selection
+onto such an instance of the same driver, and gives a `problem` when there
+is none, so the review loop stops rather than start a reviewer with your
+login. `wf.pick` with `reviewer: true` picks only such pool members.
+
+**Reading pull requests.** In a review thread the `gh` link mints a
+read-only installation token for the repository, as
+[Route agents through the App](#route-agents-through-the-app) describes for
+other agents. Without an installation, `gh` runs with no credentials, which
+reads public repositories only.
+
+**What it does not stop.** These are environment settings, not a sandbox.
+The reviewer runs as you, so a command that reads a credential file by its
+path, such as `~/.config/gh/hosts.yml` or the App's private key, or one that
+puts your own git config back, still reaches it. A `gh` login kept in the
+system keyring stays reachable through the keyring.

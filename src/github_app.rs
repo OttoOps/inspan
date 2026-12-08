@@ -25,6 +25,34 @@ pub const GIT_USERNAME: &str = "x-access-token";
 pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
 pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
 pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
+pub const REVIEWER_ENV: &str = "INSPAN_REVIEWER";
+const READ_PERMISSIONS: &[&str] = &["actions", "checks", "contents", "issues", "metadata", "pull_requests", "statuses"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Full,
+    Read,
+}
+
+impl Access {
+    fn cache_key(self, installation: u64) -> String {
+        match self {
+            Access::Full => installation.to_string(),
+            Access::Read => format!("{installation}:read"),
+        }
+    }
+
+    fn request(self) -> Option<Value> {
+        match self {
+            Access::Full => None,
+            Access::Read => {
+                let permissions: serde_json::Map<String, Value> =
+                    READ_PERMISSIONS.iter().map(|p| (p.to_string(), json!("read"))).collect();
+                Some(json!({ "permissions": permissions }))
+            }
+        }
+    }
+}
 const API_VERSION: &str = "2022-11-28";
 const MESSAGE_CAP: usize = 200;
 const REDIRECTS: usize = 3;
@@ -206,14 +234,14 @@ impl GithubApp {
     async fn repo_installation(&self, owner: &str, name: &str, now: Timestamp) -> Result<Option<u64>> {
         let jwt = self.jwt(now)?;
         let mut path = format!("/repos/{owner}/{name}/installation");
-        let (mut status, mut body, mut location) = self.send(Method::GET, &path, &jwt).await?;
+        let (mut status, mut body, mut location) = self.send(Method::GET, &path, &jwt, None).await?;
         for _ in 0..REDIRECTS {
             let Some(next) = location.take().filter(|_| status.is_redirection()) else { break };
             let Some(rest) = same_api(&self.api, &path, &next) else {
                 bail!("GitHub answered {status} to GET {path} with a redirect to another host");
             };
             path = rest;
-            (status, body, location) = self.send(Method::GET, &path, &jwt).await?;
+            (status, body, location) = self.send(Method::GET, &path, &jwt, None).await?;
         }
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
@@ -239,6 +267,10 @@ impl GithubApp {
     }
 
     pub async fn token(&self, owner: &str, now: Timestamp) -> Result<Option<InstallationToken>> {
+        self.token_with(owner, now, Access::Full).await
+    }
+
+    pub async fn token_with(&self, owner: &str, now: Timestamp, access: Access) -> Result<Option<InstallationToken>> {
         if !is_owner(owner) {
             bail!("{owner:?} is not a GitHub account name");
         }
@@ -256,7 +288,7 @@ impl GithubApp {
                 }
             },
         };
-        if let Some(hit) = cache.tokens.get(&installation.to_string())
+        if let Some(hit) = cache.tokens.get(&access.cache_key(installation))
             && let Some(expires_at) = parse_ts(&hit.expires_at)
             && expires_at.duration_since(now) > REFRESH_MARGIN
         {
@@ -269,12 +301,12 @@ impl GithubApp {
                 warning: None,
             }));
         }
-        let mut minted = self.mint(installation, now).await?;
+        let mut minted = self.mint(installation, now, access).await?;
         if minted.is_none() && cached.is_some() {
             match self.lookup(&owner, now).await? {
                 Some(id) => {
                     installation = id;
-                    minted = self.mint(id, now).await?;
+                    minted = self.mint(id, now, access).await?;
                 }
                 None => {
                     self.note_missing(&owner, now);
@@ -294,7 +326,7 @@ impl GithubApp {
                 }
                 c.missing.retain(|o, until| *o != owner && parse_ts(until).is_some_and(|u| u > now));
                 c.tokens.retain(|_, t| parse_ts(&t.expires_at).is_some_and(|e| e > now));
-                c.tokens.insert(installation.to_string(), saved);
+                c.tokens.insert(access.cache_key(installation), saved);
             })
             .err()
             .map(|e| format!("{e:#}"));
@@ -341,10 +373,10 @@ impl GithubApp {
         slug.map(String::from).ok_or_else(|| anyhow!("GitHub's answer to GET /app had no slug"))
     }
 
-    async fn mint(&self, installation: u64, now: Timestamp) -> Result<Option<Minted>> {
+    async fn mint(&self, installation: u64, now: Timestamp, access: Access) -> Result<Option<Minted>> {
         let jwt = self.jwt(now)?;
         let path = format!("/app/installations/{installation}/access_tokens");
-        let (status, body) = self.call(Method::POST, &path, &jwt).await?;
+        let (status, body, _) = self.send(Method::POST, &path, &jwt, access.request().as_ref()).await?;
         if status == StatusCode::NOT_FOUND {
             return Ok(None);
         }
@@ -363,21 +395,28 @@ impl GithubApp {
     }
 
     async fn call(&self, method: Method, path: &str, jwt: &str) -> Result<(StatusCode, Value)> {
-        let (status, body, _) = self.send(method, path, jwt).await?;
+        let (status, body, _) = self.send(method, path, jwt, None).await?;
         Ok((status, body))
     }
 
-    async fn send(&self, method: Method, path: &str, jwt: &str) -> Result<(StatusCode, Value, Option<String>)> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        jwt: &str,
+        body: Option<&Value>,
+    ) -> Result<(StatusCode, Value, Option<String>)> {
         let url = format!("{}{path}", self.api);
-        let response = self
+        let mut request = self
             .http
             .request(method.clone(), &url)
             .bearer_auth(jwt)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .send()
-            .await
-            .map_err(|e| anyhow!("{method} {url} failed: {}", e.without_url()))?;
+            .header("X-GitHub-Api-Version", API_VERSION);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await.map_err(|e| anyhow!("{method} {url} failed: {}", e.without_url()))?;
         let status = response.status();
         let location =
             response.headers().get(reqwest::header::LOCATION).and_then(|l| l.to_str().ok()).map(str::to_string);
@@ -609,6 +648,11 @@ pub fn agent_session() -> bool {
     thread && !off
 }
 
+pub fn reviewer_session() -> bool {
+    std::env::var(REVIEWER_ENV)
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
 pub fn token_in_env() -> bool {
     ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
 }
@@ -626,6 +670,17 @@ pub async fn route(
     names: &[&str],
     now: Timestamp,
 ) -> Route {
+    route_with(config, cache, owner, names, now, Access::Full).await
+}
+
+pub async fn route_with(
+    config: Option<&GithubAppConfig>,
+    cache: PathBuf,
+    owner: &str,
+    names: &[&str],
+    now: Timestamp,
+    access: Access,
+) -> Route {
     let Some(config) = config else {
         return Route::User(Some("githubApp is not set in the config".into()));
     };
@@ -636,7 +691,7 @@ pub async fn route(
     if app.known_missing(owner, now) || app.known_unreachable(owner, names, now) {
         return Route::User(None);
     }
-    let token = match app.token(owner, now).await {
+    let token = match app.token_with(owner, now, access).await {
         Ok(Some(token)) => token,
         Ok(None) => return Route::User(Some(format!("the GitHub App has no installation on {owner}"))),
         Err(e) => return Route::User(Some(format!("{e:#}"))),

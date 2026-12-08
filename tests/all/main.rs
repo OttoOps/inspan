@@ -41,6 +41,8 @@ mod pr_events;
 mod reconcile;
 mod relay;
 mod reviewer_chain;
+#[cfg(unix)]
+mod reviewer_credentials;
 mod routing;
 mod sandbox;
 mod settings;

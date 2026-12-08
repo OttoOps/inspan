@@ -636,6 +636,12 @@ impl Wf {
                         });
                     }
                 }
+                if a.name == "review"
+                    && let Some(free) = self.reviewer_instances()
+                {
+                    hold_to_credential_free(&mut out["model"], &free, &caps);
+                    out["reviewerInstances"] = json!(free);
+                }
                 if profiled {
                     out["profile"] = active.as_ref().map_or(Value::Null, slots::ActiveProfile::to_json);
                 }
@@ -670,6 +676,42 @@ impl Wf {
                 Ok(hit)
             }
             other => bail!("wf has no method {other}"),
+        }
+    }
+}
+
+fn hold_to_credential_free(model: &mut Value, free: &[String], caps: &Caps) {
+    let sel = model["modelSelection"].clone();
+    if sel["pool"].is_string() {
+        model["modelSelection"]["reviewer"] = json!(true);
+        if let Some(pick) = sel["pick"].as_str().and_then(|p| p.split_once(" })")) {
+            model["modelSelection"]["pick"] = json!(format!("{}, reviewer: true }}){}", pick.0, pick.1));
+        }
+        return;
+    }
+    let (Some(id), Some(name)) = (sel["instanceId"].as_str(), sel["model"].as_str()) else { return };
+    if free.iter().any(|f| f == id) {
+        return;
+    }
+    let (id, name) = (id.to_string(), name.to_string());
+    let twin = match caps {
+        Caps::Got(caps) => {
+            let driver = slots::instance_driver(caps, &id);
+            slots::model_offers(caps, &name, None)
+                .into_iter()
+                .map(|(i, _)| i)
+                .find(|i| free.contains(i) && driver.is_some() && slots::instance_driver(caps, i) == driver)
+        }
+        _ => None,
+    };
+    match twin {
+        Some(twin) => model["modelSelection"]["instanceId"] = json!(twin),
+        None => {
+            model["modelSelection"] = Value::Null;
+            model["problem"] = json!(format!(
+                "{id} runs with GitHub credentials, and no T3 provider instance of its driver that runs {name} is free of them; {}",
+                crate::reviewer_env::SETUP_HINT
+            ));
         }
     }
 }

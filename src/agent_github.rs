@@ -911,27 +911,29 @@ pub async fn run_gh() -> ExitCode {
             Target::Repo { owner, .. } if url_conflict(&text, &owner) => Target::Elsewhere,
             t => t,
         };
+        let (access, then) = if github_app::reviewer_session() {
+            (github_app::Access::Read, "gh runs without GitHub credentials")
+        } else {
+            (github_app::Access::Full, "gh uses your own GitHub login")
+        };
         if let Target::Repo { owner, name } = target {
             let names = named_repos(&text, &owner, name.as_deref());
             let names: Vec<&str> = names.iter().map(String::as_str).collect();
             match Config::load(&config::default_path()) {
                 Err(e) => {
-                    eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), "gh uses your own GitHub login"))
+                    eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), then))
                 }
                 Ok(cfg) => {
                     let cache = GithubApp::default_cache_path();
-                    match github_app::route(cfg.github_app.as_ref(), cache, &owner, &names, jiff::Timestamp::now())
-                        .await
-                    {
+                    let now = jiff::Timestamp::now();
+                    match github_app::route_with(cfg.github_app.as_ref(), cache, &owner, &names, now, access).await {
                         Route::App(token) => {
                             if let Some(w) = &token.warning {
                                 eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                             }
                             cmd.env("GH_TOKEN", token.token.expose());
                         }
-                        Route::User(Some(reason)) => {
-                            eprintln!("{}", github_app::fallback_line(&reason, "gh uses your own GitHub login"))
-                        }
+                        Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, then)),
                         Route::User(None) => {}
                     }
                 }
