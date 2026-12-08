@@ -88,6 +88,19 @@ impl Fake {
         self.selected.lock().unwrap().insert(installation, repos.iter().map(|r| r.to_string()).collect());
     }
 
+    fn granted(&self) -> Value {
+        self.granted.lock().unwrap().clone().unwrap_or_else(|| {
+            json!({"actions": "read", "checks": "read", "contents": "write", "issues": "write", "metadata": "read",
+                   "pull_requests": "write", "statuses": "read", "workflows": "write"})
+        })
+    }
+
+    fn grant(&self, extra: Value) {
+        let mut granted = self.granted();
+        granted.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        *self.granted.lock().unwrap() = Some(granted);
+    }
+
     fn owner_installation(&self, owner: &str) -> Option<u64> {
         self.orgs.lock().unwrap().get(owner).copied().or_else(|| self.users.get(owner).copied())
     }
@@ -100,12 +113,13 @@ async fn repo_installation(
 ) -> Response {
     fake.repo_lookups.fetch_add(1, Ordering::SeqCst);
     fake.auth.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_string());
-    if let Some(new) = fake.renamed.lock().unwrap().get(&name).cloned() {
+    if let Some(new) = fake.renamed.lock().unwrap().get(&name).filter(|n| **n != format!("{owner}/{name}")).cloned() {
         let host = headers["host"].to_str().unwrap();
         let relative = *fake.relative_redirect.lock().unwrap();
         let to = format!(
-            "{}/repos/{owner}/{new}/installation",
-            if relative { String::new() } else { format!("http://{host}") }
+            "{}/repos/{}/installation",
+            if relative { String::new() } else { format!("http://{host}") },
+            if new.contains('/') { new } else { format!("{owner}/{new}") }
         );
         return (StatusCode::MOVED_PERMANENTLY, [("location", to)], Json(json!({"message": "Moved Permanently"})))
             .into_response();
@@ -154,7 +168,13 @@ async fn access_token(
     let issued = fake.issued_at.lock().unwrap().unwrap_or_else(now);
     let minutes = *fake.lifetime_minutes.lock().unwrap();
     let expires = issued.checked_add(SignedDuration::from_mins(minutes)).unwrap();
-    let mut body = json!({"token": Fake::token(n), "expires_at": iso(expires), "permissions": {}, "installation": id});
+    let asked: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let permissions = match asked.get("permissions") {
+        Some(p) => p.clone(),
+        None => fake.granted(),
+    };
+    let mut body =
+        json!({"token": Fake::token(n), "expires_at": iso(expires), "permissions": permissions, "installation": id});
     if !*fake.omit_selection.lock().unwrap() {
         let selected = fake.selected.lock().unwrap().contains_key(&id);
         body["repository_selection"] = json!(if selected { "selected" } else { "all" });
@@ -163,11 +183,7 @@ async fn access_token(
 }
 
 async fn installation_info(State(fake): State<Arc<Fake>>, UrlPath(id): UrlPath<u64>) -> Response {
-    let granted = fake.granted.lock().unwrap().clone().unwrap_or_else(|| {
-        json!({"actions": "read", "checks": "read", "contents": "write", "issues": "write", "metadata": "read",
-               "pull_requests": "write", "statuses": "read", "workflows": "write"})
-    });
-    Json(json!({"id": id, "permissions": granted})).into_response()
+    Json(json!({"id": id, "permissions": fake.granted()})).into_response()
 }
 
 async fn app_info(State(fake): State<Arc<Fake>>, headers: HeaderMap) -> Response {
@@ -2150,4 +2166,420 @@ async fn a_mint_that_fails_on_the_first_page_keeps_the_user_for_every_page() {
     assert_eq!(read, ["user", "user"], "page two stays on the user's login");
     assert_eq!(fake.mints.load(Ordering::SeqCst), 1, "the next read mints once minting works again");
     assert_eq!(next, ["app", "app"]);
+}
+
+#[test]
+fn more_commands_name_their_repository_or_owner_and_the_permission_they_need() {
+    use inspan::agent_github::{RoutePlan, Target, route_plan};
+    use inspan::github_app::{Level, Need};
+    let cwd = || Target::repo("acme", Some("widgets"));
+    let plan = |a: &[&str], gh_repo: Option<&str>| route_plan(&words(a), gh_repo, cwd, cwd);
+    let repo = |owner: &str, name: &str, permission: &'static str, level: Level| {
+        let need = Need { permissions: vec![(permission, level)], ..Need::default() };
+        Some(RoutePlan { owner: owner.into(), names: vec![name.into()], need: Some(need), prompts: false })
+    };
+    let owner = |owner: &str, names: &[&str], permissions: Vec<(&'static str, Level)>, organization: bool| {
+        let need = Need { permissions, organization, all_repos: true };
+        let names = names.iter().map(|n| n.to_string()).collect();
+        Some(RoutePlan { owner: owner.into(), names, need: Some(need), prompts: false })
+    };
+    use Level::{Read, Write};
+
+    assert_eq!(plan(&["secret", "list"], None), repo("acme", "widgets", "secrets", Read));
+    assert_eq!(
+        plan(&["secret", "set", "X", "-b", "v", "-R", "solo/tool"], None),
+        repo("solo", "tool", "secrets", Write)
+    );
+    assert_eq!(plan(&["secret", "delete", "X", "--repo=solo/tool"], None), repo("solo", "tool", "secrets", Write));
+    assert_eq!(plan(&["secret", "list"], Some("solo/tool")), repo("solo", "tool", "secrets", Read));
+    assert_eq!(plan(&["secret", "list", "-Rsolo/tool"], Some("acme/x")), repo("solo", "tool", "secrets", Read));
+    assert_eq!(plan(&["secret", "set", "X", "-e", "prod"], None), repo("acme", "widgets", "environments", Write));
+    assert_eq!(
+        plan(&["secret", "list", "-a", "dependabot"], None),
+        repo("acme", "widgets", "dependabot_secrets", Read)
+    );
+    assert_eq!(
+        plan(&["secret", "set", "X", "--org", "acme", "-v", "selected", "-r", "widgets,acme/gadgets"], None),
+        owner("acme", &["widgets", "gadgets"], vec![("organization_secrets", Write)], false)
+    );
+    assert_eq!(
+        plan(&["secret", "list", "-oacme"], None),
+        owner("acme", &[], vec![("organization_secrets", Read)], false)
+    );
+    assert_eq!(
+        plan(&["secret", "list", "-o", "acme", "--app=dependabot"], None),
+        owner("acme", &[], vec![("organization_dependabot_secrets", Read)], false)
+    );
+
+    assert_eq!(plan(&["variable", "get", "X"], None), repo("acme", "widgets", "actions_variables", Read));
+    assert_eq!(
+        plan(&["variable", "set", "X", "-b", "1", "-e", "prod"], None),
+        repo("acme", "widgets", "environments", Write)
+    );
+    assert_eq!(
+        plan(&["variable", "delete", "X", "-o", "acme"], None),
+        owner("acme", &[], vec![("organization_actions_variables", Write)], false)
+    );
+
+    assert_eq!(plan(&["ruleset", "list"], None), repo("acme", "widgets", "metadata", Read));
+    assert_eq!(plan(&["ruleset", "check", "main", "-R", "solo/tool"], None), repo("solo", "tool", "metadata", Read));
+    assert_eq!(plan(&["ruleset", "view", "42", "-p"], None), repo("acme", "widgets", "metadata", Read));
+    assert_eq!(
+        plan(&["ruleset", "list", "--org", "acme"], None),
+        owner("acme", &[], vec![("organization_administration", Write)], false)
+    );
+
+    assert_eq!(
+        plan(&["attestation", "verify", "a.tgz", "-R", "solo/tool"], Some("acme/x")),
+        repo("solo", "tool", "attestations", Read)
+    );
+    assert_eq!(
+        plan(&["attestation", "download", "a.tgz", "--owner", "acme", "-L", "5"], None),
+        owner("acme", &[], vec![("attestations", Read)], false)
+    );
+
+    assert_eq!(
+        plan(&["repo", "create", "acme/new", "--public", "-d", "solo/tool"], None),
+        owner("acme", &[], vec![("administration", Write)], true)
+    );
+    assert_eq!(
+        plan(&["repo", "create", "acme/new", "--private", "-p", "acme/template", "-t", "core"], None),
+        owner("acme", &["template"], vec![("administration", Write), ("contents", Read), ("members", Read)], true)
+    );
+    let fork = plan(&["repo", "fork", "https://github.com/acme/tool", "--org", "acme", "--default-branch-only"], None)
+        .unwrap();
+    assert_eq!((fork.owner.as_str(), fork.names.clone()), ("acme", vec!["tool".to_string()]));
+    assert!(fork.prompts, "gh may offer to clone the fork when it can prompt");
+    let need = fork.need.unwrap();
+    assert!(need.organization && need.all_repos);
+    assert_eq!(need.permissions, vec![("administration", Write), ("contents", Read)]);
+
+    for command in [
+        &["secret", "list", "-u"][..],
+        &["secret", "set", "X", "--user=false"],
+        &["secret", "list", "-a", "codespaces"],
+        &["secret", "list", "--app", "agents"],
+        &["secret", "set", "X", "-r", "widgets"],
+        &["secret", "set", "X", "-o", "acme", "-r", "solo/tool"],
+        &["secret", "set", "X", "-o", "acme", "-r", "\"a,b\""],
+        &["secret", "set", "X", "-o", "acme", "-e", "prod"],
+        &["secret", "list", "-R", "ghe.example.com/acme/w"],
+        &["secret", "list", "-R"],
+        &["secret", "list", "--unknown"],
+        &["secret", "list", "-x"],
+        &["secret", "-u", "list"],
+        &["secret", "list", "-h"],
+        &["variable", "list", "-o", "acme", "-e", "prod"],
+        &["ruleset", "check", "--org", "acme"],
+        &["ruleset", "list", "-w"],
+        &["ruleset", "view"],
+        &["ruleset", "view", "-p"],
+        &["ruleset", "view", "--org", "acme"],
+        &["attestation", "verify", "a.tgz"],
+        &["attestation", "verify", "a.tgz", "-R", "solo/tool", "-o", "solo"],
+        &["attestation", "verify", "a.tgz", "-R", "solo"],
+        &["attestation", "trusted-root"],
+        &["attestation", "verify", "a.tgz", "-R", "solo/tool", "--hostname", "ghe.example.com"],
+        &["repo", "create"],
+        &["repo", "create", "new", "--public"],
+        &["repo", "create", "acme/new", "--template", "solo/template"],
+        &["repo", "create", "acme/new", "--template", "template"],
+        &["repo", "create", "acme/new", "-w"],
+        &["repo", "create", "acme/new", "--public", "--clone"],
+        &["repo", "create", "acme/new", "--public", "-c"],
+        &["repo", "create", "acme/new", "--public", "--source", ".", "--push"],
+        &["repo", "create", "acme/new", "--public", "-s."],
+        &["repo", "fork", "solo/tool", "--org", "acme"],
+        &["repo", "fork", "acme/tool", "--org", "acme", "--clone"],
+        &["repo", "fork", "solo/tool", "--org", "acme", "--clone=false"],
+        &["repo", "fork", "solo/tool"],
+        &["repo", "fork", "--org", "acme"],
+        &["repo", "fork", "--org", "acme", "--", "solo/tool"],
+        &["repo", "fork", "solo/tool", "--org"],
+        &["search", "repos", "x"],
+        &["project", "list", "--owner", "acme"],
+        &["skill", "install", "acme/x", "s"],
+        &["agent-task", "list"],
+    ] {
+        assert_eq!(plan(command, None), None, "{command:?}");
+    }
+    let elsewhere = || Target::Elsewhere;
+    assert_eq!(route_plan(&words(&["secret", "list"]), None, cwd, || Target::repo("acme", None)), None);
+    assert_eq!(route_plan(&words(&["secret", "list"]), None, cwd, elsewhere), None, "secret asks the checkout");
+    assert_eq!(route_plan(&words(&["variable", "list"]), None, cwd, elsewhere), None, "and so does variable");
+    assert_eq!(
+        route_plan(&words(&["variable", "list", "-R", "acme/widgets"]), None, elsewhere, elsewhere),
+        repo("acme", "widgets", "actions_variables", Read)
+    );
+    assert_eq!(
+        route_plan(&words(&["ruleset", "list"]), None, cwd, elsewhere),
+        repo("acme", "widgets", "metadata", Read),
+        "ruleset resolves the checkout as gh pr does"
+    );
+    assert_eq!(plan(&["variable", "list", "--env="], None), repo("acme", "widgets", "actions_variables", Read));
+    assert_eq!(plan(&["secret", "set", "X", "-e", ""], None), repo("acme", "widgets", "secrets", Write));
+    assert_eq!(
+        route_plan(&words(&["pr", "view", "3"]), None, cwd, elsewhere),
+        Some(RoutePlan { owner: "acme".into(), names: vec!["widgets".into()], need: None, prompts: false }),
+        "the commands routed before keep their plan"
+    );
+}
+
+#[tokio::test]
+async fn more_commands_get_the_app_token_only_where_the_installation_grants_them() {
+    let fake = Fake::new();
+    fake.grant(json!({"secrets": "write", "attestations": "read", "administration": "write",
+        "organization_actions_variables": "write"}));
+    fake.renamed.lock().unwrap().insert("moved".into(), "stranger/moved".into());
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let app = |args: &[&str]| format!("token={} args={}\n", Fake::token(1), args.join(" "));
+    let user = |args: &[&str]| format!("token=none args={}\n", args.join(" "));
+    for command in [
+        &["secret", "list"][..],
+        &["secret", "set", "X", "-b", "v"],
+        &["variable", "set", "X", "-b", "1", "--org", "acme"],
+        &["ruleset", "list"],
+        &["rs", "ls"],
+        &["attestation", "verify", "a.tgz", "-R", "acme/widgets"],
+        &["repo", "create", "acme/new", "--public"],
+        &["repo", "new", "acme/new", "--public"],
+        &["repo", "fork", "acme/widgets", "--org", "acme", "--fork-name", "w2"],
+    ] {
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(ok, "{command:?}: {err}");
+        let routed: Vec<&str> = match command[..2] {
+            ["rs", "ls"] => vec!["ruleset", "list"],
+            ["repo", "new"] => [&["repo", "create"][..], &command[2..]].concat(),
+            _ => command.to_vec(),
+        };
+        assert_eq!(out, app(&routed), "{command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    let cases: [(&[&str], &str); 8] = [
+        (&["variable", "list"], "does not grant actions_variables: read"),
+        (&["secret", "list", "-e", "prod"], "does not grant environments: read"),
+        (&["secret", "list", "--org", "acme"], "does not grant organization_secrets: read"),
+        (&["repo", "create", "solo/new", "--public"], "solo is not an organization"),
+        (&["secret", "list", "-R", "stranger/x"], "no installation on stranger"),
+        (&["repo", "create", "acme/new", "--public", "--team", "core"], "does not grant members: read"),
+        (&["repo", "fork", "acme/moved", "--org", "acme"], "does not include acme/moved"),
+        (&["repo", "create", "acme/new", "--template", "acme/moved"], "does not include acme/moved"),
+    ];
+    for (command, why) in cases {
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(ok, "{command:?}: {err}");
+        assert_eq!(out, user(command), "{command:?}");
+        assert_eq!(err.lines().count(), 1, "{command:?}: {err}");
+        assert!(err.contains(why) && err.contains("your own GitHub login"), "{command:?}: {err}");
+    }
+    for command in [
+        &["secret", "list", "--user"][..],
+        &["search", "repos", "x"],
+        &["attestation", "trusted-root"],
+        &["repo", "fork", "solo/tool", "--org", "acme"],
+    ] {
+        let (_, out, err) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, user(command), "{command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 2, "one token for acme and one for solo, both reused");
+
+    let reviewer = [(THREAD, "review-thread"), ("INSPAN_REVIEWER", "1")];
+    let (_, out, err) = gh.run(&cli, &["secret", "list"], &reviewer).await;
+    assert_eq!(out, user(&["secret", "list"]), "a read-only token grants no secrets");
+    assert!(err.contains("does not grant secrets: read") && err.contains("without GitHub credentials"), "{err}");
+    let (_, out, _) = gh.run(&cli, &["ruleset", "list"], &reviewer).await;
+    assert_eq!(out, format!("token={} args=ruleset list\n", Fake::token(3)), "metadata is among the reads");
+
+    let fork = ["repo", "fork", "acme/widgets", "--org", "acme"];
+    let (_, out, err) = gh.run(&cli, &fork, &env).await;
+    assert_eq!(out, app(&fork), "{err}");
+    cli.s.fake.renamed.lock().unwrap().insert("widgets".into(), "stranger/widgets".into());
+    let (_, out, err) = gh.run(&cli, &fork, &env).await;
+    assert_eq!(out, user(&fork), "a source moved since the last lookup is looked up again");
+    assert!(err.contains("does not include acme/widgets"), "{err}");
+}
+
+#[tokio::test]
+async fn owner_wide_commands_need_an_installation_on_every_repository() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    fake.grant(json!({"secrets": "read", "organization_secrets": "read", "administration": "write"}));
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (_, out, err) = gh.run(&cli, &["secret", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=secret list\n", Fake::token(1)), "{err}");
+    let (_, out, err) = gh.run(&cli, &["secret", "list", "-R", "acme/gadgets"], &env).await;
+    assert_eq!(out, "token=none args=secret list -R acme/gadgets\n");
+    assert!(err.contains("does not include acme/gadgets"), "{err}");
+    for command in [&["secret", "list", "--org", "acme"][..], &["repo", "create", "acme/new", "--public"]] {
+        let (_, out, err) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{command:?}");
+        assert!(err.contains("covers selected repositories only"), "{command:?}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn a_token_cached_without_its_permissions_is_minted_again_for_a_command_that_needs_them() {
+    let fake = Fake::new();
+    fake.grant(json!({"secrets": "read"}));
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
+    let path = cli.s.dir.path().join("state").join(github_app::CACHE_FILE);
+    let mut cache: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    cache["tokens"]["11"].as_object_mut().unwrap().remove("permissions").unwrap();
+    std::fs::write(&path, cache.to_string()).unwrap();
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "a plain command reuses it");
+    let (_, out, err) = gh.run(&cli, &["secret", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=secret list\n", Fake::token(2)), "{err}");
+}
+
+#[test]
+fn gh_names_its_default_host_and_api_destination_from_its_config() {
+    use inspan::agent_github::{GhConfig, Yaml, yaml_tree};
+    let parse = |hosts: &str, config: &str| GhConfig::parse(hosts, config);
+    let tenant = "acme.ghe.com:\n    users:\n        me:\n    user: me\n    git_protocol: https\n";
+    let only = parse(tenant, "").unwrap();
+    assert_eq!(only.hosts, [vec!["acme.ghe.com".to_string()], vec![]]);
+    assert!(!only.sends_to_github(None), "gh's only host is its default");
+    assert!(only.sends_to_github(Some("github.com")), "GH_HOST wins");
+    let both = parse(&format!("github.com:\n    user: me\n    oauth_token: [a, b]\n{tenant}"), "").unwrap();
+    assert_eq!(both.hosts[0], vec!["github.com".to_string(), "acme.ghe.com".to_string()]);
+    assert!(both.sends_to_github(None), "with two hosts gh defaults to github.com");
+    assert!(!both.sends_to_github(Some("acme.ghe.com")));
+    assert!(parse("", "").unwrap().sends_to_github(None));
+    assert!(parse("{}\n", "").unwrap().sends_to_github(None));
+    for bad in ["- github.com\n", "a: [unclosed\n", "? [a]\n: b\n", "just text\n", "--- {}\n--- {}\n"] {
+        assert_eq!(parse(bad, ""), None, "{bad:?}: a form gh would not write keeps your login");
+        assert_eq!(parse("", bad), None, "{bad:?}");
+    }
+    let config = "git_protocol: https\naliases:\n    co: pr checkout\nhosts:\n    acme.ghe.com:\n        user: me\n";
+    assert_eq!(parse("", config).unwrap().hosts[1], vec!["acme.ghe.com".to_string()], "config.yml can hold hosts");
+    assert!(!parse("github.com:\n    user: me\n", config).unwrap().sends_to_github(None));
+    assert_eq!(
+        parse("", "x:\n    hosts:\n        a: b\n").unwrap().hosts[1],
+        Vec::<String>::new(),
+        "only the top-level key"
+    );
+    for (hosts, config) in [
+        ("github.com:\n    api_host: gw.example.com\n", ""),
+        ("", "hosts:\n    github.com:\n        api_host: gw.example.com\n"),
+        ("acme.ghe.com:\n    api_host: gw.example.com\ngithub.com:\n    user: me\n", ""),
+        ("github.com:\n    api_host: [gw]\n", ""),
+        ("", "http_unix_socket: /tmp/gh.sock\n"),
+    ] {
+        let gh = parse(hosts, config).unwrap();
+        assert!(gh.gateway, "{hosts:?} {config:?}");
+        assert!(!gh.sends_to_github(Some("github.com")), "a gateway keeps your login whatever GH_HOST says");
+    }
+    assert!(!parse("github.com:\n    api_host: \"\"\n", "http_unix_socket:\n").unwrap().gateway, "empty is unset");
+    assert!(
+        !parse("github.com:\n    http_unix_socket: /tmp/gh.sock\n", "").unwrap().gateway,
+        "gh reads the top-level key"
+    );
+    for (hosts, config) in [
+        ("github.com:\n    api_host: \"\"\n    api_host: gw.example.com\n", ""),
+        ("github.com:\n    user: me\ngithub.com:\n    api_host: gw.example.com\n", ""),
+        ("", "prompt: enabled\nprompt: disabled\n"),
+        ("", "hosts:\n    github.com: {}\nhosts:\n    acme.ghe.com: {}\n"),
+    ] {
+        assert_eq!(parse(hosts, config), None, "{hosts:?} {config:?}: a repeated key keeps your login");
+    }
+    assert!(parse("", "prompt: disabled\n").unwrap().prompt_disabled);
+    assert!(!parse("", "prompt: enabled\n").unwrap().prompt_disabled);
+    assert!(!parse("", "x:\n    prompt: disabled\n").unwrap().prompt_disabled);
+    assert_eq!(
+        yaml_tree("a:\n    b: c\n    d: [e, {f: g}]\nh: *x\n"),
+        None,
+        "an alias with no anchor is a parse error"
+    );
+    assert_eq!(
+        yaml_tree("a:\n    b: c\n    d: [e, {f: g}]\n"),
+        Some(Yaml::Map(vec![(
+            "a".into(),
+            Yaml::Map(vec![("b".into(), Yaml::Scalar("c".into())), ("d".into(), Yaml::Other)])
+        )]))
+    );
+}
+
+#[tokio::test]
+async fn the_gh_link_keeps_your_login_where_gh_picks_another_host_or_repository() {
+    let fake = Fake::new();
+    fake.grant(json!({"secrets": "read", "actions_variables": "read", "organization_actions_variables": "read"}));
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let gh_config = tempfile::tempdir().unwrap();
+    let tenant = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", gh_config.path().to_str().unwrap())];
+    for (file, text) in [
+        ("hosts.yml", "acme.ghe.com:\n    user: me\n"),
+        ("config.yml", "hosts:\n    acme.ghe.com:\n        user: me\n"),
+        ("hosts.yml", "acme.ghe.com: [unclosed\n"),
+        ("config.yml", "hosts: [unclosed\n"),
+    ] {
+        let _ = std::fs::remove_file(gh_config.path().join("hosts.yml"));
+        let _ = std::fs::remove_file(gh_config.path().join("config.yml"));
+        std::fs::write(gh_config.path().join(file), text).unwrap();
+        for command in [&["variable", "list", "--org", "acme"][..], &["pr", "list", "-R", "acme/widgets"]] {
+            let (_, out, err) = gh.run(&cli, command, &tenant).await;
+            assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{file} {text:?} {command:?}");
+            assert!(err.is_empty(), "{command:?}: {err}");
+        }
+    }
+    std::fs::remove_file(gh_config.path().join("config.yml")).unwrap();
+    std::fs::write(gh_config.path().join("hosts.yml"), "github.com:\n    user: me\nacme.ghe.com:\n    user: me\n")
+        .unwrap();
+    let (_, out, _) = gh.run(&cli, &["pr", "list", "-R", "acme/widgets"], &tenant).await;
+    assert_eq!(out, format!("token={} args=pr list -R acme/widgets\n", Fake::token(1)), "two hosts: github.com");
+    std::fs::write(gh_config.path().join("hosts.yml"), "github.com:\n    user: me\n").unwrap();
+    std::fs::write(gh_config.path().join("config.yml"), "hosts:\n    acme.ghe.com:\n        user: me\n").unwrap();
+    let (_, out, _) = gh.run(&cli, &["pr", "list", "-R", "acme/widgets"], &tenant).await;
+    assert_eq!(out, "token=none args=pr list -R acme/widgets\n", "config.yml's one host can win over hosts.yml");
+    for (file, text) in [
+        ("hosts.yml", "github.com:\n    user: me\n    api_host: gw.example.com\n"),
+        ("config.yml", "http_unix_socket: /tmp/gh.sock\n"),
+    ] {
+        let _ = std::fs::remove_file(gh_config.path().join("hosts.yml"));
+        let _ = std::fs::remove_file(gh_config.path().join("config.yml"));
+        std::fs::write(gh_config.path().join(file), text).unwrap();
+        for env in [&tenant[..], &[tenant[0], tenant[1], ("GH_HOST", "github.com")]] {
+            let (_, out, err) = gh.run(&cli, &["pr", "list", "-R", "acme/widgets"], env).await;
+            assert_eq!(out, "token=none args=pr list -R acme/widgets\n", "{file} {text:?}: gh sends the API elsewhere");
+            assert!(err.is_empty(), "{err}");
+        }
+    }
+    let _ = std::fs::remove_file(gh_config.path().join("hosts.yml"));
+    std::fs::remove_file(gh_config.path().join("config.yml")).unwrap();
+    let env = [(THREAD, "thread-1")];
+    local_git(&gh.repo, &["remote", "add", "mirror", "https://ghe.example.com/acme/widgets.git"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh pr skips a remote on another host");
+    for command in [&["variable", "list"][..], &["secret", "list"]] {
+        let (_, out, _) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "a remote on another host: {command:?}");
+    }
+    local_git(&gh.repo, &["remote", "remove", "mirror"]);
+    local_git(&gh.repo, &["remote", "add", "--", "-dash", "https://github.com/solo/tool.git"]);
+    for command in [&["variable", "list"][..], &["secret", "list"]] {
+        let (_, out, _) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "a remote named -dash: {command:?}");
+    }
+    local_git(&gh.repo, &["remote", "remove", "--", "-dash"]);
+    local_git(&gh.repo, &["remote", "add", "upstream", "https://github.com/solo/tool.git"]);
+    local_git(&gh.repo, &["config", "remote.origin.gh-resolved", "base"]);
+    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "gh pr honors the set-default mark");
+    for command in [&["variable", "list"][..], &["secret", "list"]] {
+        let (_, out, err) = gh.run(&cli, command, &env).await;
+        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "two checkout repositories: {command:?}");
+        assert!(err.is_empty(), "{command:?}: {err}");
+    }
+    let (_, out, _) = gh.run(&cli, &["variable", "list", "-R", "acme/widgets"], &env).await;
+    assert_eq!(out, format!("token={} args=variable list -R acme/widgets\n", Fake::token(1)));
 }

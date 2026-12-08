@@ -52,6 +52,46 @@ impl Access {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Read,
+    Write,
+}
+
+impl Level {
+    fn granted_by(self, value: &str) -> bool {
+        match self {
+            Level::Read => matches!(value, "read" | "write" | "admin"),
+            Level::Write => matches!(value, "write" | "admin"),
+        }
+    }
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Level::Read => "read",
+            Level::Write => "write",
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    pub permissions: Vec<(&'static str, Level)>,
+    pub organization: bool,
+    pub all_repos: bool,
+}
+
+impl Need {
+    pub fn missing(&self, granted: &BTreeMap<String, String>) -> Option<String> {
+        self.permissions
+            .iter()
+            .find(|(name, level)| !granted.get(*name).is_some_and(|v| level.granted_by(v)))
+            .map(|(name, level)| format!("{name}: {level}"))
+    }
+}
+
 const API_VERSION: &str = "2022-11-28";
 const MESSAGE_CAP: usize = 200;
 const REDIRECTS: usize = 3;
@@ -84,6 +124,7 @@ pub struct InstallationToken {
     pub all_repos: bool,
     pub cached: bool,
     pub warning: Option<String>,
+    pub permissions: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -99,6 +140,8 @@ struct Cache {
     missing: BTreeMap<String, String>,
     #[serde(default)]
     repos: BTreeMap<String, RepoCheck>,
+    #[serde(default)]
+    organizations: BTreeMap<String, bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -108,6 +151,8 @@ struct CachedToken {
     expires_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     selection: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    permissions: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -128,6 +173,7 @@ struct Minted {
     token: Secret,
     expires_at: Timestamp,
     selection: Option<String>,
+    permissions: BTreeMap<String, String>,
 }
 
 const ALL_REPOS: &str = "all";
@@ -198,6 +244,17 @@ impl GithubApp {
         if token.all_repos {
             return Ok(None);
         }
+        self.outside(token, owner, names, fresh, now).await
+    }
+
+    pub async fn outside(
+        &self,
+        token: &InstallationToken,
+        owner: &str,
+        names: &[&str],
+        fresh: bool,
+        now: Timestamp,
+    ) -> Result<Option<String>> {
         let owner = owner.to_ascii_lowercase();
         let cache = self.load_cache();
         for name in names {
@@ -270,6 +327,16 @@ impl GithubApp {
     }
 
     pub async fn token_with(&self, owner: &str, now: Timestamp, access: Access) -> Result<Option<InstallationToken>> {
+        self.token_for(owner, now, access, false).await
+    }
+
+    async fn token_for(
+        &self,
+        owner: &str,
+        now: Timestamp,
+        access: Access,
+        with_permissions: bool,
+    ) -> Result<Option<InstallationToken>> {
         if !is_owner(owner) {
             bail!("{owner:?} is not a GitHub account name");
         }
@@ -290,6 +357,7 @@ impl GithubApp {
         if let Some(hit) = cache.tokens.get(&access.cache_key(installation))
             && let Some(expires_at) = parse_ts(&hit.expires_at)
             && expires_at.duration_since(now) > REFRESH_MARGIN
+            && (!with_permissions || hit.permissions.is_some())
         {
             return Ok(Some(InstallationToken {
                 token: hit.token.clone(),
@@ -298,6 +366,7 @@ impl GithubApp {
                 all_repos: hit.selection.as_deref() == Some(ALL_REPOS),
                 cached: true,
                 warning: None,
+                permissions: hit.permissions.clone(),
             }));
         }
         let mut minted = self.mint(installation, now, access).await?;
@@ -313,11 +382,16 @@ impl GithubApp {
                 }
             }
         }
-        let Some(Minted { token, expires_at, selection }) = minted else {
+        let Some(Minted { token, expires_at, selection, permissions }) = minted else {
             bail!("GitHub answered 404 Not Found to POST /app/installations/{installation}/access_tokens");
         };
         let all_repos = selection.as_deref() == Some(ALL_REPOS);
-        let saved = CachedToken { token: token.clone(), expires_at: iso(expires_at), selection };
+        let saved = CachedToken {
+            token: token.clone(),
+            expires_at: iso(expires_at),
+            selection,
+            permissions: Some(permissions.clone()),
+        };
         let warning = self
             .update_cache(|c| {
                 if configured.is_none() {
@@ -329,7 +403,15 @@ impl GithubApp {
             })
             .err()
             .map(|e| format!("{e:#}"));
-        Ok(Some(InstallationToken { token, expires_at, installation, all_repos, cached: false, warning }))
+        Ok(Some(InstallationToken {
+            token,
+            expires_at,
+            installation,
+            all_repos,
+            cached: false,
+            warning,
+            permissions: Some(permissions),
+        }))
     }
 
     fn note_missing(&self, owner: &str, now: Timestamp) {
@@ -356,9 +438,33 @@ impl GithubApp {
                 .as_u64()
                 .filter(|id| *id > 0)
                 .ok_or_else(|| anyhow!("GitHub's answer to GET {path} had no installation id"))?;
+            self.note_organization(owner, kind == "orgs");
             return Ok(Some(id));
         }
         Ok(None)
+    }
+
+    fn note_organization(&self, owner: &str, organization: bool) {
+        let _ = self.update_cache(|c| {
+            c.organizations.insert(owner.to_ascii_lowercase(), organization);
+        });
+    }
+
+    pub async fn is_organization(&self, owner: &str, now: Timestamp) -> Result<bool> {
+        let owner = owner.to_ascii_lowercase();
+        if let Some(known) = self.load_cache().organizations.get(&owner) {
+            return Ok(*known);
+        }
+        let jwt = self.jwt(now)?;
+        let path = format!("/orgs/{owner}/installation");
+        let (status, body) = self.call(Method::GET, &path, &jwt).await?;
+        let organization = match status {
+            StatusCode::NOT_FOUND => false,
+            s if s.is_success() => true,
+            s => bail!(github_error(&Method::GET, &path, s, &body)),
+        };
+        self.note_organization(&owner, organization);
+        Ok(organization)
     }
 
     /// The App's slug, which GitHub shows as the login of the bot that authors its pull requests.
@@ -402,9 +508,13 @@ impl GithubApp {
         let token = body["token"].as_str().filter(|t| !t.is_empty());
         let expires_at = body["expires_at"].as_str().and_then(parse_ts);
         let selection = body["repository_selection"].as_str().map(str::to_string);
+        let permissions = body["permissions"]
+            .as_object()
+            .map(|p| p.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
+            .unwrap_or_default();
         match (token, expires_at) {
             (Some(token), Some(expires_at)) => {
-                Ok(Some(Minted { token: Secret(token.to_string()), expires_at, selection }))
+                Ok(Some(Minted { token: Secret(token.to_string()), expires_at, selection, permissions }))
             }
             _ => bail!("GitHub's answer to POST {path} had no token or no expiry"),
         }
@@ -697,6 +807,18 @@ pub async fn route_with(
     now: Timestamp,
     access: Access,
 ) -> Route {
+    route_needing(config, cache, owner, names, now, access, None).await
+}
+
+pub async fn route_needing(
+    config: Option<&GithubAppConfig>,
+    cache: PathBuf,
+    owner: &str,
+    names: &[&str],
+    now: Timestamp,
+    access: Access,
+    need: Option<&Need>,
+) -> Route {
     let Some(config) = config else {
         return Route::User(Some("githubApp is not set in the config".into()));
     };
@@ -707,16 +829,45 @@ pub async fn route_with(
     if app.known_missing(owner, now) || app.known_unreachable(owner, names, now) {
         return Route::User(None);
     }
-    let token = match app.token_with(owner, now, access).await {
+    let token = match app.token_for(owner, now, access, need.is_some()).await {
         Ok(Some(token)) => token,
         Ok(None) => return Route::User(Some(format!("the GitHub App has no installation on {owner}"))),
         Err(e) => return Route::User(Some(format!("{e:#}"))),
     };
-    match app.unreachable(&token, owner, names, false, now).await {
+    if let Some(need) = need
+        && let Err(why) = needs_met(&app, &token, owner, need, now).await
+    {
+        return Route::User(Some(why));
+    }
+    let missing = match need {
+        Some(need) if need.all_repos => app.outside(&token, owner, names, true, now).await,
+        _ => app.unreachable(&token, owner, names, false, now).await,
+    };
+    match missing {
         Ok(None) => Route::App(token),
         Ok(Some(name)) => Route::User(Some(unreachable_reason(owner, &name))),
         Err(e) => Route::User(Some(format!("{e:#}"))),
     }
+}
+
+async fn needs_met(
+    app: &GithubApp,
+    token: &InstallationToken,
+    owner: &str,
+    need: &Need,
+    now: Timestamp,
+) -> Result<(), String> {
+    let granted = token.permissions.clone().unwrap_or_default();
+    if let Some(missing) = need.missing(&granted) {
+        return Err(format!("the GitHub App's installation on {owner} does not grant {missing}"));
+    }
+    if need.all_repos && !token.all_repos {
+        return Err(format!("the GitHub App's installation on {owner} covers selected repositories only"));
+    }
+    if need.organization && !app.is_organization(owner, now).await.map_err(|e| format!("{e:#}"))? {
+        return Err(format!("{owner} is not an organization"));
+    }
+    Ok(())
 }
 
 pub fn unreachable_reason(owner: &str, name: &str) -> String {
