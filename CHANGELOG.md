@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.0](https://github.com/OttoOps/inspan/compare/v0.57.0...v0.58.0) - 2026-12-08
+
+### Added
+
+- *(board)* force a fresh flow read on Refresh
+- *(board)* icon-first row, card and toolbar actions
+
+### Fixed
+
+- *(worker)* resolve threads a pushed fix answers
+- *(board)* let Needs you done notices fade
+- *(flow)* pass config to the notices build
+- *(flow)* keep raw epic reads for preview reuse
+- *(flow)* share board scans with epic previews
+- *(flow)* recheck joined scans and bound retries
+- *(flow)* close scan cache races
+- *(reviewer-env)* refuse Codex reviewers that drop env
+- *(flow)* read GitHub outside the board lock
+- *(flow)* node-match pending rows and previews
+- *(flow)* keep stored watchers on a reused slug
+- *(flow)* match board tickets by GitHub node id
+- drop -H from the skill copy command
+- copy skill links as links, not targets
+- copy link targets and stop option parsing
+- print a copy command when linking fails
+
+### Other
+
+- *(flow)* note epic previews reuse flow reads
+- *(flow)* cache and coalesce flow_view scans
+- *(research)* survey stable live card layouts
+- *(adr)* judge a Codex reviewer by its shell env
+
 ## [0.57.0](https://github.com/OttoOps/inspan/compare/v0.56.0...v0.57.0) - 2026-12-08
 
 ### Added
