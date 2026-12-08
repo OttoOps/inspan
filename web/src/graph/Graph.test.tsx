@@ -733,4 +733,157 @@ describe("Dependency graph pane", () => {
     await settle();
     expect(screen.getByRole("region", { name: "DAG triage proposals" })).toHaveTextContent("One link");
   });
+  describe("multi-select", () => {
+    const ids = Array.from({ length: 10 }, (_, i) => i + 1);
+    const ten = (inFlow: boolean) =>
+      graphView({
+        queue: inFlow ? ids.map((n) => ({ repo: "acme/widgets", number: n, label: `widgets#${n}`, url: `https://github.com/acme/widgets/issues/${n}`, title: `Issue ${n}`, priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] })) : [],
+        graph: { nodes: ids.map((n) => free(n, { track: n > 6 ? "ops" : "core", trackBy: "label", ready: inFlow, flowList: inFlow ? "queue" : null, optIn: { on: inFlow, inFlow } })), edges: [], warnings: [] },
+      });
+    const bar = () => screen.getByRole("group", { name: "Selected issues" });
+    const lane = (name: string) => [...document.querySelectorAll<SVGTextElement>(".glt")].find((t) => t.getAttribute("aria-label")?.startsWith(`Lane ${name},`))!;
+    const res = (n: number, ok = true, error?: string) => ({ issue: `acme/widgets#${n}`, ok, status: ok ? "added" : "error", permission: false, ...(error ? { error } : {}) });
+    const selectedIds = () => [...document.querySelectorAll<HTMLElement>(".gnode.sel")].map((b) => b.dataset.id);
+
+    it("toggles with Ctrl or Cmd, adds a lane range with Shift and clears with Escape", async () => {
+      const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: ten(false) });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      expect(btn(1)).toHaveClass("sel");
+      expect(btn(1)).toHaveAccessibleName(/^widgets#1, selected, /);
+      expect(bar()).toHaveTextContent("1 selected");
+      fireEvent.click(btn(2), { shiftKey: true });
+      expect(selectedIds().sort()).toEqual([1, 2, 3, 5].map((n) => `acme/widgets#${n}`));
+      expect(btn(7)).not.toHaveClass("sel");
+      fireEvent.click(btn(3), { metaKey: true });
+      expect(btn(3)).not.toHaveClass("sel");
+      expect(bar()).toHaveTextContent("3 selected");
+      expect(inspected).toEqual([]);
+      btn(2).focus();
+      await user.keyboard("{Escape}");
+      expect(selectedIds()).toEqual([]);
+      expect(screen.queryByRole("group", { name: "Selected issues" })).toBeNull();
+      expect(document.querySelector('p.sr[role="status"]')).toHaveTextContent("Selection cleared.");
+      await user.click(btn(4));
+      expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#4" }]);
+    });
+
+    it("selects a lane from its header menu and toggles the focused issue with x", async () => {
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: ten(false) });
+      await settle();
+      fireEvent.contextMenu(lane("ops"));
+      await user.click(within(screen.getByRole("menu", { name: "Lane ops" })).getByRole("menuitem", { name: "Select the issues in lane ops" }));
+      expect(selectedIds().sort()).toEqual([10, 7, 8, 9].map((n) => `acme/widgets#${n}`));
+      btn(1).focus();
+      await user.keyboard("x");
+      expect(btn(1)).toHaveClass("sel");
+      expect(bar()).toHaveTextContent("5 selected");
+      await user.keyboard("x");
+      expect(btn(1)).not.toHaveClass("sel");
+    });
+
+    it("adds ten issues to the flow in one request and draws the reply without another read", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "addToFlow", results: ids.map((n) => res(n)), flow: ten(true) }));
+      const flow = vi.fn(async () => ten(false));
+      const { user, store } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { bulkFlow, flow } });
+      await settle();
+      fireEvent.contextMenu(lane("core"));
+      await user.click(screen.getByRole("menuitem", { name: "Select the issues in lane core" }));
+      fireEvent.contextMenu(lane("ops"));
+      await user.click(screen.getByRole("menuitem", { name: "Select the issues in lane ops" }));
+      expect(bar()).toHaveTextContent("10 selected");
+      expect(document.querySelectorAll(".gnode .go")).toHaveLength(10);
+      const reads = flow.mock.calls.length;
+      await user.click(within(bar()).getByRole("button", { name: "Add 10 selected issues to the flow" }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledTimes(1);
+      expect(bulkFlow.mock.calls[0]).toEqual([{ action: "addToFlow", issues: expect.arrayContaining(ids.map((n) => `acme/widgets#${n}`)) }]);
+      expect((bulkFlow.mock.calls[0] as unknown as [{ issues: string[] }])[0].issues).toHaveLength(10);
+      expect(flow.mock.calls.length).toBe(reads);
+      expect(store.getState().flow.data?.queue).toHaveLength(10);
+      expect(document.querySelectorAll(".gnode .go")).toHaveLength(0);
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("Added 10 issues to the flow.");
+      expect(document.querySelector(".gbulk-res")).toHaveAttribute("data-tone", "ok");
+      expect(selectedIds()).toHaveLength(10);
+    });
+
+    it("reports a failed issue by number and leaves the rest applied", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: false, action: "addToFlow", results: [res(1), res(2, false, "Resource not accessible"), res(3)], flow: null }));
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { bulkFlow } });
+      await settle();
+      for (const n of [1, 2, 3]) fireEvent.click(btn(n), { ctrlKey: true });
+      await user.click(within(bar()).getByRole("button", { name: "Add 3 selected issues to the flow" }));
+      await settle();
+      const strip = document.querySelector<HTMLElement>(".gbulk-res")!;
+      expect(strip).toHaveAttribute("data-tone", "err");
+      expect(strip).toHaveTextContent("Added 2 of 3 issues to the flow; 1 failed: widgets#2.");
+      expect(within(strip).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["widgets#2: Resource not accessible"]);
+      await user.click(within(strip).getByRole("button", { name: "Select failed" }));
+      expect(selectedIds()).toEqual(["acme/widgets#2"]);
+      await user.click(within(strip).getByRole("button", { name: "Close" }));
+      expect(document.querySelector(".gbulk-res")).toBeNull();
+      expect(bar()).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it("keeps the selection across a background refresh", async () => {
+      const { store } = await mountPane(<GraphPane />, flowState(), { flow: ten(false) });
+      await settle();
+      fireEvent.click(btn(2), { ctrlKey: true });
+      fireEvent.click(btn(8), { ctrlKey: true });
+      await act(() => store.refreshFlow());
+      await settle();
+      expect(selectedIds().sort()).toEqual(["acme/widgets#2", "acme/widgets#8"]);
+      expect(bar()).toHaveTextContent("2 selected");
+    });
+
+    it("runs a bulk action from the menu of a selected issue", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "setPriority", results: [res(4), res(5)], flow: null }));
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: ten(false), api: { bulkFlow } });
+      await settle();
+      fireEvent.click(btn(4), { ctrlKey: true });
+      fireEvent.click(btn(5), { ctrlKey: true });
+      fireEvent.contextMenu(btn(5));
+      const menu = screen.getByRole("menu", { name: "Actions for 2 selected issues" });
+      expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Add to flow", "Remove from flow", "Set track…", "Set priority…", "Launch now", "Deselect widgets#5", "Clear selection", "widgets#5…"]);
+      await user.click(within(menu).getByRole("menuitem", { name: "Set the priority on 2 selected issues" }));
+      const pick = within(bar()).getByRole("combobox", { name: "Priority for 2 selected issues" });
+      expect(document.activeElement).toBe(pick);
+      await user.selectOptions(pick, "high");
+      await user.click(within(bar()).getByRole("button", { name: "Set priority" }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "setPriority", priority: "high", issues: ["acme/widgets#4", "acme/widgets#5"] });
+      expect(document.querySelector(".gbulk-res")).toHaveTextContent("Set priority high on 2 issues.");
+      expect(document.activeElement).toBe(within(bar()).getByRole("button", { name: "Set the priority on 2 selected issues" }));
+    });
+
+    it("launches only the selected issues with no ticket", async () => {
+      const bulkFlow = vi.fn(async () => ({ ok: true, action: "launch", results: [res(2)], flow: null }));
+      const v = ten(false);
+      const withTicket = { ...v, graph: { ...v.graph!, nodes: v.graph!.nodes.map((n) => (n.number === 1 ? { ...n, ticket: { thread: "th-1", link: null, status: "running" } } : n)) } };
+      const { user } = await mountPane(<GraphPane />, flowState(), { flow: withTicket, api: { bulkFlow } });
+      await settle();
+      fireEvent.click(btn(1), { ctrlKey: true });
+      fireEvent.click(btn(2), { ctrlKey: true });
+      await user.click(within(bar()).getByRole("button", { name: "Launch 1 of the 2 selected issues now" }));
+      await settle();
+      expect(bulkFlow).toHaveBeenCalledWith({ action: "launch", issues: ["acme/widgets#2"] });
+    });
+
+    it("toggles issues with a plain tap in select mode", async () => {
+      const { user, inspected } = await mountPane(<GraphPane />, flowState(), { flow: ten(false) });
+      await settle();
+      const mode = screen.getByRole("button", { name: "Select" });
+      await user.click(mode);
+      expect(mode).toHaveAttribute("aria-pressed", "true");
+      expect(bar()).toHaveTextContent("Click or tap issues to select them");
+      await user.click(btn(6));
+      await user.click(btn(7));
+      expect(selectedIds().sort()).toEqual(["acme/widgets#6", "acme/widgets#7"]);
+      expect(inspected).toEqual([]);
+      await user.click(within(bar()).getByRole("button", { name: "Done" }));
+      expect(mode).toHaveAttribute("aria-pressed", "false");
+      await user.click(btn(6));
+      expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#6" }]);
+    });
+  });
 });

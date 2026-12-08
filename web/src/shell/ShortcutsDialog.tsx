@@ -24,9 +24,11 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["1 to 9 on a card", "Focus that answer; Enter sends it"],
   ["Enter, Space", "Open the focused card's or row's details, or fold the focused group"],
   ["Shift+F10", "Actions for the focused card, row or graph issue"],
+  ["Ctrl or Cmd+click, Shift+click", "Add a graph issue to the selection or take it out, or add the issues of its lane from the last one picked"],
+  ["x, Shift+x on a graph issue", "Select or unselect the focused graph issue, or add the issues of its lane from the last one picked"],
   ["Ctrl+Enter in Launch", "Launch the issues you typed"],
   ["Enter in Ask", "Ask; Shift+Enter adds a line"],
-  ["Esc", "Close details, Launch or Ask, restore a maximized pane, leave Edit layout, go from a field back to its list, then clear search"],
+  ["Esc", "Close details, Launch or Ask, restore a maximized pane, leave Edit layout, go from a field back to its list, clear the graph's selection, then clear search"],
   ["Esc while dictating", "Cancel the dictation; your text stays"],
   ["?", "This list"],
 ];

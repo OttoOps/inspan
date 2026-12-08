@@ -1867,9 +1867,32 @@ no library:
   and its label, title, track and milestone.
 - **Inspector.** Click an issue, or press Enter or Space on it, to open it in
   [the inspector](#the-inspector).
+- **Select several issues.** Ctrl-click, or Cmd-click on a Mac, adds an
+  issue to the selection or takes it out. Shift-click adds the issues of its
+  lane from the last one picked, in the order the arrow keys move; in another
+  lane it adds only the clicked issue. **Select lane** in a lane heading's
+  menu adds every issue in the lane. **Select** in the key bar turns on select
+  mode for touch screens, where a tap adds or removes an issue instead of
+  opening it, until **Done**. While single-key shortcuts are on, `x` selects
+  or unselects the focused issue and Shift+`x` adds a range. Escape clears the
+  selection. Only GitHub issues can be selected.
+- **Bulk actions.** A bar above the graph counts the selection and offers
+  **Add to flow** and **Remove from flow** when `flow.optIn.label` is set,
+  **Set track…** and **Set priority…** in a flow graph (an empty track or
+  None clears it), and **Launch now**, which launches the selected open issues
+  that have no ticket. With two or more issues selected, right-click or
+  Shift+F10 on one of them offers the same actions, with that issue's own
+  actions one level down. Each action is one `POST /api/flow/bulk` request,
+  and the graph draws its reply without another read. A strip under the bar
+  says how many issues changed and lists each one that failed, by number,
+  with the reason; the rest stay applied, and **Select failed** narrows the
+  selection to the failures so you can retry them. The selection stays
+  through live updates. An issue that leaves the graph drops out of it, and
+  the grouped and expanded zoom levels hide the bar until All issues is back.
 - **Keyboard.** The graph is one tab stop. The arrow keys move between
   issues lane by lane and left to right, as do `j` and `k` while single-key
-  shortcuts are on, and Home and End jump to the first and last.
+  shortcuts are on, and Home and End jump to the first and last, and `x`
+  selects the focused issue.
 - **Live updates.** The graph follows each board update. While the pointer or
   focus is in the graph, a change that would move issues waits until it
   leaves, so nothing shifts under the pointer.

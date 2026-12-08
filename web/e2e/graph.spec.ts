@@ -75,12 +75,19 @@ async function serveGraph(page: Page): Promise<Request[]> {
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flow(linked) }));
   await page.route(/\/api\/usage-stats/, (route) => route.fulfill({ status: 200, json: { mode: "off", members: [], warnings: [], window: "24h" } }));
   await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { instanceLabels: {} } }));
-  await page.route(/\/api\/flow\/(edge|runs|runs\/preview|opt-in)$/, (route) => {
+  await page.route(/\/api\/flow\/(edge|runs|runs\/preview|opt-in|bulk)$/, (route) => {
     posts.push(route.request());
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/flow/edge") {
       linked = true;
       return route.fulfill({ status: 200, json: { ok: true, action: "add", kind: "blockedBy", flow: flow(true) } });
+    }
+    if (path === "/api/flow/bulk") {
+      const results = [
+        { issue: id(1), ok: true, status: "added", permission: false },
+        { issue: id(2), ok: false, status: "error", error: "Resource not accessible by integration", permission: false },
+      ];
+      return route.fulfill({ status: 200, json: { ok: false, action: "addToFlow", results, flow: flow(linked) } });
     }
     if (path === "/api/flow/runs/preview") {
       return route.fulfill({
@@ -164,6 +171,26 @@ test("adds a blocker from the inspector and draws it on the graph", async ({ pag
   expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "add", from: id(2), to: id(3), kind: "blockedBy" }]);
   await dlg.getByRole("button", { name: "Close details" }).click();
   await expect(edge$(page, "blockedBy", 2, 3)).toHaveCount(1);
+});
+
+test("selects issues and lists a bulk change's failures by number", async ({ page }) => {
+  const posts = await serveGraph(page);
+  await page.goto("#queue");
+  await node$(page, 1).click({ modifiers: ["ControlOrMeta"] });
+  await node$(page, 2).click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const bar = pane(page, "graph").getByRole("group", { name: "Selected issues" });
+  await expect(bar).toContainText("2 selected");
+  await bar.getByRole("button", { name: "Add 2 selected issues to the flow" }).click();
+  const strip = pane(page, "graph").locator(".gbulk-res");
+  await expect(strip).toContainText("Added 1 of 2 issues to the flow; 1 failed: widgets#2.");
+  await expect(strip.getByRole("listitem")).toHaveText(["widgets#2: Resource not accessible by integration"]);
+  expect(posts.map((r) => r.postDataJSON())).toEqual([{ action: "addToFlow", issues: [id(1), id(2)] }]);
+  await expect(node$(page, 1)).toHaveClass(/\bsel\b/);
+  await page.keyboard.press("Escape");
+  await expect(bar).toBeHidden();
+  await expect(node$(page, 2)).toBeFocused();
+  await expect(pane(page, "graph").locator(".gnode.sel")).toHaveCount(0);
 });
 
 test("a touch long press opens a node's menu", async ({ page }, testInfo) => {
