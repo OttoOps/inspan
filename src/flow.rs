@@ -517,6 +517,7 @@ struct Built {
     run: Option<RunViews>,
     at: String,
     scan: u64,
+    writes: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -4092,9 +4093,9 @@ impl Wf {
         Ok(self.flow_view_inner(with_graph, false, None, None, Fresh::New).await?.view)
     }
 
-    pub(crate) async fn flow_view_at(&self, fresh: Fresh) -> Result<(FlowView, String, u64)> {
+    pub(crate) async fn flow_view_at(&self, fresh: Fresh) -> Result<(FlowView, String, Option<u64>, u64)> {
         let built = self.flow_view_inner(true, false, None, None, fresh).await?;
-        Ok((built.view, built.at, built.scan))
+        Ok((built.view, built.at, built.writes, built.scan))
     }
 
     pub(crate) async fn flow_triage_snapshot(&self) -> Result<TriageSnapshot> {
@@ -4124,7 +4125,14 @@ impl Wf {
         let mut cfg = self.config().flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
         if !queue_enabled && !with_graph {
-            return Ok(Built { view: self.flow_off_view(), triage: None, run: None, at: self.now(), scan: 0 });
+            return Ok(Built {
+                view: self.flow_off_view(),
+                triage: None,
+                run: None,
+                at: self.now(),
+                scan: 0,
+                writes: None,
+            });
         }
         let (scan, tickets) = if with_graph && scope.is_none() {
             let (scan, tickets, config) = self.flow_scan_shared(fresh).await?;
@@ -4155,7 +4163,7 @@ impl Wf {
         };
         let at = scan.at.clone();
         if !with_graph {
-            return Ok(Built { view, triage: None, run: None, at, scan: scan.id });
+            return Ok(Built { view, triage: None, run: None, at, scan: scan.id, writes: scan.writes });
         }
         let mut lists: BTreeMap<String, &'static str> = BTreeMap::new();
         for (name, list) in [("queue", &view.queue), ("skipped", &view.skipped)] {
@@ -4201,7 +4209,7 @@ impl Wf {
             _ => None,
         };
         view.graph = Some(g);
-        Ok(Built { view, triage, run, at, scan: scan.id })
+        Ok(Built { view, triage, run, at, scan: scan.id, writes: scan.writes })
     }
 
     fn flow_off_view(&self) -> FlowView {

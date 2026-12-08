@@ -15,6 +15,8 @@ const FLOW_VIEW_FRESH: SignedDuration = SignedDuration::from_secs(20);
 
 const SLOW_SCAN: Duration = Duration::from_secs(5);
 
+const TICKET_CHURN_RETRIES: usize = 2;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Fresh {
     Cached,
@@ -30,6 +32,7 @@ pub(super) struct Scan {
     pub(super) sc: SourceControlEdges,
     pub(super) dismissed: Vec<DismissedEdgeRow>,
     pub(super) at: String,
+    pub(super) writes: Option<u64>,
     config: Option<Arc<Config>>,
 }
 
@@ -79,18 +82,18 @@ impl ScanCache {
         self.slot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn step(self: &Arc<Self>, key: &Key, fresh: Fresh, recent_at: Option<Timestamp>) -> Step {
+    fn step(self: &Arc<Self>, key: &Key, fresh: Fresh, now: Timestamp, reject: Option<u64>) -> Step {
         let mut slot = self.slot();
-        if let Some(now) = recent_at
+        if fresh == Fresh::Cached
             && let Some(d) = slot.done.as_ref()
             && d.key == *key
-            && !now.duration_since(d.at).is_negative()
-            && now.duration_since(d.at) < FLOW_VIEW_FRESH
+            && Some(d.id) != reject
+            && now.duration_since(d.at).abs() < FLOW_VIEW_FRESH
         {
             return Step::Recent(Arc::clone(&d.scan));
         }
         if fresh != Fresh::New
-            && let Some(r) = slot.running.iter().rev().find(|r| r.key == *key)
+            && let Some(r) = slot.running.iter().rev().find(|r| r.key == *key && Some(r.id) != reject)
         {
             return Step::Wait(r.rx.clone());
         }
@@ -176,49 +179,62 @@ impl Timings {
 
 impl Wf {
     pub(super) async fn flow_scan_shared(&self, fresh: Fresh) -> Result<(Arc<Scan>, Vec<Ticket>, Arc<Config>)> {
-        let mut recent = fresh == Fresh::Cached;
+        let mut reject = None;
+        let mut churn = 0;
         loop {
             let tickets = self.stored_tickets()?;
-            let Ok(writes) = self.store.flow_writes() else {
-                let config = self.config();
-                let scan = self.flow_scan(config.flow.as_ref(), true, None, &tickets).await?;
-                return Ok((Arc::new(scan), tickets, config));
-            };
-            let key = Key { writes, tickets: ticket_key(&tickets) };
-            let scan = match self.flow_scans.step(&key, fresh, recent.then(|| self.clock.now())) {
-                Step::Recent(scan) if self.links_unchanged(&scan) => scan,
-                Step::Recent(_) => {
-                    recent = false;
-                    continue;
-                }
-                Step::Wait(mut rx) => {
-                    let shared = match rx.wait_for(Option::is_some).await {
-                        Ok(v) => (*v).clone(),
-                        Err(_) => continue,
+            let key_tickets = ticket_key(&tickets);
+            let scan = match self.store.flow_writes() {
+                Ok(writes) => {
+                    let key = Key { writes, tickets: key_tickets.clone() };
+                    let (scan, joined) = match self.flow_scans.step(&key, fresh, self.clock.now(), reject) {
+                        Step::Recent(scan) => (scan, true),
+                        Step::Wait(mut rx) => {
+                            let shared = match rx.wait_for(Option::is_some).await {
+                                Ok(v) => (*v).clone(),
+                                Err(_) => continue,
+                            };
+                            match shared {
+                                Some(Ok(scan)) => (scan, true),
+                                Some(Err(e)) => return Err(anyhow!("{e:#}")),
+                                None => continue,
+                            }
+                        }
+                        Step::Lead(lead) => {
+                            let config = self.config();
+                            let out =
+                                self.flow_scan(config.flow.as_ref(), true, None, &tickets).await.map(|mut scan| {
+                                    scan.id = lead.id;
+                                    scan.writes = Some(writes);
+                                    scan.config = Some(config);
+                                    Arc::new(scan)
+                                });
+                            lead.finish(key, self.clock.now(), &out);
+                            (out?, false)
+                        }
                     };
-                    match shared {
-                        Some(Ok(scan)) => scan,
-                        Some(Err(e)) => return Err(anyhow!("{e:#}")),
-                        None => continue,
+                    if joined && !self.links_unchanged(&scan) {
+                        reject = Some(scan.id);
+                        continue;
                     }
+                    scan
                 }
-                Step::Lead(lead) => {
+                Err(_) => {
                     let config = self.config();
-                    let out = self.flow_scan(config.flow.as_ref(), true, None, &tickets).await.map(|mut scan| {
-                        scan.id = lead.id;
-                        scan.config = Some(config);
-                        Arc::new(scan)
-                    });
-                    lead.finish(key.clone(), self.clock.now(), &out);
-                    out?
+                    let mut scan = self.flow_scan(config.flow.as_ref(), true, None, &tickets).await?;
+                    scan.config = Some(config);
+                    Arc::new(scan)
                 }
             };
-            let now = self.stored_tickets()?;
-            if ticket_key(&now) != key.tickets {
-                continue;
-            }
             let config = scan.config.clone().unwrap_or_else(|| self.config());
-            return Ok((scan, now, config));
+            let now = self.stored_tickets()?;
+            if ticket_key(&now) == key_tickets {
+                return Ok((scan, now, config));
+            }
+            if churn == TICKET_CHURN_RETRIES {
+                return Ok((scan, tickets, config));
+            }
+            churn += 1;
         }
     }
 
@@ -278,7 +294,7 @@ impl Wf {
         self.note_issue_nodes(&all);
         self.note_ticket_nodes(tickets, &all, &reads.aliases);
         self.refresh_run_nodes().await;
-        Ok(Scan { id: 0, reads, all, closed, sc, dismissed, at: self.now(), config: None })
+        Ok(Scan { id: 0, reads, all, closed, sc, dismissed, at: self.now(), writes: None, config: None })
     }
 }
 

@@ -1167,8 +1167,9 @@ impl Wf {
     }
 
     async fn read_flow_view(&self, fresh: Fresh) -> Result<(FlowView, String)> {
-        let writes = self.store.flow_writes().ok();
-        let (view, at, scan) = self.flow_view_at(fresh).await?;
+        let before = self.store.flow_writes().ok();
+        let (view, at, writes, scan) = self.flow_view_at(fresh).await?;
+        let writes = writes.or(before);
         let mut last = self.flow_last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(writes) = writes
             && last.as_ref().is_none_or(|l| (l.writes, l.scan) <= (writes, scan))
