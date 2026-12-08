@@ -2084,6 +2084,7 @@ impl Wf {
         let mut actions = Vec::new();
         let links = self.store.links_open()?;
         let pending = self.store.pending_all()?;
+        self.apply_self_settles(&mut actions).await?;
         if links.is_empty() && pending.is_empty() && self.store.outbox_all()?.is_empty() {
             self.mark_pass()?;
             self.changed();

@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS flow_dismissed_edges (
 CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ask_launches (request TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS launch_after (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS self_settles (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS board_layouts (
   kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
 "#;
@@ -437,6 +438,14 @@ pub struct LaunchAfter {
     pub after: AfterLaunch,
     #[serde(default)]
     pub attempts: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfSettle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    pub at: String,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -2316,6 +2325,37 @@ impl Store {
     pub fn launch_after_all(&self) -> Result<Vec<(String, LaunchAfter)>> {
         let rows: Vec<(String, String)> = self.with(|c| {
             let mut st = c.prepare("SELECT thread, data FROM launch_after ORDER BY rowid")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })?;
+        rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()
+    }
+
+    pub fn self_settle_put(&self, thread: &str, pending: &SelfSettle) -> Result<()> {
+        let data = serde_json::to_string(pending)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO self_settles (thread, data) VALUES (?1, ?2)
+                 ON CONFLICT (thread) DO UPDATE SET data = excluded.data",
+                params![thread, data],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn self_settle_remove(&self, thread: &str, pending: &SelfSettle) -> Result<bool> {
+        let data = serde_json::to_string(pending)?;
+        Ok(self
+            .with(|c| c.execute("DELETE FROM self_settles WHERE thread = ?1 AND data = ?2", params![thread, data]))?
+            > 0)
+    }
+
+    pub fn self_settle_drop(&self, thread: &str) -> Result<bool> {
+        Ok(self.with(|c| c.execute("DELETE FROM self_settles WHERE thread = ?1", [thread]))? > 0)
+    }
+
+    pub fn self_settles(&self) -> Result<Vec<(String, SelfSettle)>> {
+        let rows: Vec<(String, String)> = self.with(|c| {
+            let mut st = c.prepare("SELECT thread, data FROM self_settles ORDER BY rowid")?;
             st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
         })?;
         rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()

@@ -841,7 +841,7 @@ impl App {
                     })?,
                     None => (args["ns"].as_str().unwrap_or_default(), args["name"].as_str().unwrap_or_default()),
                 };
-                self.call_tool(ns, tool, args.get("input"), catalog).await
+                self.call_tool(ns, tool, args.get("input"), caller, catalog).await
             }
             "mem.get" => {
                 let (ns, key) = (pick_ns(&args)?, key(&args, "get")?);
@@ -885,9 +885,16 @@ impl App {
         all.join(", ")
     }
 
-    async fn call_tool(&self, ns: &str, tool: &str, input: Option<&Value>, catalog: &Catalog) -> Result<Value, String> {
+    async fn call_tool(
+        &self,
+        ns: &str,
+        tool: &str,
+        input: Option<&Value>,
+        caller: Option<&str>,
+        catalog: &Catalog,
+    ) -> Result<Value, String> {
         if ns == T3_NAMESPACE {
-            return self.call_t3(tool, input, catalog).await;
+            return self.call_t3(tool, input, caller, catalog).await;
         }
         if !self.upstreams.is_namespace(ns) {
             return Err(format!("unknown namespace {ns:?}; namespaces are {}", self.namespace_list()));
@@ -897,7 +904,13 @@ impl App {
         Ok(self.redact_value(value))
     }
 
-    async fn call_t3(&self, name: &str, input: Option<&Value>, catalog: &Catalog) -> Result<Value, String> {
+    async fn call_t3(
+        &self,
+        name: &str,
+        input: Option<&Value>,
+        caller: Option<&str>,
+        catalog: &Catalog,
+    ) -> Result<Value, String> {
         let resolved = if catalog.t3_names.is_empty() || catalog.t3_names.contains(name) {
             name.to_string()
         } else if catalog.t3_names.contains(&format!("t3_{name}")) {
@@ -909,6 +922,16 @@ impl App {
             return Err(format!("{resolved} is denied by the inspan deny list; do not retry it"));
         }
         let input = object_input(&format!("t3.{resolved}"), input)?;
+        if resolved == "t3_thread_organize"
+            && let Some(me) = caller.filter(|me| crate::self_settle::targets_caller(me, &input))
+        {
+            if input["action"] == "settle" {
+                return self.wf.settle_self(me).await.map(|v| self.redact_value(v)).map_err(|e| e.to_string());
+            }
+            if input["action"] == "unsettle" {
+                self.wf.cancel_self_settle(me).await.map_err(|e| e.to_string())?;
+            }
+        }
         let child = (resolved == "t3_thread_launch").then(|| input["message"].as_str().and_then(join_target)).flatten();
         let value = self.t3.call(&resolved, input).await.map_err(|e| e.to_string())?;
         if let Some((parent, label)) = child

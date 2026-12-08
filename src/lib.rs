@@ -60,6 +60,7 @@ pub mod review_text;
 pub mod reviewer_env;
 pub mod routing;
 pub mod sandbox;
+mod self_settle;
 pub mod sentinels;
 pub mod server;
 pub mod settings;

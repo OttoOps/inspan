@@ -2225,9 +2225,18 @@ mergeable at the approved head.
 The board settles finished tickets and answered asks and never deletes them. A ticket that
 has been done, or an ask that has been closed, for `board.settleAfterHours`
 leaves the main lists on the next watcher pass. The board also moves a settled
-ticket off the thread list in T3 with `t3_thread_organize` and `settle`. That
-step is best effort, so a T3 error goes to the log and the board state still
-changes.
+ticket off the thread list in T3 with `t3_thread_organize` and `settle`. When
+T3 refuses that call, the ticket stays unsettled and the next watcher pass tries
+again; **Settle** on a row shows the error.
+
+A thread can settle itself through `execute` with
+`t3.thread_organize({ action: "settle" })`, with no `threadId` or its own. T3
+refuses that mid-turn, so inspan records the settle with the turn's run,
+keeps it across a restart, and settles the thread at the first watcher pass
+after the turn ends. It drops the settle when the turn fails or is rolled back,
+when a newer turn has started, when the thread unsettles itself through
+`execute`, or when the turn has not ended in a day. When T3 cannot be read or
+names no run for the turn, the call fails and the thread can try again.
 
 It works the other way too. A done ticket whose thread you settle or archive in
 T3, or whose thread is gone, settles on the board at the next watcher pass. A
@@ -2787,7 +2796,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
 | `POST /api/pending/{label}/retry` `{launchId}` | Drop that launch, then launch its issue again through the same path as `POST /api/launch`, with its parent issue, part and project. Answers `{ok, dropped, launch}`. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
 | `POST /api/tickets/{thread}/close` `{notify?}` | Close an idle, paused or failed open ticket's link, resolve its open cards, and move it to Done; with `notify: true`, also message the thread (404 if not a board ticket, 400 if running, waiting or already done, 503 if T3 cannot verify the thread) |
-| `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled) |
+| `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled; settle answers 502 when T3 refuses it) |
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
 | `GET /api/new-issues` | `{issues, dismissed}`, newest first; an issue that has a board ticket is in neither |
