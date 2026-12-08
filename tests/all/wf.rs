@@ -328,6 +328,51 @@ async fn a_pending_question_is_reported_once_not_nudged() {
 }
 
 #[tokio::test]
+async fn a_background_wait_is_busy_not_an_ask() {
+    for own_wait in [json!({"pendingBackgroundTasks": [{"id": "b1"}]}), json!({"blockedOnThreadWait": true})] {
+        let h = H::new();
+        link_ticket_worker(&h).await;
+        let mut live = json!({"status": "waiting", "pendingRequestCount": 0, "updatedAt": at(1)});
+        live.as_object_mut().unwrap().extend(own_wait.as_object().unwrap().clone());
+        h.fake.update(WORKER, live);
+        assert!(h.tick(1).await.is_empty());
+        assert!(h.tick(200).await.is_empty(), "{own_wait}");
+        let out = h.tick(241).await;
+        assert!(out.iter().any(|a| a.starts_with("report to mcp:ticket")), "{own_wait} {out:?}");
+        assert!(h.last_message().contains("sent nothing for 240 min"), "{}", h.last_message());
+        assert!(h.sent().iter().all(|m| !m["message"].as_str().unwrap_or("").contains("waiting on an answer")));
+    }
+}
+
+#[tokio::test]
+async fn a_background_wait_under_an_open_gate_draws_no_report() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.wf(WORKER, "gate", json!({"open": "a long CI run"})).await;
+    let n = h.sent().len();
+    h.fake.update(
+        WORKER,
+        json!({"status": "waiting", "pendingRequestCount": 0, "pendingBackgroundTasks": [{"id": "b1"}], "updatedAt": at(1)}),
+    );
+    assert!(h.tick(1).await.is_empty());
+    assert!(h.tick(500).await.is_empty());
+    assert_eq!(h.sent().len(), n);
+}
+
+#[tokio::test]
+async fn a_pending_request_beside_background_work_is_still_an_ask() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.fake.update(
+        WORKER,
+        json!({"status": "waiting", "pendingRequestCount": 1, "pendingBackgroundTasks": [{"id": "b1"}]}),
+    );
+    let out = h.tick(50).await;
+    assert!(out.iter().any(|a| a.starts_with("report")), "{out:?}");
+    assert!(h.last_message().contains("waiting on an answer"));
+}
+
+#[tokio::test]
 async fn a_never_joined_child_is_reported() {
     let h = H::new();
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
