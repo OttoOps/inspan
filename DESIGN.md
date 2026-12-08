@@ -269,6 +269,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 ### Decision Gate Cards & 5-Second Undo
 - `.gate-card` uses a full four-sided `1px` border (`#5e4419` ochre for gates, `#6b2929` vermilion for `.kind-blocker`), `14px 18px` padding, a `28x28` filled icon badge (diamond or warning triangle), human headline, single-line metadata with external PR link, primary option buttons, and quiet `Reply` / `Details` / `Dismiss` triggers.
 - Clicking any answer replaces the card body in place with a DOM-stable 5-second `.undo-bar` countdown (`100ms` interval updates on `.undo-fill` and remaining seconds without re-rendering or stealing keyboard focus from the `Undo` button) before committing and emitting a `.toast`.
+- On `/v2`, each Needs you tile (ADR 0037, ADR 0046) shows an always-on quiet **Full message** button under its ask: the `message` document glyph beside the label, `ink-secondary` text with no fill or border, `32px` tall, and at least `44x44` under a coarse pointer. It opens the full-message dialog, and the inspector's card items carry the same button before Go to card.
 - When zero decisions wait, `.needs-zone` renders `.all-clear` (`#0f1d16` fill, `#224f3a` border, `#6ee0a8` ink).
 
 ### Issue Groups
