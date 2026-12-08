@@ -113,8 +113,9 @@ other kind, so there `token` without `--read-only` exits 1.
 [state directory](config.md#state), with mode `0600`, and reuses a cached token
 until 5 minutes before it expires, so a run of commands mints one token an hour
 for each installation, and one read-only token beside it. With each token it keeps whether the installation
-covers all of the account's repositories or only selected ones, as GitHub
-reports it when the token is minted. The cache also keeps each installation
+covers all of the account's repositories or only selected ones, and the
+permissions the token holds, as GitHub reports them when the token is
+minted. The cache also keeps each installation
 lookup. When a cached installation stops answering because the App was
 installed again, `token` looks the account up once more. Changing `appId`
 starts a fresh cache.
@@ -158,9 +159,13 @@ The link routes only commands that act on one repository: `gh api`,
 `cache`, `issue`, `label`, `pr`, `release`, `run` and `workflow`, and the
 `gh repo` commands that name an existing repository, `view`, `clone`,
 `sync`, `edit`, `delete`, `archive`, `unarchive`, `rename`, `set-default`,
-`deploy-key` and `autolink`. Every other command runs with your own login.
+`deploy-key` and `autolink`. `gh secret`, `variable`, `ruleset` and
+`attestation`, and `gh repo create` and `fork` for an organization, route
+too when the installation grants what they need, as
+[Commands that need more permissions](#commands-that-need-more-permissions)
+describes. Every other command runs with your own login.
 That covers account commands such as `gh ssh-key` and `gh gist`,
-`gh repo create`, `fork` and `list`, `gh discussion`, whose URLs the link
+`gh repo list`, `gh discussion`, whose URLs the link
 does not read, `gh label clone`, whose source repository the link does not
 check, the commands that start another program, such as `gh browse`,
 `gh copilot` and `gh extension`, `gh auth`, `gh config`, and every
@@ -215,7 +220,16 @@ A command that names no owner, such as `gh search repos`, or a repository on
 another host, runs with your own login. So does a command with a pull request
 or issue URL argument whose owner differs from the one the link picked. So does every `gh` call that already
 has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
-host other than github.com, and every one with a `--hostname` argument
+host other than github.com. Without `GH_HOST`, `gh` defaults to the only host
+it knows when it knows just one, from `hosts.yml` or the `hosts` key of
+`config.yml` in its config folder (`GH_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/gh`, else `~/.config/gh`). So when either file names one
+host and it is not github.com, or the link cannot read either file, your own
+login is kept too. So does every call when either file sets `api_host` for
+any host, or `config.yml` sets `http_unix_socket`: `gh` then sends API
+requests, with the token, to that gateway or socket rather than to GitHub.
+A key repeated within one mapping in either file keeps your login as well. So
+does every one with a `--hostname` argument
 naming another host, wherever it appears. So do the `gh auth` and `gh config`
 commands, including `gh auth git-credential`, which git runs as a credential
 helper after inspan's own helper has decided. When one
@@ -270,6 +284,85 @@ login:
   or `gh reference`, such as the single quoted word `'reference x'`, which
   `gh` names `reference`.
 
+**Commands that need more permissions.** These commands need permissions
+beyond the ones every installation of the App holds, so the link checks the
+permissions GitHub granted the token as well as the repository
+([ADR 0045](https://github.com/OttoOps/inspan/blob/main/docs/adr/0045-route-commands-by-the-permission-the-installation-grants.md)).
+`list`, `get`, `view`, `check`, `download` and `verify` need read access,
+and the other subcommands write access. A permission granted `write`
+covers `read`.
+
+| Command | Repository or owner | Permission |
+| --- | --- | --- |
+| `gh secret` | `-R`, else `GH_REPO`, else the checkout's one repository | `secrets` |
+| `gh secret -a dependabot` | the same | `dependabot_secrets` |
+| `gh secret -e ENV` | the same | `environments` |
+| `gh secret --org ORG` | `ORG` | `organization_secrets`, or `organization_dependabot_secrets` with `-a dependabot` |
+| `gh variable` | `-R`, else `GH_REPO`, else the checkout's one repository | `actions_variables` |
+| `gh variable -e ENV` | the same | `environments` |
+| `gh variable --org ORG` | `ORG` | `organization_actions_variables` |
+| `gh ruleset` | `-R`, else `GH_REPO`, else the checkout | `metadata` read |
+| `gh ruleset --org ORG` | `ORG` | `organization_administration` write |
+| `gh attestation download`, `verify` | `-R OWNER/NAME` | `attestations` read |
+| `gh attestation download`, `verify` | `--owner OWNER` | `attestations` read |
+| `gh repo create ORG/NAME` | `ORG`, an organization | `administration` write, with `contents` read for `--template` and `members` read for `--team` |
+| `gh repo fork SOURCE --org ORG` | `ORG`, an organization | `administration` write and `contents` read |
+
+A command in the table that names an owner rather than a repository (the
+`--org` and `--owner` forms, `gh repo create` and `gh repo fork`) also needs
+an installation set to all of that owner's repositories, because on one set
+to selected repositories GitHub hides the rest from the token. The
+repositories in `gh secret --org` or `gh variable --org` `--repos` must
+belong to that organization and be reachable. A `gh repo create` template
+must belong to the new repository's owner and be reachable. A fork's source
+must belong to the organization the fork goes to and be reachable: the token
+belongs to that organization's installation, and another owner's private
+repository is out of its reach even when the App is installed there too.
+inspan asks GitHub which installation holds each of these repositories on
+every such command, without its cache, even when the installation covers all
+of the owner's repositories, so one that was deleted or moved to another
+owner keeps your own login.
+
+`gh secret` and `gh variable` do not use the repository `gh repo
+set-default` chose: `gh variable` takes the first remote in `gh`'s order, and
+`gh secret` asks which one when the remotes name several. Without `-R` or
+`GH_REPO`, the link routes them only when every remote of the checkout,
+fetch and push URLs alike, names the same github.com repository; a remote on
+any other host keeps your own login.
+
+The link reads these commands' options from tables of the options `gh`
+2.106.1 lists for them. These keep your own login: an option the table does
+not hold, or one missing its value; `gh secret --user`, `-a codespaces` and
+`-a agents`; `--repos` without `--org`; `--env` beside `--org`;
+`gh ruleset view` without a ruleset ID, with or without `--org`, which
+lets you pick an organization's ruleset; both `-R` and `--owner` for `gh attestation`, or
+neither; `gh attestation trusted-root`; `gh repo create` with no owner or no
+name, which creates a repository for you or asks for one, and with
+`--clone`, `--source` or `--push`, whose git commands would carry the token
+to a push the installation may not allow; and `gh repo fork` without `--org`
+or without a source repository argument, which forks into your account or
+into the checkout's repository, with `--clone`, which also fetches the
+source with the organization's token, and, when `gh` can prompt (standard
+input on a terminal, standard output on one or `GH_FORCE_TTY` set, and
+`GH_PROMPT_DISABLED` unset, and `prompt` not `disabled` in `config.yml`), without
+`--clone`, since `gh` then asks whether to clone. An empty `--env` names no
+environment, as in `gh`.
+
+Some commands that name a repository or owner keep your own login, because
+the App's token would change what they do:
+
+- `gh search` searches across GitHub, and with an installation token its
+  results shrink to the repositories the installation reaches.
+- `gh project` acts on projects that belong to a person or an
+  organization, takes `@me` for your own login, which an installation token
+  cannot resolve, and copies between two owners with `gh project copy`.
+- `gh skill` mixes subcommands that read a repository (`install`,
+  `preview`), search across GitHub (`search`), publish from a local folder
+  (`publish`), and update the skills installed on this machine (`update`),
+  so no one rule names the repository each call reaches.
+- `gh agent-task` drives Copilot's coding agent, which acts only for a
+  person with a Copilot seat, and an App has none.
+
 **Your own login stays the fallback.** In an agent session, `gh` and git use
 your own login, after one line on standard error, when:
 
@@ -277,6 +370,9 @@ your own login, after one line on standard error, when:
 - the owner has no installation of the App;
 - the owner's installation is set to selected repositories, and the
   repository is not one of them;
+- the installation does not grant a permission the command needs, as
+  [Commands that need more permissions](#commands-that-need-more-permissions)
+  lists;
 - minting fails, or GitHub fails to say whether the installation reaches
   the repository.
 

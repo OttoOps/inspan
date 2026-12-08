@@ -5,7 +5,7 @@ use std::process::{Command, ExitCode};
 use anyhow::{Context, Result, bail};
 
 use crate::config::{self, Config};
-use crate::github_app::{self, GithubApp, Route, is_owner, is_repo_name};
+use crate::github_app::{self, GithubApp, Level, Need, Route, is_owner, is_repo_name};
 
 pub const HELPER_KEY: &str = "credential.https://github.com.helper";
 pub const PATH_KEY: &str = "credential.https://github.com.useHttpPath";
@@ -660,6 +660,408 @@ pub fn own_login_command(args: &[String]) -> bool {
         }
 }
 
+type FlagSpec = (char, &'static str, bool);
+
+const NO_SHORT: char = ' ';
+
+const SECRET_FLAGS: &[FlagSpec] = &[
+    ('R', "repo", true),
+    ('a', "app", true),
+    ('e', "env", true),
+    ('o', "org", true),
+    ('u', "user", false),
+    ('q', "jq", true),
+    (NO_SHORT, "json", true),
+    ('t', "template", true),
+    ('b', "body", true),
+    ('f', "env-file", true),
+    (NO_SHORT, "no-repos-selected", false),
+    (NO_SHORT, "no-store", false),
+    ('r', "repos", true),
+    ('v', "visibility", true),
+];
+
+const VARIABLE_FLAGS: &[FlagSpec] = &[
+    ('R', "repo", true),
+    ('e', "env", true),
+    ('o', "org", true),
+    ('q', "jq", true),
+    (NO_SHORT, "json", true),
+    ('t', "template", true),
+    ('b', "body", true),
+    ('f', "env-file", true),
+    ('r', "repos", true),
+    ('v', "visibility", true),
+];
+
+const RULESET_FLAGS: &[FlagSpec] = &[
+    ('R', "repo", true),
+    (NO_SHORT, "default", false),
+    ('L', "limit", true),
+    ('o', "org", true),
+    ('p', "parents", false),
+];
+
+const ATTESTATION_FLAGS: &[FlagSpec] = &[
+    ('R', "repo", true),
+    ('o', "owner", true),
+    ('d', "digest-alg", true),
+    (NO_SHORT, "hostname", true),
+    ('L', "limit", true),
+    (NO_SHORT, "predicate-type", true),
+    ('b', "bundle", true),
+    (NO_SHORT, "bundle-from-oci", false),
+    (NO_SHORT, "cert-identity", true),
+    ('i', "cert-identity-regex", true),
+    (NO_SHORT, "cert-oidc-issuer", true),
+    (NO_SHORT, "custom-trusted-root", true),
+    (NO_SHORT, "deny-self-hosted-runners", false),
+    (NO_SHORT, "format", true),
+    ('q', "jq", true),
+    (NO_SHORT, "no-public-good", false),
+    (NO_SHORT, "signer-digest", true),
+    (NO_SHORT, "signer-repo", true),
+    (NO_SHORT, "signer-workflow", true),
+    (NO_SHORT, "source-digest", true),
+    (NO_SHORT, "source-ref", true),
+    ('t', "template", true),
+];
+
+const REPO_CREATE_FLAGS: &[FlagSpec] = &[
+    (NO_SHORT, "add-readme", false),
+    ('c', "clone", false),
+    ('d', "description", true),
+    (NO_SHORT, "disable-issues", false),
+    (NO_SHORT, "disable-wiki", false),
+    ('g', "gitignore", true),
+    ('h', "homepage", true),
+    (NO_SHORT, "include-all-branches", false),
+    (NO_SHORT, "internal", false),
+    ('l', "license", true),
+    (NO_SHORT, "private", false),
+    (NO_SHORT, "public", false),
+    (NO_SHORT, "push", false),
+    ('r', "remote", true),
+    ('s', "source", true),
+    ('t', "team", true),
+    ('p', "template", true),
+];
+
+const REPO_FORK_FLAGS: &[FlagSpec] = &[
+    (NO_SHORT, "clone", false),
+    (NO_SHORT, "default-branch-only", false),
+    (NO_SHORT, "fork-name", true),
+    (NO_SHORT, "org", true),
+    (NO_SHORT, "remote", false),
+    (NO_SHORT, "remote-name", true),
+];
+
+#[derive(Default)]
+struct Parsed {
+    words: Vec<String>,
+    values: Vec<(&'static str, String)>,
+    switches: Vec<&'static str>,
+}
+
+impl Parsed {
+    fn last(&self, flag: &str) -> Option<&str> {
+        self.values.iter().rev().find(|(f, _)| *f == flag).map(|(_, v)| v.as_str())
+    }
+
+    fn all(&self, flag: &str) -> impl Iterator<Item = &str> {
+        self.values.iter().filter(move |(f, _)| *f == flag).map(|(_, v)| v.as_str())
+    }
+
+    fn has(&self, flag: &str) -> bool {
+        self.switches.contains(&flag) || self.last(flag).is_some()
+    }
+}
+
+fn parse_flags(args: &[String], table: &[FlagSpec]) -> Option<Parsed> {
+    let mut parsed = Parsed::default();
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if arg == "--" {
+            break;
+        }
+        if let Some(long) = arg.strip_prefix("--") {
+            let (name, inline) = long.split_once('=').map_or((long, None), |(n, v)| (n, Some(v)));
+            let &(_, flag, takes_value) = table.iter().find(|f| f.1 == name)?;
+            if !takes_value {
+                parsed.switches.push(flag);
+                continue;
+            }
+            let value = match inline {
+                Some(v) => v.to_string(),
+                None => rest.next()?.clone(),
+            };
+            parsed.values.push((flag, value));
+        } else if let Some(shorts) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
+            for (at, c) in shorts.char_indices() {
+                let &(_, flag, takes_value) = table.iter().find(|f| f.0 != NO_SHORT && f.0 == c)?;
+                let tail = &shorts[at + c.len_utf8()..];
+                if takes_value {
+                    let value = match tail {
+                        "" => rest.next()?.clone(),
+                        t => t.strip_prefix('=').unwrap_or(t).to_string(),
+                    };
+                    parsed.values.push((flag, value));
+                    break;
+                }
+                parsed.switches.push(flag);
+                if tail.starts_with('=') {
+                    break;
+                }
+            }
+        } else {
+            parsed.words.push(arg.clone());
+        }
+    }
+    Some(parsed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scoped {
+    pub target: Target,
+    pub repo_level: bool,
+    pub one_checkout_repo: bool,
+    pub prompts: bool,
+    pub names: Vec<String>,
+    pub need: Need,
+}
+
+impl Scoped {
+    fn repo(target: Target, need: Vec<(&'static str, Level)>) -> Scoped {
+        let need = Need { permissions: need, ..Need::default() };
+        Scoped { target, repo_level: true, one_checkout_repo: false, prompts: false, names: Vec::new(), need }
+    }
+
+    fn owner(owner: &str, names: Vec<String>, need: Need) -> Scoped {
+        let need = Need { all_repos: true, ..need };
+        let target = Target::Repo { owner: owner.to_string(), name: None };
+        Scoped { target, repo_level: false, one_checkout_repo: false, prompts: false, names, need }
+    }
+}
+
+fn repo_flag_target(parsed: &Parsed, gh_repo: Option<&str>) -> Target {
+    if let Some(spec) = parsed.last("repo") {
+        return match repo_spec_owner(spec) {
+            Target::Unknown => Target::Elsewhere,
+            t => t,
+        };
+    }
+    gh_repo.filter(|s| !s.trim().is_empty()).map(repo_spec_owner).unwrap_or(Target::Unknown)
+}
+
+fn full_repo(spec: &str) -> Option<(String, String)> {
+    match repo_spec_owner(spec) {
+        Target::Repo { owner, name: Some(name) } => Some((owner, name)),
+        _ => None,
+    }
+}
+
+struct Entity {
+    repo: &'static str,
+    env: &'static str,
+    org: &'static str,
+}
+
+fn names_env(parsed: &Parsed) -> bool {
+    parsed.last("env").is_some_and(|e| !e.is_empty())
+}
+
+fn org_or_repo(parsed: &Parsed, gh_repo: Option<&str>, entity: Entity, level: Level) -> Option<Scoped> {
+    let env = names_env(parsed);
+    let Some(org) = parsed.last("org") else {
+        if parsed.has("repos") {
+            return None;
+        }
+        let permission = if env { entity.env } else { entity.repo };
+        let scoped = Scoped::repo(repo_flag_target(parsed, gh_repo), vec![(permission, level)]);
+        return Some(Scoped { one_checkout_repo: true, ..scoped });
+    };
+    if env || !is_owner(org) {
+        return None;
+    }
+    let mut names = Vec::new();
+    for listed in parsed.all("repos") {
+        if listed.contains('"') {
+            return None;
+        }
+        for repo in listed.split(',').map(str::trim).filter(|r| !r.is_empty()) {
+            let name = match repo.contains('/') {
+                true => match full_repo(repo)? {
+                    (owner, name) if owner.eq_ignore_ascii_case(org) => name,
+                    _ => return None,
+                },
+                false if is_repo_name(repo) => repo.to_string(),
+                false => return None,
+            };
+            names.push(name);
+        }
+    }
+    Some(Scoped::owner(org, names, Need { permissions: vec![(entity.org, level)], ..Need::default() }))
+}
+
+fn secret(parsed: &Parsed, sub: &str, gh_repo: Option<&str>) -> Option<Scoped> {
+    if parsed.has("user") {
+        return None;
+    }
+    let entity = match parsed.last("app") {
+        None | Some("actions") => Entity { repo: "secrets", env: "environments", org: "organization_secrets" },
+        Some("dependabot") if !names_env(parsed) => {
+            Entity { repo: "dependabot_secrets", env: "", org: "organization_dependabot_secrets" }
+        }
+        Some(_) => return None,
+    };
+    let level = if sub == "list" { Level::Read } else { Level::Write };
+    org_or_repo(parsed, gh_repo, entity, level)
+}
+
+fn variable(parsed: &Parsed, sub: &str, gh_repo: Option<&str>) -> Option<Scoped> {
+    let entity = Entity { repo: "actions_variables", env: "environments", org: "organization_actions_variables" };
+    let level = if matches!(sub, "list" | "get") { Level::Read } else { Level::Write };
+    org_or_repo(parsed, gh_repo, entity, level)
+}
+
+fn ruleset(parsed: &Parsed, sub: &str, gh_repo: Option<&str>) -> Option<Scoped> {
+    match (sub, parsed.last("org")) {
+        ("check", Some(_)) => None,
+        ("view", _) if !parsed.words.get(2).is_some_and(|id| !id.is_empty()) => None,
+        (_, Some(org)) => is_owner(org).then(|| {
+            let need = Need { permissions: vec![("organization_administration", Level::Write)], ..Need::default() };
+            Scoped::owner(org, Vec::new(), need)
+        }),
+        (_, None) => Some(Scoped::repo(repo_flag_target(parsed, gh_repo), vec![("metadata", Level::Read)])),
+    }
+}
+
+fn attestation(parsed: &Parsed) -> Option<Scoped> {
+    let need = vec![("attestations", Level::Read)];
+    match (parsed.last("repo"), parsed.last("owner")) {
+        (Some(spec), None) => {
+            let (owner, name) = full_repo(spec)?;
+            Some(Scoped::repo(Target::Repo { owner, name: Some(name) }, need))
+        }
+        (None, Some(owner)) if is_owner(owner) => {
+            Some(Scoped::owner(owner, Vec::new(), Need { permissions: need, ..Need::default() }))
+        }
+        _ => None,
+    }
+}
+
+fn repo_create(parsed: &Parsed, spec: &str) -> Option<Scoped> {
+    if ["clone", "source", "push"].iter().any(|f| parsed.has(f)) {
+        return None;
+    }
+    let (owner, _) = full_repo(spec)?;
+    let mut need = Need { permissions: vec![("administration", Level::Write)], organization: true, ..Need::default() };
+    let mut names = Vec::new();
+    if let Some(template) = parsed.last("template") {
+        let (template_owner, name) = full_repo(template)?;
+        if !template_owner.eq_ignore_ascii_case(&owner) {
+            return None;
+        }
+        need.permissions.push(("contents", Level::Read));
+        names.push(name);
+    }
+    if parsed.has("team") {
+        need.permissions.push(("members", Level::Read));
+    }
+    Some(Scoped::owner(&owner, names, need))
+}
+
+fn repo_fork(parsed: &Parsed, source: &str) -> Option<Scoped> {
+    if parsed.has("clone") {
+        return None;
+    }
+    let org = parsed.last("org").filter(|o| is_owner(o))?;
+    let (source_owner, source_name) = full_repo(source)?;
+    if !source_owner.eq_ignore_ascii_case(org) {
+        return None;
+    }
+    let need = Need {
+        permissions: vec![("administration", Level::Write), ("contents", Level::Read)],
+        organization: true,
+        ..Need::default()
+    };
+    Some(Scoped { prompts: true, ..Scoped::owner(org, vec![source_name], need) })
+}
+
+pub fn scoped_command(args: &[String], gh_repo: Option<&str>) -> Option<Option<Scoped>> {
+    let table = match (args.first()?.as_str(), args.get(1).map(String::as_str)) {
+        ("secret", _) => SECRET_FLAGS,
+        ("variable", _) => VARIABLE_FLAGS,
+        ("ruleset", _) => RULESET_FLAGS,
+        ("attestation", _) => ATTESTATION_FLAGS,
+        ("repo", Some("create")) => REPO_CREATE_FLAGS,
+        ("repo", Some("fork")) => REPO_FORK_FLAGS,
+        _ => return None,
+    };
+    let Some(parsed) = parse_flags(args, table) else { return Some(None) };
+    let words: Vec<&str> = parsed.words.iter().map(String::as_str).collect();
+    Some(match words.as_slice() {
+        ["secret", sub @ ("list" | "set" | "delete"), ..] => secret(&parsed, sub, gh_repo),
+        ["variable", sub @ ("list" | "get" | "set" | "delete"), ..] => variable(&parsed, sub, gh_repo),
+        ["ruleset", sub @ ("list" | "view" | "check"), ..] => ruleset(&parsed, sub, gh_repo),
+        ["attestation", "download" | "verify", ..] => attestation(&parsed),
+        ["repo", "create", spec] => repo_create(&parsed, spec),
+        ["repo", "fork", source] => repo_fork(&parsed, source),
+        _ => None,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutePlan {
+    pub owner: String,
+    pub names: Vec<String>,
+    pub need: Option<Need>,
+    pub prompts: bool,
+}
+
+pub fn route_plan(
+    args: &[String],
+    gh_repo: Option<&str>,
+    cwd: impl FnOnce() -> Target,
+    checkout: impl FnOnce() -> Target,
+) -> Option<RoutePlan> {
+    if host_elsewhere(args) || opens_browser(args) {
+        return None;
+    }
+    if let Some(scoped) = scoped_command(args, gh_repo) {
+        let Scoped { target, repo_level, one_checkout_repo, prompts, mut names, need } = scoped?;
+        let target = match target {
+            Target::Unknown if one_checkout_repo => checkout(),
+            Target::Unknown if repo_level => cwd(),
+            t => t,
+        };
+        let Target::Repo { owner, name } = target else { return None };
+        if repo_level {
+            names.insert(0, name?);
+        }
+        let mut seen: Vec<String> = Vec::new();
+        names.retain(|n| {
+            let fresh = !seen.iter().any(|s| s.eq_ignore_ascii_case(n));
+            seen.push(n.clone());
+            fresh
+        });
+        return Some(RoutePlan { owner, names, need: Some(need), prompts });
+    }
+    if own_login_command(args) {
+        return None;
+    }
+    let target = match args_owner(args, gh_repo) {
+        Target::Unknown => cwd(),
+        t => t,
+    };
+    let Target::Repo { owner, name } = with_api_name(target, args) else { return None };
+    if url_conflict(args, &owner) {
+        return None;
+    }
+    let names = named_repos(args, &owner, name.as_deref());
+    Some(RoutePlan { owner, names, need: None, prompts: false })
+}
+
 fn unsized_flag(arg: &str) -> bool {
     arg.starts_with("--")
         && arg.len() > 2
@@ -833,21 +1235,40 @@ pub fn cwd_owner() -> Target {
 }
 
 pub fn checkout_owner() -> Target {
+    checkout(false)
+}
+
+pub fn checkout_repo() -> Target {
+    checkout(true)
+}
+
+fn checkout(strict: bool) -> Target {
     let Some(names) = git_out(&["remote"]) else {
         return Target::Unknown;
     };
     let mut owners = Vec::new();
     let mut repos = Vec::new();
     for remote in names.lines().map(str::trim).filter(|n| !n.is_empty()) {
-        for args in [&["remote", "get-url", "--all", remote][..], &["remote", "get-url", "--push", "--all", remote][..]]
-        {
-            for url in git_lines(args).unwrap_or_default().lines() {
+        for args in [
+            &["remote", "get-url", "--all", "--", remote][..],
+            &["remote", "get-url", "--push", "--all", "--", remote][..],
+        ] {
+            let urls = match git_lines(args) {
+                Some(urls) => urls,
+                None if strict => return Target::Unknown,
+                None => String::new(),
+            };
+            for url in urls.lines() {
                 if !spec_path(url.trim()).hosted {
                     return Target::Unknown;
                 }
-                if let Target::Repo { owner, name } = remote_owner(url) {
-                    owners.push(owner.to_ascii_lowercase());
-                    repos.push(name.map(|n| n.to_ascii_lowercase()));
+                match remote_owner(url) {
+                    Target::Repo { owner, name } => {
+                        owners.push(owner.to_ascii_lowercase());
+                        repos.push(name.map(|n| n.to_ascii_lowercase()));
+                    }
+                    _ if strict => return Target::Unknown,
+                    _ => {}
                 }
             }
         }
@@ -999,8 +1420,147 @@ pub fn real_gh(own: &Path) -> Option<PathBuf> {
         .find(|c| c.is_file() && std::fs::canonicalize(c).ok() != own)
 }
 
-fn host_is_github() -> bool {
-    std::env::var("GH_HOST").map_or(true, |h| h.trim().is_empty() || h.trim().eq_ignore_ascii_case("github.com"))
+fn can_prompt(gh: &GhConfig) -> bool {
+    use std::io::IsTerminal;
+    let forced = std::env::var_os("GH_FORCE_TTY").is_some_and(|v| !v.is_empty());
+    std::io::stdin().is_terminal()
+        && (forced || std::io::stdout().is_terminal())
+        && std::env::var_os("GH_PROMPT_DISABLED").is_none()
+        && !gh.prompt_disabled
+}
+
+fn read_gh_config() -> Option<GhConfig> {
+    let nonempty = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = nonempty("GH_CONFIG_DIR")
+        .or_else(|| nonempty("XDG_CONFIG_HOME").map(|d| d.join("gh")))
+        .or_else(|| nonempty("HOME").map(|d| d.join(".config").join("gh")))?;
+    let read = |name: &str| match std::fs::read(dir.join(name)) {
+        Ok(bytes) => String::from_utf8(bytes).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    };
+    GhConfig::parse(&read("hosts.yml")?, &read("config.yml")?)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Yaml {
+    Scalar(String),
+    Map(Vec<(String, Yaml)>),
+    Other,
+}
+
+impl Yaml {
+    fn get(&self, key: &str) -> Option<&Yaml> {
+        match self {
+            Yaml::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn entries(&self) -> &[(String, Yaml)] {
+        match self {
+            Yaml::Map(entries) => entries,
+            _ => &[],
+        }
+    }
+
+    fn set(&self) -> bool {
+        !matches!(self, Yaml::Scalar(v) if v.is_empty())
+    }
+}
+
+pub fn yaml_tree(text: &str) -> Option<Yaml> {
+    use saphyr_parser::{Event, Parser};
+    let mut stack: Vec<(Option<String>, Yaml)> = Vec::new();
+    let mut key: Option<String> = None;
+    let mut root = None;
+    let mut place = |stack: &mut Vec<(Option<String>, Yaml)>, key: &mut Option<String>, value: Yaml| -> Option<()> {
+        match stack.last_mut() {
+            Some((_, Yaml::Map(entries))) => match key.take() {
+                Some(k) if entries.iter().any(|(seen, _)| *seen == k) => return None,
+                Some(k) => entries.push((k, value)),
+                None => match value {
+                    Yaml::Scalar(k) => *key = Some(k),
+                    _ => return None,
+                },
+            },
+            Some(_) => {}
+            None if root.is_none() => root = Some(value),
+            None => return None,
+        }
+        Some(())
+    };
+    for event in Parser::new_from_str(text) {
+        match event.ok()?.0 {
+            Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentStart(_) | Event::DocumentEnd => {}
+            Event::MappingStart(..) => {
+                if matches!(stack.last(), Some((_, Yaml::Map(_)))) && key.is_none() {
+                    return None;
+                }
+                stack.push((key.take(), Yaml::Map(Vec::new())));
+            }
+            Event::SequenceStart(..) => {
+                if matches!(stack.last(), Some((_, Yaml::Map(_)))) && key.is_none() {
+                    return None;
+                }
+                stack.push((key.take(), Yaml::Other));
+            }
+            Event::MappingEnd | Event::SequenceEnd => {
+                let (outer, value) = stack.pop()?;
+                key = outer;
+                place(&mut stack, &mut key, value)?;
+            }
+            Event::Scalar(value, ..) => place(&mut stack, &mut key, Yaml::Scalar(value.into_owned()))?,
+            Event::Alias(_) => {
+                if matches!(stack.last(), Some((_, Yaml::Map(_)))) && key.is_none() {
+                    return None;
+                }
+                place(&mut stack, &mut key, Yaml::Other)?;
+            }
+        }
+    }
+    match root {
+        None => Some(Yaml::Map(Vec::new())),
+        Some(Yaml::Scalar(v)) if v.is_empty() => Some(Yaml::Map(Vec::new())),
+        Some(map @ Yaml::Map(_)) => Some(map),
+        Some(_) => None,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct GhConfig {
+    pub hosts: [Vec<String>; 2],
+    pub gateway: bool,
+    pub prompt_disabled: bool,
+}
+
+impl GhConfig {
+    pub fn parse(hosts_yml: &str, config_yml: &str) -> Option<GhConfig> {
+        let hosts = yaml_tree(hosts_yml)?;
+        let config = yaml_tree(config_yml)?;
+        let configured = config.get("hosts").unwrap_or(&Yaml::Other);
+        let gateway = config.get("http_unix_socket").is_some_and(Yaml::set)
+            || hosts
+                .entries()
+                .iter()
+                .chain(configured.entries())
+                .any(|(_, host)| host.get("api_host").is_some_and(Yaml::set));
+        let names = |m: &Yaml| m.entries().iter().map(|(k, _)| k.clone()).collect();
+        Some(GhConfig {
+            hosts: [names(&hosts), names(configured)],
+            gateway,
+            prompt_disabled: config.get("prompt") == Some(&Yaml::Scalar("disabled".into())),
+        })
+    }
+
+    pub fn sends_to_github(&self, gh_host: Option<&str>) -> bool {
+        let only_other = |hosts: &Vec<String>| hosts.len() == 1 && !hosts[0].eq_ignore_ascii_case("github.com");
+        !self.gateway
+            && match gh_host.map(str::trim).filter(|h| !h.is_empty()) {
+                Some(host) => host.eq_ignore_ascii_case("github.com"),
+                None => !self.hosts.iter().any(only_other),
+            }
+    }
 }
 
 pub async fn run_gh() -> ExitCode {
@@ -1014,11 +1574,13 @@ pub async fn run_gh() -> ExitCode {
     cmd.args(&args);
     let mut app = None;
     let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_string)).collect();
-    let routed = match text {
-        Some(text)
+    let gh_config = read_gh_config();
+    let gh_host = std::env::var("GH_HOST").ok();
+    let routed = match (text, &gh_config) {
+        (Some(text), Some(gh))
             if github_app::agent_session()
                 && !github_app::token_in_env()
-                && host_is_github()
+                && gh.sends_to_github(gh_host.as_deref())
                 && !host_elsewhere(&text) =>
         {
             routed_args(&real, &text).await.unwrap_or_else(|why| {
@@ -1028,43 +1590,37 @@ pub async fn run_gh() -> ExitCode {
         }
         _ => None,
     };
-    if let Some(text) = routed.filter(|r| !host_elsewhere(r) && !own_login_command(r)) {
-        let target = match args_owner(&text, std::env::var("GH_REPO").ok().as_deref()) {
-            Target::Unknown => cwd_owner(),
-            t => t,
-        };
-        let target = with_api_name(target, &text);
-        let target = match target {
-            Target::Repo { owner, .. } if url_conflict(&text, &owner) => Target::Elsewhere,
-            t => t,
-        };
+    let gh_repo = std::env::var("GH_REPO").ok();
+    if let Some(text) = routed
+        && let Some(RoutePlan { owner, names, need, .. }) =
+            route_plan(&text, gh_repo.as_deref(), cwd_owner, checkout_repo)
+                .filter(|p| !p.prompts || gh_config.as_ref().is_some_and(|gh| !can_prompt(gh)))
+    {
         let (access, then) = if github_app::reviewer_session() {
             (github_app::Access::Read, "gh runs without GitHub credentials")
         } else {
             (github_app::Access::Full, "gh uses your own GitHub login")
         };
-        if let Target::Repo { owner, name } = target {
-            let names = named_repos(&text, &owner, name.as_deref());
-            let names: Vec<&str> = names.iter().map(String::as_str).collect();
-            match Config::load(&config::default_path()) {
-                Err(e) => {
-                    eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), then))
-                }
-                Ok(cfg) => {
-                    let cache = GithubApp::default_cache_path();
-                    let now = jiff::Timestamp::now();
-                    match github_app::route_with(cfg.github_app.as_ref(), cache, &owner, &names, now, access).await {
-                        Route::App(token) => {
-                            if let Some(w) = &token.warning {
-                                eprintln!("inspan github-app: warning: {}", github_app::redact(w));
-                            }
-                            let mut resolved = Command::new(&real);
-                            resolved.args(&text).env("GH_TOKEN", token.token.expose());
-                            app = Some(resolved);
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        match Config::load(&config::default_path()) {
+            Err(e) => {
+                eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), then))
+            }
+            Ok(cfg) => {
+                let cache = GithubApp::default_cache_path();
+                let now = jiff::Timestamp::now();
+                let config = cfg.github_app.as_ref();
+                match github_app::route_needing(config, cache, &owner, &names, now, access, need.as_ref()).await {
+                    Route::App(token) => {
+                        if let Some(w) = &token.warning {
+                            eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                         }
-                        Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, then)),
-                        Route::User(None) => {}
+                        let mut resolved = Command::new(&real);
+                        resolved.args(&text).env("GH_TOKEN", token.token.expose());
+                        app = Some(resolved);
                     }
+                    Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, then)),
+                    Route::User(None) => {}
                 }
             }
         }
