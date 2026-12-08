@@ -654,6 +654,24 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
   });
 
+  it("shows a refusal in a dismissable notice when its moved card is resolved before the refusal lands", async () => {
+    let refuse: (e: unknown) => void = () => {};
+    const { user, emit } = await mount(boardState({ cards: [card()] }), {
+      api: { answerCard: vi.fn<BoardApi["answerCard"]>(() => new Promise((_, reject) => (refuse = reject))) },
+    });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
+    await emit(boardState({ rev: 3, cards: [] }));
+    const refusal = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
+    await act(async () => refuse(new ApiError("http", refusal, 404)));
+    const notice = screen.getByRole("alert");
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
+    await user.click(within(notice).getByRole("button", { name: "Dismiss this notice" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
