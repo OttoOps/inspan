@@ -903,7 +903,9 @@ issue that took the epic's old slug counts as an ordinary ticket. The flow
 matches a ticket to its issue by node ID before its slug, so a member whose
 repository was renamed gets no second ticket, even after a restart. A ticket
 that joined before Inspan kept node IDs, or whose read keeps failing,
-matches by slug.
+matches by slug. A run's stored watcher keeps no node ID read at one of the
+run's own slugs when another issue now holds that slug, so it stays the run's
+watcher.
 
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the

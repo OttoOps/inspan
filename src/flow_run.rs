@@ -2049,7 +2049,34 @@ impl Wf {
         }
     }
 
+    fn slug_taken_from_watched_run(&self, thread: &str, issue: &str, node: &str) -> bool {
+        let Ok(key) = epic_key(issue) else { return false };
+        let runs = match self.flow_runs() {
+            Ok(runs) => runs,
+            Err(e) => {
+                tracing::warn!("flow: reading the runs {thread} watches failed: {e:#}");
+                return true;
+            }
+        };
+        runs.iter().filter(|r| r.holds() && r.epic().is_some()).any(|run| {
+            if !self.run_watchers(run).iter().any(|t| t == thread) {
+                return false;
+            }
+            let renames = self.run_renames(std::iter::once(run));
+            let own = run.epic().and_then(|e| epic_key(e).ok()).into_iter().chain(run.live_epic(&renames));
+            let mut slugs = own.chain(run.nested.iter().map(|i| i.key())).flat_map(|k| key_forms(&renames, &k));
+            let at_slug =
+                slugs.any(|s| s.eq_ignore_ascii_case(&key) || s.eq_ignore_ascii_case(&canon_key(&renames, &key)));
+            let mut ids = run.epic_node.iter().chain(run.nested.iter().filter_map(|i| i.node.as_ref()));
+            let complete = run.epic_node.is_some() && run.nested.iter().all(|i| i.node.is_some());
+            at_slug && complete && !ids.any(|id| id == node)
+        })
+    }
+
     pub(crate) fn save_ticket_node(&self, thread: &str, issue: &str, node: &str) -> bool {
+        if self.slug_taken_from_watched_run(thread, issue, node) {
+            return false;
+        }
         match self.store.link_set_issue_node(thread, BOARD, issue, node) {
             Ok(saved) => saved,
             Err(e) => {
@@ -2077,8 +2104,14 @@ impl Wf {
                 return Err(gone);
             }
         };
-        self.ticket_node_tries.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-        Ok(self.save_ticket_node(&ln.child, issue, &node).then_some((node, number)))
+        let saved = self.save_ticket_node(&ln.child, issue, &node);
+        let mut tries = self.ticket_node_tries.lock().unwrap_or_else(|e| e.into_inner());
+        if saved {
+            tries.remove(&key);
+        } else {
+            tries.insert(key, (self.clock.now(), true));
+        }
+        Ok(saved.then_some((node, number)))
     }
 
     fn note_watcher_on(&self, thread: &str, node: &str, number: u64, runs: &[FlowRun]) -> bool {
