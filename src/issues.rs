@@ -2813,6 +2813,7 @@ impl Wf {
     pub async fn launch_new_issue(&self, id: &str) -> Result<Value> {
         let (_, i) = self.new_issue_row(id)?;
         let args = LaunchArgs {
+            node: None,
             issue: i.url,
             parent_issue: None,
             part: None,

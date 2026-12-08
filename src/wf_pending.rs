@@ -48,6 +48,7 @@ impl Wf {
         let dropped = self.dropped_by_hand(d);
         let launch = self
             .launch_ticket(LaunchArgs {
+                node: None,
                 issue: p.identity.issue.unwrap_or_default(),
                 parent_issue: p.identity.parent_issue,
                 part: p.identity.part,

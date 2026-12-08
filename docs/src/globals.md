@@ -893,6 +893,18 @@ tracked sub-issue waits to be placed, or in a pick whose lookup moved one. `wf.f
 members where they live now. A run started before Inspan kept node IDs
 matches by slug only.
 
+A board ticket keeps its own issue's node ID as well. While a run with node
+IDs is open, a ticket reads it when it joins, and the board tick reads it
+again while it is missing, up to 8 tickets a tick; the flow's reads fill it
+in for the other tickets. A ticket with a node ID is a run's watcher, shown
+with the watcher badge and left out of the ticket caps, only when that ID is
+the epic's or a nested epic's at the same issue number, so a ticket on the
+issue that took the epic's old slug counts as an ordinary ticket. The flow
+matches a ticket to its issue by node ID before its slug, so a member whose
+repository was renamed gets no second ticket, even after a restart. A ticket
+that joined before Inspan kept node IDs, or whose read keeps failing,
+matches by slug.
+
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A ticket with no issue identity counts when its label is the

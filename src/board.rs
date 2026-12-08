@@ -219,7 +219,12 @@ pub fn checked_identity(
             }
         })
         .transpose()?;
-    Ok(Identity { issue: issue_ref("issue", issue)?, parent_issue: issue_ref("parentIssue", parent_issue)?, part })
+    Ok(Identity {
+        issue: issue_ref("issue", issue)?,
+        parent_issue: issue_ref("parentIssue", parent_issue)?,
+        part,
+        issue_node: None,
+    })
 }
 
 pub(crate) fn gh_name(s: &str) -> bool {
@@ -682,6 +687,8 @@ pub struct LaunchArgs {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub profile: Option<String>,
+    #[serde(skip)]
+    pub node: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1469,7 +1476,7 @@ pub fn with_verdict(mut pr: Value) -> Value {
     pr
 }
 
-fn not_found(e: &crate::github::GraphQlError) -> bool {
+pub(crate) fn not_found(e: &crate::github::GraphQlError) -> bool {
     let m = e.message.to_ascii_lowercase();
     e.permission || m.contains("could not resolve") || m.contains("not found")
 }
@@ -2493,13 +2500,20 @@ impl Wf {
         Ok(rows)
     }
 
-    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, own: Option<u64>) -> Result<()> {
+    fn ensure_not_on_board(
+        &self,
+        label: &str,
+        issue: Option<&str>,
+        node: Option<&str>,
+        own: Option<u64>,
+    ) -> Result<()> {
         let same = |l: &str, i: Option<&str>| match (issue, i) {
             (Some(a), Some(b)) => self.same_issue_slug(a, b),
             _ => l == label || issue.is_some_and(|a| self.same_issue_slug(a, l)),
         };
-        if let Some(l) = self.store.children(BOARD, true)?.iter().find(|l| same(&l.label, l.identity.issue.as_deref()))
-        {
+        let moved = |l: &Link| l.identity.issue_node.as_deref().zip(node).is_some_and(|(a, b)| a != b);
+        let links = self.store.children(BOARD, true)?;
+        if let Some(l) = links.iter().find(|l| same(&l.label, l.identity.issue.as_deref()) && !moved(l)) {
             bail!("{} is already on the board; close or finish it before launching it again", l.label);
         }
         let pending = self.store.pending_all()?;
@@ -3071,7 +3085,7 @@ impl Wf {
     }
 
     async fn launch_ticket_inline(&self, a: LaunchArgs) -> Result<Value> {
-        let claim = self.claim_launch(&a.issue).await?;
+        let claim = self.claim_launch(&a.issue, a.node.as_deref()).await?;
         let (mut out, moved) = self.launch_previewed(a, claim).await?;
         self.move_launched_status(&mut out, moved).await;
         Ok(out)
@@ -3103,11 +3117,11 @@ impl Wf {
             .any(|i| self.same_issue_slug(i, slug)))
     }
 
-    pub(crate) fn launch_taken(&self, raw: &str) -> bool {
-        parse_issue(raw).is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), None).is_err())
+    pub(crate) fn launch_taken(&self, raw: &str, node: Option<&str>) -> bool {
+        parse_issue(raw).is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), node, None).is_err())
     }
 
-    pub(crate) async fn claim_launch(&self, raw: &str) -> Result<Option<LaunchClaim<'_>>> {
+    pub(crate) async fn claim_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
         let Some(issue) = parse_issue(raw).filter(|i| i.tracker == Tracker::Github) else { return Ok(None) };
         let Some((owner, repo, number)) = issue.github_parts() else { return Ok(None) };
         if !self.epic_preview_on() {
@@ -3116,7 +3130,8 @@ impl Wf {
         self.ticket_cap_full_rechecked(None).await?;
         let _g = self.lock.lock().await;
         let slug = issue.slug();
-        if self.ensure_not_on_board(&issue.label(), Some(&slug), None).is_err() || self.ticket_cap_full(None)?.is_some()
+        if self.ensure_not_on_board(&issue.label(), Some(&slug), node, None).is_err()
+            || self.ticket_cap_full(None)?.is_some()
         {
             return Ok(None);
         }
@@ -3171,9 +3186,10 @@ impl Wf {
         })?;
         let identity = Identity {
             issue: Some(issue.slug()),
+            issue_node: a.node.clone(),
             ..checked_identity("launchTicket", None, a.parent_issue.as_deref(), a.part.as_deref())?
         };
-        self.ensure_not_on_board(&issue.label(), identity.issue.as_deref(), own)?;
+        self.ensure_not_on_board(&issue.label(), identity.issue.as_deref(), identity.issue_node.as_deref(), own)?;
         let err_label = if self.open_labels()?.contains(&issue.label()) { issue.slug() } else { issue.label() };
         let full = if pre.flow { self.ticket_cap_full(own)? } else { self.ticket_cap_full_rechecked(own).await? };
         if let Some(full) = full {
@@ -3580,7 +3596,7 @@ impl Wf {
                 .find(|l| !taken.contains(l))
                 .unwrap_or_default()
         } else {
-            self.ensure_not_on_board(wanted, identity.issue.as_deref(), own)?;
+            self.ensure_not_on_board(wanted, identity.issue.as_deref(), identity.issue_node.as_deref(), own)?;
             if let (Some(iss), Some(pid)) = (issue, project) {
                 self.ensure_jira_not_in_project(iss, pid)?;
             }
@@ -4590,6 +4606,7 @@ impl Wf {
             tracing::warn!("resuming unconfirmed launches failed: {e:#}");
         }
         self.refresh_run_nodes().await;
+        self.fill_ticket_nodes().await;
         if !self.flow_if_due().await {
             self.recheck_watcher_slugs().await;
         }

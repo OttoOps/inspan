@@ -241,6 +241,9 @@ pub struct FlowTicket {
     pub url: String,
     pub thread: Option<String>,
     pub link: Option<String>,
+    #[serde(skip)]
+    #[cfg_attr(test, ts(skip))]
+    pub node: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -575,8 +578,25 @@ struct Ticket {
     repo: Option<String>,
     project: Option<String>,
     issue: Option<String>,
+    node: Option<String>,
     status: String,
     paused: bool,
+}
+
+fn elsewhere(t: &Ticket, at: Option<&str>) -> bool {
+    t.node.as_deref().zip(at).is_some_and(|(mine, there)| mine != there)
+}
+
+fn placed_by_node<'a>(mut tickets: Vec<Ticket>, issues: impl IntoIterator<Item = &'a FlowIssue>) -> Vec<Ticket> {
+    let by_node: std::collections::HashMap<&str, &FlowIssue> =
+        issues.into_iter().filter_map(|i| Some((i.node.as_deref()?, i))).collect();
+    for t in &mut tickets {
+        if let Some(i) = t.node.as_deref().and_then(|id| by_node.get(id)) {
+            t.issue = Some(format!("{}#{}", i.repo, i.number));
+            t.repo = Some(i.repo.clone());
+        }
+    }
+    tickets
 }
 
 #[derive(Clone)]
@@ -1576,7 +1596,10 @@ fn graph(inputs: GraphInputs<'_>, reads: Vec<Read>) -> Graph {
     }
     for t in tickets {
         if let Some((repo, number)) = ticket_repo_canonical(covered, aliases, t) {
-            g.ticket(&repo, number, t);
+            let at = g.nodes.get(&node_key(&repo, number)).and_then(|n| n.node.as_deref());
+            if !elsewhere(t, at) {
+                g.ticket(&repo, number, t);
+            }
         }
     }
     for e in &sc.pr_stacks {
@@ -1762,15 +1785,26 @@ fn plan_flow(
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
     let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free, forced, unheld } = inputs;
+    let tickets = placed_by_node(tickets, r.reads.iter().map(|r| &r.issue));
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
     let aliases = &r.aliases;
     let excluded = |repo: &str| cfg.exclude_repos.iter().any(|ex| ex.eq_ignore_ascii_case(repo));
-    let open: HashSet<String> = tickets
-        .iter()
-        .filter_map(|t| ticket_repo_canonical(&capacity_repos, aliases, t))
-        .map(|(repo, n)| node_key(&repo, n))
-        .collect();
+    let open: HashSet<String> = {
+        let read_nodes: std::collections::HashMap<String, &str> = r
+            .reads
+            .iter()
+            .filter_map(|x| Some((node_key(&x.issue.repo, x.issue.number), x.issue.node.as_deref()?)))
+            .collect();
+        tickets
+            .iter()
+            .filter_map(|t| {
+                let (repo, n) = ticket_repo_canonical(&capacity_repos, aliases, t)?;
+                let k = node_key(&repo, n);
+                (!elsewhere(t, read_nodes.get(&k).copied())).then_some(k)
+            })
+            .collect()
+    };
     let mut running: Vec<FlowTicket> = Vec::new();
     let mut active_running_keys: HashSet<String> = HashSet::new();
     let mut extra_running = 0usize;
@@ -1805,6 +1839,7 @@ fn plan_flow(
             number,
             thread: t.thread,
             link: t.link,
+            node: t.node,
         });
     }
     let (mut queue, mut blocked, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
@@ -2936,6 +2971,7 @@ impl Wf {
                     repo,
                     project: project.map(String::from),
                     issue: issue.map(String::from),
+                    node: None,
                     status: String::new(),
                     paused: false,
                 };
@@ -3408,6 +3444,33 @@ impl Wf {
         }
     }
 
+    fn note_ticket_nodes(
+        &self,
+        tickets: &[Ticket],
+        reads: &[Read],
+        aliases: &std::collections::HashMap<String, String>,
+    ) {
+        let key = |repo: &str, n: u64| node_key(&canonicalize_repo(aliases, repo), n);
+        let read_nodes: std::collections::HashMap<String, &str> =
+            reads.iter().filter_map(|r| Some((key(&r.issue.repo, r.issue.number), r.issue.node.as_deref()?))).collect();
+        let mut saved = false;
+        for t in tickets.iter().filter(|t| t.node.is_none()) {
+            let (Some(thread), Some(issue)) = (t.thread.as_deref(), t.issue.as_deref()) else { continue };
+            let Some((owner, repo, n)) = crate::board::parse_github_issue_only(issue).and_then(|i| {
+                let (o, r, n) = i.github_parts()?;
+                Some((o.to_string(), r.to_string(), n))
+            }) else {
+                continue;
+            };
+            if let Some(node) = read_nodes.get(&key(&format!("{owner}/{repo}"), n)) {
+                saved |= self.save_ticket_node(thread, issue, node);
+            }
+        }
+        if saved {
+            self.changed();
+        }
+    }
+
     fn open_tickets(&self) -> Result<Vec<Ticket>> {
         self.open_tickets_but(&[])
     }
@@ -3426,6 +3489,7 @@ impl Wf {
                     repo: issue.rsplit_once('#').map(|(r, _)| r.to_string()),
                     project: None,
                     issue: Some(issue),
+                    node: None,
                     status: "launching".to_string(),
                     paused: false,
                 }),
@@ -3454,6 +3518,7 @@ impl Wf {
                     repo,
                     project,
                     issue: l.identity.issue,
+                    node: l.identity.issue_node,
                     status,
                     paused,
                 }
@@ -3481,6 +3546,7 @@ impl Wf {
                         repo,
                         project,
                         issue: p.identity.issue,
+                        node: p.identity.issue_node,
                         status: status.to_string(),
                         paused: false,
                     }
@@ -4073,7 +4139,9 @@ impl Wf {
         all.extend(extra);
         self.note_read_titles(&all);
         self.note_issue_nodes(&all);
+        self.note_ticket_nodes(&tickets, &all, &aliases);
         self.refresh_run_nodes().await;
+        let tickets = placed_by_node(tickets, all.iter().map(|r| &r.issue));
         let bodies = if capture_triage {
             all.iter()
                 .filter(|r| r.state != Some("closed") && covered.contains(&r.issue.repo))
@@ -4648,7 +4716,7 @@ impl Wf {
         let live = LiveChecks { covered, aliases, closed, sc, serialize: cfg.serialize_file_conflicts };
         let mut claims = Vec::with_capacity(launches.len());
         for (i, _) in &launches {
-            claims.push(self.claim_launch(&i.url).await?);
+            claims.push(self.claim_launch(&i.url, i.node.as_deref()).await?);
         }
         let batch: Vec<u64> = claims.iter().flatten().map(|c| c.id()).collect();
         let mut flow_held = Some(flow_held);
@@ -4668,7 +4736,7 @@ impl Wf {
                     v["run"] = json!(run);
                 }
                 let by = run.as_ref().map_or_else(|| "Flow".to_string(), |r| format!("Flow run {r}"));
-                if claim.is_none() && self.launch_taken(&i.url) {
+                if claim.is_none() && self.launch_taken(&i.url, i.node.as_deref()) {
                     self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
                     v["reason"] = json!("another launch of it is under way");
                     done.push(v);
@@ -4693,6 +4761,7 @@ impl Wf {
                 let title = Some(i.title.clone()).filter(|t| !t.trim().is_empty());
                 let profile = self.label_profile(i, &by, &mut v).await;
                 let args = LaunchArgs {
+                    node: i.node.clone(),
                     issue: i.url.clone(),
                     parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
                     part: None,
@@ -4713,7 +4782,7 @@ impl Wf {
                         self.flow_event(&format!("{by} deferred {} for retry: {e}", i.label));
                         v["launched"] = r;
                     }
-                    _ if self.launch_taken(&i.url) => {
+                    _ if self.launch_taken(&i.url, i.node.as_deref()) => {
                         self.flow_event(&format!("{by} deferred {}: another launch of it is under way", i.label));
                         v["reason"] = json!("another launch of it is under way");
                     }
@@ -4856,6 +4925,7 @@ impl Wf {
             let mut warned = json!({});
             let profile = self.label_profile(&i, "Flow", &mut warned).await;
             let args = LaunchArgs {
+                node: i.node.clone(),
                 issue: i.url.clone(),
                 parent_issue: i.parent.as_ref().map(|p| p.url.clone()),
                 part: None,
@@ -4865,7 +4935,7 @@ impl Wf {
                 effort: None,
                 profile,
             };
-            let claim = self.claim_launch(&args.issue).await?;
+            let claim = self.claim_launch(&args.issue, args.node.as_deref()).await?;
             let own: Vec<u64> = claim.iter().map(|c| c.id()).collect();
             let epic = match &claim {
                 Some(c) => {
@@ -5343,6 +5413,7 @@ mod prop_tests {
                 repo: repo_field,
                 project: None,
                 issue: issue_field,
+                node: None,
                 status: "running".into(),
                 paused: false,
             };

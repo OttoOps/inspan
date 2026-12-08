@@ -1053,6 +1053,7 @@ async fn flow_auto_launch_isolation_holds_pr_and_gate_invariants() {
                             .app
                             .wf
                             .launch_ticket(LaunchArgs {
+                                node: None,
                                 issue: format!("{REPO}#{num}"),
                                 parent_issue: None,
                                 part: None,
@@ -1224,6 +1225,7 @@ async fn flow_auto_launch_isolation_holds_pr_and_gate_invariants() {
                         put_issue(&h, REPO, num, &[FLOW], 20);
                         let rec = h.app.wf.reconcile();
                         let launch = h.app.wf.launch_ticket(LaunchArgs {
+                            node: None,
                             issue: format!("{REPO}#{num}"),
                             parent_issue: None,
                             part: None,

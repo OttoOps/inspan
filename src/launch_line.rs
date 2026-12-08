@@ -689,6 +689,7 @@ impl Wf {
         while let Some((seq, slot, i, r)) = self.claim_launch_issue().await? {
             let issue = r["issue"].as_str().unwrap_or_default().to_string();
             let args = LaunchArgs {
+                node: None,
                 issue: issue.clone(),
                 parent_issue: None,
                 part: None,

@@ -28,6 +28,7 @@ fn pooled() -> H {
 
 fn args(n: u64) -> LaunchArgs {
     LaunchArgs {
+        node: None,
         issue: format!("acme/widgets#{n}"),
         parent_issue: None,
         part: None,
