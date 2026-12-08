@@ -95,7 +95,7 @@ fn manual(l: &Link) -> String {
     if cfg!(windows) {
         format!("Copy-Item -Recurse -LiteralPath '{from}' -Destination '{to}'")
     } else {
-        format!("ln -s '{from}' '{to}'")
+        format!("cp -R '{from}' '{to}'")
     }
 }
 
@@ -179,4 +179,42 @@ pub fn describe(agent: &Agent, l: &Linked) -> String {
     let taken: Vec<Link> = l.links.iter().filter(|k| k.state == LinkState::Taken).cloned().collect();
     out.push_str(&describe_check(agent, &taken));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn manual_copies_on_unix_and_escapes_quotes() {
+        let l = Link {
+            skill: "inspan-worker".into(),
+            path: PathBuf::from("/home/o'neil/.claude/skills/inspan-worker"),
+            target: PathBuf::from("/home/o'neil/.agents/skills/inspan-worker"),
+            state: LinkState::Missing,
+        };
+        assert_eq!(
+            manual(&l),
+            r"cp -R '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manual_copy_runs_where_links_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("it's skills").join("inspan-worker");
+        std::fs::create_dir_all(target.join("scripts")).unwrap();
+        std::fs::write(target.join("SKILL.md"), "skill").unwrap();
+        std::fs::write(target.join("scripts").join("run.sh"), "run").unwrap();
+        let path = dir.path().join("agent's skills").join("inspan-worker");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let l = Link { skill: "inspan-worker".into(), path: path.clone(), target, state: LinkState::Missing };
+        let ran = std::process::Command::new("sh").arg("-c").arg(manual(&l)).status().unwrap();
+        assert!(ran.success());
+        assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(path.join("SKILL.md")).unwrap(), "skill");
+        assert_eq!(std::fs::read_to_string(path.join("scripts").join("run.sh")).unwrap(), "run");
+    }
 }
