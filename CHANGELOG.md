@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0](https://github.com/OttoOps/inspan/compare/v0.50.0...v0.51.0) - 2026-12-08
+
+### Added
+
+- route gh aliases through the App
+
+### Fixed
+
+- match T3's loaded policy and keep move flag
+- recheck reviewer env per launch and server
+- verify reviewer env as T3 applies it
+- close reviewer credential gaps from review
+- give review threads no GitHub credentials
+- keep the App token off unserved gh forms
+- *(flow)* walk a blocker's sub-issues in previews
+- *(flow)* orient parent edges in graph cycles
+- *(flow)* rank only issues holding open work
+- *(flow)* walk open issues for the active tier
+- *(flow)* tighten finished epics and active tier
+- *(flow)* rank active work first in top bottleneck
+- *(flow)* skip members of a cycle formed mid-run
+- *(board)* show a background-waiting ask as running
+- *(wf)* treat a background wait as busy
+- *(flow)* reconcile initiative progress counts
+- *(web)* stop dictation when the mic is lost
+- *(update)* skip provenance on gh without attestation
+
+### Other
+
+- *(board)* pin the redirect checks a launch makes
+- *(wf)* kill merge gate and brief survivors
+- *(board)* kill repo redirect survivors
+- *(reconcile)* kill tracking survivors
+- *(board)* state the finished-epic read limit
+- *(reconcile)* match loose sources exhaustively
+- *(reconcile)* kill loose-card survivors
+- *(web)* run Playwright in CI
+- *(web)* wait for phone tabs before tile checks
+- *(web)* let the dock settle before layout drags
+
 ## [0.50.0](https://github.com/OttoOps/inspan/compare/v0.49.0...v0.50.0) - 2026-12-08
 
 ### Added
