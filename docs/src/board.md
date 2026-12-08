@@ -1916,13 +1916,19 @@ The top level gains:
   `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId` and
   `crossGroupEdgesOut`.
   - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
-    `idle`, `paused`, `waiting`, `ready` and `skipped`. Only a run counts
-    `skipped`: its members the run skipped as external, on a launch card, or
-    as left open after its ticket finished, which no longer count as
-    `waiting`. A run counts its members, an epic its sub-issue tree, and a
-    track or milestone its open issues. Only runs and epics carry `total`,
-    and only while the flow is on, because the graph does not read every
-    closed issue on a track or milestone. An issue that no open ticket on the
+    `idle`, `paused`, `waiting`, `ready` and `skipped`. `skipped` counts a
+    run's members the run skipped as external, on a launch card, or as left
+    open after its ticket finished, and any other issue the flow skipped on a
+    launch card, none of which count as `waiting`. Each row counts only the
+    issues whose `initiativeId` it is, so an issue a run holds counts in that
+    run alone. A run counts its members, and an epic run also the rest of its
+    epic's sub-issue tree. An epic counts its sub-issue tree. Every row also
+    counts its other open issues, such as those a shared `track:` label folds
+    in, and Standalone counts its open issues. Only runs and epics carry
+    `total`, and only while the flow is on, because the graph does not read
+    every closed issue on a track or milestone. `total` is the sum of the
+    issues and tickets the row counts, so it equals `done` plus every other
+    count. An issue that no open ticket on the
     board holds counts from the graph as `done`, `ready`, `waiting` or
     `skipped`, and `graphDone`, `graphReady`, `graphWaiting` and
     `graphSkipped` list the ids it counts that way. Every open ticket in the
