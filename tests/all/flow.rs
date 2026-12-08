@@ -6492,6 +6492,118 @@ async fn an_epic_preview_reads_no_flow_repo_outside_its_tree() {
     assert_eq!((repo_reads(&h, REPO), repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 0, 0));
 }
 
+fn reads_of(h: &H, repo: &str) -> usize {
+    h.github
+        .calls()
+        .iter()
+        .filter(|c| c["operation"] == "flowIssues")
+        .filter(|c| {
+            format!(
+                "{}/{}",
+                c["variables"]["owner"].as_str().unwrap_or_default(),
+                c["variables"]["name"].as_str().unwrap_or_default()
+            ) == repo
+        })
+        .count()
+}
+
+async fn read_started(h: &H, repo: &str) {
+    while reads_of(h, repo) == 0 {
+        tokio::task::yield_now().await;
+    }
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_flow_scan_reads_its_repos_at_once() {
+    let h = three_repos();
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, TOOLS, 2, &[FLOW], 2);
+    issue(&h, GADGETS, 3, &[FLOW], 3);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").gate(&gate));
+
+    let (view, ()) = within("the scan with every repo read held", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrivals(3).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(labels(&view.unwrap()["queue"]), ["widgets#1", "tools#2", "gadgets#3"]);
+}
+
+#[tokio::test]
+async fn the_first_configured_repo_error_wins_over_a_faster_later_one() {
+    let h = three_repos();
+    issue(&h, REPO, 1, &[FLOW], 1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target(TOOLS).gate(&gate));
+    h.github.fault(Rule::on("flowIssues").target(TOOLS).fail(Failure::refused("tools is down")));
+    h.github.fault(Rule::on("flowIssues").target(GADGETS).fail(Failure::refused("gadgets is down")));
+
+    let (view, ()) = within("the scan with a held failure", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            read_started(&h, GADGETS).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    let err = format!("{:#}", view.unwrap_err());
+    assert!(err.contains("tools is down") && !err.contains("gadgets"), "{err}");
+}
+
+#[tokio::test]
+async fn the_first_discovered_repo_error_wins_when_every_discovered_repo_fails() {
+    let h = H::new();
+    h.fake.set_projects(vec![project("p-alpha", "/src/alpha"), project("p-beta", "/src/beta")]);
+    h.remotes.set("/src/alpha", "git@github.com:acme/alpha.git");
+    h.remotes.set("/src/beta", "git@github.com:acme/beta.git");
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target("acme/alpha").gate(&gate));
+
+    let (view, ()) = within("the scan with a held discovered repo", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            read_started(&h, "acme/beta").await;
+            gate.release();
+        })
+    })
+    .await;
+
+    let err = format!("{:#}", view.unwrap_err());
+    assert!(err.contains("acme/alpha") && !err.contains("acme/beta"), "{err}");
+}
+
+#[tokio::test]
+async fn an_epic_preview_reads_the_repos_its_tree_reaches_at_once() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    h.github.set_parent(TOOLS, 20, (REPO, 10));
+    h.github.set_parent(GADGETS, 40, (REPO, 10));
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").target(TOOLS).gate(&gate));
+    h.github.fault(Rule::on("flowIssues.unlabelledOpen").target(GADGETS).gate(&gate));
+
+    let (r, ()) = within("the preview with both sub-issue repos held", async {
+        tokio::join!(launch_epic(&h, 10), async {
+            gate.arrivals(2).await;
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(r["epicRun"]["preview"]["start"].is_array(), "{r}");
+    assert_eq!((repo_reads(&h, REPO), repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1, 1));
+}
+
 #[tokio::test]
 async fn an_epic_preview_joins_a_running_board_scan() {
     let h = three_repos();

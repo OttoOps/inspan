@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, bail};
+use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -29,6 +30,8 @@ pub const SKIP: &str = "skip";
 const PRIORITIES: [&str; 3] = ["high", "medium", "low"];
 const SKIPPED: &str = crate::store::FLOW_SKIP;
 const HELD: &str = crate::store::FLOW_DONE;
+const REPO_READ_CONCURRENCY: usize = 4;
+const LOCAL_REPO_CONCURRENCY: usize = 4;
 
 pub const FLOW_TICKETS: &str = "query FlowTickets(";
 
@@ -3149,25 +3152,36 @@ impl Wf {
             }
         }
 
-        let mut local_repos: BTreeMap<String, LocalRepoInfo> = BTreeMap::new();
+        let with_tree = opts.with_file_conflicts || opts.with_code_deps;
+        let mut checkouts: Vec<(String, Option<&str>, Vec<&PathBuf>)> = Vec::new();
         for (raw_repo, roots) in &reads.workspaces {
             let canon = canonicalize_repo(&aliases, raw_repo);
             if !reads.covered.contains(&canon) {
                 continue;
             }
             let rkey = canon.to_ascii_lowercase();
-            if local_repos.contains_key(&rkey) {
-                continue;
-            }
-            let gh_default = reads.open_prs.get(&rkey).and_then(|rp| rp.default_branch.as_deref());
-            for root in roots {
-                let with_tree = opts.with_file_conflicts || opts.with_code_deps;
-                if let Some(info) = flow_git::inspect_local_repo(root, gh_default, with_tree).await {
-                    local_repos.insert(rkey.clone(), info);
-                    break;
+            match checkouts.iter_mut().find(|(k, _, _)| *k == rkey) {
+                Some((_, _, all)) => all.extend(roots),
+                None => {
+                    let gh_default = reads.open_prs.get(&rkey).and_then(|rp| rp.default_branch.as_deref());
+                    checkouts.push((rkey, gh_default, roots.iter().collect()));
                 }
             }
         }
+        let inspections: Vec<_> = checkouts
+            .into_iter()
+            .map(|(rkey, gh_default, roots)| async move {
+                for root in roots {
+                    if let Some(info) = flow_git::inspect_local_repo(root, gh_default, with_tree).await {
+                        return Some((rkey, info));
+                    }
+                }
+                None
+            })
+            .collect();
+        let found: Vec<Option<(String, LocalRepoInfo)>> =
+            stream::iter(inspections).buffer_unordered(LOCAL_REPO_CONCURRENCY).collect().await;
+        let local_repos: BTreeMap<String, LocalRepoInfo> = found.into_iter().flatten().collect();
 
         let capacity_repos = reads.capacity_repos();
         let (active_parts, active_branches) = self.collect_active_source_links_for(&capacity_repos, &reads.aliases)?;
@@ -3945,18 +3959,29 @@ impl Wf {
             None => (repos, Vec::new()),
         };
         while !todo.is_empty() {
-            for ResolvedRepo { repo, explicit, project_ids } in std::mem::take(&mut todo) {
-                let cached = scope.filter(|_| all_open).and_then(|s| self.repo_read_cached(&repo, s));
-                let read = match cached {
-                    Some(hit) => Ok(hit),
-                    None => {
-                        let fresh = self.read_repo(&repo, label, true, with_pr_files).await;
-                        if all_open && let Ok((full, rs, prs)) = &fresh {
-                            self.repo_read_keep(&repo, full, rs, prs);
-                        }
-                        fresh
+            let batch: Vec<_> = std::mem::take(&mut todo)
+                .into_iter()
+                .map(|r| {
+                    let cached = scope.filter(|_| all_open).and_then(|s| self.repo_read_cached(&r.repo, s));
+                    async move {
+                        let read = match cached {
+                            Some(hit) => Ok((hit, false)),
+                            None => {
+                                self.read_repo(&r.repo, label, true, with_pr_files).await.map(|fresh| (fresh, true))
+                            }
+                        };
+                        (r, read)
                     }
-                };
+                })
+                .collect();
+            let mut fetched = stream::iter(batch).buffered(REPO_READ_CONCURRENCY);
+            while let Some((ResolvedRepo { repo, explicit, project_ids }, read)) = fetched.next().await {
+                let read = read.map(|((full, rs, prs), fresh)| {
+                    if all_open && fresh {
+                        self.repo_read_keep(&repo, &full, &rs, &prs);
+                    }
+                    (full, rs, prs)
+                });
                 match read {
                     Ok((full, rs, repo_prs)) => {
                         self.record_github_repo_alias(&repo, &full);
