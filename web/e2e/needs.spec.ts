@@ -145,6 +145,7 @@ test.describe("container reflow", () => {
     await expect.poll(() => c0.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(dark);
 
     await page.setViewportSize({ width: 420, height: 844 });
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
     await expect(c0.locator(".nc-title")).toBeVisible();
     const narrowNum = await c0.locator(".nc-num").boundingBox();
     const narrowTitle = await c0.locator(".nc-title").boundingBox();
