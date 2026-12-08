@@ -113,7 +113,10 @@ Take the spec from the first source that applies:
      selection carries them. Launch on the
      pick's `instanceId`, `model` and `effort`, and once the reviewer
      starts, report its thread with
-     `await wf.picked({ pick: <the pick's pick>, thread: "<childThreadId>" })`.
+     `await wf.picked({ pick: <the pick's pick>, thread: "<childThreadId>" })`,
+     so the pool counts the pick as launched. The board never offers to move
+     a reviewer that stops on a usage limit: that stop is a failure, and the
+     restart takes a new pick.
      Never reuse a pick. A pick that throws is the blocker: report its
      message and stop.
 

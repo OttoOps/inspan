@@ -142,7 +142,8 @@ Each Collapse button reports its state with `aria-expanded`.
   A pool thread that stops on a usage limit gets a `move`/`wait` card, unless
   its pool's [`moveOnLimit`](config.md#moving-a-limited-thread) is `auto`,
   which moves the thread with no card, or `never`, which leaves it. A failed
-  automatic move falls back to the card.
+  automatic move falls back to the card. A review thread, one whose pick was
+  made with `reviewer: true`, gets no card and is never moved.
 - **Issues in progress.** Each open ticket leads with its human title, the
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Needs you, Blocked, Paused, Failed, Stuck,

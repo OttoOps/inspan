@@ -1413,25 +1413,24 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_driver() {
 }
 
 #[tokio::test]
-async fn a_review_thread_moves_only_to_another_credential_free_member() {
-    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
-                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"},
-                         {"instanceId": "codex-c", "model": ASTRA, "effort": "xhigh"}]);
-    let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "members": members}}});
-    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
-    h.fake.set_providers(vec![codex("codex-a"), codex("codex-b"), codex("codex-c")]);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
-    let state = h.dir.path().join("reviewer-state");
-    inspan::reviewer_env::prepare(&state).unwrap();
-    let env = inspan::reviewer_env::t3_environment(&state);
-    let settings = h.dir.path().join("t3-settings.json");
-    let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env},
-        "codex-b": {"driver": "codex"}, "codex-c": {"driver": "codex", "environment": env}}});
-    std::fs::write(&settings, instances.to_string()).unwrap();
-    h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings.clone()))));
-    let mut threads = Vec::new();
-    for _ in 0..2 {
+async fn a_review_thread_stopped_on_a_usage_limit_is_never_offered_a_move() {
+    for policy in ["ask", "auto"] {
+        let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                             {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh"}]);
+        let c = json!({"pools": {"frontier": {"mixed": true, "strategy": "priority", "moveOnLimit": policy,
+                                              "members": members}}});
+        let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+        h.fake.set_providers(vec![codex("codex-a"), codex("codex-b")]);
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        let state = h.dir.path().join("reviewer-state");
+        inspan::reviewer_env::prepare(&state).unwrap();
+        let env = inspan::reviewer_env::t3_environment(&state);
+        let settings = h.dir.path().join("t3-settings.json");
+        let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env},
+            "codex-b": {"driver": "codex", "environment": env}}});
+        std::fs::write(&settings, instances.to_string()).unwrap();
+        h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
         let launched = h
             .exec(
                 "async () => { const p = await wf.pick({ pool: 'frontier', reviewer: true });
@@ -1442,24 +1441,35 @@ async fn a_review_thread_moves_only_to_another_credential_free_member() {
             .await;
         let r = result(&launched);
         assert_eq!(r["instanceId"], "codex-a", "{r}");
-        threads.push(r["thread"].as_str().unwrap().to_string());
+        let thread = r["thread"].as_str().unwrap().to_string();
+
+        limit_stop_on(&h, &thread);
+        let actions = mark(&h).await;
+        assert!(actions.iter().any(|a| a.starts_with("limited codex-a")), "{policy}: {actions:?}");
+        assert!(move_cards(&h).is_empty(), "{policy}: a review thread is never offered a move");
+        assert_eq!(transfers(&h), 0, "{policy}: a review thread is never moved");
     }
+}
 
-    limit_stop_on(&h, &threads[0]);
-    mark(&h).await;
-    let card = move_cards(&h)[0].clone();
-    assert!(card.offer.as_ref().is_some_and(|o| o.reviewer), "the offer keeps the restriction if the pick is pruned");
-    let id = card.id;
-    let out = h.app.wf.answer(&id, "move").await.unwrap();
-    assert_eq!(out["instanceId"], "codex-c", "{out}");
-    assert!(out["reason"].as_str().unwrap().contains("codex-b runs with GitHub credentials"), "{out}");
-
-    std::fs::write(&settings, "not json").unwrap();
-    limit_stop_on(&h, &threads[1]);
+#[tokio::test]
+async fn a_saved_review_thread_move_card_is_retired_on_the_next_pass() {
+    let h = pooled("weighted", two(1, 1));
+    let old = launch(&h, 47).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
     mark(&h).await;
     let id = move_cards(&h)[0].id.clone();
-    let err = format!("{:#}", h.app.wf.answer(&id, "move").await.unwrap_err());
-    assert!(err.contains("without GitHub credentials"), "{err}");
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute("UPDATE waiting SET data = json_set(data, '$.move.reviewer', json('true')) WHERE id = ?1", [&id])
+        .unwrap();
+    assert!(move_cards(&h)[0].offer.as_ref().is_some_and(|o| o.reviewer));
+    std::fs::write(h.dir.path().join("inspan-config.json"), "{}").unwrap();
+    h.app.wf.set_config_path(h.dir.path().join("inspan-config.json"));
+    h.app.wf.reload_config().await.unwrap();
+    mark(&h).await;
+    assert!(move_cards(&h).is_empty(), "a saved review thread card is retired even with no pools left");
+    let card = h.app.wf.cards_with(true).unwrap().into_iter().find(|c| c.id == id).unwrap();
+    assert_eq!(card.resolution.as_deref(), Some("review threads are not moved"));
+    assert_eq!(transfers(&h), 0);
 }
 
 #[tokio::test]

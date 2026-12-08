@@ -48,6 +48,13 @@ impl Wf {
         actions
     }
 
+    pub(crate) fn retire_reviewer_offers(&self) {
+        let reviewer = |c: &Card| c.offer.as_ref().is_some_and(|o| o.reviewer);
+        if let Err(e) = self.resolve_cards(reviewer, "review threads are not moved") {
+            tracing::warn!("review thread move cards not checked: {e:#}");
+        }
+    }
+
     fn retire_offers(&self, failed: &[Thread]) -> Result<()> {
         let still = |o: &Offer| failed.iter().any(|t| t.id == o.thread && t.latest_run_id.as_ref() == Some(&o.run));
         self.resolve_cards(|c| c.offer.as_ref().is_some_and(|o| !still(o)), "the thread ran again")?;
@@ -66,7 +73,7 @@ impl Wf {
             return Ok(None);
         }
         let Some(pick) = self.store.pick_by_thread(thread)? else { return Ok(None) };
-        if self.store.ask_thread(thread)? {
+        if pick.reviewer || self.store.ask_thread(thread)? {
             return Ok(None);
         }
         let Some(policy) = self.config().pools.get(&pick.pool).map(|p| p.move_on_limit) else { return Ok(None) };
@@ -87,7 +94,7 @@ impl Wf {
             pool: pick.pool,
             instance_id: instance.into(),
             title,
-            reviewer: pick.reviewer,
+            reviewer: false,
         };
         let mut failed = None;
         if policy == MoveOnLimit::Auto {
@@ -205,8 +212,10 @@ impl Wf {
         }
         let why = "is the member the thread stopped on";
         let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
-        let reviewer = o.reviewer || self.store.pick_by_thread(old)?.is_some_and(|p| p.reviewer);
-        let picked = self.pick_avoiding(&o.pool, Some(avoid), reviewer).await?;
+        if o.reviewer || self.store.pick_by_thread(old)?.is_some_and(|p| p.reviewer) {
+            bail!("{} is a review thread, and review threads are not moved", o.title);
+        }
+        let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {
             Some(new) => new,

@@ -93,9 +93,10 @@ every configured pool exists in inspan's config.
   reports the launch.
 - **After the launch**, report the thread it made:
   `async () => wf.picked({ pick: <the pick's pick>, thread: "<threadId>" })`.
-  When that thread later stops on a usage limit, the board offers to move it
-  to another member of the pool. A thread launched without this report gets
-  no offer.
+  The report keeps the pick counted as launched in the pool's balance. When
+  that thread later stops on a usage limit, the board offers to move it to
+  another member of the pool. A thread launched without this report gets no
+  offer, and neither does a reviewer picked with `reviewer: true`.
 - **The pick throws** (no member can run; the message names the pool and
   why each member is out): launch nothing. Send the message as a gate with
   the action line `reply "retry" once a member is back, or "default" to

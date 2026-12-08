@@ -2211,7 +2211,7 @@ impl Wf {
     pub(crate) fn resolve_cards(&self, mut pred: impl FnMut(&Card) -> bool, note: &str) -> Result<Vec<String>> {
         let mut done = Vec::new();
         for c in self.cards()?.into_iter().filter(|c| pred(c)) {
-            if self.store.waiting_resolve(BOARD, &c.id, Some(note), &self.now())?.is_some() {
+            if self.store.waiting_resolve_seq(BOARD, c.seq, Some(note), &self.now())? {
                 done.push(c.id);
             }
         }
