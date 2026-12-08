@@ -1293,9 +1293,12 @@ impl GraphBuild {
         let mut all_pairs: Vec<(String, String)> = Vec::new();
         for (from, kind, to, data) in &sorted {
             let (f, t) = (id(&self.nodes, from), id(&self.nodes, to));
+            let open = [from, to].iter().all(|k| self.nodes[k.as_str()].state != Some("closed"));
             match *kind {
                 BLOCKED_BY => {
-                    all_pairs.push((from.clone(), to.clone()));
+                    if open {
+                        all_pairs.push((from.clone(), to.clone()));
+                    }
                     blocked_pairs.push((from.clone(), to.clone()));
                     self.nodes.get_mut(from).expect("edge end").blocked_by.push(t.clone());
                     self.nodes.get_mut(to).expect("edge end").unlocks.push(f.clone());
@@ -1306,7 +1309,9 @@ impl GraphBuild {
                 }
                 FILE_CONFLICT | CODE_DEP => {}
                 _ => {
-                    all_pairs.push((from.clone(), to.clone()));
+                    if open {
+                        all_pairs.push((to.clone(), from.clone()));
+                    }
                     parent_pairs.push((from.clone(), to.clone()));
                     let rank = (
                         u8::from(self.primary_parents.get(from).map(String::as_str) != Some(to.as_str())),
@@ -5717,5 +5722,124 @@ mod prop_tests {
         assert_eq!((by_id("acme/widgets#2").track.as_str(), by_id("acme/widgets#2").track_by), ("explicit", "label"));
         assert_eq!((by_id("acme/widgets#3").track.as_str(), by_id("acme/widgets#3").track_by), ("widgets#3", "epic"));
         assert_eq!((by_id("acme/widgets#4").track.as_str(), by_id("acme/widgets#4").track_by), ("widgets#3", "epic"));
+    }
+
+    fn dag_read(n: u64, parent: Option<u64>, blocked_by: &[u64]) -> Read {
+        let target = |to: u64| Target {
+            to: issue_ref_for("acme/widgets", to),
+            state: Some("open"),
+            source: SOURCE_GITHUB,
+            node: None,
+        };
+        Read {
+            issue: FlowIssue {
+                repo: "acme/widgets".into(),
+                number: n,
+                label: label_of("acme/widgets", n),
+                url: format!("https://github.com/acme/widgets/issues/{n}"),
+                title: format!("Issue {n}"),
+                priority: None,
+                profile: None,
+                milestone: None,
+                created_at: "2026-10-01T00:00:00Z".into(),
+                parent: parent.map(|p| issue_ref_for("acme/widgets", p)),
+                unblocked_by: Vec::new(),
+                key: format!("k-{n}"),
+                node: None,
+            },
+            state: Some("open"),
+            labels: Vec::new(),
+            body_text: String::new(),
+            body_track: None,
+            body_touches: Vec::new(),
+            body_parsed: ParsedBody::default(),
+            open_blockers: blocked_by.iter().map(|&b| issue_ref_for("acme/widgets", b)).collect(),
+            more_blockers: false,
+            blockers: blocked_by.iter().map(|&b| target(b)).collect(),
+            parent: parent.map(target),
+            extra_parents: Vec::new(),
+            subs: Vec::new(),
+            more_subs: false,
+            unresolved_blockers: Vec::new(),
+            pr_stack: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn dag_warnings(reads: Vec<Read>) -> (Vec<String>, Vec<(String, usize)>) {
+        let mut g = GraphBuild::default();
+        let tracked: HashSet<String> = ["acme/widgets".into()].into_iter().collect();
+        for r in reads {
+            g.read(r, None, &tracked);
+        }
+        let built = g.finish();
+        let graph = built.warnings.iter().filter(|w| w.kind == WARN_CYCLE).map(|w| w.message.clone()).collect();
+        let nodes = built
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.warnings.iter().filter(|w| w.kind == WARN_CYCLE).count()))
+            .filter(|(_, c)| *c > 0)
+            .collect();
+        (graph, nodes)
+    }
+
+    #[test]
+    fn an_epic_blocked_by_its_own_sub_issues_is_no_cycle() {
+        let (graph, nodes) = dag_warnings(vec![
+            dag_read(1, None, &[2, 3]),
+            dag_read(2, Some(1), &[]),
+            dag_read(3, Some(1), &[2]),
+            dag_read(4, Some(2), &[]),
+        ]);
+        assert!(graph.is_empty(), "{graph:?}");
+        assert!(nodes.is_empty(), "{nodes:?}");
+    }
+
+    #[test]
+    fn a_sub_issue_blocked_by_its_epic_or_ancestor_is_a_graph_cycle() {
+        let (graph, nodes) = dag_warnings(vec![dag_read(1, None, &[]), dag_read(2, Some(1), &[1])]);
+        assert_eq!(graph, ["Graph cycle: widgets#1 -> widgets#2 -> widgets#1"]);
+        assert_eq!(nodes, [("acme/widgets#1".to_string(), 1), ("acme/widgets#2".to_string(), 1)]);
+
+        let (graph, nodes) =
+            dag_warnings(vec![dag_read(1, None, &[]), dag_read(2, Some(1), &[]), dag_read(3, Some(2), &[1])]);
+        assert_eq!(graph, ["Graph cycle: widgets#1 -> widgets#2 -> widgets#3 -> widgets#1"]);
+        assert_eq!(nodes.len(), 3, "{nodes:?}");
+    }
+
+    #[test]
+    fn a_closed_epic_listed_as_its_sub_issues_blocker_is_no_cycle() {
+        let mut epic = dag_read(1, None, &[]);
+        epic.state = Some("closed");
+        let (graph, nodes) = dag_warnings(vec![epic, dag_read(2, Some(1), &[1, 3]), dag_read(3, None, &[])]);
+        assert!(graph.is_empty(), "{graph:?}");
+        assert!(nodes.is_empty(), "{nodes:?}");
+    }
+
+    #[test]
+    fn a_pr_stack_through_a_closed_issue_still_closes_a_graph_cycle() {
+        let mut g = GraphBuild::default();
+        let tracked: HashSet<String> = ["acme/widgets".into()].into_iter().collect();
+        let mut closed = dag_read(20, None, &[]);
+        closed.state = Some("closed");
+        for r in [dag_read(10, None, &[]), dag_read(11, Some(10), &[]), closed] {
+            g.read(r, None, &tracked);
+        }
+        let key = |n: u64| node_key("acme/widgets", n);
+        g.add_edge(key(11), PR_STACK, key(20), SOURCE_GIT);
+        g.add_edge(key(20), PR_STACK, key(10), SOURCE_GIT);
+        let built = g.finish();
+        let cycles: Vec<&str> =
+            built.warnings.iter().filter(|w| w.kind == WARN_CYCLE).map(|w| w.message.as_str()).collect();
+        assert_eq!(cycles, ["Graph cycle: widgets#10 -> widgets#11 -> widgets#20 -> widgets#10"]);
+    }
+
+    #[test]
+    fn dependency_and_parent_cycles_are_still_named_on_their_own() {
+        let (graph, _) = dag_warnings(vec![dag_read(1, None, &[2]), dag_read(2, None, &[1])]);
+        assert_eq!(graph, ["Dependency cycle: widgets#1 -> widgets#2 -> widgets#1"]);
+        let (graph, _) = dag_warnings(vec![dag_read(1, Some(2), &[]), dag_read(2, Some(1), &[])]);
+        assert_eq!(graph.len(), 1, "{graph:?}");
+        assert!(graph[0].starts_with("Parent cycle: "), "{graph:?}");
     }
 }

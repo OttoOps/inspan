@@ -6419,26 +6419,74 @@ async fn an_epic_preview_reads_the_repo_of_a_blocker_so_it_waits_rather_than_ski
 
 #[tokio::test]
 async fn an_epic_preview_follows_blockers_of_blockers_to_find_a_cycle() {
-    for through_parent in [false, true] {
-        let h = three_repos();
-        epic(&h);
-        issue(&h, TOOLS, 20, &[], 4);
-        issue(&h, GADGETS, 40, &[], 5);
-        h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
-        if through_parent {
-            h.github.set_parent(TOOLS, 20, (GADGETS, 40));
-        } else {
-            h.github.set_blockers(TOOLS, 20, &[(GADGETS, 40)]);
-        }
-        h.github.set_blockers(GADGETS, 40, &[(REPO, 11)]);
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
+    h.github.set_blockers(TOOLS, 20, &[(GADGETS, 40)]);
+    h.github.set_blockers(GADGETS, 40, &[(REPO, 11)]);
 
-        let r = launch_epic(&h, 10).await;
+    let r = launch_epic(&h, 10).await;
 
-        let skipped = &r["epicRun"]["preview"]["skipped"];
-        let first = (skipped[0]["label"].as_str(), skipped[0]["reason"].as_str());
-        assert_eq!(first, (Some("widgets#11"), Some("cycle")), "through_parent={through_parent}: {r}");
-        assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1));
-    }
+    let skipped = &r["epicRun"]["preview"]["skipped"];
+    let first = (skipped[0]["label"].as_str(), skipped[0]["reason"].as_str());
+    assert_eq!(first, (Some("widgets#11"), Some("cycle")), "{r}");
+    assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1));
+}
+
+#[tokio::test]
+async fn an_epic_preview_follows_a_blockers_parent_without_calling_it_a_cycle() {
+    let h = three_repos();
+    epic(&h);
+    issue(&h, TOOLS, 20, &[], 4);
+    issue(&h, GADGETS, 40, &[], 5);
+    h.github.set_blockers(REPO, 11, &[(TOOLS, 20)]);
+    h.github.set_parent(TOOLS, 20, (GADGETS, 40));
+    h.github.set_blockers(GADGETS, 40, &[(REPO, 11)]);
+
+    let r = launch_epic(&h, 10).await;
+
+    let preview = &r["epicRun"]["preview"];
+    assert_eq!(preview["skipped"], json!([]), "{r}");
+    let eleven = preview["wait"].as_array().unwrap().iter().find(|e| e["label"] == "widgets#11").unwrap();
+    assert_eq!((eleven["status"].as_str(), eleven["on"].clone()), (Some("waiting"), json!(["tools#20"])), "{r}");
+    assert_eq!((repo_reads(&h, TOOLS), repo_reads(&h, GADGETS)), (1, 1));
+}
+
+#[tokio::test]
+async fn an_epic_blocked_by_its_own_sub_issues_still_runs_them() {
+    let h = flowing(2);
+    epic(&h);
+    h.github.set_blockers(REPO, 10, &[(REPO, 11), (REPO, 12)]);
+
+    let r = launch_epic(&h, 10).await;
+
+    let preview = &r["epicRun"]["preview"];
+    assert_eq!(entry_labels(&preview["start"]), ["widgets#11"], "{r}");
+    assert_eq!(preview["skipped"], json!([]), "{r}");
+    let g = result(&h.exec("async () => (await wf.flow({ graph: true })).graph").await);
+    let cycles: Vec<&Value> = g["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "cycle").collect();
+    assert!(cycles.is_empty(), "{cycles:?}");
+}
+
+#[tokio::test]
+async fn a_sub_issue_blocked_by_its_own_epic_is_skipped_as_a_cycle() {
+    let h = flowing(2);
+    epic(&h);
+    h.github.set_blockers(REPO, 11, &[(REPO, 10)]);
+
+    let p = result(&h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10' })").await);
+
+    let mut skipped: Vec<(&str, &str)> = p["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["label"].as_str().unwrap(), e["reason"].as_str().unwrap()))
+        .collect();
+    skipped.sort();
+    assert_eq!(skipped, [("widgets#11", "cycle"), ("widgets#12", "cycle")], "{p}");
+    assert!(entry_labels(&p["start"]).is_empty(), "{p}");
 }
 
 #[tokio::test]
