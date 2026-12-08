@@ -6103,6 +6103,52 @@ async fn a_flow_launch_card_for_an_epic_raises_the_run_preview_and_a_split_reach
     assert!(result(&h.exec("async () => wf.flow.runs()").await).as_array().unwrap().is_empty());
 }
 
+async fn stale_run_card(h: &H) -> (String, String) {
+    epic(h);
+    launch_epic(h, 10).await;
+    let watcher = join_launched(h, 10).await;
+    let card = run_cards(h)[0]["id"].as_str().unwrap().to_string();
+    h.github.close_issue(REPO, 12);
+    result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#11' })").await);
+    join_launched(h, 11).await;
+    (watcher, card)
+}
+
+#[tokio::test]
+async fn start_run_on_a_card_with_nothing_left_to_start_closes_it_and_says_why() {
+    let h = flowing(4);
+    let (watcher, card) = stale_run_card(&h).await;
+
+    let err = format!("{:#}", h.app.wf.answer(&card, "start run").await.unwrap_err());
+
+    assert!(err.contains("nothing to run"), "{err}");
+    assert!(err.contains("widgets#11: A ticket is running for this issue"), "{err}");
+    assert!(err.contains("its run card is closed"), "{err}");
+    assert!(run_cards(&h).is_empty());
+    let msgs = told(&h, &watcher);
+    assert!(msgs.iter().any(|m| m.contains("No flow run for epic acme/widgets#10")), "{msgs:?}");
+    assert!(result(&h.exec("async () => wf.flow.runs()").await).as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_flow_pick_closes_a_run_card_once_nothing_is_left_to_start() {
+    let h = flowing(4);
+    epic(&h);
+    launch_epic(&h, 10).await;
+    join_launched(&h, 10).await;
+    next(&h).await;
+    assert_eq!(run_cards(&h).len(), 1, "a card with sub-issues left to start stays");
+    let h = flowing(4);
+    let (watcher, _) = stale_run_card(&h).await;
+
+    next(&h).await;
+
+    assert!(run_cards(&h).is_empty());
+    let msgs = told(&h, &watcher);
+    assert!(msgs.iter().any(|m| m.contains("No flow run for epic acme/widgets#10")), "{msgs:?}");
+    assert!(msgs.iter().any(|m| m.contains("already has a ticket") || m.contains("A ticket is running")), "{msgs:?}");
+}
+
 #[tokio::test]
 async fn an_epic_whose_run_is_already_open_launches_its_ticket_as_the_watcher() {
     let h = flowing(2);

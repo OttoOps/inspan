@@ -4563,6 +4563,7 @@ impl Wf {
         self.note_read_titles(reads.reads.iter().chain(&extra));
         self.note_issue_nodes(reads.reads.iter().chain(&extra));
         self.refresh_run_nodes().await;
+        let spent = self.spent_run_cards(&cfg).await;
         let aliases = reads.aliases.clone();
         let conflict_adj = cfg.serialize_file_conflicts.then(|| sc.conflict_adj());
         let closed_tracked = self.closed_keys(&crate::flow_run::confirm_keys(&self.flow_runs()?)).await;
@@ -4590,6 +4591,7 @@ impl Wf {
             Box::pin(self.nested_done(run, &[], &closed_tracked, |r| read_ok.contains(r))).await?;
         }
         Box::pin(self.tell_late_watchers(&runs, &late_reads)).await?;
+        Box::pin(self.close_spent_run_cards(&spent)).await?;
         let room = self.flow_room()?;
         run_picks.truncate(room);
         let queue: Vec<FlowIssue> = view

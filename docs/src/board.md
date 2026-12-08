@@ -1550,6 +1550,13 @@ Either way of starting the run answers the card, and the ticket then watches
 the epic while the run launches its sub-issues, as
 [An epic's own ticket](globals.md#an-epics-own-ticket) describes.
 
+The card's counts date from when it was raised. Once every open sub-issue
+has its own ticket or has closed, a run has nothing left to start: the next
+flow pick closes the card, and **start run** on it closes it too and shows
+why ("nothing to run: ... (widgets#11: A ticket is running for this issue)").
+Either way the ticket hears "No flow run for epic ..." and asks you whether
+to split serially or stop.
+
 The **Flow runs** panel sits below the Flow queue and lists every active or
 paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and

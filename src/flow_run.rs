@@ -601,6 +601,26 @@ pub(crate) fn plan_active_runs<'a>(
     ActiveRuns { plans, cap_free, most }
 }
 
+fn nothing_left(skipped: &[RunEntry]) -> String {
+    let open: Vec<String> = skipped
+        .iter()
+        .filter(|e| !matches!(e.reason, Some("epic" | "closed")))
+        .map(|e| format!("{}: {}", e.issue.label, e.why))
+        .collect();
+    if open.is_empty() { "every sub-issue is closed".to_string() } else { open.join("; ") }
+}
+
+fn read_all(skipped: &[RunEntry]) -> bool {
+    !skipped.iter().any(|e| e.reason == Some("unread"))
+}
+
+fn no_run_body(epic: &str, why: &str) -> String {
+    format!(
+        "No flow run for epic {epic}: nothing is left for a run to start ({why}), so its run card is closed. \
+         Clear the epic_run gate and go on as the inspan-ticket skill's \"Epic runs\" section says for no run."
+    )
+}
+
 fn is_epic(n: &GraphNode, nodes: &HashMap<String, &GraphNode>) -> bool {
     n.sub_issues.iter().any(|s| nodes.get(&s.to_ascii_lowercase()).is_some_and(|sub| sub.state != Some("closed")))
 }
@@ -1732,6 +1752,78 @@ impl Wf {
         Ok(())
     }
 
+    async fn close_spent_run_card(&self, card: &Card, why: &str) -> Result<bool> {
+        let note = format!("closed: nothing to run ({why})");
+        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&note), &self.now())? {
+            return Ok(false);
+        }
+        self.changed();
+        let epic = card.run.as_ref().map(|r| r.epic.as_str()).unwrap_or_default();
+        let Some(t) = card.ticket.as_deref() else { return Ok(true) };
+        if !self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) {
+            return Ok(true);
+        }
+        let body = no_run_body(epic, why);
+        let handle = self.store.msg_new(BOARD, t, "reply", &body, &self.now())?;
+        let msg = format!(
+            "{}\n{}",
+            crate::wf::header("reply", BOARD, &handle, None),
+            crate::wf::capped(&body, &handle, self.config().reply_cap)
+        );
+        if let Err(e) = self.send_wake(t, &msg, &handle).await {
+            tracing::warn!("flow: telling {t} that {epic} has nothing to run failed: {e:#}");
+        }
+        Ok(true)
+    }
+
+    pub(crate) async fn spent_run_cards(&self, cfg: &FlowConfig) -> Vec<(Card, String)> {
+        let cards = match self.cards() {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("flow: reading the run cards failed: {e:#}");
+                return Vec::new();
+            }
+        };
+        let mut out = Vec::new();
+        for card in cards {
+            let Some(rc) = card.run.clone() else { continue };
+            let Some((repo, n)) = rc.epic.rsplit_once('#').and_then(|(r, n)| Some((r.to_string(), n.parse().ok()?)))
+            else {
+                continue;
+            };
+            let head = match self.epic_head(&repo, n).await {
+                Ok(h) => h,
+                Err(e) => {
+                    tracing::warn!("flow: reading {}'s sub-issues for its run card failed: {e:#}", rc.epic);
+                    continue;
+                }
+            };
+            if head.open() == 0 {
+                out.push((card, "every sub-issue is closed".to_string()));
+                continue;
+            }
+            let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default());
+            let target = RunTarget::Epic { epic: rc.epic.clone() };
+            match self.run_preview_locked(cfg, target, None, Some(&scope)).await {
+                Ok((p, _)) if p.start.is_empty() && p.wait.is_empty() && read_all(&p.skipped) => {
+                    out.push((card, nothing_left(&p.skipped)))
+                }
+                Ok(_) => {}
+                Err(e) => tracing::warn!("flow: previewing {}'s run for its run card failed: {e:#}", rc.epic),
+            }
+        }
+        out
+    }
+
+    pub(crate) async fn close_spent_run_cards(&self, spent: &[(Card, String)]) -> Result<()> {
+        for (card, why) in spent {
+            if self.close_spent_run_card(card, why).await? {
+                tracing::info!("flow: closed run card {} for {:?}: {why}", card.id, card.run.as_ref().map(|r| &r.epic));
+            }
+        }
+        Ok(())
+    }
+
     fn raise_epic_card(&self, mut ln: Link, offer: &EpicOffer) -> Result<String> {
         let data = json!({"kind": "gate", "ticket": ln.child, "handle": null, "options": [START_RUN, SPLIT_SERIALLY],
                           "pr": null, "run": RunCard { epic: offer.epic.clone() }});
@@ -1960,7 +2052,16 @@ impl Wf {
         let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None).await?;
         let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
         if members.is_empty() {
-            bail!("nothing to run: every issue in {target} is skipped");
+            let why = nothing_left(&preview.skipped);
+            let mut closed = false;
+            if let Some(seq) = card.filter(|_| read_all(&preview.skipped)) {
+                let _g = self.lock.lock().await;
+                if let Some(c) = self.cards()?.into_iter().find(|c| c.seq == seq) {
+                    closed = self.close_spent_run_card(&c, &why).await?;
+                }
+            }
+            let tail = if closed { "; its run card is closed" } else { "" };
+            bail!("nothing to run: every issue in {target} is skipped ({why}){tail}");
         }
         members.sort_by(|a, b| {
             a.repo.to_ascii_lowercase().cmp(&b.repo.to_ascii_lowercase()).then(a.number.cmp(&b.number))
@@ -2207,6 +2308,32 @@ mod tests {
         old.sort();
         old.dedup();
         assert_eq!(old, ["acme/gadgets#540", "acme/widgets#540"]);
+    }
+
+    fn skip(n: u64, reason: &'static str, why: &str) -> RunEntry {
+        let issue = RunIssue {
+            id: format!("acme/widgets#{n}"),
+            repo: "acme/widgets".into(),
+            number: n,
+            label: format!("widgets#{n}"),
+            url: String::new(),
+            title: String::new(),
+            node: None,
+        };
+        RunEntry::skipped(issue, reason, why)
+    }
+
+    #[test]
+    fn nothing_left_names_each_open_skip_and_leaves_out_closed_and_epics() {
+        let skipped = [skip(1, "closed", "Closed"), skip(2, "running", OPT_IN_RUNNING), skip(3, "epic", NESTED_EPIC)];
+        assert_eq!(nothing_left(&skipped), format!("widgets#2: {OPT_IN_RUNNING}"));
+        assert_eq!(nothing_left(&skipped[..1]), "every sub-issue is closed");
+    }
+
+    #[test]
+    fn a_sub_issue_that_was_not_read_keeps_a_run_card_open() {
+        assert!(read_all(&[skip(1, "closed", "Closed"), skip(2, "running", OPT_IN_RUNNING)]));
+        assert!(!read_all(&[skip(2, "running", OPT_IN_RUNNING), skip(3, "unread", OPT_IN_UNREAD)]));
     }
 
     #[test]
