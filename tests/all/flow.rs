@@ -9439,6 +9439,30 @@ async fn a_watcher_whose_join_time_read_failed_is_stored_on_a_later_board_tick()
 }
 
 #[tokio::test]
+async fn a_watcher_stored_before_node_ids_keeps_its_run_once_its_old_slug_is_taken() {
+    let mut h = flowing(2);
+    epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is unreachable")));
+    h.fake.put(inspan::fake::thread("mcp:w10", "running", T0));
+    h.wf(
+        "mcp:w10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    h.app.store.meta_set("flow_run_watcher:1:mcp:w10", "1").unwrap();
+    rename_unseen_then_old_slug_taken(&mut h);
+    h.github.clear_faults_on("issueNode");
+    reconcile(&h).await;
+    h.app.wf.board_tick().await.unwrap();
+
+    assert_eq!(tree_row(&h, "mcp:w10")["isEpicWatcher"], true, "{}", tree_row(&h, "mcp:w10"));
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    assert!(told(&h, "mcp:w10").iter().any(|m| m.contains("was cancelled")), "{:?}", told(&h, "mcp:w10"));
+}
+
+#[tokio::test]
 async fn tickets_with_no_issue_do_not_use_up_the_ticks_node_reads() {
     let mut h = capped(16, 2, "ask");
     epic(&h);
