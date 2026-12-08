@@ -193,6 +193,23 @@ class MergeRouteTests(unittest.TestCase):
         self.assertIn("A merge approval holds only for the head it names", worker)
         self.assertNotIn('gate: "merge", body', worker)
 
+    def test_the_worker_resolves_the_threads_it_answers_before_ready(self):
+        wake = " ".join(section(self.worker, "## 4. On a wake").split())
+        self.assertIn("reply on each thread the fix answers with the commit that fixes it, then resolve that thread", wake)
+        self.assertIn("Never resolve a thread a person opened", wake)
+        self.assertIn("resolveReviewThread(input: { threadId: $id })", wake)
+        self.assertIn("discussions/<discussion id>?resolved=true", wake)
+        read = wake.index("reviewThreads(first: 100, after: $endCursor)")
+        self.assertLess(wake.index("No bot thread you answered stays open"), wake.index('wf.pr({ event: "ready"'))
+        self.assertLess(read, wake.index('wf.pr({ event: "ready"'))
+        self.assertIn("gh api graphql --paginate -f owner=<owner> -f name=<name> -F number=<number>", wake)
+        self.assertIn("pageInfo { hasNextPage endCursor }", wake)
+        self.assertIn('returns `"bot": true`', wake)
+        names = wake.index("name each one still open in the ready report")
+        self.assertLess(names, wake.index('wf.pr({ event: "ready"'))
+        self.assertIn("the same lines with the head as an `event` before it", wake)
+        self.assertIn('head: "<sha>", body: "<open threads a person opened, if any>" })', wake)
+
     def test_the_ticket_hands_its_pr_format_to_the_worker_link(self):
         ticket = " ".join(self.ticket.split())
         self.assertIn("wf.openChild({ role: \"worker\", label, issue, parentIssue, part, profile, pr })", ticket)
