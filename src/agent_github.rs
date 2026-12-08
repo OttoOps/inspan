@@ -108,96 +108,21 @@ pub fn repo_spec_owner(spec: &str) -> Target {
 const REPO_ARG_COMMANDS: &[&str] =
     &["archive", "clone", "create", "delete", "edit", "fork", "set-default", "sync", "unarchive", "view"];
 
-const REPO_VALUED_FLAGS: &[&str] = &["--template", "-p", "--source", "-s"];
-
-const VALUE_FLAGS: &[&str] = &[
-    "-R",
-    "--repo",
-    "-b",
-    "--body",
-    "-F",
-    "--body-file",
-    "-t",
-    "--title",
-    "-m",
-    "--message",
-    "-n",
-    "--notes",
-    "--subject",
-    "-d",
-    "--description",
-    "-q",
-    "--jq",
-    "--json",
-    "--template",
-    "--branch",
-    "-h",
-    "--homepage",
-    "-s",
-    "--source",
-    "--remote-name",
-    "--org",
-    "--team",
-    "--gitignore",
-    "-l",
-    "--license",
-    "--visibility",
-    "--fork-name",
-    "-u",
-    "--upstream-remote-name",
-    "-H",
-    "--head",
-    "-B",
-    "--base",
-    "-a",
-    "--assignee",
-    "--label",
-    "--add-label",
-    "--remove-label",
-    "--milestone",
-    "-r",
-    "--reviewer",
-    "-S",
-    "--search",
-    "-f",
-    "--raw-field",
-    "--field",
-    "-X",
-    "--method",
-    "--input",
-    "--hostname",
-    "-p",
-    "--preview",
-    "--cache",
-    "--header",
-    "--default-branch",
-    "--add-topic",
-    "--remove-topic",
-];
+const REPO_VALUED_FLAGS: &[&str] = &["template", "source"];
 
 fn positional_indices(args: &[String]) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        if a == "--" {
-            out.extend(i + 1..args.len());
-            break;
-        }
-        if a.starts_with('-') && a.len() > 1 {
-            if VALUE_FLAGS.contains(&a) {
-                i += 1;
-            }
-        } else {
-            out.push(i);
-        }
-        i += 1;
-    }
-    out
+    let dash = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    (0..args.len()).filter(|&i| i > dash || i < dash && !args[i].starts_with('-')).collect()
 }
 
 pub fn positionals(args: &[String]) -> Vec<&str> {
     positional_indices(args).into_iter().map(|i| args[i].as_str()).collect()
+}
+
+fn flag_values<'a>(args: &'a [String], name: &'a str) -> impl Iterator<Item = &'a str> {
+    args.iter()
+        .take_while(|a| *a != "--")
+        .filter_map(move |a| a.strip_prefix("--")?.strip_prefix(name)?.strip_prefix('='))
 }
 
 fn repo_argument(args: &[String]) -> Target {
@@ -239,14 +164,13 @@ fn api_other_paths(args: &[String]) -> Vec<String> {
     if !is_api(args) {
         return Vec::new();
     }
-    let endpoint = api_endpoint(args);
-    let mut skipped = false;
-    let rest = args.iter().filter(|a| {
-        let first = !skipped && endpoint.as_deref() == Some(a.as_str());
-        skipped |= first;
-        !first
+    let endpoint = positional_indices(args).get(1).copied();
+    let dash = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let values = args.iter().enumerate().filter(|(i, _)| Some(*i) != endpoint && *i != dash).map(|(i, a)| {
+        let value = a.strip_prefix("--").and_then(|f| f.split_once('=')).map(|(_, v)| v);
+        value.filter(|_| i < dash).unwrap_or(a)
     });
-    rest.filter(|a| has_placeholder(a) || classify(a) != Some(None)).cloned().collect()
+    values.filter(|a| has_placeholder(a) || classify(a) != Some(None)).map(str::to_string).collect()
 }
 
 fn has_placeholder(endpoint: &str) -> bool {
@@ -327,40 +251,6 @@ const ROUTED_REPO_COMMANDS: &[&str] = &[
     "view",
 ];
 
-const BOOL_FLAGS: &[&str] = &[
-    "--admin",
-    "--approve",
-    "--auto",
-    "--clobber",
-    "--comments",
-    "--confirm",
-    "--delete-branch",
-    "--disable-auto",
-    "--draft",
-    "--dry-run",
-    "--exit-status",
-    "--fill",
-    "--fill-first",
-    "--fill-verbose",
-    "--force",
-    "--generate-notes",
-    "--include",
-    "--latest",
-    "--merge",
-    "--no-maintainer-edit",
-    "--paginate",
-    "--prerelease",
-    "--rebase",
-    "--request-changes",
-    "--silent",
-    "--slurp",
-    "--squash",
-    "--verbose",
-    "--watch",
-    "--web",
-    "--yes",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GhKind {
     Command,
@@ -370,10 +260,60 @@ pub enum GhKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Takes {
+    Value,
+    Optional(String),
+    Unsized,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhFlag {
+    pub short: Option<char>,
+    pub long: String,
+    pub takes: Takes,
+}
+
+impl GhFlag {
+    fn new(short: Option<char>, long: &str, takes: Takes) -> GhFlag {
+        GhFlag { short, long: long.to_string(), takes }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GhCommand {
     pub path: Vec<String>,
     pub kind: GhKind,
     pub aliases: Vec<String>,
+    pub flags: Option<Vec<GhFlag>>,
+}
+
+fn flag_line(line: &str) -> Option<GhFlag> {
+    let text = line.trim_start();
+    let (short, rest) = match text.as_bytes() {
+        [b'-', c, b',', b' ', b'-', b'-', ..] if c.is_ascii_graphic() && *c != b'-' => {
+            (Some(char::from(*c)), &text[6..])
+        }
+        [b'-', b'-', ..] => (None, &text[2..]),
+        _ => return None,
+    };
+    let (long, rest) = rest.split_at(rest.find([' ', '[']).unwrap_or(rest.len()));
+    let default = |d: &str| match d {
+        "true|false" => "true".to_string(),
+        d => d.strip_prefix('"').and_then(|d| d.strip_suffix('"')).unwrap_or(d).to_string(),
+    };
+    let (takes, rest) = if let Some(r) = rest.strip_prefix("[=") {
+        let close = r.find(']')?;
+        (Takes::Optional(default(&r[..close])), &r[close + 1..])
+    } else if let Some(r) = rest.strip_prefix(' ').filter(|r| !r.is_empty() && !r.starts_with(' ')) {
+        let (varname, after) = r.split_at(r.find(' ').unwrap_or(r.len()));
+        match varname.split_once("[=") {
+            Some((_, d)) => (Takes::Optional(default(d.strip_suffix(']')?)), after),
+            None => (Takes::Value, after),
+        }
+    } else {
+        (Takes::Unsized, rest)
+    };
+    (!long.is_empty() && (rest.is_empty() || rest.starts_with("  "))).then(|| GhFlag::new(short, long, takes))
 }
 
 fn heading(line: &str) -> Option<(usize, &str)> {
@@ -383,8 +323,22 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 
 pub fn gh_reference(text: &str) -> Option<Vec<GhCommand>> {
     let mut commands: Vec<GhCommand> = Vec::new();
+    let bare_bools = !text.contains("[=true|false]");
     let mut lines = text.lines().peekable();
     while let Some(line) = lines.next() {
+        if line.trim_start().starts_with('-')
+            && let Some(command) = commands.last_mut()
+        {
+            match (flag_line(line), command.flags.as_mut()) {
+                (Some(GhFlag { takes: Takes::Unsized, short, long }), Some(flags)) if bare_bools => {
+                    flags.push(GhFlag { takes: Takes::Optional("true".into()), short, long })
+                }
+                (Some(flag), Some(flags)) => flags.push(flag),
+                (None, _) => command.flags = None,
+                _ => {}
+            }
+            continue;
+        }
         if line == "Aliases" {
             let list = lines.by_ref().find(|l| !l.trim().is_empty())?;
             let command = commands.last_mut()?;
@@ -411,7 +365,8 @@ pub fn gh_reference(text: &str) -> Option<Vec<GhCommand>> {
         while lines.peek().is_some_and(|l| l.trim().is_empty()) {
             lines.next();
         }
-        let short = lines.next_if(|l| heading(l).is_none() && *l != "Aliases").unwrap_or_default();
+        let short =
+            lines.next_if(|l| heading(l).is_none() && *l != "Aliases" && flag_line(l).is_none()).unwrap_or_default();
         let kind = if short.starts_with("Alias for \"") {
             GhKind::Alias
         } else if short.starts_with("Shell alias for \"") {
@@ -421,7 +376,7 @@ pub fn gh_reference(text: &str) -> Option<Vec<GhCommand>> {
         } else {
             GhKind::Command
         };
-        commands.push(GhCommand { path, kind, aliases: Vec::new() });
+        commands.push(GhCommand { path, kind, aliases: Vec::new(), flags: Some(Vec::new()) });
     }
     commands.iter().any(|c| c.path == ["pr", "view"] && c.kind == GhKind::Command).then_some(commands)
 }
@@ -549,42 +504,183 @@ fn expand_alias(expansion: &str, args: &[String]) -> Option<Vec<String>> {
     Some(words)
 }
 
-enum Walk {
-    Command,
-    Alias { path: Vec<String>, at: usize },
+const HIDDEN_FLAGS: &[(&[&str], &str)] = &[
+    (&["issue", "delete"], "confirm"),
+    (&["label", "delete"], "confirm"),
+    (&["repo", "archive"], "confirm"),
+    (&["repo", "delete"], "confirm"),
+    (&["repo", "rename"], "confirm"),
+    (&["repo", "unarchive"], "confirm"),
+];
+
+fn flag_table(command: Option<&GhCommand>) -> Option<Vec<GhFlag>> {
+    let on = || Takes::Optional("true".into());
+    let mut flags = match command {
+        None => vec![GhFlag::new(None, "version", on())],
+        Some(c) => c.flags.clone()?,
+    };
+    if !flags.iter().any(|f| f.long == "help") {
+        flags.push(GhFlag::new(None, "help", on()));
+    }
+    if let Some(c) = command {
+        if repo_override(&c.path) && !flags.iter().any(|f| f.long == "repo" || f.short == Some('R')) {
+            flags.push(GhFlag::new(Some('R'), "repo", Takes::Value));
+        }
+        let hidden = HIDDEN_FLAGS.iter().filter(|(path, _)| c.path.iter().eq(path.iter()));
+        flags.extend(hidden.map(|(_, long)| GhFlag::new(None, long, on())));
+    }
+    Some(flags)
 }
 
-fn walk(args: &mut [String], commands: &[GhCommand]) -> Option<Walk> {
-    let dash = args.iter().position(|a| a == "--").unwrap_or(args.len());
-    let mut path: Vec<String> = Vec::new();
-    for (k, i) in positional_indices(args).into_iter().take_while(|i| *i < dash).enumerate() {
-        if args[i].is_empty() || args[i] == "-" {
-            return None;
+fn first_word(args: &[String], flags: &[GhFlag]) -> Option<Option<usize>> {
+    let valued = |flag: Option<&GhFlag>| match flag.map(|f| &f.takes) {
+        None | Some(Takes::Value) => Some(true),
+        Some(Takes::Optional(_)) => Some(false),
+        Some(Takes::Unsized) => None,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let s = args[i].as_str();
+        if s == "--" {
+            return Some(None);
         }
-        let found = child(commands, &path, &args[i]).ok()??;
-        path.clone_from(&found.path);
-        let name = path.last()?;
-        if k != i && args[i] != *name {
-            return None;
-        }
-        args[i] = name.clone();
-        match found.kind {
-            GhKind::Command if commands.iter().any(|c| c.path.len() > path.len() && c.path.starts_with(&path)) => {}
-            GhKind::Command => return Some(Walk::Command),
-            GhKind::Alias if k == i => return Some(Walk::Alias { path, at: i }),
-            _ => return None,
-        }
+        let skips = if let Some(name) = s.strip_prefix("--").filter(|_| !s.contains('=')) {
+            valued(flags.iter().find(|f| f.long == name))?
+        } else if s.len() == 2 && s.starts_with('-') && !s.contains('=') {
+            valued(flags.iter().find(|f| f.short.is_some_and(|c| s.ends_with(c))))?
+        } else if !s.is_empty() && !s.starts_with('-') {
+            return Some(Some(i));
+        } else {
+            false
+        };
+        i += if skips { 2 } else { 1 };
     }
-    None
+    Some(None)
 }
 
-pub fn resolve_aliases(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Option<Vec<String>> {
-    let mut args = args.to_vec();
-    if let Walk::Alias { path, at } = walk(&mut args, commands)? {
-        args = expand_alias(&alias_expansion(commands, aliases, &path)?, &args[at + 1..])?;
-        let Walk::Command = walk(&mut args, commands)? else { return None };
+struct Found<'a> {
+    command: &'a GhCommand,
+    rest: Vec<String>,
+    run: Vec<String>,
+}
+
+fn find<'a>(commands: &'a [GhCommand], args: &[String]) -> Option<Found<'a>> {
+    let mut run = args.to_vec();
+    let mut rest: Vec<(usize, String)> = args.iter().cloned().enumerate().collect();
+    let mut command: Option<&GhCommand> = None;
+    while command.is_none_or(|c| c.kind == GhKind::Command) {
+        let words: Vec<String> = rest.iter().map(|(_, a)| a.clone()).collect();
+        let Some(at) = first_word(&words, &flag_table(command)?)? else { break };
+        let parent = command.map_or(&[][..], |c| &c.path[..]);
+        let Some(found) = child(commands, parent, &words[at]).ok()? else { break };
+        let (index, _) = rest.remove(at);
+        if found.kind == GhKind::Command {
+            run[index].clone_from(found.path.last()?);
+        }
+        command = Some(found);
     }
-    (!suspected_alias(commands, aliases, &args)).then_some(args)
+    let command = command?;
+    let group = commands.iter().any(|c| c.path.len() > command.path.len() && c.path.starts_with(&command.path));
+    let rest = rest.into_iter().map(|(_, a)| a).collect();
+    (!group || command.kind != GhKind::Command).then_some(Found { command, rest, run })
+}
+
+struct Leaf {
+    positionals: Vec<String>,
+    flags: Vec<(String, String)>,
+    dash: Option<usize>,
+}
+
+fn parse_leaf(command: &GhCommand, rest: &[String]) -> Option<Leaf> {
+    let table = flag_table(Some(command))?;
+    let mut positionals = Vec::new();
+    let mut flags = Vec::new();
+    let mut dash = None;
+    let mut args = rest.iter();
+    while let Some(s) = args.next() {
+        if s.len() < 2 || !s.starts_with('-') {
+            positionals.push(s.clone());
+        } else if s == "--" {
+            dash = Some(positionals.len());
+            positionals.extend(args.by_ref().cloned());
+        } else if let Some(body) = s.strip_prefix("--") {
+            if body.starts_with(['-', '=']) {
+                return None;
+            }
+            let (name, inline) = body.split_once('=').map_or((body, None), |(n, v)| (n, Some(v)));
+            let flag = table.iter().find(|f| f.long == name)?;
+            let value = match (inline, &flag.takes) {
+                (_, Takes::Unsized) => return None,
+                (Some(v), _) => v.to_string(),
+                (None, Takes::Optional(d)) => d.clone(),
+                (None, Takes::Value) => args.next()?.clone(),
+            };
+            flags.push((flag.long.clone(), value));
+        } else {
+            let mut shorts = &s[1..];
+            while let Some(c) = shorts.chars().next() {
+                if shorts.starts_with("test.") {
+                    break;
+                }
+                let flag = table.iter().find(|f| f.short == Some(c))?;
+                let tail = &shorts[c.len_utf8()..];
+                let value = match (&flag.takes, tail.strip_prefix('=')) {
+                    (Takes::Unsized, _) => return None,
+                    (_, Some(v)) if !v.is_empty() => {
+                        shorts = "";
+                        v.to_string()
+                    }
+                    (Takes::Optional(d), _) => {
+                        shorts = tail;
+                        d.clone()
+                    }
+                    (Takes::Value, _) if !tail.is_empty() => {
+                        shorts = "";
+                        tail.to_string()
+                    }
+                    (Takes::Value, _) => {
+                        shorts = "";
+                        args.next()?.clone()
+                    }
+                };
+                flags.push((flag.long.clone(), value));
+            }
+        }
+    }
+    Some(Leaf { positionals, flags, dash })
+}
+
+fn view_of(path: &[String], leaf: Leaf) -> Vec<String> {
+    let mut view = path.to_vec();
+    view.extend(leaf.flags.into_iter().map(|(name, value)| format!("--{name}={value}")));
+    let dashy = leaf.positionals.iter().position(|p| p.starts_with('-'));
+    let dash = leaf.dash.into_iter().chain(dashy).min();
+    for (i, p) in leaf.positionals.into_iter().enumerate() {
+        if Some(i) == dash {
+            view.push("--".into());
+        }
+        view.push(p);
+    }
+    view
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhArgs {
+    pub run: Vec<String>,
+    pub view: Vec<String>,
+}
+
+pub fn gh_args(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Option<GhArgs> {
+    let mut found = find(commands, args)?;
+    if found.command.kind == GhKind::Alias {
+        let expanded = expand_alias(&alias_expansion(commands, aliases, &found.command.path)?, &found.rest)?;
+        found = find(commands, &expanded)?;
+    }
+    if found.command.kind != GhKind::Command {
+        return None;
+    }
+    let view = view_of(&found.command.path, parse_leaf(found.command, &found.rest)?);
+    (!suspected_alias(commands, aliases, &view)).then_some(GhArgs { run: found.run, view })
 }
 
 async fn ask_gh(real: &Path, args: &[&str], deadline: tokio::time::Instant) -> Result<String, String> {
@@ -618,7 +714,7 @@ pub fn takes_a_probe(key: &str) -> bool {
     alias_words(key).is_some_and(|words| matches!(words.as_slice(), [name] if PROBES.contains(&name.as_str())))
 }
 
-async fn routed_args(real: &Path, args: &[String]) -> Result<Option<Vec<String>>, String> {
+async fn routed_args(real: &Path, args: &[String]) -> Result<Option<GhArgs>, String> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let aliases = gh_alias_list(&ask_gh(real, &["alias", "list"], deadline).await?)
         .ok_or("gh alias list printed a form the link cannot read")?;
@@ -627,25 +723,11 @@ async fn routed_args(real: &Path, args: &[String]) -> Result<Option<Vec<String>>
     }
     let commands = gh_reference(&ask_gh(real, &["reference"], deadline).await?)
         .ok_or("gh reference printed a form the link cannot read")?;
-    Ok(resolve_aliases(args, &commands, &aliases))
+    Ok(gh_args(args, &commands, &aliases))
 }
 
 fn opens_browser(args: &[String]) -> bool {
-    let mut positional = false;
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        positional |= a == "--";
-        let shorthands = a.strip_prefix('-').filter(|s| !s.starts_with('-')).unwrap_or_default();
-        if a == "--web" || a.starts_with("--web=") || shorthands.split('R').next().is_some_and(|s| s.contains('w')) {
-            return true;
-        }
-        if !positional && a.starts_with("--") && VALUE_FLAGS.contains(&a) {
-            i += 1;
-        }
-        i += 1;
-    }
-    false
+    flag_values(args, "web").next().is_some()
 }
 
 pub fn own_login_command(args: &[String]) -> bool {
@@ -844,13 +926,71 @@ impl Scoped {
 }
 
 fn repo_flag_target(parsed: &Parsed, gh_repo: Option<&str>) -> Target {
-    if let Some(spec) = parsed.last("repo") {
-        return match repo_spec_owner(spec) {
-            Target::Unknown => Target::Elsewhere,
-            t => t,
-        };
+    parsed
+        .last("repo")
+        .filter(|s| !s.is_empty())
+        .or(gh_repo.filter(|s| !s.is_empty()))
+        .map_or(Target::Unknown, override_target)
+}
+
+fn override_target(spec: &str) -> Target {
+    let lower = spec.to_ascii_lowercase();
+    let (url, rest) = match lower.split_once("://") {
+        Some(_) if !spec.starts_with("https://") && !spec.starts_with("http://") => return Target::Elsewhere,
+        Some((_, rest)) => (true, rest),
+        None => (false, lower.as_str()),
+    };
+    if !rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b)) {
+        return Target::Elsewhere;
     }
-    gh_repo.filter(|s| !s.trim().is_empty()).map(repo_spec_owner).unwrap_or(Target::Unknown)
+    let (host, path) = match url {
+        true => rest.split_once('/').map_or((rest, ""), |(h, p)| (h, p.trim_matches('/'))),
+        false => ("", rest),
+    };
+    let parts: Vec<&str> = path.split('/').collect();
+    let whole = parts.iter().all(|p| !p.is_empty()) && (parts.len() == 2 || !url && parts.len() == 3);
+    let literal_git = !url && rest.ends_with(".git");
+    let host = if url {
+        host
+    } else if parts.len() == 3 {
+        parts[0]
+    } else {
+        ""
+    };
+    match full_repo(spec) {
+        _ if !whole => Target::Elsewhere,
+        Some(_) if literal_git || host == "ssh.github.com" => Target::Elsewhere,
+        Some((owner, name)) => Target::Repo { owner, name: Some(name) },
+        None => Target::Elsewhere,
+    }
+}
+
+const REPO_OVERRIDE: &[&[&str]] = &[
+    &["agent-task", "create"],
+    &["agent-task", "view"],
+    &["browse"],
+    &["cache"],
+    &["discussion"],
+    &["issue"],
+    &["label"],
+    &["pr"],
+    &["project", "link"],
+    &["project", "unlink"],
+    &["release"],
+    &["repo", "autolink"],
+    &["repo", "deploy-key"],
+    &["repo", "read-dir"],
+    &["repo", "read-file"],
+    &["repo", "rename"],
+    &["ruleset"],
+    &["run"],
+    &["secret"],
+    &["variable"],
+    &["workflow"],
+];
+
+fn repo_override<S: AsRef<str>>(path: &[S]) -> bool {
+    REPO_OVERRIDE.iter().any(|p| path.len() >= p.len() && p.iter().zip(path).all(|(a, b)| *a == b.as_ref()))
 }
 
 fn full_repo(spec: &str) -> Option<(String, String)> {
@@ -1062,32 +1202,7 @@ pub fn route_plan(
     Some(RoutePlan { owner, names, need: None, prompts: false })
 }
 
-fn unsized_flag(arg: &str) -> bool {
-    arg.starts_with("--")
-        && arg.len() > 2
-        && !arg.contains('=')
-        && !VALUE_FLAGS.contains(&arg)
-        && !BOOL_FLAGS.contains(&arg)
-        || arg.len() == 2 && arg.starts_with('-') && arg != "--" && !VALUE_FLAGS.contains(&arg)
-}
-
-fn selects_repo(arg: &str, repo_command: bool) -> bool {
-    arg.starts_with("-R")
-        || arg.starts_with("--repo")
-        || url_repo(arg, &["pull", "issues"]).is_some()
-        || repo_command && !matches!(repo_spec_owner(arg), Target::Unknown)
-}
-
-fn unsized_selector(args: &[String]) -> bool {
-    let repo_command = positionals(args).first() == Some(&"repo");
-    let before_dash: Vec<&str> = args.iter().map(String::as_str).take_while(|a| *a != "--").collect();
-    before_dash.windows(2).any(|w| unsized_flag(w[0]) && selects_repo(w[1], repo_command))
-}
-
 pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
-    if unsized_selector(args) {
-        return Target::Elsewhere;
-    }
     match repo_argument(args) {
         Target::Unknown => {}
         t => return t,
@@ -1101,41 +1216,15 @@ pub fn args_owner(args: &[String], gh_repo: Option<&str>) -> Target {
             Some(None) => {}
         }
     }
-    let mut last = None;
-    let mut i = 0;
-    while i < args.len() && args[i] != "--" {
-        let a = &args[i];
-        let spec = if a == "-R" || a == "--repo" {
-            i += 1;
-            args.get(i).map(String::as_str)
-        } else if let Some(v) = a.strip_prefix("--repo=") {
-            Some(v)
-        } else if VALUE_FLAGS.contains(&a.as_str()) {
-            i += 1;
-            None
-        } else {
-            a.strip_prefix("-R").map(|v| v.strip_prefix('=').unwrap_or(v)).filter(|v| !v.is_empty())
-        };
-        last = spec.or(last);
-        i += 1;
-    }
-    if let Some(spec) = last {
-        return match repo_spec_owner(spec) {
-            Target::Unknown => Target::Elsewhere,
-            t => t,
-        };
-    }
-    if let Some(spec) = gh_repo.filter(|s| !s.trim().is_empty()) {
-        match repo_spec_owner(spec) {
-            Target::Unknown => {}
-            t => return t,
-        }
-    }
-    let kinds = url_kinds(args);
-    if let Some(target) = positionals(args).into_iter().find_map(|a| url_repo(a, kinds)) {
+    if let Some(target) = selector_url(args) {
         return target;
     }
-    Target::Unknown
+    let pos = positionals(args);
+    let gh_repo = gh_repo.filter(|_| pos.first() == Some(&"api") || repo_override(&pos));
+    match flag_values(args, "repo").last().filter(|s| !s.is_empty()).or(gh_repo.filter(|s| !s.is_empty())) {
+        Some(spec) => override_target(spec),
+        None => Target::Unknown,
+    }
 }
 
 pub fn with_api_name(target: Target, args: &[String]) -> Target {
@@ -1145,34 +1234,89 @@ pub fn with_api_name(target: Target, args: &[String]) -> Target {
     }
 }
 
-fn url_kinds(args: &[String]) -> &'static [&'static str] {
-    match positionals(args).first() {
-        Some(&"pr") => &["pull"],
-        Some(&"issue") => &["issues", "pull"],
-        _ => &[],
+const ISSUE_URLS: &[&str] = &["issues", "pull"];
+
+const ISSUE_REF_FLAGS: &[&str] = &[
+    "parent",
+    "blocked-by",
+    "blocking",
+    "add-blocked-by",
+    "add-blocking",
+    "add-sub-issue",
+    "remove-blocked-by",
+    "remove-blocking",
+    "remove-sub-issue",
+];
+
+fn selector_url(args: &[String]) -> Option<Target> {
+    let pos = positionals(args);
+    let (kinds, selectors): (&[&str], &[&str]) = match pos.as_slice() {
+        ["pr", "lock" | "unlock", rest @ ..] => (ISSUE_URLS, rest.get(..1).unwrap_or_default()),
+        ["pr", _, rest @ ..] => (&["pull"], rest.get(..1).unwrap_or_default()),
+        ["issue", "edit", rest @ ..] => (ISSUE_URLS, rest),
+        ["issue", "artifact", _, rest @ ..] | ["issue", _, rest @ ..] => {
+            (ISSUE_URLS, rest.get(..1).unwrap_or_default())
+        }
+        _ => return None,
+    };
+    selectors.iter().find_map(|a| url_repo(a, kinds))
+}
+
+fn web_url(arg: &str) -> Option<(String, String)> {
+    if arg.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return None;
     }
+    let (scheme, rest) = arg.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let rest = rest.split(['#', '?']).next().unwrap_or_default();
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(r) => r.split_at(r.find('/').unwrap_or(r.len())),
+        None if rest.starts_with('/') => ("", rest),
+        None => return None,
+    };
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host.rsplit_once(':') {
+        _ if host.starts_with('[') => host,
+        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return None,
+        None => host,
+    };
+    if !host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~!$&'()*+,;=:[]<>\"%".contains(&b)) {
+        return None;
+    }
+    let host = host.strip_prefix("www.").unwrap_or(host).to_ascii_lowercase();
+    Some((host, percent_decode(path)?))
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            out.push(b);
+            continue;
+        }
+        let hex = [bytes.next()?, bytes.next()?];
+        out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
 }
 
 fn url_repo(arg: &str, kinds: &[&str]) -> Option<Target> {
-    let lower = arg.to_ascii_lowercase();
-    let after = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
-    let host_end = after.find('/')?;
-    let authority = &after[..host_end];
-    let host = host_kind(authority.rsplit_once('@').map_or(authority, |(_, h)| h), false);
-    if host == Host::Other {
+    let (host, path) = web_url(arg)?;
+    let mut parts = path.strip_prefix('/')?.splitn(4, '/');
+    let (owner, name, kind, number) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if owner.is_empty()
+        || name.is_empty()
+        || !kinds.contains(&kind)
+        || !number.starts_with(|c: char| c.is_ascii_digit())
+    {
         return None;
     }
-    let rest = &arg[arg.len() - after.len() + host_end + 1..];
-    let rest = rest.split(['?', '#']).next().unwrap_or_default();
-    let parts: Vec<&str> = rest.split('/').collect();
-    match parts.as_slice() {
-        [owner, name, kind, number, ..]
-            if kinds.contains(kind) && is_owner(owner) && is_repo_name(name) && number.parse::<u64>().is_ok() =>
-        {
-            Some(if host == Host::GitHub { Target::repo(owner, Some(name)) } else { Target::Elsewhere })
-        }
-        _ => None,
-    }
+    let github = host == "github.com" && is_owner(owner) && is_repo_name(name) && !name.ends_with(".git");
+    Some(if github { Target::repo(owner, Some(name)) } else { Target::Elsewhere })
 }
 
 fn git_lines(args: &[&str]) -> Option<String> {
@@ -1193,45 +1337,219 @@ fn remote_rank(name: &str) -> u8 {
     }
 }
 
-pub fn cwd_owner() -> Target {
-    let listed = git_out(&["remote", "-v"]).unwrap_or_default();
-    let remotes: Vec<(String, String)> = listed
-        .lines()
-        .filter_map(|l| {
-            let (name, rest) = l.split_once('\t')?;
-            let url = rest.strip_suffix(" (fetch)")?;
-            Some((name.to_string(), url.to_string()))
-        })
-        .collect();
+struct GitUrl {
+    ssh: bool,
+    host: String,
+    path: String,
+}
+
+fn git_url(raw: &str) -> Result<Option<GitUrl>, ()> {
+    const POSSIBLE: &[&str] = &["ssh:", "git+ssh:", "git:", "http:", "git+https:", "https:", "ftp:", "ftps:", "file:"];
+    let raw = match !POSSIBLE.iter().any(|p| raw.starts_with(p)) && raw.contains(':') && !raw.contains('\\') {
+        true => format!("ssh://{}", raw.replacen(':', "/", 1)),
+        false => raw.to_string(),
+    };
+    if raw.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Ok(None);
+    }
+    let scheme_end = raw.find(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)));
+    let (scheme, rest) = match scheme_end {
+        Some(i) if i > 0 && raw[i..].starts_with(':') && raw.as_bytes()[0].is_ascii_alphabetic() => {
+            (raw[..i].to_ascii_lowercase(), &raw[i + 1..])
+        }
+        _ => (String::new(), raw.as_str()),
+    };
+    let rest = rest.split(['#', '?']).next().unwrap_or_default();
+    let Some(after) = rest.strip_prefix("//").filter(|_| !scheme.is_empty() || !rest.starts_with("///")) else {
+        return Ok(None);
+    };
+    let (authority, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+    let (user, host) = authority.rsplit_once('@').map_or(("", authority), |(u, h)| (u, h));
+    if host.starts_with('[') || host.contains('%') || user.contains('%') {
+        return Err(());
+    }
+    let valid_user = user.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._:~!$&'()*+,;=@".contains(&b));
+    let valid_host =
+        host.bytes().all(|b| b >= 0x80 || b.is_ascii_alphanumeric() || b"-_.~!$&'()*+,;=:<>\"".contains(&b));
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return Ok(None),
+        None => host,
+    };
+    let Some(mut path) = percent_decode(path).filter(|_| valid_user && valid_host) else { return Ok(None) };
+    let ssh = matches!(scheme.as_str(), "ssh" | "git+ssh");
+    if ssh && path.starts_with("//") {
+        path.remove(0);
+    }
+    Ok(Some(GitUrl { ssh, host: host.to_string(), path }))
+}
+
+fn ssh_hostname(host: &str) -> Option<String> {
+    if host.starts_with('-') {
+        return Some(host.to_string());
+    }
+    let out = Command::new("ssh")
+        .args(["-G", host])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let named = text.lines().filter_map(|l| l.strip_prefix("hostname ")).next_back();
+    Some(named.filter(|h| out.status.success() && !h.is_empty()).unwrap_or(host).to_string())
+}
+
+#[derive(Clone, PartialEq)]
+enum Seen {
+    Repo(Target),
+    Skip,
+    Unsure,
+}
+
+struct RemoteRepo {
+    host: String,
+    owner: String,
+    name: String,
+}
+
+fn remote_identity(url: &GitUrl, resolve: &mut impl FnMut(&str) -> Option<String>) -> Option<RemoteRepo> {
+    let mut host = url.host.clone();
+    if url.ssh
+        && let Some(resolved) = resolve(&host)
+    {
+        host = if resolved.eq_ignore_ascii_case("ssh.github.com") { "github.com".into() } else { resolved };
+    }
+    if host.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = url.path.trim_matches('/').splitn(3, '/').collect();
+    let [owner, name] = parts.as_slice() else { return None };
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_ascii_lowercase();
+    Some(RemoteRepo { host, owner: owner.to_string(), name: name.to_string() })
+}
+
+fn remote_repo(repo: RemoteRepo, hosts: &[String]) -> Option<Target> {
+    match repo.host.as_str() {
+        "github.com" if is_owner(&repo.owner) && is_repo_name(&repo.name) => {
+            Some(Target::Repo { owner: repo.owner, name: Some(repo.name) })
+        }
+        "github.com" => Some(Target::Elsewhere),
+        h if hosts.iter().any(|k| k.eq_ignore_ascii_case(h)) => Some(Target::Elsewhere),
+        _ => None,
+    }
+}
+
+static REMOTE_LINE: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
+    fancy_regex::Regex::new(r"(.+)[\t\n\f\r ]+(.+)[\t\n\f\r ]+\((push|fetch)\)").expect("valid remote pattern")
+});
+
+pub fn choose_remote(
+    listed: &str,
+    marks: &str,
+    hosts: &[String],
+    can_prompt: bool,
+    mut resolve: impl FnMut(&str) -> Option<String>,
+) -> Target {
+    type Urls = [Option<Result<GitUrl, ()>>; 2];
+    let mut remotes: Vec<(String, Urls)> = Vec::new();
+    let mut sorted_entries = 0;
+    let mut last_name = String::new();
+    for line in listed.lines() {
+        let Ok(Some(found)) = REMOTE_LINE.captures(line) else { continue };
+        let field = |i: usize| found.get(i).map_or("", |m| m.as_str()).trim();
+        let (name, url, push) = (field(1), field(2), usize::from(field(3) == "push"));
+        if sorted_entries == 0 || name != last_name {
+            sorted_entries += 1;
+            last_name = name.to_string();
+        }
+        let parsed = match git_url(url) {
+            Ok(None) => continue,
+            Ok(Some(u)) => Ok(u),
+            Err(()) => Err(()),
+        };
+        if remotes.last().is_none_or(|(n, _)| n != name) {
+            remotes.push((name.to_string(), [None, None]));
+        }
+        if let Some((_, urls)) = remotes.last_mut() {
+            urls[push] = Some(parsed);
+        }
+    }
     if remotes.is_empty() {
         return Target::Unknown;
     }
-    if remotes
-        .iter()
-        .any(|(_, url)| matches!(spec_host(url), Some(Host::Lookalike) | None) || remote_owner(url) == Target::Unknown)
-    {
-        return Target::Elsewhere;
+    let mut marked: Vec<Option<String>> = vec![None; remotes.len()];
+    for line in marks.lines() {
+        let Some((key, value)) = line.split_once(' ') else { continue };
+        let Some(name) = key.split('.').nth(1) else { continue };
+        if let Some(i) = remotes.iter().position(|(n, _)| n == name) {
+            marked[i] = Some(value.to_string());
+        }
     }
-    let mut remotes: Vec<(String, Target)> =
-        remotes.into_iter().map(|(name, url)| (name, remote_owner(&url))).collect();
-    remotes.retain(|(_, t)| matches!(t, Target::Repo { .. }));
-    remotes.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
-    let marks = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
-    let mark = |remote: &str| {
-        marks.lines().rev().find_map(|l| {
-            let (key, value) = l.split_once(char::is_whitespace)?;
-            (key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")? == remote).then(|| value.trim().to_string())
+    marked.iter_mut().for_each(|m| *m = m.take().filter(|v| !v.is_empty()));
+    let mut seen: Vec<(u8, Seen, Option<String>)> = remotes
+        .iter()
+        .zip(marked)
+        .map(|((name, urls), mark)| {
+            let mut repo = |u: &Option<Result<GitUrl, ()>>| match u {
+                None => Ok(None),
+                Some(Err(())) => Err(()),
+                Some(Ok(u)) => Ok(remote_identity(u, &mut resolve)),
+            };
+            let found = match repo(&urls[0]) {
+                Ok(None) => repo(&urls[1]),
+                other => other,
+            };
+            let seen = match found {
+                Ok(Some(id)) => remote_repo(id, hosts).map_or(Seen::Skip, Seen::Repo),
+                Ok(None) => Seen::Skip,
+                Err(()) => Seen::Unsure,
+            };
+            (remote_rank(name), seen, mark)
         })
-    };
-    let chosen = remotes.iter().find_map(|(name, t)| mark(name).map(|value| (t, value)));
-    match chosen {
-        Some((_, value)) if value != "base" => match repo_spec_owner(&value) {
+        .filter(|(_, seen, _)| *seen != Seen::Skip)
+        .collect();
+    seen.sort_by_key(|(rank, _, _)| *rank);
+    let pick = |(_, seen, mark): &(u8, Seen, Option<String>)| match (seen, mark.as_deref()) {
+        (Seen::Repo(t @ Target::Repo { .. }), None | Some("base")) => t.clone(),
+        (Seen::Repo(Target::Repo { .. }), Some(value)) => match repo_spec_owner(value) {
             Target::Unknown => Target::Elsewhere,
             t => t,
         },
-        Some((t, _)) => t.clone(),
-        None => remotes.into_iter().next().map_or(Target::Elsewhere, |(_, t)| t),
+        _ => Target::Elsewhere,
+    };
+    let marked = seen.iter().any(|(_, _, mark)| mark.is_some());
+    let candidates: Vec<_> = seen.iter().filter(|(_, _, mark)| !marked || mark.is_some()).collect();
+    let Some(chosen) = candidates.first() else { return Target::Elsewhere };
+    let unstable = sorted_entries > 12 && candidates.iter().filter(|(rank, _, _)| *rank == chosen.0).count() > 1;
+    match () {
+        _ if unstable => Target::Elsewhere,
+        _ if !marked && can_prompt => Target::Elsewhere,
+        _ => pick(chosen),
     }
+}
+
+pub fn cwd_owner(hosts: &[String], can_prompt: bool) -> Target {
+    let utf8 = |args: &[&str]| {
+        let out = Command::new("git").args(args).stdin(std::process::Stdio::null()).output().ok()?;
+        out.status.success().then(|| String::from_utf8(out.stdout).ok())
+    };
+    let Some(listed) = utf8(&["remote", "-v"]) else { return Target::Unknown };
+    let marks = utf8(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]);
+    let (Some(listed), Some(marks)) = (listed, marks.unwrap_or(Some(String::new()))) else {
+        return Target::Elsewhere;
+    };
+    let mut cache: Vec<(String, Option<String>)> = Vec::new();
+    let resolve = |host: &str| {
+        let key = host.to_ascii_lowercase();
+        if let Some((_, found)) = cache.iter().find(|(k, _)| *k == key) {
+            return found.clone();
+        }
+        let found = ssh_hostname(host);
+        cache.push((key, found.clone()));
+        found
+    };
+    choose_remote(&listed, &marks, hosts, can_prompt, resolve)
 }
 
 pub fn checkout_owner() -> Target {
@@ -1286,7 +1604,23 @@ fn checkout(strict: bool) -> Target {
 
 fn other_repos(args: &[String]) -> Vec<Target> {
     let pos = positionals(args);
-    let mut out: Vec<Target> = pos.iter().filter_map(|a| url_repo(a, &["pull", "issues"])).collect();
+    let mut out: Vec<Target> = pos.iter().filter_map(|a| url_repo(a, ISSUE_URLS)).collect();
+    if pos.starts_with(&["issue", "close"]) {
+        out.extend(flag_values(args, "duplicate-of").filter_map(|v| url_repo(v, ISSUE_URLS)));
+    }
+    if pos.starts_with(&["issue", "create"]) || pos.starts_with(&["issue", "edit"]) {
+        let refs = ISSUE_REF_FLAGS.iter().flat_map(|name| flag_values(args, name));
+        for value in refs {
+            if value.contains(['"', '\n', '\r']) {
+                out.push(Target::Elsewhere);
+            }
+            let parts = std::iter::once(value).chain(value.split(','));
+            out.extend(parts.filter_map(|v| url_repo(v, ISSUE_URLS)));
+        }
+    }
+    if pos.starts_with(&["issue", "develop"]) {
+        out.extend(flag_values(args, "branch-repo").last().filter(|v| !v.is_empty()).map(override_target));
+    }
     if pos.starts_with(&["issue", "transfer"])
         && let Some(dest) = pos.get(3)
     {
@@ -1296,22 +1630,16 @@ fn other_repos(args: &[String]) -> Vec<Target> {
         });
     }
     if pos.first() == Some(&"repo") {
-        let before_dash: Vec<&String> = args.iter().take_while(|a| *a != "--").collect();
-        for (i, arg) in before_dash.iter().enumerate() {
-            let known_value = i > 0
-                && VALUE_FLAGS.contains(&before_dash[i - 1].as_str())
-                && !REPO_VALUED_FLAGS.contains(&before_dash[i - 1].as_str());
-            let compact = ["-s", "-p"]
-                .iter()
-                .find_map(|f| arg.strip_prefix(f).filter(|v| !v.is_empty() && !arg.starts_with("--")))
-                .map(|v| v.trim_start_matches('='));
-            let attached =
-                arg.split_once('=').filter(|(f, _)| REPO_VALUED_FLAGS.contains(f)).map(|(_, v)| v).or(compact);
-            let arg = attached.unwrap_or(arg.as_str());
-            if known_value || (attached.is_none() && arg.starts_with('-')) || !arg.contains('/') {
+        for arg in args.iter().take_while(|a| *a != "--") {
+            let spec = match arg.strip_prefix("--").and_then(|f| f.split_once('=')) {
+                Some((name, value)) if REPO_VALUED_FLAGS.contains(&name) => value,
+                Some(_) => continue,
+                None => arg.as_str(),
+            };
+            if !spec.contains('/') {
                 continue;
             }
-            match repo_spec_owner(arg) {
+            match repo_spec_owner(spec) {
                 Target::Unknown => {}
                 t => out.push(t),
             }
@@ -1591,10 +1919,12 @@ pub async fn run_gh() -> ExitCode {
         _ => None,
     };
     let gh_repo = std::env::var("GH_REPO").ok();
-    if let Some(text) = routed
+    let hosts: Vec<String> = gh_config.iter().flat_map(|gh| gh.hosts.concat()).collect();
+    let prompts = gh_config.as_ref().is_none_or(can_prompt);
+    if let Some(GhArgs { run, view }) = routed
         && let Some(RoutePlan { owner, names, need, .. }) =
-            route_plan(&text, gh_repo.as_deref(), cwd_owner, checkout_repo)
-                .filter(|p| !p.prompts || gh_config.as_ref().is_some_and(|gh| !can_prompt(gh)))
+            route_plan(&view, gh_repo.as_deref(), || cwd_owner(&hosts, prompts), checkout_repo)
+                .filter(|p| !p.prompts || !prompts)
     {
         let (access, then) = if github_app::reviewer_session() {
             (github_app::Access::Read, "gh runs without GitHub credentials")
@@ -1616,7 +1946,7 @@ pub async fn run_gh() -> ExitCode {
                             eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                         }
                         let mut resolved = Command::new(&real);
-                        resolved.args(&text).env("GH_TOKEN", token.token.expose());
+                        resolved.args(&run).env("GH_TOKEN", token.token.expose());
                         app = Some(resolved);
                     }
                     Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, then)),
