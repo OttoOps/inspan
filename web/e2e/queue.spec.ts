@@ -266,3 +266,22 @@ for (const [name, extra] of [["alone", { blocked: [], skipped: [] }], ["beside B
     });
   });
 }
+
+test("wraps a long Ready reference inside a narrowed column", async ({ page, isMobile }) => {
+  test.skip(isMobile, "resizes a desktop viewport");
+  await page.setViewportSize({ width: 700, height: 900 });
+  const long = { ...issue(1234), ...ref(1234, "acme/customer-identity-provider-integrations"), title: "Widget issue 1234" };
+  await serveQueue(page, flow({ queue: [long], blocked: [], skipped: [] }));
+  await page.goto("#queue");
+  const col = pane(page, "flow").locator('.fq-col[data-col="ready"]');
+  const label = col.locator(".fq-l");
+  await expect(label).toHaveText("customer-identity-provider-integrations#1234");
+  const fit = await label.evaluate((el) => {
+    const c = el.closest(".fq-col")!.getBoundingClientRect();
+    const strip = el.closest(".fq-strip")!.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const line = parseFloat(getComputedStyle(el).lineHeight);
+    return { narrowed: c.width < strip.width * 0.6, inside: r.right <= c.right + 0.5, wrapped: r.height > line * 1.5 };
+  });
+  expect(fit).toEqual({ narrowed: true, inside: true, wrapped: true });
+});
