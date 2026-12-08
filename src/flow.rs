@@ -4639,7 +4639,8 @@ impl Wf {
         if !runs.iter().any(|r| r.state == RunState::Active || r.owes_notices() || r.unheard) {
             return Ok(HashSet::new());
         }
-        let view = self.flow_build(cfg, reads.clone(), self.open_tickets()?, closed, sc, Build::Read)?;
+        let view =
+            self.flow_build(&self.config(), cfg, reads.clone(), self.open_tickets()?, closed, sc, Build::Read)?;
         let read_ok = |r: &str| reads.covered.contains(r);
         let mut chosen = HashSet::new();
         let most = runs_in.most.unwrap_or(usize::MAX);
