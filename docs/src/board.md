@@ -1653,7 +1653,12 @@ both a native link and a body directive exist:
 `warnings` lists graph-level diagnostics with `kind`, `message`, `nodes` and
 optional `raw`. `kind` is `cycle` for dependency, parent or mixed cycles,
 `unresolved` for unresolved or ambiguous body references, and `blockedLabel`
-for open issues with a plain `blocked` label and no open blocker linked.
+for open issues with a plain `blocked` label and no open blocker linked. A
+mixed cycle reads each `parent` edge as the parent waiting on its sub-issue,
+and leaves out `blockedBy` and `parent` links to closed issues. An epic blocked
+by its own sub-issues is therefore no cycle. An open sub-issue blocked by an
+ancestor is one when every issue on its parent chain up to that ancestor is
+open.
 
 Each node's `id` is `owner/name#N`, and its lists use those ids:
 
