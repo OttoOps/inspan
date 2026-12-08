@@ -1,3 +1,4 @@
+import { createRef } from "react";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -214,5 +215,33 @@ describe("IconButton", () => {
     render(<IconButton icon="message" label="Open full message" />);
     await user.tab();
     expect(wrap(screen.getByRole("button", { name: "Open full message" }))).not.toHaveAttribute("data-tip");
+  });
+
+  it("names the button and its tooltip by name, and keeps the short label for text labels", () => {
+    render(<IconButton icon="pause" label="Pause" name="Pause widgets#12" keys="p" />);
+    const button = screen.getByRole("button", { name: "Pause widgets#12" });
+    expect(button.querySelector(".icon-btn-text")).toHaveTextContent(/^Pause$/);
+    const tip = wrap(button).querySelector(".icon-btn-tip")!;
+    expect(tip.firstChild).toHaveProperty("textContent", "Pause widgets#12");
+    expect(tip.querySelector("kbd")).toHaveTextContent("p");
+  });
+
+  it("hands its button to a ref", () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(<IconButton ref={ref} icon="more" label="More" />);
+    expect(ref.current).toBe(screen.getByRole("button", { name: "More" }));
+  });
+
+  it("opens no tooltip while the control it opens is expanded", async () => {
+    keyboardFocus();
+    const user = userEvent.setup();
+    const { rerender } = render(<IconButton icon="more" label="More" aria-expanded={false} />);
+    await user.tab();
+    const button = screen.getByRole("button", { name: "More" });
+    expect(wrap(button)).toHaveAttribute("data-tip");
+    rerender(<IconButton icon="more" label="More" aria-expanded={true} />);
+    expect(wrap(button)).not.toHaveAttribute("data-tip");
+    rerender(<IconButton icon="more" label="More" aria-expanded={false} />);
+    expect(wrap(button)).toHaveAttribute("data-tip");
   });
 });

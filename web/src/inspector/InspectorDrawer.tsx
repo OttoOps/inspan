@@ -82,6 +82,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import { useTraceOnGraph } from "../graph/trace";
 import { DepEdit, EdgeActs, OptInSwitch } from "./DepEdit";
 import { Btn, ExtLink, GoneContext, IdChips, PrPill, RcPanel, Sec, T3Link, type Disclosure } from "./parts";
+import { IconButton } from "../layout/IconButton";
 import "./inspector.css";
 
 export interface InspectorDrawerProps {
@@ -242,19 +243,18 @@ function FullBtn({ c }: { c: PlacedCard }) {
   const live = useBoard((s) => !!s.board?.cards.some((x) => cardKey(x) === key));
   if (!live) return null;
   return (
-    <button
-      type="button"
-      className="insp-btn"
-      aria-label={`Full message for card ${cardLabel(c)}`}
+    <IconButton
+      icon="message"
+      label="Full message"
+      name={`Full message for card ${cardLabel(c)}`}
+      className="insp-btn insp-ic"
       aria-haspopup="dialog"
       onClick={(e) => {
         if (canShowModal()) return open(key, e.currentTarget);
         close(false);
         open(key, null);
       }}
-    >
-      Full message
-    </button>
+    />
   );
 }
 

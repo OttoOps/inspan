@@ -148,9 +148,11 @@ Each Collapse button reports its state with `aria-expanded`.
 - **Issues in progress.** Each open ticket leads with its human title, the
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
   pill read from its workers: Needs you, Blocked, Paused, Failed, Stuck,
-  Running, Launching, Ready, Attention, In review, Waiting or Idle. Pause and
-  Close sit beside the pill, and a launch that has not joined yet shows Retry
-  and Drop there ([stuck launches](#stuck-launches)). A ticket split into pull requests shows
+  Running, Launching, Ready, Attention, In review, Waiting or Idle. Pause (or
+  Resume) and Close sit beside the pill as icon buttons, and a launch that has
+  not joined yet shows Retry and Drop there ([stuck launches](#stuck-launches)).
+  Each one's tooltip and accessible name say what it acts on, such as
+  `Pause widgets#12`. A ticket split into pull requests shows
   `Step 3/4` beside the pill, and its tooltip adds how many have merged. The
   row's mark repeats its state:
 
@@ -512,8 +514,14 @@ button hides.
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. The text labels button,
 next to the density button, puts each such control's name beside its icon,
-and this browser remembers the choice. So far the card's Open full message
-button is one of them.
+and this browser remembers the choice. These controls show only an icon: Ask,
+Launch, Edit layout, density, text labels, theme, layout, Settings and
+Keyboard shortcuts in the top bar, where the tooltips of Ask, Launch, density,
+theme and Keyboard shortcuts also show their shortcut key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
+Open full message and `⋯` More buttons and the dismiss button on a notice;
+and the inspector's Full message button. The card's More menu keeps its words
+and puts an icon beside each item. Status pills keep their words, so a state
+never rests on a glyph or a color alone.
 
 The layout button, next to the theme button, switches between two looks of
 the same board, and this browser remembers the choice. A browser that never
@@ -535,10 +543,12 @@ Addresses from older versions of the page still open the right place:
 Issues in progress, `#tickets-graph` the dependency graph, and `#tickets-done`
 and `#tickets-settled` Finished.
 
-The top bar keeps every button on screen in both layouts. Ask, Edit layout
-and the other labelled buttons drop their labels at 1279 px and below, or at
-1799 px and below while the update or skills button shows. At 640 px and below
-Launch drops its label too, and the density and shortcut buttons hide.
+The top bar keeps every button on screen in both layouts. The update and
+skills buttons drop their labels at 1279 px and below, or at 1799 px and below
+while the update or skills button shows, and at 640 px and below the density and shortcut
+buttons hide. With text labels on, no top bar button drops its label at any
+width, and the top bar wraps its buttons onto more lines when they do not
+fit.
 
 Single-key shortcuts work while no field has focus and no modifier key is
 held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t` switches the

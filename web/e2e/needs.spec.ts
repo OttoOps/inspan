@@ -183,7 +183,7 @@ test("gives the card's Full message a 44px target on the phone", async ({ page }
   expect(box && box.width >= 44 && box.height >= 44).toBe(true);
 });
 
-const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-tip");
+const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-wrap:has(> .nc-full) > .icon-btn-tip");
 
 test("draws the card's Full message as an icon with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
@@ -260,7 +260,7 @@ test("moves an open tooltip below the button when the pane scrolls it to the top
     const scroller = el.closest(".pane-body") as HTMLElement;
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
   });
-  await expect(card(page, "c4").locator(".icon-btn-wrap")).toHaveAttribute("data-tip", "below");
+  await expect(card(page, "c4").locator(".icon-btn-wrap:has(> .nc-full)")).toHaveAttribute("data-tip", "below");
   const [t, area] = await Promise.all([tip.boundingBox(), body.boundingBox()]);
   expect(t && area && t.y).toBeGreaterThanOrEqual(area!.y);
 });
@@ -309,6 +309,69 @@ test("shows the Full message label once text labels are on, after a reload too",
   await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
   await expect(page.getByRole("button", { name: "Show text labels" })).toHaveAttribute("aria-pressed", "true");
   await expect(card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text")).toBeVisible();
+});
+
+test("keeps a long tooltip inside a narrow pane, wrapped", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  const long = gateCards(1).map((c) => ({ ...c, repo: "acme/an-extremely-long-repository-name-for-tooltips", label: "an-extremely-long-repository-name-for-tooltips#10" }));
+  await serveCards(page, long);
+  await slot(page, 300);
+  const more = card(page, "c0").getByRole("button", { name: /^More for / });
+  await more.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(more).toBeFocused();
+  const tip = more.locator("xpath=..").locator(".icon-btn-tip");
+  await expect(tip).toBeVisible();
+  const [t, area] = await Promise.all([tip.boundingBox(), page.locator('[data-pane="needs"] .pane-body').boundingBox()]);
+  expect(t!.x).toBeGreaterThanOrEqual(area!.x);
+  expect(t!.x + t!.width).toBeLessThanOrEqual(area!.x + area!.width);
+  expect(t!.height).toBeGreaterThan(20);
+});
+
+test("puts a wrapped tooltip below the button when its height would not fit above", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  const long = gateCards(6).map((c) => ({ ...c, repo: "acme/an-extremely-long-repository-name-for-tooltips", label: `an-extremely-long-repository-name-for-tooltips#${c.id}` }));
+  await serveCards(page, long);
+  await slot(page, 300);
+  const more = card(page, "c3").getByRole("button", { name: /^More for / });
+  await more.evaluate((el) => {
+    const scroller = el.closest(".pane-body") as HTMLElement;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 34;
+  });
+  await more.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  const tip = more.locator("xpath=..").locator(".icon-btn-tip");
+  await expect(tip).toBeVisible();
+  const [t, area] = await Promise.all([tip.boundingBox(), page.locator('[data-pane="needs"] .pane-body').boundingBox()]);
+  expect(t!.height).toBeGreaterThan(32);
+  expect(t!.y).toBeGreaterThanOrEqual(area!.y);
+});
+
+test("keeps a wrapped tooltip above the button in a short pane when it just fits", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  const long = gateCards(8).map((c) => ({ ...c, repo: "acme/an-extremely-long-repository-name-for-tooltips", label: `an-extremely-long-repository-name-for-tooltips#${c.id}` }));
+  await serveCards(page, long);
+  await page.locator('[data-pane="needs"]').evaluate((p) => {
+    (p as HTMLElement).style.width = "300px";
+    (p as HTMLElement).style.height = "120px";
+  });
+  const more = card(page, "c3").getByRole("button", { name: /^More for / });
+  await more.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(more).toBeFocused();
+  await more.evaluate((el) => {
+    const body = el.closest(".pane-body") as HTMLElement;
+    body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - 45;
+  });
+  const tip = more.locator("xpath=..").locator(".icon-btn-tip");
+  await expect(tip).toBeVisible();
+  const [t, area] = await Promise.all([tip.boundingBox(), page.locator('[data-pane="needs"] .pane-body').boundingBox()]);
+  expect(t!.height).toBeGreaterThan(32);
+  expect(t!.y).toBeGreaterThanOrEqual(area!.y);
+  expect(t!.y + t!.height).toBeLessThanOrEqual(area!.y + area!.height);
 });
 
 async function slot(page: Page, width: number) {

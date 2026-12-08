@@ -92,11 +92,12 @@
 .nc-tail { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .nc-age { color: var(--fg-2); font-size: 13px; line-height: 18px; white-space: nowrap; }
 .nc-more { position: relative; display: inline-flex; }
-.nc-btn.nc-dots { width: 32px; padding: 0; font-size: 16px; }
+.nc-btn.nc-dots { width: 32px; padding: 0; }
+:root[data-labels="on"] .nc-btn.nc-dots { width: auto; padding: 0 8px; }
 .nc-btn.nc-full { width: 32px; margin-left: -8px; padding: 0; }
 :root[data-labels="on"] .nc-btn.nc-full { width: auto; margin-left: -6px; padding: 0 6px; }
 @media (pointer: coarse) {
-  .nc-btn.nc-full { min-width: 44px; min-height: 44px; }
+  .nc-btn.nc-full, .nc-btn.nc-dots, .nc-btn.nc-ic { min-width: 44px; min-height: 44px; }
 }
 .nc-menu {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 20;
@@ -105,10 +106,11 @@
   background: var(--surface); box-shadow: var(--shadow-pop);
 }
 .nc-menu > [role="menuitem"] {
-  display: block; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; border-radius: var(--r-sm);
   background: none; color: var(--fg); font: 13px/18px var(--sans); text-align: left; text-decoration: none;
   white-space: normal; overflow-wrap: anywhere; cursor: pointer;
 }
+.nc-menu > [role="menuitem"] > .ico { color: var(--fg-2); }
 .nc-menu > [role="menuitem"]:is(:hover, :focus-visible) { background: var(--surface-hover); outline: none; }
 .nc-menu > [role="menuitem"]:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .nc-menu > [role="menuitem"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }

@@ -1,7 +1,7 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { cardInstance, cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
-import { Icon } from "../layout/icons";
+import { Icon, type IconName } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
@@ -50,7 +50,7 @@ export function ThreadLink({
 }: {
   href: string;
   label: string;
-  children: string;
+  children: ReactNode;
   role?: "menuitem";
   tabIndex?: number;
   onPicked?: () => void;
@@ -91,7 +91,7 @@ function UndoBar({ until, ms }: { until: number; ms: number }) {
   );
 }
 
-type MenuItem = { key: string; label: string; aria?: string; href?: string; disabled?: boolean; onSelect?: (from: HTMLElement) => void };
+type MenuItem = { key: string; label: string; icon: IconName; aria?: string; href?: string; disabled?: boolean; onSelect?: (from: HTMLElement) => void };
 
 function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
@@ -146,15 +146,15 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
 
   return (
     <span className="nc-more">
-      <button
+      <IconButton
         ref={btn}
-        type="button"
+        icon="more"
+        label="More"
+        name={`More for ${name}`}
         className="nc-btn nc-quiet nc-dots"
-        aria-label={`More for ${name}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? mid : undefined}
-        title="More"
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
@@ -162,14 +162,13 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
             setOpen(true);
           }
         }}
-      >
-        <span aria-hidden="true">⋯</span>
-      </button>
+      />
       {open ? (
         <div ref={menu} id={mid} role="menu" aria-label={`More for ${name}`} className="nc-menu" onKeyDown={keys}>
           {items.map((it) =>
             it.href ? (
               <ThreadLink key={it.key} href={it.href} label={it.aria ?? it.label} role="menuitem" tabIndex={-1} onPicked={() => close(false)}>
+                <Icon name={it.icon} small />
                 {it.label}
               </ThreadLink>
             ) : (
@@ -182,6 +181,7 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
                 aria-disabled={it.disabled ? "true" : undefined}
                 onClick={() => pick(it)}
               >
+                <Icon name={it.icon} small />
                 {it.label}
               </button>
             ),
@@ -379,11 +379,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
 
   const items: MenuItem[] = [
-    { key: "full", label: "Full message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
-    ...(review ? [{ key: "review", label: review.text, aria: `${review.text} for ${name}`, href: review.href }] : []),
-    ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
-    ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
-    { key: "dismiss", label: "Dismiss", aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") },
+    { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
+    ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
+    ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
+    ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
+    { key: "dismiss", label: "Dismiss", icon: "dismiss", aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") },
   ];
 
   const ageText = age(card.at, now) || card.atLocal;
@@ -745,9 +745,7 @@ export function NeedsYou() {
         <p key={n.id} className={`nc-alert is-${n.tone}`} role={n.tone === "fail" ? "alert" : "status"}>
           <Icon name={n.tone === "fail" ? "blocker" : "clear"} small />
           <span className="nc-alert-text">{n.text}</span>
-          <button type="button" className="nc-btn nc-quiet nc-ic" aria-label="Dismiss this notice" onClick={(e) => dismissNotice(e.currentTarget, n.id)}>
-            <Icon name="dismiss" small />
-          </button>
+          <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => dismissNotice(e.currentTarget, n.id)} />
         </p>
       ))}
     </>

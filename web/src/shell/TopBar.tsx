@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
-import { Icon, type IconName } from "../layout/icons";
+import { IconButton } from "../layout/IconButton";
+import type { IconName } from "../layout/icons";
 import type { PrefStorage, Prefs, Skin, ThemePref } from "../theme/prefs";
 import { BrandMark } from "./Brand";
 import { NotifyButton } from "./Notify";
@@ -43,109 +44,83 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
       <div className="tools">
         {composer ? (
           <>
-            <button
+            <IconButton
+              icon="ask"
+              label="Ask"
+              name={composer.unread ? "Ask, an answer is ready" : "Ask"}
+              keys="a"
               className="hbtn ask-btn"
-              type="button"
               data-composer="ask"
               aria-controls="composer"
               aria-expanded={askOpen}
               aria-keyshortcuts="a"
-              aria-label={composer.unread ? "Ask, an answer is ready" : undefined}
               data-unread={composer.unread ? "" : undefined}
-              title="Ask your agent (a)"
               onClick={(e) => composer.toggle("ask", e.currentTarget)}
-            >
-              <Icon name="ask" />
-              <span className="hl">Ask</span>
-            </button>
-            <button
+            />
+            <IconButton
+              icon="launch"
+              label="Launch"
+              keys="l"
               className="hbtn is-go"
-              type="button"
               data-composer="launch"
               aria-controls="composer"
               aria-expanded={launchOpen}
               aria-keyshortcuts="l"
-              title="Launch tickets (l)"
               onClick={(e) => composer.toggle("launch", e.currentTarget)}
-            >
-              <Icon name="launch" />
-              <span>Launch</span>
-            </button>
+            />
           </>
         ) : null}
         {canEdit ? (
-          <button className="hbtn" type="button" aria-pressed={editing} onClick={() => onEditingChange(!editing)}>
-            <Icon name="editLayout" />
-            <span className="hl">Edit layout</span>
-          </button>
+          <IconButton icon="editLayout" label="Edit layout" className="hbtn" aria-pressed={editing} onClick={() => onEditingChange(!editing)} />
         ) : null}
         <UpdateButton storage={storage} />
         <DriftButton />
         <NotifyButton />
-        <button
+        <IconButton
+          icon="density"
+          label="Compact rows"
+          keys="d"
           className="hbtn ib density-btn"
-          type="button"
           aria-pressed={compact}
-          aria-label="Compact rows"
           aria-keyshortcuts="d"
-          title="Compact rows (d)"
           onClick={() => setPrefs({ density: compact ? "comfortable" : "compact" })}
-        >
-          <Icon name="density" />
-        </button>
-        <button
-          className="hbtn ib labels-btn"
-          type="button"
-          aria-pressed={prefs.labels}
-          aria-label="Show text labels"
-          title="Show text labels"
-          onClick={() => setPrefs({ labels: !prefs.labels })}
-        >
-          <Icon name="labels" />
-        </button>
-        <button
+        />
+        <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
+        <IconButton
+          icon={THEME_ICON[prefs.theme]}
+          label={`Theme: ${theme}`}
+          name={`Theme: ${theme}. Switch to ${THEME_WORD[NEXT_THEME[prefs.theme]]}`}
+          keys="t"
           className="hbtn ib"
-          type="button"
-          aria-label={`Theme: ${theme}. Switch to ${THEME_WORD[NEXT_THEME[prefs.theme]]}`}
           aria-keyshortcuts="t"
-          title={`Theme: ${theme} (t)`}
           onClick={() => setPrefs({ theme: NEXT_THEME[prefs.theme] })}
-        >
-          <Icon name={THEME_ICON[prefs.theme]} />
-        </button>
-        <button
+        />
+        <IconButton
+          icon={SKIN_ICON[prefs.skin]}
+          label={`Layout: ${skin}`}
+          name={`Layout: ${skin}. Switch to ${SKIN_WORD[NEXT_SKIN[prefs.skin]]}`}
           className="hbtn ib"
-          type="button"
-          aria-label={`Layout: ${skin}. Switch to ${SKIN_WORD[NEXT_SKIN[prefs.skin]]}`}
-          title={`Layout: ${skin}`}
           onClick={() => setPrefs({ skin: NEXT_SKIN[prefs.skin] })}
-        >
-          <Icon name={SKIN_ICON[prefs.skin]} />
-        </button>
+        />
         {onSettings ? (
-          <button
+          <IconButton
+            icon="settings"
+            label="Settings"
             className="hbtn ib settings-btn"
-            type="button"
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
-            aria-label="Settings"
-            title="Settings"
             onClick={(e) => onSettings(e.currentTarget)}
-          >
-            <Icon name="settings" />
-          </button>
+          />
         ) : null}
-        <button
+        <IconButton
+          icon="keyboard"
+          label="Keyboard shortcuts"
+          keys="?"
           className="hbtn ib keys-btn"
-          type="button"
           aria-haspopup="dialog"
-          aria-label="Keyboard shortcuts"
           aria-keyshortcuts="?"
-          title="Keyboard shortcuts (?)"
           onClick={onShortcuts}
-        >
-          <Icon name="keyboard" />
-        </button>
+        />
       </div>
     </header>
   );

@@ -270,3 +270,50 @@ test.describe("phone", () => {
     await expect(page.locator('[data-card="c1"]')).toBeFocused();
   });
 });
+
+test.describe("icon row actions", () => {
+  test("draws Resume and Close as icons with their names as tooltips, inside the pane", async ({ page, isMobile }) => {
+    test.skip(isMobile, "hovers with a mouse");
+    await open(page);
+    await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    const resume = row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30", exact: true });
+    const close = row(page, "th-gizmo-30").getByRole("button", { name: "Close gizmo#30", exact: true });
+    for (const b of [resume, close]) {
+      await expect(b.locator(".icon-btn-text")).toBeHidden();
+      expect((await b.boundingBox())!.width).toBeLessThanOrEqual(24);
+    }
+    await close.hover();
+    const tip = close.locator("xpath=..").locator(".icon-btn-tip");
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveText("Close gizmo#30");
+    const [t, area] = await Promise.all([tip.boundingBox(), pane(page, "issues").locator(".pane-body").boundingBox()]);
+    expect(t!.x + t!.width).toBeLessThanOrEqual(area!.x + area!.width + 1);
+    await tip.click();
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.mouse.move(0, 0);
+    await close.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await expect(tip).toBeVisible();
+    await tip.click();
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(close).toBeFocused();
+  });
+
+  test("shows the row action words once text labels are on, on 44px touch targets on a phone", async ({ page, isMobile }) => {
+    await open(page);
+    if (isMobile) await page.getByRole("tab", { name: /Issues in progress/ }).click();
+    await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
+    await page.getByRole("button", { name: "Show text labels" }).click();
+    const pause = row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true });
+    await expect(pause.locator(".icon-btn-text")).toHaveText("Pause");
+    await expect(pause.locator(".icon-btn-text")).toBeVisible();
+    if (isMobile) {
+      const r = (await pause.boundingBox())!;
+      expect(Math.min(r.width, r.height)).toBeGreaterThanOrEqual(44);
+    }
+  });
+});

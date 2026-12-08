@@ -39,6 +39,13 @@ const PATHS = {
   stop: "M5 3.5h6a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 11V5A1.5 1.5 0 0 1 5 3.5Z",
   ask: "M2.5 3.5h11v7.5h-6l-3 2.5V11h-2Z",
   launch: "M8 3v10 M3 8h10",
+  pause: "M5.5 3.5v9 M10.5 3.5v9",
+  resume: "M5 3.2 12.5 8 5 12.8Z",
+  close: "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2Z M5.9 5.9l4.2 4.2 M10.1 5.9l-4.2 4.2",
+  retry: "M13 8a5 5 0 1 1-1.5-3.55 M12 1.8v3h-3",
+  drop: "M2.8 4.5h10.4 M6.3 4.5V2.7h3.4v1.8 M4.3 4.5l.7 8.8h6l.7-8.8",
+  more: "M3.6 8h.1 M8 8h.1 M12.4 8h.1",
+  open: "M9 2.5h4.5V7 M13.5 2.5 7.5 8.5 M11.5 9.5v4h-9v-9h4",
 } as const;
 
 export type IconName = keyof typeof PATHS;

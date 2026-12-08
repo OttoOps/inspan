@@ -150,6 +150,15 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 .ix-act:hover, .ix-needs:hover, .ix-more:hover { text-decoration-color: currentColor; }
 .ix-act[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
+.ix-act.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: 24px; height: 24px; border-radius: var(--r-sm); color: var(--fg-2); text-decoration: none;
+}
+.ix-act.icon-btn:hover { background: var(--surface-hover); color: var(--fg); }
+:root[data-labels="on"] .ix-act.icon-btn { width: auto; padding: 0 6px; }
+@media (pointer: coarse) {
+  .ix-act.icon-btn { min-width: 44px; min-height: 44px; }
+}
 .ix-err .ix-act { padding: 0 8px; }
 .ix-age { grid-column: 4; grid-row: 1; min-width: 40px; color: var(--fg-2); font-size: 12px; line-height: 16px; text-align: right; white-space: nowrap; }
 
