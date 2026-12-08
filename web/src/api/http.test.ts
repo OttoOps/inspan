@@ -137,8 +137,9 @@ describe("createBoardApi", () => {
     const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
     await api.state();
     await api.flow();
+    await api.flow(undefined, true);
     await api.usageStats("7d");
-    expect(f.calls.map((x) => x.url)).toEqual(["/api/state", "/api/flow", "/api/usage-stats?window=7d"]);
+    expect(f.calls.map((x) => x.url)).toEqual(["/api/state", "/api/flow", "/api/flow?refresh=1", "/api/usage-stats?window=7d"]);
   });
 
   it("saves and deletes a context with the CSRF header", async () => {

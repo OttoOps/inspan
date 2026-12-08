@@ -297,7 +297,7 @@ export interface VoiceText {
 
 export interface BoardApi {
   state(options?: RequestOptions): Promise<BoardState>;
-  flow(options?: RequestOptions): Promise<FlowView>;
+  flow(options?: RequestOptions, refresh?: boolean): Promise<FlowView>;
   usageStats(window?: UsageWindow, options?: RequestOptions): Promise<UsageStats>;
   models(options?: RequestOptions): Promise<ModelsView>;
   runAction(id: string, act: RunAct): Promise<RunReply>;
@@ -347,7 +347,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
   const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
-    flow: (options) => http.get<FlowView>("/api/flow", options),
+    flow: (options, refresh) => http.get<FlowView>(refresh ? "/api/flow?refresh=1" : "/api/flow", options),
     usageStats: (window = "24h", options) =>
       http.get<UsageStats>(`/api/usage-stats?window=${encodeURIComponent(window)}`, options),
     models: (options) => http.get<ModelsView>("/api/models", options),

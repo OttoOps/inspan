@@ -294,6 +294,25 @@ describe("board store", () => {
     expect(activeTriage(store.getState())).toBeNull();
   });
 
+  it("forces a fresh read for a refresh asked while a passive read is in flight", async () => {
+    let late: (v: FlowView) => void = () => {};
+    const flow = vi.fn<BoardApi["flow"]>(async () => flowView({}));
+    const { store, sources } = setup({ api: { flow } });
+    store.start();
+    sources.last().emit("state", boardState({ rev: 1, flow: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flow.mock.calls).toEqual([[]]);
+    flow.mockImplementationOnce(() => new Promise<FlowView>((r) => (late = r)));
+    const passive = store.refreshFlow();
+    const forced = store.refreshFlow({ force: true });
+    late(flowView({}));
+    await passive;
+    await forced;
+    expect(flow.mock.calls).toEqual([[], [], [undefined, true]]);
+    await store.refreshFlow();
+    expect(flow.mock.calls.at(-1)).toEqual([]);
+  });
+
   it("keeps a saved run state when an older fresh read lands after the action", async () => {
     let late: (v: FlowView) => void = () => {};
     const runAction = vi.fn(async () => ({ run: { id: "r1", state: "paused" } }));

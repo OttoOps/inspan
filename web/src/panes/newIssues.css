@@ -101,7 +101,8 @@ span.ni-cov-b { cursor: default; }
 .ni-btn:hover { border-color: var(--blue); }
 .ni-btn[data-quiet] { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
 .ni-btn[data-quiet]:hover { background: var(--surface-hover); }
-.ni-btn[aria-disabled="true"] { color: var(--fg-2); cursor: progress; }
+.ni-btn[aria-disabled="true"],
+.ni-btn[aria-busy="true"] { color: var(--fg-2); cursor: progress; }
 .ni-err .ni-btn { height: 24px; }
 
 .ni-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
