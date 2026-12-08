@@ -1084,7 +1084,7 @@ describe("board store", () => {
       const fails = store.getState().notices.filter((n) => n.tone === "fail");
       expect(fails).toHaveLength(5);
       expect(fails.map((n) => n.text)).toContain("c0: closed. Your reply was \u201cDeploy v1..v2... #c0\u201d.");
-      expect(store.getState().notices.filter((n) => n.tone === "done").map((n) => n.text)).toEqual(["c9 answered: merge"]);
+      expect(store.getState().notices.filter((n) => n.tone === "done").map((n) => n.text)).toEqual(["widgets#12 answered: merge"]);
       store.dismissNotice(fails[0]!.id);
       expect(store.getState().notices.filter((n) => n.tone === "fail")).toHaveLength(4);
     });
@@ -1094,12 +1094,11 @@ describe("board store", () => {
       const { store, sources } = await live({ answerCard: answer });
       const [a, b] = [card({ id: "c1", token: "t1" }), card({ id: "c2", token: "t2" })];
       sources.last().emit("state", boardState({ rev: 2, cards: [a, b] }));
+      answer.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new ApiError("http", "closed", 409));
       void store.answerCard(a, "merge");
-      await vi.advanceTimersByTimeAsync(5000);
-      answer.mockImplementation(async () => Promise.reject(new ApiError("http", "closed", 409)));
       void store.answerCard(b, "hold");
       await vi.advanceTimersByTimeAsync(5000);
-      expect(store.getState().notices.map((n) => n.text)).toEqual(["c2: closed. Your reply was \u201chold\u201d.", "c1 answered: merge"]);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["c2: closed. Your reply was \u201chold\u201d.", "widgets#12 answered: merge"]);
     });
 
     it("refuses a second send for a card already waiting", async () => {

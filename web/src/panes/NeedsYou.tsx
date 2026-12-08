@@ -8,7 +8,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import type { CardSend } from "../store/store";
+import type { CardSend, Notice } from "../store/store";
 import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
@@ -548,6 +548,51 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   );
 }
 
+function DoneToast({ notice, onDismiss }: { notice: Notice; onDismiss: (btn: HTMLButtonElement, id: number) => void }) {
+  const { id, text, seq } = notice;
+  const lead = notice.lead && text.startsWith(notice.lead) ? notice.lead : text;
+  const said = text.slice(lead.length).trim();
+  const store = useBoardStore();
+  const hover = useRef(false);
+  const focus = useRef(false);
+  const hold = (h: boolean, f: boolean) => {
+    const was = hover.current || focus.current;
+    hover.current = h;
+    focus.current = f;
+    if (was !== (h || f)) store.holdNotice(id, h || f);
+  };
+  useEffect(() => () => store.holdNotice(id, false), [store, id]);
+  return (
+    <p
+      className="nc-alert nc-toast is-done"
+      role="status"
+      onPointerEnter={() => hold(true, focus.current)}
+      onPointerLeave={() => hold(false, focus.current)}
+      onFocus={() => hold(hover.current, true)}
+      onBlur={(e) => hold(hover.current, e.currentTarget.contains(e.relatedTarget as Node | null))}
+    >
+      <span className="nc-toast-main">
+        <Icon name="clear" small />
+        <span key={seq} className="nc-alert-text">
+          {lead}
+          {said ? (
+            <>
+              {" "}
+              <span className="nc-toast-said">{said}</span>
+            </>
+          ) : null}
+        </span>
+      </span>
+      <span className="nc-toast-acts">
+        <a className="nc-toast-link" href="#activity">
+          Activity &amp; Settled
+        </a>
+        <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => onDismiss(e.currentTarget, id)} />
+      </span>
+    </p>
+  );
+}
+
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -741,13 +786,22 @@ export function NeedsYou() {
           {heldWord}
         </button>
       ) : null}
-      {notices.map((n) => (
-        <p key={n.id} className={`nc-alert is-${n.tone}`} role={n.tone === "fail" ? "alert" : "status"}>
-          <Icon name={n.tone === "fail" ? "blocker" : "clear"} small />
-          <span className="nc-alert-text">{n.text}</span>
-          <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => dismissNotice(e.currentTarget, n.id)} />
-        </p>
-      ))}
+      {notices
+        .filter((n) => n.tone === "fail")
+        .map((n) => (
+          <p key={n.id} className="nc-alert is-fail" role="alert">
+            <Icon name="blocker" small />
+            <span className="nc-alert-text">{n.text}</span>
+            <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => dismissNotice(e.currentTarget, n.id)} />
+          </p>
+        ))}
+      <div className="nc-toast-dock">
+        {notices
+          .filter((n) => n.tone === "done")
+          .map((n) => (
+            <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
+          ))}
+      </div>
     </>
   );
 

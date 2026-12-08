@@ -816,6 +816,115 @@ describe("Needs you pane", () => {
     expect(second).toHaveFocus();
   });
 
+  const answered = async (over: Parameters<typeof card>[0] = {}) => {
+    const m = await mount(boardState({ cards: [card(over)] }));
+    await m.user.click(screen.getByRole("button", { name: /^merge, reply to c1/ }));
+    await tick(5000);
+    return { ...m, toast: () => document.querySelector<HTMLElement>(".nc-toast") };
+  };
+
+  it("fades a done notice about five seconds after it appears and links to Activity & Settled", async () => {
+    const { toast } = await answered();
+    const note = toast();
+    expect(note).toHaveTextContent("widgets#12 answered: merge");
+    expect(note).toHaveAttribute("role", "status");
+    expect(within(note!).getByRole("link", { name: "Activity & Settled" })).toHaveAttribute("href", "#activity");
+    await tick(4900);
+    expect(toast()).toBeVisible();
+    await tick(200);
+    expect(toast()).toBeFalsy();
+  });
+
+  it.each([null, "ask"])("names the card id in a done notice when the card has no ticket, labeled %s", async (label) => {
+    const loose = card({ ticket: null, label });
+    const { store } = await mount(boardState({ cards: [loose] }));
+    act(() => void store.dismissCard(loose));
+    await tick(5000);
+    expect(document.querySelector(".nc-toast")).toHaveTextContent("c1 dismissed.");
+  });
+
+  it.each(["BUG-123", "another/widgets#10"])("names the ticket %s in a done notice as the board labels it", async (label) => {
+    const { toast } = await answered({ label });
+    expect(toast()).toHaveTextContent(`${label} answered: merge`);
+  });
+
+  it("counts a repeated identical confirmation and puts new text in the status region", async () => {
+    const { user } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(1000);
+    await user.click(screen.getByRole("button", { name: "merge, reply to c2 widgets#12" }));
+    await tick(4500);
+    const first = document.querySelector(".nc-toast .nc-alert-text");
+    expect(first).toHaveTextContent(/^widgets#12 answered: merge$/);
+    await tick(1000);
+    const again = document.querySelector(".nc-toast .nc-alert-text");
+    expect(again).toHaveTextContent(/^widgets#12 answered: merge \(2\)$/);
+    expect(again).not.toBe(first);
+  });
+
+  it("updates a held done notice in place, keeping focus in it, when another reply lands", async () => {
+    const { user } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", label: "widgets#13", at: "2026-12-01T10:10:00Z" })] }));
+    const toast = () => document.querySelector<HTMLElement>(".nc-toast");
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(1000);
+    await user.click(screen.getByRole("button", { name: "hold, reply to c2 widgets#13" }));
+    await tick(4500);
+    const link = within(toast()!).getByRole("link", { name: "Activity & Settled" });
+    act(() => link.focus());
+    await tick(1000);
+    expect(toast()).toHaveTextContent("widgets#13 answered: hold");
+    expect(link).toHaveFocus();
+    await tick(20000);
+    expect(toast()).toBeVisible();
+  });
+
+  it("holds a done notice while the pointer is over it and fades it five seconds after the pointer leaves", async () => {
+    const { user, toast } = await answered();
+    await tick(3000);
+    await user.hover(toast()!);
+    await tick(20000);
+    expect(toast()).toBeVisible();
+    await user.unhover(toast()!);
+    await tick(4900);
+    expect(toast()).toBeVisible();
+    await tick(200);
+    expect(toast()).toBeFalsy();
+  });
+
+  it("holds a done notice while focus is inside it and fades it five seconds after focus leaves", async () => {
+    const { toast } = await answered();
+    await tick(3000);
+    const link = within(toast()!).getByRole("link", { name: "Activity & Settled" });
+    act(() => link.focus());
+    await tick(20000);
+    act(() => within(toast()!).getByRole("button", { name: "Dismiss this notice" }).focus());
+    await tick(20000);
+    expect(toast()).toBeVisible();
+    act(() => screen.getByRole("article").focus());
+    await tick(4900);
+    expect(toast()).toBeVisible();
+    await tick(200);
+    expect(toast()).toBeFalsy();
+  });
+
+  it("closes a done notice at once from its X", async () => {
+    const { user, toast } = await answered();
+    await user.click(within(toast()!).getByRole("button", { name: "Dismiss this notice" }));
+    expect(toast()).toBeFalsy();
+  });
+
+  it("keeps a fail notice until it is dismissed", async () => {
+    const answerCard = vi.fn<BoardApi["answerCard"]>(async () => Promise.reject(new ApiError("http", "the ticket is closed", 409)));
+    const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await tick(120000);
+    const x = screen.getByRole("button", { name: "Dismiss this notice" });
+    expect(x.closest("p")).toHaveTextContent("c1: the ticket is closed.");
+    await user.click(x);
+    expect(screen.queryByRole("button", { name: "Dismiss this notice" })).not.toBeInTheDocument();
+  });
+
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {
     const { user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
@@ -844,7 +953,7 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("article")).toHaveFocus();
     await act(async () => finish({ ok: true }));
     expect(screen.getByText("Sent \u201cmerge\u201d to widgets#12. Waiting for the ticket.")).toBeInTheDocument();
-    expect(screen.getByText("c1 answered: merge")).toBeVisible();
+    expect(document.querySelector(".nc-toast .nc-alert-text")).toHaveTextContent("widgets#12 answered: merge");
   });
 
   it("returns focus to the reply when a send fails under the focused status", async () => {
@@ -920,7 +1029,7 @@ describe("Needs you pane", () => {
     await emit(boardState({ rev: 3, cards: [card({ id: "c2", token: "t2" })] }));
     await user.click(screen.getByRole("button", { name: "merge, reply to c2 widgets#12" }));
     await tick(5000);
-    expect(screen.getByText("c2 answered: merge")).toBeVisible();
+    expect(document.querySelector(".nc-toast .nc-alert-text")).toHaveTextContent("widgets#12 answered: merge");
     expect(screen.getByRole("alert")).toHaveTextContent("the ticket is closed");
   });
 

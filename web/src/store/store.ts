@@ -62,6 +62,7 @@ export const PROBE_TIMEOUT_MS = 5000;
 export const STREAM_SILENCE_MS = 55000;
 export const ISSUE_LAND_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
+export const DONE_NOTICE_MS = 5000;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
 export const MODELS_RETRY_MS = 30000;
@@ -116,6 +117,8 @@ export interface Notice {
   readonly id: number;
   readonly tone: "fail" | "done";
   readonly text: string;
+  readonly lead?: string;
+  readonly seq?: number;
 }
 
 const empty = <T>(): Snapshot<T> => ({ data: null, at: null, error: null, loading: false });
@@ -228,6 +231,7 @@ export interface BoardStore {
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
   undo(key: string): boolean;
   dismissNotice(id: number): void;
+  holdNotice(id: number, held: boolean): void;
   draft(key: string): string;
   setDraft(key: string, value: string): void;
   openThread(href: string): boolean;
@@ -331,6 +335,9 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const settled = new Map<string, CardSend>();
   const drafts = new Map<string, string>();
   let noticeSeq = 0;
+  const fading = new Map<number, ReturnType<typeof setTimeout>>();
+  const holding = new Set<number>();
+  let lastDone = { text: "", times: 0 };
 
   function sendsNow(): CardSend[] {
     const live = undo.entries().flatMap((entry): CardSend[] => {
@@ -342,9 +349,39 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     return [...live, ...[...settled.values()].filter((s) => !waiting.has(s.key))];
   }
 
-  function notify(tone: Notice["tone"], text: string): void {
-    const kept = tone === "done" ? state.notices.filter((n) => n.tone === "fail") : state.notices;
-    set({ notices: [{ id: ++noticeSeq, tone, text }, ...kept] });
+  function notify(tone: Notice["tone"], text: string, lead = text): void {
+    if (tone === "fail") {
+      set({ notices: [{ id: ++noticeSeq, tone, text }, ...state.notices] });
+      return;
+    }
+    const shown = state.notices.find((n) => n.tone === "done");
+    const id = shown?.id ?? ++noticeSeq;
+    lastDone = { text, times: shown && lastDone.text === text ? lastDone.times + 1 : 1 };
+    const said = lastDone.times > 1 ? `${text} (${lastDone.times})` : text;
+    set({ notices: [{ id, tone, text: said, lead, seq: ++noticeSeq }, ...state.notices.filter((n) => n.tone === "fail")] });
+    if (!holding.has(id)) fadeLater(id);
+  }
+
+  function stopFade(id: number): void {
+    clearTimeout(fading.get(id));
+    fading.delete(id);
+  }
+
+  function fadeLater(id: number): void {
+    stopFade(id);
+    fading.set(
+      id,
+      setTimeout(() => {
+        fading.delete(id);
+        dropNotice(id);
+      }, DONE_NOTICE_MS),
+    );
+  }
+
+  function dropNotice(id: number): void {
+    stopFade(id);
+    holding.delete(id);
+    if (state.notices.some((n) => n.id === id)) set({ notices: state.notices.filter((n) => n.id !== id) });
   }
 
   function dropSuperseded(board: BoardState): void {
@@ -382,6 +419,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     stopFlowPoll();
     settled.clear();
     undo.clear();
+    for (const id of [...fading.keys()]) stopFade(id);
+    holding.clear();
     set({ connection: "auth", auth: error, retryAt: null, notices: [] });
   }
 
@@ -720,19 +759,24 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       const meta = waiting.get(key);
       waiting.delete(key);
       if (o.status === "failed") handleError(o.error);
-      if (meta && state.connection !== "auth") settle(key, meta, o);
+      if (meta && state.connection !== "auth") settle(key, meta, o, noticeName(card));
       set({ sends: sendsNow() });
       return o;
     });
   }
 
-  function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string }, o: UndoOutcome): void {
+  function noticeName(card: PlacedCard): string {
+    return (card.ticket && card.label) || card.id;
+  }
+
+  function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string }, o: UndoOutcome, name: string): void {
     const reply = meta.kind === "answer" ? ` Your reply was \u201c${meta.text}\u201d.` : "";
     const present = state.board?.cards.some((c) => cardKey(c) === key) ?? false;
     if (o.status === "sent") {
       if (present) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
       if (meta.kind === "answer" && drafts.get(key)?.trim() === meta.text) drafts.delete(key);
-      notify("done", meta.kind === "dismiss" ? `${meta.id} dismissed.` : `${meta.id} answered: ${meta.text}`);
+      if (meta.kind === "dismiss") notify("done", `${name} dismissed.`);
+      else notify("done", `${name} answered: ${meta.text}`, `${name} answered:`);
     } else if (o.status === "failed") {
       const error = isApiError(o.error) ? o.error.message : String(o.error);
       if (present) settled.set(key, { key, ...meta, phase: "failed", ms: 0, until: 0, error });
@@ -872,7 +916,16 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
     dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),
     undo: (key) => undo.cancel(key),
-    dismissNotice: (id) => set({ notices: state.notices.filter((n) => n.id !== id) }),
+    dismissNotice: dropNotice,
+    holdNotice(id, held) {
+      if (held) {
+        holding.add(id);
+        stopFade(id);
+        return;
+      }
+      holding.delete(id);
+      if (state.notices.some((n) => n.id === id && n.tone === "done")) fadeLater(id);
+    },
     draft: (key) => drafts.get(key) ?? "",
     setDraft(key, value) {
       if (value) drafts.set(key, value);
