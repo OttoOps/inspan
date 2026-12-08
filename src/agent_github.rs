@@ -48,37 +48,54 @@ fn host_kind(authority: &str, ssh: bool) -> Host {
     }
 }
 
-fn spec_path(spec: &str) -> (String, bool) {
+struct SpecPath {
+    path: String,
+    ssh: bool,
+    hosted: bool,
+}
+
+fn spec_path(spec: &str) -> SpecPath {
     if let Some((scheme, rest)) = spec.split_once("://") {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-        return (format!("{host}/{path}"), scheme.eq_ignore_ascii_case("ssh"));
+        return SpecPath { path: format!("{host}/{path}"), ssh: scheme.eq_ignore_ascii_case("ssh"), hosted: true };
     }
     match spec.split_once(':') {
-        Some((authority, path)) if !authority.contains('/') => {
+        Some((authority, path)) if !authority.contains('/') && !is_drive(authority) => {
             let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-            (format!("{host}/{path}"), true)
+            SpecPath { path: format!("{host}/{path}"), ssh: true, hosted: true }
         }
-        _ => (spec.to_string(), false),
+        _ => SpecPath { path: spec.to_string(), ssh: false, hosted: false },
     }
 }
 
+fn is_drive(authority: &str) -> bool {
+    authority.len() == 1 && authority.chars().all(|c| c.is_ascii_alphabetic())
+}
+
 fn spec_host(spec: &str) -> Option<Host> {
-    let (rest, ssh) = spec_path(spec.trim());
-    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
+    let SpecPath { path, ssh, hosted } = spec_path(spec.trim());
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
     match parts.as_slice() {
+        [host, _, ..] if hosted => Some(host_kind(host, ssh)),
         [_, _] => Some(Host::GitHub),
         [host, _, _, ..] => Some(host_kind(host, ssh)),
         _ => None,
     }
 }
 
+fn remote_owner(url: &str) -> Target {
+    if spec_path(url.trim()).hosted { repo_spec_owner(url) } else { Target::Unknown }
+}
+
 pub fn repo_spec_owner(spec: &str) -> Target {
     let spec = spec.trim();
-    let (rest, _) = spec_path(spec);
-    let parts: Vec<&str> = rest.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
+    let SpecPath { path, hosted, .. } = spec_path(spec);
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').filter(|p| !p.is_empty()).collect();
     let (owner, name) = match parts.as_slice() {
-        [owner, name] | [_, owner, name, ..] => (*owner, *name),
+        [owner, name] if !hosted => (*owner, *name),
+        [_, owner, name, ..] => (*owner, *name),
+        [_, _] => return if spec_host(spec) == Some(Host::Other) { Target::Elsewhere } else { Target::Unknown },
         _ => return Target::Unknown,
     };
     match spec_host(spec) {
@@ -290,8 +307,7 @@ pub fn host_elsewhere(args: &[String]) -> bool {
     })
 }
 
-const ROUTED_COMMANDS: &[&str] =
-    &["api", "cache", "discussion", "issue", "label", "pr", "release", "repo", "run", "workflow"];
+const ROUTED_COMMANDS: &[&str] = &["api", "cache", "issue", "label", "pr", "release", "repo", "run", "workflow"];
 
 const ROUTED_REPO_COMMANDS: &[&str] = &[
     "archive",
@@ -344,39 +360,147 @@ const BOOL_FLAGS: &[&str] = &[
 pub fn alias_keys(config: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut inside = false;
+    let mut block: Option<(usize, Vec<&str>)> = None;
     for line in config.lines() {
         let trimmed = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if let Some((key_indent, lines)) = &mut block {
+            if trimmed.is_empty() || indent > *key_indent {
+                lines.push(line);
+                continue;
+            }
+            keys.push(block_text(lines));
+            block = None;
+        }
         if trimmed.is_empty() {
             continue;
         }
-        if !line.starts_with([' ', '\t']) {
+        if indent == 0 {
             inside = trimmed == "aliases:";
             continue;
         }
-        if inside
-            && !trimmed.starts_with('#')
-            && let Some(key) = yaml_key(trimmed)
-        {
-            keys.push(key);
+        if !inside {
+            continue;
         }
+        match trimmed.strip_prefix("? ").map(str::trim_start) {
+            Some(explicit) if explicit.starts_with(['|', '>']) => block = Some((indent, Vec::new())),
+            Some(explicit) => keys.extend(yaml_key(explicit, true)),
+            None if trimmed.starts_with(['#', ':']) => {}
+            None => keys.extend(yaml_key(trimmed, false)),
+        }
+    }
+    if let Some((_, lines)) = block {
+        keys.push(block_text(&lines));
     }
     keys
 }
 
-fn yaml_key(line: &str) -> Option<String> {
-    if let Some(quote) = line.chars().next().filter(|c| *c == '\'' || *c == '"') {
-        let end = line[1..].find(quote)? + 1;
-        return Some(line[1..end].to_string());
+fn block_text(lines: &[&str]) -> String {
+    let content = lines.iter().filter(|l| !l.trim().is_empty());
+    let cut = content.map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+    let text: Vec<&str> = lines.iter().map(|l| l.get(cut..).unwrap_or_default()).collect();
+    text.join("\n").trim_end_matches('\n').to_string()
+}
+
+fn yaml_key(line: &str, explicit: bool) -> Option<String> {
+    let mut chars = line.chars();
+    match chars.next()? {
+        '\'' => {
+            let mut key = String::new();
+            loop {
+                match chars.next()? {
+                    '\'' if chars.clone().next() == Some('\'') => key.push(chars.next()?),
+                    '\'' => return Some(key),
+                    c => key.push(c),
+                }
+            }
+        }
+        '"' => {
+            let mut key = String::new();
+            loop {
+                match chars.next()? {
+                    '"' => return Some(key),
+                    '\\' => key.push(yaml_escape(&mut chars)?),
+                    c => key.push(c),
+                }
+            }
+        }
+        _ if explicit => Some(line.trim().to_string()),
+        _ => {
+            let end = line.find(": ").or_else(|| line.strip_suffix(':').map(str::len))?;
+            Some(line[..end].trim().to_string())
+        }
     }
-    let end = line.find(": ").or_else(|| line.strip_suffix(':').map(str::len))?;
-    Some(line[..end].trim().to_string())
+}
+
+fn yaml_escape(chars: &mut std::str::Chars) -> Option<char> {
+    let hex = |chars: &mut std::str::Chars, n: usize| {
+        let digits: String = chars.by_ref().take(n).collect();
+        u32::from_str_radix(&digits, 16).ok().filter(|_| digits.len() == n).and_then(char::from_u32)
+    };
+    Some(match chars.next()? {
+        '0' => '\0',
+        'a' => '\x07',
+        'b' => '\x08',
+        't' | '\t' => '\t',
+        'n' => '\n',
+        'v' => '\x0b',
+        'f' => '\x0c',
+        'r' => '\r',
+        'e' => '\x1b',
+        'N' => '\u{85}',
+        '_' => '\u{a0}',
+        'L' => '\u{2028}',
+        'P' => '\u{2029}',
+        'x' => hex(chars, 2)?,
+        'u' => hex(chars, 4)?,
+        'U' => hex(chars, 8)?,
+        c => c,
+    })
+}
+
+fn shell_words(key: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = key.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
+            '#' if word.is_none() => {
+                chars.by_ref().find(|c| *c == '\n');
+            }
+            '\\' => word.get_or_insert_default().extend(chars.next()),
+            '\'' => word.get_or_insert_default().extend(chars.by_ref().take_while(|c| *c != '\'')),
+            '"' => {
+                let w = word.get_or_insert_default();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => w.extend(chars.next()),
+                        c => w.push(c),
+                    }
+                }
+            }
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+fn alias_words(key: &str) -> Vec<String> {
+    let mut words = shell_words(key);
+    if let Some(last) = words.last_mut() {
+        last.truncate(last.find(' ').unwrap_or(last.len()));
+    }
+    words
 }
 
 pub fn alias_command(args: &[String], aliases: &[String]) -> bool {
     let pos = positionals(args);
     aliases.iter().any(|key| {
-        let words: Vec<&str> = key.split_whitespace().collect();
-        !words.is_empty() && pos.len() >= words.len() && pos[..words.len()] == words[..]
+        let words = alias_words(key);
+        !words.is_empty() && pos.len() >= words.len() && pos.iter().zip(&words).all(|(p, w)| p == w)
     })
 }
 
@@ -388,12 +512,34 @@ fn gh_aliases() -> Vec<String> {
     dir.and_then(|d| std::fs::read_to_string(d.join("config.yml")).ok()).map_or_else(Vec::new, |c| alias_keys(&c))
 }
 
-pub fn own_login_command(args: &[String]) -> bool {
-    match positionals(args).first() {
-        Some(&"repo") => positionals(args).get(1).is_some_and(|c| !ROUTED_REPO_COMMANDS.contains(c)),
-        Some(command) => !ROUTED_COMMANDS.contains(command),
-        None => false,
+fn opens_browser(args: &[String]) -> bool {
+    let mut positional = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        positional |= a == "--";
+        let shorthands = a.strip_prefix('-').filter(|s| !s.starts_with('-')).unwrap_or_default();
+        if a == "--web" || a.starts_with("--web=") || shorthands.split('R').next().is_some_and(|s| s.contains('w')) {
+            return true;
+        }
+        if !positional && a.starts_with("--") && VALUE_FLAGS.contains(&a) {
+            i += 1;
+        }
+        i += 1;
     }
+    false
+}
+
+pub fn own_login_command(args: &[String]) -> bool {
+    let pos = positionals(args);
+    opens_browser(args)
+        || match pos.as_slice() {
+            ["repo", command, ..] => !ROUTED_REPO_COMMANDS.contains(command),
+            ["repo"] => false,
+            ["label", "clone", ..] => true,
+            [command, ..] => !ROUTED_COMMANDS.contains(command),
+            [] => false,
+        }
 }
 
 fn unsized_flag(arg: &str) -> bool {
@@ -509,9 +655,13 @@ fn url_repo(arg: &str, kinds: &[&str]) -> Option<Target> {
     }
 }
 
-fn git_out(args: &[&str]) -> Option<String> {
+fn git_lines(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).stdin(std::process::Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn git_out(args: &[&str]) -> Option<String> {
+    git_lines(args).map(|s| s.trim().to_string())
 }
 
 fn remote_rank(name: &str) -> u8 {
@@ -536,13 +686,14 @@ pub fn cwd_owner() -> Target {
     if remotes.is_empty() {
         return Target::Unknown;
     }
-    if remotes.iter().any(|(_, url)| {
-        matches!(spec_host(url), Some(Host::Lookalike) | None) || repo_spec_owner(url) == Target::Unknown
-    }) {
+    if remotes
+        .iter()
+        .any(|(_, url)| matches!(spec_host(url), Some(Host::Lookalike) | None) || remote_owner(url) == Target::Unknown)
+    {
         return Target::Elsewhere;
     }
     let mut remotes: Vec<(String, Target)> =
-        remotes.into_iter().map(|(name, url)| (name, repo_spec_owner(&url))).collect();
+        remotes.into_iter().map(|(name, url)| (name, remote_owner(&url))).collect();
     remotes.retain(|(_, t)| matches!(t, Target::Repo { .. }));
     remotes.sort_by(|(a, _), (b, _)| remote_rank(a).cmp(&remote_rank(b)).then_with(|| a.cmp(b)));
     let marks = git_out(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]).unwrap_or_default();
@@ -572,8 +723,11 @@ pub fn checkout_owner() -> Target {
     for remote in names.lines().map(str::trim).filter(|n| !n.is_empty()) {
         for args in [&["remote", "get-url", "--all", remote][..], &["remote", "get-url", "--push", "--all", remote][..]]
         {
-            for url in git_out(args).unwrap_or_default().lines() {
-                if let Target::Repo { owner, name } = repo_spec_owner(url) {
+            for url in git_lines(args).unwrap_or_default().lines() {
+                if !spec_path(url.trim()).hosted {
+                    return Target::Unknown;
+                }
+                if let Target::Repo { owner, name } = remote_owner(url) {
                     owners.push(owner.to_ascii_lowercase());
                     repos.push(name.map(|n| n.to_ascii_lowercase()));
                 }
