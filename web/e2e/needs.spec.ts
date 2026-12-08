@@ -494,3 +494,30 @@ test.describe("container reflow", () => {
     }
   });
 });
+
+test("shows a done notice over the cards, then fades it, without moving a card", async ({ page }) => {
+  await serveCards(page, gateCards(4));
+  const tiles = page.locator("article.nc");
+  await expect(tiles).toHaveCount(4);
+  const spots = () =>
+    tiles.evaluateAll((els) =>
+      els.map((el) => {
+        const body = el.closest(".pane-body") as HTMLElement;
+        const at = el.getBoundingClientRect();
+        const frame = body.getBoundingClientRect();
+        return [el.getAttribute("data-card"), Math.round(at.left - frame.left), Math.round(at.top - frame.top + body.scrollTop)];
+      }),
+    );
+  const last = tiles.last();
+  const before = await spots();
+
+  await last.getByRole("button", { name: /^merge, reply to / }).click();
+  await page.mouse.move(0, 0);
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#\d+ answered: merge/, { timeout: 8000 });
+  await expect(toast.getByRole("link", { name: "Activity & Settled" })).toHaveAttribute("href", "#activity");
+  expect(await spots()).toEqual(before);
+
+  await expect(toast).toBeHidden({ timeout: 8000 });
+  expect(await spots()).toEqual(before);
+});
