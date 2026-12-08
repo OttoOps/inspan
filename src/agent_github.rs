@@ -175,13 +175,13 @@ const VALUE_FLAGS: &[&str] = &[
     "--remove-topic",
 ];
 
-pub fn positionals(args: &[String]) -> Vec<&str> {
+fn positional_indices(args: &[String]) -> Vec<usize> {
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
         if a == "--" {
-            out.extend(args[i + 1..].iter().map(String::as_str));
+            out.extend(i + 1..args.len());
             break;
         }
         if a.starts_with('-') && a.len() > 1 {
@@ -189,11 +189,15 @@ pub fn positionals(args: &[String]) -> Vec<&str> {
                 i += 1;
             }
         } else {
-            out.push(a);
+            out.push(i);
         }
         i += 1;
     }
     out
+}
+
+pub fn positionals(args: &[String]) -> Vec<&str> {
+    positional_indices(args).into_iter().map(|i| args[i].as_str()).collect()
 }
 
 fn repo_argument(args: &[String]) -> Target {
@@ -357,126 +361,113 @@ const BOOL_FLAGS: &[&str] = &[
     "--yes",
 ];
 
-pub fn alias_keys(config: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut inside = false;
-    let mut block: Option<(usize, Vec<&str>)> = None;
-    for line in config.lines() {
-        let trimmed = line.trim();
-        let indent = line.len() - line.trim_start().len();
-        if let Some((key_indent, lines)) = &mut block {
-            if trimmed.is_empty() || indent > *key_indent {
-                lines.push(line);
-                continue;
-            }
-            keys.push(block_text(lines));
-            block = None;
-        }
-        if trimmed.is_empty() {
-            continue;
-        }
-        if indent == 0 {
-            inside = trimmed == "aliases:";
-            continue;
-        }
-        if !inside {
-            continue;
-        }
-        match trimmed.strip_prefix("? ").map(str::trim_start) {
-            Some(explicit) if explicit.starts_with(['|', '>']) => block = Some((indent, Vec::new())),
-            Some(explicit) => keys.extend(yaml_key(explicit, true)),
-            None if trimmed.starts_with(['#', ':']) => {}
-            None => keys.extend(yaml_key(trimmed, false)),
-        }
-    }
-    if let Some((_, lines)) = block {
-        keys.push(block_text(&lines));
-    }
-    keys
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhKind {
+    Command,
+    Alias,
+    ShellAlias,
+    Extension,
 }
 
-fn block_text(lines: &[&str]) -> String {
-    let content = lines.iter().filter(|l| !l.trim().is_empty());
-    let cut = content.map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
-    let text: Vec<&str> = lines.iter().map(|l| l.get(cut..).unwrap_or_default()).collect();
-    text.join("\n").trim_end_matches('\n').to_string()
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GhCommand {
+    pub path: Vec<String>,
+    pub kind: GhKind,
+    pub aliases: Vec<String>,
 }
 
-fn yaml_key(line: &str, explicit: bool) -> Option<String> {
-    let mut chars = line.chars();
-    match chars.next()? {
-        '\'' => {
-            let mut key = String::new();
-            loop {
-                match chars.next()? {
-                    '\'' if chars.clone().next() == Some('\'') => key.push(chars.next()?),
-                    '\'' => return Some(key),
-                    c => key.push(c),
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let (hashes, rest) = line.split_once(' ')?;
+    (hashes.len() >= 2 && hashes.bytes().all(|b| b == b'#')).then(|| (hashes.len() - 1, rest))
+}
+
+pub fn gh_reference(text: &str) -> Option<Vec<GhCommand>> {
+    let mut commands: Vec<GhCommand> = Vec::new();
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line == "Aliases" {
+            let list = lines.by_ref().find(|l| !l.trim().is_empty())?;
+            let command = commands.last_mut()?;
+            for entry in list.trim().split(", ") {
+                let alias = entry.rsplit(' ').next().filter(|a| !a.is_empty())?;
+                if !command.aliases.iter().any(|a| a == alias) {
+                    command.aliases.push(alias.to_string());
                 }
             }
+            continue;
         }
-        '"' => {
-            let mut key = String::new();
-            loop {
-                match chars.next()? {
-                    '"' => return Some(key),
-                    '\\' => key.push(yaml_escape(&mut chars)?),
-                    c => key.push(c),
-                }
-            }
+        let Some((depth, rest)) = heading(line) else { continue };
+        let mut words = rest.split(' ');
+        if words.next() != Some("gh") {
+            return None;
         }
-        _ if explicit => Some(line.trim().to_string()),
-        _ => {
-            let end = line.find(": ").or_else(|| line.strip_suffix(':').map(str::len))?;
-            Some(line[..end].trim().to_string())
+        let path: Vec<String> = words.take(depth).map(str::to_string).collect();
+        if path.len() < depth || path.iter().any(String::is_empty) {
+            return None;
+        }
+        if depth > 1 && !commands.iter().any(|c| c.path == path[..depth - 1]) {
+            return None;
+        }
+        while lines.peek().is_some_and(|l| l.trim().is_empty()) {
+            lines.next();
+        }
+        let short = lines.next_if(|l| heading(l).is_none() && *l != "Aliases").unwrap_or_default();
+        let kind = if short.starts_with("Alias for \"") {
+            GhKind::Alias
+        } else if short.starts_with("Shell alias for \"") {
+            GhKind::ShellAlias
+        } else if short.starts_with("Extension ") {
+            GhKind::Extension
+        } else {
+            GhKind::Command
+        };
+        commands.push(GhCommand { path, kind, aliases: Vec::new() });
+    }
+    commands.iter().any(|c| c.path == ["pr", "view"] && c.kind == GhKind::Command).then_some(commands)
+}
+
+pub fn gh_alias_list(text: &str) -> Option<Vec<(String, String)>> {
+    use saphyr_parser::{Event, Parser};
+    let mut scalars = Vec::new();
+    let mut depth = 0;
+    for event in Parser::new_from_str(text) {
+        match event.ok()?.0 {
+            Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentStart(_) | Event::DocumentEnd => {}
+            Event::MappingStart(0, None) if depth == 0 => depth = 1,
+            Event::MappingEnd if depth == 1 => depth = 2,
+            Event::Scalar(value, _, 0, None) if depth == 1 => scalars.push(value.into_owned()),
+            _ => return None,
         }
     }
+    Some(scalars.chunks(2).filter_map(|p| Some((p.first()?.clone(), p.get(1)?.clone()))).collect())
 }
 
-fn yaml_escape(chars: &mut std::str::Chars) -> Option<char> {
-    let hex = |chars: &mut std::str::Chars, n: usize| {
-        let digits: String = chars.by_ref().take(n).collect();
-        u32::from_str_radix(&digits, 16).ok().filter(|_| digits.len() == n).and_then(char::from_u32)
-    };
-    Some(match chars.next()? {
-        '0' => '\0',
-        'a' => '\x07',
-        'b' => '\x08',
-        't' | '\t' => '\t',
-        'n' => '\n',
-        'v' => '\x0b',
-        'f' => '\x0c',
-        'r' => '\r',
-        'e' => '\x1b',
-        'N' => '\u{85}',
-        '_' => '\u{a0}',
-        'L' => '\u{2028}',
-        'P' => '\u{2029}',
-        'x' => hex(chars, 2)?,
-        'u' => hex(chars, 4)?,
-        'U' => hex(chars, 8)?,
-        c => c,
-    })
-}
-
-fn shell_words(key: &str) -> Vec<String> {
+fn shell_words(text: &str) -> Option<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
-    let mut chars = key.chars();
+    let mut chars = text.chars();
     while let Some(c) = chars.next() {
         match c {
             ' ' | '\t' | '\r' | '\n' => words.extend(word.take()),
             '#' if word.is_none() => {
                 chars.by_ref().find(|c| *c == '\n');
             }
-            '\\' => word.get_or_insert_default().extend(chars.next()),
-            '\'' => word.get_or_insert_default().extend(chars.by_ref().take_while(|c| *c != '\'')),
+            '\\' => word.get_or_insert_default().push(chars.next()?),
+            '\'' => {
+                let w = word.get_or_insert_default();
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => w.push(c),
+                    }
+                }
+            }
             '"' => {
                 let w = word.get_or_insert_default();
-                while let Some(c) = chars.next() {
-                    match c {
+                loop {
+                    match chars.next()? {
                         '"' => break,
-                        '\\' => w.extend(chars.next()),
+                        '\\' => w.push(chars.next()?),
                         c => w.push(c),
                     }
                 }
@@ -485,31 +476,158 @@ fn shell_words(key: &str) -> Vec<String> {
         }
     }
     words.extend(word);
-    words
+    Some(words)
 }
 
-fn alias_words(key: &str) -> Vec<String> {
-    let mut words = shell_words(key);
-    if let Some(last) = words.last_mut() {
-        last.truncate(last.find(' ').unwrap_or(last.len()));
+fn alias_words(key: &str) -> Option<Vec<String>> {
+    let mut words = shell_words(key)?;
+    let last = words.last_mut()?;
+    last.truncate(last.find(' ').unwrap_or(last.len()));
+    Some(words)
+}
+
+fn child<'a>(commands: &'a [GhCommand], parent: &[String], word: &str) -> Result<Option<&'a GhCommand>, ()> {
+    let mut found = commands.iter().filter(|c| {
+        c.path.len() == parent.len() + 1
+            && c.path.starts_with(parent)
+            && (c.path.last().is_some_and(|n| n == word) || c.aliases.iter().any(|a| a == word))
+    });
+    let Some(first) = found.next() else { return Ok(None) };
+    if found.all(|c| c.path == first.path && c.kind == first.kind) { Ok(Some(first)) } else { Err(()) }
+}
+
+fn canonical_words(commands: &[GhCommand], words: &[String]) -> Vec<String> {
+    let mut path: Vec<String> = Vec::new();
+    for (i, word) in words.iter().enumerate() {
+        match child(commands, &path, word) {
+            Ok(Some(c)) if c.kind == GhKind::Command => path.clone_from(&c.path),
+            _ => {
+                path.extend(words[i..].iter().cloned());
+                break;
+            }
+        }
     }
-    words
+    path
 }
 
-pub fn alias_command(args: &[String], aliases: &[String]) -> bool {
+fn alias_expansion(commands: &[GhCommand], aliases: &[(String, String)], path: &[String]) -> Option<String> {
+    let mut values = aliases.iter().filter_map(|(key, value)| {
+        let words = alias_words(key)?;
+        let (name, parent) = words.split_last()?;
+        let mut key_path = canonical_words(commands, parent);
+        key_path.push(name.clone());
+        (key_path == path).then_some(value)
+    });
+    let first = values.next()?;
+    values.all(|v| v == first).then(|| first.clone()).filter(|v| !v.starts_with('!'))
+}
+
+fn suspected_alias(commands: &[GhCommand], aliases: &[(String, String)], args: &[String]) -> bool {
     let pos = positionals(args);
-    aliases.iter().any(|key| {
-        let words = alias_words(key);
-        !words.is_empty() && pos.len() >= words.len() && pos.iter().zip(&words).all(|(p, w)| p == w)
+    aliases.iter().any(|(key, _)| {
+        let Some(words) = alias_words(key) else { return false };
+        let words = canonical_words(commands, &words);
+        pos.len() >= words.len() && pos.iter().zip(&words).all(|(p, w)| p == w)
     })
 }
 
-fn gh_aliases() -> Vec<String> {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = var("GH_CONFIG_DIR")
-        .or_else(|| var("XDG_CONFIG_HOME").map(|d| d.join("gh")))
-        .or_else(|| var("HOME").map(|d| d.join(".config").join("gh")));
-    dir.and_then(|d| std::fs::read_to_string(d.join("config.yml")).ok()).map_or_else(Vec::new, |c| alias_keys(&c))
+fn expand_alias(expansion: &str, args: &[String]) -> Option<Vec<String>> {
+    let mut expansion = expansion.to_string();
+    let mut extra = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if expansion.contains('$') {
+            expansion = expansion.replace(&format!("${}", i + 1), arg);
+        } else {
+            extra.push(arg.clone());
+        }
+    }
+    if expansion.as_bytes().windows(2).any(|w| w[0] == b'$' && w[1].is_ascii_digit()) {
+        return None;
+    }
+    let mut words = shell_words(&expansion)?;
+    words.extend(extra);
+    Some(words)
+}
+
+enum Walk {
+    Command,
+    Alias { path: Vec<String>, at: usize },
+}
+
+fn walk(args: &mut [String], commands: &[GhCommand]) -> Option<Walk> {
+    let dash = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut path: Vec<String> = Vec::new();
+    for (k, i) in positional_indices(args).into_iter().take_while(|i| *i < dash).enumerate() {
+        if args[i].is_empty() || args[i] == "-" {
+            return None;
+        }
+        let found = child(commands, &path, &args[i]).ok()??;
+        path.clone_from(&found.path);
+        let name = path.last()?;
+        if k != i && args[i] != *name {
+            return None;
+        }
+        args[i] = name.clone();
+        match found.kind {
+            GhKind::Command if commands.iter().any(|c| c.path.len() > path.len() && c.path.starts_with(&path)) => {}
+            GhKind::Command => return Some(Walk::Command),
+            GhKind::Alias if k == i => return Some(Walk::Alias { path, at: i }),
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub fn resolve_aliases(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Option<Vec<String>> {
+    let mut args = args.to_vec();
+    if let Walk::Alias { path, at } = walk(&mut args, commands)? {
+        args = expand_alias(&alias_expansion(commands, aliases, &path)?, &args[at + 1..])?;
+        let Walk::Command = walk(&mut args, commands)? else { return None };
+    }
+    (!suspected_alias(commands, aliases, &args)).then_some(args)
+}
+
+async fn ask_gh(real: &Path, args: &[&str], deadline: tokio::time::Instant) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new(real);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .env_remove("GH_FORCE_TTY")
+        .env_remove("CLICOLOR_FORCE")
+        .env("GH_TELEMETRY", "disabled")
+        .env("GH_PAGER", "cat")
+        .env("NO_COLOR", "1")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1");
+    let said = format!("gh {}", args.join(" "));
+    let out = tokio::time::timeout_at(deadline, cmd.output())
+        .await
+        .map_err(|_| format!("{said} ran past the link's 10 seconds for gh alias list and gh reference"))?
+        .map_err(|e| format!("{said} could not run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{said} failed ({})", out.status));
+    }
+    String::from_utf8(out.stdout).map_err(|_| format!("{said} printed text that is not UTF-8"))
+}
+
+const PROBES: &[&str] = &["alias", "reference"];
+
+pub fn takes_a_probe(key: &str) -> bool {
+    alias_words(key).is_some_and(|words| matches!(words.as_slice(), [name] if PROBES.contains(&name.as_str())))
+}
+
+async fn routed_args(real: &Path, args: &[String]) -> Result<Option<Vec<String>>, String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let aliases = gh_alias_list(&ask_gh(real, &["alias", "list"], deadline).await?)
+        .ok_or("gh alias list printed a form the link cannot read")?;
+    if let Some((key, _)) = aliases.iter().find(|(key, _)| takes_a_probe(key)) {
+        return Err(format!("the gh alias {key:?} can take the place of gh alias or gh reference"));
+    }
+    let commands = gh_reference(&ask_gh(real, &["reference"], deadline).await?)
+        .ok_or("gh reference printed a form the link cannot read")?;
+    Ok(resolve_aliases(args, &commands, &aliases))
 }
 
 fn opens_browser(args: &[String]) -> bool {
@@ -894,14 +1012,23 @@ pub async fn run_gh() -> ExitCode {
     };
     let mut cmd = Command::new(&real);
     cmd.args(&args);
-    let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-    if github_app::agent_session()
-        && !github_app::token_in_env()
-        && host_is_github()
-        && !host_elsewhere(&text)
-        && !own_login_command(&text)
-        && !alias_command(&text, &gh_aliases())
-    {
+    let mut app = None;
+    let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_string)).collect();
+    let routed = match text {
+        Some(text)
+            if github_app::agent_session()
+                && !github_app::token_in_env()
+                && host_is_github()
+                && !host_elsewhere(&text) =>
+        {
+            routed_args(&real, &text).await.unwrap_or_else(|why| {
+                eprintln!("{}", github_app::fallback_line(&why, "gh uses your own GitHub login"));
+                None
+            })
+        }
+        _ => None,
+    };
+    if let Some(text) = routed.filter(|r| !host_elsewhere(r) && !own_login_command(r)) {
         let target = match args_owner(&text, std::env::var("GH_REPO").ok().as_deref()) {
             Target::Unknown => cwd_owner(),
             t => t,
@@ -927,7 +1054,9 @@ pub async fn run_gh() -> ExitCode {
                             if let Some(w) = &token.warning {
                                 eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                             }
-                            cmd.env("GH_TOKEN", token.token.expose());
+                            let mut resolved = Command::new(&real);
+                            resolved.args(&text).env("GH_TOKEN", token.token.expose());
+                            app = Some(resolved);
                         }
                         Route::User(Some(reason)) => {
                             eprintln!("{}", github_app::fallback_line(&reason, "gh uses your own GitHub login"))
@@ -938,26 +1067,33 @@ pub async fn run_gh() -> ExitCode {
             }
         }
     }
-    exec(cmd, &real)
+    if let Some(app) = app {
+        match exec(app) {
+            Ok(code) => return code,
+            Err(e) => eprintln!(
+                "{}",
+                github_app::fallback_line(
+                    &format!("gh could not start with the expanded command: {e}"),
+                    "gh runs the command as given with your own GitHub login"
+                )
+            ),
+        }
+    }
+    exec(cmd).unwrap_or_else(|e| {
+        eprintln!("inspan: cannot run {}: {e}", real.display());
+        ExitCode::from(126)
+    })
 }
 
 #[cfg(unix)]
-fn exec(mut cmd: Command, real: &Path) -> ExitCode {
+fn exec(mut cmd: Command) -> std::io::Result<ExitCode> {
     use std::os::unix::process::CommandExt;
-    let e = cmd.exec();
-    eprintln!("inspan: cannot run {}: {e}", real.display());
-    ExitCode::from(126)
+    Err(cmd.exec())
 }
 
 #[cfg(not(unix))]
-fn exec(mut cmd: Command, real: &Path) -> ExitCode {
-    match cmd.status() {
-        Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
-        Err(e) => {
-            eprintln!("inspan: cannot run {}: {e}", real.display());
-            ExitCode::from(126)
-        }
-    }
+fn exec(mut cmd: Command) -> std::io::Result<ExitCode> {
+    cmd.status().map(|s| ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)))
 }
 
 pub fn helper_value(exe: &Path) -> String {
