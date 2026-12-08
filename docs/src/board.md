@@ -1568,7 +1568,8 @@ heading count reads visible/total.
 
 The panel reads the queue when the page loads, when a ticket opens or
 finishes, when a launch card opens or closes, and once a minute while the tab
-is open. Refresh reads it again now. A GitHub error shows under the panel. The
+is open. These reads reuse a flow read under 20 seconds old when no flow write
+came after it. Refresh reads it again from GitHub now. A GitHub error shows under the panel. The
 panel is gone while the config has no `flow` block, and the page then reads
 nothing for it.
 
@@ -2113,7 +2114,9 @@ The top level gains:
   `blocked` issues that wait on other work, leaving out those held only by a
   blocked label. `slot` is the queue less the launch offers. The route leaves
   `waitingByCause` out while the flow is off.
-- `syncedAt`: when Inspan last read the flow from GitHub.
+- `syncedAt`: when Inspan last read the flow from GitHub. The route serves a
+  read under 20 seconds old again, with its own `syncedAt`, until a flow write
+  or `?refresh=1`.
 - `stale`: `true` when GitHub failed and the route served the last view it
   read. The initiative rows still use the live tickets and cards, so slot and
   health counts stay current while the dependency and queue counts are as of
@@ -2885,7 +2888,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |
 | `POST /api/asks/{id}/settle`, `/restore` | The same for a closed ask; `id` is `q<n>` |
 | `GET /api/new-issues` | `{issues, dismissed}`, newest first; an issue that has a board ticket is in neither |
-| `GET /api/flow` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, active, free, running, queue, blocked, skipped, runs?, graph}`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`. With no earlier read, or when Inspan has made a flow write since that read, it answers 502 with `error`. A flow write is any GitHub write Inspan sends, even one GitHub refuses, a dismissed or restored edge, a skip, a run change, or a config reload that changes the flow settings or the ticket caps |
+| `GET /api/flow` `?refresh=1` | What `wf.flow({ graph: true })` returns, `{enabled, launch, maxTickets, maxTicketsTotal, active, free, running, queue, blocked, skipped, runs?, graph}`, plus `initiatives`, `topBottleneck`, `waitingByCause`, `syncedAt` and `stale`, read-only ([The up-next panel](#the-up-next-panel), [the dependency graph](#the-dependency-graph), [initiatives](#initiatives-bottlenecks-and-waiting-causes)). When GitHub fails after a good read, it serves that read with `stale: true`. With no earlier read, or when Inspan has made a flow write since that read, it answers 502 with `error`. A flow write is any GitHub write Inspan sends, even one GitHub refuses, a dismissed or restored edge, a skip, a run change, or a config reload that changes the flow settings or the ticket caps. Concurrent requests share one GitHub read. A read under 20 seconds old, with no flow write, ticket or worker opened or closed since, answers again with fresh ticket and card details; `?refresh=1` skips it and reads GitHub now. 400 on any other query |
 | `POST /api/flow/sync-links` | Write every current `source: "body"` `blockedBy` and `parent` edge in the dependency graph to GitHub through `addBlockedBy` and `addSubIssue` idempotently with `replaceParent: false`, refresh the graph, and return `{ok, total, synced, alreadyLinked, failed, results, errors, flow, refreshError?}` with per-link `permission`, `conflict` and `existingParent` fields; 400 on malformed JSON or unknown keys, 502 with `error` when GitHub cannot be read |
 | `POST /api/flow/edge` `{action, from, to, kind, replaceParent?}` | Edit one graph edge and refresh the graph: `action` is `add`, `remove`, `confirm`, `dismiss` or `restore`; `kind` is `blockedBy`, `parent`, `fileConflict` or `codeDep` (`add`/`remove` apply to `blockedBy` and `parent` only). `confirm` writes native GitHub links (promoting `fileConflict`/`codeDep` to `blockedBy` and hiding the advisory hint on success); `dismiss`/`restore` update `flow_dismissed_edges` in `store.db`. Returns `{ok, action, from, to, kind, status, error?, permission?, conflict?, existingParent?, flow, refreshError?}` (400 on invalid input or unknown keys) |
 | `POST /api/flow/issue` `{issue, track?, priority?}` | Set or clear (`null` / empty string) an issue's `track: <slug>` and/or `priority: <high\|medium\|low>` labels on GitHub (removing conflicting `track:`/`priority:` labels first without touching other labels), refresh the graph, and return `{ok, issue, track?, priority?, labels, errors, flow, refreshError?}` (400 when neither field is provided or on invalid input/unknown keys) |

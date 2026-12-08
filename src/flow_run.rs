@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, Card, EPIC_PREVIEW, card_text, parse_github_issue_only};
 use crate::config::{FlowConfig, Launch};
 use crate::flow::{
-    FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD, ReadScope,
-    WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
+    FlowIssue, FlowView, Fresh, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD,
+    ReadScope, WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
 use crate::store::{Link, Tell};
 use crate::wf::Wf;
@@ -2020,7 +2020,7 @@ impl Wf {
             }
             let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default()).uncached();
             let target = RunTarget::Epic { epic: rc.epic.clone() };
-            match self.run_preview_locked(cfg, target, None, Some(&scope)).await {
+            match self.run_preview_locked(cfg, target, None, Some(&scope), Fresh::Join).await {
                 Ok((p, view)) => out.extend(spent(&p, &view).map(|why| (card.seq, why))),
                 Err(e) => tracing::warn!("flow: previewing {}'s run for its run card failed: {e:#}", rc.epic),
             }
@@ -2272,7 +2272,10 @@ impl Wf {
             }
         };
         let scope = ReadScope::epic(head, &self.flow_runs().unwrap_or_default());
-        match self.run_preview_locked(&cfg, RunTarget::Epic { epic: epic.clone() }, None, Some(&scope)).await {
+        match self
+            .run_preview_locked(&cfg, RunTarget::Epic { epic: epic.clone() }, None, Some(&scope), Fresh::Join)
+            .await
+        {
             Ok((p, _)) if !p.start.is_empty() || !p.wait.is_empty() => Some(EpicLaunch::Offer(Box::new(p))),
             Ok(_) => None,
             Err(e) => {
@@ -2288,6 +2291,7 @@ impl Wf {
         target: RunTarget,
         slots: Option<usize>,
         scope: Option<&ReadScope>,
+        fresh: Fresh,
     ) -> Result<(RunPreview, FlowView)> {
         let slots = slots.or(cfg.max_tickets).unwrap_or(1);
         if slots == 0 {
@@ -2297,7 +2301,7 @@ impl Wf {
         if slots > active_cap {
             bail!("a flow run's slots ({slots}) must not exceed maxActiveWork ({active_cap})");
         }
-        let (view, rv) = self.flow_run_views(&target, scope).await?;
+        let (view, rv) = self.flow_run_views(&target, scope, fresh).await?;
         let graph = view.graph.as_ref().ok_or_else(|| anyhow!("flow graph unavailable"))?;
         let runs = self.flow_runs()?;
         let elsewhere: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
@@ -2373,7 +2377,7 @@ impl Wf {
         let cfg = self.run_config()?;
         let target = args.target()?;
         let _pick = self.flow_lock.lock().await;
-        Ok(self.run_preview_locked(&cfg, target, args.slots, None).await?.0)
+        Ok(self.run_preview_locked(&cfg, target, args.slots, None, Fresh::Cached).await?.0)
     }
 
     pub async fn run_start(&self, args: RunArgs) -> Result<Value> {
@@ -2393,7 +2397,7 @@ impl Wf {
         }
         let target = args.target()?;
         let held = self.flow_lock.lock().await;
-        let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None).await?;
+        let (preview, view) = self.run_preview_locked(&cfg, target.clone(), args.slots, None, Fresh::New).await?;
         let mut members: Vec<RunIssue> = preview.start.iter().chain(&preview.wait).map(|e| e.issue.clone()).collect();
         if members.is_empty() {
             let why = nothing_left(&preview.skipped);
