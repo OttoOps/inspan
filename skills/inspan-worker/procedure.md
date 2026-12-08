@@ -331,9 +331,11 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   "projects/<enc path>/merge_requests/<iid>/notes?per_page=100&page=<n>"`,
   read until a page holds fewer than 100, one per head it reviewed).
   - Fix only the Critical and Major findings that still hold against the
-    current code, all of them in one push. When you dispute one, reply
-    once with why, leave the code, and send it as the `review` gate below
-    without waiting for another round.
+    current code, all of them in one push. After the push, reply on each
+    thread the fix answers with the commit that fixes it, then resolve
+    that thread. When you dispute one, reply once with why, leave the
+    code, and send it as the `review` gate below without waiting for
+    another round.
   - Do not change code for a Minor, Trivial or nitpick finding. Reply in
     one line that it is advisory and not fixed, then resolve the thread.
     A finding with no severity counts as Minor unless it names data loss,
@@ -341,8 +343,28 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   - After the bot's second round, push nothing more for bot findings.
   - Send the orchestrator each open Critical or Major finding you dispute
     or, after the second round, have not fixed, both sides in 2-3 lines
-    each, as the `review` gate, and end the turn. The user decides.
+    each, as the `review` gate, and end the turn. The user decides. Once
+    the answer comes, resolve the thread: after the fix's push and reply
+    for "fix it", or with a one-line reply naming the decision for "ship
+    as is".
   - Replies go through Publishing.
+  - Resolve a thread you answered yourself; a resolved thread is the
+    answer GitHub counts, and an open one can hold the PR at
+    `mergeStateStatus: BLOCKED` with every check green. Never resolve a
+    thread a person opened: that is theirs or the user's to close. On
+    GitHub, the thread's `id` comes from the `reviewThreads` read under
+    the ready wake below, and this resolves it:
+
+    ```bash
+    gh api graphql -F id=<thread id> -f query='
+      mutation($id: ID!) {
+        resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
+      }'
+    ```
+
+    On GitLab, resolve the MR discussion:
+    `glab api --hostname <host> --method PUT
+    "projects/<enc path>/merge_requests/<iid>/discussions/<discussion id>?resolved=true"`.
 - **A conflict:** `git fetch origin`, rebase on `origin/main`, re-run the
   done-checks, push with `--force-with-lease=<branch>:<old head sha>`. The
   PR targets `main`; it is never stacked on another PR.
@@ -352,8 +374,41 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   posted of that head. Where the base requires no checks, every check on
   the head has to pass. Other checks, such as a `mutants` job, need not
   finish, because inspan names them on the merge card and they hold
-  nothing. Then call:
-  `await wf.pr({ event: "ready", repo: "<repo>", pr: <number>, head: "<sha>" })`.
+  nothing. Before ready, read the PR's open review threads. On GitHub,
+  every page of them:
+
+  ```bash
+  gh api graphql --paginate -f owner=<owner> -f name=<name> -F number=<number> -f query='
+    query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100, after: $endCursor) {
+            pageInfo { hasNextPage endCursor }
+            nodes { id isResolved path
+              comments(first: 100) { nodes { url author { __typename login } } } } } } } }' \
+    --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
+      | { id, path, url: .comments.nodes[0].url, opener: .comments.nodes[0].author,
+          replies: [.comments.nodes[1:][].author.login] }'
+  ```
+
+  On GitLab, read
+  `glab api --hostname <host> "projects/<enc path>/merge_requests/<iid>/discussions?per_page=100&page=<n>"`
+  until a page holds fewer than 100, keeping the discussions whose notes
+  are `resolvable` and not `resolved`; the first note's `author` opened
+  it. A bot reviewer opened a thread when its `opener` has `__typename`
+  `Bot` on GitHub, or on GitLab when the author is a bot reviewer whose
+  reviews you counted under the bot-review wake, or
+  `glab api --hostname <host> users/<author id>` returns `"bot": true`.
+  No bot thread you answered stays open: resolve each as above, and
+  handle any you have not answered under the bot-review wake first.
+  Leave the threads a person opened as they are, and name each one still
+  open in the ready report: one line each with its URL, its author, and
+  what it asks, in the ready call's `body`, and the same lines with the
+  head as an `event` before it, since a merge card does not show that
+  `body` and the orchestrator shows the event to the user. When such a
+  thread blocks the merge and inspan opens a merge card, the card says
+  the forge blocks it. Then call:
+  `await wf.pr({ event: "ready", repo: "<repo>", pr: <number>, head: "<sha>", body: "<open threads a person opened, if any>" })`.
   A brief that says to report ready whatever the bot's state means its
   review decision, never a check still running. A merge approval holds
   only for the head it names. Call it once per head sha, and never while
