@@ -9209,7 +9209,6 @@ async fn flow_next_with_the_flow_off_rechecks_no_slug() {
 async fn a_launch_board_that_cached_widgets_moving_to_gizmos() -> H {
     let h = flowing_with(2, "off");
     issue(&h, REPO, 10, &[FLOW], 1);
-    h.github.add_repo(GIZMOS);
     h.github.set_issue(GIZMOS, h.github.issue(REPO, 10).unwrap());
     h.github.remove_repo(REPO);
     h.github.alias_repo(REPO, GIZMOS);
@@ -9223,20 +9222,26 @@ async fn launch_widgets_10(h: &H) -> String {
     err_text(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await).to_string()
 }
 
+fn repo_checks(h: &H, from: usize) -> Vec<String> {
+    h.github.calls()[from..]
+        .iter()
+        .filter(|c| c["operation"] == "repoCanonical")
+        .map(|c| format!("{}/{}", c["variables"]["owner"].as_str().unwrap(), c["variables"]["name"].as_str().unwrap()))
+        .collect()
+}
+
 #[tokio::test]
-async fn a_launch_forgets_a_cached_redirect_once_github_no_longer_has_the_repo() {
+async fn a_launch_forgets_a_cached_redirect_once_github_no_longer_has_the_old_slug() {
     let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
-    h.github.remove_repo(GIZMOS);
     h.github.unalias_repo(REPO);
 
     let first = launch_widgets_10(&h).await;
     assert!(first.contains("no T3 project has github.com/acme/widgets"), "{first}");
-    let before = h.github.operations().len();
+    let before = h.github.calls().len();
     let again = launch_widgets_10(&h).await;
 
     assert!(again.contains("no T3 project has github.com/acme/widgets"), "{again}");
-    let ops = h.github.operations();
-    assert!(!ops[before..].iter().any(|op| op == "repoCanonical"), "{:?}", &ops[before..]);
+    assert_eq!(repo_checks(&h, before), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -9245,15 +9250,20 @@ async fn a_launch_keeps_a_cached_redirect_and_retries_when_github_answers_with_a
     h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("FORBIDDEN", "Resource not accessible")));
 
     let r = launch_widgets_10(&h).await;
-
     assert!(r.contains("verifying a T3 project's git repository failed, so retry"), "{r}");
+    h.github.clear_faults();
+    let retried = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!((&retried["ok"], &retried["projectId"]), (&json!(true), &json!("p-gizmos")), "{retried}");
 }
 
 #[tokio::test]
 async fn a_launch_through_a_cached_redirect_github_still_confirms_finds_the_new_repos_project() {
     let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
+    let before = h.github.calls().len();
 
     let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
 
-    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!((&r["ok"], &r["projectId"]), (&json!(true), &json!("p-gizmos")), "{r}");
+    assert_eq!(repo_checks(&h, before), [REPO, GIZMOS]);
 }
