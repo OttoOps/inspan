@@ -554,10 +554,16 @@ It sets:
 - `GIT_CONFIG_COUNT=2` with `credential.helper` and `core.askPass` set to
   empty at command scope, which git reads last, so a helper a repository's
   own config names is dropped too and `git credential fill` answers nothing;
+- `ZDOTDIR` to an empty folder, `reviewer/zdotdir`, so zsh reads none of
+  your own startup files, such as `~/.zshenv` and `~/.zshrc`;
+- `BASH_ENV` and `ENV` to empty, so a non-login bash or `sh` reads no
+  startup file either;
 - `INSPAN_REVIEWER=1`, which marks the process as a review thread.
 
 With a command after `--`, it runs that command in the environment instead
-of printing it, and runs nothing when it cannot prepare the folders. When
+of printing it, and runs nothing when it cannot prepare the folders, or
+when a shell startup file it cannot turn off changes one of these
+variables (see below). When
 the command is `codex`, inspan also passes the `--codex-args` overrides
 ahead of the command's own arguments, so Codex's `shell_environment_policy`
 cannot drop the variables from the commands the reviewer runs, and starts
@@ -574,16 +580,27 @@ its `shell_environment_policy`, and `inherit = "core"` or `"none"`, an
 `exclude` or an `include_only` there drops the variables above, so `gh` and
 git fall back to your own login. It also replays your login shell's
 exports over them. Only the policy's `set` entries survive both.
-`--codex-args` prints two `-c` arguments that pin the variables with `set`
-and clear `include_only`. Add them to the instance's **Launch arguments**
+`--codex-args` prints three `-c` arguments. Two pin the variables with
+`set` and clear `include_only`. The third sets `allow_login_shell=false`,
+so Codex never runs a command in a login shell, whose startup files would
+run after Codex sets the environment. Add them to the instance's **Launch
+arguments**
 in T3's settings (ADR 0047).
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
 matches: every variable above set to its value, empty ones included, no
-variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, and an
+variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, an
 absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
-no other config.
+no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
+file.
+It then starts each `zsh` and `bash` it finds on the machine as
+`<shell> -c` with that environment, the way Codex and Claude Code run a
+command. It refuses the instance when the shell comes up with any of those
+variables changed. That catches a startup file the environment cannot turn
+off, such as `/etc/zshenv` or `/etc/zsh/zshenv`, which zsh reads for every
+command whatever `ZDOTDIR` says. inspan also refuses the instance when a
+shell fails or takes more than 10 seconds to start.
 For a Codex instance it also checks that the agent's shell commands keep
 those variables. It reads the `shell_environment_policy` from
 `/etc/codex/config.toml`, the instance's CODEX_HOME `config.toml` (its
@@ -593,7 +610,8 @@ CODEX_HOME path, shadow home, `CODEX_HOME` variable, the T3 server's
 overrides, skipping the home's files when `--ignore-user-config` tells
 Codex to, taking `T3CODE_CODEX_LAUNCH_ARGS` from the instance's
 environment or the T3 server as T3 does. It accepts the instance only when
-the policy's `set` pins every variable above to its value. A Codex home T3
+the policy's `set` pins every variable above to its value and the config
+sets `allow_login_shell = false`. A Codex home T3
 manages, a `/etc/codex/requirements.toml` or `managed_config.toml` that
 sets the policy, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
 `CODEX_HOME` or `HOME` that is not an absolute path, no `CODEX_HOME` and no
@@ -637,8 +655,20 @@ puts your own git config back, still reaches it. A `gh` login kept in the
 system keyring stays reachable through the keyring. For a Codex reviewer,
 inspan does not read Codex's project config (`.codex/config.toml` in a
 trusted checkout), enterprise cloud config or macOS managed preferences;
-the `--codex-args` overrides rank above the first two. Nor does it read your
-shell's startup files: Codex runs commands in your login shell, and a file
-such as zsh's `.zshenv` that exports `GH_TOKEN` or changes a reviewer
-variable overrides what `set` pins, as it would for any reviewer whose
-shell reads it.
+the `--codex-args` overrides rank above the first two.
+
+Your own shell startup files do not reach a reviewer's commands as
+exports. Codex and Claude Code each run your login shell once when a
+session starts, to take a snapshot of your shell. They then run every
+command as a plain `<shell> -c`. `ZDOTDIR` keeps zsh from reading your
+files there, and empty `BASH_ENV` and `ENV` do the same for bash and `sh`.
+Codex puts the `set` variables back after it loads its snapshot, and
+Claude Code's snapshot keeps no variable except `PATH`. So a variable that
+your `~/.profile` or `~/.bashrc` exports during the snapshot does not reach
+a command. The snapshot does keep functions and aliases. Codex's bash
+snapshot sources `~/.bashrc`, and Claude Code's snapshot sources
+`~/.bashrc` or `~/.zshrc` from your home folder whatever `ZDOTDIR` says. A
+function or alias there that runs `gh` or git with your token, such as
+`alias gh='GH_TOKEN=... gh'`, still reaches the reviewer. inspan checks
+only the shells it finds named `zsh` and `bash`, so it does not check
+another login shell such as fish.
