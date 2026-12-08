@@ -3,6 +3,7 @@ import { cardKey, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { changeNum, changeRef, forgeTag, isForgeUrl, onForge } from "../forge";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { canShowModal, useOpenFull } from "../panes/FullMessage";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
@@ -46,7 +47,6 @@ import {
   isCut,
   graphTicket,
   isPendingNode,
-  issueUrl,
   joinedTarget,
   LAST_WORD,
   nodeOfHit,
@@ -63,6 +63,7 @@ import {
   ticketCards,
   ticketIds,
   pickedPr,
+  ticketIssueUrl,
   ticketPr,
   workerIds,
   workerKey,
@@ -343,7 +344,7 @@ function DepsSec({ n, env }: { n: GraphNode; env: Env }) {
                 ))}
                 {r.more && deps.moreUrl ? (
                   <li>
-                    <ExtLink href={deps.moreUrl}>and more on GitHub</ExtLink>
+                    <ExtLink href={deps.moreUrl}>{`and more ${onForge(deps.moreUrl)}`}</ExtLink>
                   </li>
                 ) : null}
               </ul>
@@ -404,7 +405,7 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
   const gn = flowNodeOf({ kind: "ticket", t, settled }, ctx);
   const ext = !settled && !t.done && !!t.thread && externalThreads(ctx).has(t.thread);
   const prl = livePr(pr);
-  const gh = issueUrl(t.label, t.repo);
+  const gh = ticketIssueUrl(t);
   const link = safeUrl(t.link);
   const last = t.last as Last | null | undefined;
   const cut = isCut(last);
@@ -426,13 +427,13 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
       <RcPanel pr={pr} scope="top" id={`${env.uid}-rc-top`} dis={env.dis} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${t.label} on GitHub`}>
-            Open issue on GitHub
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${t.label} ${onForge({ url: gh, tracker: t.tracker })}`}>
+            {`Open issue ${onForge({ url: gh, tracker: t.tracker })}`}
           </ExtLink>
         ) : null}
         {prl ? (
-          <ExtLink className="insp-btn" href={prl.url} label={`Open PR #${prl.number} for ${t.label} on GitHub`}>
-            {`Open PR #${prl.number} on GitHub`}
+          <ExtLink className="insp-btn" href={prl.url} label={`Open ${changeRef(prl)} for ${t.label} ${onForge(prl.url)}`}>
+            {`Open ${changeRef(prl)} ${onForge(prl.url)}`}
           </ExtLink>
         ) : null}
         {link ? (
@@ -513,7 +514,7 @@ function CardBody({ c, env }: { c: PlacedCard; env: Env }) {
       <div className="insp-acts" role="group" aria-label="Actions">
         {l && href ? (
           <ExtLink className="insp-btn" href={href} label={`${l.text} for card ${cardLabel(c)}`}>
-            {l.text + (/^https:\/\/github\.com\//.test(href) ? " on GitHub" : "")}
+            {l.text + (isForgeUrl(href) && !l.text.endsWith(onForge(href)) ? ` ${onForge(href)}` : "")}
           </ExtLink>
         ) : null}
         {link ? (
@@ -559,8 +560,8 @@ function IssueBody({ n, env }: { n: GraphNode; env: Env }) {
       />
       <div className="insp-acts" role="group" aria-label="Actions">
         {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${label} on GitHub`}>
-            Open issue on GitHub
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${label} ${onForge(gh)}`}>
+            {`Open issue ${onForge(gh)}`}
           </ExtLink>
         ) : null}
         {pt ? <LaunchBtns t={pt} label={label} env={env} /> : null}
@@ -621,8 +622,8 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
       <Pills mark="idle" word={i.dismissed ? "dismissed" : "new issue"} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {gh ? (
-          <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} on GitHub`}>
-            Open issue on GitHub
+          <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} ${onForge(gh)}`}>
+            {`Open issue ${onForge(gh)}`}
           </ExtLink>
         ) : null}
         {th ? (
@@ -708,8 +709,8 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
                   <p className="insp-ch1">
                     <b>{`${label} ${titleOf(r.t)}`}</b>
                     {pr ? (
-                      <ExtLink className="insp-prl" href={pr.pr.url} label={`PR #${pr.pr.number} ${pr.said} for ${r.t.label}`}>
-                        <Mark state={pr.mark} word={`#${pr.pr.number} ${pr.word}`} pill />
+                      <ExtLink className="insp-prl" href={pr.pr.url} label={`${changeRef(pr.pr)} ${pr.said} for ${r.t.label}${forgeTag(pr.pr.url)}`}>
+                        <Mark state={pr.mark} word={`${changeNum(pr.pr)} ${pr.word}`} pill />
                       </ExtLink>
                     ) : null}
                   </p>
@@ -771,7 +772,7 @@ function InitBody({ hit, env }: { hit: Hit & { kind: "init" }; env: Env }) {
               return (
                 <li key={r.key}>
                   <span className="insp-zpr">
-                    {r.pr ? <ExtLink href={r.pr.url}>{`PR #${r.pr.number}`}</ExtLink> : null}
+                    {r.pr ? <ExtLink href={r.pr.url} label={`${changeRef(r.pr)}${forgeTag(r.pr.url)}`}>{changeRef(r.pr)}</ExtLink> : null}
                     <Btn className="insp-zgo" onClick={() => env.go(ticket(r, r.w ? (r.w.thread ?? r.w.label ?? null) : null, r.pr?.url ?? null))}>
                       <span className="insp-zt">{prTitle(r)}</span>
                     </Btn>

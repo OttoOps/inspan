@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { TriagePick } from "../api/board";
+import { FLOW_FORGE } from "../forge";
 import { useBoard, useBoardStore } from "../store/react";
 import { useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
@@ -160,7 +161,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
             </button>
           </span>
         </div>
-        <p className="tr-sum">Read-only analysis in progress. Nothing is written to GitHub until you confirm.</p>
+        <p className="tr-sum">{`Read-only analysis in progress. Nothing is written to ${FLOW_FORGE.name} until you confirm.`}</p>
         {errLine}
       </section>
     );
@@ -204,7 +205,7 @@ export function TriageBox({ triage, startErr, onCloseStartErr, onSaid }: { triag
         <p className="meta">No missing DAG links, tracks, or priorities proposed.</p>
       ) : (
         <>
-          {triage.pending > 0 ? <p className="meta">Review each proposed change below. Nothing is written to GitHub until you confirm.</p> : null}
+          {triage.pending > 0 ? <p className="meta">{`Review each proposed change below. Nothing is written to ${FLOW_FORGE.name} until you confirm.`}</p> : null}
           <ul ref={list} className="tr-list">
             {triage.changes.map((c) => (
               <li key={c.id} className="tr-row" data-change-id={c.id} data-kind={c.kind} data-status={c.status}>

@@ -81,6 +81,25 @@ describe("Finished pane", () => {
     expect(within(row).getByRole("link", { name: "Parent issue acme/widgets#100 for widgets#12 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/100");
   });
 
+  it("names each Done row's change on its own forge", async () => {
+    const mr = pr(48, { state: "merged", url: "https://gitlab.acme.example/group/gizmo/-/merge_requests/48" });
+    const tree = [
+      ticket(12, { done: true, pr: pr(81, { state: "merged" }) }),
+      ticket(7, { done: true, tracker: "gitlab", label: "gizmo#7", issue: "gitlab.acme.example/group/gizmo#7", repo: "gitlab.acme.example/group/gizmo", pr: mr }),
+    ];
+    await mount(archive({ tree }));
+    const [hub, lab] = within(doneList()).getAllByRole("listitem");
+    const hubPr = within(hub!).getByRole("link", { name: "PR #81 merged for widgets#12" });
+    expect(hubPr).toHaveTextContent("#81 merged");
+    const labPr = within(lab!).getByRole("link", { name: "MR !48 merged for gizmo#7 on GitLab" });
+    expect(labPr).toHaveTextContent("!48 merged");
+    expect(labPr).toHaveAttribute("href", "https://gitlab.acme.example/group/gizmo/-/merge_requests/48");
+    expect(lab).not.toHaveTextContent(/PR|GitHub|#48/);
+    expect(within(hub!).queryByText(/GitHub|GitLab/)).toBeNull();
+    fireEvent.contextMenu(lab!.querySelector(".fin-age")!);
+    expect(within(screen.getByRole("menu", { name: "Actions for gizmo#7" })).getByRole("menuitem", { name: "MR !48 merged for gizmo#7 on GitLab" })).toHaveTextContent(/^Open MR !48 on GitLab$/);
+  });
+
   it("opens a Done row's menu with Inspect, its links and Settle", async () => {
     const { user, api, inspected } = await mount(archive());
     const row = within(doneList()).getAllByRole("listitem")[0]!;

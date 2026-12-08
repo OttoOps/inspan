@@ -1,3 +1,4 @@
+import { gitlabIssueUrl } from "../forge";
 import type { Known } from "./match";
 
 export interface Lookup {
@@ -13,9 +14,19 @@ const REPO_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/;
 const NUM_REF = /^#?(\d+)$/;
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 
-export function reposOf(known: Known): string[] {
+export function gitlabRepos(tickets: readonly unknown[]): Set<string> {
+  const out = new Set<string>();
+  for (const it of tickets) {
+    const t = it as { tracker?: unknown; repo?: unknown; issue?: unknown } | null;
+    if (!t || typeof t.repo !== "string") continue;
+    if (t.tracker === "gitlab" || (!t.tracker && typeof t.issue === "string" && gitlabIssueUrl(t.issue))) out.add(t.repo.toLowerCase());
+  }
+  return out;
+}
+
+export function reposOf(known: Known, skip: ReadonlySet<string> = new Set()): string[] {
   const out = new Map<string, string>();
-  for (const p of known.values()) if (REPO.test(p.repo)) out.set(p.repo.toLowerCase(), p.repo);
+  for (const p of known.values()) if (REPO.test(p.repo) && !skip.has(p.repo.toLowerCase())) out.set(p.repo.toLowerCase(), p.repo);
   return [...out.values()];
 }
 

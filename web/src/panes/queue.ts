@@ -8,6 +8,7 @@ import type { RunProgress } from "../api/generated/RunProgress";
 import type { RunTarget } from "../api/generated/RunTarget";
 import type { RunView } from "../api/generated/RunView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { FLOW_FORGE } from "../forge";
 import type { MarkState } from "./Mark";
 import { refKey } from "./needs";
 
@@ -75,7 +76,7 @@ export function blockerSegs(b: BlockedIssue): Seg[] | null {
   const stackKeys = new Set(stack.map((s) => `${String(s.repo || "").toLowerCase()}#${s.number}`));
   const nonStack = b.blockers.filter((r) => !stackKeys.has(`${String(r.repo || "").toLowerCase()}#${r.number}`));
   const refs = refList(nonStack, b.repo);
-  if (b.moreBlockers) refs.push(refs.length ? ", and more" : "more than GitHub lists");
+  if (b.moreBlockers) refs.push(refs.length ? ", and more" : `more than ${FLOW_FORGE.name} lists`);
   if (refs.length) parts.push(["blocked by ", ...refs]);
   if (stack.length) {
     parts.push([

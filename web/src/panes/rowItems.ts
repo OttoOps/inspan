@@ -1,3 +1,4 @@
+import { forgeLabel, forgeTag } from "../forge";
 import type { MenuItem } from "../shell/RowMenu";
 import { safeUrl } from "./needs";
 
@@ -27,7 +28,9 @@ export function linkItem(row: HTMLElement, sel: string, label: string, thread = 
   return href ? { id: id ?? sel, label, href, thread, name: a.getAttribute("aria-label") ?? undefined } : null;
 }
 
-export function prNumber(row: HTMLElement, sel: string): string {
-  const m = /PR #(\d+)/.exec(row.querySelector(sel)?.getAttribute("aria-label") ?? "");
-  return m ? ` #${m[1]}` : "";
+export function openChange(row: HTMLElement, sel: string): string {
+  const a = row.querySelector(sel);
+  const m = /\b(?:PR|MR) [#!]\d+/.exec(a?.getAttribute("aria-label") ?? "");
+  const href = a?.getAttribute("href");
+  return `Open ${m ? m[0] : forgeLabel(href).change}${forgeTag(href)}`;
 }

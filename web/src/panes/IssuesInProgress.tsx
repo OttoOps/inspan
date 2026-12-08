@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { changeNum, changeRef, forgeTag } from "../forge";
 import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
@@ -44,7 +45,7 @@ import { age, safeUrl, shortRef } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { routeOf } from "./prs";
-import { ctlItem, linkItem, prNumber } from "./rowItems";
+import { ctlItem, linkItem, openChange } from "./rowItems";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
 import "./issues.css";
@@ -169,7 +170,7 @@ export function ticketMenu(row: HTMLElement): MenuSpec | null {
     items: [
       ctlItem(row, "button.ix-t", "Inspect", "inspect"),
       linkItem(row, ".ix-l a", "Open thread", true, "thread"),
-      linkItem(row, TICKET_PR, `Open PR${prNumber(row, TICKET_PR)}`, false, "pr"),
+      linkItem(row, TICKET_PR, openChange(row, TICKET_PR), false, "pr"),
       "sep",
       ctlItem(row, ".ix-needs", "Go to card", "card"),
       "sep",
@@ -225,7 +226,7 @@ function PauseBtn({ x, label, ctx }: { x: TreeWorker; label: string; ctx: RowCtx
 }
 
 function PrLink({ chip, owner, withState, onInspect }: { chip: PrChip; owner: string; withState: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
-  const name = `PR #${chip.pr.number} ${chip.said}`;
+  const name = `${changeRef(chip.pr)} ${chip.said}`;
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!onInspect || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -237,11 +238,11 @@ function PrLink({ chip, owner, withState, onInspect }: { chip: PrChip; owner: st
       href={chip.pr.url}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`${name} for ${owner}`}
+      aria-label={`${name} for ${owner}${forgeTag(chip.pr.url)}`}
       title={withState ? undefined : name}
       onClick={click}
     >
-      <Mark state={chip.mark} word={`#${chip.pr.number}${withState ? ` ${chip.word}` : ""}`} pill />
+      <Mark state={chip.mark} word={`${changeNum(chip.pr)}${withState ? ` ${chip.word}` : ""}`} pill />
     </a>
   );
 }
@@ -274,7 +275,7 @@ function Worker({
     open(e.currentTarget);
   };
   return (
-    <span className="ix-w" data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, PR #${chip.pr.number} ${chip.word}` : ""}`} onClick={click}>
+    <span className="ix-w" data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, ${changeRef(chip.pr)} ${chip.word}` : ""}`} onClick={click}>
       {open ? (
         <button type="button" className="ix-wi" aria-label={`Inspect worker ${w.label ?? name}, ${WORDS[st]}`} onClick={(e) => open(e.currentTarget)}>
           <Mark state={st} word={WORDS[st]} />

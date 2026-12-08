@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
+import { FLOW_FORGE } from "../forge";
 import { ctxOf, graphTicket, isPendingNode, pendingTicket, type Ctx } from "../inspector/model";
 import type { PaneSummary } from "../layout/registry";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
@@ -46,7 +47,7 @@ export function useGraphModel() {
 
 function freshText(v: { stale?: boolean | null; syncedAt?: string | null } | null, failed: boolean, now: number): string {
   if (!v || !(v.stale || failed)) return "";
-  return `GitHub sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}`;
+  return `${FLOW_FORGE.name} sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}`;
 }
 
 export function useGraphSummary(): PaneSummary {
@@ -56,7 +57,7 @@ export function useGraphSummary(): PaneSummary {
     const total = data.nodes.length;
     const fresh = freshText(snap.data, !!snap.error, now);
     const at = fresh ? snap.data?.syncedAt : null;
-    const title = at ? `Last GitHub sync ${stamp(at) ?? at}. Live ticket state is current.` : undefined;
+    const title = at ? `Last ${FLOW_FORGE.name} sync ${stamp(at) ?? at}. Live ticket state is current.` : undefined;
     return { count: total ? filter.count(hits ? hits.size : total, total) : null, text: fresh || (data.mode === "flow" ? "" : "Open tickets"), urgency: null, title };
   }, [board, data, hits, filter, snap, now]);
 }

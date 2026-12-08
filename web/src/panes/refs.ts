@@ -1,6 +1,7 @@
 import type { BoardState } from "../api/generated/BoardState";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { changeRef } from "../forge";
 import { ghIssue, issueUrl } from "../inspector/model";
 import { markOf, prChip, stateWord, WORDS, type PrChip } from "./issues";
 import type { MarkState } from "./Mark";
@@ -212,7 +213,7 @@ export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, 
         kind: "commit",
         sha: c.sha,
         label: c.sha.slice(0, 7),
-        what: `${c.how === "merge" ? "merge commit" : "head"} of PR #${c.pr.number}`,
+        what: `${c.how === "merge" ? "merge commit" : "head"} of ${changeRef(c.pr)}`,
         url: commitUrl(c.pr.url, c.sha),
       }),
     );

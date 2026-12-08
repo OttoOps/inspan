@@ -6,7 +6,7 @@ import { dispatchOf, ticketsOf, type Ticket } from "../panes/tickets";
 import { boardState, card, newIssue } from "../test/fixtures";
 import { flowWith, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { describeSpec, filterOf, normSpec, specKey } from "./contexts";
-import { lookupOf, reposOf } from "./lookup";
+import { gitlabRepos, lookupOf, reposOf } from "./lookup";
 import { cardDesc, extOf, filterCtx, filtering, groupMatches, knownPlaces, matches, NO_FILTER, phaseOf, placeMatch, prDesc, projectValues, settledDesc, shownCount, ticketDesc, type Filter, termsOf, textHit } from "./match";
 
 const f = (over: Partial<{ projects: string[]; statuses: string[]; kinds: string[]; q: string }> = {}): Filter => filterOf(over);
@@ -183,6 +183,16 @@ describe("GitHub lookups", () => {
     expect(lookupOf("605", [])).toEqual({ label: "#605", url: null });
     expect(lookupOf("zzzqqq", ["acme/widgets"])).toBeNull();
     expect(reposOf(knownPlaces(board()))).toEqual(["acme/widgets", "acme/gizmo"]);
+  });
+
+  it("offers no GitHub lookup for a GitLab project's repository path", () => {
+    const tree = [ticket(1, { repo: "acme/widgets" }), ticket(7, { tracker: "gitlab", repo: "group/gizmo", issue: "gitlab.acme.example/group/gizmo#7", label: "gizmo#7" })];
+    const b = boardState({ tree });
+    const repos = reposOf(knownPlaces(b), gitlabRepos(b.tree));
+    expect(repos).toEqual(["acme/widgets"]);
+    expect(lookupOf("#48", reposOf(knownPlaces(boardState({ tree: [tree[1]!] })), gitlabRepos([tree[1]!])))).toEqual({ label: "#48", url: null });
+    const pending = ticket(8, { tracker: null, repo: "group/gizmo", issue: "gitlab.acme.example/group/gizmo#8", label: "gizmo#8" });
+    expect(gitlabRepos([pending])).toEqual(new Set(["group/gizmo"]));
   });
 
   it("knows the repository of a standalone pull request from a thread inspan did not launch", () => {

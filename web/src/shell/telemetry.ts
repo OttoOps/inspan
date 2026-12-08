@@ -1,6 +1,7 @@
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
+import { FLOW_FORGE } from "../forge";
 import { age } from "../panes/needs";
 import type { Connection } from "../store/store";
 import { hmAt, stamp, viewerZone } from "./time";
@@ -122,7 +123,7 @@ const WAIT_WORD = { person: "person", dep: "dep", slot: "slot" } as const;
 const WAIT_SPOKEN = { person: "a person", dep: "a dependency in the flow queue", slot: "a flow launch" } as const;
 const WAIT_TIP = {
   person: "person: open board cards that wait on you, flow launch offers included",
-  dep: "dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list GitHub cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph",
+  dep: `dep: flow queue issues held by other work (an open or unresolved blocker, a blocker list ${FLOW_FORGE.name} cut short, blocked: external, a stacked PR or a file conflict), not every unstarted issue in the dependency graph`,
   slot: "slot: ready flow queue issues minus the open flow launch offers, never below zero",
 } as const;
 

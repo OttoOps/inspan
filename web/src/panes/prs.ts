@@ -1,6 +1,7 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { changeRef } from "../forge";
 import { isMergeGate, MERGE_GATE, prRefs, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
@@ -233,11 +234,11 @@ export function prParent(r: PrRow): string {
 }
 
 export function prBadge(r: PrRow): string {
-  return r.pr ? `PR #${r.pr.number}` : `WIP ${stepText(r.w, r.of).replace("Step ", "") || "branch"}`;
+  return r.pr ? changeRef(r.pr) : `WIP ${stepText(r.w, r.of).replace("Step ", "") || "branch"}`;
 }
 
 export function prKeys(rows: readonly PrRow[]): string {
-  return rows.map((r) => `${r.pr ? `PR #${r.pr.number}` : "WIP"} (${prKey(r.t)})`).join(", ");
+  return rows.map((r) => `${r.pr ? changeRef(r.pr) : "WIP"} (${prKey(r.t)})`).join(", ");
 }
 
 export function prTally(rows: readonly PrRow[]): string {

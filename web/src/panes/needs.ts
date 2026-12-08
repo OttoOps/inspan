@@ -3,6 +3,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { changeRef, forgeTag, GITLAB, onForge } from "../forge";
 import { type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
@@ -94,7 +95,12 @@ function linkOf(raw: string): AskLink | null {
   const m = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)`]*/.exec(raw);
   if (m) return { href: m[0].replace(/[.]+$/, ""), text: (m[1] === "pull" ? "Review PR #" : "Open issue #") + m[2] };
   const u = /https?:\/\/[^\s,;)`]+/.exec(raw);
-  return u ? { href: u[0].replace(/[.]+$/, ""), text: "Open link" } : null;
+  if (!u) return null;
+  const href = u[0].replace(/[.]+$/, "");
+  const g = /^https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)\b/.exec(href);
+  if (!g) return { href, text: "Open link" };
+  const what = g[1] === "issues" ? `Open issue #${g[2]}` : `Review ${changeRef({ url: href, number: g[2] ?? "" })}`;
+  return { href, text: `${what} ${onForge(href)}` };
 }
 
 function unquoted(t: string): string {
@@ -124,7 +130,7 @@ function outside(t: string, re: RegExp, to: string): string {
   return m ? t.slice(0, m.index) + t.slice(m.index, m.index + m[0].length).replace(re, to) + t.slice(m.index + m[0].length) : t;
 }
 
-function namePrs(s: string, prs: Set<number>, issues: Set<number>): string {
+function namePrs(s: string, prs: Set<number>, issues: Set<number>, mrs: Set<number>): string {
   return s
     .split(new RegExp("(" + QUOTED + ")", "u"))
     .map((t, i) =>
@@ -140,7 +146,8 @@ function namePrs(s: string, prs: Set<number>, issues: Set<number>): string {
                 : issues.has(Number(n))
                   ? "issue " + m
                   : m,
-            ),
+            )
+            .replace(/\bPR #(\d+)\b/g, (m, n: string) => (mrs.has(Number(n)) ? `${GITLAB.change} ${GITLAB.sigil}${n} on ${GITLAB.name}` : m)),
     )
     .join("");
 }
@@ -184,14 +191,17 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, kee
   const said = unquoted(card.text);
   const prs = new Set(prRefs(said).map(([, n]) => n));
   const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
+  const pulls = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/pull\/(\d+)/g)].map((m) => Number(m[1])));
+  const mrs = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/merge_requests\/(\d+)/g)].map((m) => Number(m[1])).filter((n) => !pulls.has(n)));
   const typed = s
     .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
-    .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n);
+    .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n)
+    .replace(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => (k === "issues" ? `issue #${n}` : changeRef({ url: u, number: n })));
   const bare = unquoted(line);
   const at = hereUrl(card.text);
   const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
   return {
-    ask: done(back(namePrs(tidy(typed), prs, issues))),
+    ask: done(back(namePrs(tidy(typed), prs, issues, mrs))),
     detail: done(back(detail)),
     link: linkOf(full ?? at ?? bare),
   };
@@ -420,23 +430,30 @@ export function answeredText(head: string, label: string): string {
 
 const TILE_FAIL_WORD: Readonly<Record<string, string>> = { blocker: "Blocker", error: "Error", escalate: "Escalated" };
 
-export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null {
+const CHANGE_URL = /https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?(?:pull|merge_requests)\/\d+/;
+
+function mergeTarget(card: Pick<PlacedCard, "kind" | "text">): { number: number; url: string | null } | null {
   if (!isMergeGate(card)) return null;
-  const here = prRefs(hereUrl(card.text) ?? "")[0];
-  if (here) return here[1];
+  const at = hereUrl(card.text) ?? "";
+  const here = prRefs(at)[0];
+  if (here) return { number: here[1], url: CHANGE_URL.exec(at)?.[0] ?? null };
   const said = unquoted(plain(card.text));
   const url = prRefs(said)[0];
-  if (url) return url[1];
+  if (url) return { number: url[1], url: CHANGE_URL.exec(said)?.[0] ?? null };
   const m = /\bmerge (?:PR )?#(\d+)\b/i.exec(said) ?? /#(\d+)\b/.exec(said);
-  return m ? Number(m[1]) : null;
+  return m ? { number: Number(m[1]), url: null } : null;
 }
 
-export function tileKind(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options">): string {
+export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null {
+  return mergeTarget(card)?.number ?? null;
+}
+
+export function tileKind(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options"> & Partial<Pick<PlacedCard, "prUrl">>): string {
   const fail = TILE_FAIL_WORD[card.kind];
   if (fail) return fail;
   if (card.kind === "report") return "Report";
-  const pr = mergePr(card);
-  if (pr !== null) return `Merge PR #${pr}`;
+  const pr = mergeTarget(card);
+  if (pr) return `Merge ${changeRef({ url: pr.url ?? card.prUrl, number: pr.number })}${forgeTag(pr.url ?? card.prUrl)}`;
   if (isMergeGate(card)) return "Merge";
   if (card.flow) return "Launch";
   if (card.kind === "gate") return "Question";

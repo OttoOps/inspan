@@ -394,6 +394,42 @@ describe("Inspector drawer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("names a GitLab ticket's merge request and card link on GitLab, and a GitHub one on GitHub", async () => {
+    const mrUrl = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
+    const tree = [
+      ticket(12, { pr: pr(81) }),
+      ticket(7, { tracker: "gitlab", label: "gizmo#7", issue: "gitlab.acme.example/group/gizmo#7", repo: "group/gizmo", pr: pr(48, { url: mrUrl }) }),
+      ticket(9, { label: "gizmo#9", issue: "http://git.acme.example:8081/group/gizmo/-/issues/9", repo: "group/gizmo" }),
+    ];
+    const c = card({ id: "c6", ticket: "elsewhere", label: "gizmo#7", text: `See https://runbook.example.test/deploy first, then review ${mrUrl} please` });
+    const c2 = card({ id: "c7", ticket: "elsewhere", label: "gizmo#7", text: `Review ${mrUrl} please` });
+    const openers: [InspectTarget, string][] = [
+      [{ kind: "ticket", key: "th-12", worker: null }, "hub"],
+      [{ kind: "ticket", key: "th-7", worker: null }, "lab"],
+      [{ kind: "ticket", key: "th-9", worker: null }, "lab url"],
+      [{ kind: "card", key: "c6" }, "card c6"],
+      [{ kind: "card", key: "c7" }, "card c7"],
+    ];
+    const { user } = await mount({ tree, cards: [c, c2] }, { openers });
+    await user.click(screen.getByRole("button", { name: "hub" }));
+    expect(within(drawer()).getByRole("link", { name: "Open PR #81 for widgets#12 on GitHub" })).toHaveTextContent("Open PR #81 on GitHub");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "lab" }));
+    const d = drawer();
+    expect(within(d).getByRole("link", { name: "Open MR !48 for gizmo#7 on GitLab" })).toHaveTextContent("Open MR !48 on GitLab");
+    expect(within(d).getByRole("link", { name: "Open issue gizmo#7 on GitLab" })).toHaveAttribute("href", "https://gitlab.acme.example/group/gizmo/-/issues/7");
+    expect(d.querySelector(".insp-acts")).not.toHaveTextContent(/GitHub|PR #/);
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "lab url" }));
+    expect(within(drawer()).getByRole("link", { name: "Open issue gizmo#9 on GitLab" })).toHaveAttribute("href", "http://git.acme.example:8081/group/gizmo/-/issues/9");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "card c6" }));
+    expect(within(drawer()).getByRole("link", { name: "Open link for card c6 gizmo#7" })).toHaveAttribute("href", "https://runbook.example.test/deploy");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "card c7" }));
+    expect(within(drawer()).getByRole("link", { name: "Review MR !48 on GitLab for card c7 gizmo#7" })).toHaveTextContent(/^Review MR !48 on GitLab$/);
+  });
+
   it("keeps the last details and disables its buttons when the ticket leaves the board", async () => {
     const { tree, flow } = epic();
     const { user, emit } = await mount({ flow: true, tree }, { flow });

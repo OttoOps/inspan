@@ -2,6 +2,7 @@ import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { Desc } from "../filter/match";
+import { changeRef } from "../forge";
 import type { MarkState } from "./Mark";
 import { safeUrl } from "./needs";
 import type { TreePr } from "./tickets";
@@ -53,9 +54,11 @@ export function coverPr(c: IssueCover): TreePr | null {
 
 export function coverOf(c: IssueCover): Cover | null {
   const from = c.worker ? ` from ${c.worker}` : "";
-  const n = coverPr(c)?.number;
-  if (c.kind === "merged" && n) return { mark: "pr-merged", word: `Fixed by PR #${n}`, said: `Fixed by PR #${n}${from}` };
-  if (c.kind === "pr" && n) return { mark: "pr-review", word: `PR #${n} open`, said: `PR #${n} is open${from}` };
+  const pr = coverPr(c);
+  const n = pr?.number;
+  const ref = n ? changeRef({ url: pr?.url, number: n }) : "";
+  if (c.kind === "merged" && n) return { mark: "pr-merged", word: `Fixed by ${ref}`, said: `Fixed by ${ref}${from}` };
+  if (c.kind === "pr" && n) return { mark: "pr-review", word: `${ref} open`, said: `${ref} is open${from}` };
   if (c.kind === "worker") {
     const who = c.worker || c.ticket;
     return { mark: "run", word: `Running in ${who}`, said: `A worker is on it: ${who}${c.ticket && c.worker ? ` under ${c.ticket}` : ""}` };

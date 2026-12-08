@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { RefTime } from "./RefChip";
 import { useBoardFilter } from "../filter/FilterProvider";
+import { changeNum, changeRef, forgeTag } from "../forge";
 import { ticketIds } from "../inspector/model";
 import { IdChips } from "../inspector/parts";
 import { useRevealPane } from "../layout/nav";
@@ -18,7 +19,7 @@ import { Markdown } from "./Markdown";
 import { mdBlocks } from "./markdown";
 import { GONE_MS, useLiveEdge } from "./liveEdge";
 import { usePaneMemory } from "./memory";
-import { ctlItem, linkItem, prNumber } from "./rowItems";
+import { ctlItem, linkItem, openChange } from "./rowItems";
 import { age, plain, safeUrl } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { useNewView } from "./NewIssues";
@@ -100,10 +101,11 @@ function Busy({ k, ctx, text, aria, onGo }: { k: string; ctx: Ctx; text: string;
 
 function Pr({ chip, owner }: { chip: PrChip | null; owner: string }) {
   if (!chip) return null;
-  const name = `PR #${chip.pr.number} ${chip.said}`;
+  const name = `${changeRef(chip.pr)} ${chip.said}`;
+  const tag = forgeTag(chip.pr.url);
   return (
-    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}`}>
-      <Mark state={chip.mark} word={`#${chip.pr.number} ${chip.word}`} pill />
+    <a className="fin-pr" href={chip.pr.url} target="_blank" rel="noopener noreferrer" aria-label={`${name} for ${owner}${tag}`}>
+      <Mark state={chip.mark} word={`${changeNum(chip.pr)} ${chip.word}`} pill />
     </a>
   );
 }
@@ -131,7 +133,7 @@ export function doneMenu(row: HTMLElement): MenuSpec | null {
     items: [
       ctlItem(row, "button.fin-t", "Inspect", "inspect"),
       linkItem(row, ".fin-l a", "Open thread", true, "thread"),
-      linkItem(row, "a.fin-pr", `Open PR${prNumber(row, "a.fin-pr")}`, false, "pr"),
+      linkItem(row, "a.fin-pr", openChange(row, "a.fin-pr"), false, "pr"),
       "sep",
       ctlItem(row, '[data-act="settle"]', "Settle", "settle"),
     ],
