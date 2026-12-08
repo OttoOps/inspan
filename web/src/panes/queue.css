@@ -15,7 +15,7 @@
 .fq-pane, .runs-pane, .rp-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fq-ctl { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; min-width: 0; }
 
-.fq-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; align-items: start; min-width: 0; }
+.fq-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(280px, calc((100% - 24px) / 3 - 1px)), 1fr)); gap: 12px; align-items: start; min-width: 0; }
 .fq-col { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; }
 .fq-h {
   display: flex; align-items: center; gap: 8px; min-width: 0;
