@@ -1810,18 +1810,23 @@ no library:
   graph in [the inspector](#the-inspector) lets you edit its DAG metadata
   directly and refreshes the graph at once:
   - **Confirm or dismiss inferred edges.** Each `body` edge (`blockedBy` or
-    `parent`) and advisory `fileConflict` or `codeDep` edge carries Confirm and
-    Dismiss buttons. Confirming a `body` edge writes the native GitHub
-    `addBlockedBy` or `addSubIssue` link; confirming a `codeDep` edge writes a
-    native `blockedBy` link; confirming a symmetric `fileConflict` edge previews
-    the proposed blocker direction in the inspector (with **Confirm**, **Flip**,
+    `parent`) and advisory `fileConflict` or `codeDep` edge carries two labelled
+    buttons. Each label says whether the button writes to GitHub. **Make
+    blocker on GitHub** (or **Set parent on GitHub** for a `body` parent)
+    writes the native GitHub `addBlockedBy` or `addSubIssue` link; on a
+    `codeDep` edge it writes a native `blockedBy` link. On a symmetric
+    `fileConflict` edge, **Review blocker for GitHub** previews the proposed
+    blocker direction in the inspector (with **Confirm on GitHub**, **Flip**,
     and **Cancel**) before writing the native `blockedBy` link and hides the
-    advisory hint once GitHub accepts the link. Dismissing persists the edge in
+    advisory hint once GitHub accepts the link. **Ignore (board only)**
+    dismisses the edge without touching GitHub. Dismissing persists the edge in
     the `flow_dismissed_edges` table of `store.db` so it stops showing on the
     graph, stops blocking queue readiness or `flow.serializeFileConflicts`, and
     is skipped by `POST /api/flow/sync-links`. Dismissed edges incident to the
-    selected issue appear under **Dismissed edges** with a **Restore** button.
-    Native `source: "github"` edges are never suppressed by dismissals.
+    selected issue appear under **Dismissed edges** with a **Restore (board
+    only)** button. Native `source: "github"` edges are never suppressed by
+    dismissals. A native `blockedBy` or `parent` link carries **Remove GitHub
+    link**, which deletes it on GitHub.
   - **Add or remove GitHub links, tracks, and priority.** Add a native
     `blockedBy` link, set or clear the native `parent` link (with a **Replace
     parent** prompt on a single-parent conflict), remove existing native

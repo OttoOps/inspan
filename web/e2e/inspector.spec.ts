@@ -367,6 +367,8 @@ test("keeps drawer text at AA contrast in both themes and layouts on every viewp
     depchip: d.locator(".insp-depbtn .insp-chip").first(),
     worker: d.locator(".insp-wn a"),
     detail: d.locator(".insp-detail"),
+    edgeact: d.locator('.insp-deps .insp-act[data-writes="github"]').first(),
+    ignore: d.locator('.insp-deps .insp-act[data-writes="board"]').first(),
     down: d.locator(".insp-down td").last(),
   };
   for (const skin of ["dispatch", "workspace"]) {

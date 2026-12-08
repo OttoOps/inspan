@@ -5,11 +5,11 @@ import { edgeActs, edgeTuple } from "../graph/model";
 import { usePaneMemory } from "../panes/memory";
 import { edgeLabel } from "../panes/queue";
 import { useBoard } from "../store/react";
-import { GoneContext, Icon } from "./parts";
+import { GoneContext } from "./parts";
 
 const hasTrackLabel = (n: GraphNode) => n.labels.some((l) => /^track:/i.test(l) && l.slice(6).trim().length > 0);
 
-function Act({ label, title, busy, act, from, to, kind, onClick, children }: { label: string; title: string; busy: boolean; act: string; from: string; to: string; kind: string; onClick: () => void; children: ReactNode }) {
+function Act({ label, title, busy, act, from, to, kind, writes, onClick, children }: { label: string; title: string; busy: boolean; act: string; from: string; to: string; kind: string; writes?: "github" | "board"; onClick: () => void; children: ReactNode }) {
   const gone = useContext(GoneContext);
   const off = gone || busy;
   return (
@@ -23,6 +23,7 @@ function Act({ label, title, busy, act, from, to, kind, onClick, children }: { l
       data-from={from}
       data-to={to}
       data-kind={kind}
+      data-writes={writes}
       onClick={() => {
         if (!off) onClick();
       }}
@@ -38,27 +39,29 @@ export function EdgeActs({ n, rowKey, otherId, src, label, say }: { n: GraphNode
   const nodes = v?.graph?.nodes;
   const live = (id: string) => !!nodes?.find((x) => x.id === id)?.ticket;
   const acts = edgeActs(edgeTuple(n.id, rowKey, otherId, live), src, label, (id) => edgeLabel(v, id));
+  if (!acts.length) return null;
   return (
-    <>
+    <span className="insp-edge-acts">
       {acts.map((a) => (
         <Act
           key={a.act}
-          label={a.aria}
-          title={a.title}
+          label={a.name}
+          title={a.hint}
           busy={edits.busy}
           act={a.act}
           from={a.tup.from}
           to={a.tup.to}
           kind={a.tup.kind}
+          writes={a.github ? "github" : "board"}
           onClick={() => {
             if (a.review) return edits.setConfirm({ nodeId: n.id, from: a.tup.from, to: a.tup.to });
             void edits.edge(n.id, { action: a.act, from: a.tup.from, to: a.tup.to, kind: a.tup.kind }).then((r) => r.said && say(r.said));
           }}
         >
-          <Icon d={a.act === "confirm" ? "check" : "close"} />
+          {a.text}
         </Act>
       ))}
-    </>
+    </span>
   );
 }
 
@@ -163,6 +166,13 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
 
   const nativeParent = n.parent && !(edges ?? []).some((e) => e.kind === "parent" && e.from === n.id && e.to === n.parent && e.source && e.source !== "github") ? n.parent : null;
   const pc = edits.confirm?.nodeId === n.id ? edits.confirm : null;
+  const shownReview = useRef(pc);
+  const flipping = useRef(false);
+  useEffect(() => {
+    if (pc && pc !== shownReview.current && !flipping.current) box.current?.querySelector<HTMLElement>("[data-review]")?.focus();
+    shownReview.current = pc;
+    flipping.current = false;
+  }, [pc]);
   const fb = !pc && edits.feedback?.nodeId === n.id ? edits.feedback : null;
   const low = n.id.toLowerCase();
   const dismissed = (v?.graph?.dismissedEdges ?? []).filter((e) => e.from.toLowerCase() === low || e.to.toLowerCase() === low);
@@ -269,11 +279,14 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
       <div className="insp-edit-msg" role="status" hidden={!pc && !fb} data-tone={pc ? "ok" : fb ? (fb.ok ? "ok" : "err") : undefined}>
         {pc ? (
           <>
-            <span>{`Confirm fileConflict: ${pc.from} blocked by ${pc.to}`}</span>
+            <span data-review="" tabIndex={-1}>{`Confirm fileConflict: ${pc.from} blocked by ${pc.to}`}</span>
             <Busy busy={busy} kind="confirm-fc" onClick={() => void edits.edge(n.id, { action: "confirm", from: pc.from, to: pc.to, kind: "fileConflict" }).then(announce)}>
-              Confirm
+              Confirm on GitHub
             </Busy>
-            <Busy busy={busy} quiet kind="flip-fc" onClick={() => edits.setConfirm({ ...pc, from: pc.to, to: pc.from })}>
+            <Busy busy={busy} quiet kind="flip-fc" onClick={() => {
+                flipping.current = true;
+                edits.setConfirm({ ...pc, from: pc.to, to: pc.from });
+              }}>
               Flip
             </Busy>
             <Busy busy={false} quiet kind="cancel-fc" onClick={() => edits.setConfirm(null)}>
@@ -298,8 +311,8 @@ export function DepEdit({ n, say }: { n: GraphNode; say: (s: string) => void }) 
             {dismissed.map((e) => (
               <li key={`${e.kind}:${e.from}:${e.to}`}>
                 <span>{`${e.kind} ${label(e.from.toLowerCase() === low ? e.to : e.from)}`}</span>
-                <Act label={`Restore ${e.kind} link with ${label(e.from.toLowerCase() === low ? e.to : e.from)}`} title="Restore" busy={busy} act="restore" from={e.from} to={e.to} kind={e.kind} onClick={() => void edits.edge(n.id, { action: "restore", from: e.from, to: e.to, kind: e.kind }).then(announce)}>
-                  Restore
+                <Act label={`Restore (board only): ${e.kind} link with ${label(e.from.toLowerCase() === low ? e.to : e.from)}`} title="Board only: GitHub is not changed." busy={busy} act="restore" from={e.from} to={e.to} kind={e.kind} writes="board" onClick={() => void edits.edge(n.id, { action: "restore", from: e.from, to: e.to, kind: e.kind }).then(announce)}>
+                  Restore (board only)
                 </Act>
               </li>
             ))}

@@ -243,6 +243,65 @@ describe("Inspector drawer", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("labels every dependency action with whether it writes to GitHub", async () => {
+    const { tree, flow } = epic();
+    flow.graph!.edges = [
+      { from: "acme/widgets#12", to: "acme/widgets#13", kind: "fileConflict", source: "code", files: ["src/a.rs"] },
+      { from: "acme/widgets#12", to: "acme/widgets#14", kind: "codeDep", source: "code", symbols: ["parse"] },
+      { from: "acme/widgets#7", to: "acme/widgets#12", kind: "fileConflict", source: "code", files: ["src/b.rs"] },
+    ];
+    flow.graph!.dismissedEdges = [{ from: "acme/widgets#12", to: "acme/widgets#8", kind: "fileConflict", at: new Date(NOW).toISOString() }];
+    const { api, user } = await mount({ flow: true, tree }, { flow });
+    await user.click(await rowButton(user));
+    const d = drawer();
+    const deps = d.querySelector<HTMLElement>(".insp-deps")!;
+    const acts = [...deps.querySelectorAll<HTMLButtonElement>("button[data-edge-act]")];
+    expect(acts.map((b) => [b.textContent, b.dataset.writes])).toEqual([
+      ["Remove GitHub link", "github"],
+      ["Remove GitHub link", "github"],
+      ["Review blocker for GitHub", "github"],
+      ["Ignore (board only)", "board"],
+      ["Review blocker for GitHub", "github"],
+      ["Ignore (board only)", "board"],
+      ["Make blocker on GitHub", "github"],
+      ["Ignore (board only)", "board"],
+    ]);
+    expect(acts.every((b) => b.querySelector("svg") === null)).toBe(true);
+    expect(within(deps).getByRole("button", { name: "Remove GitHub link: blocked-by link with widgets#7" })).toBeInTheDocument();
+
+    await user.click(within(deps).getByRole("button", { name: "Review blocker for GitHub: mark widgets#13 blocked by widgets#12" }));
+    expect(api.editEdge).not.toHaveBeenCalled();
+    const review = d.querySelector<HTMLElement>(".insp-edit-msg")!;
+    expect(review).toHaveTextContent("Confirm fileConflict: acme/widgets#13 blocked by acme/widgets#12");
+    const proposal = within(review).getByText("Confirm fileConflict: acme/widgets#13 blocked by acme/widgets#12");
+    expect(proposal).toHaveFocus();
+    await user.click(within(review).getByRole("button", { name: "Flip" }));
+    expect(review).toHaveTextContent("Confirm fileConflict: acme/widgets#12 blocked by acme/widgets#13");
+    expect(within(review).getByRole("button", { name: "Flip" })).toHaveFocus();
+    await user.click(within(deps).getByRole("button", { name: "Review blocker for GitHub: mark widgets#13 blocked by widgets#12" }));
+    expect(proposal).toHaveTextContent("Confirm fileConflict: acme/widgets#13 blocked by acme/widgets#12");
+    expect(within(review).getByText("Confirm fileConflict: acme/widgets#13 blocked by acme/widgets#12")).toHaveFocus();
+    await user.click(within(deps).getByRole("button", { name: "Review blocker for GitHub: mark widgets#7 blocked by widgets#12" }));
+    expect(within(review).getByText("Confirm fileConflict: acme/widgets#7 blocked by acme/widgets#12")).toHaveFocus();
+    await user.click(within(deps).getByRole("button", { name: "Review blocker for GitHub: mark widgets#13 blocked by widgets#12" }));
+    expect(api.editEdge).not.toHaveBeenCalled();
+    await user.click(within(review).getByRole("button", { name: "Confirm on GitHub" }));
+    await settle();
+    expect(api.editEdge).toHaveBeenLastCalledWith({ action: "confirm", from: "acme/widgets#13", to: "acme/widgets#12", kind: "fileConflict" });
+
+    await user.click(within(deps).getByRole("button", { name: "Make blocker on GitHub: mark widgets#12 blocked by widgets#14" }));
+    await settle();
+    expect(api.editEdge).toHaveBeenLastCalledWith({ action: "confirm", from: "acme/widgets#12", to: "acme/widgets#14", kind: "codeDep" });
+
+    await user.click(within(deps).getByRole("button", { name: "Ignore (board only): code dependency with widgets#14" }));
+    await settle();
+    expect(api.editEdge).toHaveBeenLastCalledWith({ action: "dismiss", from: "acme/widgets#12", to: "acme/widgets#14", kind: "codeDep" });
+
+    const restore = within(d).getByRole("button", { name: "Restore (board only): fileConflict link with widgets#8" });
+    expect(restore).toHaveTextContent("Restore (board only)");
+    expect(restore).toHaveAttribute("data-writes", "board");
+  });
+
   it("resolves a card to its ticket and shades that card", async () => {
     const tree = [ticket(12, { status: "idle" })];
     const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
