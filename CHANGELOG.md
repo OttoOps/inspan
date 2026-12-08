@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.53.0](https://github.com/OttoOps/inspan/compare/v0.52.0...v0.53.0) - 2026-12-08
+
+### Added
+
+- route more repository-scoped gh commands
+- *(graph)* select issues for bulk flow actions
+- *(web)* add the bulk flow call to the store
+
+### Fixed
+
+- *(board)* wrap long Queue issue references
+- *(board)* keep Queue columns a third wide
+- *(board)* size Needs you cards to their content
+- *(board)* keep Needs you cards card-sized
+- *(board)* apply self-settles after the turn ends
+- *(graph)* prune selection, skip locked opt-in
+
+### Other
+
+- *(research)* survey card open affordances
+
 ## [0.52.0](https://github.com/OttoOps/inspan/compare/v0.51.0...v0.52.0) - 2026-12-08
 
 ### Added
