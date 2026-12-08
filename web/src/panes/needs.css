@@ -159,7 +159,7 @@
   background: var(--surface); color: var(--fg);
   box-shadow: var(--shadow-pop);
 }
-.nc-dlg:not(:modal) { position: fixed; inset: 0; z-index: 70; margin: auto; }
+.nc-dlg[data-fallback] { position: fixed; inset: 0; z-index: 70; margin: auto; }
 .nc-dlg[open] { display: flex; flex-direction: column; }
 .nc-dlg::backdrop { background: rgb(0 0 0 / 0.5); }
 .nc-dlg-top {

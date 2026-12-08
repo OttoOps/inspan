@@ -73,7 +73,10 @@ function FullMessage({
     if (!d) return;
     if (!d.open) {
       if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
+      else {
+        d.dataset.fallback = "";
+        d.setAttribute("open", "");
+      }
     }
     heading.current?.focus();
     return () => {

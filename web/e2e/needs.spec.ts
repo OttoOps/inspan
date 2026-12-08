@@ -156,6 +156,7 @@ test("shows the full message in view when the browser has no showModal", async (
   await drawer.getByRole("button", { name: "Full message for card c0 widgets#10" }).click();
   await expect(drawer).toHaveCount(0);
   const dialog = page.locator("dialog.nc-dlg");
+  await expect(dialog).toHaveAttribute("data-fallback", "");
   await expect(dialog.getByText("The whole ask, word for word.")).toBeInViewport();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
