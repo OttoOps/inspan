@@ -137,7 +137,10 @@
 .pane[data-folded="width"] .pane-actions { flex-direction: column; order: -1; }
 .pane[data-folded="width"] .pane-title { writing-mode: vertical-rl; }
 .pane[data-folded="width"] .pane-summary { flex-direction: column; margin: 0; }
-.pane[data-folded="width"] .pane-signal-word,
+.pane[data-folded="width"] .pane-signal-word {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
 .pane[data-folded="width"] .pane-summary-text { display: none; }
 
 @container pane (max-width: 380px) {

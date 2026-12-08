@@ -1018,7 +1018,7 @@ export function NeedsYou() {
   const dismissNotice = (btn: HTMLButtonElement, id: number) => {
     const note = btn.closest(".nc-alert");
     const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert"));
-    const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .all-clear, .nc-none")) : null;
+    const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .nc-gone, .all-clear, .nc-none")) : null;
     store.dismissNotice(id);
     next?.focus();
   };
@@ -1128,7 +1128,7 @@ export function useNeedsYouSummary(): PaneSummary {
     if (!all) return { count: null, text: "Loading", urgency: null };
     const cards = all.filter(filter.card);
     const count = filter.count(cards.length, all.length);
-    if (refused > 0) return { count, text: `${refused} not sent`, urgency: "blocker" };
+    if (refused > 0) return { count, text: `${refused} to check`, urgency: "blocker" };
     const blockers = cards.filter(isFail).length;
     if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };

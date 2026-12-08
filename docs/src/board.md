@@ -120,11 +120,12 @@ Each Collapse button reports its state with `aria-expanded`.
   that drains as the seconds count down. The countdown changes only the bar
   and the seconds, so Undo keeps keyboard focus and a reply half typed in
   another card stays put.
-  An answer the board refuses, or one dropped because its card was resolved
-  or moved first, stays as a red notice at the top of the pane with the
-  reply's text until you dismiss it, even after its card is gone. The pane's
-  header counts these notices as "N not sent", so a folded pane still shows
-  them.
+  An answer the board refuses, one whose response never came back, or one
+  dropped because its card was resolved or moved first, stays as a red
+  notice at the top of the pane with the reply's text until you dismiss it,
+  even after its card is gone. The pane's header counts these notices as
+  "N to check" with the blocker icon, so a folded pane still shows them, and
+  a pane folded to a rail keeps the words as the icon's tooltip.
   Answering a card sends the ticket one reply and resolves the card. A ticket
   that clears its gate, or sends a newer `gate` message, resolves its older
   gate cards, and its handoff resolves all of its open cards.
