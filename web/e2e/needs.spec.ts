@@ -156,6 +156,35 @@ test.describe("container reflow", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
+  for (const count of [1, 3]) {
+    test(`keeps ${count} card${count > 1 ? "s" : ""} at a full row's card width, left-aligned`, async ({ page }) => {
+      await page.setViewportSize({ width: 2000, height: 1250 });
+      await serveCards(page, gateCards(count));
+      const tiles = page.locator('[data-pane="needs"] article.nc');
+      await expect(tiles).toHaveCount(count);
+      const list = page.locator('[data-pane="needs"] .nc-list');
+      const grid = await list.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el).columnGap) };
+      });
+      const cols = Math.floor((grid.width + grid.gap) / (340 + grid.gap));
+      expect(cols).toBeGreaterThan(3);
+      const rowCard = (grid.width - grid.gap * (cols - 1)) / cols;
+      const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })));
+      boxes.forEach((b, i) => {
+        expect(b.w).toBeCloseTo(rowCard, 0);
+        expect(b.x).toBeCloseTo(grid.x + i * (rowCard + grid.gap), 0);
+        expect(b.y).toBeCloseTo(boxes[0]!.y, 0);
+        expect(b.h).toBeLessThan(400);
+      });
+
+      await slot(page, 260);
+      const narrow = await list.evaluate((el) => el.clientWidth);
+      const narrowBoxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+      narrowBoxes.forEach((w) => expect(w).toBeCloseTo(narrow, 0));
+    });
+  }
+
   test("reflows within narrow dock slots at a desktop viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const cards = gateCards(1);
