@@ -1036,8 +1036,10 @@ dialog. Opened from the inspector, the dialog sits over it: `Esc` or Close
 closes only the dialog and puts focus back on the inspector's button. An
 answer from the dialog closes the dialog and the inspector, shows the card on
 the board, and presses the card's own answer button, so the reply waits in
-the card's undo window. When the card is hidden by the filter or has left
-the board, the board says so and sends nothing.
+the card's undo window. When the board has no tile for the card, because the
+filter hides it or the card has left the board, it says so and sends nothing.
+A card the filter hides keeps its tile while a dictated reply to it is open,
+and then the answer goes through that tile.
 
 ### Delivery gates and chains
 
