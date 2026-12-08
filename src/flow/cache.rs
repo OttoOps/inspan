@@ -28,6 +28,7 @@ pub(crate) enum Fresh {
 pub(super) struct Scan {
     pub(super) id: u64,
     pub(super) reads: Reads,
+    pub(super) raw: Vec<Read>,
     pub(super) all: Vec<Read>,
     pub(super) closed: HashSet<String>,
     pub(super) sc: SourceControlEdges,
@@ -275,6 +276,7 @@ impl Wf {
         let mark = Instant::now();
         let mut reads = self.flow_reads(cfg, with_graph, scope).await?;
         t.flow_reads = Some(mark.elapsed());
+        let raw = if scope.is_none() { reads.reads.clone() } else { Vec::new() };
         let mark = Instant::now();
         let (closed, mut extra) = self.ticket_reads(&reads, tickets, with_graph).await?;
         t.ticket_reads = Some(mark.elapsed());
@@ -301,7 +303,7 @@ impl Wf {
         self.note_issue_nodes(&all);
         self.note_ticket_nodes(tickets, &all, &reads.aliases);
         self.refresh_run_nodes().await;
-        Ok(Scan { id: 0, reads, all, closed, sc, dismissed, at: self.now(), writes: None, config: None })
+        Ok(Scan { id: 0, reads, raw, all, closed, sc, dismissed, at: self.now(), writes: None, config: None })
     }
 }
 
