@@ -8097,6 +8097,29 @@ async fn a_ticket_opened_during_a_scan_scans_again() {
 }
 
 #[tokio::test]
+async fn a_scan_retried_after_a_flow_write_keeps_the_stale_fallback() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let (fresh, ()) = within("the scan a ticket and a write overtook", async {
+        tokio::join!(h.app.wf.flow_board(false), async {
+            gate.arrived().await;
+            ticket(&h, "mcp:t1", "widgets#1").await;
+            let args = json!({"action": "add", "from": "acme/widgets#2", "to": "#1", "kind": "blockedBy"});
+            assert!(h.peer().wf.edit_flow_edge(serde_json::from_value(args).unwrap()).await.unwrap().ok);
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(labels(&fresh.unwrap()["running"]), ["widgets#1"]);
+    h.github.fault(Rule::on("flowIssues").fail(Failure::refused("GitHub is down")));
+    let stale = h.app.wf.flow_board(true).await.unwrap();
+    assert_eq!(stale["stale"], true, "the retried scan's view is the fallback: {stale}");
+}
+
+#[tokio::test]
 async fn the_board_flow_serves_a_recent_scan_with_fresh_cards() {
     let h = flowing(2);
     issue(&h, REPO, 1, &[FLOW], 1);
