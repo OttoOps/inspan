@@ -6299,6 +6299,26 @@ async fn an_epic_runs_preview_frees_the_slots_its_watchers_will_stop_holding() {
 }
 
 #[tokio::test]
+async fn an_epic_runs_preview_frees_the_slot_of_its_epics_ticket_once_it_has_a_node_id() {
+    let h = capped(2, 2, "ask");
+    epic(&h);
+    h.fake.put(inspan::fake::thread("mcp:t10", "running", T0));
+    h.wf(
+        "mcp:t10",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#10", "role": "ticket", "issue": "acme/widgets#10"}),
+    )
+    .await;
+    ticket(&h, "mcp:t9", "gadgets#9").await;
+    flow(&h).await;
+    assert!(h.app.store.link_get("mcp:t10").unwrap().unwrap().identity.issue_node.is_some());
+
+    let p = result(&h.exec("async () => wf.flow.preview({ epic: 'acme/widgets#10' })").await);
+
+    assert_eq!(entry_labels(&p["start"]), ["widgets#11"], "the epic's own ticket will hold no slot: {p}");
+}
+
+#[tokio::test]
 async fn the_watcher_of_a_finished_epic_run_is_flagged_no_longer() {
     let h = flowing(2);
     epic(&h);
@@ -9514,6 +9534,27 @@ async fn the_issue_that_took_a_ticketed_issues_old_slug_still_launches_after_a_r
 
     assert_eq!(titles(&h).len(), 1, "{r} {:?}", titles(&h));
     assert!(titles(&h)[0].contains("widgets#11"), "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn the_issue_that_took_an_unjoined_launchs_old_slug_still_launches() {
+    let mut h = flowing(2);
+    issue(&h, REPO, 11, &[FLOW], 1);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 11).unwrap());
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 11, &[FLOW], 11);
+
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.reopen();
+    let r = h.app.wf.answer(&card, "launch").await.unwrap();
+
+    assert_eq!(titles(&h).len(), 2, "{r} {:?}", titles(&h));
 }
 
 #[tokio::test]

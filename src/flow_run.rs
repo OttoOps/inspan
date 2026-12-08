@@ -2174,8 +2174,24 @@ impl Wf {
         let elsewhere: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
         let mut watch = self.run_watch()?;
         if let RunTarget::Epic { epic } = &target {
-            watch.epics.extend(self.epic_canon_key(epic).ok());
-            watch.epics.extend(rv.pre.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.key()));
+            let own: Vec<String> = self
+                .epic_canon_key(epic)
+                .ok()
+                .into_iter()
+                .chain(rv.pre.iter().filter(|e| e.reason == Some("epic")).map(|e| e.issue.key()))
+                .collect();
+            for k in &own {
+                let at = graph.nodes.iter().find(|n| node_key(&n.repo, n.number).eq_ignore_ascii_case(k));
+                match at.and_then(|n| Some((n.node.clone()?, n.number))) {
+                    Some((id, number)) => {
+                        watch.nodes.insert(id, number);
+                    }
+                    None => {
+                        watch.bare.insert(k.clone());
+                    }
+                }
+            }
+            watch.epics.extend(own);
         }
         let cap_free = self.flow_room_with(&watch)?;
         let mut chosen = HashSet::new();
