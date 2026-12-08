@@ -654,41 +654,88 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
   });
 
-  it("shows a refusal in a dismissable notice when its moved card is resolved before the refusal lands", async () => {
-    let refuse: (e: unknown) => void = () => {};
-    const { user, emit } = await mount(boardState({ cards: [card()] }), {
-      api: { answerCard: vi.fn<BoardApi["answerCard"]>(() => new Promise((_, reject) => (refuse = reject))) },
-    });
-    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
-    await tick(5000);
-    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
-    await emit(boardState({ rev: 3, cards: [] }));
-    const refusal = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
-    await act(async () => refuse(new ApiError("http", refusal, 404)));
-    const notice = screen.getByRole("alert");
-    expect(notice).toBeVisible();
-    expect(notice).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
-    await user.click(within(notice).getByRole("button", { name: "Dismiss this notice" }));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  });
-
-  it("notes a late refusal for a moved card while a newer reply to it waits on Undo", async () => {
-    let refuse: (e: unknown) => void = () => {};
+  const MOVED_REFUSAL = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
+  const heldSend = () => {
+    const held = { refuse: (_: unknown) => {} };
     const answerCard = vi
       .fn<BoardApi["answerCard"]>(async () => ({ ok: true }))
-      .mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)));
+      .mockImplementationOnce(() => new Promise((_, reject) => (held.refuse = reject)));
+    return { held, answerCard };
+  };
+  const moved = (rev: number) => boardState({ rev, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] });
+
+  it("shows a refusal in a dismissable notice when its moved card is resolved before the refusal lands", async () => {
+    const { held, answerCard } = heldSend();
     const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
-    await emit(boardState({ rev: 2, cards: [card({ ticket: "th-heir", label: "widgets#12 again", token: "tok-1.1" })] }));
-    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12 again" }));
-    const refusal = 'no open board card "c1" as you saw it: it moved to another ticket since, so nothing was done; read it again first';
-    await act(async () => refuse(new ApiError("http", refusal, 404)));
-    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was “merge”.`);
+    await emit(moved(2));
+    await emit(boardState({ rev: 3, cards: [] }));
+    await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
+    const notice = screen.getByRole("alert");
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent(`c1: ${MOVED_REFUSAL}. Your reply was \u201cmerge\u201d.`);
+    expect(screen.getByTestId("summary")).toHaveTextContent("0 1 not sent blocker");
+    within(notice).getByRole("button", { name: "Dismiss this notice" }).focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("All clear. Nothing is waiting on you.").closest("p")).toHaveFocus();
+    expect(screen.getByTestId("summary")).toHaveTextContent("0 All clear clear");
+  });
+
+  it("keeps a refusal's notice when the card moves after the refusal lands", async () => {
+    const { held, answerCard } = heldSend();
+    const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
+    await emit(moved(2));
+    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${MOVED_REFUSAL}. Your reply was \u201cmerge\u201d.`);
+    expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12 again" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("keeps a refusal off a new decision that reused the card id", async () => {
+    const { held, answerCard } = heldSend();
+    const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(boardState({ rev: 2, cards: [card({ at: "2026-12-01T10:20:00Z", token: "tok-2", text: "Ship the docs?" })] }));
+    await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
+    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${MOVED_REFUSAL}. Your reply was \u201cmerge\u201d.`);
+    expect(within(screen.getByRole("article")).queryByText(/Your reply was/)).not.toBeInTheDocument();
+    const hold = screen.getByRole("button", { name: "hold, reply to c1 widgets#12" });
+    expect(hold).not.toHaveAttribute("aria-disabled");
+    await user.click(hold);
+    await tick(5000);
+    expect(answerCard).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-2" }), { text: "hold" });
+  });
+
+  it("notes a late refusal for a moved card while a newer reply to it waits on Undo", async () => {
+    const { held, answerCard } = heldSend();
+    const { user, emit } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await tick(5000);
+    await emit(moved(2));
+    await user.click(screen.getByRole("button", { name: "hold, reply to c1 widgets#12 again" }));
+    await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
+    expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${MOVED_REFUSAL}. Your reply was \u201cmerge\u201d.`);
     expect(screen.getByRole("button", { name: /^Undo reply/ })).toBeInTheDocument();
     await tick(5000);
     expect(answerCard).toHaveBeenCalledTimes(2);
-    expect(answerCard).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-1.1" }), { text: "merge" });
+    expect(answerCard).toHaveBeenLastCalledWith(expect.objectContaining({ token: "tok-1.1" }), { text: "hold" });
+  });
+
+  it("moves focus to the next notice when one of two is dismissed by keyboard", async () => {
+    const answerCard = vi.fn<BoardApi["answerCard"]>(async () => Promise.reject(new ApiError("http", "the ticket is closed", 409)));
+    const { user } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }), { api: { answerCard } });
+    await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+    await user.click(screen.getByRole("button", { name: "hold, reply to c2 widgets#12" }));
+    await tick(5000);
+    const [first, second] = screen.getAllByRole("button", { name: "Dismiss this notice" });
+    first!.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("button", { name: "Dismiss this notice" })).toEqual([second]);
+    expect(second).toHaveFocus();
   });
 
   it("keeps an unsent custom reply when the pane unmounts and comes back", async () => {

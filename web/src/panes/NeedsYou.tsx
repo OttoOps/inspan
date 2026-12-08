@@ -1015,6 +1015,14 @@ export function NeedsYou() {
     if (from.isConnected) from.focus();
   });
 
+  const dismissNotice = (btn: HTMLButtonElement, id: number) => {
+    const note = btn.closest(".nc-alert");
+    const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert"));
+    const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .all-clear, .nc-none")) : null;
+    store.dismissNotice(id);
+    next?.focus();
+  };
+
   const live = (
     <>
       <p className="sr" role="status" aria-live="polite">
@@ -1029,7 +1037,7 @@ export function NeedsYou() {
         <p key={n.id} className={`nc-alert is-${n.tone}`} role={n.tone === "fail" ? "alert" : "status"}>
           <Icon name={n.tone === "fail" ? "blocker" : "clear"} small />
           <span className="nc-alert-text">{n.text}</span>
-          <button type="button" className="nc-btn nc-quiet nc-ic" aria-label="Dismiss this notice" onClick={() => store.dismissNotice(n.id)}>
+          <button type="button" className="nc-btn nc-quiet nc-ic" aria-label="Dismiss this notice" onClick={(e) => dismissNotice(e.currentTarget, n.id)}>
             <Icon name="dismiss" small />
           </button>
         </p>
@@ -1114,15 +1122,17 @@ export function useNeedsYouHold(): boolean {
 
 export function useNeedsYouSummary(): PaneSummary {
   const all = useBoard((s) => s.board?.cards);
+  const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const filter = useBoardFilter();
   return useMemo(() => {
     if (!all) return { count: null, text: "Loading", urgency: null };
     const cards = all.filter(filter.card);
     const count = filter.count(cards.length, all.length);
+    if (refused > 0) return { count, text: `${refused} not sent`, urgency: "blocker" };
     const blockers = cards.filter(isFail).length;
     if (blockers > 0) return { count, text: blockers === 1 ? "1 blocker" : `${blockers} blockers`, urgency: "blocker" };
     if (cards.length > 0) return { count, text: "Waiting", urgency: "gate" };
     if (all.length > 0) return { count, text: "None match", urgency: null };
     return { count, text: "All clear", urgency: "clear" };
-  }, [all, filter]);
+  }, [all, filter, refused]);
 }
