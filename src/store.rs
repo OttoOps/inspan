@@ -564,6 +564,13 @@ pub struct PrSeen {
     pub rev: u64,
 }
 
+pub struct Tell<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub kind: &'a str,
+    pub body: &'a str,
+}
+
 pub struct Wake<'a> {
     pub repo: &'a str,
     pub pr: u64,
@@ -1799,6 +1806,35 @@ impl Store {
         }
         tx.commit()?;
         Ok(resolved)
+    }
+
+    pub fn waiting_resolve_telling(
+        &self,
+        owner: &str,
+        seq: i64,
+        note: &str,
+        at: &str,
+        tell: Option<Tell<'_>>,
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<Option<Option<String>>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::resolve_seq(&tx, owner, seq, Some(note), at)? == 0 {
+            return Ok(None);
+        }
+        let handle = match tell {
+            Some(t) => {
+                let handle = Self::msg_insert(&tx, t.from, t.to, t.kind, t.body, at)?;
+                tx.execute(
+                    "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+                    params![t.to, text(&handle), handle, at],
+                )?;
+                Some(handle)
+            }
+            None => None,
+        };
+        self.commit(tx)?;
+        Ok(Some(handle))
     }
 
     pub fn pr_event_wake(&self, w: &Wake, text: impl FnOnce(&str) -> String) -> Result<Option<String>> {
@@ -3483,6 +3519,34 @@ mod tests {
         let reopened = Store::open(dir.path()).unwrap();
         assert!(reopened.pr_events_all().unwrap().is_empty());
         assert!(reopened.outbox_all().unwrap().is_empty());
+    }
+
+    #[cfg(feature = "test-faults")]
+    #[test]
+    fn a_card_closed_with_a_message_keeps_both_or_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let item = WaitingItem { id: "b1".into(), text: "t".into(), from: None, link: None, at: "T".into() };
+        store.waiting_insert("board", &item, None).unwrap();
+        let seq = store.waiting_data("board", false).unwrap()[0].3;
+        let tell = || Some(Tell { from: "board", to: "mcp:t1", kind: "reply", body: "no run" });
+        store.set_fault(Some(store.writes() + 1));
+        let close = || drop(store.waiting_resolve_telling("board", seq, "closed", "t", tell(), |h| h.to_string()));
+        assert!(crash_of(close).is_some());
+        drop(store);
+
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(store.waiting_open("board").unwrap().len(), 1, "the card stays open");
+        assert!(store.outbox_all().unwrap().is_empty());
+        let handle = store.waiting_resolve_telling("board", seq, "closed", "t", tell(), |h| h.to_string()).unwrap();
+        let handle = handle.flatten().unwrap();
+        assert!(store.waiting_open("board").unwrap().is_empty());
+        assert_eq!(store.outbox_all().unwrap()[0].handle, handle);
+        assert_eq!(
+            store.waiting_resolve_telling("board", seq, "closed", "t", tell(), |h| h.to_string()).unwrap(),
+            None
+        );
+        assert_eq!(store.outbox_all().unwrap().len(), 1, "a closed card sends nothing again");
     }
 
     #[test]
