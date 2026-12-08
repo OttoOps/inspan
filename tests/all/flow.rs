@@ -6523,6 +6523,66 @@ async fn an_epic_preview_joins_a_running_board_scan() {
 }
 
 #[tokio::test]
+async fn an_epic_with_body_links_joins_a_running_board_scan() {
+    let h = three_repos();
+    epic(&h);
+    h.github.add_repo("acme/other");
+    issue(&h, "acme/other", 5, &[], 4);
+    h.github.set_body(REPO, 10, "Part of acme/other#5\n");
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    let (board, r) = within("the preview that joined the board scan", async {
+        tokio::join!(h.app.wf.flow_board(false), async {
+            gate.arrived().await;
+            let mut launch = Box::pin(launch_epic(&h, 10));
+            tokio::select! {
+                r = &mut launch => {
+                    gate.release();
+                    r
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                    gate.release();
+                    launch.await
+                }
+            }
+        })
+    })
+    .await;
+    board.unwrap();
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+    let ticket_reads = h.github.operations().iter().filter(|op| *op == "flowTickets").count();
+    assert_eq!(ticket_reads, 2, "the board scan and the epic head read tickets, the preview none");
+}
+
+#[tokio::test]
+async fn an_epic_preview_reads_its_own_repos_when_the_board_scan_fails() {
+    let h = three_repos();
+    epic(&h);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(1).gate(&gate));
+    h.github.fault(Rule::on("flowIssues").call(1).fail(Failure::refused("GitHub is down")));
+    let (board, r) = within("the preview after the failed board scan", async {
+        tokio::join!(h.app.wf.flow_board(false), async {
+            gate.arrived().await;
+            let mut launch = Box::pin(launch_epic(&h, 10));
+            tokio::select! {
+                r = &mut launch => {
+                    gate.release();
+                    r
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                    gate.release();
+                    launch.await
+                }
+            }
+        })
+    })
+    .await;
+    assert!(board.is_err());
+    assert_eq!(entry_labels(&r["epicRun"]["preview"]["start"]), ["widgets#11"], "{r}");
+}
+
+#[tokio::test]
 async fn an_epic_preview_follows_a_sub_issue_into_its_repo() {
     let h = three_repos();
     epic(&h);

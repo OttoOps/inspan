@@ -4137,9 +4137,13 @@ impl Wf {
         }
         let shared = match scope {
             None if with_graph => self.flow_scan_shared(fresh).await?,
-            Some(s) if with_graph && !s.is_uncached() => {
-                self.flow_scan_shared(Fresh::Reuse).await?.filter(|(scan, ..)| s.holds_epic_in(&scan.reads.reads))
-            }
+            Some(s) if with_graph && !s.is_uncached() => match self.flow_scan_shared(Fresh::Reuse).await {
+                Ok(shared) => shared.filter(|(scan, ..)| s.holds_epic_in(&scan.raw)),
+                Err(e) => {
+                    tracing::debug!("flow: the shared scan failed, so the epic preview reads its own repos: {e:#}");
+                    None
+                }
+            },
             _ => None,
         };
         let (scan, tickets) = match shared {
