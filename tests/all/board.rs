@@ -1300,6 +1300,139 @@ async fn a_ticket_settled_or_archived_in_t3_settles_on_the_board() {
 }
 
 #[tokio::test]
+async fn a_ticket_that_settles_itself_mid_turn_settles_once_its_turn_ends() {
+    let mut h = H::with_tools();
+    h.load_catalog().await;
+    done_ticket(&h, TICKET, "widgets#41").await;
+    done_ticket(&h, WORKER, "widgets#42").await;
+    h.fake.start_run(TICKET, None);
+    h.fake.start_run(WORKER, None);
+    let no_target = result(&h.exec_as(TICKET, r#"async () => t3.thread_organize({ action: "settle" })"#).await);
+    let own_id = result(
+        &h.exec_as(WORKER, &format!(r#"async () => t3.thread_organize({{ threadId: "{WORKER}", action: "settle" }})"#))
+            .await,
+    );
+    for (out, me) in [(no_target, TICKET), (own_id, WORKER)] {
+        assert_eq!(out["threadId"], me, "{out}");
+        assert_eq!(out["deferred"], true, "{out}");
+    }
+    h.app.wf.tick().await.unwrap();
+    assert!(settle_calls(&h, "settle").is_empty());
+    h.reopen();
+    h.fake.finish_run(TICKET, "idle");
+    h.app.wf.tick().await.unwrap();
+    assert_eq!(settle_calls(&h, "settle"), vec![json!({"threadId": TICKET, "action": "settle"})]);
+    assert_eq!(h.fake.thread(TICKET).unwrap()["settled"], true);
+    h.fake.finish_run(WORKER, "completed");
+    h.app.wf.tick().await.unwrap();
+    h.app.wf.board_tick().await.unwrap();
+    let mut settled = labels(&snapshot(&h)["settled"]["tickets"]);
+    settled.sort_by_key(|v| v.to_string());
+    assert_eq!(settled, [json!("widgets#41"), json!("widgets#42")]);
+    h.app.wf.tick().await.unwrap();
+    assert_eq!(settle_calls(&h, "settle").len(), 2);
+}
+
+#[tokio::test]
+async fn a_self_settle_is_dropped_when_its_turn_fails_or_a_newer_turn_runs() {
+    let h = H::with_tools();
+    h.load_catalog().await;
+    h.fake.start_run(TICKET, None);
+    h.fake.start_run(WORKER, None);
+    h.fake.start_run(BOSS, None);
+    for me in [TICKET, WORKER, BOSS] {
+        result(&h.exec_as(me, r#"async () => t3.thread_organize({ action: "settle" })"#).await);
+    }
+    h.fake.finish_run(BOSS, "rolled_back");
+    h.fake.finish_run(TICKET, "failed");
+    h.fake.finish_run(WORKER, "idle");
+    h.fake.start_run(WORKER, None);
+    h.fake.finish_run(WORKER, "idle");
+    let actions = h.app.wf.tick().await.unwrap();
+    assert!(settle_calls(&h, "settle").is_empty(), "{actions:?}");
+    assert!(actions.iter().any(|a| a.contains(TICKET) && a.contains("did not finish")), "{actions:?}");
+    assert!(actions.iter().any(|a| a.contains(WORKER) && a.contains("newer turn")), "{actions:?}");
+    assert!(actions.iter().any(|a| a.contains(BOSS) && a.contains("did not finish")), "{actions:?}");
+    assert!(h.app.wf.tick().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_thread_that_unsettles_itself_cancels_its_held_settle() {
+    let h = H::with_tools();
+    h.load_catalog().await;
+    h.fake.start_run(TICKET, None);
+    result(&h.exec_as(TICKET, r#"async () => t3.thread_organize({ action: "settle" })"#).await);
+    let code = format!(r#"async () => t3.thread_organize({{ threadId: "{TICKET}", action: "unsettle" }})"#);
+    result(&h.exec_as(TICKET, &code).await);
+    h.fake.finish_run(TICKET, "idle");
+    h.app.wf.tick().await.unwrap();
+    assert!(settle_calls(&h, "settle").is_empty());
+    assert_eq!(settle_calls(&h, "unsettle").len(), 1);
+}
+
+#[tokio::test]
+async fn a_self_settle_is_refused_when_t3_cannot_name_the_turn() {
+    let h = H::with_tools();
+    h.load_catalog().await;
+    h.fake.start_run(TICKET, None);
+    h.fake.fail_tool("t3_thread_read");
+    let err = err_text(&h.exec_as(TICKET, r#"async () => t3.thread_organize({ action: "settle" })"#).await).to_string();
+    assert!(err.contains("try again"), "{err}");
+    h.fake.clear_faults();
+    h.fake.update(TICKET, json!({"latestRunId": null}));
+    let err = err_text(&h.exec_as(TICKET, r#"async () => t3.thread_organize({ action: "settle" })"#).await).to_string();
+    assert!(err.contains("names no run"), "{err}");
+    h.fake.finish_run(TICKET, "idle");
+    h.app.wf.tick().await.unwrap();
+    assert!(settle_calls(&h, "settle").is_empty());
+}
+
+#[tokio::test]
+async fn an_idle_thread_settling_itself_through_execute_settles_at_once() {
+    let h = H::with_tools();
+    h.load_catalog().await;
+    let out = result(&h.exec_as(TICKET, r#"async () => t3.thread_organize({ action: "settle" })"#).await);
+    assert_eq!(out["settled"], true, "{out}");
+    assert_eq!(settle_calls(&h, "settle"), vec![json!({"threadId": TICKET, "action": "settle"})]);
+}
+
+#[tokio::test]
+async fn a_failed_board_settle_stays_unsettled_and_the_next_pass_retries_it() {
+    let h = H::new();
+    done_ticket(&h, TICKET, "widgets#41").await;
+    h.fake.fail_tool("t3_thread_organize");
+    let out = h.app.wf.settle_ticket(TICKET).await.unwrap();
+    assert_eq!(out["settled"], false, "{out}");
+    assert_eq!(out["t3"]["ok"], false, "{out}");
+    assert_eq!(snapshot(&h)["counts"]["settled"], 0);
+    h.clock.advance_minutes(24 * 60);
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(labels(&snapshot(&h)["tree"]), [json!("widgets#41")]);
+    h.fake.clear_faults();
+    h.app.wf.board_tick().await.unwrap();
+    assert_eq!(labels(&snapshot(&h)["settled"]["tickets"]), [json!("widgets#41")]);
+    assert_eq!(settle_calls(&h, "settle"), vec![json!({"threadId": TICKET, "action": "settle"})]);
+}
+
+#[tokio::test]
+async fn a_settle_that_lands_after_a_restore_leaves_the_ticket_restored() {
+    let h = H::new();
+    done_ticket(&h, TICKET, "widgets#41").await;
+    h.fake.set_delay(Duration::from_millis(300));
+    let app = h.app.clone();
+    let slow = tokio::spawn(async move { app.wf.settle_ticket(TICKET).await.unwrap() });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.fake.set_delay(Duration::ZERO);
+    assert_eq!(h.app.wf.settle_ticket(TICKET).await.unwrap()["settled"], true);
+    h.clock.advance_minutes(1);
+    h.app.wf.restore_ticket(TICKET).await.unwrap();
+    let late = slow.await.unwrap();
+    assert_eq!(late["settled"], false, "{late}");
+    assert_eq!(labels(&snapshot(&h)["tree"]), [json!("widgets#41")]);
+    assert_eq!(snapshot(&h)["counts"]["settled"], 0);
+}
+
+#[tokio::test]
 async fn a_ticket_whose_thread_is_gone_settles_on_the_board() {
     let h = H::new();
     done_ticket(&h, TICKET, "widgets#41").await;
@@ -1427,17 +1560,20 @@ async fn open_tickets_and_open_asks_cannot_be_settled() {
 }
 
 #[tokio::test]
-async fn a_t3_error_does_not_fail_settle_or_restore() {
+async fn a_t3_error_fails_settle_but_not_restore() {
     let s = start(H::new()).await;
     done_ticket(&s.h, TICKET, "widgets#41").await;
     s.h.fake.fail_tool("t3_thread_organize");
     let r = s.post(&format!("/api/tickets/{TICKET}/settle"), json!({}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 502);
+    let body = r.text().await.unwrap();
+    assert!(body.contains("stays on the board") && body.contains("unreachable"), "{body}");
+    assert_eq!(snapshot(&s.h)["counts"]["settled"], 0);
+    s.h.fake.clear_faults();
+    let r = s.post(&format!("/api/tickets/{TICKET}/settle"), json!({}), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 200);
-    let body: Value = r.json().await.unwrap();
-    assert_eq!(body["settled"], true);
-    assert_eq!(body["t3"]["ok"], false);
-    assert!(body["t3"]["error"].as_str().unwrap().contains("unreachable"), "{body}");
     assert_eq!(snapshot(&s.h)["counts"]["settled"], 1);
+    s.h.fake.fail_tool("t3_thread_organize");
     let r = s.post(&format!("/api/tickets/{TICKET}/restore"), json!({}), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 200);
     assert_eq!(r.json::<Value>().await.unwrap()["t3"]["ok"], false);

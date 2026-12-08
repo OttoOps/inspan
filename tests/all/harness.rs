@@ -51,6 +51,7 @@ async fn saving_the_running_harness_needs_no_restart() {
 const AGENT_SURFACE: &[(&str, &str, &str)] = &[
     ("src/app.rs", r#"resolved == "t3_thread_launch""#, "the sandbox's launch hook spots an agent's launch"),
     ("src/app.rs", "\"t3_thread_launch succeeded, but", "the launch hook's warning names the agent's call"),
+    ("src/app.rs", r#"resolved == "t3_thread_organize""#, "the sandbox defers an agent's settle of its own thread"),
     ("src/bench.rs", "await t3.t3_thread_list({ limit: 1 })", "the benchmark times a sandbox call"),
     (
         "src/catalog.rs",

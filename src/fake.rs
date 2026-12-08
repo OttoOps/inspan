@@ -775,13 +775,33 @@ impl FakeT3 {
                 Ok(json!({"threadId": id, "interrupted": true}))
             }
             "t3_thread_organize" => {
-                st.organized.push(args.clone());
-                let id = args["threadId"].as_str().unwrap_or_default().to_string();
-                if args["action"] == "archive"
-                    && let Some(th) = st.threads.get_mut(&id)
-                {
-                    th["archived"] = json!(true);
+                let Some(id) = args["threadId"].as_str().filter(|t| !t.is_empty()).map(String::from) else {
+                    return Err(T3Error::Tool(
+                        "t3_thread_organize: target_required: this MCP client is not running inside a T3 thread".into(),
+                    ));
+                };
+                let now = st.now().map(iso);
+                if let Some(th) = st.threads.get_mut(&id) {
+                    let running = crate::wf::ACTIVE.contains(&th["status"].as_str().unwrap_or(""));
+                    match args["action"].as_str() {
+                        Some("settle") if running => {
+                            return Err(T3Error::Tool(format!(
+                                "t3_thread_organize: orchestration_error: Thread {id} is still running. Stop it before settling."
+                            )));
+                        }
+                        Some("settle") => {
+                            th["settled"] = json!(true);
+                            th["settledAt"] = json!(now);
+                        }
+                        Some("unsettle") => {
+                            th["settled"] = json!(false);
+                            th["settledAt"] = Value::Null;
+                        }
+                        Some("archive") => th["archived"] = json!(true),
+                        _ => {}
+                    }
                 }
+                st.organized.push(args.clone());
                 Ok(Value::Null)
             }
             "echo" => Ok(args.clone()),

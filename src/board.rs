@@ -4769,21 +4769,33 @@ impl Wf {
     }
 
     pub async fn settle_ticket(&self, thread: &str) -> Result<Value> {
-        {
+        let restored_at = {
             let _g = self.lock.lock().await;
-            let mut ln = self.board_ticket(thread)?;
+            let ln = self.board_ticket(thread)?;
             if !ln.closed {
                 bail!("{} is not done; only done tickets can be settled", ln.label);
             }
             if ln.settled_at.is_some() {
                 bail!("{} is already settled", ln.label);
             }
-            ln.settled_at = Some(self.now());
-            self.store.link_save(&ln)?;
-        }
+            ln.restored_at
+        };
         let t3 = self.organize(thread, Organize::Settle).await;
+        if t3["ok"] != true {
+            return Ok(json!({"thread": thread, "settled": false, "t3": t3}));
+        }
+        let settled = {
+            let _g = self.lock.lock().await;
+            let mut ln = self.board_ticket(thread)?;
+            let current = ln.restored_at == restored_at;
+            if current && ln.closed && ln.settled_at.is_none() {
+                ln.settled_at = Some(self.now());
+                self.store.link_save(&ln)?;
+            }
+            current && ln.settled_at.is_some()
+        };
         self.changed();
-        Ok(json!({"thread": thread, "settled": true, "t3": t3}))
+        Ok(json!({"thread": thread, "settled": settled, "t3": t3}))
     }
 
     pub async fn restore_ticket(&self, thread: &str) -> Result<Value> {
@@ -4848,7 +4860,7 @@ impl Wf {
             if ln.closed
                 && ln.settled_at.is_none()
                 && due(ln.closed_since())
-                && self.settle_ticket(&ln.child).await.is_ok()
+                && self.settle_ticket(&ln.child).await.is_ok_and(|v| v["settled"] == true)
             {
                 tickets += 1;
             }

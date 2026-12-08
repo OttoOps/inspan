@@ -1228,6 +1228,13 @@ async fn retry_pending(State(web): State<Web>, Path(label): Path<String>, raw: B
 
 async fn settle_ticket(State(web): State<Web>, Path(thread): Path<String>) -> Response {
     match web.app.wf.settle_ticket(&thread).await {
+        Ok(v) if v["t3"]["ok"] == false => error(
+            StatusCode::BAD_GATEWAY,
+            format!(
+                "T3 did not settle the thread, so the ticket stays on the board: {}",
+                v["t3"]["error"].as_str().unwrap_or("unknown error")
+            ),
+        ),
         Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => failed(&web.app, e),
     }
