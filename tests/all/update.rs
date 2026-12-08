@@ -181,6 +181,49 @@ async fn update_replaces_the_binary_in_place() {
     assert_eq!(files, ["inspan", "inspan.old"], "the old binary is kept until a service has run the new one");
 }
 
+fn fake_gh(env: &Env, attestation: &str) {
+    let gh = env.path().join("gh");
+    let script = format!(
+        "#!/bin/sh\ncase \"$1\" in\n  auth) exit 0 ;;\n  attestation) echo '{attestation}' >&2; exit 1 ;;\nesac\nexit 1\n"
+    );
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gh_without_attestation_skips_the_provenance_check() {
+    let env = setup(NEW, false).await;
+    fake_gh(&env, r#"unknown command "attestation" for "gh""#);
+    let (out, after) = tokio::task::spawn_blocking(move || {
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
+        let after = Command::new(&env.bin).arg("--version").output().unwrap();
+        (out, String::from_utf8_lossy(&after.stdout).trim().to_string())
+    })
+    .await
+    .unwrap();
+    let t = text(&out);
+    assert!(out.status.success(), "{t}");
+    assert!(t.contains("gh has no attestation command (it came in gh 2.49.0)"), "{t}");
+    assert_eq!(after, format!("inspan {NEW}"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_attestation_leaves_the_binary_alone() {
+    let env = setup(NEW, false).await;
+    fake_gh(&env, "no attestations found");
+    let before = std::fs::read(&env.bin).unwrap();
+    let (out, after) = tokio::task::spawn_blocking(move || {
+        let out = env.inspan(&["update", "--no-restart", "--port", "9"]);
+        (out, std::fs::read(&env.bin).unwrap())
+    })
+    .await
+    .unwrap();
+    let t = text(&out);
+    assert!(!out.status.success(), "{t}");
+    assert!(t.contains("gh attestation verify failed") && t.contains("no attestations found"), "{t}");
+    assert!(after == before);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_checksum_mismatch_leaves_the_binary_alone() {
     let env = setup(NEW, true).await;

@@ -171,6 +171,10 @@ async fn app_token() -> Option<Secret> {
     }
 }
 
+const OLD_GH: &str = "unknown command \"attestation\"";
+const OLD_GH_SKIP: &str =
+    "gh has no attestation command (it came in gh 2.49.0); skipped the provenance check. Upgrade gh to check it.";
+
 async fn verify_provenance(file: &Path) -> Result<()> {
     let path = file.to_string_lossy();
     let verify = ["attestation", "verify", &path, "-R", REPO];
@@ -188,10 +192,15 @@ async fn verify_provenance(file: &Path) -> Result<()> {
     }
     let out = out.ok_or_else(|| anyhow!("could not run gh attestation verify"))?;
     if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains(OLD_GH) {
+            println!("{OLD_GH_SKIP}");
+            return Ok(());
+        }
         bail!(
             "gh attestation verify failed for {}: {}",
             file.file_name().unwrap_or_default().to_string_lossy(),
-            String::from_utf8_lossy(&out.stderr).trim()
+            err.trim()
         );
     }
     println!("Provenance OK: the archive has a build attestation from {REPO}");
