@@ -48,7 +48,7 @@ button.fq-h[aria-expanded="false"] { border-bottom: 0; }
 .fq-row[data-hot] .fq-2 a { color: var(--red-text); font-weight: 600; }
 .fq-n { grid-row: 1 / span 2; color: var(--fg-3); font: 600 12px/20px var(--mono); text-align: right; }
 .fq-1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-.fq-l { font: 600 12px/18px var(--mono); color: var(--fg-2); white-space: nowrap; }
+.fq-l { min-width: 0; overflow-wrap: anywhere; font: 600 12px/18px var(--mono); color: var(--fg-2); }
 .fq-l a { color: inherit; }
 .fq-t {
   flex: 1 1 12em; min-width: 0; padding: 0; border: 0; background: none;
