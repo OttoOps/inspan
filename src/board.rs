@@ -3569,8 +3569,15 @@ impl Wf {
     }
 
     pub(crate) fn flow_room_with(&self, watch: &RunWatch) -> Result<usize> {
+        self.flow_room_under(&self.config(), watch)
+    }
+
+    pub(crate) fn flow_room_in(&self, cfg: &Config) -> Result<usize> {
+        self.flow_room_under(cfg, &self.run_watch()?)
+    }
+
+    fn flow_room_under(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
         let c = self.slot_counts_with(None, watch)?;
-        let cfg = self.config();
         Ok(cfg.max_tickets_total.saturating_sub(c.open).min(cfg.active_work_cap().saturating_sub(c.active)))
     }
 

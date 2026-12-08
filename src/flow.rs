@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, LaunchArgs, Prelaunch, card_text, chip};
-use crate::config::{FlowConfig, Launch, OptIn};
+use crate::config::{Config, FlowConfig, Launch, OptIn};
 use crate::flow_body::{self, BodyRef, Candidate, ParsedBody, RefRole, ResolveOutcome};
 use crate::flow_git::{
     self, ActiveBranchLink, ActivePartLink, CodeDepEdge, FileConflictEdge, IssueFileInput, LiveConflictInput,
@@ -4122,7 +4122,8 @@ impl Wf {
         scope: Option<&ReadScope>,
         fresh: Fresh,
     ) -> Result<Built> {
-        let mut cfg = self.config().flow.clone();
+        let mut config = self.config();
+        let mut cfg = config.flow.clone();
         let queue_enabled = cfg.as_ref().is_some_and(FlowConfig::queue_enabled);
         if !queue_enabled && !with_graph {
             return Ok(Built {
@@ -4134,13 +4135,23 @@ impl Wf {
                 writes: None,
             });
         }
-        let (scan, tickets) = if with_graph && scope.is_none() {
-            let (scan, tickets, config) = self.flow_scan_shared(fresh).await?;
-            cfg = config.flow.clone();
-            (scan, tickets)
-        } else {
-            let tickets = self.stored_tickets()?;
-            (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)
+        let shared = match scope {
+            None if with_graph => self.flow_scan_shared(fresh).await?,
+            Some(s) if with_graph && !s.is_uncached() => {
+                self.flow_scan_shared(Fresh::Reuse).await?.filter(|(scan, ..)| s.holds_epic_in(&scan.reads.reads))
+            }
+            _ => None,
+        };
+        let (scan, tickets) = match shared {
+            Some((scan, tickets, used)) => {
+                config = used;
+                cfg = config.flow.clone();
+                (scan, tickets)
+            }
+            None => {
+                let tickets = self.stored_tickets()?;
+                (std::sync::Arc::new(self.flow_scan(cfg.as_ref(), with_graph, scope, &tickets).await?), tickets)
+            }
         };
         let aliases = &scan.reads.aliases;
         let covered = &scan.reads.covered;
@@ -4158,7 +4169,7 @@ impl Wf {
         let reads = scan.reads.clone();
         let again = target.is_some().then(|| reads.clone());
         let mut view = match cfg.as_ref().filter(|c| c.queue_enabled()) {
-            Some(c) => self.flow_build(c, reads, tickets.clone(), closed, sc, Build::Read)?,
+            Some(c) => self.flow_build(&config, c, reads, tickets.clone(), closed, sc, Build::Read)?,
             None => self.flow_off_view(),
         };
         let at = scan.at.clone();
@@ -4202,7 +4213,8 @@ impl Wf {
                 let (members, pre) = crate::flow_run::target_members(&g, target)?;
                 let keys: HashSet<String> = members.iter().map(|m| m.key()).collect();
                 let epic = matches!(target, RunTarget::Epic { .. });
-                let forced = self.flow_build(c, reads, tickets, closed, sc, Build::Forced { keys: &keys, epic })?;
+                let forced =
+                    self.flow_build(&config, c, reads, tickets, closed, sc, Build::Forced { keys: &keys, epic })?;
                 let conflicts = c.serialize_file_conflicts.then(|| sc.conflict_adj());
                 Some(RunViews { members, pre, forced, conflicts })
             }
@@ -4406,8 +4418,10 @@ impl Wf {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn flow_build(
         &self,
+        top: &Config,
         cfg: &FlowConfig,
         r: Reads,
         tickets: Vec<Ticket>,
@@ -4437,8 +4451,8 @@ impl Wf {
             };
             done.entry(key).or_default().push(l.child);
         }
-        let cap = self.config().max_tickets_total;
-        let cap_free = self.flow_room()?;
+        let cap = top.max_tickets_total;
+        let cap_free = self.flow_room_in(top)?;
         let plan = plan_flow(
             cfg,
             PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced, unheld: &unheld },
@@ -4705,7 +4719,7 @@ impl Wf {
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
         let read_ok = reads.covered.clone();
-        let view = self.flow_build(&cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
+        let view = self.flow_build(&self.config(), &cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let runs = self.flow_runs()?;
         let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
         let cap_free = self.flow_room()?;
@@ -4931,7 +4945,8 @@ impl Wf {
         let (view, live) = match (&cfg, fresh) {
             (Some(c), Some((reads, closed, sc))) => {
                 let (covered, aliases) = (reads.capacity_repos(), reads.aliases.clone());
-                let view = self.flow_build(c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
+                let view =
+                    self.flow_build(&self.config(), c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
                 (Some(view), Some(LiveChecks { covered, aliases, closed, sc, serialize: c.serialize_file_conflicts }))
             }
             _ => (None, None),

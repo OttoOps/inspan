@@ -64,6 +64,10 @@ impl ReadScope {
         ReadScope { uncached: true, ..self }
     }
 
+    pub(super) fn is_uncached(&self) -> bool {
+        self.uncached
+    }
+
     pub(super) fn seeds(&self) -> Vec<String> {
         std::iter::once(self.epic_repo.clone()).chain(self.runs.iter().cloned()).collect()
     }
@@ -145,10 +149,13 @@ impl ReadScope {
     }
 
     fn holds_epic(&self, cached: &RepoRead) -> bool {
+        self.holds_epic_in(&cached.reads)
+    }
+
+    pub(super) fn holds_epic_in(&self, reads: &[Read]) -> bool {
         let Some(mark_now) = &self.mark else { return false };
         let (repo, number) = self.epic.rsplit_once('#').unwrap_or_default();
-        cached
-            .reads
+        reads
             .iter()
             .find(|r| r.issue.repo.eq_ignore_ascii_case(repo) && number.parse() == Ok(r.issue.number))
             .is_some_and(|r| &mark(r) == mark_now)

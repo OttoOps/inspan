@@ -22,6 +22,7 @@ pub(crate) enum Fresh {
     Cached,
     Join,
     New,
+    Reuse,
 }
 
 pub(super) struct Scan {
@@ -72,6 +73,7 @@ pub(crate) struct ScanCache {
 }
 
 enum Step {
+    Miss,
     Recent(Arc<Scan>),
     Wait(watch::Receiver<Option<Shared>>),
     Lead(Leading),
@@ -84,7 +86,7 @@ impl ScanCache {
 
     fn step(self: &Arc<Self>, key: &Key, fresh: Fresh, now: Timestamp, reject: Option<u64>) -> Step {
         let mut slot = self.slot();
-        if fresh == Fresh::Cached
+        if matches!(fresh, Fresh::Cached | Fresh::Reuse)
             && let Some(d) = slot.done.as_ref()
             && d.key == *key
             && Some(d.id) != reject
@@ -96,6 +98,9 @@ impl ScanCache {
             && let Some(r) = slot.running.iter().rev().find(|r| r.key == *key && Some(r.id) != reject)
         {
             return Step::Wait(r.rx.clone());
+        }
+        if fresh == Fresh::Reuse {
+            return Step::Miss;
         }
         slot.next += 1;
         let id = slot.next;
@@ -178,7 +183,7 @@ impl Timings {
 }
 
 impl Wf {
-    pub(super) async fn flow_scan_shared(&self, fresh: Fresh) -> Result<(Arc<Scan>, Vec<Ticket>, Arc<Config>)> {
+    pub(super) async fn flow_scan_shared(&self, fresh: Fresh) -> Result<Option<(Arc<Scan>, Vec<Ticket>, Arc<Config>)>> {
         let mut reject = None;
         let mut churn = 0;
         loop {
@@ -188,6 +193,7 @@ impl Wf {
                 Ok(writes) => {
                     let key = Key { writes, tickets: key_tickets.clone() };
                     let (scan, joined) = match self.flow_scans.step(&key, fresh, self.clock.now(), reject) {
+                        Step::Miss => return Ok(None),
                         Step::Recent(scan) => (scan, true),
                         Step::Wait(mut rx) => {
                             let shared = match rx.wait_for(Option::is_some).await {
@@ -219,6 +225,7 @@ impl Wf {
                     }
                     scan
                 }
+                Err(_) if fresh == Fresh::Reuse => return Ok(None),
                 Err(_) => {
                     let config = self.config();
                     let mut scan = self.flow_scan(config.flow.as_ref(), true, None, &tickets).await?;
@@ -229,10 +236,10 @@ impl Wf {
             let config = scan.config.clone().unwrap_or_else(|| self.config());
             let now = self.stored_tickets()?;
             if ticket_key(&now) == key_tickets {
-                return Ok((scan, now, config));
+                return Ok(Some((scan, now, config)));
             }
             if churn == TICKET_CHURN_RETRIES {
-                return Ok((scan, tickets, config));
+                return Ok(Some((scan, tickets, config)));
             }
             churn += 1;
         }
