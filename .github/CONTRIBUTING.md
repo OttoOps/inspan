@@ -229,7 +229,9 @@ to `http://127.0.0.1:47731`, and fills the page's CSRF token from it, so live
 data and card answers work while Vite reloads your edits. It refuses `/api`
 requests from any other origin, and it does not proxy WebSockets. Check the
 app with `npm run typecheck`, `npm test` and `npm run build`, and run
-`npm run e2e` after `npx playwright install chromium-headless-shell`.
+`npm run e2e` after `npx playwright install chromium-headless-shell`. CI runs
+all four. Its e2e job serves the `web/dist/` the web job built, with
+`E2E_PREBUILT=1`, so the suite tests the same bundle the binary embeds.
 
 For documentation-only changes, check the examples and links, and say that no
 code tests were needed.
