@@ -555,14 +555,16 @@ impl App {
     fn spawn_ask_poll(self: &Arc<Self>, seq: i64) {
         let app = self.clone();
         let every = Duration::from_secs(self.config().board.ask_poll_secs.max(1));
-        let asked = tokio::time::Instant::now();
         tokio::spawn(async move {
-            while asked.elapsed().as_secs() / 60 <= app.config().board.ask_timeout_minutes.max(1) {
+            loop {
                 tokio::time::sleep(every).await;
                 match app.wf.check_asks(Some(seq)).await {
                     Ok(false) => break,
                     Ok(true) => {}
                     Err(e) => tracing::warn!("ask q{seq} check failed: {}", app.t3.redact(e.to_string())),
+                }
+                if !app.wf.ask_poll_due(seq) {
+                    break;
                 }
             }
         });

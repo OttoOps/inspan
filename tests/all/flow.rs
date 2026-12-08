@@ -4705,6 +4705,78 @@ async fn board_flow_issue_updates_track_and_priority_labels_preserving_unrelated
 }
 
 #[tokio::test]
+async fn a_triage_stopped_before_its_brief_is_briefed_once_after_a_restart() {
+    let h = flowing(4);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    issue(&h, REPO, 3, &[FLOW], 3);
+    let s = crate::board::start(h).await;
+    crate::board::stop_at_the_brief(&s, s.h.app.wf.start_flow_triage()).await;
+    assert!(s.h.fake.sent().is_empty());
+    let unbriefed = s.h.app.store.asks_unbriefed().unwrap();
+    assert_eq!(unbriefed.len(), 1, "{unbriefed:?}");
+    let stored = unbriefed[0].brief.clone();
+    assert!(stored.send_request_id.starts_with("inspan-triage-send-"), "{stored:?}");
+
+    let s = s.restart().await;
+    assert!(s.get("/api/state").await["flowTriage"].get("brief").is_none());
+    s.h.app.wf.board_tick().await.unwrap();
+    s.h.app.wf.board_tick().await.unwrap();
+    let sent = s.h.fake.sent();
+    assert_eq!(sent.len(), 1, "the brief goes out once: {sent:?}");
+    assert_eq!(
+        (&sent[0]["threadId"], &sent[0]["clientRequestId"], &sent[0]["message"]),
+        (&json!("launch:1"), &json!(stored.send_request_id), &json!(stored.brief))
+    );
+    assert!(s.h.app.store.asks_unbriefed().unwrap().is_empty());
+
+    s.h.fake.put(inspan::fake::thread("launch:1", "completed", "2026-10-18T10:01:00Z"));
+    s.h.fake.set_items(
+        "launch:1",
+        vec![
+            json!({"type": "assistant_message", "position": 1, "text": r#"{"summary": "No changes.", "changes": []}"#}),
+        ],
+    );
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let triage = s.get("/api/state").await["flowTriage"].clone();
+    assert_eq!((&triage["id"], &triage["status"]), (&json!("t1"), &json!("ready")), "{triage}");
+}
+
+fn finish_triage(s: &crate::board::Srv, thread: &str) {
+    s.h.fake.put(inspan::fake::thread(thread, "completed", "2026-10-18T10:01:00Z"));
+    s.h.fake.set_items(
+        thread,
+        vec![
+            json!({"type": "assistant_message", "position": 1, "text": r#"{"summary": "No changes.", "changes": []}"#}),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_triage_that_answers_before_t3_confirms_its_brief_supersedes_the_last_review() {
+    let h = flowing(4);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    issue(&h, REPO, 3, &[FLOW], 3);
+    let s = crate::board::start(h).await;
+    s.h.app.wf.start_flow_triage().await.unwrap();
+    finish_triage(&s, "launch:1");
+    s.h.app.wf.check_asks(None).await.unwrap();
+    assert_eq!(s.get("/api/state").await["flowTriage"]["status"], "ready");
+
+    s.h.fake.fault(Rule::on("t3_thread_send").fail_after_effect(Failure::down("the reply was lost")));
+    let started = s.h.app.wf.start_flow_triage().await.unwrap();
+    assert_eq!((&started["id"], &started["status"]), (&json!("t2"), &json!("running")), "{started}");
+    assert_eq!(s.h.app.store.asks_unbriefed().unwrap().len(), 1);
+    finish_triage(&s, "launch:2");
+    s.h.app.wf.check_asks(None).await.unwrap();
+
+    assert!(s.h.app.store.asks_unbriefed().unwrap().is_empty());
+    let (_, t1) = s.h.app.store.triage_get(1).unwrap().unwrap();
+    assert!(!t1["settledAt"].is_null(), "the answered replacement supersedes t1: {t1}");
+    let triage = s.get("/api/state").await["flowTriage"].clone();
+    assert_eq!((&triage["id"], &triage["status"]), (&json!("t2"), &json!("ready")), "{triage}");
+}
+
+#[tokio::test]
 async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("widgets");
@@ -5062,8 +5134,10 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         still_blocked.text
     );
     assert!(still_blocked.text.contains("caller thread id is required"), "{}", still_blocked.text);
+    assert!(s.h.app.wf.ask_poll_due(4), "the answer poll keeps retrying the stop past the timeout");
     s.h.fake.clear_faults_on("t3_thread_interrupt");
     assert!(!s.h.app.wf.check_asks(None).await.unwrap(), "retry should stop thread and finish polling");
+    assert!(!s.h.app.wf.ask_poll_due(4));
     assert!(
         s.h.fake.interrupted().iter().any(|v| v["threadId"] == "launch:4" && v["stop"] == true),
         "timed-out scratch thread must be interrupted: {:?}",
@@ -5273,7 +5347,7 @@ async fn board_triage_dag_safety_guards_cycles_vars_and_scope() {
     assert!(results[3]["error"].as_str().unwrap().contains("cycle"), "{results:?}");
 
     // 5. Failed replacement triage send preserves existing ready review t1 (CR#4).
-    s.h.fake.fail_tool("t3_thread_send");
+    s.h.fake.fault(Rule::on("t3_thread_send").fail(Failure::refused("t3_thread_send: send refused")));
     let fail_start = s
         .http
         .post(format!("{}/api/flow/triage", s.base))
