@@ -266,7 +266,9 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
 
 fn harness(state: &Path, review_env: Option<Value>) -> H {
     let pools = json!({"frontier": {"driver": "codex", "model": SOL, "effort": "high", "members": [
-        {"instanceId": "codex"}, {"instanceId": "codex-review"}]}});
+        {"instanceId": "codex"}, {"instanceId": "codex-review"}]},
+        "mix": {"mixed": true, "members": [{"instanceId": "claude-a", "model": CLAUDE},
+            {"instanceId": "codex-review", "model": SOL, "effort": "high"}]}});
     let h = H::build(Vec::new(), Config::from_value(json!({"pools": pools})).unwrap());
     h.fake.set_providers(vec![
         provider("codex", "codex", &[SOL]),
@@ -396,4 +398,52 @@ async fn a_chain_names_the_credentialed_entry_it_skips() {
     let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
     let reason = r["model"]["skipped"][0]["reason"].as_str().unwrap();
     assert!(reason.contains("matches provider sol-a") && reason.contains("drop the provider"), "{reason}");
+}
+
+#[tokio::test]
+async fn the_credential_filter_leaves_the_worker_pool_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let h = harness(&state, Some(reviewer_env::t3_environment(&state)));
+    let models = json!({"worker": {"pool": "mix"}, "reviewer": [{"model": SOL, "effort": "high"}]});
+    let repo = configure(&h, json!({"models": models}));
+
+    let all = run(&h, &format!("wf.slot(\"models\", {{ repo: {repo:?} }})")).await;
+    assert!(all["reviewer"]["workerWarning"].is_null(), "{all}");
+    let r = run(&h, &format!("wf.slot(\"review\", {{ repo: {repo:?} }})")).await;
+    assert_eq!(r["reviewerInstances"], json!(["codex-review"]), "{r}");
+    assert_eq!(r["model"]["modelSelection"]["instanceId"], "codex-review", "{r}");
+    assert!(r["model"]["workerWarning"].is_null(), "{r}");
+
+    let mut took = std::collections::BTreeSet::new();
+    for _ in 0..4 {
+        took.insert(run(&h, "wf.pick({ pool: \"mix\" })").await["instanceId"].as_str().unwrap().to_string());
+    }
+    assert_eq!(took, ["claude-a", "codex-review"].map(String::from).into(), "{took:?}");
+}
+
+#[tokio::test]
+async fn the_default_worker_is_judged_from_every_instance() {
+    const SONNET: &str = "claude-sonnet-5-5";
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let h = harness(&state, Some(env.clone()));
+    h.fake.set_providers(vec![
+        provider("codex-review", "codex", &[SOL]),
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("claude-free", "claudeAgent", &[SONNET]),
+    ]);
+    let instances = json!({"codex-review": {"driver": "codex", "environment": env},
+        "claude-a": {"driver": "claudeAgent"}, "claude-free": {"driver": "claudeAgent", "environment": env}});
+    std::fs::write(state.join("t3-settings.json"), json!({"providerInstances": instances}).to_string()).unwrap();
+    let chain = json!([{"model": SONNET}, {"model": SOL, "effort": "high"}]);
+    let repo = configure(&h, json!({"models": {"reviewer": chain}}));
+
+    let r = result(&h.exec(&format!("async () => wf.slot(\"review\", {{ repo: {repo:?} }})")).await);
+    assert_eq!(r["model"]["caller"]["from"], "models.worker", "{r}");
+    assert_eq!(r["model"]["chosen"], json!(1), "{r}");
+    assert_eq!(r["model"]["modelSelection"]["instanceId"], "codex-review", "{r}");
 }
