@@ -1447,6 +1447,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn pending_restore(&self, p: &Pending) -> Result<bool> {
+        let data = serde_json::to_string(p)?;
+        let added = self.with(|c| {
+            c.execute(
+                "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3) ON CONFLICT (parent, label) DO NOTHING",
+                params![p.parent, p.label, data],
+            )
+        })?;
+        Ok(added == 1)
+    }
+
     pub fn pending_mark_nudged(&self, parent: &str, label: &str, at: &str) -> Result<bool> {
         Ok(self.with(|c| {
             c.execute(

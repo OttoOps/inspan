@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, LaunchArgs, NewCard, board_join_call, parse_github_issue_only};
+use crate::board::{BOARD, LaunchArgs, NewCard, Prelaunch, board_join_call, parse_github_issue_only};
 use crate::harness::{Delivery, Message, Thread};
 use crate::store::DroppedLaunch;
 use crate::store::Pending;
@@ -43,24 +43,55 @@ impl Wf {
     }
 
     pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
+        let (label, launch_id) = (label.to_string(), launch_id.to_string());
+        self.detached("retryLaunch", move |me| async move { me.retry_launch_inline(&label, &launch_id).await }).await
+    }
+
+    async fn retry_launch_inline(&self, label: &str, launch_id: &str) -> Result<Value> {
         let seen = self.board_pending(label, launch_id)?;
         let node = self.node_still_at_slug(&seen).await?;
+        let slug = seen.identity.issue.clone().unwrap_or_default();
+        let claim = self.claim_held_launch(&slug, node.as_deref())?;
+        let epic = match &claim {
+            Some(c) => Box::pin(c.preview()).await,
+            None => None,
+        };
+        let flow = self.flow_lock.lock().await;
+        if let Some(node) = node.as_deref()
+            && let Some(why) = self.node_left_slug(&slug, node).await
+        {
+            bail!("cannot retry {label} yet: {why}, so nothing launched; try again shortly");
+        }
         let d = self.drop_board_launch(label, launch_id, true).await?;
         let p = d.pending.clone();
+        let args = LaunchArgs {
+            node,
+            issue: p.identity.issue.unwrap_or_default(),
+            parent_issue: p.identity.parent_issue,
+            part: p.identity.part,
+            project: p.project,
+            title: None,
+            model: None,
+            effort: None,
+            profile: p.profile,
+        };
+        let pre = Prelaunch::new(claim, epic).restoring(d.pending.clone());
+        let launched = Box::pin(self.launch_unlocked(args, pre)).await;
+        if let Ok((v, _)) = &launched
+            && v["nodeMoved"] == true
+        {
+            drop(flow);
+            if v["restored"] == true {
+                self.changed();
+                bail!("cannot retry {label} yet: {}; its stuck launch stays", v["error"].as_str().unwrap_or_default());
+            }
+            let dropped = self.dropped_by_hand(d);
+            return Ok(json!({"ok": false, "dropped": dropped, "launch": v}));
+        }
         let dropped = self.dropped_by_hand(d);
-        let launch = self
-            .launch_ticket(LaunchArgs {
-                node,
-                issue: p.identity.issue.unwrap_or_default(),
-                parent_issue: p.identity.parent_issue,
-                part: p.identity.part,
-                project: p.project,
-                title: None,
-                model: None,
-                effort: None,
-                profile: p.profile,
-            })
-            .await?;
+        let (mut launch, moved) = launched?;
+        drop(flow);
+        self.move_launched_status(&mut launch, moved).await;
         Ok(json!({"ok": launch["ok"], "dropped": dropped, "launch": launch}))
     }
 

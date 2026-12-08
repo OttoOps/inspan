@@ -943,6 +943,12 @@ otherwise the retry carries no node ID and matches by slug. When that read
 fails while another ticket or launch holds the slug, the retry is refused and
 the stuck launch stays on the board to retry again.
 
+A launch that carries a node ID reads its slug's node ID again after its run
+preview, just before it takes a label and briefs T3. When the slug now points
+at another issue, or that read fails, nothing launches: the flow tries the
+issue again on a later pass, and a retry from the board is refused and keeps
+its stuck launch.
+
 When an epic run starts, finishes or is cancelled, Inspan sends a `[inspan reply]`
 to each open board ticket on the epic, its watcher, and the start resolves the
 epic's run card. A ticket with no issue identity counts when its label is the

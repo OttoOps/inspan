@@ -1023,15 +1023,20 @@ pub(crate) struct Prelaunch<'a> {
     claim: Option<LaunchClaim<'a>>,
     epic: Option<EpicLaunch>,
     flow: bool,
+    restore: Option<Pending>,
 }
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: false }
+        Prelaunch { claim, epic, flow: false, restore: None }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: true }
+        Prelaunch { claim, epic, flow: true, restore: None }
+    }
+
+    pub(crate) fn restoring(self, row: Pending) -> Prelaunch<'a> {
+        Prelaunch { restore: Some(row), ..self }
     }
 }
 
@@ -3184,21 +3189,47 @@ impl Wf {
 
     pub(crate) async fn claim_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
         let Some(issue) = parse_issue(raw).filter(|i| i.tracker == Tracker::Github) else { return Ok(None) };
-        let Some((owner, repo, number)) = issue.github_parts() else { return Ok(None) };
-        if !self.epic_preview_on() {
+        if issue.github_parts().is_none() || !self.epic_preview_on() {
             return Ok(None);
         }
         self.ticket_cap_full_rechecked(None).await?;
         let _g = self.lock.lock().await;
-        let slug = issue.slug();
-        if self.ensure_not_on_board(&issue.label(), Some(&slug), node, None).is_err()
+        if self.ensure_not_on_board(&issue.label(), Some(&issue.slug()), node, None).is_err()
             || self.ticket_cap_full(None)?.is_some()
         {
             return Ok(None);
         }
+        Ok(self.push_claim(&issue, node))
+    }
+
+    pub(crate) fn claim_held_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
+        let Some(issue) = parse_github_issue_only(raw) else { return Ok(None) };
+        let mut claims = self.claims();
+        if claims.iter().any(|c| self.same_issue_slug(&c.issue, &issue.slug())) {
+            bail!("{} is launching now; it shows on the board once it launches", issue.label());
+        }
+        Ok(self.push_claim_into(&mut claims, &issue, node))
+    }
+
+    fn push_claim(&self, issue: &Issue, node: Option<&str>) -> Option<LaunchClaim<'_>> {
+        self.push_claim_into(&mut self.claims(), issue, node)
+    }
+
+    fn push_claim_into(&self, claims: &mut Vec<Claimed>, issue: &Issue, node: Option<&str>) -> Option<LaunchClaim<'_>> {
+        let (owner, repo, number) = issue.github_parts()?;
         let id = self.claim_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        self.claims().push(Claimed { id, label: issue.label(), issue: slug, node: node.map(String::from) });
-        Ok(Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number }))
+        claims.push(Claimed { id, label: issue.label(), issue: issue.slug(), node: node.map(String::from) });
+        Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number })
+    }
+
+    pub(crate) async fn node_left_slug(&self, slug: &str, node: &str) -> Option<String> {
+        let issue = parse_github_issue_only(slug)?;
+        let (owner, repo, number) = issue.github_parts()?;
+        match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
+            Ok(now) if now.id == node => None,
+            Ok(_) => Some(format!("{slug} now points at another issue")),
+            Err(e) => Some(format!("reading {slug} from GitHub failed ({})", e.message)),
+        }
     }
 
     async fn launch_previewed(
@@ -3304,6 +3335,29 @@ impl Wf {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
             }
         };
+        if let Some(node) = identity.issue_node.as_deref()
+            && let Some(why) = self.node_left_slug(&issue.slug(), node).await
+        {
+            tracing::warn!(label = %err_label, "launch of {err_label} stopped: {why}; retryable");
+            let restored = match &pre.restore {
+                Some(row) => {
+                    let _g = self.lock.lock().await;
+                    self.store.pending_restore(row)?
+                }
+                None => false,
+            };
+            return Ok((
+                json!({
+                    "ok": false,
+                    "retryable": true,
+                    "nodeMoved": true,
+                    "restored": restored,
+                    "label": err_label,
+                    "error": format!("Cannot launch {err_label}: {why} since it was picked, so nothing launched"),
+                }),
+                None,
+            ));
+        }
         let (label, launch_id) = match self
             .reserve_label(
                 &issue.label(),
