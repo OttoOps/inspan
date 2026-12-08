@@ -9205,3 +9205,55 @@ async fn flow_next_with_the_flow_off_rechecks_no_slug() {
     let ops = h.github.operations();
     assert!(!ops[before..].iter().any(|op| op == "repoCanonical"), "{:?}", &ops[before..]);
 }
+
+async fn a_launch_board_that_cached_widgets_moving_to_gizmos() -> H {
+    let h = flowing_with(2, "off");
+    issue(&h, REPO, 10, &[FLOW], 1);
+    h.github.add_repo(GIZMOS);
+    h.github.set_issue(GIZMOS, h.github.issue(REPO, 10).unwrap());
+    h.github.remove_repo(REPO);
+    h.github.alias_repo(REPO, GIZMOS);
+    flow(&h).await;
+    h.fake.set_projects(vec![project("p-gizmos", "/src/gizmos")]);
+    h.remotes.set("/src/gizmos", "git@github.com:acme/gizmos.git");
+    h
+}
+
+async fn launch_widgets_10(h: &H) -> String {
+    err_text(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await).to_string()
+}
+
+#[tokio::test]
+async fn a_launch_forgets_a_cached_redirect_once_github_no_longer_has_the_repo() {
+    let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
+    h.github.remove_repo(GIZMOS);
+    h.github.unalias_repo(REPO);
+
+    let first = launch_widgets_10(&h).await;
+    assert!(first.contains("no T3 project has github.com/acme/widgets"), "{first}");
+    let before = h.github.operations().len();
+    let again = launch_widgets_10(&h).await;
+
+    assert!(again.contains("no T3 project has github.com/acme/widgets"), "{again}");
+    let ops = h.github.operations();
+    assert!(!ops[before..].iter().any(|op| op == "repoCanonical"), "{:?}", &ops[before..]);
+}
+
+#[tokio::test]
+async fn a_launch_keeps_a_cached_redirect_and_retries_when_github_answers_with_an_error() {
+    let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
+    h.github.fault(Rule::on("repoCanonical").fail(Failure::typed("FORBIDDEN", "Resource not accessible")));
+
+    let r = launch_widgets_10(&h).await;
+
+    assert!(r.contains("verifying a T3 project's git repository failed, so retry"), "{r}");
+}
+
+#[tokio::test]
+async fn a_launch_through_a_cached_redirect_github_still_confirms_finds_the_new_repos_project() {
+    let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
+
+    let r = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#10' })").await);
+
+    assert_eq!(r["ok"], true, "{r}");
+}
