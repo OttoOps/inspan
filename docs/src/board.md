@@ -111,7 +111,9 @@ Each Collapse button reports its state with `aria-expanded`.
   it says so instead.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
   describes, followed by a link to the PR or issue the message names and the
-  quieter Reply, Dismiss and full-message controls. A click on the card's top
+  quieter Reply and Dismiss controls. Under the ask, every card shows a
+  **Full message** button that opens [the full message](#the-full-message).
+  A click on the card's top
   line, with its ticket number, opens the card in
   [the inspector](#the-inspector), and the card's [menu](#context-menus) has
   Show in Tickets, which jumps to the ticket's row.
@@ -1028,6 +1030,15 @@ out for a quick read:
 The `inspan-workflow` skill's `gate-bodies.md` gives the body shape that
 fills each part.
 
+The button sits under the ask on every card, and the card's `⋯` menu, its
+[context menu](#context-menus) and the inspector's card items open the same
+dialog. Opened from the inspector, the dialog sits over it: `Esc` or Close
+closes only the dialog and puts focus back on the inspector's button. An
+answer from the dialog closes the dialog and the inspector, shows the card on
+the board, and presses the card's own answer button, so the reply waits in
+the card's undo window. When the card is hidden by the filter or has left
+the board, the board says so and sends nothing.
+
 ### Delivery gates and chains
 
 The board keeps no delivery wording of its own. `inspan-ticket` reads ordered
@@ -1186,8 +1197,10 @@ open, closes it and focuses the top card in one click.
   its Launch reads Launch anyway. A plain click on
   a row's pull request pill opens the inspector, and a Ctrl-click or
   middle-click goes straight to GitHub.
-- **Needs you.** The ticket's open cards, each with Go to card, which focuses
-  the card on the board.
+- **Needs you.** The ticket's open cards, each with Full message, which opens
+  [the full message](#the-full-message) over the inspector, and Go to card,
+  which focuses the card on the board. A card shown on its own has the same
+  two buttons.
 - **Latest message.** The ticket's last gate, blocker, handoff or note. When
   the board holds only the start of it, the inspector loads the whole message
   from `GET /api/msg/{handle}`.
@@ -1227,7 +1240,7 @@ item now, and each entry does exactly what the matching button or link on the
 item does:
 
 - **Card:** its answer buttons, Reply, Dismiss, Inspect, Show in Tickets, Full
-  ask and context, its review link and Open thread. The card's number is not a
+  message, its review link and Open thread. The card's number is not a
   button, so this entry is the way to the ticket's row. An answer or Dismiss waits in the
   same undo window as the buttons, and while it waits the menu offers Undo.
 - **Ticket row:** Inspect, Open thread, Open PR, Go to card, Pause or Resume,
