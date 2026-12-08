@@ -83,6 +83,20 @@ describe("graph model", () => {
     ]);
     const fc = edgeActs(edgeTuple("acme/widgets#2", "fileConflict", "acme/widgets#1", (id) => id.endsWith("#1")), "code", "widgets#1", name);
     expect(fc[0]).toMatchObject({ act: "confirm", review: true, tup: { from: "acme/widgets#2", to: "acme/widgets#1" } });
+    expect(fc.map((a) => [a.text, a.name, a.github])).toEqual([
+      ["Review blocker for GitHub", "Review blocker for GitHub: mark widgets#2 blocked by widgets#1", true],
+      ["Ignore (board only)", "Ignore (board only): file overlap with widgets#1", false],
+    ]);
+    expect(fc[1]?.hint).toBe("Board only: GitHub is not changed. Launch readiness skips an ignored link.");
+    expect(fc.map((a) => a.title)).toEqual(["Review and confirm: mark acme/widgets#2 blocked by acme/widgets#1 on GitHub", "Dismiss advisory edge"]);
+    const code = edgeActs(edgeTuple("acme/widgets#2", "codeDepBy", "acme/widgets#1", () => false), "code", "widgets#1", name);
+    expect(code.map((a) => [a.name, a.aria, a.title])).toEqual([
+      ["Make blocker on GitHub: mark widgets#1 blocked by widgets#2", "Confirm codeDep: mark widgets#1 blocked by widgets#2", "Confirm: mark widgets#1 blocked by widgets#2 on GitHub"],
+      ["Ignore (board only): code dependency with widgets#1", "Dismiss advisory codeDep with widgets#1", "Dismiss advisory edge"],
+    ]);
+    expect(code[1]?.hint).toBe("Board only: GitHub is not changed.");
+    expect(edgeActs(edgeTuple("acme/widgets#2", "parent", "acme/widgets#1", () => false), "body", "widgets#1", name).map((a) => a.text)).toEqual(["Set parent on GitHub", "Ignore (board only)"]);
+    expect(edgeActs(edgeTuple("acme/widgets#2", "subIssues", "acme/widgets#1", () => false), "github", "widgets#1", name).map((a) => [a.name, a.github])).toEqual([["Remove GitHub link: parent link with widgets#1", true]]);
     expect(edgeActs(edgeTuple("acme/widgets#2", "prStack", "acme/widgets#1", () => false), "git", "widgets#1", name)).toEqual([]);
   });
 

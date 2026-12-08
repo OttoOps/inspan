@@ -562,7 +562,7 @@ describe("Dependency graph pane", () => {
     await user.click(btn(2));
     await settle();
     const dlg = screen.getByRole("dialog");
-    await user.click(within(dlg).getByRole("button", { name: "Remove GitHub blockedBy link with widgets#1" }));
+    await user.click(within(dlg).getByRole("button", { name: "Remove GitHub link: blocked-by link with widgets#1" }));
     await settle();
     expect(editEdge).toHaveBeenCalledWith({ action: "remove", from: "acme/widgets#2", to: "acme/widgets#1", kind: "blockedBy" });
     await user.click(within(dlg).getByRole("switch", { name: "In flow" }));

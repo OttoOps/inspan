@@ -322,32 +322,45 @@ export interface EdgeAct {
   act: EdgeAction;
   aria: string;
   title: string;
+  text: string;
+  name: string;
+  hint: string;
+  github: boolean;
   tup: EdgeTuple;
   review: boolean;
 }
 
+const BLOCK_ON_GH = "Make blocker on GitHub";
+const IGNORE = "Ignore (board only)";
+
 export function edgeActs(tup: EdgeTuple | null, src: string, label: string, name: (id: string) => string): EdgeAct[] {
   if (!tup) return [];
-  const act = (a: EdgeAction, aria: string, title: string, review = false): EdgeAct => ({ act: a, aria, title, tup, review });
+  const act = (a: EdgeAction, aria: string, title: string, text: string, what: string, review = false, hint = title): EdgeAct => ({ act: a, aria, title, text, name: `${text}: ${what}`, hint, github: a !== "dismiss", tup, review });
   const fromLbl = name(tup.from);
   const toLbl = name(tup.to);
+  const holds = tup.kind === "blockedBy" || tup.kind === "fileConflict";
+  const ignore = (aria: string, title: string, what: string) =>
+    act("dismiss", aria, title, IGNORE, what, false, `Board only: GitHub is not changed.${holds ? " Launch readiness skips an ignored link." : ""}`);
   if (src === "body") {
     const dir = tup.kind === "parent" ? `set ${toLbl} as parent of ${fromLbl}` : `mark ${fromLbl} blocked by ${toLbl}`;
-    return [act("confirm", `Confirm inferred ${tup.kind} link: ${dir}`, `Confirm: ${dir} on GitHub`), act("dismiss", `Dismiss inferred ${tup.kind} link with ${label}`, "Dismiss inferred edge")];
+    return [
+      act("confirm", `Confirm inferred ${tup.kind} link: ${dir}`, `Confirm: ${dir} on GitHub`, tup.kind === "parent" ? "Set parent on GitHub" : BLOCK_ON_GH, dir),
+      ignore(`Dismiss inferred ${tup.kind} link with ${label}`, "Dismiss inferred edge", `inferred ${tup.kind} link with ${label}`),
+    ];
   }
   if (src === "code" && tup.kind === "fileConflict") {
     const dir = `mark ${tup.from} blocked by ${tup.to}`;
     return [
-      act("confirm", `Confirm fileConflict: ${dir}`, `Review and confirm: ${dir} on GitHub`, true),
-      act("dismiss", `Dismiss advisory fileConflict with ${label}`, "Dismiss advisory edge"),
+      act("confirm", `Confirm fileConflict: ${dir}`, `Review and confirm: ${dir} on GitHub`, "Review blocker for GitHub", `mark ${fromLbl} blocked by ${toLbl}`, true),
+      ignore(`Dismiss advisory fileConflict with ${label}`, "Dismiss advisory edge", `file overlap with ${label}`),
     ];
   }
   if (src === "code" && tup.kind === "codeDep") {
     const dir = `mark ${fromLbl} blocked by ${toLbl}`;
-    return [act("confirm", `Confirm codeDep: ${dir}`, `Confirm: ${dir} on GitHub`), act("dismiss", `Dismiss advisory codeDep with ${label}`, "Dismiss advisory edge")];
+    return [act("confirm", `Confirm codeDep: ${dir}`, `Confirm: ${dir} on GitHub`, BLOCK_ON_GH, dir), ignore(`Dismiss advisory codeDep with ${label}`, "Dismiss advisory edge", `code dependency with ${label}`)];
   }
   if (src === "github" && (tup.kind === "blockedBy" || tup.kind === "parent")) {
-    return [act("remove", `Remove GitHub ${tup.kind} link with ${label}`, "Remove native GitHub link")];
+    return [act("remove", `Remove GitHub ${tup.kind} link with ${label}`, "Remove native GitHub link", "Remove GitHub link", `${tup.kind === "parent" ? "parent" : "blocked-by"} link with ${label}`)];
   }
   return [];
 }
