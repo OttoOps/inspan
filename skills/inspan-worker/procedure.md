@@ -405,9 +405,11 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   open in the ready report: one line each with its URL, its author, and
   what it asks, in the ready call's `body`, and the same lines with the
   head as an `event` before it, since a merge card does not show that
-  `body` and the orchestrator shows the event to the user. When such a
-  thread blocks the merge and inspan opens a merge card, the card says
-  the forge blocks it. Then call:
+  `body` and the orchestrator shows the event to the user. When the base
+  requires every review thread resolved, an open thread blocks the merge:
+  on GitHub, inspan refuses ready and names each open thread. Where inspan
+  cannot count the threads, it opens the merge card, and the card says the
+  forge blocks it. Then call:
   `await wf.pr({ event: "ready", repo: "<repo>", pr: <number>, head: "<sha>", body: "<open threads a person opened, if any>" })`.
   A brief that says to report ready whatever the bot's state means its
   review decision, never a check still running. A merge approval holds
@@ -423,7 +425,11 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   - `failing`, or `refused`: for a draft with green checks, mark the PR
     ready for review and call `wf.pr` ready again at the same SHA without
     pushing; for a failing check, moved head, or conflict, handle it as the
-    wakes above say, push, then send updated.
+    wakes above say, push, then send updated. For unresolved review threads
+    the base requires resolved, resolve each bot thread a pushed fix
+    answered, and send the user each thread a person opened as the `review`
+    gate. Call `wf.pr` ready again at the same SHA once every one is
+    resolved: resolving a thread moves no head.
   - `ticket`: inspan sent the orchestrator your "ready to merge" as its
     `merge` gate, for the reason in `why`.
 - **After any push:** when you already called `wf.pr` opened or ready for

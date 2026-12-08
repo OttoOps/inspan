@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::board::{
     BOARD, Card, NewCard, Tracker, checked_options, gh_name, parse_github_issue_only, parse_issue_only,
 };
-use crate::codehost::{ChangeRef, CodeHost, Detail, Forge, State, Viewed};
+use crate::codehost::{ChangeRef, CodeHost, Detail, Forge, RequestedChange, State, Viewed};
 use crate::config::{Forges, gitlab_cli};
 use crate::flow_git::parse_part;
 use crate::issues::{STATUS_IN_PROGRESS, STATUS_IN_REVIEW};
@@ -551,6 +551,20 @@ fn change_requests(pr: &Detail, head: &str) -> String {
     }
 }
 
+const THREADS_NAMED: usize = 10;
+
+fn thread_line(t: &RequestedChange) -> String {
+    let at = match (t.path.as_deref(), t.line) {
+        (Some(p), Some(l)) => format!("{p}:{l}"),
+        (Some(p), None) => p.to_string(),
+        _ => "a review thread".to_string(),
+    };
+    let who = t.author.as_deref().map(|a| format!(" by {a}")).unwrap_or_default();
+    let outdated = if t.outdated { ", outdated" } else { "" };
+    let url = if t.url.is_empty() { String::new() } else { format!(" ({}{outdated})", t.url) };
+    format!("{at}{who}{url}")
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ReadySource {
     Direct,
@@ -1034,6 +1048,36 @@ impl Wf {
         self.store.outbox_push(worker, &text, &h, &self.now())
     }
 
+    async fn unresolved_threads(&self, e: &Event, open: u64) -> String {
+        let threads: Vec<RequestedChange> = match self.host.requested_changes(&e.change).await {
+            Ok(Some(c)) => c.items.into_iter().filter(|i| i.path.is_some()).collect(),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!("wf.pr: could not list the unresolved review threads on {}: {err:#}", e.label());
+                Vec::new()
+            }
+        };
+        let s = if open == 1 { "" } else { "s" };
+        let mut reason = format!(
+            "{} has {open} unresolved review thread{s}, and its base branch requires every review thread resolved, \
+             so {} blocks the merge",
+            e.label(),
+            e.forge()
+        );
+        if !threads.is_empty() {
+            let named: Vec<String> = threads.iter().take(THREADS_NAMED).map(thread_line).collect();
+            reason.push_str(&format!(": {}", named.join("; ")));
+            if threads.len() > THREADS_NAMED {
+                reason.push_str(&format!("; and {} more", threads.len() - THREADS_NAMED));
+            }
+        }
+        reason.push_str(
+            ". Resolve each bot thread a pushed fix answers; a thread a person opened is theirs to resolve, \
+             so name it to the user instead. Then send ready again",
+        );
+        reason
+    }
+
     async fn refuse_ready(&self, me: &str, ln: &Link, e: &Event, source: ReadySource, reason: String) -> Result<Value> {
         let _g = self.lock.lock().await;
         if source == ReadySource::Direct {
@@ -1170,6 +1214,10 @@ impl Wf {
                 "{} has a merge conflict; rebase it on the default branch, then send updated and ready",
                 e.label()
             );
+            return self.refuse_ready(me, ln, e, source, reason).await;
+        }
+        if let Some(open) = pr.change.blocking_threads.filter(|n| *n > 0) {
+            let reason = self.unresolved_threads(e, open).await;
             return self.refuse_ready(me, ln, e, source, reason).await;
         }
         let blocker = matches!(state, "BLOCKED" | "BEHIND").then(|| {
