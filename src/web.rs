@@ -23,6 +23,7 @@ use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
 use crate::contexts::{ContextBody, ContextDeleted, ContextError, ContextList, ContextSaved};
+use crate::flow_bulk::BulkFlowArgs;
 use crate::flow_run::{RunAction, RunArgs};
 use crate::flow_triage::{TriageApplyArgs, TriageDismissArgs, TriageRunning};
 use crate::issues::{FlowEdgeArgs, FlowIssueUpdateArgs, FlowOptInArgs};
@@ -1443,6 +1444,20 @@ async fn post_flow_opt_in(State(web): State<Web>, raw: Bytes) -> Response {
     }
 }
 
+async fn post_flow_bulk(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: BulkFlowArgs = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.bulk_flow(b).await {
+        Ok(res) => match serde_json::to_value(res) {
+            Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+            Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+        },
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn get_flow_runs(State(web): State<Web>) -> Response {
     match web.app.wf.run_list().await {
         Ok(runs) => json_ok(StatusCode::OK, json!({"runs": runs})),
@@ -1840,6 +1855,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/flow/edge", post(post_flow_edge))
         .route("/api/flow/issue", post(post_flow_issue))
         .route("/api/flow/opt-in", post(post_flow_opt_in))
+        .route("/api/flow/bulk", post(post_flow_bulk))
         .route("/api/flow/runs", get(get_flow_runs).post(post_flow_run_start))
         .route("/api/flow/runs/preview", post(post_flow_run_preview))
         .route("/api/flow/runs/{id}/{action}", post(post_flow_run_action))

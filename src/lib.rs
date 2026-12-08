@@ -28,6 +28,7 @@ pub mod family;
 pub mod field;
 pub mod flow;
 mod flow_body;
+mod flow_bulk;
 mod flow_code;
 mod flow_git;
 mod flow_rollup;

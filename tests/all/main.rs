@@ -13,6 +13,7 @@ mod config_paths;
 mod config_reload;
 mod detached;
 mod flow;
+mod flow_bulk;
 mod flow_chaos;
 #[cfg(unix)]
 mod github_app;

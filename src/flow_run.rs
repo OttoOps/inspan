@@ -2045,7 +2045,7 @@ impl Wf {
                 run.opted_in.push(i.id.clone());
                 self.save_run(&run)?;
                 let (issue, mut status, error, unknown) = match self
-                    .toggle_opt_in_label(&i.repo, i.number, label, true, Some(&view), i.node.as_deref())
+                    .toggle_opt_in_label(&i.repo, i.number, label, true, Some(&view), i.node.as_deref(), false)
                     .await
                 {
                     Ok(o) => {
@@ -2172,7 +2172,7 @@ impl Wf {
             }
             let _edit = self.issue_edit_lock(&m.repo, m.number).lock_owned().await;
             let o = self
-                .toggle_opt_in_label(&m.repo, m.number, label.trim(), false, Some(&view), m.node.as_deref())
+                .toggle_opt_in_label(&m.repo, m.number, label.trim(), false, Some(&view), m.node.as_deref(), false)
                 .await?;
             let error = o.errors.first().map(|e| e.message.clone()).or(o.refused.map(String::from));
             let settled = o.refused == Some(OPT_IN_RUNNING);
