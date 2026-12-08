@@ -1916,10 +1916,12 @@ The top level gains:
 - `initiatives`: one row per initiative that holds an open ticket or an open
   issue, with `id`, `name`, `kind`, `repo`, `runId`, `epicId`, `dueOn`,
   `progress`, `slots`, `health`, `nestedEpics`, `topBottleneckIssueId`,
-  `crossGroupEdgesOut` and `completed`. A finished epic, one with no open
-  ticket, no run, and every issue it counts closed (`done` equals a `total`
-  above zero), carries `completed: true` and health `done`, and its row comes
-  after every other row except Standalone.
+  `crossGroupEdgesOut` and `completed`. A finished epic carries
+  `completed: true` and health `done`, and its row comes after every other row
+  except Standalone. An epic is finished when it has no open ticket, no run
+  and no launch offer, its root is not in the flow queue, the graph read its
+  whole sub-issue tree, every sub-issue in it is closed, including any another
+  initiative holds, and `done` equals a `total` above zero.
   - `progress` counts `done`, `running`, `blocked`, `failed`, `needsYou`,
     `idle`, `paused`, `waiting`, `ready` and `skipped`. `skipped` counts a
     run's members the run skipped as external, in a dependency cycle (one
@@ -1984,7 +1986,7 @@ The top level gains:
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
 - `topBottleneck`: the open issue that holds up the most work. An issue that
-  touches active work ranks ahead of backlog: it, or an issue it unlocks, has
+  touches active work ranks ahead of backlog: it, or an open issue it unlocks, has
   an open ticket, sits in the flow queue or on a launch offer, or belongs to an
   initiative with an open ticket other than an epic watcher, an active run, or
   a queued issue. Standalone is not an initiative here, so only its issue's own

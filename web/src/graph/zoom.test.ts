@@ -52,7 +52,7 @@ describe("graph zoom model", () => {
     ]);
     expect(group(m, "run-a").out).toEqual([{ from: id(1), to: id(3), fromG: "run-a", toG: "run-b" }]);
     expect(group(m, "run-b").in).toHaveLength(1);
-    expect([m.nodes, m.active]).toEqual([7, 1]);
+    expect([m.nodes, m.open, m.active]).toEqual([7, 7, 1]);
   });
 
   it("lists a finished epic after live work and leaves its closed issues out of the node count", () => {
@@ -66,7 +66,7 @@ describe("graph zoom model", () => {
       },
     });
     expect(m.groups.map((g) => g.id)).toEqual(["run-a", "run-b", "epic:done", "ad_hoc"]);
-    expect(m.nodes).toBe(8);
+    expect([m.nodes, m.open]).toEqual([10, 8]);
     const t = zoomTile(m, group(m, "epic:done"), c);
     expect([t.word, t.count]).toEqual(["Done", 3]);
   });
@@ -82,7 +82,7 @@ describe("graph zoom model", () => {
     const { m } = setup();
     const s = { pref: "auto" as const, view: null, open: null, trace: null };
     expect(zoomModeOf(m, s)).toBe("all");
-    expect(zoomModeOf({ ...m, nodes: 21 }, s)).toBe("grouped");
+    expect(zoomModeOf({ ...m, open: 21 }, s)).toBe("grouped");
     expect(zoomModeOf(m, { ...s, pref: "grouped" })).toBe("grouped");
     expect(zoomModeOf(m, { ...s, pref: "grouped", view: "all" })).toBe("all");
     expect(zoomModeOf(m, { ...s, open: "run-b" })).toBe("expanded");
