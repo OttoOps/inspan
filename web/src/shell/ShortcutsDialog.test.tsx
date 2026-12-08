@@ -29,7 +29,7 @@ async function renderApp(state = boardState({ cards: [card()] })) {
   store.start();
   render(
     <BoardStoreProvider store={store}>
-      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "workspace" }} storage={null} />
+      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "workspace", labels: false }} storage={null} />
     </BoardStoreProvider>,
   );
   await act(async () => sources.last().emit("state", state));

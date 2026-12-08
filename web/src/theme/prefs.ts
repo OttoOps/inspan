@@ -6,12 +6,14 @@ export interface Prefs {
   theme: ThemePref;
   density: Density;
   skin: Skin;
+  labels: boolean;
 }
 
 export const PREF_KEYS = {
   theme: "t3board.theme",
   density: "t3board.density",
   skin: "t3board.layout",
+  labels: "t3board.labels",
 } as const;
 
 export interface PrefStorage {
@@ -38,6 +40,7 @@ export function loadPrefs(storage: PrefStorage | null, fallbackSkin: Skin = "dis
     theme: theme === "light" || theme === "system" ? theme : "dark",
     density: read(storage, PREF_KEYS.density) === "compact" ? "compact" : "comfortable",
     skin: skin === "workspace" || skin === "dispatch" ? skin : fallbackSkin,
+    labels: read(storage, PREF_KEYS.labels) === "on",
   };
 }
 
@@ -47,6 +50,7 @@ export function savePrefs(storage: PrefStorage | null, prefs: Partial<Prefs>): v
       const value = prefs[key];
       if (value) storage?.setItem(PREF_KEYS[key], value);
     }
+    if (prefs.labels !== undefined) storage?.setItem(PREF_KEYS.labels, prefs.labels ? "on" : "off");
   } catch {
     return;
   }
@@ -68,6 +72,8 @@ export function applyPrefs(root: HTMLElement, prefs: Prefs, systemDark: boolean)
   root.setAttribute("data-layout", prefs.skin);
   if (prefs.density === "compact") root.setAttribute("data-density", "compact");
   else root.removeAttribute("data-density");
+  if (prefs.labels) root.setAttribute("data-labels", "on");
+  else root.removeAttribute("data-labels");
 }
 
 export function safeStorage(): PrefStorage | null {

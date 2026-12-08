@@ -369,10 +369,9 @@ describe("Needs you pane", () => {
   it("shows Full message under the ask on a long card", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish" }];
     const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
-    const full = screen.getByRole("button", { name: "Full message for c1 widgets#12" });
-    expect(full).toHaveTextContent("Full message");
+    const full = screen.getByRole("button", { name: "Open full message" });
     expect(full).toHaveAttribute("aria-haspopup", "dialog");
-    expect(full.previousElementSibling).toHaveTextContent("The docs fix.");
+    expect(full.closest(".icon-btn-wrap")?.previousElementSibling).toHaveTextContent("The docs fix.");
     await user.click(full);
     expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
   });
@@ -380,7 +379,7 @@ describe("Needs you pane", () => {
   it("shows Full message on a short card, opens the dialog and gets focus back on close", async () => {
     const { api, user } = await mount(boardState({ cards: [card({ options: [], text: "Pick a name" })] }));
     const c = screen.getByRole("article");
-    const full = within(c).getByRole("button", { name: "Full message for c1 widgets#12" });
+    const full = within(c).getByRole("button", { name: "Open full message" });
     expect(full.closest(".nc-body")).not.toBeNull();
     expect(within(c).queryByRole("button", { name: /^Full ask/ })).toBeNull();
     await user.click(full);
@@ -394,7 +393,7 @@ describe("Needs you pane", () => {
 
   it("says the message did not load when its body is missing, and keeps the board", async () => {
     const { user } = await mount(boardState({ cards: [card()] }), { api: { message: vi.fn(async () => ({}) as never) } });
-    await user.click(screen.getByRole("button", { name: "Full message for c1 widgets#12" }));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
     await tick(0);
     expect(within(screen.getByRole("dialog", { name: "widgets#12" })).getByText("no message body")).toBeInTheDocument();
     expect(screen.getByRole("article")).toBeInTheDocument();
@@ -402,7 +401,7 @@ describe("Needs you pane", () => {
 
   it("shows Full message on a card without a message handle", async () => {
     const { api, user } = await mount(boardState({ cards: [card({ handle: null })] }));
-    await user.click(screen.getByRole("button", { name: "Full message for c1 widgets#12" }));
+    await user.click(screen.getByRole("button", { name: "Open full message" }));
     await tick(0);
     expect(screen.getByRole("dialog", { name: "widgets#12" })).toBeInTheDocument();
     expect(api.message).not.toHaveBeenCalled();
@@ -620,7 +619,7 @@ describe("Needs you pane", () => {
       expect(vi.mocked(v.env.voice.status).mock.calls.length).toBe(probes);
       expect(within(tile).queryByRole("button", { name: "Stop dictating" })).toBeNull();
       expect(within(tile).getByRole("group", { name: "Dictation" })).toHaveTextContent(MOVED);
-      expect(within(tile).queryByRole("button", { name: "Full message for c1 widgets#12" })).toBeNull();
+      expect(within(tile).queryByRole("button", { name: "Open full message" })).toBeNull();
       await user.click(within(tile).getByRole("button", { name: "More for c1 widgets#12" }));
       expect(screen.getByRole("menuitem", { name: "Full message for c1 widgets#12" })).toHaveAttribute("aria-disabled", "true");
     });

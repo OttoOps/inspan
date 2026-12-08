@@ -132,7 +132,7 @@ test("a chip in Full message leaves without focusing the card's button", async (
   await page.route(/\/api\/msg\//, (route) => route.fulfill({ status: 200, json: { body: text, from: "thread-0" } }));
   await page.route(/\/api\/cards\/[^/]+\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "thread-0", message: "" } }));
   await page.goto("./");
-  const opener = pane(page, "needs").locator("article.nc").first().getByRole("button", { name: "Full message for c0 widgets#10" });
+  const opener = pane(page, "needs").locator("article.nc").first().getByRole("button", { name: "Open full message" });
   await opener.click();
   const full = page.getByRole("dialog", { name: "widgets#10" });
   await expect(full).toBeVisible();
