@@ -309,6 +309,43 @@ impl OptInOutcome {
     fn failed(issue: String, error: WiringError) -> Self {
         Self { issue, status: "error", refused: None, labels: Vec::new(), errors: vec![error] }
     }
+
+    pub(crate) fn ok(&self) -> bool {
+        self.errors.is_empty() && self.refused.is_none()
+    }
+
+    pub(crate) fn error(&self) -> Option<String> {
+        self.errors.first().map(|e| e.message.clone()).or(self.refused.map(String::from))
+    }
+
+    pub(crate) fn permission(&self) -> bool {
+        self.errors.iter().any(|e| e.permission)
+    }
+}
+
+pub(crate) struct FlowLabelEdit {
+    pub(crate) track: Option<Option<String>>,
+    pub(crate) priority: Option<Option<&'static str>>,
+}
+
+impl FlowLabelEdit {
+    pub(crate) fn new(track: Option<Option<String>>, priority: Option<Option<String>>, ctx: &str) -> Result<Self> {
+        Ok(Self {
+            track: track.map(|t| normalize_track(t, ctx)).transpose()?,
+            priority: priority.map(|p| normalize_priority(p, ctx)).transpose()?,
+        })
+    }
+}
+
+pub(crate) fn flow_issue_target(raw: &str, ctx: &str) -> Result<(String, u64)> {
+    let parsed = parse_github_issue_only(raw.trim()).ok_or_else(|| {
+        anyhow!("{ctx}: issue {raw:?} is not a GitHub issue; use <owner>/<repo>#<n> or a GitHub issue URL")
+    })?;
+    let (owner, repo, number) = parsed.github_parts().expect("GitHub issue has parts");
+    if number == 0 || number > MAX_GRAPHQL_ISSUE_NUMBER {
+        bail!("{ctx}: issue {raw:?} has an out-of-range issue number");
+    }
+    Ok((format!("{owner}/{repo}"), number))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2010,65 +2047,19 @@ impl Wf {
     }
 
     pub async fn update_flow_issue(&self, args: FlowIssueUpdateArgs) -> Result<FlowIssueUpdateResponse> {
+        const CTX: &str = "update_flow_issue";
         if args.track.is_none() && args.priority.is_none() {
             bail!("update_flow_issue: specify track and/or priority");
         }
-        let parsed = parse_github_issue_only(args.issue.trim()).ok_or_else(|| {
-            anyhow!(
-                "update_flow_issue: issue {:?} is not a GitHub issue; use <owner>/<repo>#<n> or a GitHub issue URL",
-                args.issue
-            )
-        })?;
-        let (owner, repo, number) = parsed.github_parts().expect("GitHub issue has parts");
-        if number == 0 || number > MAX_GRAPHQL_ISSUE_NUMBER {
-            bail!("update_flow_issue: issue {:?} has an out-of-range issue number", args.issue);
-        }
-        let full_repo = format!("{owner}/{repo}");
-        let track_edit: Option<Option<String>> = match args.track {
-            None => None,
-            Some(opt) => Some(normalize_track(opt, "update_flow_issue")?),
-        };
-        let priority_edit: Option<Option<&'static str>> = match args.priority {
-            None => None,
-            Some(opt) => Some(normalize_priority(opt, "update_flow_issue")?),
-        };
-
-        let (issue_canon, labels, errors) = {
-            let _issue_guard = self.issue_edit_lock(&full_repo, number).lock_owned().await;
-            let mut caches = WireCaches::new();
-            match self.resolve_issue_cached(&mut caches, &full_repo, number).await {
-                Err(e) => {
-                    let target = ref_slug(&full_repo, number);
-                    (
-                        target.clone(),
-                        Vec::new(),
-                        vec![WiringError { op: "readIssue", target, message: e.message, permission: e.permission }],
-                    )
-                }
-                Ok(node) => {
-                    let canon = ref_slug(&node.repo, node.number);
-                    let (lbls, errs) = self
-                        .apply_track_and_priority(
-                            &node,
-                            track_edit.as_ref().map(|o| o.as_deref()),
-                            priority_edit,
-                            &mut caches,
-                        )
-                        .await;
-                    (canon, lbls, errs)
-                }
-            }
-        };
-
-        let (flow, refresh_error) = match self.fresh_flow_view().await {
-            Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
-        };
+        let (repo, number) = flow_issue_target(&args.issue, CTX)?;
+        let edit = FlowLabelEdit::new(args.track, args.priority, CTX)?;
+        let (issue, labels, errors) = self.edit_flow_labels(&repo, number, &edit).await;
+        let (flow, refresh_error) = self.refreshed_flow().await?;
         Ok(FlowIssueUpdateResponse {
             ok: errors.is_empty(),
-            issue: issue_canon,
-            track: track_edit,
-            priority: priority_edit.map(|o| o.map(String::from)),
+            issue,
+            track: edit.track,
+            priority: edit.priority.map(|o| o.map(String::from)),
             labels,
             errors,
             flow,
@@ -2076,9 +2067,47 @@ impl Wf {
         })
     }
 
-    pub async fn set_flow_opt_in(&self, args: FlowOptInArgs) -> Result<FlowOptInResponse> {
-        let label = self
-            .config()
+    pub(crate) async fn edit_flow_labels(
+        &self,
+        repo: &str,
+        number: u64,
+        edit: &FlowLabelEdit,
+    ) -> (String, Vec<LabelReport>, Vec<WiringError>) {
+        let _issue_guard = self.issue_edit_lock(repo, number).lock_owned().await;
+        let mut caches = WireCaches::new();
+        match self.resolve_issue_cached(&mut caches, repo, number).await {
+            Err(e) => {
+                let target = ref_slug(repo, number);
+                (
+                    target.clone(),
+                    Vec::new(),
+                    vec![WiringError { op: "readIssue", target, message: e.message, permission: e.permission }],
+                )
+            }
+            Ok(node) => {
+                let canon = ref_slug(&node.repo, node.number);
+                let (lbls, errs) = self
+                    .apply_track_and_priority(
+                        &node,
+                        edit.track.as_ref().map(|o| o.as_deref()),
+                        edit.priority,
+                        &mut caches,
+                    )
+                    .await;
+                (canon, lbls, errs)
+            }
+        }
+    }
+
+    pub(crate) async fn refreshed_flow(&self) -> Result<(Option<Value>, Option<String>)> {
+        Ok(match self.fresh_flow_view().await {
+            Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        })
+    }
+
+    pub(crate) fn flow_opt_in_label(&self, ctx: &str) -> Result<String> {
+        self.config()
             .flow
             .as_ref()
             .and_then(|f| f.opt_in.as_ref())
@@ -2086,43 +2115,43 @@ impl Wf {
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .map(String::from)
-            .ok_or_else(|| anyhow!("set_flow_opt_in: flow.optIn.label is not set, so there is no label to toggle"))?;
-        let parsed = parse_github_issue_only(args.issue.trim()).ok_or_else(|| {
-            anyhow!(
-                "set_flow_opt_in: issue {:?} is not a GitHub issue; use <owner>/<repo>#<n> or a GitHub issue URL",
-                args.issue
-            )
-        })?;
-        let (owner, repo, number) = parsed.github_parts().expect("GitHub issue has parts");
-        if number == 0 || number > MAX_GRAPHQL_ISSUE_NUMBER {
-            bail!("set_flow_opt_in: issue {:?} has an out-of-range issue number", args.issue);
-        }
-        let full_repo = format!("{owner}/{repo}");
+            .ok_or_else(|| anyhow!("{ctx}: flow.optIn.label is not set, so there is no label to toggle"))
+    }
 
+    pub async fn set_flow_opt_in(&self, args: FlowOptInArgs) -> Result<FlowOptInResponse> {
+        const CTX: &str = "set_flow_opt_in";
+        let label = self.flow_opt_in_label(CTX)?;
+        let (repo, number) = flow_issue_target(&args.issue, CTX)?;
         let outcome = {
             let _pick = self.flow_lock.lock().await;
-            let _issue_guard = self.issue_edit_lock(&full_repo, number).lock_owned().await;
-            self.toggle_opt_in_label(&full_repo, number, &label, args.on, None, None).await?
+            self.opt_in_issue(&repo, number, &label, args.on, None).await?
         };
-
-        let (flow, refresh_error) = match self.fresh_flow_view().await {
-            Ok(fresh) => (Some(serde_json::to_value(fresh)?), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
-        };
-        let error = outcome.errors.first().map(|e| e.message.clone()).or(outcome.refused.map(String::from));
+        let (flow, refresh_error) = self.refreshed_flow().await?;
         Ok(FlowOptInResponse {
-            ok: outcome.errors.is_empty() && outcome.refused.is_none(),
-            issue: outcome.issue,
+            ok: outcome.ok(),
             on: args.on,
             label,
             status: outcome.status,
-            error,
-            permission: outcome.errors.iter().any(|e| e.permission),
+            error: outcome.error(),
+            permission: outcome.permission(),
+            issue: outcome.issue,
             labels: outcome.labels,
             errors: outcome.errors,
             flow,
             refresh_error,
         })
+    }
+
+    pub(crate) async fn opt_in_issue(
+        &self,
+        repo: &str,
+        number: u64,
+        label: &str,
+        on: bool,
+        seen: Option<&crate::flow::FlowView>,
+    ) -> Result<OptInOutcome> {
+        let _issue_guard = self.issue_edit_lock(repo, number).lock_owned().await;
+        self.toggle_opt_in_label(repo, number, label, on, seen, None).await
     }
 
     pub(crate) async fn issue_has_label(&self, repo: &str, number: u64, label: &str) -> Result<bool> {
