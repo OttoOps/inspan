@@ -40,7 +40,8 @@ CREATE TABLE IF NOT EXISTS waiting (
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS waiting_open ON waiting (owner, id) WHERE resolved_at IS NULL;
 CREATE TABLE IF NOT EXISTS asks (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL, open INTEGER NOT NULL, data TEXT NOT NULL);
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL, open INTEGER NOT NULL, data TEXT NOT NULL,
+  brief TEXT, brief_request TEXT);
 CREATE TABLE IF NOT EXISTS merge_waits (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (repo, pr));
 CREATE TABLE IF NOT EXISTS contexts (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -484,6 +485,20 @@ pub struct AskLaunch {
     pub scratch: Option<ScratchLaunch>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnsentBrief {
+    pub brief: String,
+    pub send_request_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnbriefedAsk {
+    pub seq: i64,
+    pub thread: String,
+    pub data: Value,
+    pub brief: UnsentBrief,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScratchLaunch {
@@ -913,6 +928,9 @@ struct FlowRevRetry {
     pending: bool,
 }
 
+const KEEP_BRIEF_OPEN: &str =
+    "brief = CASE WHEN ?2 THEN brief END, brief_request = CASE WHEN ?2 THEN brief_request END";
+
 const BUMP_FLOW_REV: &str = "INSERT INTO meta (key, value) VALUES (?1, '1')
      ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1";
 
@@ -934,6 +952,15 @@ impl Store {
             })?;
         if has_allow_closed == 0 {
             conn.execute_batch("ALTER TABLE outbox ADD COLUMN allow_closed INTEGER NOT NULL DEFAULT 0")?;
+        }
+        for column in ["brief", "brief_request"] {
+            let has: i64 =
+                conn.query_row("SELECT COUNT(*) FROM pragma_table_info('asks') WHERE name = ?1", [column], |r| {
+                    r.get(0)
+                })?;
+            if has == 0 {
+                conn.execute_batch(&format!("ALTER TABLE asks ADD COLUMN {column} TEXT"))?;
+            }
         }
         conn.execute(
             "UPDATE pending SET data = json_set(data, '$.launchId', ?1 || lower(hex(randomblob(12))))
@@ -2434,12 +2461,21 @@ impl Store {
         rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()
     }
 
-    pub fn ask_launch_finish(&self, request: &str, thread: &str, data: &Value) -> Result<Option<i64>> {
+    pub fn ask_launch_finish(
+        &self,
+        request: &str,
+        thread: &str,
+        data: &Value,
+        brief: Option<&UnsentBrief>,
+    ) -> Result<Option<i64>> {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         let removed = tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
         let seq = if removed == 1 {
-            tx.execute("INSERT INTO asks (thread, open, data) VALUES (?1, 1, ?2)", params![thread, data.to_string()])?;
+            tx.execute(
+                "INSERT INTO asks (thread, open, data, brief, brief_request) VALUES (?1, 1, ?2, ?3, ?4)",
+                params![thread, data.to_string(), brief.map(|b| &b.brief), brief.map(|b| &b.send_request_id)],
+            )?;
             Some(tx.last_insert_rowid())
         } else {
             None
@@ -2473,18 +2509,95 @@ impl Store {
     pub fn ask_update(&self, seq: i64, open: bool, data: &Value) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE asks SET open = ?2, data = ?3 WHERE seq = ?1",
+                &format!("UPDATE asks SET open = ?2, data = ?3, {KEEP_BRIEF_OPEN} WHERE seq = ?1"),
                 params![seq, open as i64, data.to_string()],
             )
         })?;
         Ok(())
     }
 
-    pub fn ask_update_if_open_unsettled(&self, seq: i64, open: bool, data: &Value) -> Result<bool> {
+    pub fn ask_update_if_open_unsettled(&self, seq: i64, open: bool, data: &Value, unbriefed: bool) -> Result<bool> {
         Ok(self.with(|c| {
             c.execute(
-                &format!("UPDATE asks SET open = ?2, data = ?3 WHERE seq = ?1 AND open = 1 AND {UNSETTLED}"),
-                params![seq, open as i64, data.to_string()],
+                &format!(
+                    "UPDATE asks SET open = ?2, data = ?3, {KEEP_BRIEF_OPEN} \
+                     WHERE seq = ?1 AND open = 1 AND {UNSETTLED} AND (brief_request IS NOT NULL) = ?4"
+                ),
+                params![seq, open as i64, data.to_string(), unbriefed],
+            )
+        })? > 0)
+    }
+
+    pub fn ask_fail_brief(&self, seq: i64, send_request_id: &str, data: &Value) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE asks SET open = 0, data = ?3, brief = NULL, brief_request = NULL \
+                 WHERE seq = ?1 AND open = 1 AND brief_request = ?2",
+                params![seq, send_request_id, data.to_string()],
+            )
+        })? > 0)
+    }
+
+    pub fn asks_unbriefed(&self) -> Result<Vec<UnbriefedAsk>> {
+        self.unbriefed("open = 1 ORDER BY seq", [])
+    }
+
+    pub fn ask_unbriefed(&self, seq: i64) -> Result<Option<UnbriefedAsk>> {
+        Ok(self.unbriefed("open = 1 AND seq = ?1", [seq])?.pop())
+    }
+
+    fn unbriefed<P: rusqlite::Params>(&self, filter: &str, params: P) -> Result<Vec<UnbriefedAsk>> {
+        let rows: Vec<(i64, String, String, String, String)> = self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT seq, thread, data, brief, brief_request FROM asks \
+                 WHERE brief IS NOT NULL AND brief_request IS NOT NULL AND {filter}"
+            ))?;
+            st.query_map(params, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect()
+        })?;
+        rows.into_iter()
+            .map(|(seq, thread, data, brief, send_request_id)| {
+                Ok(UnbriefedAsk {
+                    seq,
+                    thread,
+                    data: serde_json::from_str(&data)?,
+                    brief: UnsentBrief { brief, send_request_id },
+                })
+            })
+            .collect()
+    }
+
+    pub fn ask_open_state(&self, seq: i64) -> Result<Option<(Value, bool)>> {
+        let row: Option<(String, bool)> = self.with(|c| {
+            c.query_row("SELECT data, brief_request IS NOT NULL FROM asks WHERE seq = ?1 AND open = 1", [seq], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+        })?;
+        row.map(|(d, pending)| Ok((serde_json::from_str(&d)?, pending))).transpose()
+    }
+
+    pub fn ask_mark_archived(&self, seq: i64) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute("UPDATE asks SET data = json_set(data, '$.archived', json('true')) WHERE seq = ?1", [seq])
+        })? > 0)
+    }
+
+    pub fn ask_note_stop_error(&self, seq: i64, why: &str) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE asks SET data = json_set(data, '$.stopError', ?2) \
+                 WHERE seq = ?1 AND COALESCE(json_extract(data, '$.threadStopped'), 0) = 0",
+                params![seq, why],
+            )
+        })? > 0)
+    }
+
+    pub fn ask_briefed(&self, seq: i64, send_request_id: &str, at: &str) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE asks SET brief = NULL, brief_request = NULL, data = json_set(data, '$.at', ?3) \
+                 WHERE seq = ?1 AND brief_request = ?2",
+                params![seq, send_request_id, at],
             )
         })? > 0)
     }

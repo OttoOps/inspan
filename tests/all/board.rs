@@ -7189,6 +7189,112 @@ async fn an_unconfirmed_launch_resolver_is_followed_through_its_handle_to_the_an
     assert_eq!(by_seq["results"], status["results"]);
 }
 
+pub(crate) async fn stop_at_the_brief<F: std::future::Future>(s: &Srv, start: F) {
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_send").call(1).gate(&gate));
+    let start = std::pin::pin!(start);
+    tokio::select! {
+        _ = start => panic!("the start finished before its brief went out"),
+        _ = gate.arrived() => {}
+    }
+}
+
+#[tokio::test]
+async fn a_launch_resolver_stopped_before_its_brief_is_briefed_once_after_a_restart() {
+    let s = twin_board().await;
+    let lines = vec![("the login bug, widgets issue 12".to_string(), None)];
+    stop_at_the_brief(&s, s.h.app.wf.start_launch_resolve(lines.clone())).await;
+    assert!(s.h.fake.sent().is_empty());
+    let unbriefed = s.h.app.store.asks_unbriefed().unwrap();
+    assert_eq!(unbriefed.len(), 1, "{unbriefed:?}");
+    let stored = unbriefed[0].brief.clone();
+    assert!(stored.send_request_id.starts_with("inspan-launch-resolve-send-"), "{stored:?}");
+
+    let s = s.restart().await;
+    let path = "/api/launch/l1";
+    let status: Value = s.get(path).await;
+    assert_eq!((&status["done"], &status["results"][0]["pending"]), (&json!(false), &json!(true)), "{status}");
+    s.h.app.wf.board_tick().await.unwrap();
+    s.h.app.wf.board_tick().await.unwrap();
+    let sent = s.h.fake.sent();
+    assert_eq!(sent.len(), 1, "the brief goes out once: {sent:?}");
+    assert_eq!(
+        (&sent[0]["threadId"], &sent[0]["clientRequestId"], &sent[0]["message"]),
+        (&json!("launch:1"), &json!(stored.send_request_id), &json!(stored.brief))
+    );
+    assert!(s.h.app.store.asks_unbriefed().unwrap().is_empty());
+
+    answer_scratch(
+        &s,
+        "launch:1",
+        r#"{"lines": [{"line": 1, "issues": [{"issue": "acme/widgets#12", "project": "p-widgets"}]}]}"#,
+    );
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let status: Value = s.get(path).await;
+    assert_eq!((&status["done"], &status["results"][0]["ok"]), (&json!(true), &json!(true)), "{status}");
+}
+
+#[tokio::test]
+async fn a_launch_resolver_brief_t3_does_not_confirm_is_resent_with_the_same_request_id() {
+    let s = twin_board().await;
+    s.h.fake.fault(Rule::on("t3_thread_send").fail(Failure::down("T3 is restarting")));
+    let got = launch(&s, json!(["something vague"])).await;
+    assert_eq!((&got[0]["pending"], &got[0]["resolve"]), (&json!(true), &json!("l1")), "{got:?}");
+    let unbriefed = s.h.app.store.asks_unbriefed().unwrap();
+    assert_eq!(unbriefed.len(), 1, "{unbriefed:?}");
+    let stored = unbriefed[0].brief.send_request_id.clone();
+
+    s.h.clock.advance_minutes(60);
+    assert!(s.h.app.wf.check_asks(None).await.unwrap(), "a resolver that was never asked stays open past the timeout");
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(status["done"], false, "{status}");
+    assert!(s.h.fake.sent().is_empty());
+    assert_eq!(s.h.app.store.asks_unbriefed().unwrap().len(), 1);
+    assert!(s.h.app.wf.ask_poll_due(1), "the answer poll keeps retrying an unconfirmed brief");
+
+    s.h.fake.clear_faults_on("t3_thread_send");
+    assert!(s.h.app.wf.check_asks(None).await.unwrap());
+    let sent = s.h.fake.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["clientRequestId"], json!(stored));
+    assert!(s.h.app.store.asks_unbriefed().unwrap().is_empty());
+    s.h.clock.advance_minutes(1);
+    s.h.fake.update("launch:1", json!({"status": "idle"}));
+    assert!(s.h.app.wf.check_asks(None).await.unwrap(), "the resolver's clock starts when its brief goes out");
+    assert_eq!(s.h.fake.sent().len(), 1);
+    assert!(s.h.app.wf.ask_poll_due(1), "the poll's window restarts with the brief");
+    s.h.clock.advance_minutes(20);
+    assert!(!s.h.app.wf.ask_poll_due(1));
+}
+
+#[tokio::test]
+async fn a_brief_resend_t3_refuses_after_the_answer_landed_keeps_the_answer() {
+    let s = twin_board().await;
+    let gate = inspan::fake::Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_send").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    s.h.fake.fault(Rule::on("t3_thread_send").call(2).gate(&gate));
+    s.h.fake.fault(Rule::on("t3_thread_send").call(2).fail(Failure::refused("t3_thread_send: send refused")));
+    let got = launch(&s, json!(["something vague"])).await;
+    assert_eq!(got[0]["resolve"], "l1", "{got:?}");
+    answer_scratch(&s, "launch:1", r#"{"lines": [{"line": 1, "error": "No issue number."}]}"#);
+
+    let resend = s.h.app.wf.check_asks(None);
+    let harvest = async {
+        gate.arrived().await;
+        s.h.app.wf.check_asks(Some(1)).await.unwrap();
+        gate.release();
+    };
+    let (resent, ()) = tokio::join!(resend, harvest);
+    resent.unwrap();
+    let status: Value = s.get("/api/launch/l1").await;
+    assert_eq!(
+        (&status["done"], &status["results"][0]["error"]),
+        (&json!(true), &json!("No issue number.")),
+        "{status}"
+    );
+    assert!(s.h.app.store.asks_unbriefed().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_stalled_launch_resolver_start_does_not_hold_up_other_lines() {
     let s = twin_board().await;

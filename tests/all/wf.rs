@@ -1320,6 +1320,24 @@ fn opening_a_legacy_store_migrates_outbox_allow_closed_to_false() {
     assert!(!rows[0].allow_closed);
 }
 
+#[test]
+fn opening_a_store_whose_asks_brief_migration_stopped_halfway_adds_the_missing_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("store.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE asks (seq INTEGER PRIMARY KEY AUTOINCREMENT, thread TEXT NOT NULL, open INTEGER NOT NULL, \
+         data TEXT NOT NULL, brief TEXT);
+         INSERT INTO asks (thread, open, data) VALUES ('launch:1', 1, '{}');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(dir.path()).unwrap();
+    assert!(store.asks_unbriefed().unwrap().is_empty());
+    store.ask_update(1, false, &json!({})).unwrap();
+}
+
 #[tokio::test]
 async fn answering_a_card_for_a_closed_ticket_errors_and_keeps_the_card_open() {
     let h = H::new();

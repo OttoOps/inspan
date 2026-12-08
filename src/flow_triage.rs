@@ -8,7 +8,7 @@ use crate::board::{parse_github_issue_only, random_id, triage_dag_brief};
 use crate::clock::local_clock;
 use crate::flow::{BLOCKED_BY, PARENT, SOURCE_GITHUB, TriageSnapshot, label_of, node_key};
 use crate::github;
-use crate::harness::{Delivery, HarnessError, Interrupt, Launch, Message, ModelSelection, Organize, Place, ReadThread};
+use crate::harness::{HarnessError, Interrupt, Launch, ModelSelection, Organize, Place, ReadThread};
 use crate::issues::{
     WireCaches, WiringPlan, node_cache_key, normalize_priority, normalize_track, parse_github_ref, ref_slug,
 };
@@ -682,7 +682,6 @@ impl Wf {
         };
         let (seq, data, thread) =
             self.launch_scratch(launch, &scratch, &resolved).await?.map_err(|why| anyhow!(why))?;
-        let data = self.brief_triage(&scratch, seq, &thread, data).await?;
         let mut out = triage_view(seq, &data);
         if let Some(p) = &resolved.picked {
             self.note_pool_launch(&mut out, p, "Triage DAG", &thread);
@@ -698,24 +697,31 @@ impl Wf {
         thread: &str,
         mut data: Value,
     ) -> Result<Value> {
-        let send = Message {
-            thread_id: thread.into(),
-            message: scratch.brief.clone(),
-            delivery: Delivery::Auto,
-            client_request_id: Some(scratch.send_request_id.clone()),
+        let sent = match self.send_brief(scratch, seq, thread, &mut data).await {
+            Ok(sent) => sent,
+            Err(e) => {
+                let fail_at = self.now();
+                data["status"] = json!("failed");
+                data["error"] = json!(format!("sending triage brief failed: {e:#}"));
+                data["finishedAt"] = json!(&fail_at);
+                data["settledAt"] = json!(&fail_at);
+                data["threadStopped"] = json!(false);
+                if !self.store.ask_fail_brief(seq, &scratch.send_request_id, &data)? {
+                    return Ok(self.store.ask_get(seq)?.map_or(data, |(_, now)| now));
+                }
+                let _ = self.stop_failed_brief(seq, thread, "triage send failed").await;
+                self.changed();
+                return Err(e.into());
+            }
         };
-        if let Err(e) = self.harness().send(&send).await {
-            let fail_at = self.now();
-            data["status"] = json!("failed");
-            data["error"] = json!(format!("sending triage brief failed: {e:#}"));
-            data["finishedAt"] = json!(&fail_at);
-            data["settledAt"] = json!(&fail_at);
-            self.stop_triage_thread(thread, "triage send failed").await.record(&mut data);
-            let _ = self.store.ask_update(seq, false, &data);
-            self.changed();
-            return Err(e.into());
+        if !sent {
+            return Ok(data);
         }
-        // Only settle previous closed triage reviews once the replacement prompt has been accepted.
+        self.supersede_triages(seq)?;
+        Ok(data)
+    }
+
+    pub(crate) fn supersede_triages(&self, seq: i64) -> Result<()> {
         let now = self.now();
         for (old_seq, mut old_data) in self.store.triage_unsettled_closed()? {
             if old_seq == seq {
@@ -724,7 +730,7 @@ impl Wf {
             old_data["settledAt"] = json!(&now);
             let _ = self.store.ask_update(old_seq, false, &old_data);
         }
-        Ok(data)
+        Ok(())
     }
 
     pub async fn apply_flow_triage(&self, id: &str, args: TriageApplyArgs) -> Result<TriageApplyResponse> {

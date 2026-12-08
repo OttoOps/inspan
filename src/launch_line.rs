@@ -10,7 +10,7 @@ use crate::board::{
 };
 use crate::config::TrackersConfig;
 use crate::flow_triage::extract_json_object;
-use crate::harness::{Delivery, Launch, Message, ModelSelection, Place};
+use crate::harness::{Launch, ModelSelection, Place};
 use crate::store::ScratchLaunch;
 use crate::t3::truncate_chars;
 use crate::wf::Wf;
@@ -578,7 +578,11 @@ impl Wf {
             brief: launch_resolve_brief(&lines, &projects, &self.config().trackers),
             send_request_id: format!("inspan-launch-resolve-send-{}", random_id()),
         };
-        let (seq, data, thread) = match self.launch_scratch(launch, &scratch, &resolved).await? {
+        let started = self.launch_scratch(launch, &scratch, &resolved).await;
+        if started.is_err() && self.store.launch_resolve_of_request(&request_id)?.is_some() {
+            *one.held = Some(request_id.clone());
+        }
+        let (seq, data, thread) = match started? {
             Ok(launched) => launched,
             Err(_) => {
                 *one.held = Some(request_id.clone());
@@ -586,7 +590,6 @@ impl Wf {
             }
         };
         *one.held = Some(request_id);
-        let data = self.brief_launch_resolve(&scratch, seq, &thread, data).await?;
         if let Some(p) = &resolved.picked {
             self.note_pool_launch(&mut json!({}), p, "Launch resolver", &thread);
         }
@@ -601,18 +604,14 @@ impl Wf {
         thread: &str,
         mut data: Value,
     ) -> Result<Value> {
-        let send = Message {
-            thread_id: thread.into(),
-            message: scratch.brief.clone(),
-            delivery: Delivery::Auto,
-            client_request_id: Some(scratch.send_request_id.clone()),
-        };
-        let sent = self.harness().send(&send).await;
-        if let Err(e) = sent {
+        if let Err(e) = self.send_brief(scratch, seq, thread, &mut data).await {
             data["status"] = json!("failed");
-            self.stop_triage_thread(thread, "launch resolve send failed").await.record(&mut data);
+            data["threadStopped"] = json!(false);
             fail_launch_lines(&mut data, "the board model could not be asked", &self.now());
-            self.store.ask_update(seq, false, &data)?;
+            if !self.store.ask_fail_brief(seq, &scratch.send_request_id, &data)? {
+                return Ok(self.store.ask_get(seq)?.map_or(data, |(_, now)| now));
+            }
+            self.stop_failed_brief(seq, thread, "launch resolve send failed").await?;
             return Err(e.into());
         }
         Ok(data)
