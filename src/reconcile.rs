@@ -1634,7 +1634,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             crate::store::LooseSource::Closes => {
                 issues.iter().find(|i| issue_of(i)).map(|i| (i.thread.clone(), i.thread_link.clone()))?
             }
-            _ => (row.thread.clone(), None),
+            crate::store::LooseSource::Report | crate::store::LooseSource::T3 => (row.thread.clone(), None),
         };
         let live = self.live_of(&thread).and_then(|l| l["link"].as_str().map(String::from));
         live.or(stored).or_else(|| issues.into_iter().filter(|i| i.thread == thread).find_map(|i| i.thread_link))
