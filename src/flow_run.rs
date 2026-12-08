@@ -10,7 +10,7 @@ use crate::flow::{
     FlowIssue, FlowView, Graph, GraphNode, OPT_IN_EXTERNAL, OPT_IN_RUNNING, OPT_IN_UNCOVERED, OPT_IN_UNREAD, ReadScope,
     WARN_CYCLE, canonicalize_repo, conflicts_with_any, node_key,
 };
-use crate::store::Link;
+use crate::store::{Link, Tell};
 use crate::wf::Wf;
 
 pub const RUN_RUNNING: &str = "running";
@@ -628,6 +628,9 @@ fn subs_read(g: &Graph, epic: &str) -> bool {
         }
         for s in &n.sub_issues {
             let Some(sub) = nodes.get(&s.to_ascii_lowercase()).copied() else { return false };
+            if !sub.tracked && sub.state != Some("closed") {
+                return false;
+            }
             if seen.insert(node_key(&sub.repo, sub.number)) && is_epic(sub, &nodes) {
                 stack.push(sub);
             }
@@ -1783,26 +1786,26 @@ impl Wf {
 
     async fn close_spent_run_card(&self, seq: i64, why: &str) -> Result<bool> {
         let Some(card) = self.cards()?.into_iter().find(|c| c.seq == seq && c.run.is_some()) else { return Ok(false) };
-        let note = format!("closed: nothing to run ({why})");
-        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&note), &self.now())? {
-            return Ok(false);
-        }
-        self.changed();
         let epic = card.run.as_ref().map(|r| r.epic.as_str()).unwrap_or_default();
-        tracing::info!("flow: closed run card {} for {epic}: {why}", card.id);
-        let Some(t) = card.ticket.as_deref() else { return Ok(true) };
-        if !self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) {
-            return Ok(true);
-        }
+        let note = format!("closed: nothing to run ({why})");
+        let ticket = match card.ticket.as_deref() {
+            Some(t) if self.store.link_get(t)?.is_some_and(|l| !l.closed && l.parent == BOARD) => Some(t),
+            _ => None,
+        };
         let body = no_run_body(epic, why);
-        let handle = self.store.msg_new(BOARD, t, "reply", &body, &self.now())?;
-        let msg = format!(
-            "{}\n{}",
-            crate::wf::header("reply", BOARD, &handle, None),
-            crate::wf::capped(&body, &handle, self.config().reply_cap)
-        );
-        if let Err(e) = self.send_wake(t, &msg, &handle).await {
-            tracing::warn!("flow: telling {t} that {epic} has nothing to run failed: {e:#}");
+        let tell = ticket.map(|to| Tell { from: BOARD, to, kind: "reply", body: &body });
+        let cap = self.config().reply_cap;
+        let text =
+            |h: &str| format!("{}\n{}", crate::wf::header("reply", BOARD, h, None), crate::wf::capped(&body, h, cap));
+        let Some(handle) = self.store.waiting_resolve_telling(BOARD, card.seq, &note, &self.now(), tell, text)? else {
+            return Ok(false);
+        };
+        self.changed();
+        tracing::info!("flow: closed run card {} for {epic}: {why}", card.id);
+        if let (Some(t), Some(h)) = (ticket, handle)
+            && let Err(e) = self.deliver_queued(t, &h).await
+        {
+            tracing::warn!("flow: telling {t} that {epic} has nothing to run failed, so the watcher retries: {e:#}");
         }
         Ok(true)
     }
@@ -2355,6 +2358,57 @@ mod tests {
         let skipped = [skip(1, "closed", "Closed"), skip(2, "running", OPT_IN_RUNNING), skip(3, "epic", NESTED_EPIC)];
         assert_eq!(nothing_left(&skipped), format!("widgets#2: {OPT_IN_RUNNING}"));
         assert_eq!(nothing_left(&skipped[..1]), "every sub-issue is closed");
+    }
+
+    fn gnode(id: &str, state: &'static str, tracked: bool, subs: &[&str]) -> GraphNode {
+        let (repo, n) = id.rsplit_once('#').unwrap();
+        GraphNode {
+            id: id.into(),
+            repo: repo.into(),
+            number: n.parse().unwrap(),
+            label: id.into(),
+            url: String::new(),
+            title: None,
+            state: Some(state),
+            tracked,
+            labels: Vec::new(),
+            priority: None,
+            profile: None,
+            milestone: None,
+            track: String::new(),
+            track_by: "",
+            parent: None,
+            sub_issues: subs.iter().map(|s| s.to_string()).collect(),
+            more_sub_issues: false,
+            blocked_by: Vec::new(),
+            more_blockers: false,
+            unlocks: Vec::new(),
+            flow_list: None,
+            ready: false,
+            external: false,
+            ticket: None,
+            warnings: Vec::new(),
+            opt_in: None,
+            reach: Default::default(),
+            node: None,
+        }
+    }
+
+    #[test]
+    fn an_open_sub_issue_that_only_an_edge_named_keeps_a_run_card_open() {
+        let graph = |sub: GraphNode| Graph {
+            nodes: vec![
+                gnode("acme/widgets#10", "open", true, &["acme/widgets#11", "acme/tools#20"]),
+                gnode("acme/widgets#11", "closed", false, &[]),
+                sub,
+            ],
+            edges: Vec::new(),
+            warnings: Vec::new(),
+            dismissed_edges: Vec::new(),
+        };
+        assert!(subs_read(&graph(gnode("acme/tools#20", "open", true, &[])), "acme/widgets#10"));
+        assert!(subs_read(&graph(gnode("acme/tools#20", "closed", false, &[])), "acme/widgets#10"));
+        assert!(!subs_read(&graph(gnode("acme/tools#20", "open", false, &[])), "acme/widgets#10"));
     }
 
     #[test]

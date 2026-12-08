@@ -1750,7 +1750,7 @@ impl Wf {
         self.deliver_queued(to, handle).await
     }
 
-    async fn deliver_queued(&self, to: &str, handle: &str) -> Result<Value> {
+    pub(crate) async fn deliver_queued(&self, to: &str, handle: &str) -> Result<Value> {
         let force = !self.watcher_alive();
         let f = self.flush_outbox(Some(to), force).await?;
         if f.dropped.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
