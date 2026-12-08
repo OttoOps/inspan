@@ -37,6 +37,8 @@ import {
 import { ApiError, isApiError } from "../api/errors";
 import type { BoardLayouts } from "../api/generated/BoardLayouts";
 import type { BoardState } from "../api/generated/BoardState";
+import type { BulkFlowArgs } from "../api/generated/BulkFlowArgs";
+import type { BulkFlowResponse } from "../api/generated/BulkFlowResponse";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { ContextDeleted } from "../api/generated/ContextDeleted";
 import type { ContextSaved } from "../api/generated/ContextSaved";
@@ -215,6 +217,7 @@ export interface BoardStore {
   editEdge(edit: EdgeEdit): Promise<EdgeReply | null>;
   editIssue(edit: IssueEdit): Promise<IssueEditReply | null>;
   optIn(issue: string, on: boolean): Promise<OptInReply | null>;
+  bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse | null>;
   runPreview(ask: RunAsk): Promise<RunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
@@ -846,6 +849,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     editEdge: (edit) => flowWrite(() => options.api.editEdge(edit)),
     editIssue: (edit) => flowWrite(() => options.api.editIssue(edit)),
     optIn: (issue, on) => flowWrite(() => options.api.optIn(issue, on)),
+    bulkFlow: (args) => flowWrite(() => options.api.bulkFlow(args)),
     runPreview: (ask) => read(() => options.api.runPreview(ask)),
     async runStart(ask) {
       try {

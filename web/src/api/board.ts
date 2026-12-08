@@ -1,4 +1,6 @@
 import type { BoardState } from "./generated/BoardState";
+import type { BulkFlowArgs } from "./generated/BulkFlowArgs";
+import type { BulkFlowResponse } from "./generated/BulkFlowResponse";
 import type { ContextBody } from "./generated/ContextBody";
 import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
@@ -306,6 +308,7 @@ export interface BoardApi {
   editEdge(edit: EdgeEdit): Promise<EdgeReply>;
   editIssue(edit: IssueEdit): Promise<IssueEditReply>;
   optIn(issue: string, on: boolean): Promise<OptInReply>;
+  bulkFlow(args: BulkFlowArgs): Promise<BulkFlowResponse>;
   runPreview(ask: RunAsk): Promise<RunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
@@ -356,6 +359,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     editEdge: (edit) => http.request<EdgeReply>("POST", "/api/flow/edge", { body: edit }),
     editIssue: (edit) => http.request<IssueEditReply>("POST", "/api/flow/issue", { body: edit }),
     optIn: (issue, on) => http.request<OptInReply>("POST", "/api/flow/opt-in", { body: { issue, on } }),
+    bulkFlow: (args) => http.request<BulkFlowResponse>("POST", "/api/flow/bulk", { body: args }),
     runPreview: (ask) => http.request<RunPreview>("POST", "/api/flow/runs/preview", { body: ask }),
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     answerCard: (card, reply) =>
