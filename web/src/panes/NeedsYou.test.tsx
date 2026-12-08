@@ -62,7 +62,7 @@ function fakeDictation(heard: string, opts: { holdCleanup?: boolean } = {}) {
     },
     words: () => [],
     capReason: () => "",
-    getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })),
+    getUserMedia: vi.fn(async () => ({ getTracks: () => [{ onended: null, stop: vi.fn() }] })),
     audioContext: () => ctx as unknown as ContextLike,
     workletNode: () => ({ port, connect: vi.fn(), disconnect: vi.fn() }),
     socket: () => {

@@ -12,6 +12,7 @@ export const TICK_MS = 250;
 export const MAX_SECONDS = 300;
 export const WORKLET_URL = "/pcm-worklet.js";
 export const MOVED = "This decision changed while you dictated. Check the reply still fits before you send it.";
+export const MIC_GONE = "The microphone disconnected.";
 export const PHASE_WORD = { starting: "Starting", recording: "Recording", finishing: "Transcribing", cleaning: "Cleaning up" } as const;
 
 export type Phase = keyof typeof PHASE_WORD;
@@ -109,8 +110,13 @@ export interface ContextLike {
   close(): Promise<void>;
 }
 
+export interface TrackLike {
+  onended: ((ev: Event) => void) | null;
+  stop(): void;
+}
+
 export interface MediaStreamLike {
-  getTracks(): { stop(): void }[];
+  getTracks(): TrackLike[];
 }
 
 export interface SocketLike {
@@ -161,6 +167,7 @@ interface Session {
   ready?: boolean;
   final?: boolean;
   lost?: string;
+  gone?: boolean;
   captured?: boolean;
   capped?: boolean;
   finishSent?: boolean;
@@ -418,7 +425,8 @@ export class Dictation {
     if (s.phase === "starting") return this.cancel();
     if (s.phase !== "recording") return;
     s.phase = "finishing";
-    if (!s.lost) {
+    if (s.gone) this.env.announce(`${MIC_GONE} Transcribing.`, true);
+    else if (!s.lost) {
       s.hint = "";
       this.env.announce("Transcribing.");
     }
@@ -479,7 +487,8 @@ export class Dictation {
     }
     s.submitAfter = true;
     if (s.phase === "recording") this.stop();
-    s.hint = this.slots.get(id)?.later ?? "Asks once the text is in.";
+    const later = this.slots.get(id)?.later ?? "Asks once the text is in.";
+    s.hint = s.gone ? `${MIC_GONE} ${later}` : later;
     this.emit();
     return true;
   }
@@ -491,6 +500,7 @@ export class Dictation {
   private async capture(s: Session): Promise<void> {
     s.media = await this.env.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     if (this.s !== s) return this.unplug(s);
+    for (const t of s.media.getTracks()) t.onended = () => this.micGone(s);
     const ctx = (s.ctx = this.env.audioContext());
     await ctx.audioWorklet.addModule(WORKLET_URL);
     if (this.s !== s) return this.unplug(s);
@@ -500,6 +510,14 @@ export class Dictation {
     s.src.connect(node);
     node.connect(ctx.destination);
     if (ctx.state === "suspended") await ctx.resume();
+  }
+
+  private micGone(s: Session): void {
+    if (this.s !== s || (s.phase !== "starting" && s.phase !== "recording")) return;
+    s.gone = true;
+    if (s.phase === "starting") return this.fail(s, "Your text is unchanged.");
+    s.hint = MIC_GONE;
+    this.stop();
   }
 
   private unplug(s: Session): void {
@@ -522,6 +540,7 @@ export class Dictation {
     }
     if (s.media) {
       for (const t of s.media.getTracks()) {
+        t.onended = null;
         try {
           t.stop();
         } catch {
@@ -676,7 +695,7 @@ export class Dictation {
       s.queue = [];
       s.inflight = 0;
       if (s.captured) return void this.once(s);
-      s.hint = "Live text is unavailable, so this transcribes when you stop.";
+      if (s.phase === "recording") s.hint = "Live text is unavailable, so this transcribes when you stop.";
       return this.emit();
     }
     s.lost = why;
@@ -711,7 +730,7 @@ export class Dictation {
     let notice = "";
     if (this.clean) {
       s.phase = "cleaning";
-      s.hint = "";
+      s.hint = s.gone ? MIC_GONE : "";
       this.emit();
       this.env.announce("Cleaning up the transcript.");
       const field = this.slots.get(s.slot)?.read() ?? { value: "", start: 0, end: 0 };
@@ -749,8 +768,8 @@ export class Dictation {
     return !!s.inst && !!now && now !== s.inst;
   }
 
-  private withMoved(s: Session, text: string): string {
-    return [text, this.moved(s) ? MOVED : ""].filter(Boolean).join(" ");
+  private noteText(s: Session, text: string): string {
+    return [s.gone ? MIC_GONE : "", text, this.moved(s) ? MOVED : ""].filter(Boolean).join(" ");
   }
 
   private release(s: Session): void {
@@ -771,7 +790,7 @@ export class Dictation {
 
   private end(s: Session, text: string, said?: string): void {
     if (this.s !== s) return;
-    const note = this.withMoved(s, text);
+    const note = this.noteText(s, text);
     if (note) this.setNote(s.slot, { tone: this.moved(s) ? "bad" : "note", text: note, retry: null }, true);
     this.release(s);
     this.env.announce([said, note].filter(Boolean).join(" "));
@@ -779,7 +798,7 @@ export class Dictation {
 
   private fail(s: Session, msg: string, retry = false): void {
     if (this.s !== s) return;
-    const text = this.withMoved(s, msg);
+    const text = this.noteText(s, msg);
     this.setNote(
       s.slot,
       { tone: "bad", text, retry: retry && s.samples ? { chunks: s.chunks, samples: s.samples, options: s.options, words: s.words, inst: s.inst } : null },

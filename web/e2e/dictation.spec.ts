@@ -110,6 +110,34 @@ test("streams the fake microphone through the PCM worklet and a real same-origin
   expect(cleaned[0]?.transcript).toBe(VOICE_HEARD);
 });
 
+test("transcribes what was captured and says why when the microphone disconnects", async ({ page }) => {
+  await serve(page);
+  await fakeVoice(page, "why is ci red", "Why is CI red?");
+  await page.addInitScript(() => {
+    const md = navigator.mediaDevices;
+    const real = md.getUserMedia.bind(md);
+    const w = window as unknown as { micTracks: MediaStreamTrack[] };
+    w.micTracks = [];
+    md.getUserMedia = async (c) => {
+      const stream = await real(c);
+      w.micTracks.push(...stream.getTracks());
+      return stream;
+    };
+  });
+  await page.goto("");
+  await page.keyboard.press("a");
+  const d = drawer(page);
+  await d.getByRole("button", { name: "Dictate your question", exact: true }).click();
+  const box = d.getByRole("group", { name: "Dictation" });
+  await expect(box).toContainText("why is ci red");
+  await page.evaluate(() => {
+    for (const t of (window as unknown as { micTracks: MediaStreamTrack[] }).micTracks) t.dispatchEvent(new Event("ended"));
+  });
+  const q = d.getByRole("textbox", { name: "Question about the board, or work to launch in a project" });
+  await expect(q).toHaveValue("Why is CI red?");
+  await expect(box).toContainText("The microphone disconnected.");
+});
+
 test("asks a question dictated during an earlier ask once that ask is done, keeping later edits", async ({ page }) => {
   await serve(page);
   await fakeVoice(page, "why is ci red", "Why is CI red?");

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
 import type { VoiceApi } from "../store/store";
-import { Dictation, insertText, MOVED, pcmBody, WORKLET_URL, type ContextLike, type DictEnv, type FieldState, type SocketLike } from "./dictation";
+import { Dictation, insertText, MIC_GONE, MOVED, pcmBody, WORKLET_URL, type ContextLike, type DictEnv, type FieldState, type SocketLike } from "./dictation";
 
 class FakeSocket implements SocketLike {
   readyState = 0;
@@ -42,7 +42,7 @@ function rig(opts: { status?: VoiceStatus; cap?: string; field?: string; caret?:
   const sockets: FakeSocket[] = [];
   const said: string[] = [];
   const port = { onmessage: null as ((e: { data: unknown }) => void) | null, posted: [] as unknown[], postMessage(m: unknown) { this.posted.push(m); } };
-  const track = { stop: vi.fn() };
+  const track = { onended: null as ((ev: Event) => void) | null, stop: vi.fn() };
   const ctx = {
     state: "suspended",
     destination: {},
@@ -92,7 +92,8 @@ function rig(opts: { status?: VoiceStatus; cap?: string; field?: string; caret?:
     inst: opts.inst,
   });
   const emit = (data: unknown) => port.onmessage?.({ data });
-  return { d, env, voice, sockets, said, port, track, ctx, emit, submit, focus, stored, field: () => field };
+  const unplugMic = () => track.onended?.(new Event("ended"));
+  return { d, env, voice, sockets, said, port, track, ctx, emit, unplugMic, submit, focus, stored, field: () => field };
 }
 
 const pcm = (n: number) => new Float32Array(n).fill(0.25);
@@ -292,6 +293,71 @@ describe("Dictation", () => {
     expect(e.d.getSnapshot().notes.ask).toMatchObject({ tone: "note", text: "Nothing was recorded. Your text is unchanged." });
     await vi.advanceTimersByTimeAsync(8000);
     expect(e.d.getSnapshot().notes.ask).toBeUndefined();
+  });
+
+  it("stops and transcribes what was captured when the microphone disconnects", async () => {
+    const r = rig({ status: { available: true } });
+    await r.d.toggle("ask");
+    r.emit({ type: "chunk", pcm: pcm(4) });
+    r.unplugMic();
+    expect(r.d.getSnapshot().session).toMatchObject({ phase: "finishing", hint: MIC_GONE });
+    expect(r.port.posted).toEqual(["flush"]);
+    expect(r.said).toContain(`${MIC_GONE} Transcribing.`);
+    r.emit({ type: "chunk", pcm: pcm(2) });
+    r.emit({ type: "flushed" });
+    expect(r.track.onended).toBeNull();
+    expect(r.track.stop).toHaveBeenCalled();
+    await flush();
+    const body = vi.mocked(r.voice.transcribe).mock.calls[0]![0];
+    expect(body.byteLength - 4 - new DataView(body.buffer).getUint32(0, true)).toBe(24);
+    expect(r.field().value).toBe("Cleaned text.");
+    expect(r.d.getSnapshot().notes.ask).toMatchObject({ tone: "note", text: MIC_GONE });
+  });
+
+  it("keeps the disconnect reason on screen through cleanup and a late stream close", async () => {
+    const r = rig({ voice: { postProcess: vi.fn(() => new Promise<never>(() => {})) } });
+    await r.d.toggle("ask");
+    await flush();
+    r.emit({ type: "chunk", pcm: pcm(4) });
+    r.unplugMic();
+    r.sockets[0]!.onclose?.();
+    expect(r.d.getSnapshot().session?.hint).toBe(MIC_GONE);
+    r.emit({ type: "flushed" });
+    await flush();
+    expect(r.d.getSnapshot().session).toMatchObject({ phase: "cleaning", hint: MIC_GONE });
+    r.d.submitLater("ask");
+    expect(r.d.getSnapshot().session?.hint).toBe(`${MIC_GONE} Asks once the text is in.`);
+  });
+
+  it("says why when the microphone disconnects before recording starts", async () => {
+    const r = rig();
+    let loaded = () => {};
+    r.ctx.audioWorklet.addModule.mockImplementationOnce(() => new Promise<void>((done) => (loaded = done)));
+    const started = r.d.toggle("ask");
+    await flush();
+    r.unplugMic();
+    loaded();
+    await started;
+    expect(r.d.getSnapshot().session).toBeNull();
+    expect(r.d.getSnapshot().notes.ask).toMatchObject({ tone: "bad", text: `${MIC_GONE} Your text is unchanged.` });
+    expect(r.track.stop).toHaveBeenCalled();
+    expect(r.sockets).toHaveLength(0);
+  });
+
+  it("ignores a track ending after a normal Stop", async () => {
+    const r = rig({ status: { available: true } });
+    await r.d.toggle("ask");
+    expect(r.track.onended).toBeTypeOf("function");
+    r.emit({ type: "chunk", pcm: pcm(4) });
+    r.d.stop();
+    r.unplugMic();
+    expect(r.d.getSnapshot().session?.hint).toBe("");
+    r.emit({ type: "flushed" });
+    expect(r.track.onended).toBeNull();
+    await flush();
+    expect(r.field().value).toBe("Cleaned text.");
+    expect(r.d.getSnapshot().notes.ask).toBeUndefined();
+    expect(r.said.join(" ")).not.toContain(MIC_GONE);
   });
 
   it("refuses a second dictation while one runs", async () => {
