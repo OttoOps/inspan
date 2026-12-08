@@ -200,6 +200,29 @@ fn a_managed_policy_is_applied_before_an_instance_counts_as_credential_free() {
 }
 
 #[test]
+fn only_the_policy_t3_loaded_counts() {
+    let doc = || Policy::Doc(json!({"organization": "Acme"}));
+    let started = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+    let before = started - std::time::Duration::from_secs(60);
+    let after = started + std::time::Duration::from_secs(60);
+    let runtime = |policy: Value| json!({"startedAt": "2027-01-15T08:00:00Z", "managedPolicy": policy});
+    let loaded = runtime(json!({"organization": "Acme", "lockedSettings": []}));
+    let none = runtime(Value::Null);
+    let kind = |p: Policy| match p {
+        Policy::None => "none".to_string(),
+        Policy::Doc(_) => "doc".to_string(),
+        Policy::Unreadable(why) => why,
+    };
+
+    assert_eq!(kind(reviewer_env::loaded_policy(Policy::None, None, Some(&none))), "none");
+    assert_eq!(kind(reviewer_env::loaded_policy(doc(), Some(before), Some(&loaded))), "doc");
+    assert_eq!(kind(reviewer_env::loaded_policy(doc(), Some(before), None)), "doc", "T3 not running loads it at start");
+    assert!(kind(reviewer_env::loaded_policy(doc(), Some(after), Some(&loaded))).contains("changed after T3 started"));
+    assert!(kind(reviewer_env::loaded_policy(Policy::None, None, Some(&loaded))).contains("restart T3"), "removed");
+    assert!(kind(reviewer_env::loaded_policy(doc(), Some(before), Some(&none))).contains("restart T3"), "added");
+}
+
+#[test]
 fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
@@ -229,6 +252,11 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
     let including = dir.path().join("including.gitconfig");
     std::fs::write(&including, format!("[include]\n\tpath = {}\n", helpers.display())).unwrap();
     assert!(with("GIT_CONFIG_GLOBAL", json!(including)).is_some());
+    let conditional = dir.path().join("conditional.gitconfig");
+    let rule =
+        format!("[includeIf \"gitdir:{}/\"]\n\tpath = {}\n", dir.path().join("repo").display(), helpers.display());
+    std::fs::write(&conditional, rule).unwrap();
+    assert!(with("GIT_CONFIG_GLOBAL", json!(conditional)).unwrap().contains("includes other config"));
 
     let logged_in = dir.path().join("gh");
     std::fs::create_dir_all(&logged_in).unwrap();
