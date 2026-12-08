@@ -98,6 +98,74 @@ fn a_review_threads_git_credential_fill_for_github_com_returns_nothing() {
 }
 
 #[test]
+fn a_repositorys_own_credential_helper_is_dropped_and_a_failed_setup_runs_nothing() {
+    let home = Home::new();
+    let repo = home.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+    git(&["init", "-q"]);
+    let helper = format!("!f() {{ echo username=me; echo password={PERSONAL}; }}; f");
+    git(&["config", "credential.https://github.com.helper", &helper]);
+    let state = home.dir.path().join("state");
+    let inspan = env!("CARGO_BIN_EXE_inspan");
+    let state_arg = state.to_string_lossy().into_owned();
+    let in_repo = |args: &[&str], params: &str| {
+        let mut cmd = Command::new(inspan);
+        cmd.args(["github-app", "reviewer-env", "--state-dir", &state_arg, "--"]).args(args);
+        cmd.env("HOME", home.dir.path())
+            .env("GIT_CONFIG_PARAMETERS", params)
+            .env("GIT_CONFIG_GLOBAL", home.dir.path().join("gitconfig"))
+            .env("INSPAN_NO_UPDATE_CHECK", "1")
+            .current_dir(&repo)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.success(),
+            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        )
+    };
+    let (ok, shown) = in_repo(&["git", "credential", "fill"], "");
+    assert!(!ok && !shown.contains(PERSONAL), "{shown}");
+    let inherited = format!("'credential.helper'='{helper}'");
+    let (ok, shown) = in_repo(&["git", "credential", "fill"], &inherited);
+    assert!(!ok && !shown.contains(PERSONAL), "{shown}");
+
+    std::fs::write(reviewer_env::gh_config_dir(&state).join("hosts.yml"), "github.com: {}\n").unwrap();
+    let marker = home.dir.path().join("ran");
+    let (ok, shown) = in_repo(&["touch", &marker.to_string_lossy()], "");
+    assert!(!ok && shown.contains("gh login"), "{shown}");
+    assert!(!marker.exists());
+}
+
+#[test]
+fn setup_writes_through_no_link_it_finds() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let kept = elsewhere.join("kept");
+    std::fs::write(&kept, "keep me\n").unwrap();
+
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(reviewer_env::gh_config_dir(&state)).unwrap();
+    std::fs::hard_link(&kept, reviewer_env::git_config_global(&state)).unwrap();
+    reviewer_env::prepare(&state).unwrap();
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "keep me\n");
+    assert!(reviewer_env::leak(&reviewer_env::t3_environment(&state)).is_none());
+
+    let linked = dir.path().join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, linked.join(reviewer_env::DIR)).unwrap();
+    let err = reviewer_env::prepare(&linked).unwrap_err();
+    assert!(format!("{err:#}").contains("not a plain directory"), "{err:#}");
+    assert!(!elsewhere.join("gitconfig").exists());
+}
+
+#[test]
 fn the_printed_environment_is_one_t3_accepts_as_credential_free() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
@@ -123,7 +191,10 @@ fn an_environment_that_leaves_a_way_to_a_credential_is_refused() {
         reviewer_env::leak(&env)
     };
     assert!(with("GH_TOKEN", json!("ghp_x")).unwrap().contains("GH_TOKEN"));
-    assert_eq!(with("GH_TOKEN", Value::Null), None, "a token T3 does not set stays unset");
+    assert!(with("GH_TOKEN", Value::Null).is_some(), "a token T3 leaves alone would come from T3's own environment");
+    let mut twice = reviewer_env::t3_environment(&state);
+    twice.as_array_mut().unwrap().push(json!({"name": "GH_TOKEN", "value": "ghp_x"}));
+    assert!(reviewer_env::leak(&twice).unwrap().contains("more than once"));
     assert!(with("INSPAN_REVIEWER", Value::Null).is_some());
     assert!(with("GH_CONFIG_DIR", Value::Null).is_some());
 

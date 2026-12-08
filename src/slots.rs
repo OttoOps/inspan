@@ -2862,7 +2862,7 @@ pub enum Caps {
 }
 
 impl Caps {
-    fn get(&self) -> Option<&Value> {
+    pub(crate) fn get(&self) -> Option<&Value> {
         match self {
             Caps::Got(v) => Some(v),
             _ => None,

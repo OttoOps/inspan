@@ -244,6 +244,9 @@ enum GithubAppCmd {
         json: bool,
         #[command(flatten)]
         state: StateArgs,
+        /// Run this command in the environment instead of printing it, as in `reviewer-env -- codex exec ...`
+        #[arg(last = true)]
+        command: Vec<String>,
     },
     /// Answer git's credential helper protocol for github.com in agent sessions (get; store and erase are ignored)
     Credential {
@@ -1779,6 +1782,18 @@ fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
     Ok(Some(GithubApp::new(&app, GithubApp::cache_path(&state_dir(state)))?))
 }
 
+#[cfg(unix)]
+fn run_in_reviewer_env(mut cmd: std::process::Command, program: &str) -> Result<ExitCode> {
+    use std::os::unix::process::CommandExt;
+    Err(cmd.exec()).with_context(|| format!("running {program}"))
+}
+
+#[cfg(not(unix))]
+fn run_in_reviewer_env(mut cmd: std::process::Command, program: &str) -> Result<ExitCode> {
+    let status = cmd.status().with_context(|| format!("running {program}"))?;
+    Ok(ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)))
+}
+
 async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     match cmd {
         GithubAppCmd::Token { owner, repo, read_only, state } => {
@@ -1865,9 +1880,14 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        GithubAppCmd::ReviewerEnv { json, state } => {
+        GithubAppCmd::ReviewerEnv { json, state, command } => {
             let dir = state_dir(&state);
             inspan::reviewer_env::prepare(&dir)?;
+            if let Some((program, args)) = command.split_first() {
+                let mut cmd = std::process::Command::new(program);
+                cmd.args(args).envs(inspan::reviewer_env::variables(&dir));
+                return run_in_reviewer_env(cmd, program);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&inspan::reviewer_env::t3_environment(&dir))?);
             } else {
