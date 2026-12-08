@@ -815,7 +815,7 @@ impl Wf {
     }
 
     pub async fn pick(&self, name: &str) -> Result<Picked> {
-        self.pick_avoiding(name, None, false).await
+        self.pick_avoiding(name, None).await
     }
 
     pub async fn pick_unlike(
@@ -853,9 +853,8 @@ impl Wf {
         Ok(Some(free))
     }
 
-    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>, reviewer: bool) -> Result<Picked> {
-        let only = self.reviewer_only(name, reviewer)?;
-        self.pick_from(name, avoid, None, None, only.as_deref()).await
+    pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
+        self.pick_from(name, avoid, None, None, None).await
     }
 
     pub(crate) async fn could_pick(
@@ -1124,6 +1123,7 @@ impl Wf {
     }
 
     pub async fn mark_limits(&self) -> Result<Vec<String>> {
+        self.retire_reviewer_offers();
         let config = self.config();
         if config.pools.is_empty() {
             return Ok(Vec::new());

@@ -226,12 +226,14 @@ parent and a child, and the service keeps every link and message in its store.
   must; the rest are listed in `skipped` with the reason
   `runs with GitHub credentials`, and it throws when none is left or when
   inspan cannot read T3's provider instance settings.
-- `wf.picked({ pick, thread })` records the thread a pick launched. The board
-  offers to move a thread to another member when it stops on a usage limit,
-  as [Moving a limited thread](config.md#moving-a-limited-thread) describes,
-  and only for a thread with a recorded pick. Board launches record theirs on
-  their own. It throws when the pick is unknown or already launched another
-  thread.
+- `wf.picked({ pick, thread })` records the thread a pick launched, so
+  [`inspan doctor --repair`](getting-started.md#slots) does not give the pick
+  back as one that launched nothing. The board offers to move a thread to
+  another member when it stops on a usage limit, as
+  [Moving a limited thread](config.md#moving-a-limited-thread) describes,
+  and only for a thread with a recorded pick that is not a reviewer's. Board
+  launches record theirs on their own. It throws when the pick is unknown or
+  already launched another thread.
 - `wf.pools()` lists each pool, with `mixed` and the pool's `driver`, `model`
   and `effort` (`null` in a mixed pool), and its members with their `driver`,
   `model`, `effort`, `weight`, `reserve` (the member's own, else its

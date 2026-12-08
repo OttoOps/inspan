@@ -389,7 +389,7 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.picked",
             "wf",
-            "Record the thread a wf.pick launched, so the board can offer to move that thread to another member of its pool when it stops on a usage limit. A thread launched without a recorded pick never gets that offer. Throws when the pick is unknown or already launched another thread.",
+            "Record the thread a wf.pick launched, so the pool counts the pick as launched and inspan doctor --repair does not give it back. The board can then offer to move that thread to another member of its pool when it stops on a usage limit, unless the pick was made with reviewer: true. A thread launched without a recorded pick never gets that offer. Throws when the pick is unknown or already launched another thread.",
             "wf.picked(input: { pick: number; thread: string }): Promise<{ pick: number; pool: string; instanceId: string; thread: string }>;",
             obj(json!({"pick": {"type": "integer"}, "thread": {"type": "string"}}), &["pick", "thread"]),
         ),

@@ -584,10 +584,10 @@ chooses the reviewer only among those instances, and gives a `problem`
 when none runs the reviewer's model, so the review loop stops rather than
 start a reviewer with your login. `wf.pick` with `reviewer: true` picks
 only such pool members, and throws when inspan cannot read T3's settings.
-The pick, and any move offer made from it, records that it was for a
-reviewer, so a review thread that
-stops on a usage limit moves only to another such instance, and does not
-move at all when inspan cannot check one.
+The pick records that it was for a reviewer. A review thread that stops on a
+usage limit benches its member like any other, but the board never offers to
+move it, as [Moving a limited thread](config.md#moving-a-limited-thread)
+says.
 
 **Reading pull requests.** In a review thread, including one started with
 `reviewer-env -- <command>` outside T3, the `gh` link mints a

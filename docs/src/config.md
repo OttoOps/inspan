@@ -794,7 +794,9 @@ same fork. A failed automatic move keeps its fork the same way, and answering
 Only a thread with a recorded pick is moved or gets a card: a ticket the
 board launched, or a launch reported with [`wf.picked`](globals.md#wf). A
 thread launched straight on an instance never is, and neither is a board
-question. A thread that runs again before the answer
+question, a subagent, or a review thread whose pick was made with
+`reviewer: true`. T3 cannot carry out a move for a reviewer that a worker
+delegated, so its member is marked limited and the review stops there. A thread that runs again before the answer
 loses its card, and a move refuses a thread that is running.
 
 ### Flow
