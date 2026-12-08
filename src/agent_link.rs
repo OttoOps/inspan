@@ -95,7 +95,7 @@ fn manual(l: &Link) -> String {
     if cfg!(windows) {
         format!("Copy-Item -Recurse -LiteralPath '{from}' -Destination '{to}'")
     } else {
-        format!("cp -RL -- '{from}' '{to}'")
+        format!("cp -RH -- '{from}' '{to}'")
     }
 }
 
@@ -195,18 +195,22 @@ mod tests {
         };
         assert_eq!(
             manual(&l),
-            r"cp -RL -- '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
+            r"cp -RH -- '/home/o'\''neil/.agents/skills/inspan-worker' '/home/o'\''neil/.claude/skills/inspan-worker'"
         );
     }
 
     #[test]
     fn manual_copy_runs_where_links_fail() {
         let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().join("clone").join("inspan-worker");
+        std::fs::create_dir_all(clone.join("scripts")).unwrap();
+        std::fs::write(clone.join("SKILL.md"), "skill").unwrap();
+        std::fs::write(clone.join("scripts").join("run.sh"), "run").unwrap();
+        std::fs::write(dir.path().join("private"), "secret").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("private"), clone.join("outside")).unwrap();
         let target = dir.path().join("it's skills").join("inspan-worker");
-        std::fs::create_dir_all(target.join("scripts")).unwrap();
-        std::fs::write(target.join("SKILL.md"), "skill").unwrap();
-        std::fs::write(target.join("scripts").join("run.sh"), "run").unwrap();
-        std::os::unix::fs::symlink("SKILL.md", target.join("linked.md")).unwrap();
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&clone, &target).unwrap();
         let path = dir.path().join("agent's skills").join("inspan-worker");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let l = Link { skill: "inspan-worker".into(), path: path.clone(), target, state: LinkState::Missing };
@@ -215,7 +219,6 @@ mod tests {
         assert!(!std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(path.join("SKILL.md")).unwrap(), "skill");
         assert_eq!(std::fs::read_to_string(path.join("scripts").join("run.sh")).unwrap(), "run");
-        assert!(!std::fs::symlink_metadata(path.join("linked.md")).unwrap().file_type().is_symlink());
-        assert_eq!(std::fs::read_to_string(path.join("linked.md")).unwrap(), "skill");
+        assert!(std::fs::symlink_metadata(path.join("outside")).unwrap().file_type().is_symlink());
     }
 }
