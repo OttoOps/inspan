@@ -151,12 +151,23 @@ test("shows the full message in view when the browser has no showModal", async (
   });
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await serveCards(page, gateCards(1));
+  await page.evaluate(() => {
+    const drop = (rules: CSSRuleList, owner: CSSStyleSheet | CSSGroupingRule) => {
+      for (let i = rules.length - 1; i >= 0; i--) {
+        const rule = rules[i];
+        if (rule instanceof CSSStyleRule && rule.selectorText.includes(":modal")) owner.deleteRule(i);
+        else if (rule instanceof CSSGroupingRule) drop(rule.cssRules, rule);
+      }
+    };
+    for (const sheet of document.styleSheets) drop(sheet.cssRules, sheet);
+  });
   await card(page, "c0").locator(".nc-title").click();
   const drawer = page.locator(".insp[role=dialog]");
   await drawer.getByRole("button", { name: "Full message for card c0 widgets#10" }).click();
   await expect(drawer).toHaveCount(0);
   const dialog = page.locator("dialog.nc-dlg");
   await expect(dialog).toHaveAttribute("data-fallback", "");
+  await expect(dialog).toHaveCSS("position", "fixed");
   await expect(dialog.getByText("The whole ask, word for word.")).toBeInViewport();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
