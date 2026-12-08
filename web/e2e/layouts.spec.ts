@@ -49,9 +49,33 @@ async function ready(page: Page) {
   await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
 }
 
+async function settled(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const rects = () =>
+          JSON.stringify([...document.querySelectorAll(".dv-groupview, .dv-tab")].map((el) => {
+            const r = el.getBoundingClientRect();
+            return [r.x, r.y, r.width, r.height];
+          }));
+        let last = rects();
+        let still = 0;
+        const tick = () => {
+          const now = rects();
+          still = now === last ? still + 1 : 0;
+          last = now;
+          if (still >= 3) resolve();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+}
+
 async function editLayout(page: Page) {
   await page.getByRole("button", { name: "Edit layout" }).click();
   await expect(page.getByRole("toolbar", { name: "Edit layout" })).toBeVisible();
+  await settled(page);
 }
 
 async function dragTab(page: Page, title: string, target: Locator, fx: number, fy: number) {
@@ -62,10 +86,16 @@ async function dragTab(page: Page, title: string, target: Locator, fx: number, f
   await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2 + 10, { steps: 4 });
   await page.mouse.move(to.x + to.width * fx, to.y + to.height * fy, { steps: 12 });
   await page.mouse.up();
+  await settled(page);
 }
 
 function savedDesktop() {
   return layouts.buckets.get("desktop");
+}
+
+async function savedLast(page: Page) {
+  const shown = () => page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem("inspan.layout.desktop") ?? "{}").layout ?? null));
+  await expect.poll(async () => JSON.stringify(savedDesktop()?.layout ?? null) === (await shown())).toBe(true);
 }
 
 async function hiddenHeaders(page: Page) {
@@ -269,7 +299,7 @@ test.describe("desktop", () => {
     await sash.focus();
     for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowDown");
     expect((await box(pane(page, "needs"))).height).toBeCloseTo(start.height + 64, 0);
-    await expect.poll(() => savedDesktop() !== undefined).toBe(true);
+    await savedLast(page);
 
     await page.reload();
     await ready(page);
@@ -299,8 +329,10 @@ test.describe("desktop", () => {
     await expect(presets).toHaveValue(id);
     await presets.selectOption({ label: "Stacked Dispatch" });
     await expect(pane(page, "prs")).toBeVisible();
+    await expect.poll(() => savedDesktop()?.active).toBe("stacked-dispatch");
     await presets.selectOption({ label: "Focus" });
     await expect(pane(page, "prs")).toHaveCount(0);
+    await expect.poll(() => savedDesktop()?.active).toBe(id);
 
     await page.reload();
     await ready(page);
