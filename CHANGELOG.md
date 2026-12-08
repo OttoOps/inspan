@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.57.0](https://github.com/OttoOps/inspan/compare/v0.56.0...v0.57.0) - 2026-12-08
+
+### Added
+
+- *(board)* icon-only controls with a labels pref
+- *(board)* show ticket and worker model badges
+
+### Fixed
+
+- *(board)* follow an unconfirmed launch resolver
+- fingerprint the managed policy, not mtime
+
 ## [0.56.0](https://github.com/OttoOps/inspan/compare/v0.55.0...v0.56.0) - 2026-12-08
 
 ### Added
