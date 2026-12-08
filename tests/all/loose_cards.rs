@@ -612,3 +612,68 @@ async fn a_loose_card_names_its_thread_from_the_issue_it_reported_once_t3_no_lon
     let body = h.app.store.msg_get(cards[0].handle.as_deref().unwrap()).unwrap().unwrap().body;
     assert!(body.contains(&format!("It was opened from https://t3/{SOLO}.")), "{body}");
 }
+
+const TICKET_ASKS: &str = "**ACTION NEEDED:** decide whether acme/widgets#7 goes in this release, here: https://github.com/acme/widgets/pull/7";
+
+async fn ticket_asks_about_the_pr(h: &H) {
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "release", "body": TICKET_ASKS})).await;
+}
+
+#[tokio::test]
+async fn a_loose_card_resolves_once_a_tickets_own_card_names_its_pr() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    board_pass(&h, 1).await;
+    assert_eq!(pr_cards(&h).len(), 1);
+
+    ticket_asks_about_the_pr(&h).await;
+    board_pass(&h, 10).await;
+
+    assert!(pr_cards(&h).is_empty(), "{:?}", pr_cards(&h));
+    let done = resolved_pr_cards(&h);
+    assert!(done.iter().any(|c| c.resolution.as_deref().is_some_and(|r| r.contains("tracks it now"))), "{done:?}");
+}
+
+#[tokio::test]
+async fn a_loose_pr_a_tickets_card_names_has_its_requested_changes_read() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    let mut pr = github_pr(HEAD, "BLOCKED", false);
+    pr["reviewDecision"] = json!("CHANGES_REQUESTED");
+    h.github.set_pr(REPO, 7, pr);
+    board_pass(&h, 1).await;
+    assert_eq!(reads_of(&h, "requestedChanges"), 0, "{:?}", h.github.operations());
+
+    ticket_asks_about_the_pr(&h).await;
+    board_pass(&h, 10).await;
+
+    assert_eq!(reads_of(&h, "requestedChanges"), 1, "{:?}", h.github.operations());
+}
+
+#[tokio::test]
+async fn a_closed_loose_pr_a_worker_tracks_reopens_its_row_when_the_pr_reopens() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.fake.set_prs(SOLO, vec![pull_request(REPO, 7, "open")]);
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request(REPO, 7, "open")]);
+    h.tick(0).await;
+    board_pass(&h, 1).await;
+    h.github.update_pr(REPO, 7, json!({"state": "CLOSED", "closedAt": at(2)}));
+    board_pass(&h, 3).await;
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().ended_at.is_some());
+
+    h.github.update_pr(REPO, 7, json!({"state": "OPEN", "closedAt": null}));
+    board_pass(&h, 5).await;
+
+    let row = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    assert_eq!(row.ended_at, None, "{row:?}");
+}

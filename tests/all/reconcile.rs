@@ -256,6 +256,24 @@ async fn a_merge_gate_whose_head_moved_is_replaced_once() {
 }
 
 #[tokio::test]
+async fn a_merge_gate_naming_a_head_the_pr_already_left_is_replaced_on_the_first_check() {
+    let h = H::new();
+    ticket_with_worker(&h, 0).await;
+    h.github.set_pr(REPO, 7, github_pr(MOVED, "CLEAN", true));
+    merge_gate(&h, Some(HEAD)).await;
+    check(&h, 0).await;
+
+    let open = cards(&h, false);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(
+        open[0]["text"].as_str().unwrap().contains("moved to head 2222222 after it was approved at 1111111"),
+        "{open:?}"
+    );
+    let old = cards(&h, true).into_iter().find(|c| c["resolved"].is_string()).unwrap();
+    assert!(old["resolution"].as_str().unwrap().starts_with("head moved to 2222222"), "{old}");
+}
+
+#[tokio::test]
 async fn a_head_move_leaves_a_relayed_review_card_alone() {
     let h = H::new();
     ticket_with_worker(&h, 0).await;
