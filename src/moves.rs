@@ -91,7 +91,11 @@ impl Wf {
         };
         let mut failed = None;
         if policy == MoveOnLimit::Auto {
-            match self.move_thread(None, &offer).await {
+            let moved = {
+                let _g = self.lock.lock().await;
+                self.move_thread(None, &offer).await
+            };
+            match moved {
                 Ok(out) => {
                     let new = out["thread"].as_str().unwrap_or_default();
                     if let Err(e) = self.store.meta_set(&key, new) {

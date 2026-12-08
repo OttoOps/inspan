@@ -843,8 +843,9 @@ pick and a launch card take the same path, because both launch through
 - When a fresh preview has nothing to start or wait on (every open sub-issue
   has its own ticket or has closed), the card is closed: by the next flow
   pick, or by "start run", which then throws `nothing to run: ...` with the
-  reason per sub-issue. The ticket gets `No flow run for epic ...`. A
-  sub-issue that failed to read keeps the card open.
+  reason per sub-issue. The ticket gets `No flow run for epic ...`. The
+  preview counts every sub-issue in the flow graph, native and body-defined.
+  An epic or sub-issue that failed to read keeps the card open.
 - With a run already open over the epic, `epicRun` is `{ run }`, and the
   brief tells the ticket to take the watcher role. A run that starts after
   the launch and before the ticket joins spends the offer: its start message

@@ -30,6 +30,10 @@ impl EpicHead {
     pub(crate) fn open(&self) -> usize {
         self.open
     }
+
+    pub(crate) fn read(&self) -> bool {
+        self.read.is_some()
+    }
 }
 
 pub(crate) struct ReadScope {
