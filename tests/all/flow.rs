@@ -6168,6 +6168,24 @@ async fn a_run_card_stays_while_a_body_defined_sub_issue_is_open() {
 }
 
 #[tokio::test]
+async fn a_run_card_stays_for_a_sub_issue_added_since_the_cached_read() {
+    let h = flowing(4);
+    epic(&h);
+    launch_epic(&h, 10).await;
+    join_launched(&h, 10).await;
+    for n in [11, 12] {
+        result(&h.exec(&format!("async () => wf.launchTicket({{ issue: 'acme/widgets#{n}' }})")).await);
+        join_launched(&h, n).await;
+    }
+    issue(&h, REPO, 13, &[], 4);
+    h.github.set_body(REPO, 13, "## Flow\n- Parent: #10\n");
+
+    next(&h).await;
+
+    assert_eq!(run_cards(&h).len(), 1, "widgets#13 is left to start");
+}
+
+#[tokio::test]
 async fn an_epic_whose_run_is_already_open_launches_its_ticket_as_the_watcher() {
     let h = flowing(2);
     epic(&h);
