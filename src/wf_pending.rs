@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::board::{BOARD, LaunchArgs, NewCard, board_join_call};
+use crate::board::{BOARD, LaunchArgs, NewCard, board_join_call, parse_github_issue_only};
 use crate::harness::{Delivery, Message, Thread};
 use crate::store::DroppedLaunch;
 use crate::store::Pending;
@@ -43,12 +43,14 @@ impl Wf {
     }
 
     pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
+        let seen = self.board_pending(label, launch_id)?;
+        let node = self.node_still_at_slug(&seen).await?;
         let d = self.drop_board_launch(label, launch_id, true).await?;
         let p = d.pending.clone();
         let dropped = self.dropped_by_hand(d);
         let launch = self
             .launch_ticket(LaunchArgs {
-                node: None,
+                node,
                 issue: p.identity.issue.unwrap_or_default(),
                 parent_issue: p.identity.parent_issue,
                 part: p.identity.part,
@@ -60,6 +62,48 @@ impl Wf {
             })
             .await?;
         Ok(json!({"ok": launch["ok"], "dropped": dropped, "launch": launch}))
+    }
+
+    fn board_pending(&self, label: &str, launch_id: &str) -> Result<Pending> {
+        self.store
+            .pending_all()?
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label && p.launch_id.as_deref() == Some(launch_id))
+            .ok_or_else(|| anyhow!("no pending launch {label:?} with launch id {launch_id} on the board"))
+    }
+
+    async fn node_still_at_slug(&self, p: &Pending) -> Result<Option<String>> {
+        let (Some(saved), Some(slug)) = (p.identity.issue_node.as_deref(), p.identity.issue.as_deref()) else {
+            return Ok(None);
+        };
+        let Some(issue) = parse_github_issue_only(slug) else { return Ok(None) };
+        let Some((owner, repo, number)) = issue.github_parts() else { return Ok(None) };
+        match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
+            Ok(node) => Ok((node.id == saved).then_some(node.id)),
+            Err(e) if self.slug_held_elsewhere(p, slug)? => bail!(
+                "cannot retry {} yet: reading {slug} from GitHub failed ({}), and another ticket holds that slug; try again shortly",
+                p.label,
+                e.message
+            ),
+            Err(e) => {
+                tracing::warn!(label = %p.label, "retrying {}: reading its issue's node id failed: {}", p.label, e.message);
+                Ok(None)
+            }
+        }
+    }
+
+    fn slug_held_elsewhere(&self, row: &Pending, slug: &str) -> Result<bool> {
+        let links = self.store.children(BOARD, true)?;
+        let pending = self.store.pending_all()?;
+        let others = pending.iter().filter(|p| p.parent == BOARD && p.launch_id != row.launch_id);
+        let claims = self.claimed_launches(&[]);
+        Ok(links
+            .iter()
+            .map(|l| &l.identity)
+            .chain(others.map(|p| &p.identity))
+            .filter_map(|i| i.issue.as_deref())
+            .chain(claims.iter().map(|c| c.issue.as_str()))
+            .any(|i| self.same_issue_slug(i, slug)))
     }
 
     async fn drop_board_launch(&self, label: &str, launch_id: &str, relaunch: bool) -> Result<DroppedLaunch> {
