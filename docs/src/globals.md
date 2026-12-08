@@ -200,7 +200,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool, avoidDriver?, avoidFamily? })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver?, avoidFamily?, reviewer? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -218,7 +218,11 @@ parent and a child, and the service keeps every link and message in its store.
   `same family as caller`. A model id stands for its own family. With both,
   a member whose family its model id shows is judged by family alone, so
   `avoidDriver` then skips only members of that driver whose family is
-  unknown.
+  unknown. `reviewer: true` keeps only members whose T3 provider instance
+  runs without GitHub credentials, as
+  [review threads](github-app.md#review-threads-run-without-github-credentials)
+  must; the rest are listed in `skipped` with the reason
+  `runs with GitHub credentials`, and it throws when none is left.
 - `wf.picked({ pick, thread })` records the thread a pick launched. The board
   offers to move a thread to another member when it stops on a usage limit,
   as [Moving a limited thread](config.md#moving-a-limited-thread) describes,
@@ -323,7 +327,13 @@ parent and a child, and the service keeps every link and message in its store.
   its own default. When that is a mixed pool with members of another
   driver than the caller's, and the call names no `instance`, its
   `modelSelection` is `{ pool, avoidDriver, pick }`, with the caller's
-  driver to pass to `wf.pick`.
+  driver to pass to `wf.pick`. It also returns
+  `reviewerInstances`, the T3 provider instances whose environment holds
+  no GitHub credential, and holds the reviewer to them: an instance
+  selection moves to such an instance of the same driver, or turns `null`
+  with a `problem` when there is none, and a pool selection adds
+  `reviewer: true` for `wf.pick`. See
+  [Review threads](github-app.md#review-threads-run-without-github-credentials).
 - When `models.reviewer` is a list, `model` also carries `chain` (each
   entry's `spec` with its `problem` or `note`), `chosen` (the index taken,
   or `null` when none can run), `skipped` (`{ index, spec, reason }` for

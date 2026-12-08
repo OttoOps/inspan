@@ -231,6 +231,17 @@ enum GithubAppCmd {
         /// A repository as OWNER/NAME; its owner picks the installation
         #[arg(long, group = "target")]
         repo: Option<String>,
+        /// Mint a token that can only read: contents, pull requests, issues, checks, statuses, actions and metadata
+        #[arg(long)]
+        read_only: bool,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+    /// Prepare the credential-free environment for review threads and print it for a T3 provider instance
+    ReviewerEnv {
+        /// Print the environment as the JSON list T3's provider instance settings hold
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         state: StateArgs,
     },
@@ -1770,7 +1781,14 @@ fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
 
 async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     match cmd {
-        GithubAppCmd::Token { owner, repo, state } => {
+        GithubAppCmd::Token { owner, repo, read_only, state } => {
+            if github_app::reviewer_session() && !read_only {
+                bail!(
+                    "this is a review thread ({}=1): it may mint only a read-only token; add --read-only",
+                    github_app::REVIEWER_ENV
+                );
+            }
+            let access = if read_only { github_app::Access::Read } else { github_app::Access::Full };
             let (owner, name) = match (owner, repo) {
                 (Some(owner), _) => (owner, None),
                 (None, Some(repo)) => match github_app::split_repo(&repo) {
@@ -1783,7 +1801,7 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 bail!("githubApp is not set in {}; see the GitHub App guide", config::default_path().display());
             };
             let now = jiff::Timestamp::now();
-            let Some(token) = app.token(&owner, now).await? else {
+            let Some(token) = app.token_with(&owner, now, access).await? else {
                 bail!("the GitHub App has no installation on {owner}");
             };
             if let Some(name) = name.as_deref()
@@ -1800,7 +1818,7 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
         GithubAppCmd::Credential { operation, state } => {
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-            if operation != "get" || !github_app::agent_session() {
+            if operation != "get" || !github_app::agent_session() || github_app::reviewer_session() {
                 return Ok(ExitCode::SUCCESS);
             }
             let request = github_app::CredentialRequest::parse(&input);
@@ -1844,6 +1862,18 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 }
                 Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, THEN)),
                 Route::User(None) => {}
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        GithubAppCmd::ReviewerEnv { json, state } => {
+            let dir = state_dir(&state);
+            inspan::reviewer_env::prepare(&dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&inspan::reviewer_env::t3_environment(&dir))?);
+            } else {
+                for (name, value) in inspan::reviewer_env::variables(&dir) {
+                    println!("{name}={value}");
+                }
             }
             Ok(ExitCode::SUCCESS)
         }

@@ -23,6 +23,7 @@ const THREAD_PAGE: u32 = 200;
 const SUBAGENT: &str = "subagent";
 pub const SAME_DRIVER: &str = "same driver as caller";
 pub const SAME_FAMILY: &str = "same family as caller";
+pub const CREDENTIALED: &str = "runs with GitHub credentials";
 
 #[derive(Debug)]
 pub struct NoMember(pub String);
@@ -705,6 +706,11 @@ impl Wf {
         source.map_or(Value::Null, |s| s.instance_settings())
     }
 
+    pub(crate) fn reviewer_instances(&self) -> Option<Vec<String>> {
+        let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        Some(crate::reviewer_env::credential_free(&source.instance_settings()))
+    }
+
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
         Ok(to_json(&self.harness().capabilities(model).await?))
     }
@@ -804,13 +810,24 @@ impl Wf {
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
     ) -> Result<Picked> {
+        self.pick_for(name, avoid_driver, avoid_family, false).await
+    }
+
+    pub async fn pick_for(
+        &self,
+        name: &str,
+        avoid_driver: Option<&str>,
+        avoid_family: Option<&str>,
+        reviewer: bool,
+    ) -> Result<Picked> {
         let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
         let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        self.pick_from(name, None, driver, family.as_deref()).await
+        let only = if reviewer { self.reviewer_instances() } else { None };
+        self.pick_from(name, None, driver, family.as_deref(), only.as_deref()).await
     }
 
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
-        self.pick_from(name, avoid, None, None).await
+        self.pick_from(name, avoid, None, None, None).await
     }
 
     pub(crate) async fn could_pick(
@@ -819,7 +836,7 @@ impl Wf {
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
     ) -> Result<()> {
-        self.plan(name, None, avoid_driver, avoid_family, false).await.map(|_| ())
+        self.plan(name, None, avoid_driver, avoid_family, None, false).await.map(|_| ())
     }
 
     async fn pick_from(
@@ -828,8 +845,9 @@ impl Wf {
         avoid: Option<Avoid<'_>>,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
+        only: Option<&[String]>,
     ) -> Result<Picked> {
-        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, true).await?;
+        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, only, true).await?;
         let pool = &pool;
         let at = self.now();
         let debit: BTreeMap<String, i64> = c
@@ -874,12 +892,29 @@ impl Wf {
         avoid: Option<Avoid<'_>>,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
+        only: Option<&[String]>,
         lock: bool,
     ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
         let mut pool = self.pool(name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         let mut avoided = Vec::new();
+        if let Some(only) = only {
+            pool.members.retain(|m| {
+                let keep = only.contains(&m.instance_id);
+                if !keep {
+                    avoided.push(Skipped { instance_id: m.instance_id.clone(), reason: CREDENTIALED.into() });
+                }
+                keep
+            });
+            if pool.members.is_empty() {
+                return Err(NoMember(format!(
+                    "pool {name} has no member that runs without GitHub credentials, as a review thread must; {}",
+                    crate::reviewer_env::SETUP_HINT
+                ))
+                .into());
+            }
+        }
         if avoid_family.is_some() || avoid_driver.is_some() {
             let config = pool.clone();
             pool.members.retain(|m| {
