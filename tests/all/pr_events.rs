@@ -1622,3 +1622,75 @@ async fn an_opened_pr_is_checked_against_the_tickets_profile_passes() {
         pr_event(&h, json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "publishing": publishing})).await;
     assert_eq!(again["status"], "open", "{again}");
 }
+
+#[tokio::test]
+async fn a_pr_brief_with_a_blank_section_heading_or_element_is_refused() {
+    let h = setup(merge_and_deploy());
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+
+    for sections in [json!({" ": ["Alpha:"]}), json!({"Notes": [" "]})] {
+        let err = h
+            .wf_err(
+                TICKET,
+                "openChild",
+                json!({"role": "worker", "label": "x", "pr": {"format": "pr", "sections": sections}}),
+            )
+            .await;
+        assert!(err.contains("pr.sections maps each heading"), "{sections}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn a_publishing_line_naming_the_format_only_inside_a_longer_name_gets_the_rewrite_request() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+
+    for publishing in ["Publishing: pr-lint skill; passes: none configured", "Publishing: gh_pr skill; passes: none"] {
+        let r = pr_event(
+            &h,
+            json!({"event": "opened", "repo": REPO, "pr": 7, "head": HEAD, "publishing": publishing, "checks": "pending"}),
+        )
+        .await;
+
+        assert_eq!(r["status"], "rewrite", "{publishing}: {r}");
+        assert!(r.to_string().contains("the pr format on the Publishing line"), "{publishing}: {r}");
+    }
+}
+
+#[tokio::test]
+async fn dismissing_a_tickets_merge_card_never_points_its_gate_at_another_tickets_card() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let mine = pr_event(&h, ready(HEAD)).await["card"].as_str().unwrap().to_string();
+
+    let (ticket2, worker2) = ("mcp:ticket-2", "mcp:worker-2");
+    for t in [ticket2, worker2] {
+        let mut th = thread(t, "idle", T0);
+        th["projectId"] = json!("proj:widgets");
+        h.fake.put(th);
+    }
+    h.wf(ticket2, "join", json!({"parent": BOARD, "label": "widgets#42", "role": "ticket"})).await;
+    h.wf(
+        ticket2,
+        "openChild",
+        json!({"role": "worker", "label": "#42 PR 1/1", "issue": "acme/widgets#42", "part": "1/1", "pr": pr_format()}),
+    )
+    .await;
+    h.wf(worker2, "join", json!({"parent": ticket2, "label": "#42 PR 1/1", "role": "worker"})).await;
+    let mut pr8 = github_pr(MOVED, "CLEAN", false);
+    pr8["body"] = json!(GOOD.replace("Refs #41", "Refs #42"));
+    pr8["files"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{"path": "src/lib.rs"}]});
+    h.github.set_pr(REPO, 8, pr8);
+    h.github.set_checks(REPO, 8, json!([check_run("test", "SUCCESS")]));
+    let theirs = h.wf(worker2, "pr", json!({"event": "ready", "repo": REPO, "pr": 8, "head": MOVED})).await;
+    assert_eq!(theirs["status"], "gated", "{theirs}");
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate_pr, Some((REPO.to_string(), 7)));
+
+    h.app.wf.dismiss(&mine).await.unwrap();
+
+    let t = h.app.store.link_get(TICKET).unwrap().unwrap();
+    assert_eq!((t.gate.as_deref(), t.gate_pr), (Some("merge"), None));
+    assert_eq!(h.app.store.link_get(ticket2).unwrap().unwrap().gate_pr, Some((REPO.to_string(), 8)));
+}
