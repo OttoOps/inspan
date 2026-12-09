@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_IDS, BUILTIN_THEMES, builtinTheme, DEFAULT_THEME_ID, EXACT_BUILTINS, PRESET_FILES, skinTheme } from "./builtins";
 import { contrast, hueDistance, parseColor, toOklch } from "./color";
 import { contrastMisses } from "./gate";
-import { generate } from "./generate";
+import { generate, isDarkCanvas } from "./generate";
 import { checkTheme, refusals, resolveTheme } from "./resolve";
 import { CHROMA_FLOOR, HUE_BANDS, inBand, ROLES } from "./roles";
 import type { ThemeFile } from "./schema";
@@ -61,6 +61,7 @@ describe("built-in themes", () => {
     expect(misses("workspace")).toEqual([
       "dark: header-muted on header-veiled 3.88",
       "dark: active-ink on active-fill 3.74",
+      "dark: go-ink on go-hover 3.34",
       "dark: border-strong on canvas 2.28",
       "dark: border-strong on surface 2.08",
       "dark: border-strong on surface-raised 2.08",
@@ -110,7 +111,7 @@ describe("signal bands", () => {
   });
 
   it("reserves the interrupt band for the interrupt family and go", () => {
-    for (const role of ["brand", "series-2", "text-2", "rule"] as const) {
+    for (const role of ["brand", "series-2", "text-2", "rule", "shadow-pop"] as const) {
       const out = check(seed({ colors: { [role]: "#e29524" } }));
       expect(out.ok, role).toBe(false);
       if (!out.ok) expect(out.refusals.some((r) => r.role === role && r.message.includes("reserved interrupt band")), role).toBe(true);
@@ -138,6 +139,20 @@ describe("contrast gate", () => {
     if (!out.ok) expect(out.refusals.find((r) => r.pair === "border-strong on surface")?.min).toBe(3);
   });
 
+  it("checks primary-action ink on its hover fill, and body text on a signal surface", () => {
+    const hover = check(seed({ colors: { "go-hover": "#000000", "go-ink": "#000000" } }));
+    expect(!hover.ok && hover.refusals.some((r) => r.pair === "go-ink on go-hover")).toBe(true);
+    const selected = check(seed({ colors: { "active-surface": "#525252", "active-text": "#ffffff" } }));
+    expect(!selected.ok && selected.refusals.some((r) => r.pair === "text on active-surface")).toBe(true);
+  });
+
+  it("measures a translucent ground over each ground it can sit on", () => {
+    const strip = check(seed({ colors: { canvas: "#303030", surface: "#000000", strip: "#ffffff2e", "surface-raised": "#000000" } }));
+    expect(!strip.ok && strip.refusals.some((r) => r.pair === "text on strip" || r.pair === "text-3 on strip")).toBe(true);
+    const launch = check(seed({ colors: { header: "#ffffff", go: "#ffffff1a", "go-ink": "#ffffff" } }));
+    expect(!launch.ok && launch.refusals.some((r) => r.pair === "go-ink on go")).toBe(true);
+  });
+
   it("checks the white ink on blocker badges as blocker-ink on blocker-fill", () => {
     const out = check(seed({ colors: { "blocker-fill": "#ff9a94", "blocker-ink": "#ffffff" } }));
     expect(out.ok).toBe(false);
@@ -154,11 +169,12 @@ describe("generator", () => {
     ["#fdf6e3", "#268bd2"],
     ["#ffffff", "#ff0000"],
     ["#000000", "#ff8800"],
+    ["#4c4c4c", "#4ea1e8"],
   ] as const;
 
   it("builds themes that pass the gate from typical seeds, in both modes", () => {
     for (const [canvas, accent] of seeds) {
-      const appearance = parseColor(canvas)!.r > 128 ? "light" : "dark";
+      const appearance = isDarkCanvas(parseColor(canvas)!) ? "dark" : "light";
       expect(refusals(resolveTheme(seed({ canvas, accent, appearance }))), `${canvas} ${accent}`).toEqual([]);
     }
   });

@@ -1,5 +1,5 @@
 import { isColor, parseColor } from "./color";
-import type { Appearance } from "./generate";
+import { isDarkCanvas, type Appearance } from "./generate";
 import { OPAQUE_ROLES } from "./gate";
 import { isRole, type Role } from "./roles";
 
@@ -155,6 +155,15 @@ export function validateThemeFile(raw: unknown): Validated<ThemeFile> {
       }
       source = { kind: kind as SourceKind, ...(typeof label === "string" ? { label } : {}) };
     }
+  }
+
+  const reads = (c: string): Appearance => (isDarkCanvas(parseColor(c)!) ? "dark" : "light");
+  if (canvas && (appearance === "light" || appearance === "dark") && reads(canvas) !== appearance) {
+    problems.push({ path: "canvas", message: `reads as ${reads(canvas)}, but appearance is ${appearance}` });
+  }
+  for (const mode of ["light", "dark"] as const) {
+    const c = variants?.[mode]?.canvas;
+    if (c && reads(c) !== mode) problems.push({ path: `variants.${mode}.canvas`, message: `reads as ${reads(c)}, but this is the ${mode} variant` });
   }
 
   if (problems.length > 0 || !canvas || !accent || (appearance !== "light" && appearance !== "dark")) {

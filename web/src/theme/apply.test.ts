@@ -25,10 +25,18 @@ describe("applying a theme", () => {
     expect(root.style.getPropertyValue("--theme-canvas")).toBe(harbor.light.canvas);
   });
 
-  it("clears back to the stylesheet's values", () => {
+  it("clears back to the stylesheet's values, theme-color included", () => {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    document.head.append(meta);
+    const sheet = document.createElement("style");
+    sheet.textContent = ":root { --theme-header: #131c2b; }";
+    document.head.append(sheet);
     const root = document.documentElement;
     applyTheme(root, builtinTheme("linen")!.theme, true);
+    expect(meta.content).not.toBe("#131c2b");
     clearTheme(root);
     for (const name of THEME_PROPERTIES) expect(root.style.getPropertyValue(name), name).toBe("");
+    expect(meta.content).toBe("#131c2b");
   });
 });

@@ -10,7 +10,7 @@ export const TEXT_TARGET = 7;
 export const TEXT_MIN = 4.5;
 export const LINE_MIN = 3;
 
-const FAMILY_HUE: Record<Exclude<Family, "active">, number> = {
+export const FAMILY_HUE: Record<Exclude<Family, "active">, number> = {
   interrupt: 72,
   done: 158,
   blocker: 27,
@@ -68,11 +68,10 @@ export function solve(bgs: readonly Rgba[], target: number, hue: number, chroma:
 }
 
 export function readable(bgs: readonly Rgba[], target: number, hue: number, chroma: number, lighter: boolean, floor = TEXT_MIN): Rgba {
-  const solved = solve(bgs, target, hue, chroma, lighter);
-  if (minRatio(solved, bgs) >= floor) return solved;
-  const other = solve(bgs, target, hue, chroma, !lighter);
-  if (minRatio(other, bgs) >= floor) return other;
-  return blackOrWhite(bgs);
+  const passes = (c: Rgba) => minRatio(c, bgs) >= floor;
+  const vivid = (c: Rgba) => chroma < CHROMA_FLOOR || toOklch(c).c >= CHROMA_FLOOR;
+  const tries = [lighter, !lighter].flatMap((side) => [solve(bgs, target, hue, chroma, side), solve(bgs, floor, hue, chroma, side)]);
+  return tries.find((c) => passes(c) && vivid(c)) ?? tries.find(passes) ?? blackOrWhite(bgs);
 }
 
 function inkOn(fill: Rgba, hue: number): Rgba {
@@ -121,7 +120,7 @@ export function generate(canvasHex: string, accentHex: string): Palette {
   const hover = step(dark ? 0.085 : 0.03);
   const receded = step(dark ? 0.012 : 0.012);
   const code = step(dark ? 0.11 : 0.045);
-  const header = dark ? step(0.06) : surface;
+  const header = dark ? step(base.l > 0.3 ? -0.06 : 0.06) : surface;
   const headerBorder = dark ? step(0.15) : step(0.12);
   const border = step(0.12);
   const track = step(0.15);

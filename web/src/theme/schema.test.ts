@@ -67,6 +67,12 @@ describe("theme files", () => {
     expect(paths({ ...minimal, variants: { dim: {} } })).toEqual(["variants.dim"]);
   });
 
+  it("refuses a canvas that reads as the other appearance", () => {
+    expect(paths({ ...minimal, canvas: "#ffffff" })).toEqual(["canvas"]);
+    expect(paths({ ...minimal, appearance: "light", canvas: "#ffffff" })).toEqual([]);
+    expect(paths({ ...minimal, variants: { light: { canvas: "#101010" } } })).toEqual(["variants.light.canvas"]);
+  });
+
   it("checks the source", () => {
     expect(paths({ ...minimal, source: { kind: "web" } })).toEqual(["source.kind"]);
     expect(paths({ ...minimal, source: { kind: "base16", label: "" } })).toEqual(["source.label"]);
