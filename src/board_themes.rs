@@ -218,8 +218,11 @@ fn sheet(rows: &[LayoutRow]) -> ThemeSheet {
     ThemeSheet { active: ActiveTheme { light: light.map(|(id, _)| id), dark: dark.map(|(id, _)| id) }, css, rev }
 }
 
-fn names_null_theme(raw: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(raw).is_ok_and(|v| v.get("theme").is_some_and(Value::is_null))
+fn theme_key(raw: &[u8]) -> (bool, bool) {
+    let keys = serde_json::from_slice::<Value>(raw)
+        .ok()
+        .and_then(|v| v.as_object().map(|o| (o.contains_key("theme"), o.len())));
+    keys.map_or((false, false), |(named, len)| (named, named && len == 2))
 }
 
 impl Wf {
@@ -280,14 +283,14 @@ impl Wf {
         };
         let data = serde_json::to_string(&file).map_err(anyhow::Error::from)?;
         let at = self.now();
-        let created = self.store.board_theme_put(THEME, id, &data, &at, |rows| {
+        let (created, rows) = self.store.board_theme_put(THEME, id, &data, &at, |rows| {
             let stored = rows.iter().filter(|r| r.kind == THEME).count();
             if !rows.iter().any(|r| r.kind == THEME && r.id == id) && stored >= MAX_THEMES {
                 return Err(invalid(format!("the board keeps at most {MAX_THEMES} themes")));
             }
             Ok(())
         })??;
-        let sheet = self.board_theme_sheet()?;
+        let sheet = sheet(&rows);
         let theme = StoredTheme { id: id.to_string(), name: file.name.clone(), file, updated_at: at };
         Ok((created, ThemeSaved { theme, active: sheet.active, rev: sheet.rev }))
     }
@@ -297,10 +300,10 @@ impl Wf {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
-        if !self.store.board_theme_delete(THEME, id)? {
+        let Some(rows) = self.store.board_theme_delete(THEME, id)? else {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
-        }
-        let sheet = self.board_theme_sheet()?;
+        };
+        let sheet = sheet(&rows);
         Ok(ThemeDeleted { deleted: id.to_string(), active: sheet.active, rev: sheet.rev })
     }
 
@@ -312,16 +315,18 @@ impl Wf {
                 body.version
             )));
         }
-        let null_theme = names_null_theme(raw);
+        let (named, only_theme) = theme_key(raw);
         let pick = match (body.theme, body.light, body.dark) {
             (Some(one), None, None) => Some(ThemePick { light: one.clone(), dark: one }),
-            (None, Some(light), Some(dark)) if !null_theme => Some(ThemePick { light, dark }),
-            (None, None, None) if null_theme => None,
+            (None, Some(light), Some(dark)) if !named => Some(ThemePick { light, dark }),
+            (None, None, None) if only_theme => None,
             _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
         };
         let Some(pick) = pick else {
-            self.store.board_theme_delete(PICK, PICK_ID)?;
-            let sheet = self.board_theme_sheet()?;
+            let sheet = match self.store.board_theme_delete(PICK, PICK_ID)? {
+                Some(rows) => sheet(&rows),
+                None => self.board_theme_sheet()?,
+            };
             return Ok(ThemePicked { pick: None, active: sheet.active, rev: sheet.rev });
         };
         let doc = ThemePickBody {
@@ -332,7 +337,7 @@ impl Wf {
         };
         let data = serde_json::to_string(&doc).map_err(anyhow::Error::from)?;
         let at = self.now();
-        self.store.board_theme_put(PICK, PICK_ID, &data, &at, |rows| {
+        let (_, rows) = self.store.board_theme_put(PICK, PICK_ID, &data, &at, |rows| {
             for id in [&pick.light, &pick.dark] {
                 if !exists(rows, id) {
                     return Err(invalid(format!("no theme {id:?}")));
@@ -340,7 +345,7 @@ impl Wf {
             }
             Ok(())
         })??;
-        let sheet = self.board_theme_sheet()?;
+        let sheet = sheet(&rows);
         Ok(ThemePicked { pick: Some(pick), active: sheet.active, rev: sheet.rev })
     }
 }
