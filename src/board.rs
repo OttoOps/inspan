@@ -594,6 +594,47 @@ fn quoted_after_verb(line: &str, out: &mut Vec<String>) {
     }
 }
 
+const QUESTION_WORDS: &[&str] = &[
+    "what", "why", "how", "when", "where", "who", "which", "can", "could", "should", "would", "is", "are", "does",
+    "do", "will", "explain", "clarify",
+];
+const MAX_ASKS: usize = 20;
+
+#[derive(Clone, Copy)]
+enum Asked {
+    Discuss,
+    Typed,
+}
+const MAX_CARD_REPLY: usize = 8000;
+
+fn is_merge_word(text: &str) -> bool {
+    text.get(..5).is_some_and(|w| w.eq_ignore_ascii_case("merge"))
+}
+
+fn picks_option(options: &[String], text: &str) -> bool {
+    text.eq_ignore_ascii_case("hold") || options.iter().any(|o| o.eq_ignore_ascii_case(text))
+}
+
+pub fn is_question(options: &[String], text: &str) -> bool {
+    let text = text.trim();
+    if is_merge_word(text) || picks_option(options, text) {
+        return false;
+    }
+    let first = text.split(|c: char| !c.is_alphabetic()).next().unwrap_or("");
+    text.ends_with('?') || QUESTION_WORDS.iter().any(|w| first.eq_ignore_ascii_case(w))
+}
+
+fn asked_of(v: &Value) -> Vec<CardAsk> {
+    let mut asked: Vec<CardAsk> = serde_json::from_value(v.clone()).unwrap_or_default();
+    for a in &mut asked {
+        a.at_local = local_clock(&a.at);
+        if let Some(r) = a.answer.as_mut() {
+            r.at_local = local_clock(&r.at);
+        }
+    }
+    asked
+}
+
 #[derive(Default)]
 pub struct CardRef<'a> {
     pub at: Option<&'a str>,
@@ -650,6 +691,33 @@ pub struct Card {
     pub run: Option<RunCard>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker: Option<CardWorker>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asked: Vec<CardAsk>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CardAsk {
+    #[serde(default)]
+    pub id: String,
+    pub text: String,
+    pub at: String,
+    #[serde(default, skip_deserializing)]
+    pub at_local: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<CardAskAnswer>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct CardAskAnswer {
+    pub text: String,
+    pub by: String,
+    pub at: String,
+    #[serde(default, skip_deserializing)]
+    pub at_local: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -2286,6 +2354,7 @@ impl Wf {
                     flow: serde_json::from_value(d["flow"].clone()).ok().flatten(),
                     run: serde_json::from_value(d["run"].clone()).ok().flatten(),
                     worker: serde_json::from_value(d["worker"].clone()).ok().flatten(),
+                    asked: asked_of(&d["asked"]),
                 }
             })
             .collect())
@@ -2452,10 +2521,9 @@ impl Wf {
             .ticket
             .clone()
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to answer; dismiss it instead"))?;
-        if let Some(p) = card.pr.as_ref().filter(|p| p.loose.is_some() && card.kind == "report")
-            && self.loose_pr_claimed(&p.repo, p.number)?
-        {
-            bail!("a ticket or worker tracks {}#{} now, so card {id} is stale; dismiss it instead", p.repo, p.number);
+        self.refuse_stale_loose(&card)?;
+        if is_question(&card.options, text) {
+            return self.discuss_card(&card, &ticket, text, Asked::Typed).await;
         }
         if let Some(job) = self.merge_job(&card, &ticket, text)? {
             drop(g);
@@ -2507,10 +2575,178 @@ impl Wf {
         Ok(out)
     }
 
+    pub async fn discuss_at(&self, id: &str, text: &str, want: &CardRef<'_>) -> Result<Value> {
+        let text = text.trim();
+        if text.is_empty() {
+            bail!("discuss: empty question text");
+        }
+        if text.chars().count() > MAX_TEXT {
+            bail!("discuss: the question is over {MAX_TEXT} chars");
+        }
+        let _g = self.lock.lock().await;
+        let card = self
+            .cards()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
+        same_card(&card, id, want)?;
+        let ticket = card
+            .ticket
+            .clone()
+            .filter(|_| card.flow.is_none() && card.offer.is_none())
+            .ok_or_else(|| anyhow!("card {id} has no ticket thread to discuss it with"))?;
+        self.refuse_stale_loose(&card)?;
+        self.discuss_card(&card, &ticket, text, Asked::Discuss).await
+    }
+
+    fn refuse_stale_loose(&self, card: &Card) -> Result<()> {
+        if let Some(p) = card.pr.as_ref().filter(|p| p.loose.is_some() && card.kind == "report")
+            && self.loose_pr_claimed(&p.repo, p.number)?
+        {
+            bail!(
+                "a ticket or worker tracks {}#{} now, so card {} is stale; dismiss it instead",
+                p.repo,
+                p.number,
+                card.id
+            );
+        }
+        Ok(())
+    }
+
+    async fn discuss_card(&self, card: &Card, ticket: &str, text: &str, how: Asked) -> Result<Value> {
+        let id = &card.id;
+        if self.store.link_get(ticket)?.is_some_and(|l| l.closed) {
+            bail!("card {id}'s ticket is closed; dismiss it instead");
+        }
+        let full = || anyhow!("card {id} already holds {MAX_ASKS} questions; pick an answer or dismiss it");
+        if card.asked.len() >= MAX_ASKS {
+            return Err(full());
+        }
+        let ask = self.new_id();
+        let (about, settles) = match &card.worker {
+            Some(w) => (
+                format!("{id}, which {} sent past you to the board and still waits on", w.label),
+                format!(" or you send {} its answer with wf.reply({{ ask: {}, body }})", w.label, json!(ask)),
+            ),
+            None => (id.clone(), String::new()),
+        };
+        let mode = match how {
+            Asked::Discuss => " with Discuss, so it is a question, never a decision",
+            Asked::Typed => " in a typed reply that reads as a question",
+        };
+        let body = format!(
+            "The user asks about {about}{mode}: {}\n\
+             The card stays open on the board. Answer on the card with \
+             wf.cardReply({{ card: {}, ask: {}, body: \"<your answer>\" }}), not only in this thread, and leave \
+             its gate open. The card resolves when the user picks an answer{settles}. The card: {}",
+            json!(text),
+            json!(id),
+            json!(ask),
+            card.text
+        );
+        let entry = json!({"id": ask, "text": text, "at": self.now()});
+        let push = |asked: &mut Vec<Value>| {
+            if asked.len() >= MAX_ASKS {
+                return Err(full());
+            }
+            asked.push(entry);
+            Ok(())
+        };
+        let cap = self.config().reply_cap;
+        let tell = crate::store::Tell { from: BOARD, to: ticket, kind: "reply", body: &body };
+        let wake = |h: &str| format!("{}\n{}", header("reply", BOARD, h, None), capped(&body, h, cap));
+        let Some(handle) = self.store.waiting_ask_telling(BOARD, card.seq, push, tell, &self.now(), wake)? else {
+            bail!("no open board card {id:?}; wf.cards() lists the open ones");
+        };
+        let mut out = match self.deliver_queued(ticket, &handle).await {
+            Ok(out) if out["delivery"] == "noted" => {
+                self.store.waiting_asked_edit(BOARD, card.seq, |asked| {
+                    asked.retain(|a| a["id"] != ask.as_str());
+                    Ok(())
+                })?;
+                bail!("card {id}'s ticket is closed; dismiss it instead");
+            }
+            Ok(out) => out,
+            Err(e) => json!({"handle": handle, "delivery": "queued",
+                "detail": format!("delivery failed ({e:#}); the watcher retries")}),
+        };
+        self.changed();
+        out["card"] = json!(id);
+        out["asked"] = json!(true);
+        Ok(out)
+    }
+
+    pub(crate) async fn card_reply(&self, me: &str, card: &str, ask: &str, body: &str) -> Result<Value> {
+        let body = body.trim();
+        if body.is_empty() {
+            bail!("wf.cardReply: empty body");
+        }
+        if body.chars().count() > MAX_CARD_REPLY {
+            bail!("wf.cardReply: the body is over {MAX_CARD_REPLY} chars");
+        }
+        let _g = self.lock.lock().await;
+        let c = self
+            .cards()?
+            .into_iter()
+            .find(|c| c.id == card)
+            .ok_or_else(|| anyhow!("no open board card {card:?}; wf.cards() lists the open ones"))?;
+        let mine = c.ticket.as_deref() == Some(me) || c.worker.as_ref().is_some_and(|w| w.thread == me);
+        if !mine {
+            bail!("card {card} is not yours: only its ticket, or the worker it relays, answers on it");
+        }
+        let by = self.store.link_get(me)?.map(|l| l.label).unwrap_or_else(|| me.to_string());
+        let answer = json!({"text": body, "by": by, "at": self.now()});
+        let answered = self.store.waiting_asked_edit(BOARD, c.seq, |asked| {
+            let Some(q) = asked.iter_mut().find(|a| a["id"] == ask) else {
+                bail!("card {card} has no question {ask:?}; answer the ask id its [inspan reply] named");
+            };
+            q["answer"] = answer;
+            Ok(q["text"].as_str().unwrap_or_default().to_string())
+        })?;
+        let Some(question) = answered else {
+            bail!("no open board card {card:?}; wf.cards() lists the open ones");
+        };
+        self.changed();
+        Ok(json!({"card": c.id, "question": question, "answered": true}))
+    }
+
+    pub(crate) fn asked_worker(&self, ticket: &str, ask: &str) -> Result<String> {
+        self.cards()?
+            .into_iter()
+            .find(|c| c.ticket.as_deref() == Some(ticket) && c.asked.iter().any(|a| a.id == ask))
+            .and_then(|c| c.worker.map(|w| w.thread))
+            .ok_or_else(|| {
+                anyhow!("no open board card with question {ask:?} that a worker sent past you; wf.cards() lists them")
+            })
+    }
+
+    pub(crate) fn asked_relayed_card(&self, ticket: &str, worker: &str, ask: &str) -> Result<Card> {
+        self.cards()?
+            .into_iter()
+            .find(|c| {
+                c.asked.iter().any(|a| a.id == ask)
+                    && c.ticket.as_deref() == Some(ticket)
+                    && c.worker.as_ref().is_some_and(|w| w.thread == worker)
+            })
+            .ok_or_else(|| {
+                anyhow!(
+                    "no open board card with question {ask:?} that this worker sent past you; wf.cards() lists them"
+                )
+            })
+    }
+
+    pub(crate) fn settle_relayed(&self, card: &Card, ticket_label: &str) -> Result<bool> {
+        let note = format!("settled: {ticket_label} sent the worker its answer");
+        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&note), &self.now())? {
+            return Ok(false);
+        }
+        self.release_relayed(card)?;
+        self.changed();
+        Ok(true)
+    }
+
     async fn answer_relayed(&self, card: &Card, w: &CardWorker, text: &str) -> Result<Option<Value>> {
-        let merge = text.get(..5).is_some_and(|w| w.eq_ignore_ascii_case("merge"));
-        let passes =
-            !merge && (text.eq_ignore_ascii_case("hold") || card.options.iter().any(|o| o.eq_ignore_ascii_case(text)));
+        let passes = !is_merge_word(text) && picks_option(&card.options, text);
         let Some(mut wl) = self.store.link_get(&w.thread)?.filter(|l| !l.closed && passes) else {
             return Ok(None);
         };

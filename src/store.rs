@@ -2283,21 +2283,82 @@ impl Store {
         Ok(())
     }
 
+    fn edit_asked<R>(
+        tx: &Connection,
+        owner: &str,
+        seq: i64,
+        f: impl FnOnce(&mut Vec<Value>) -> Result<R>,
+    ) -> Result<Option<R>> {
+        let cur: Option<Option<String>> = tx
+            .query_row(
+                "SELECT json_extract(data, '$.asked') FROM waiting WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(cur) = cur else { return Ok(None) };
+        let mut asked: Vec<Value> = cur.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let out = f(&mut asked)?;
+        tx.execute(
+            "UPDATE waiting SET data = json_set(COALESCE(data, '{}'), '$.asked', json(?3)) WHERE owner = ?1 AND seq = ?2",
+            params![owner, seq, Value::Array(asked).to_string()],
+        )?;
+        Ok(Some(out))
+    }
+
+    pub fn waiting_asked_edit<R>(
+        &self,
+        owner: &str,
+        seq: i64,
+        f: impl FnOnce(&mut Vec<Value>) -> Result<R>,
+    ) -> Result<Option<R>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let out = Self::edit_asked(&tx, owner, seq, f)?;
+        if out.is_some() {
+            self.commit(tx)?;
+        }
+        Ok(out)
+    }
+
+    pub fn waiting_ask_telling(
+        &self,
+        owner: &str,
+        seq: i64,
+        f: impl FnOnce(&mut Vec<Value>) -> Result<()>,
+        tell: Tell<'_>,
+        at: &str,
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<Option<String>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::edit_asked(&tx, owner, seq, f)?.is_none() {
+            return Ok(None);
+        }
+        let handle = Self::msg_insert(&tx, tell.from, tell.to, tell.kind, tell.body, at)?;
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+            params![tell.to, text(&handle), handle, at],
+        )?;
+        self.commit(tx)?;
+        Ok(Some(handle))
+    }
+
     pub fn waiting_retarget(
         &self,
         owner: &str,
         seq: i64,
         from_label: Option<&str>,
         link: Option<&str>,
-        data: &Value,
+        ticket: &str,
     ) -> Result<()> {
         self.with(|c| {
             c.execute(
                 "UPDATE waiting SET from_label = ?3, link = ?4, \
-                 data = json_set(?5, '$.moves', COALESCE(json_extract(data, '$.moves'), 0) \
-                 + (json_extract(data, '$.ticket') IS NOT json_extract(?5, '$.ticket'))) \
-                 WHERE owner = ?1 AND seq = ?2",
-                params![owner, seq, from_label, link, data.to_string()],
+                 data = json_set(COALESCE(data, '{}'), '$.ticket', ?5, '$.moves', \
+                 COALESCE(json_extract(data, '$.moves'), 0) + (json_extract(data, '$.ticket') IS NOT ?5)) \
+                 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq, from_label, link, ticket],
             )
         })?;
         Ok(())
@@ -3542,13 +3603,33 @@ mod tests {
         let row = || store.waiting_data("board", false).unwrap().remove(0);
         let seq = row().3;
         let stale = row().1.unwrap();
-        store.waiting_retarget("board", seq, None, None, &json!({"ticket": "heir"})).unwrap();
-        store.waiting_retarget("board", seq, None, None, &json!({"ticket": "heir", "moves": 1})).unwrap();
-        assert_eq!(row().1.unwrap(), json!({"ticket": "heir", "moves": 1}));
+        store.waiting_retarget("board", seq, None, None, "heir").unwrap();
+        store
+            .waiting_asked_edit("board", seq, |a| {
+                a.push(json!({"id": "q1"}));
+                Ok(())
+            })
+            .unwrap();
+        store.waiting_retarget("board", seq, None, None, "heir").unwrap();
+        assert_eq!(row().1.unwrap(), json!({"ticket": "heir", "moves": 1, "asked": [{"id": "q1"}]}));
+        store
+            .waiting_asked_edit("board", seq, |a| {
+                a.clear();
+                Ok(())
+            })
+            .unwrap();
         assert!(stale.get("pr").is_none());
         store.waiting_set_pr("board", seq, &json!({"repo": "acme/widgets"}), true).unwrap();
         store.waiting_set_pr("board", seq, &Value::Null, true).unwrap();
-        assert_eq!(row().1.unwrap(), json!({"ticket": "heir", "moves": 1, "pr": {"repo": "acme/widgets"}}));
+        assert_eq!(
+            row().1.unwrap(),
+            json!({"ticket": "heir", "moves": 1, "asked": [], "pr": {"repo": "acme/widgets"}})
+        );
+        store.waiting_resolve_seq("board", seq, Some("dismissed"), "T").unwrap();
+        store.waiting_retarget("board", seq, Some("late"), None, "later").unwrap();
+        let done = store.waiting_data("board", true).unwrap().remove(0);
+        assert_eq!(done.1.unwrap()["ticket"], "heir", "a finished card keeps its ticket");
+        assert_eq!(done.0.from, None);
     }
 
     #[test]
@@ -3681,6 +3762,39 @@ mod tests {
     }
 
     #[cfg(feature = "test-faults")]
+    #[test]
+    fn a_second_process_answer_survives_a_question_added_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Store::open(dir.path()).unwrap();
+        let stdio = Store::open(dir.path()).unwrap();
+        let item = WaitingItem { id: "a1".into(), text: "gate".into(), from: None, link: None, at: "t".into() };
+        service.waiting_insert("board", &item, Some(&serde_json::json!({"kind": "gate"}))).unwrap();
+        let seq = service.waiting_data("board", false).unwrap()[0].3;
+        let tell = || Tell { from: "board", to: "mcp:t1", kind: "reply", body: "asks" };
+        let push = |id: &'static str| {
+            move |asked: &mut Vec<Value>| {
+                asked.push(serde_json::json!({"id": id, "text": id, "at": "t"}));
+                Ok(())
+            }
+        };
+        service.waiting_ask_telling("board", seq, push("q1"), tell(), "t", |h| h.to_string()).unwrap().unwrap();
+        stdio
+            .waiting_asked_edit("board", seq, |asked| {
+                asked[0]["answer"] = serde_json::json!({"text": "because", "by": "t1", "at": "t"});
+                Ok(())
+            })
+            .unwrap()
+            .unwrap();
+        service.waiting_ask_telling("board", seq, push("q2"), tell(), "t", |h| h.to_string()).unwrap().unwrap();
+        let data = service.waiting_data("board", false).unwrap()[0].1.clone().unwrap();
+        assert_eq!(data["asked"][0]["answer"]["text"], "because");
+        assert_eq!(data["asked"][1]["id"], "q2");
+        assert_eq!(service.outbox_all().unwrap().len(), 2);
+        let refused = service.waiting_ask_telling("board", seq, |_| bail!("full"), tell(), "t", |h| h.to_string());
+        assert!(refused.is_err());
+        assert_eq!(service.outbox_all().unwrap().len(), 2, "a refused question queues no wake");
+    }
+
     #[test]
     fn set_fault_counts_only_commits_and_crashes_at_the_nth_write() {
         let dir = tempfile::tempdir().unwrap();

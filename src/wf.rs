@@ -98,11 +98,22 @@ pub(crate) struct SendArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CardReplyArgs {
+    card: String,
+    ask: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReplyArgs {
-    to: String,
+    #[serde(default)]
+    to: Option<String>,
     body: String,
     #[serde(default)]
     reopen: bool,
+    #[serde(default)]
+    ask: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -841,6 +852,10 @@ impl Wf {
                 Ok(out)
             }
             "reply" => self.reply(me, parse(method, args)?).await,
+            "cardReply" => {
+                let a: CardReplyArgs = parse(method, args)?;
+                self.card_reply(me, &a.card, &a.ask, &a.body).await
+            }
             "gate" => self.gate(me, parse(method, args)?).await,
             "pause" => self.pause(me, parse(method, args)?).await,
             "close" => self.close(me, &parse::<ChildArgs>(method, args)?.child).await,
@@ -1389,10 +1404,15 @@ impl Wf {
             bail!("wf.reply: empty body");
         }
         let _g = self.lock.lock().await;
-        let ln = self.find_child(me, &a.to)?;
+        let ln = match (a.to.as_deref(), a.ask.as_deref()) {
+            (Some(to), _) => self.find_child(me, to)?,
+            (None, Some(ask)) => self.child_by_thread(me, &self.asked_worker(me, ask)?)?,
+            (None, None) => bail!("wf.reply needs to (a child's label or thread id), or ask"),
+        };
         if ln.closed && !a.reopen {
             bail!("the link to {} is closed; pass reopen: true to send anyway (it starts a new turn there)", ln.label);
         }
+        let settles = a.ask.as_deref().map(|ask| self.asked_relayed_card(me, &ln.child, ask)).transpose()?;
         let handle = self.store.msg_new(me, &ln.child, "reply", &a.body, &self.now())?;
         let text = format!(
             "{}\n{}",
@@ -1403,7 +1423,14 @@ impl Wf {
         if allow_closed {
             self.reach.hit(ReachPoint::ReplyReopenedClosed);
         }
-        self.send_wake_inner(&ln.child, &text, &handle, allow_closed).await
+        let mut out = self.send_wake_inner(&ln.child, &text, &handle, allow_closed).await?;
+        if let Some(card) = settles.filter(|_| out["delivery"] != "noted") {
+            let label = self.store.link_get(me)?.map(|l| l.label).unwrap_or_else(|| me.to_string());
+            if self.settle_relayed(&card, &label)? {
+                out["settled"] = json!(card.id);
+            }
+        }
+        Ok(out)
     }
 
     async fn gate(&self, me: &str, a: GateArgs) -> Result<Value> {
@@ -1495,6 +1522,15 @@ impl Wf {
             .rev()
             .find(|l| l.child == reference || l.label == reference)
             .ok_or_else(|| anyhow!("{reference:?} is not a child link of this thread; wf.board() lists them"))
+    }
+
+    fn child_by_thread(&self, me: &str, thread: &str) -> Result<Link> {
+        self.store
+            .children(me, false)?
+            .into_iter()
+            .rev()
+            .find(|l| l.child == thread)
+            .ok_or_else(|| anyhow!("{thread:?} is not a child link of this thread; wf.board() lists them"))
     }
 
     async fn close(&self, me: &str, child: &str) -> Result<Value> {
@@ -1593,16 +1629,12 @@ impl Wf {
         let moved: Vec<crate::board::Card> = self.cards()?.into_iter().filter(relayed).collect();
         let heir = self.store.link_get(me)?;
         for c in &moved {
-            let mut data = self.store.waiting_data(BOARD, false)?.into_iter().find(|r| r.3 == c.seq).and_then(|r| r.1);
-            if let Some(d) = data.as_mut() {
-                d["ticket"] = json!(me);
-                let label = heir.as_ref().map(|t| t.label.as_str()).or(c.label.as_deref());
-                let link = match &c.worker {
-                    Some(w) => w.link.as_deref().or_else(|| heir.as_ref().and_then(|t| t.link.as_deref())),
-                    None => heir.as_ref().and_then(|t| t.link.as_deref()),
-                };
-                self.store.waiting_retarget(BOARD, c.seq, label, link, d)?;
-            }
+            let label = heir.as_ref().map(|t| t.label.as_str()).or(c.label.as_deref());
+            let link = match &c.worker {
+                Some(w) => w.link.as_deref().or_else(|| heir.as_ref().and_then(|t| t.link.as_deref())),
+                None => heir.as_ref().and_then(|t| t.link.as_deref()),
+            };
+            self.store.waiting_retarget(BOARD, c.seq, label, link, me)?;
         }
         let mut seen_prs: Vec<(String, u64)> = prs.clone();
         for ln in &children {
@@ -2024,6 +2056,11 @@ impl Wf {
             return Ok(());
         }
         if ln.gate.is_some() {
+            return Ok(());
+        }
+        if ln.parent == BOARD
+            && self.cards()?.iter().any(|c| c.ticket.as_deref() == Some(&ln.child) && !c.asked.is_empty())
+        {
             return Ok(());
         }
         let bad_end = ENDED_BADLY.contains(&status) && ln.bad_run != latest_run;

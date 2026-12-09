@@ -277,8 +277,13 @@ async fn a_reply_to_a_loose_card_another_ticket_took_over_before_reconcile_is_re
 
     let err = h.app.wf.answer(&card.id, "rebased").await.unwrap_err();
     assert!(format!("{err:#}").contains("is stale"), "{err:#}");
+    let err = h.app.wf.discuss_at(&card.id, "why is it stale", &Default::default()).await.unwrap_err();
+    assert!(format!("{err:#}").contains("is stale"), "{err:#}");
     let sent = h.fake.sent();
-    assert!(sent.iter().all(|m| !m.to_string().contains("rebased")), "{sent:?}");
+    assert!(
+        sent.iter().all(|m| !m.to_string().contains("rebased") && !m.to_string().contains("why is it")),
+        "{sent:?}"
+    );
 }
 
 #[tokio::test]

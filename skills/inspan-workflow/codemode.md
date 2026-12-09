@@ -113,6 +113,17 @@ no ticket message lands in any model's context.
   answers in a thread with `wf.answer("a3", "merge")`; the ticket gets one
   `[inspan reply]` and the card resolves. A ticket's own handoff, a cleared
   gate, or a newer gate resolves its older cards without the user.
+- **Questions on a card.** A typed reply that is not a button, "hold" or a
+  "merge" answer, and that ends with `?` or opens with a question word
+  (what, why, how, can, should, explain and the like), or any text sent
+  with the board's Discuss, does not resolve the card. The ticket gets an
+  `[inspan reply]` that opens "The user asks about <id>", and the card stays
+  open, marked asked. The ticket answers on the card with
+  `wf.cardReply({ card: "<id>", ask: "<ask id>", body })`, never only in its
+  own thread, and keeps the card's gate open. The card resolves when the user
+  then picks an answer, the ticket sends the worker the card relays its
+  answer with `wf.reply({ ask: "<ask id>", body })`, the gate is cleared or
+  superseded, or the ticket hands off. A card holds at most 20 questions.
 - **Questions.** The ask box starts a throwaway thread that reads the board
   with `wf.board({ parent: "board", all: true })`, `wf.cards({ all: true })`
   and `wf.feed()`, writes the answer onto the page, and is archived.

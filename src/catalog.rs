@@ -27,7 +27,7 @@ pub struct Catalog {
 
 const WAKE_RESULT: &str = r#"{ handle: string; delivery: "noted" | "sent" | "queued" | "board"; detail?: string; card?: string; options?: string[]; warning?: string; closed?: boolean }"#;
 const MERGE_SIGNATURE: &str = r#"wf.merge(input: { repo: string; pr?: number; head: string; method?: "merge" | "squash" | "rebase" }): Promise<{ repo: string; pr: number; head: string } & ({ status: "queued"; position: number | null; approval: string | null } | { status: "merged"; commit: string | null; method?: "merge" | "squash" | "rebase" } | { status: "waiting"; mergeState: string; approval: string; reason?: string } | { status: "refused"; reason: string })>;"#;
-const CARD: &str = r#"{ id: string; kind: string; label: string | null; ticket: string | null; link: string | null; text: string; handle: string | null; options: string[]; at: string; atLocal: string; resolved?: string; resolution?: string | null; token: string; approval?: string; repo: string | null; project: { id: string; title: string | null } | null; run?: { epic: string } }"#;
+const CARD: &str = r#"{ id: string; kind: string; label: string | null; ticket: string | null; link: string | null; text: string; handle: string | null; options: string[]; at: string; atLocal: string; resolved?: string; resolution?: string | null; token: string; approval?: string; repo: string | null; project: { id: string; title: string | null } | null; run?: { epic: string }; asked?: { id: string; text: string; at: string; atLocal: string; answer?: { text: string; by: string; at: string; atLocal: string } }[] }"#;
 
 const NEW_ISSUE: &str = "{ id: string; url: string; repo: string; number: number; label: string; title: string | null; note: string | null; thread: string; threadLink: string | null; threadTitle: string | null; at: string; atLocal: string; dismissed: boolean; dismissedAt: string | null; dismissedAtLocal: string | null; restoredAt: string | null }";
 const ISSUE_WIRING: &str = "{ ok: boolean; blockedBy: { ref: string; status: \"linked\" | \"alreadyLinked\" | \"error\"; error?: string }[]; parent: { ref: string; status: \"linked\" | \"alreadyLinked\" | \"error\"; error?: string } | null; labels: { name: string; status: \"added\" | \"createdAndAdded\" | \"alreadyApplied\" | \"error\"; error?: string }[]; errors: { op: string; target: string; message: string; permission: boolean }[] }";
@@ -202,12 +202,23 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.reply",
             "wf",
-            "Send to one of your children (by label or thread id). A closed link needs reopen: true.",
-            &format!("wf.reply(input: {{ to: string; body: string; reopen?: boolean }}): Promise<{WAKE_RESULT}>;"),
-            obj(
-                json!({"to": {"type": "string"}, "body": {"type": "string"}, "reopen": {"type": "boolean"}}),
-                &["to", "body"],
-            ),
+            "Send to one of your children (by label or thread id). A closed link needs reopen: true. Give to, ask, or both. With ask and no to, the reply goes to the worker that card relays now, even after a pool move. ask names a question the user asked on a board card that child sent past you (the ask id from \"The user asks about <id>\"): the reply carries the user's decision on that card, so once the reply is sent (or queued for the child's turn end) inspan resolves the card and returns its id as settled. An ask on no open card from that child under you throws before anything is sent.",
+            &format!("wf.reply(input: {{ to: string; body: string; reopen?: boolean; ask?: string }} | {{ to?: string; body: string; reopen?: boolean; ask: string }}): Promise<{WAKE_RESULT} & {{ settled?: string }}>;"),
+            {
+                let mut schema = obj(
+                    json!({"to": {"type": "string"}, "body": {"type": "string"}, "reopen": {"type": "boolean"}, "ask": {"type": "string"}}),
+                    &["body"],
+                );
+                schema["anyOf"] = json!([{"required": ["to"]}, {"required": ["ask"]}]);
+                schema
+            },
+        ),
+        builtin(
+            "wf.cardReply",
+            "wf",
+            "Answer the user's question on an open board card. When the user asks about a card on the board (an [inspan reply] that opens \"The user asks about <id>\" and names an ask id), the card stays open, marked asked, and this call attaches your answer to that question, so the user reads it on the card and then picks an answer there. It never resolves the card or moves its gate: the card resolves when the user picks an answer, when a ticket sends the worker the card relays its answer with wf.reply({ ask, body }), when the gate is cleared or superseded, or when the ticket hands off. Only the card's ticket, or the worker it relays, can answer on it. A second call replaces the answer to the same question. Throws when the card is not open or has no question with that ask id.",
+            "wf.cardReply(input: { card: string; ask: string; body: string }): Promise<{ card: string; question: string; answered: true }>;",
+            obj(json!({"card": {"type": "string"}, "ask": {"type": "string"}, "body": {"type": "string"}}), &["card", "ask", "body"]),
         ),
         builtin(
             "wf.gate",
@@ -563,9 +574,9 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.answer",
             "wf",
-            "Answer a board card for the user: sends the ticket an [inspan reply] 'The user says \"<text>\" about <id>: <card text>' and resolves the card. Same as a button on the board page. On an epic's run card (one with run), \"start run\" starts the run as wf.flow.start({ epic }) does and returns { card, started } in place of the wake result.",
+            "Answer a board card for the user: sends the ticket an [inspan reply] 'The user says \"<text>\" about <id>: <card text>' and resolves the card. Same as a button on the board page. Text that is not one of the card's options, \"hold\", or a \"merge\" answer, and that ends with ? or opens with a question word (what, why, how, when, where, who, which, can, could, should, would, is, are, does, do, will, explain, clarify), is a question: the ticket gets 'The user asks about <id> ...' to answer with wf.cardReply, the card stays open marked asked, and the result carries asked: true. A card holds at most 20 questions; one more throws. On an epic's run card (one with run), \"start run\" starts the run as wf.flow.start({ epic }) does and returns { card, started } in place of the wake result.",
             &format!(
-                "wf.answer(id: string, text: string): Promise<{WAKE_RESULT} | {{ card: string; started: object }}>;"
+                "wf.answer(id: string, text: string): Promise<{WAKE_RESULT} | ({WAKE_RESULT} & {{ card: string; asked: true }}) | {{ card: string; started: object }}>;"
             ),
             obj(json!({"id": {"type": "string"}, "text": {"type": "string"}}), &["id", "text"]),
         ),
