@@ -28,7 +28,7 @@ test("holds new cards while the pointer rests on Needs you and keeps a line for 
   await page.goto("./");
   const needs = pane(page, "needs");
   await expect(needs.locator("article.nc")).toHaveCount(2);
-  await needs.locator('article[data-card="c0"] .nc-title').hover();
+  await needs.locator('article[data-card="c0"] .nc-top').hover();
   const blocker = { ...(c2 as object), kind: "blocker", text: "CI is red" };
   await emit({ ...first, rev: 2, cards: [c0, blocker] });
   await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();

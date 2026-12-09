@@ -194,6 +194,85 @@ describe("Needs you live updates", () => {
     expect(store.draft(cardKey(c1))).toBe("");
   });
 
+  it("ignores a pointer click on a revealed new card for 400 ms", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerEnter(list());
+    const next = { ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z" };
+    await emit(boardState({ rev: 2, cards: [next, c2] }));
+    fireEvent.click(screen.getByRole("button", { name: "Show the new card for c1" }), { detail: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 2 });
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("holds a card that changes again after its new card was shown behind a fresh stand-in", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerEnter(list());
+    const next = { ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z" };
+    await emit(boardState({ rev: 2, cards: [next, c2] }));
+    fireEvent.click(screen.getByRole("button", { name: "Show the new card for c1" }));
+    await emit(boardState({ rev: 3, cards: [{ ...c1, token: "tok-1c", at: "2026-12-01T10:30:00Z" }, c2] }));
+    expect(keys()).toEqual(["gone:c1 changedShow the new card", "c2"]);
+  });
+
+  it("keeps a refusal shown while idle in place when the pane is held again", async () => {
+    await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }), {
+      api: { answerCard: vi.fn(async () => Promise.reject(new Error("the ticket is closed"))) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 1 });
+    await wait(5000);
+    const away = document.body.appendChild(document.createElement("button"));
+    act(() => away.focus());
+    await wait(IDLE_MS);
+    expect(item("c1").querySelector(".nc-q .nc-err")).toBeNull();
+    fireEvent.pointerEnter(list());
+    expect(item("c1").querySelector(".nc-q .nc-err")).toBeNull();
+    away.remove();
+  });
+
+  it("holds while focus is on a refused reply's notice", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }), {
+      api: { answerCard: vi.fn(async () => Promise.reject(new Error("the ticket is closed"))) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 1 });
+    fireEvent.pointerEnter(list());
+    await wait(5000);
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 reply not sent" }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-alert.is-fail button"));
+    fireEvent.pointerLeave(list());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 2, cards: [c3, c1, c2] }));
+    expect(keys()).toEqual(["c1", "c2"]);
+  });
+
+  it("still offers an earlier draft to copy once the new card has its own", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    store.setDraft(cardKey(c1), "ship it Friday");
+    const next = { ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z" };
+    store.setDraft(cardKey(next), "hold until Monday");
+    await emit(boardState({ rev: 2, cards: [next, c2] }));
+    expect(screen.getByRole("button", { name: "Copy your earlier draft for c1 widgets#12" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use your earlier draft for c1 widgets#12" })).toBeNull();
+  });
+
+  it("shows N new over an empty pane that focus holds", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [] }));
+    act(() => document.querySelector<HTMLElement>(".all-clear")!.focus());
+    await emit(boardState({ rev: 2, cards: [c3] }));
+    expect(document.querySelector(".all-clear")).toHaveFocus();
+    expect(screen.queryByText("No cards match the filter.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" }));
+    expect(keys()).toEqual(["c3"]);
+  });
+
+  it("holds while a card's action menu is open", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.contextMenu(item("c2").querySelector("article")!);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await wait(TOUCH_MS + IDLE_MS);
+    await emit(boardState({ rev: 2, cards: [c3, c1, c2] }));
+    expect(keys()).toEqual(["c1", "c2"]);
+  });
+
   it("keeps a draft whose card resolved below the list until it is discarded", async () => {
     const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
     store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");

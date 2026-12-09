@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, holdStream, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, holdStream, liveStream, serveBoard, watchCsp } from "./board";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -599,4 +599,225 @@ test("shows a done notice at the foot of the screen, then fades it, without movi
 
   await expect(toast).toBeHidden({ timeout: 8000 });
   expect(await spots()).toEqual(before);
+});
+
+test.describe("holding cards still while the pane is in use", () => {
+  const issue = (i: number) => `acme/widgets#${i + 10}`;
+  const node = (i: number, rank: number) => ({
+    id: issue(i),
+    repo: "acme/widgets",
+    number: i + 10,
+    label: issue(i),
+    url: `https://github.com/acme/widgets/issues/${i + 10}`,
+    title: null,
+    state: "open",
+    tracked: true,
+    labels: [],
+    priority: null,
+    milestone: null,
+    track: "main",
+    trackBy: "default",
+    parent: null,
+    subIssues: [],
+    moreSubIssues: false,
+    blockedBy: [],
+    moreBlockers: false,
+    unlocks: [],
+    flowList: null,
+    ready: false,
+    external: false,
+    ticket: { thread: `thread-${i}`, link: null, status: "running" },
+    warnings: [],
+    transitiveUnlocksCount: rank,
+    directUnlocksCount: rank,
+  });
+  const flowOf = (ranks: number[], bnAt: number | null = null) => ({
+    enabled: true,
+    launch: null,
+    maxTickets: 2,
+    maxTicketsTotal: 4,
+    active: 1,
+    free: 1,
+    running: [],
+    queue: [],
+    blocked: [],
+    skipped: [],
+    runs: [],
+    graph: { nodes: ranks.map((r, i) => node(i, r)), edges: [], warnings: [] },
+    topBottleneck:
+      bnAt === null
+        ? null
+        : { issueId: issue(bnAt), cardId: `c${bnAt}`, initiativeId: null, directCount: 1, directIssues: ["acme/widgets#99"], transitiveCount: 1, transitiveIssues: ["acme/widgets#99"], crossScopeIssues: [] },
+  });
+
+  async function setUp(page: Page, how: "hover" | "focus", bnAt: number | null = null, width = 0) {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    await page.addInitScript(() => {
+      const seen: number[] = [];
+      Object.assign(window, { __moves: seen });
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, opts) {
+        seen.push(typeof opts === "number" ? opts : Number(opts?.duration ?? 0));
+        return animate.call(this, frames, opts);
+      };
+    });
+    const cards = gateCards(4);
+    const first = { ...boardState(cards), flow: true };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    let flow = flowOf([0, 0, 0, 0], bnAt);
+    let flows = 0;
+    await page.route(/\/api\/flow$/, (route) => {
+      flows += 1;
+      return route.fulfill({ status: 200, json: flow });
+    });
+    await page.goto("./");
+    const needs = page.locator('[data-pane="needs"]');
+    await expect(needs.locator("article.nc")).toHaveCount(4);
+    if (width) await slot(page, width);
+    const target = card(page, "c2");
+    if (how === "hover") await target.locator(".nc-top").hover();
+    else {
+      await target.getByRole("button", { name: /^merge, reply to / }).focus();
+      await page.mouse.move(0, 0);
+    }
+    const before = await boxes(page, "c2");
+    const release = async () => {
+      if (how === "hover") await page.mouse.move(0, 0);
+      else await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    };
+    return {
+      cards,
+      first,
+      emit,
+      needs,
+      before,
+      release,
+      setFlow: (next: unknown) => (flow = next as typeof flow),
+      flows: () => flows,
+    };
+  }
+
+  async function boxes(page: Page, id: string) {
+    const c = card(page, id);
+    return [await c.boundingBox(), await c.getByRole("button", { name: /^merge, reply to / }).boundingBox()];
+  }
+
+  async function still(page: Page, id: string, before: Awaited<ReturnType<typeof boxes>>) {
+    const now = await boxes(page, id);
+    for (const [i, b] of before.entries()) {
+      for (const k of ["x", "y", "width", "height"] as const) expect(now[i]![k]).toBeCloseTo(b![k], 0);
+    }
+  }
+
+  const order = (page: Page) => page.locator('[data-pane="needs"] article.nc').evaluateAll((els) => els.map((el) => el.getAttribute("data-card")));
+
+  for (const how of ["hover", "focus"] as const) {
+    test(`keeps the ${how === "hover" ? "hovered" : "focused"} card still when a higher-ranked card arrives`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "uses a wide desktop pane");
+      const s = await setUp(page, how);
+      const blocker = { ...s.cards[0]!, id: "c9", kind: "blocker", label: "widgets#19", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] };
+      await s.emit({ ...s.first, rev: 2, cards: [...s.cards, blocker] });
+      await expect(s.needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+      await page.waitForTimeout(1500);
+      await still(page, "c2", s.before);
+      await s.release();
+      await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2", "c3"]);
+    });
+
+    test(`keeps the ${how === "hover" ? "hovered" : "focused"} card still when an earlier card resolves`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "uses a wide desktop pane");
+      const s = await setUp(page, how);
+      const gone = await card(page, "c0").boundingBox();
+      await s.emit({ ...s.first, rev: 2, cards: s.cards.slice(1) });
+      const stand = s.needs.locator(".nc-gone");
+      await expect(stand).toHaveText("c0 resolved");
+      await page.waitForTimeout(5000);
+      await still(page, "c2", s.before);
+      const box = await stand.boundingBox();
+      expect(box!.height).toBeCloseTo(gone!.height, 0);
+      expect(box!.y).toBeCloseTo(gone!.y, 0);
+      await s.release();
+      await expect.poll(() => order(page)).toEqual(["c1", "c2", "c3"]);
+      await expect(stand).toHaveCount(0);
+    });
+
+    test(`keeps the ${how === "hover" ? "hovered" : "focused"} card still when impact ranks change`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "uses a wide desktop pane");
+      const s = await setUp(page, how);
+      const was = s.flows();
+      s.setFlow(flowOf([0, 0, 1, 5]));
+      await s.emit({ ...s.first, rev: 2 });
+      await expect.poll(() => s.flows()).toBeGreaterThan(was);
+      await expect(s.needs.locator(".nc-wait")).toHaveText("Order updates when you move away");
+      await still(page, "c2", s.before);
+      expect(await order(page)).toEqual(["c0", "c1", "c2", "c3"]);
+      await page.evaluate(() => ((window as unknown as { __moves: number[] }).__moves.length = 0));
+      await s.release();
+      await expect.poll(() => order(page)).toEqual(["c3", "c2", "c0", "c1"]);
+      const moves = await page.evaluate(() => (window as unknown as { __moves: number[] }).__moves);
+      expect(moves.length).toBeGreaterThan(0);
+      for (const ms of moves) expect(ms).toBeLessThanOrEqual(200);
+    });
+  }
+
+  test("keeps the hovered card still in a narrow single column when an earlier card resolves", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a desktop pane");
+    const s = await setUp(page, "hover", null, 260);
+    const xs = await s.needs.locator("article.nc").evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().left))).size);
+    expect(xs).toBe(1);
+    const gone = await card(page, "c1").boundingBox();
+    await s.emit({ ...s.first, rev: 2, cards: [s.cards[0], ...s.cards.slice(2)] });
+    await expect(s.needs.locator(".nc-gone")).toHaveText("c1 resolved");
+    await page.waitForTimeout(1500);
+    await still(page, "c2", s.before);
+    expect((await s.needs.locator(".nc-gone").boundingBox())!.height).toBeCloseTo(gone!.height, 0);
+  });
+
+  test("keeps the card still when an earlier card's answers change and the bottleneck moves rows, then settles", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a wide desktop pane");
+    const s = await setUp(page, "hover", 1);
+    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    const before = await boxes(page, "c2");
+    const was = s.flows();
+    s.setFlow(flowOf([0, 0, 0, 0], 3));
+    const changed = { ...s.cards[0]!, token: "tok-0b", options: ["ship it now", "wait for the canary in every region"] };
+    await s.emit({ ...s.first, rev: 2, cards: [changed, ...s.cards.slice(1)] });
+    await expect(s.needs.locator(".nc-gone")).toContainText("c0 changed");
+    await expect.poll(() => s.flows()).toBeGreaterThan(was);
+    await page.waitForTimeout(1500);
+    await still(page, "c2", before);
+    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    await expect(card(page, "c3").getByText("Top bottleneck:")).toHaveCount(0);
+    await s.release();
+    await expect(card(page, "c3").getByText("Top bottleneck:")).toBeVisible();
+    await expect(card(page, "c1").getByText("Top bottleneck:")).toHaveCount(0);
+    await expect(card(page, "c0").getByRole("button", { name: "ship it now, reply to c0 widgets#10" })).toBeVisible();
+    expect(await order(page)).toEqual(["c0", "c1", "c2", "c3"]);
+  });
+
+  test("keeps the frozen bottleneck line on its card's stand-in when that card changes", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a wide desktop pane");
+    const s = await setUp(page, "hover", 1);
+    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    const changed = { ...s.cards[1]!, token: "tok-1b" };
+    await s.emit({ ...s.first, rev: 2, cards: [s.cards[0]!, changed, ...s.cards.slice(2)] });
+    const standIn = s.needs.getByRole("group", { name: "c1 changed" });
+    await expect(standIn).toContainText("Top bottleneck:");
+    await still(page, "c2", s.before);
+    await s.release();
+    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+  });
+
+  test("moves cards into place with no slide when the owner asks for reduced motion", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a wide desktop pane");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const s = await setUp(page, "hover");
+    s.setFlow(flowOf([0, 0, 1, 5]));
+    await s.emit({ ...s.first, rev: 2 });
+    await expect(s.needs.locator(".nc-wait")).toHaveText("Order updates when you move away");
+    await s.release();
+    await expect.poll(() => order(page)).toEqual(["c3", "c2", "c0", "c1"]);
+    expect(await page.evaluate(() => (window as unknown as { __moves: number[] }).__moves)).toEqual([]);
+  });
 });
