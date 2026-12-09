@@ -32,11 +32,12 @@ export interface ContrastPair {
 const SURFACES: readonly Role[] = ["canvas", "strip", "surface", "surface-raised", "surface-hover", "surface-receded"];
 const LINE_BACKS: readonly Role[] = ["canvas", "surface", "surface-raised"];
 
-const BODY: readonly Role[] = ["canvas", "strip", "surface", "surface-raised"];
+const BODY: readonly Role[] = ["canvas", "surface", "surface-raised"];
 const BODY_AND_HEADER: readonly Role[] = [...BODY, "header"];
 
-const text = (fg: Slot, bg: Backdrop, under: readonly Role[] = BODY): ContrastPair => ({ fg, bg, min: 4.5, under });
-const line = (fg: Slot, bg: Backdrop): ContrastPair => ({ fg, bg, min: 3, under: BODY });
+const grounds = (bg: Backdrop): readonly Role[] => (bg === "strip" ? ["canvas"] : BODY);
+const text = (fg: Slot, bg: Backdrop, under: readonly Role[] = grounds(bg)): ContrastPair => ({ fg, bg, min: 4.5, under });
+const line = (fg: Slot, bg: Backdrop): ContrastPair => ({ fg, bg, min: 3, under: grounds(bg) });
 
 export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   ...(["text", "text-2", "text-3"] as const).flatMap((fg) => SURFACES.map((bg) => text(fg, bg))),
@@ -49,8 +50,9 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   text("header-text", "header-hover", ["header"]),
   text("header-interrupt", "header-hover", ["header"]),
   text("code-text", "code"),
+  text("interrupt-text", "strip"),
   ...FAMILIES.flatMap((f) => [
-    text(`${f}-text`, `${f}-surface`),
+    text(`${f}-text`, `${f}-surface`, f === "interrupt" ? [...BODY, "strip"] : BODY),
     text("text", `${f}-surface`),
     text(`${f}-text`, "canvas"),
     text(`${f}-ink`, `${f}-fill`),
@@ -75,7 +77,7 @@ export interface ContrastMiss {
 export const OPAQUE_ROLES: readonly Role[] = ["canvas", "surface", "header", "code"];
 
 function onGround(palette: ResolvedPalette, slot: Backdrop): Rgba | null {
-  return onGrounds(palette, slot, ["surface"])[0] ?? null;
+  return onGrounds(palette, slot, slot.startsWith("header-") ? ["header"] : ["surface"])[0] ?? null;
 }
 
 function onGrounds(palette: ResolvedPalette, slot: Backdrop, under: readonly Role[]): Rgba[] {
@@ -91,8 +93,8 @@ function onGrounds(palette: ResolvedPalette, slot: Backdrop, under: readonly Rol
     const ground = parseColor(palette[u]);
     if (!ground) return [];
     if (ground.a >= 1) return [ground];
-    const surface = parseColor(palette.surface);
-    return surface && surface.a >= 1 ? [composite(ground, surface)] : [];
+    const base = parseColor(palette[u === "strip" ? "canvas" : "surface"]);
+    return base && base.a >= 1 ? [composite(ground, base)] : [];
   });
   return grounds.length > 0 ? grounds.map((g) => composite(color, g)) : [color];
 }

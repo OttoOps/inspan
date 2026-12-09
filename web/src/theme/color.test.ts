@@ -10,7 +10,7 @@ describe("color", () => {
     expect(parseColor("rgba(1, 2, 3, 0.5)")).toEqual({ r: 1, g: 2, b: 3, a: 0.5 });
     expect(parseColor("rgb(100%, 0%, 0%, 50%)")).toEqual({ r: 255, g: 0, b: 0, a: 0.5 });
     expect(parseColor("rgb(255 0% 0)")).toEqual({ r: 255, g: 0, b: 0, a: 1 });
-    for (const bad of ["red", "var(--x)", "url(x.png)", "#12", "rgb(1 2)", "#0c1017; background: url(x)", "linear-gradient(#000, #fff)", "rgb(10%, 35, 45)"]) {
+    for (const bad of ["red", "var(--x)", "url(x.png)", "#12", "rgb(1 2)", "#0c1017; background: url(x)", "linear-gradient(#000, #fff)", "rgb(10%, 35, 45)", "rgb(14\u00a08%\u00a027)", "\u00a0#ffffff"]) {
       expect(isColor(bad), bad).toBe(false);
     }
   });

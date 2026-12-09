@@ -56,7 +56,7 @@ function headerInterrupt(text: string, header: Rgba | null, darkHeader: boolean)
   if (grounds.every((g) => contrast(ink, g) >= TEXT_MIN)) return text;
   const band = HUE_BANDS.interrupt;
   const hues = [FAMILY_HUE.interrupt];
-  for (let h = band.from; h <= band.to; h += 2) hues.push(h);
+  for (let h = band.from; h <= band.to; h += 1) hues.push(h);
   const tries = hues.map((h) => readable(grounds, 4.8, h, 0.13, darkHeader));
   const vivid = tries.find((c) => {
     const o = toOklch(c);
