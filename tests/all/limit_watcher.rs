@@ -2,13 +2,14 @@ use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
 use inspan::fake::{provider, thread, usage_limit_item};
-use inspan::store::Limit;
+use inspan::store::{Limit, Link, WaitingItem};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 const OPUS: &str = "claude-opus-5-5";
 const LIMITED: &str = "claude-2";
 const READY: &str = "claude-1";
+const PEER: &str = "mcp:peer";
 
 struct Pair {
     ticket: String,
@@ -290,7 +291,10 @@ async fn a_queued_escalation_waits_for_its_ticket_to_come_off_a_limit() {
     }
     h.clock.set(&at(25));
     assert!(!h.app.wf.watcher_alive());
-    h.wf(WORKER, "send", json!({"kind": "event", "body": "still on it"})).await;
+    on(&h, PEER, READY);
+    h.wf(TICKET, "openChild", json!({"role": "worker", "label": "#41 PR 2/2"})).await;
+    h.wf(PEER, "join", json!({"parent": TICKET, "label": "#41 PR 2/2", "role": "worker"})).await;
+    h.wf(PEER, "send", json!({"kind": "event", "body": "still on it"})).await;
     let woke: Vec<String> = h
         .sent()
         .into_iter()
@@ -381,4 +385,302 @@ async fn a_run_that_waits_for_approval_then_fails_still_counts() {
     let up = protocol(&h, "escalate");
     assert_eq!(up.len(), 1, "{up:?}");
     assert!(up[0].contains("#41 PR 1/1 failed 3 runs in a row through 2 nudges"), "{}", up[0]);
+}
+
+fn escalate_cards(h: &H, ticket: &str) -> Vec<inspan::board::Card> {
+    let all = h.app.wf.cards_with(true).unwrap();
+    all.into_iter().filter(|c| c.kind == "escalate" && c.ticket.as_deref() == Some(ticket)).collect()
+}
+
+fn held_escalations(h: &H, to: &str) -> usize {
+    let held = h.app.store.outbox_all().unwrap();
+    held.iter().filter(|i| i.to == to && i.text.starts_with("[inspan escalate")).count()
+}
+
+async fn escalated_ticket(h: &H) {
+    on(h, TICKET, READY);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    let mut runs = BTreeMap::from([(TICKET.to_string(), 1)]);
+    fail(h, TICKET, 1, false, 1);
+    for minute in 2..=5 {
+        pass(h, minute, &mut runs, false).await;
+    }
+    let open = escalate_cards(h, TICKET);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].resolved.is_none());
+}
+
+#[tokio::test]
+async fn the_replay_escalate_cards_retire_once_their_tickets_recovered() {
+    let replay = replay();
+    let as_of = replay["openAsOf"].as_str().unwrap();
+    let h = limited_pool();
+    h.clock.set(as_of);
+    for row in replay["links"].as_array().unwrap() {
+        let ln: Link = serde_json::from_value(row["data"].clone()).unwrap();
+        let mut t = thread(&ln.child, "idle", ln.last_seen.as_deref().unwrap());
+        t["providerInstanceId"] = json!(READY);
+        h.fake.put(t);
+        h.app.store.link_save(&ln).unwrap();
+    }
+    let open =
+        replay["cards"].as_array().unwrap().iter().filter(|c| c["resolved_at"].as_str().is_none_or(|r| r > as_of));
+    for c in open {
+        let s = |k: &str| c[k].as_str().map(String::from);
+        let item = WaitingItem {
+            id: s("id").unwrap(),
+            text: s("text").unwrap(),
+            from: s("from_label"),
+            link: s("link"),
+            at: s("opened_at").unwrap(),
+        };
+        h.app.store.waiting_insert(BOARD, &item, Some(&c["data"])).unwrap();
+    }
+    let escalations = |cards: &[inspan::board::Card]| -> Vec<String> {
+        cards.iter().filter(|c| c.kind == "escalate").map(|c| c.id.clone()).collect()
+    };
+    assert_eq!(escalations(&h.app.wf.cards().unwrap()), ["b3", "b4", "b6", "b7", "c1", "c2"]);
+
+    h.app.wf.tick().await.unwrap();
+
+    let cards = h.app.wf.cards().unwrap();
+    assert!(escalations(&cards).is_empty(), "{cards:?}");
+    let left: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(left, ["d3", "d4", "d5"]);
+    let all = h.app.wf.cards_with(true).unwrap();
+    for c in all.iter().filter(|c| c.kind == "escalate") {
+        assert_eq!(c.resolution.as_deref(), Some("the ticket reported again"), "{}", c.id);
+    }
+    assert!(protocol(&h, "nudge").is_empty(), "{:?}", protocol(&h, "nudge"));
+}
+
+#[tokio::test]
+async fn an_escalated_ticket_that_sends_up_retires_its_escalate_card() {
+    let h = limited_pool();
+    escalated_ticket(&h).await;
+
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "back on it"})).await;
+
+    let cards = escalate_cards(&h, TICKET);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].resolution.as_deref(), Some("the ticket reported again"));
+    assert!(!h.app.store.link_get(TICKET).unwrap().unwrap().escalated);
+}
+
+#[tokio::test]
+async fn an_escalated_ticket_that_runs_cleanly_again_retires_its_escalate_card() {
+    let h = limited_pool();
+    escalated_ticket(&h).await;
+    h.tick(6).await;
+    assert!(escalate_cards(&h, TICKET)[0].resolved.is_none(), "the same failed run is no recovery");
+
+    h.fake.update(TICKET, json!({"status": "idle", "latestRunId": format!("run:{TICKET}:9"), "updatedAt": at(7)}));
+    h.tick(8).await;
+
+    let cards = escalate_cards(&h, TICKET);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0].resolution.as_deref(), Some("the thread ran again"));
+    let ln = h.app.store.link_get(TICKET).unwrap().unwrap();
+    assert_eq!((ln.escalated, ln.nudges, ln.escalation), (false, 0, None));
+}
+
+async fn held_worker_escalation(h: &H) -> BTreeMap<String, u32> {
+    linked(h, LIMITED, READY).await;
+    h.fake.update(TICKET, json!({"status": "running"}));
+    let mut runs = BTreeMap::from([(WORKER.to_string(), 1)]);
+    fail(h, WORKER, 1, false, 1);
+    for minute in 2..=4 {
+        pass(h, minute, &mut runs, false).await;
+    }
+    fail(h, TICKET, 1, true, 5);
+    h.fake.update(TICKET, json!({"snoozed": true, "snoozedUntil": at(30)}));
+    pass(h, 6, &mut runs, false).await;
+    assert!(h.app.store.link_get(WORKER).unwrap().unwrap().escalated);
+    assert_eq!(held_escalations(h, TICKET), 1);
+    runs
+}
+
+#[tokio::test]
+async fn a_worker_that_sends_up_drops_its_held_escalation() {
+    let h = limited_pool();
+    let mut runs = held_worker_escalation(&h).await;
+
+    h.clock.set(&at(7));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "back on it"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 0);
+
+    h.fake.update(WORKER, json!({"status": "completed", "latestRunId": format!("run:{WORKER}:9"), "updatedAt": at(7)}));
+    runs.clear();
+    pass(&h, 31, &mut runs, false).await;
+    assert!(protocol(&h, "escalate").is_empty(), "{:?}", protocol(&h, "escalate"));
+}
+
+#[tokio::test]
+async fn a_worker_that_runs_cleanly_again_drops_its_held_escalation() {
+    let h = limited_pool();
+    let mut runs = held_worker_escalation(&h).await;
+
+    h.fake.update(WORKER, json!({"status": "completed", "latestRunId": format!("run:{WORKER}:9"), "updatedAt": at(7)}));
+    runs.clear();
+    pass(&h, 8, &mut runs, false).await;
+    assert_eq!(held_escalations(&h, TICKET), 0);
+    let ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+    assert_eq!((ln.escalated, ln.nudges), (false, 0));
+    assert!(ln.unread.is_empty(), "{:?}", ln.unread);
+
+    pass(&h, 31, &mut runs, false).await;
+    assert!(protocol(&h, "escalate").is_empty(), "{:?}", protocol(&h, "escalate"));
+}
+
+#[tokio::test]
+async fn a_worker_that_runs_again_after_its_escalation_was_delivered_tells_its_ticket() {
+    let h = limited_pool();
+    linked(&h, READY, READY).await;
+    let mut runs = BTreeMap::from([(WORKER.to_string(), 1)]);
+    fail(&h, WORKER, 1, false, 1);
+    for minute in 2..=5 {
+        pass(&h, minute, &mut runs, false).await;
+    }
+    assert_eq!(protocol(&h, "escalate").len(), 1);
+
+    h.fake.update(WORKER, json!({"status": "running", "latestRunId": format!("run:{WORKER}:9"), "updatedAt": at(6)}));
+    runs.clear();
+    pass(&h, 6, &mut runs, false).await;
+
+    let ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+    assert_eq!((ln.escalated, ln.nudges), (false, 0));
+    assert_eq!(ln.unread.len(), 1, "{:?}", ln.unread);
+    let note = h.app.store.msg_get(&ln.unread[0]).unwrap().unwrap();
+    assert!(note.body.contains("#41 PR 1/1 ran again after its escalation"), "{}", note.body);
+}
+
+fn forget_escalation(h: &H, id: &str) {
+    let mut ln = h.app.store.link_get(id).unwrap().unwrap();
+    assert!(ln.escalated && ln.escalation.is_some());
+    ln.escalation = None;
+    h.app.store.link_save(&ln).unwrap();
+}
+
+#[tokio::test]
+async fn an_escalation_stored_before_the_upgrade_retires_on_the_next_clean_run() {
+    let h = limited_pool();
+    escalated_ticket(&h).await;
+    forget_escalation(&h, TICKET);
+
+    h.tick(6).await;
+    assert!(escalate_cards(&h, TICKET)[0].resolved.is_none(), "the same failed run is no recovery");
+    let ln = h.app.store.link_get(TICKET).unwrap().unwrap();
+    assert!(ln.escalated);
+    assert_eq!(ln.escalation.and_then(|e| e.run), Some(format!("run:{TICKET}:3")));
+
+    h.fake.update(TICKET, json!({"status": "idle", "latestRunId": format!("run:{TICKET}:9"), "updatedAt": at(7)}));
+    h.tick(8).await;
+    assert_eq!(escalate_cards(&h, TICKET)[0].resolution.as_deref(), Some("the thread ran again"));
+    assert!(!h.app.store.link_get(TICKET).unwrap().unwrap().escalated);
+}
+
+#[tokio::test]
+async fn an_escalation_stored_before_the_upgrade_retires_when_the_thread_is_running() {
+    let h = limited_pool();
+    escalated_ticket(&h).await;
+    forget_escalation(&h, TICKET);
+
+    h.fake.update(TICKET, json!({"status": "running", "latestRunId": format!("run:{TICKET}:9"), "updatedAt": at(6)}));
+    h.tick(6).await;
+    assert_eq!(escalate_cards(&h, TICKET)[0].resolution.as_deref(), Some("the thread ran again"));
+}
+
+#[tokio::test]
+async fn a_held_escalation_stored_before_the_upgrade_drops_when_the_worker_sends_up() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+    forget_escalation(&h, WORKER);
+
+    h.clock.set(&at(7));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "back on it"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 0);
+}
+
+#[tokio::test]
+async fn a_worker_that_rejoins_drops_its_held_escalation() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+
+    h.clock.set(&at(7));
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 0);
+}
+
+#[tokio::test]
+async fn a_moved_worker_drops_its_held_escalation() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+    decoy(&h);
+
+    let fork = "mcp:worker-fork";
+    h.app
+        .store
+        .rebind(&inspan::store::Rebind {
+            old: WORKER,
+            new: fork,
+            link: None,
+            board: BOARD,
+            card: None,
+            pick: 0,
+            summary: "moved the worker",
+            at: T0,
+        })
+        .unwrap();
+    assert_eq!(held_escalations(&h, TICKET), 1, "only the moved worker's escalation drops");
+}
+
+fn decoy(h: &H) {
+    let body = format!(
+        "[inspan escalate from=\"x\" msg=m1]\nchase {} failed 3 runs in a row through 2 nudges, with no gate open. \
+         Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({{child: \"mcp:other\"}}). Its thread: mcp:other",
+        inspan::store::close_call(WORKER)
+    );
+    h.app.store.outbox_push(TICKET, &body, "m1", T0).unwrap();
+}
+
+#[tokio::test]
+async fn a_recovery_leaves_a_siblings_held_escalation_that_quotes_its_close_call() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+    decoy(&h);
+    forget_escalation(&h, WORKER);
+
+    h.clock.set(&at(7));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "back on it"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 1, "only the sibling's escalation stays");
+}
+
+#[tokio::test]
+async fn a_recovery_drops_every_held_escalation_about_the_worker() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+    let older = format!(
+        "[inspan escalate from=\"#41 PR 1/1\" msg=m2]\n#41 PR 1/1 failed 3 runs in a row through 2 nudges, with no gate open. \
+         Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or {}. Its thread: {WORKER}",
+        inspan::store::close_call(WORKER)
+    );
+    h.app.store.outbox_push(TICKET, &older, "m2", T0).unwrap();
+    decoy(&h);
+    assert_eq!(held_escalations(&h, TICKET), 3);
+
+    h.clock.set(&at(7));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "back on it"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 1, "only the sibling's escalation stays");
+}
+
+#[tokio::test]
+async fn a_closed_worker_that_rejoins_drops_its_held_escalation() {
+    let h = limited_pool();
+    held_worker_escalation(&h).await;
+    h.clock.set(&at(7));
+    h.wf(TICKET, "close", json!({"child": WORKER})).await;
+    assert_eq!(held_escalations(&h, TICKET), 1);
+
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    assert_eq!(held_escalations(&h, TICKET), 0);
 }

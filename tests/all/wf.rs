@@ -808,6 +808,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         last_nudge: None,
         nudges: 0,
         escalated: false,
+        escalation: None,
         reported: Vec::new(),
         gate: None,
         gate_since: None,

@@ -21,7 +21,7 @@ use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
 use crate::reach::{Reach, ReachPoint};
 use crate::sentinels::{Sentinel, Sentinels};
-use crate::store::{Bind, Identity, LEGACY_LAUNCH_ID, Link, Pending, PrBrief, Store};
+use crate::store::{Bind, Escalation, Identity, LEGACY_LAUNCH_ID, Link, Pending, PrBrief, Store};
 use crate::t3::T3Client;
 use crate::tokens::{T3Tokens, TokenSource};
 use crate::usage::UsageSource;
@@ -358,6 +358,7 @@ pub fn capped(body: &str, handle: &str, cap: usize) -> String {
 pub const HANDLED: &str = "handled";
 const RELAY_GATE: &str = "relay:";
 const BLOCKER_GATE: &str = "relay:blocker";
+pub(crate) const REPORTED_AGAIN: &str = "the ticket reported again";
 
 fn relays(kind: &str, gate: Option<&str>) -> bool {
     let ticket_owned = |g: &str| g == "merge" || g.starts_with("delivery:");
@@ -1073,6 +1074,7 @@ impl Wf {
             mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
         let launch_id = launch_id.as_deref();
+        let prior = self.store.link_get(me)?;
         let bound = self.store.link_bind_launched(me, clear, launch_id, launched_by, |current, launch| {
             if auto && let Some(l) = current.as_ref().filter(|l| !l.closed) {
                 return Bind::Kept(l.clone());
@@ -1105,6 +1107,7 @@ impl Wf {
                 last_nudge: None,
                 nudges: 0,
                 escalated: false,
+                escalation: None,
                 reported: old.as_ref().filter(|_| !auto).map(|o| o.reported.clone()).unwrap_or_default(),
                 gate: old.as_ref().filter(|_| !auto).and_then(|o| o.gate.clone()),
                 gate_since: old.as_ref().filter(|_| !auto).and_then(|o| o.gate_since.clone()),
@@ -1139,6 +1142,10 @@ impl Wf {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
             Bind::Saved(l) => l,
         };
+        if let Some(p) = prior {
+            let handle = p.escalation.as_ref().and_then(|e| e.handle.as_deref());
+            self.store.outbox_drop_escalation(&p.parent, me, handle)?;
+        }
         if let Err(e) = self.epic_offer_on_join(&ln) {
             tracing::warn!("{} joined, but raising its run preview card failed: {e:#}", ln.label);
         }
@@ -1208,6 +1215,7 @@ impl Wf {
         ln.last_up = now.clone();
         ln.nudges = 0;
         ln.escalated = false;
+        self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
         let policy = self.config().link_policy(ln.parent_role.as_deref(), &ln.role);
         let mut wake = a.wake.unwrap_or_else(|| policy.wake.contains(&a.kind));
         let closing = CLOSING.contains(&a.kind.as_str());
@@ -1455,6 +1463,7 @@ impl Wf {
         ln.gate_pr = None;
         ln.nudges = 0;
         ln.escalated = false;
+        self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
         self.store.link_save(&ln)?;
         if a.clear && ln.parent == BOARD {
             self.resolve_cards(
@@ -1964,6 +1973,64 @@ impl Wf {
         self.store.outbox_push(&ln.parent, &msg, handle, &self.now())
     }
 
+    pub(crate) fn retire_escalation(&self, ln: &mut Link, note: &str) -> Result<usize> {
+        if ln.escalated {
+            return Ok(0);
+        }
+        let handle = ln.escalation.take().and_then(|e| e.handle);
+        if ln.parent == BOARD {
+            let ticket = ln.child.as_str();
+            let mine = |c: &crate::board::Card| {
+                c.kind == "escalate" && c.worker.is_none() && c.ticket.as_deref() == Some(ticket)
+            };
+            return Ok(self.resolve_cards(mine, note)?.len());
+        }
+        self.store.outbox_drop_escalation(&ln.parent, &ln.child, handle.as_deref())
+    }
+
+    fn ran_again(&self, ln: &mut Link, run: Option<&str>, status: &str, actions: &mut Vec<String>) -> Result<()> {
+        if !ln.escalated {
+            return Ok(());
+        }
+        let ended_badly = ENDED_BADLY.contains(&status);
+        let handle = match &ln.escalation {
+            None if ended_badly || (!ACTIVE.contains(&status) && status != "waiting") => {
+                ln.escalation = Some(Escalation { handle: None, run: run.map(String::from) });
+                return Ok(());
+            }
+            None => None,
+            Some(e) if ended_badly || run.is_none() || run == e.run.as_deref() => return Ok(()),
+            Some(e) => e.handle.clone(),
+        };
+        ln.escalated = false;
+        ln.nudges = 0;
+        let retired = self.retire_escalation(ln, "the thread ran again")?;
+        if ln.parent != BOARD && retired == 0 {
+            let which = handle.map(|h| format!(" ({h})")).unwrap_or_default();
+            let body =
+                format!("{} ran again after its escalation{which}; that escalation needs nothing now.", ln.label);
+            ln.unread.push(self.store.msg_new(WATCHER, &ln.parent, "note", &body, &self.now())?);
+        }
+        actions.push(format!("{} ran again after its escalation", ln.label));
+        Ok(())
+    }
+
+    fn retire_stale_escalations(&self) -> Result<()> {
+        let recovered = |c: &crate::board::Card| {
+            c.kind == "escalate"
+                && c.worker.is_none()
+                && c.ticket.as_deref().is_some_and(|t| {
+                    self.store
+                        .link_get(t)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|l| !l.closed && l.parent == BOARD && !l.escalated)
+                })
+        };
+        self.resolve_cards(recovered, REPORTED_AGAIN)?;
+        Ok(())
+    }
+
     fn where_is(ln: &Link) -> String {
         ln.link.clone().unwrap_or_else(|| ln.child.clone())
     }
@@ -2044,6 +2111,8 @@ impl Wf {
         let updated = th["updatedAt"].as_str();
         ln.last_seen = updated.map(String::from);
         let status = th["status"].as_str().unwrap_or("");
+        let latest_run = th["latestRunId"].as_str().map(String::from);
+        self.ran_again(ln, latest_run.as_deref(), status, actions)?;
         let own_wait = truthy(&th["blockedOnThreadWait"]) || truthy(&th["pendingBackgroundTasks"]);
         let busy = ACTIVE.contains(&status) || own_wait;
         let asks = truthy(&th["pendingRequestCount"]) || (status == "waiting" && !own_wait);
@@ -2060,7 +2129,6 @@ impl Wf {
             return Ok(());
         }
         let idle = self.mins(updated).unwrap_or(0.0);
-        let latest_run = th["latestRunId"].as_str().map(String::from);
         if asks {
             if idle >= p.down as f64 {
                 let text = format!(
@@ -2134,14 +2202,15 @@ impl Wf {
                 };
                 let body = format!(
                     "{} {how} through {} nudges, with no gate open. Look at it \
-                     (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({{child: {}}}). Its thread: {}",
+                     (t3.t3_thread_read), then wf.reply, relaunch it, or {}. Its thread: {}",
                     ln.label,
                     ln.nudges,
-                    json!(ln.child),
+                    crate::store::close_call(&ln.child),
                     Self::where_is(ln)
                 );
                 let handle = self.store.msg_new(WATCHER, &ln.parent, "escalate", &body, &now)?;
                 self.deliver_up(ln, "escalate", &handle, &body)?;
+                ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
                 actions.push(format!("escalate {} to {}", ln.label, ln.parent));
             }
             return Ok(());
@@ -2201,6 +2270,7 @@ impl Wf {
             self.tick_link(&mut ln, &mut actions).await?;
             self.store.link_save(&ln)?;
         }
+        self.retire_stale_escalations()?;
         self.reconcile_pending(&mut actions).await?;
         let f = self.flush_outbox(None, false).await?;
         actions.extend(f.sent.iter().map(|(to, h)| format!("delivered {} to {to}", h.join("+"))));

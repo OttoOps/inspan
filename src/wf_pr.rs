@@ -789,10 +789,12 @@ impl Wf {
         })
     }
 
-    fn touch(&self, ln: &mut Link) {
+    fn touch(&self, ln: &mut Link) -> Result<()> {
         ln.last_up = self.now();
         ln.nudges = 0;
         ln.escalated = false;
+        self.retire_escalation(ln, crate::wf::REPORTED_AGAIN)?;
+        Ok(())
     }
 
     fn remember(&self, me: &str, e: &Event, head: &str, waiting: bool, touch_up: bool) -> Result<Link> {
@@ -822,7 +824,7 @@ impl Wf {
             }
         }
         if touch_up {
-            self.touch(&mut ln);
+            self.touch(&mut ln)?;
         }
         self.store.link_save(&ln)?;
         Ok(ln)
@@ -1082,7 +1084,7 @@ impl Wf {
         let _g = self.lock.lock().await;
         if source == ReadySource::Direct {
             if let Some(mut wl) = self.store.link_get(me)?.filter(|l| !l.closed) {
-                self.touch(&mut wl);
+                self.touch(&mut wl)?;
                 self.store.link_save(&wl)?;
             }
             return Ok(json!({"status": "refused", "reason": reason}));
