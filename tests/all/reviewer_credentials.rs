@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Arc;
 
 use crate::common::*;
@@ -65,13 +65,30 @@ impl Home {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn().unwrap();
-        use std::io::Write;
-        child.stdin.take().unwrap().write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").unwrap();
-        let out = child.wait_with_output().unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        (out.status.success(), text)
+        answer_credential_request(&mut cmd)
     }
+}
+
+fn send_credential_request(mut stdin: ChildStdin) {
+    use std::io::{ErrorKind, Write};
+    if let Err(e) = stdin.write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n") {
+        assert_eq!(e.kind(), ErrorKind::BrokenPipe, "{e}");
+    }
+}
+
+fn answer_credential_request(cmd: &mut Command) -> (bool, String) {
+    let mut child = cmd.spawn().unwrap();
+    send_credential_request(child.stdin.take().unwrap());
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+#[test]
+fn a_child_that_exits_without_reading_its_request_fails_no_test() {
+    let mut child = Command::new("true").stdin(Stdio::piped()).spawn().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    assert!(child.wait().unwrap().success());
+    send_credential_request(stdin);
 }
 
 fn has_gh() -> bool {
@@ -120,14 +137,7 @@ fn a_repositorys_own_credential_helper_is_dropped_and_a_failed_setup_runs_nothin
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn().unwrap();
-        use std::io::Write;
-        child.stdin.take().unwrap().write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").unwrap();
-        let out = child.wait_with_output().unwrap();
-        (
-            out.status.success(),
-            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
-        )
+        answer_credential_request(&mut cmd)
     };
     let (ok, shown) = in_repo(&["git", "credential", "fill"], "");
     assert!(!ok && !shown.contains(PERSONAL), "{shown}");
@@ -636,14 +646,7 @@ fn shell_command(home: &Path, shell: &Value, program: &str, args: &[&str]) -> (b
         cmd.env(e["name"].as_str().unwrap(), e["value"].as_str().unwrap());
     }
     cmd.args(args).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().unwrap();
-    use std::io::Write;
-    let request = b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
-    if let Err(e) = child.stdin.take().unwrap().write_all(request) {
-        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
-    }
-    let out = child.wait_with_output().unwrap();
-    (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    answer_credential_request(&mut cmd)
 }
 
 #[test]
