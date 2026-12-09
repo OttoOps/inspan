@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::github_app::REVIEWER_ENV;
 
+mod claude;
 mod codex;
 pub use codex::{CodexHost, installed_cmd, installed_shells};
 
@@ -66,6 +67,7 @@ pub fn variables(state_dir: &Path) -> Vec<(String, String)> {
     vars.push((GH_CONFIG_DIR.into(), gh_config_dir(state_dir).to_string_lossy().into_owned()));
     vars.push((GIT_CONFIG_GLOBAL.into(), git_config_global(state_dir).to_string_lossy().into_owned()));
     vars.push((ZDOTDIR.into(), zdotdir(state_dir).to_string_lossy().into_owned()));
+    vars.push((claude::PLUGIN_DIRS.into(), String::new()));
     vars.extend(FIXED.iter().map(|(k, v)| (k.to_string(), v.to_string())));
     vars
 }
@@ -164,6 +166,10 @@ fn git_helpers(config: &Path) -> Option<Vec<String>> {
     )
 }
 
+fn is_secret(entry: &Value) -> bool {
+    entry["secret"].is_object() || entry["sensitive"] == json!(true) || entry["valueRedacted"] == json!(true)
+}
+
 pub fn leak(environment: &Value) -> Option<String> {
     judge(environment)
 }
@@ -178,12 +184,7 @@ fn judge(environment: &Value) -> Option<String> {
     }
     let entry =
         |name: &str| entries.iter().find(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == variable_key(name)));
-    let value = |name: &str| {
-        entry(name).and_then(|e| {
-            let secret = e["secret"].is_object() || e["sensitive"] == json!(true) || e["valueRedacted"] == json!(true);
-            if secret { None } else { e["value"].as_str() }
-        })
-    };
+    let value = |name: &str| entry(name).and_then(|e| if is_secret(e) { None } else { e["value"].as_str() });
     for name in BLANKED {
         if value(name) != Some("") {
             return Some(format!("{name} is not set to empty"));
@@ -365,6 +366,14 @@ pub fn runs_codex(program: &str) -> bool {
     Path::new(program).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("codex"))
 }
 
+pub fn runs_claude(program: &str) -> bool {
+    Path::new(program).file_stem().is_some_and(|s| s.eq_ignore_ascii_case("claude"))
+}
+
+pub fn claude_cli_args() -> [String; 2] {
+    claude::cli_args()
+}
+
 pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &CodexHost) -> Option<String> {
     let environment = t3_environment(state_dir);
     let started = Some(PathBuf::from(program))
@@ -378,6 +387,9 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
         .and_then(|p| std::path::absolute(p).ok())
         .map(|p| p.to_string_lossy().into_owned());
     let host = &CodexHost { shells: codex::with_shells(host.shells.clone(), started.iter().collect()), ..host.clone() };
+    if runs_claude(program) {
+        return claude::command_refusal(args, &environment, host).or_else(|| startup_change(&environment, host, true));
+    }
     if !runs_codex(program) {
         return startup_change(&environment, host, true);
     }
@@ -443,6 +455,7 @@ fn windows_launch_unknown(environment: &Value, host: &CodexHost) -> Option<Strin
     ))
 }
 const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
+const CLAUDE_DRIVER: &str = "claudeAgent";
 
 fn effective_config(instance: &Value, policy: &Value) -> Value {
     let driver = instance["driver"].as_str().unwrap_or_default();
@@ -459,11 +472,12 @@ fn effective_config(instance: &Value, policy: &Value) -> Value {
     } else if pin.is_object() && pin["locked"] == json!(true) {
         owned.extend(["binaryPath", "launchArgs"].into_iter().filter(|f| pin.get(f).is_some()));
         owned.push("setupMode");
+        let home_variable = if driver == CLAUDE_DRIVER { claude::CONFIG_DIR } else { "CODEX_HOME" };
         let home_locked = pin["environment"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == variable_key("CODEX_HOME")));
+            .any(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == variable_key(home_variable)));
         if home_locked {
             owned.extend(["homePath", "shadowHomePath"]);
         }
@@ -490,10 +504,15 @@ pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<Str
     if let Some(why) = leak(&environment) {
         return Some(why);
     }
+    let config = effective_config(instance, policy);
+    if instance["driver"].as_str() == Some(CLAUDE_DRIVER) {
+        return claude::refusal(&config, &environment, host)
+            .or_else(|| windows_launch_unknown(&environment, host))
+            .or_else(|| startup_change(&environment, host, true));
+    }
     if instance["driver"].as_str() != Some("codex") {
         return windows_launch_unknown(&environment, host).or_else(|| startup_change(&environment, host, true));
     }
-    let config = effective_config(instance, policy);
     match codex::shell_environment(&config, &environment, !policy.is_null(), host) {
         Err(why) => Some(why),
         Ok(shell) => pin_refusal(&shell, FILE_PINNED)
@@ -793,7 +812,7 @@ pub fn screen(
     (free, refused)
 }
 
-pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, and a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints; on Windows, inspan accepts no Codex reviewer, so use a Claude Code instance there";
+pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints, and a Claude Code instance also the launch argument `--setting-sources user` and a Claude home with no hooks or plugins; on Windows, inspan accepts no Codex reviewer, so use a Claude Code instance there";
 
 #[cfg(test)]
 mod tests {

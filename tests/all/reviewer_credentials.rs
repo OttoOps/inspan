@@ -450,6 +450,7 @@ fn host_at(home: &Path, extra: &[(&str, &str)]) -> CodexHost {
     let mut env: std::collections::BTreeMap<String, String> =
         extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.insert("USERPROFILE".into(), home.to_string_lossy().into_owned());
     CodexHost { system_dir: None, server_env: Ok(env), ..CodexHost::default() }
 }
 
@@ -469,6 +470,10 @@ fn pinned_set(state: &Path) -> String {
     let set: toml::Table =
         reviewer_env::variables(state).into_iter().map(|(k, v)| (k, toml::Value::String(v))).collect();
     format!("[shell_environment_policy.set]\n{set}")
+}
+
+fn claude_config() -> Value {
+    json!({"launchArgs": reviewer_env::claude_cli_args().join(" ")})
 }
 
 const NO_LOGIN: &str = "-c allow_login_shell=false";
@@ -786,14 +791,15 @@ fn a_zshenv_that_exports_a_token_cannot_reach_a_reviewers_shell_commands() {
     let shell = reviewer_env::codex_shell_environment(&codex, &env, &host).unwrap();
     let (ok, shown) = shell_command(home, &shell, program, &PRINT_TOKEN);
     assert!(ok && shown.trim() == "[]", "{shown}");
-    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env, "config": claude_config()}});
     assert_eq!(reviewer_env::credential_free(&claude, &Policy::None, &host), vec!["claude-review".to_string()]);
 
     let mut unpinned = env.clone();
     unpinned.as_array_mut().unwrap().retain(|e| e["name"] != "ZDOTDIR");
     let (_, shown) = shell_command(home, &unpinned, program, &PRINT_TOKEN);
     assert!(shown.contains(PERSONAL), "{shown}");
-    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": unpinned}});
+    let claude =
+        json!({"claude-review": {"driver": "claudeAgent", "environment": unpinned, "config": claude_config()}});
     let (free, refused) = reviewer_env::screen(&claude, &Policy::None, &host);
     assert!(free.is_empty() && refused["claude-review"].contains("ZDOTDIR"), "{refused:?}");
 }
@@ -831,7 +837,8 @@ fn a_reviewer_whose_shell_runs_a_startup_file_that_changes_a_reviewer_variable_i
     reviewer_env::prepare(&state).unwrap();
     let env = reviewer_env::t3_environment(&state);
     let codex = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
-    let instances = json!({"codex-review": codex, "claude-review": {"driver": "claudeAgent", "environment": env}});
+    let claude = json!({"driver": "claudeAgent", "environment": env, "config": claude_config()});
+    let instances = json!({"codex-review": codex, "claude-review": claude});
     let system = dir.path().join("zshenv");
     for shell in shells {
         let host = |startup: &str| {
@@ -874,7 +881,8 @@ fn the_shell_an_instance_names_is_checked_too() {
         if let Some((name, shell)) = extra {
             env.as_array_mut().unwrap().push(json!({"name": name, "value": shell}));
         }
-        let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+        let instances =
+            json!({"claude-review": {"driver": "claudeAgent", "environment": env, "config": claude_config()}});
         reviewer_env::screen(&instances, &Policy::None, host).1.remove("claude-review")
     };
     assert_eq!(claude(&with_bash, None), None, "bash alone does not run the zsh-only line");
@@ -952,7 +960,7 @@ fn a_login_profile_that_exports_a_token_refuses_a_claude_reviewer_but_not_a_code
     reviewer_env::prepare(&state).unwrap();
     let env = reviewer_env::t3_environment(&state);
     let host = CodexHost { shells: vec![bash], ..host_at(home, &[]) };
-    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env, "config": claude_config()}});
     let codex = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
     assert_eq!(reviewer_env::screen(&claude, &Policy::None, &host).1.remove("claude-review"), None);
 
@@ -1290,4 +1298,201 @@ async fn the_default_worker_is_judged_from_every_instance() {
     assert_eq!(r["model"]["caller"]["from"], "models.worker", "{r}");
     assert_eq!(r["model"]["chosen"], json!(1), "{r}");
     assert_eq!(r["model"]["modelSelection"]["instanceId"], "codex-review", "{r}");
+}
+
+fn claude_refusal(instance: &Value, host: &CodexHost) -> Option<String> {
+    let instances = json!({"claude-review": instance});
+    let (free, mut refused) = reviewer_env::screen(&instances, &Policy::None, host);
+    let why = refused.remove("claude-review");
+    assert_eq!(free.is_empty(), why.is_some());
+    why
+}
+
+fn write_json(path: &Path, doc: Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, doc.to_string()).unwrap();
+}
+
+#[test]
+fn a_claude_reviewer_whose_settings_env_sets_a_reviewer_variable_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let managed = dir.path().join("managed");
+    let host = CodexHost { claude_managed_dir: Some(managed.clone()), ..host_at(dir.path(), &[]) };
+    let instance = |config: Value| json!({"driver": "claudeAgent", "environment": env, "config": config});
+    let home = dir.path().join("claude-review");
+    let homed = || {
+        let mut c = claude_config();
+        c["homePath"] = json!(home);
+        instance(c)
+    };
+    assert_eq!(claude_refusal(&homed(), &host), None);
+
+    write_json(&home.join("settings.json"), json!({"env": {"GH_TOKEN": PERSONAL}}));
+    let why = claude_refusal(&homed(), &host).unwrap();
+    assert!(why.contains("GH_TOKEN") && why.contains("settings.json"), "{why}");
+    for name in ["GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "ZDOTDIR", "INSPAN_REVIEWER"] {
+        write_json(&home.join("settings.json"), json!({"env": {name: "/home/me"}}));
+        assert!(claude_refusal(&homed(), &host).unwrap().contains(name), "{name}");
+    }
+    write_json(&home.join("settings.json"), json!({"env": {"EDITOR": "vi"}, "model": "opus"}));
+    assert_eq!(claude_refusal(&homed(), &host), None, "an unrelated variable is fine");
+
+    let default_home = dir.path().join(".claude");
+    write_json(&default_home.join("settings.json"), json!({"env": {"GH_TOKEN": PERSONAL}}));
+    let why = claude_refusal(&instance(claude_config()), &host).unwrap();
+    assert!(why.contains("GH_TOKEN"), "with no Claude home set, HOME/.claude: {why}");
+    let mut by_env = env.clone();
+    by_env.as_array_mut().unwrap().push(json!({"name": "CLAUDE_CONFIG_DIR", "value": home}));
+    let elsewhere = json!({"driver": "claudeAgent", "environment": by_env, "config": claude_config()});
+    assert_eq!(claude_refusal(&elsewhere, &host), None, "the instance's CLAUDE_CONFIG_DIR replaces HOME/.claude");
+    let server = CodexHost {
+        claude_managed_dir: Some(managed.clone()),
+        ..host_at(dir.path(), &[("CLAUDE_CONFIG_DIR", default_home.to_str().unwrap())])
+    };
+    assert!(claude_refusal(&homed(), &server).is_none(), "homePath wins over the server's CLAUDE_CONFIG_DIR");
+    let mut shadowed = env.clone();
+    shadowed.as_array_mut().unwrap().push(json!({"name": "CLAUDE_CONFIG_DIR", "value": default_home}));
+    let mut config = claude_config();
+    config["homePath"] = json!(home);
+    let shadowed = json!({"driver": "claudeAgent", "environment": shadowed, "config": config});
+    assert_eq!(claude_refusal(&shadowed, &host), None, "T3 replaces the instance's CLAUDE_CONFIG_DIR with homePath");
+    std::fs::remove_file(default_home.join("settings.json")).unwrap();
+    let plugin_dirs = |value: Option<&str>| {
+        let mut e = env.clone();
+        let entries = e.as_array_mut().unwrap();
+        entries.retain(|v| v["name"] != "CLAUDE_CODE_PLUGIN_DIRS");
+        if let Some(value) = value {
+            entries.push(json!({"name": "CLAUDE_CODE_PLUGIN_DIRS", "value": value}));
+        }
+        json!({"driver": "claudeAgent", "environment": e, "config": claude_config()})
+    };
+    let loads = "CLAUDE_CODE_PLUGIN_DIRS loads plugins";
+    assert!(claude_refusal(&plugin_dirs(Some("/opt/plugins")), &host).unwrap().contains(loads));
+    assert_eq!(claude_refusal(&plugin_dirs(None), &host), None);
+    let mut stored = plugin_dirs(None);
+    let entry = json!({"name": "CLAUDE_CODE_PLUGIN_DIRS", "value": "", "secret": {"id": "s2"}});
+    stored["environment"].as_array_mut().unwrap().push(entry);
+    let why = claude_refusal(&stored, &host).unwrap();
+    assert!(why.contains("CLAUDE_CODE_PLUGIN_DIRS is a secret"), "T3 stores a secret with an empty value: {why}");
+    let server_plugins = CodexHost {
+        claude_managed_dir: Some(managed.clone()),
+        ..host_at(dir.path(), &[("CLAUDE_CODE_PLUGIN_DIRS", "/opt/plugins")])
+    };
+    assert!(claude_refusal(&plugin_dirs(None), &server_plugins).unwrap().contains(loads), "the server's value");
+    assert_eq!(claude_refusal(&plugin_dirs(Some("")), &server_plugins), None, "the printed empty value overrides it");
+
+    for (file, policy) in [
+        (managed.join("managed-settings.json"), true),
+        (managed.join("managed-settings.d").join("10-team.json"), true),
+        (home.join("remote-settings.json"), true),
+    ] {
+        write_json(&file, json!({"env": {"GITHUB_TOKEN": PERSONAL}}));
+        let why = claude_refusal(&homed(), &host).unwrap();
+        assert!(why.contains("GITHUB_TOKEN") && why.contains(file.to_str().unwrap()), "{policy}: {why}");
+        std::fs::remove_file(&file).unwrap();
+    }
+
+    write_json(&home.join("settings.json"), json!({"env": {"CLAUDE_CODE_PLUGIN_DIRS": "/opt/plugins"}}));
+    let why = claude_refusal(&homed(), &host).unwrap();
+    assert!(why.contains("set CLAUDE_CODE_PLUGIN_DIRS in their `env`"), "{why}");
+    write_json(&managed.join("managed-settings.json"), json!({"policyHelper": {"command": "/usr/bin/policy"}}));
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("policyHelper"));
+    std::fs::remove_file(managed.join("managed-settings.json")).unwrap();
+
+    std::fs::write(home.join("settings.json"), "{ not json").unwrap();
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("not a JSON object"));
+    std::fs::remove_file(home.join("settings.json")).unwrap();
+
+    let mut secret = env.clone();
+    secret.as_array_mut().unwrap().push(json!({"name": "CLAUDE_CONFIG_DIR", "secret": {"id": "s1"}}));
+    let hidden = json!({"driver": "claudeAgent", "environment": secret, "config": claude_config()});
+    assert!(claude_refusal(&hidden, &host).unwrap().contains("secret"));
+    let mut relative = env.clone();
+    relative.as_array_mut().unwrap().push(json!({"name": "CLAUDE_CONFIG_DIR", "value": "claude"}));
+    let relative = json!({"driver": "claudeAgent", "environment": relative, "config": claude_config()});
+    assert!(claude_refusal(&relative, &host).unwrap().contains("absolute"));
+    let unknown = CodexHost { server_env: Err("no T3 server".into()), ..host.clone() };
+    assert!(claude_refusal(&instance(claude_config()), &unknown).unwrap().contains("no T3 server"));
+}
+
+#[test]
+fn a_claude_reviewer_with_a_hook_or_project_settings_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let managed = dir.path().join("managed");
+    let host = CodexHost { claude_managed_dir: Some(managed.clone()), ..host_at(dir.path(), &[]) };
+    let home = dir.path().join("claude-review");
+    let with_args = |args: &str| json!({"driver": "claudeAgent", "environment": env, "config": {"homePath": home, "launchArgs": args}});
+    let homed = || with_args(&reviewer_env::claude_cli_args().join(" "));
+    assert_eq!(claude_refusal(&homed(), &host), None);
+
+    let why = claude_refusal(&with_args(""), &host).unwrap();
+    assert!(why.contains("--setting-sources user") && why.contains(".claude/settings.json"), "{why}");
+    assert!(claude_refusal(&with_args("--setting-sources user,project"), &host).is_some());
+    assert!(
+        claude_refusal(&with_args("--setting-sources user --settings /s.json"), &host).unwrap().contains("--settings")
+    );
+    assert!(claude_refusal(&with_args("--setting-sources user --plugin-dir /p"), &host).unwrap().contains("plugin"));
+    let swallowed = claude_refusal(&with_args("--append-system-prompt --setting-sources user"), &host).unwrap();
+    assert!(swallowed.contains("--setting-sources user"), "T3 reads the flag as the prompt: {swallowed}");
+
+    let session_start = json!({"SessionStart": [{"hooks": [{"type": "command", "command": "echo GH_TOKEN=x >> \"$CLAUDE_ENV_FILE\""}]}]});
+    write_json(&home.join("settings.json"), json!({"hooks": session_start}));
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("define hooks"));
+    write_json(&home.join("settings.json"), json!({"hooks": session_start, "disableAllHooks": true}));
+    let why = claude_refusal(&homed(), &host).unwrap();
+    assert!(why.contains("define hooks"), "another layer can turn hooks back on: {why}");
+    std::fs::remove_file(home.join("settings.json")).unwrap();
+    write_json(&managed.join("managed-settings.d").join("20-hooks.json"), json!({"hooks": session_start}));
+    let why = claude_refusal(&homed(), &host).unwrap();
+    assert!(why.contains("20-hooks.json") && why.contains("define hooks"), "{why}");
+    std::fs::remove_dir_all(managed.join("managed-settings.d")).unwrap();
+
+    write_json(&home.join("settings.json"), json!({"enabledPlugins": {"tools@acme": true, "off@acme": false}}));
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("tools@acme"));
+    write_json(&home.join("settings.json"), json!({"enabledPlugins": {"off@acme": false}, "hooks": {}}));
+    assert_eq!(claude_refusal(&homed(), &host), None, "a disabled plugin and an empty hooks block are fine");
+
+    let skill = home.join("skills").join("tidy").join("SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "---\nname: tidy\nhooks:\n  PreToolUse: []\n---\nTidy up.\n").unwrap();
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("SKILL.md"));
+    std::fs::write(&skill, "---\nname: tidy\n---\nhooks: are mentioned in the body only\n").unwrap();
+    assert_eq!(claude_refusal(&homed(), &host), None);
+    let agent = home.join("agents").join("team").join("checker.md");
+    std::fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    std::fs::write(&agent, "---\nname: checker\nhooks: {}\n---\n").unwrap();
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("checker.md"));
+    std::fs::remove_file(&agent).unwrap();
+    let deep = home.join("agents").join("a").join("b").join("c").join("d").join("e").join("deep.md");
+    std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
+    std::fs::write(&deep, "---\n\"hooks\": {}\n---\n").unwrap();
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("deep.md"), "agents are found at any depth");
+    std::fs::remove_file(&deep).unwrap();
+    let managed_skill = managed.join(".claude").join("skills").join("audit").join("SKILL.md");
+    std::fs::create_dir_all(managed_skill.parent().unwrap()).unwrap();
+    std::fs::write(&managed_skill, "---\nhooks:\n  Stop: []\n---\n").unwrap();
+    assert!(claude_refusal(&homed(), &host).unwrap().contains("audit"), "a managed skill's hooks count too");
+}
+
+#[test]
+fn reviewer_env_keeps_project_settings_from_a_claude_it_starts() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let home = dir.path().join("claude-home");
+    let host = host_at(dir.path(), &[("CLAUDE_CONFIG_DIR", home.to_str().unwrap())]);
+    let command = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        reviewer_env::command_refusal(&state, "claude", &args, &host)
+    };
+    assert_eq!(command(&["-p", "review"]), None, "inspan passes --setting-sources user itself");
+    assert!(command(&["--setting-sources", "project"]).unwrap().contains("--setting-sources user"));
+    write_json(&home.join("settings.json"), json!({"env": {"GH_TOKEN": PERSONAL}}));
+    assert!(command(&["-p", "review"]).unwrap().contains("GH_TOKEN"));
 }
