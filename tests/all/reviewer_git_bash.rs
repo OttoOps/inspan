@@ -21,6 +21,7 @@ fn host_at(home: &Path, extra: &[(&str, &str)]) -> CodexHost {
     let mut env: std::collections::BTreeMap<String, String> =
         extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    env.insert("USERPROFILE".into(), home.to_string_lossy().into_owned());
     CodexHost { system_dir: None, server_env: Ok(env), ..CodexHost::default() }
 }
 
@@ -30,12 +31,16 @@ fn prepared(dir: &Path) -> PathBuf {
     state
 }
 
+fn claude_config() -> Value {
+    json!({"launchArgs": reviewer_env::claude_cli_args().join(" ")})
+}
+
 fn claude_refusal(state: &Path, host: &CodexHost, extra: &[(&str, &Path)]) -> Option<String> {
     let mut env = reviewer_env::t3_environment(state);
     for (name, value) in extra {
         env.as_array_mut().unwrap().push(json!({"name": name, "value": value}));
     }
-    let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+    let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": env, "config": claude_config()}});
     reviewer_env::screen(&instances, &Policy::None, host).1.remove("claude-review")
 }
 
@@ -88,7 +93,8 @@ fn a_windows_reviewer_whose_git_bash_runs_a_startup_file_that_exports_a_token_is
     for e in lower.as_array_mut().unwrap() {
         e["name"] = json!(e["name"].as_str().unwrap().to_ascii_lowercase());
     }
-    let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": lower}});
+    let instances =
+        json!({"claude-review": {"driver": "claudeAgent", "environment": lower, "config": claude_config()}});
     let refused = reviewer_env::screen(&instances, &Policy::None, &host("echo welcome\n")).1;
     assert_eq!(refused.get("claude-review"), None, "T3 hands Windows names on in upper case");
     for startup in [
