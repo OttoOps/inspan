@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, gateCards, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
 
 const NEEDS_INIT = "Resize Needs you and Initiatives";
 const INIT_ROW = "Resize Initiatives and Issues in progress, PRs in progress";
@@ -217,7 +217,7 @@ test("a hidden pane keeps its scroll while another is maximized", async ({ page 
 
 test.describe("workspace sidebar", () => {
   test.beforeEach(async ({ page }) => {
-    await page.getByRole("button", { name: "Layout: dispatch" }).click();
+    await pickLayout(page, "workspace");
     await expect(page.getByRole("navigation", { name: "Workspace" })).toBeVisible();
   });
 

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, gateCards, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, gateCards, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 let layouts = new FakeLayouts();
@@ -211,7 +211,7 @@ test.describe("desktop", () => {
   test("the Workspace sidebar highlight follows the tab shown in a stack", async ({ page }) => {
     await open(page);
     await ready(page);
-    await page.getByRole("button", { name: "Layout: dispatch" }).click();
+    await pickLayout(page, "workspace");
     const nav = page.getByRole("navigation", { name: "Workspace" });
     await expect(nav).toBeVisible();
     await editLayout(page);

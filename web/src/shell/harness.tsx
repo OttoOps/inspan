@@ -55,7 +55,7 @@ export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
 
 export function memoryStorage(entries: Record<string, string> = {}): PrefStorage & { data: Map<string, string> } {
   const data = new Map(Object.entries(entries));
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 }
 
 export function renderWithStore(ui: ReactNode, opts: { flow?: FlowView; api?: Partial<BoardApi> } = {}) {

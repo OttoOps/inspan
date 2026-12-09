@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, serverSkin, themeColor, type PrefStorage } from "./prefs";
+import { applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, serverSkin, themeColor, withPatch, type PrefStorage } from "./prefs";
 
 function memory(seed: Record<string, string> = {}): PrefStorage & { data: Record<string, string> } {
   const data = { ...seed };
-  return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
+  return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v), removeItem: (k) => void delete data[k] };
 }
 
 describe("prefs", () => {
   it("defaults to the dark Dispatch skin at comfortable density, icons without text labels", () => {
-    expect(loadPrefs(memory())).toEqual({ theme: "dark", density: "comfortable", skin: "dispatch", labels: false });
+    expect(loadPrefs(memory())).toEqual({ theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false });
   });
 
   it("reads the keys the live board writes", () => {
     const storage = memory({ [PREF_KEYS.theme]: "light", [PREF_KEYS.density]: "compact", [PREF_KEYS.skin]: "workspace", [PREF_KEYS.labels]: "on" });
-    expect(loadPrefs(storage)).toEqual({ theme: "light", density: "compact", skin: "workspace", labels: true });
+    expect(loadPrefs(storage)).toEqual({ theme: "light", density: "compact", skin: "workspace", layout: "workspace", labels: true });
   });
 
   it("stores text labels on and off, and reads them back", () => {
@@ -35,9 +35,13 @@ describe("prefs", () => {
       setItem: () => {
         throw new Error("denied");
       },
+      removeItem: () => {
+        throw new Error("denied");
+      },
     };
     expect(loadPrefs(broken).theme).toBe("dark");
     expect(() => savePrefs(broken, loadPrefs(null))).not.toThrow();
+    expect(() => savePrefs(broken, { layout: null })).not.toThrow();
   });
 
   it("follows the system only when asked to", () => {
@@ -49,9 +53,9 @@ describe("prefs", () => {
 
   it("sets the theme, skin, density and labels attributes the tokens key on", () => {
     const root = document.createElement("html");
-    applyPrefs(root, { theme: "light", density: "compact", skin: "workspace", labels: true }, true);
+    applyPrefs(root, { theme: "light", density: "compact", skin: "workspace", layout: "workspace", labels: true }, true);
     expect(root.dataset).toMatchObject({ theme: "light", layout: "workspace", density: "compact", labels: "on" });
-    applyPrefs(root, { theme: "system", density: "comfortable", skin: "dispatch", labels: false }, true);
+    applyPrefs(root, { theme: "system", density: "comfortable", skin: "dispatch", layout: null, labels: false }, true);
     expect(root.dataset.theme).toBe("dark");
     expect(root.dataset.layout).toBe("dispatch");
     expect(root.hasAttribute("data-density")).toBe(false);
@@ -66,6 +70,25 @@ describe("prefs", () => {
     expect(storage.data).toEqual({ [PREF_KEYS.theme]: "light" });
   });
 
+  it("keeps a stored layout as this browser's pick, and clearing it drops the key", () => {
+    const storage = memory({ [PREF_KEYS.skin]: "dispatch" });
+    expect(loadPrefs(storage, "workspace")).toMatchObject({ skin: "dispatch", layout: "dispatch" });
+    expect(loadPrefs(memory({ [PREF_KEYS.skin]: "bogus" }), "workspace")).toMatchObject({ skin: "workspace", layout: null });
+    savePrefs(storage, { layout: "workspace" });
+    expect(storage.data).toEqual({ [PREF_KEYS.skin]: "workspace" });
+    savePrefs(storage, { layout: null });
+    expect(storage.data).toEqual({});
+    expect(loadPrefs(storage, "workspace")).toMatchObject({ skin: "workspace", layout: null });
+  });
+
+  it("derives the shown layout from the pick, falling back to the server's", () => {
+    const start = loadPrefs(memory(), "workspace");
+    const picked = withPatch(start, { layout: "dispatch" }, "workspace");
+    expect(picked).toMatchObject({ skin: "dispatch", layout: "dispatch" });
+    expect(withPatch(picked, { layout: null }, "workspace")).toMatchObject({ skin: "workspace", layout: null });
+    expect(withPatch(picked, { density: "compact" }, "workspace")).toMatchObject({ skin: "dispatch", layout: "dispatch", density: "compact" });
+  });
+
   it("reads the server's layout from the page", () => {
     const doc = document.implementation.createHTMLDocument();
     expect(serverSkin(doc)).toBe("dispatch");
@@ -78,7 +101,7 @@ describe("prefs", () => {
   it("sets the browser theme color for the theme and skin", () => {
     const doc = document.implementation.createHTMLDocument();
     doc.head.innerHTML = '<meta name="theme-color" content="#000000">';
-    applyPrefs(doc.documentElement, { theme: "light", density: "comfortable", skin: "workspace", labels: false }, true);
+    applyPrefs(doc.documentElement, { theme: "light", density: "comfortable", skin: "workspace", layout: "workspace", labels: false }, true);
     expect(doc.querySelector('meta[name="theme-color"]')?.getAttribute("content")).toBe("#ffffff");
     expect(themeColor(true, "dispatch")).toBe("#131c2b");
     expect(themeColor(false, "dispatch")).toBe("#182232");

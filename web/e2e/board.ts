@@ -124,6 +124,20 @@ export class FakeLayouts {
   }
 }
 
+export async function pickLayout(page: Page, layout: "" | "dispatch" | "workspace"): Promise<void> {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const region = dialog.getByRole("region", { name: "This browser" });
+  const tab = dialog.getByRole("tab", { name: "This browser" });
+  const section = dialog.getByRole("combobox", { name: "Settings section" });
+  await expect(region.or(tab).or(section).first()).toBeVisible();
+  if (await tab.isVisible()) await tab.click();
+  else if (await section.isVisible()) await section.selectOption("browser");
+  await dialog.getByRole("combobox", { name: "Layout" }).selectOption(layout);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+}
+
 export async function serveLayouts(page: Page, layouts = new FakeLayouts()): Promise<FakeLayouts> {
   await page.route(/\/api\/board\/layouts/, (route) => layouts.handle(route));
   return layouts;

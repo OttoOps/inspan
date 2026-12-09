@@ -5,6 +5,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
 import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
 import { FieldErrors } from "./fields";
+import { BrowserPrefs } from "./BrowserPrefs";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
 import { ModelPickers } from "./ModelPickers";
@@ -44,6 +45,8 @@ export function SettingsDialog() {
   const notesBox = useRef<HTMLDivElement>(null);
   const notesFocus = useRef(false);
   const confirmFrom = useRef<Element | null>(null);
+  const browserFocus = useRef<string | null>(null);
+  const refocus = useRef<string | null>(null);
   const [m] = useState(
     () =>
       new ConfModel({
@@ -104,9 +107,27 @@ export function SettingsDialog() {
 
   const picker = settings.picker;
   useLayoutEffect(() => {
-    if (settings.open && full && !m.isOpen) m.open(picker);
-    else if (!settings.open && m.isOpen) m.closed();
+    if (!settings.open) browserFocus.current = null;
+    if (settings.open && full && !m.isOpen) {
+      m.open(picker);
+      const kept = browserFocus.current;
+      browserFocus.current = null;
+      if (kept) {
+        m.showSection("browser");
+        m.focusReq = null;
+        refocus.current = kept;
+      }
+    } else if (!settings.open && m.isOpen) m.closed();
   }, [settings.open, full, picker, m]);
+
+  useLayoutEffect(() => {
+    const id = refocus.current;
+    if (!id || !settings.open) return;
+    const el = panels.current?.querySelector<HTMLElement>(`#${id}`);
+    if (!el) return;
+    el.focus();
+    if (document.activeElement === el) refocus.current = null;
+  });
 
   useLayoutEffect(() => {
     const req = m.focusReq;
@@ -255,7 +276,22 @@ export function SettingsDialog() {
     body = (
       <>
         {head}
-        <div id="settings-models" ref={hostFor(pickerHome)} />
+        <div id="settings-models">
+          <div ref={hostFor(pickerHome)} />
+          <section
+            className="conf-panel"
+            aria-labelledby="settings-browser-h"
+            onFocus={(e) => {
+              browserFocus.current = e.target.id || null;
+            }}
+            onBlur={(e) => {
+              if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) browserFocus.current = null;
+            }}
+          >
+            <h3 id="settings-browser-h">This browser</h3>
+            <BrowserPrefs />
+          </section>
+        </div>
       </>
     );
   } else if (open) {
@@ -349,6 +385,7 @@ export function SettingsDialog() {
                   </>
                 ) : null}
                 {sec === "workflow" ? <div ref={hostFor(flowHome)} /> : null}
+                {sec === "browser" ? <BrowserPrefs /> : null}
                 <div
                   key={m.builds[sec]}
                   className="conf-body"
@@ -358,7 +395,7 @@ export function SettingsDialog() {
                     else bodies.current.delete(sec);
                   }}
                 >
-                  {sec !== tab || sec === "workflow" ? null : m.draft ? (
+                  {sec !== tab || sec === "workflow" || sec === "browser" ? null : m.draft ? (
                     <Items m={m} items={sections.get(sec) ?? []} />
                   ) : (
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>

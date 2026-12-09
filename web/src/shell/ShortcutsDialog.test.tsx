@@ -29,7 +29,7 @@ async function renderApp(state = boardState({ cards: [card()] })) {
   store.start();
   render(
     <BoardStoreProvider store={store}>
-      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "workspace", labels: false }} storage={null} />
+      <App initialPrefs={{ theme: "dark", density: "comfortable", skin: "workspace", layout: "workspace", labels: false }} storage={null} />
     </BoardStoreProvider>,
   );
   await act(async () => sources.last().emit("state", state));
@@ -74,7 +74,13 @@ describe("the listed keys reach a handler", () => {
   const single = KEYS.flatMap(([k]) => (k === "j / k" ? ["j", "k"] : k.length === 1 ? [k] : []));
 
   it("covers the single keys", () => {
-    expect(single).toEqual(["j", "k", "l", "a", "t", "d", "[", "/", "r", "?"]);
+    expect(single).toEqual(["j", "k", "l", "a", "t", "[", "/", "r", "?"]);
+  });
+
+  it("leaves d unhandled now that density lives in Settings", async () => {
+    await renderApp();
+    expect(handled("d")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-density")).toBe(false);
   });
 
   it.each(single)("%s", async (key) => {
