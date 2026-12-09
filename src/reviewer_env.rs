@@ -389,14 +389,16 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
 }
 
 fn pin_refusal(shell: &codex::Shell, file_pinned: &str) -> Option<String> {
-    let why = judge(&shell.pinned)?;
-    Some(match judge(&shell.file_pinned) {
-        None => file_pinned.to_string(),
-        Some(_) => format!("{PINNED} {why}"),
-    })
+    match (judge(&shell.pinned), judge(&shell.file_pinned)) {
+        (None, None) => None,
+        (Some(_), None) => Some(file_pinned.to_string()),
+        (Some(why), Some(_)) => Some(format!("{PINNED} {why}")),
+        (None, Some(why)) => Some(format!("{OVERRIDDEN} {why}")),
+    }
 }
 
 const PINNED: &str = "its Codex shell_environment_policy does not pin the reviewer environment with `set` and `include_only` in its launch arguments, so its shell commands can lose it or get a login shell's exports instead:";
+const OVERRIDDEN: &str = "a Codex config file overrides a reviewer variable its launch arguments pin, as a `set` key that differs only in case does on Windows:";
 const FILE_PINNED: &str = "its Codex shell_environment_policy pins the reviewer environment, but not with both `set` and `include_only` in its launch arguments, and a trusted project's .codex/config.toml ranks above a config file, so it can undo a pin there; move the pins into the instance's launch arguments, as `inspan github-app reviewer-env --codex-args` prints them";
 const COMMAND_FILE_PINNED: &str = "the command's own arguments override the shell_environment_policy `set` or `include_only` that inspan passes ahead of them, and the pin left in a config file does not hold, since a trusted project's .codex/config.toml ranks above it; remove those arguments from the command";
 const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
@@ -656,3 +658,27 @@ pub fn screen(
 }
 
 pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, and a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_file_that_breaks_a_launch_pin_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        prepare(dir.path()).unwrap();
+        let pins: Vec<Value> =
+            variables(dir.path()).into_iter().map(|(name, value)| json!({"name": name, "value": value})).collect();
+        let broken: Vec<Value> = pins.iter().filter(|e| e["name"] != "GH_TOKEN").cloned().collect();
+        let shell = |pinned: &[Value], file_pinned: &[Value]| codex::Shell {
+            inherited: json!([]),
+            pinned: json!(pinned),
+            file_pinned: json!(file_pinned),
+            login: false,
+        };
+        assert_eq!(pin_refusal(&shell(&pins, &pins), FILE_PINNED), None);
+        let why = pin_refusal(&shell(&pins, &broken), FILE_PINNED).unwrap();
+        assert!(why.starts_with(OVERRIDDEN) && why.contains("GH_TOKEN"), "{why}");
+        assert_eq!(pin_refusal(&shell(&broken, &pins), FILE_PINNED).as_deref(), Some(FILE_PINNED));
+    }
+}
