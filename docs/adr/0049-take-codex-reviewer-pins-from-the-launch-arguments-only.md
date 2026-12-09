@@ -58,6 +58,10 @@ layer's `filters`.
 Without one in the launch arguments, a project could add an `include_only`
 that drops the pinned variables, so such an instance is refused too. An
 `exclude` runs before `set`, so it cannot drop a pinned variable.
+The merged policy from every layer inspan reads still has to pin the
+variables too, so a readable config file that overrides a launch pin, as a
+`set` key that differs only in case does on Windows, still refuses the
+instance.
 
 An instance whose merged policy pins the variables but whose launch
 arguments do not gets a refusal that says the pin must move into the launch
