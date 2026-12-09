@@ -284,11 +284,18 @@ impl Wf {
         let data = serde_json::to_string(&file).map_err(anyhow::Error::from)?;
         let at = self.now();
         let (created, rows) = self.store.board_theme_put(THEME, id, &data, &at, |rows| {
-            let stored = rows.iter().filter(|r| r.kind == THEME).count();
-            if !rows.iter().any(|r| r.kind == THEME && r.id == id) && stored >= MAX_THEMES {
+            if rows.iter().any(|r| r.kind == THEME && r.id == id) {
+                return Ok(());
+            }
+            if rows.iter().filter(|r| r.kind == THEME).count() >= MAX_THEMES {
                 return Err(invalid(format!("the board keeps at most {MAX_THEMES} themes")));
             }
-            Ok(())
+            match read_pick(rows) {
+                Some(pick) if pick.light == id || pick.dark == id => Err(invalid(format!(
+                    "the board's pick still names the deleted theme {id:?}; pick a theme again before saving it"
+                ))),
+                _ => Ok(()),
+            }
         })??;
         let sheet = sheet(&rows);
         let theme = StoredTheme { id: id.to_string(), name: file.name.clone(), file, updated_at: at };
@@ -300,7 +307,12 @@ impl Wf {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
-        let (deleted, rows) = self.store.board_theme_delete(THEME, id)?;
+        let (deleted, rows) = self.store.board_theme_delete(THEME, id, |deleted, rows| match read_pick(rows) {
+            Some(pick) if deleted && (pick.light == id || pick.dark == id) => {
+                Err(invalid(format!("{id:?} is the board's picked theme; pick another theme before deleting it")))
+            }
+            _ => Ok(()),
+        })??;
         if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
         }
@@ -324,7 +336,7 @@ impl Wf {
             _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
         };
         let Some(pick) = pick else {
-            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID)?;
+            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID, |_, _| Ok::<(), ThemeError>(()))??;
             let sheet = sheet(&rows);
             return Ok(ThemePicked { pick: None, active: sheet.active, rev: sheet.rev });
         };

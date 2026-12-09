@@ -94,7 +94,7 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
 
     let edited =
         json!({"version": 1, "name": "Harbor Night", "appearance": "dark", "canvas": "#101820", "accent": "#4ea1e8"});
-    let (code, again) = theme(&s, Method::PUT, "harbor-night", Some(edited), Some(&csrf)).await;
+    let (code, again) = theme(&s, Method::PUT, "harbor-night", Some(edited.clone()), Some(&csrf)).await;
     assert_eq!(code, 200, "{again}");
     let rev2 = again["rev"].as_str().unwrap().to_string();
     assert_ne!(rev2, rev);
@@ -114,11 +114,19 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
     assert_eq!(linen, "#1a1814");
     assert!(css.contains("--theme-canvas: #101820;") && css.contains("--theme-canvas: #f7f4ee;"), "{css}");
 
+    let (code, held) = theme(&s, Method::DELETE, "harbor-night", None, Some(&s.csrf())).await;
+    assert_eq!(code, 400, "{held}");
+    assert!(held["error"].as_str().unwrap().contains("pick another theme before deleting it"), "{held}");
+    assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), ["harbor-night"]);
+
+    let (code, _) = pick(&s, json!({"version": 1, "light": "linen", "dark": "workspace"})).await;
+    assert_eq!(code, 200);
     let (code, gone) = theme(&s, Method::DELETE, "harbor-night", None, Some(&s.csrf())).await;
     assert_eq!(code, 200, "{gone}");
-    assert_eq!(gone["active"], json!({"light": "linen", "dark": null}));
+    assert_eq!(gone["active"], json!({"light": "linen", "dark": "workspace"}));
+    assert_eq!(theme(&s, Method::PUT, "harbor-night", Some(edited), Some(&s.csrf())).await.0, 201);
     let css = sheet(&s, None).await.2;
-    assert!(!css.contains("data-theme=\"dark\"") && css.contains("--theme-canvas: #f7f4ee;"), "{css}");
+    assert!(!css.contains("#101820") && css.contains("--theme-canvas: #f7f4ee;"), "{css}");
 
     let (code, cleared) = pick(&s, json!({"version": 1, "theme": null})).await;
     assert_eq!((code, &cleared["pick"], &cleared["rev"]), (200, &Value::Null, &Value::Null));
@@ -290,6 +298,26 @@ async fn stored_themes_that_are_corrupt_are_discarded_and_never_painted() {
 }
 
 #[tokio::test]
+async fn a_pick_left_naming_a_deleted_theme_holds_its_id_until_a_new_pick() {
+    let s = start(H::new()).await;
+    let ghost = json!({"version": 1, "light": "linen", "dark": "ghost"}).to_string();
+    s.h.app.store.board_theme_put("pick", "active", &ghost, T0, |_| Ok::<(), ()>(())).unwrap().unwrap();
+    let (code, gone) = theme(&s, Method::DELETE, "ghost", None, Some(&s.csrf())).await;
+    assert_eq!(code, 404, "{gone}");
+
+    let (code, held) = theme(&s, Method::PUT, "ghost", Some(harbor_night()), Some(&s.csrf())).await;
+    assert_eq!(code, 400, "{held}");
+    assert!(held["error"].as_str().unwrap().contains("pick a theme again before saving it"), "{held}");
+    assert_eq!(s.get("/api/board/themes").await["themes"], json!([]));
+
+    let (code, _) = pick(&s, json!({"version": 1, "light": "linen", "dark": "workspace"})).await;
+    assert_eq!(code, 200);
+    let (code, saved) = theme(&s, Method::PUT, "ghost", Some(harbor_night()), Some(&s.csrf())).await;
+    assert_eq!(code, 201, "{saved}");
+    assert_eq!(saved["active"], json!({"light": "linen", "dark": "workspace"}));
+}
+
+#[tokio::test]
 async fn board_themes_follow_tailscale_auth_and_csrf() {
     let h = H::build(Vec::new(), tailscale_config(None, false));
     h.tailscale.set_host_login("alice@acme.example");
@@ -334,6 +362,11 @@ async fn board_themes_follow_tailscale_auth_and_csrf() {
         200
     );
     assert_eq!(status(send(Method::DELETE, path, "alice@acme.example", None, None).await.unwrap()), 403);
+    let clear = Some(json!({"version": 1, "theme": null}));
+    assert_eq!(
+        status(send(Method::PUT, "/api/board/theme", "alice@acme.example", Some(&csrf), clear).await.unwrap()),
+        200
+    );
     assert_eq!(status(send(Method::DELETE, path, "alice@acme.example", Some(&csrf), None).await.unwrap()), 200);
     let foreign = s
         .http
