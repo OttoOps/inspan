@@ -7,13 +7,20 @@
 .wf-sec:first-of-type { border-top: 0; padding-top: 0; }
 .wf-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-sm); flex-wrap: wrap; }
 .wf-sec-h h3 { font-size: 14px; line-height: 20px; font-weight: 600; }
+.wf-curs { display: grid; gap: 2px; justify-items: end; min-width: 0; }
 .wf-cur { font-size: 12px; line-height: 16px; color: var(--fg-2); overflow-wrap: anywhere; }
+
+.wf-sub { display: grid; gap: var(--sp-sm); margin-top: var(--sp-sm); padding-top: var(--sp-sm); border-top: 1px dashed var(--border); min-width: 0; }
+.wf-sub h4 { font-size: 13px; line-height: 18px; font-weight: 600; }
+.wf-rv { display: grid; gap: var(--sp-xs); padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); min-width: 0; }
+.wf-rv .wf-name { font-size: 12px; font-weight: 500; color: var(--fg-2); }
 
 .wf-fields { display: grid; gap: var(--sp-sm); min-width: 0; }
 .wf-field { display: grid; gap: var(--sp-xs); align-content: start; min-width: 0; }
 .wf-field label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-2); }
 .wf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--sp-sm); }
-@media (max-width: 540px) { .wf-grid { grid-template-columns: minmax(0, 1fr); } }
+.wf-grid-3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 540px) { .wf-grid, .wf-grid-3 { grid-template-columns: minmax(0, 1fr); } }
 
 .wf-box select, .wf-box input[type="text"], .wf-box textarea {
   min-width: 0; padding: 4px 8px; background: var(--surface); color: var(--fg);

@@ -14,7 +14,11 @@ import {
   options,
   overridesFor,
   payload,
+  reviewerModelChoice,
+  reviewerModelOf,
+  reviewerProviderChoice,
   rowErrors,
+  settleReviewer,
   seedMissing,
   setDeliveryForm,
   stepsSeed,
@@ -47,6 +51,7 @@ describe("drafts from slot data", () => {
   it("leaves unset slots empty and maps a set null reviewer to none", () => {
     expect(draftsFrom(data())).toEqual({
       review: "",
+      reviewer: [],
       passes: [],
       credentials: [],
       delivery: { form: "mode", mode: "merge", skill: "", json: JSON.stringify(stepsSeed("merge", ""), null, 2), jsonEdited: false },
@@ -68,6 +73,19 @@ describe("drafts from slot data", () => {
     expect(d.passes).toEqual(["a", "b"]);
     expect(d.credentials).toEqual([{ match: "expired", skill: "aws-sso-login" }, { match: "x", skill: "" }]);
     expect(d.delivery).toEqual({ form: "steps", mode: "merge", skill: "", json: JSON.stringify(steps, null, 2), jsonEdited: true });
+  });
+
+  it("opens a saved reviewer model, pool or list as ordered rows", () => {
+    const blank = { mode: "model", provider: "", model: "", effort: "", pool: "" };
+    const one = { provider: "codex", model: "gpt-6.2-sol", effort: "high" };
+    const rows = (value: JsonValue) => draftsFrom(data({ reviewer: { set: true, value, line: "" } })).reviewer;
+    expect(rows(one)).toEqual([{ ...blank, ...one }]);
+    expect(rows({ pool: "opus" })).toEqual([{ ...blank, mode: "pool", pool: "opus" }]);
+    expect(rows([{ model: "gpt-6.2-sol" }, { pool: "opus" }])).toEqual([
+      { ...blank, model: "gpt-6.2-sol" },
+      { ...blank, mode: "pool", pool: "opus" },
+    ]);
+    expect(rows(null)).toEqual([]);
   });
 
   it("seeds steps with a deploy step for tag-deploy", () => {
@@ -92,6 +110,33 @@ describe("payloads and problems", () => {
     expect(payload("delivery", { delivery: { ...all.delivery, mode: "tag-deploy", skill: "deploy" } })).toEqual({ mode: "tag-deploy", skill: "deploy" });
     expect(payload("delivery", { delivery: all.delivery })).toEqual({ mode: "merge" });
     expect(payload("delivery", { delivery: { ...all.delivery, form: "steps", json: '{"steps":[]}' } })).toEqual({ steps: [] });
+    const row = { mode: "model" as const, provider: "codex", model: "gpt-6.2-sol", effort: "", pool: "stale" };
+    expect(payload("reviewer", { reviewer: [row, { ...row, effort: "high" }, { ...row, mode: "pool", pool: "opus" }] })).toEqual([
+      { mode: "model", provider: "codex", model: "gpt-6.2-sol" },
+      { mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "high" },
+      { mode: "pool", pool: "opus" },
+    ]);
+    expect(payload("reviewer", { reviewer: [{ ...row, provider: "", effort: "high" }] })).toEqual([{ mode: "model", model: "gpt-6.2-sol", effort: "high" }]);
+  });
+
+  it("keeps a reviewer row on any instance while settling its model and effort", () => {
+    const d = {
+      providers: [
+        { id: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"], defaultEffort: "high" }] },
+        { id: "antigravity", models: [{ id: "gemini-4-neon", efforts: ["medium"], defaultEffort: "medium" }, { id: "gpt-6.2-sol", efforts: ["xhigh"], defaultEffort: "xhigh" }] },
+      ],
+      pools: [],
+    };
+    const blank = { mode: "model" as const, provider: "", model: "", effort: "", pool: "" };
+    expect(reviewerProviderChoice(d).options[0]).toEqual({ value: "", label: "Any instance with the model" });
+    expect(reviewerModelChoice(d, "").options.map((o) => o.value)).toEqual(["gpt-6.2-sol", "gemini-4-neon"]);
+    expect(settleReviewer(d, { ...blank, model: "gemini-4-neon", effort: "medium" })).toEqual({ ...blank, model: "gemini-4-neon", effort: "medium" });
+    expect(settleReviewer(d, { ...blank, model: "gone", effort: "max" })).toEqual({ ...blank, model: "gpt-6.2-sol" });
+    expect(settleReviewer(d, { ...blank, provider: "antigravity", model: "gpt-6.2-sol", effort: "xhigh" }).provider).toBe("antigravity");
+    expect(settleReviewer(d, { ...blank, model: "gpt-6.2-sol", effort: "xhigh" }).effort).toBe("xhigh");
+    expect(reviewerModelOf(d, "", "gpt-6.2-sol")).toEqual({ id: "gpt-6.2-sol", efforts: ["low", "high", "xhigh"], defaultEffort: null });
+    expect(reviewerModelOf(d, "", "gemini-4-neon")?.defaultEffort).toBe("medium");
+    expect(reviewerModelOf(d, "codex", "gpt-6.2-sol")?.efforts).toEqual(["low", "high"]);
   });
 
   it("names what blocks a save", () => {
@@ -101,6 +146,12 @@ describe("payloads and problems", () => {
     expect(draftProblem("delivery", { delivery: { ...all.delivery, mode: "tag-deploy" } })).toBe("Choose the deploy skill.");
     expect(draftProblem("delivery", { delivery: { ...all.delivery, form: "steps", json: "[]" } })).toBe("The delivery block must be a JSON object.");
     expect(draftProblem("passes", { passes: [] })).toBe("");
+    const row = { mode: "model" as const, provider: "codex", model: "gpt-6.2-sol", effort: "", pool: "" };
+    expect(draftProblem("reviewer", { reviewer: [] })).toBe("Add a reviewer model, or Clear to use the review skill's default.");
+    expect(draftProblem("reviewer", { reviewer: [row, { ...row, model: "" }] })).toBe("Give reviewer 2 a model.");
+    expect(draftProblem("reviewer", { reviewer: [{ ...row, provider: "" }] })).toBe("");
+    expect(draftProblem("reviewer", { reviewer: [{ ...row, mode: "pool" }] })).toBe("Give reviewer 1 a pool.");
+    expect(draftProblem("reviewer", { reviewer: [row, { ...row, mode: "pool", pool: "opus" }] })).toBe("");
   });
 
   it("reports unparsable JSON", () => {
@@ -147,6 +198,20 @@ describe("options and lines", () => {
     ]);
     expect(overridesFor(d, "passes")[1]).toEqual({ text: "x (o/x): user config sets a", bad: false });
   });
+
+  it("lists only the reviewer model's own repo overrides, without its line prefix", () => {
+    const d = data(
+      { reviewer: { set: false, value: null, line: "model reviewer: unset (the review skill's own default) [default]" } },
+      {
+        repoOverrides: [
+          { slot: null, source: "AGENTS.md", title: "web", repo: null, error: "bad table" },
+          { slot: "reviewer", source: ".inspan.json", title: "inspan", repo: "o/inspan", line: "model reviewer: pool opus [.inspan.json]" },
+        ],
+      },
+    );
+    expect(currentLine(d, "reviewer")).toBe("model reviewer: unset (the review skill's own default) [default]");
+    expect(overridesFor(d, "reviewer")).toEqual([{ text: "inspan (o/inspan): .inspan.json sets pool opus [.inspan.json]", bad: false }]);
+  });
 });
 
 describe("row errors", () => {
@@ -154,6 +219,11 @@ describe("row errors", () => {
     const msg = "workflow config invalid: config.json.credentials[0].match: bad regex; credentials[2]: unknown key; config.json.credentials[0].skill: missing";
     expect(rowErrors("credentials", msg)).toEqual({ 0: "bad regex; missing", 2: "unknown key" });
     expect(rowErrors("passes", msg)).toEqual({});
+  });
+
+  it("maps a reviewer entry error to its row", () => {
+    expect(rowErrors("reviewer", "reviewer 2: pool \"ghost\" is not defined")).toEqual({ 1: 'pool "ghost" is not defined' });
+    expect(rowErrors("reviewer", "list at least one reviewer model or pool")).toEqual({});
   });
 });
 

@@ -23,6 +23,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("HEAD", "/api/settings/workflow"),
     ("PUT", "/api/settings/workflow/review"),
     ("DELETE", "/api/settings/workflow/review"),
+    ("PUT", "/api/settings/workflow/reviewer"),
+    ("DELETE", "/api/settings/workflow/reviewer"),
 ];
 
 struct Board {

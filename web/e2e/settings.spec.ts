@@ -29,6 +29,12 @@ const WORKFLOW = {
     passes: { set: false, value: [], line: "passes: none" },
     credentials: { set: false, value: [], line: "credentials: none" },
     delivery: { set: false, value: "merge", line: "delivery: merge" },
+    reviewer: {
+      set: false,
+      value: null,
+      line: "model reviewer: unset (the review skill's own default) [default]",
+      skillDefault: "gpt-6.2-sol effort high on codex",
+    },
   },
   skills: [{ name: "code-review" }, { name: "sol-loop" }],
   repoOverrides: [],
@@ -107,11 +113,22 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await section(page, isMobile, "Workflow", "workflow");
   const review = dlg.getByRole("region", { name: "Review" });
   await review.getByRole("combobox", { name: "Reviewer" }).selectOption("sol-loop");
-  await review.getByRole("button", { name: "Save review" }).click();
+  await review.getByRole("button", { name: "Save review", exact: true }).click();
   await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/review")).toEqual({
     method: "PUT",
     path: "/api/settings/workflow/review",
     body: { value: "sol-loop" },
+  });
+
+  await expect(review.getByText("model reviewer: unset (the review skill's own default) [default]")).toBeVisible();
+  const reviewer = review.getByRole("group", { name: "Reviewer model" });
+  await reviewer.getByRole("button", { name: "Add reviewer" }).click();
+  await reviewer.getByRole("group", { name: "Reviewer 1" }).getByRole("combobox", { name: "Effort" }).selectOption("low");
+  await reviewer.getByRole("button", { name: "Save reviewer model" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/reviewer")).toEqual({
+    method: "PUT",
+    path: "/api/settings/workflow/reviewer",
+    body: { value: [{ mode: "model", provider: "codex-a", model: "gpt-5", effort: "low" }] },
   });
 
   await page.keyboard.press("Escape");

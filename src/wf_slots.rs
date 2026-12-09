@@ -119,6 +119,10 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    fn caller(&self) -> Caller {
+        Caller::thread(self.model.as_deref(), self.caller_driver.as_deref())
+    }
+
     fn view(&self) -> Value {
         json!({
             "instance": self.instance,
@@ -368,7 +372,7 @@ impl Wf {
         Caps::Got(scoped(&base))
     }
 
-    async fn caps_for(&self, r: &Resolved, only: Option<&[String]>) -> Caps {
+    pub(crate) async fn caps_for(&self, r: &Resolved, only: Option<&[String]>) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
@@ -455,9 +459,9 @@ impl Wf {
         }
     }
 
-    async fn choose_reviewers(
+    pub(crate) async fn choose_reviewers(
         &self,
-        ctx: &Ctx,
+        thread: &Caller,
         eff: &mut Value,
         caps: &Caps,
         worker_caps: &Caps,
@@ -470,7 +474,6 @@ impl Wf {
         if sets.is_empty() {
             return;
         }
-        let thread = Caller::thread(ctx.model.as_deref(), ctx.caller_driver.as_deref());
         let mut callers: Vec<Caller> = Vec::new();
         let mut names = BTreeSet::new();
         let mut searched = Searches::new();
@@ -495,7 +498,7 @@ impl Wf {
                 _ => Ok(()),
             };
             if can.is_ok() {
-                for c in callers.iter().chain([&thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
+                for c in callers.iter().chain([thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
                     let key = (name.clone(), c.family.clone(), c.driver.clone());
                     if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
                         let refused = self.could_pick(name, c.driver.as_deref(), c.family.as_deref(), only).await;
@@ -518,7 +521,7 @@ impl Wf {
                 return;
             }
             let worker = workers.next().unwrap_or_default();
-            let who = if thread.family.is_some() || thread.driver.is_some() { &thread } else { &worker };
+            let who = if thread.family.is_some() || thread.driver.is_some() { thread } else { &worker };
             let entry = &mut models[slots::REVIEWER_ROLE];
             let mut against_worker = entry.clone();
             slots::choose_reviewer(&mut against_worker, &worker, caps, &look);
@@ -576,7 +579,7 @@ impl Wf {
                     .await?;
                 let caps = self.caps_for(&r, None).await;
                 let mut v = r.all_with(&caps, active.as_ref());
-                self.choose_reviewers(&ctx, &mut v, &caps, &caps, None).await;
+                self.choose_reviewers(&ctx.caller(), &mut v, &caps, &caps, None).await;
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -630,7 +633,7 @@ impl Wf {
                     eff["models"]["worker"] = whole["worker"].take();
                 }
                 if matches!(a.name.as_str(), "review" | "models") {
-                    self.choose_reviewers(&ctx, &mut eff, &caps, &full_caps, free.as_deref()).await;
+                    self.choose_reviewers(&ctx.caller(), &mut eff, &caps, &full_caps, free.as_deref()).await;
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);

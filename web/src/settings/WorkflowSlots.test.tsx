@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -251,5 +251,127 @@ describe("WorkflowSlots", () => {
     expect(signal?.aborted).toBe(false);
     r.unmount();
     expect(signal?.aborted).toBe(true);
+  });
+
+  describe("reviewer model", () => {
+    const MODELS = {
+      instanceLabels: {},
+      providers: [
+        { id: "codex", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high", "xhigh"], defaultEffort: "high" }] },
+        { id: "antigravity", driver: "antigravity", models: [{ id: "gemini-4-neon", efforts: ["low", "medium", "high"] }] },
+      ],
+      pools: [{ name: "opus", driver: "claudeAgent", model: "claude-opus-5-5", effort: "high", strategy: "round-robin", members: [{ instanceId: "claude-2" }] }],
+    };
+    const UNSET = {
+      set: false,
+      value: null,
+      line: "model reviewer: unset (the review skill's own default) [default]",
+      skillDefault: "gpt-6.2-sol effort high on codex",
+    };
+    const reviewerView = (reviewer: Json = UNSET, over: Json = {}) => view(over, { reviewer });
+
+    async function open(api: Partial<BoardApi> = {}, reviewer: Json = UNSET, over: Json = {}) {
+      return setup({ workflow: vi.fn(async () => reviewerView(reviewer, over)), models: vi.fn(async () => MODELS), ...api });
+    }
+
+    const block = () => screen.getByRole("group", { name: "Reviewer model" });
+    const row = (n: number) => within(block()).getByRole("group", { name: `Reviewer ${n}` });
+
+    it("shows the resolved reviewer in the Review header and names the skill's default", async () => {
+      await open({}, UNSET, {
+        repoOverrides: [{ slot: "reviewer", source: ".inspan.json", title: "inspan", repo: "o/inspan", line: "model reviewer: pool opus [.inspan.json]" }],
+      });
+      const review = section("Review");
+      expect(within(review).getByText("model reviewer: unset (the review skill's own default) [default]")).toBeInTheDocument();
+      expect(within(block()).getByText(/review-loop's built-in default is gpt-6\.2-sol effort high on codex\./)).toBeInTheDocument();
+      expect(within(block()).getByRole("listitem")).toHaveTextContent("inspan (o/inspan): .inspan.json sets pool opus [.inspan.json]");
+      expect(within(block()).getByRole("button", { name: "Save reviewer model" })).toBeDisabled();
+      expect(within(block()).getByRole("button", { name: "Clear reviewer model" })).toBeDisabled();
+    });
+
+    it("saves one model, then a reordered list with a pool", async () => {
+      const put = vi.fn(async () =>
+        reviewerView({ ...UNSET, set: true, value: { provider: "antigravity", model: "gemini-4-neon", effort: "medium" }, line: "model reviewer: gemini-4-neon effort medium on antigravity [user]" }),
+      );
+      const { user } = await open({ putWorkflowSlot: put });
+      await user.click(within(block()).getByRole("button", { name: "Add reviewer" }));
+      await waitFor(() => expect(within(row(1)).getByRole("combobox", { name: "Instance" })).toHaveValue("codex"));
+      await user.selectOptions(within(row(1)).getByRole("combobox", { name: "Instance" }), "antigravity");
+      expect(within(row(1)).getByRole("combobox", { name: "Model" })).toHaveValue("gemini-4-neon");
+      await user.selectOptions(within(row(1)).getByRole("combobox", { name: "Effort" }), "medium");
+      await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
+      expect(put).toHaveBeenLastCalledWith("reviewer", [{ mode: "model", provider: "antigravity", model: "gemini-4-neon", effort: "medium" }]);
+      expect(within(section("Review")).getByText("model reviewer: gemini-4-neon effort medium on antigravity [user]")).toBeInTheDocument();
+
+      await user.click(within(block()).getByRole("button", { name: "Add reviewer" }));
+      await user.click(within(row(2)).getByRole("button", { name: "Pool" }));
+      expect(within(row(2)).getByRole("combobox", { name: "Pool" })).toHaveValue("opus");
+      await user.click(within(block()).getByRole("button", { name: "Move reviewer 2 up" }));
+      await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
+      expect(put).toHaveBeenLastCalledWith("reviewer", [
+        { mode: "pool", pool: "opus" },
+        { mode: "model", provider: "antigravity", model: "gemini-4-neon", effort: "medium" },
+      ]);
+    });
+
+    it("opens a saved list, removes a row and shows an entry's error on its row", async () => {
+      const entries: JsonValue[] = [{ provider: "codex", model: "gpt-6.2-sol", effort: "xhigh" }, { pool: "gone" }];
+      const saved = { ...UNSET, set: true, value: entries };
+      const put = vi.fn(async () => {
+        throw new ApiError("http", 'reviewer 2: pool "gone" is not defined', 400);
+      });
+      const { user } = await open({ putWorkflowSlot: put }, saved);
+      expect(within(row(1)).getByRole("combobox", { name: "Effort" })).toHaveValue("xhigh");
+      expect(within(row(2)).getByRole("combobox", { name: "Pool" })).toHaveValue("gone");
+      await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
+      expect(row(2)).toHaveAccessibleDescription('pool "gone" is not defined');
+      await user.click(within(block()).getByRole("button", { name: "Remove reviewer 2" }));
+      expect(within(block()).queryByRole("group", { name: "Reviewer 2" })).toBeNull();
+      await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
+      expect(put).toHaveBeenLastCalledWith("reviewer", [{ mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "xhigh" }]);
+    });
+
+    it("keeps a provider-free entry provider-free through a reorder", async () => {
+      const entries: JsonValue[] = [{ pool: "opus" }, { model: "gemini-4-neon", effort: "high" }];
+      const put = vi.fn(async () => reviewerView({ ...UNSET, set: true, value: entries }));
+      const { user } = await open({ putWorkflowSlot: put }, { ...UNSET, set: true, value: entries });
+      expect(within(row(2)).getByRole("combobox", { name: "Instance" })).toHaveValue("");
+      expect(within(row(2)).getByRole("combobox", { name: "Instance" })).toHaveDisplayValue("Any instance with the model");
+      await user.click(within(block()).getByRole("button", { name: "Move reviewer 2 up" }));
+      await user.click(within(block()).getByRole("button", { name: "Save reviewer model" }));
+      expect(put).toHaveBeenLastCalledWith("reviewer", [
+        { mode: "model", model: "gemini-4-neon", effort: "high" },
+        { mode: "pool", pool: "opus" },
+      ]);
+    });
+
+    it("clears models.reviewer", async () => {
+      const clear = vi.fn(async () => reviewerView());
+      const { user } = await open({ clearWorkflowSlot: clear }, { ...UNSET, set: true, value: { pool: "opus" } });
+      await user.click(within(block()).getByRole("button", { name: "Clear reviewer model" }));
+      expect(clear).toHaveBeenCalledWith("reviewer");
+      expect(within(block()).getByText("Cleared.")).toBeInTheDocument();
+      expect(within(block()).queryByRole("group", { name: "Reviewer 1" })).toBeNull();
+    });
+
+    it("stays with any review skill and hides when the review is None", async () => {
+      const { user } = await open();
+      const skill = screen.getByRole("combobox", { name: "Reviewer" });
+      for (const name of ["deploy", "no-comments", "code-review"]) {
+        await user.selectOptions(skill, name);
+        expect(block()).toBeInTheDocument();
+      }
+      await user.selectOptions(skill, "None: no review before the PR opens");
+      expect(screen.queryByRole("group", { name: "Reviewer model" })).toBeNull();
+    });
+
+    it("leaves the reviewer out of the header when the saved review is None", async () => {
+      await open({}, UNSET, {});
+      expect(screen.getByText("model reviewer: unset (the review skill's own default) [default]")).toBeInTheDocument();
+      cleanup();
+      await open({ workflow: vi.fn(async () => view({}, { review: { set: true, value: null, line: "review: none [user]", effective: { skill: null } }, reviewer: UNSET })) });
+      expect(screen.queryByText("model reviewer: unset (the review skill's own default) [default]")).toBeNull();
+      expect(screen.queryByRole("group", { name: "Reviewer model" })).toBeNull();
+    });
   });
 });

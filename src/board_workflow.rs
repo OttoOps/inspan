@@ -5,10 +5,14 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::slots::{self, Folders, REPO_CONFIG_FILE, Resolved, Resolver, Skill};
+use crate::board::ModelSettingBody;
+use crate::slots::{self, Caller, Folders, REPO_CONFIG_FILE, REVIEWER_ROLE, Resolved, Resolver, Skill};
 use crate::wf::Wf;
 
 pub const WORKFLOW_SLOTS: &[&str] = &["review", "passes", "credentials", "delivery"];
+pub const REVIEWER_SLOT: &str = REVIEWER_ROLE;
+const REVIEW_SKILL: &str = "review-loop";
+const VIEW_ORDER: &[&str] = &["review", REVIEWER_SLOT, "passes", "credentials", "delivery"];
 const REPO_SOURCES: &[&str] = &["AGENTS.md", REPO_CONFIG_FILE, slots::LEGACY_REPO_CONFIG_FILE];
 
 #[derive(Debug, Deserialize)]
@@ -18,10 +22,34 @@ pub struct WorkflowSlotBody {
 }
 
 fn check_slot(slot: &str) -> Result<()> {
-    if !WORKFLOW_SLOTS.contains(&slot) {
-        bail!("{slot:?} is not a workflow slot the board edits; name one of {}", WORKFLOW_SLOTS.join(", "));
+    if !WORKFLOW_SLOTS.contains(&slot) && slot != REVIEWER_SLOT {
+        bail!(
+            "{slot:?} is not a workflow slot the board edits; name one of {}, {REVIEWER_SLOT}",
+            WORKFLOW_SLOTS.join(", ")
+        );
     }
     Ok(())
+}
+
+fn reviewer_bodies(value: Value) -> Result<Vec<ModelSettingBody>> {
+    serde_json::from_value(value).map_err(|e| {
+        anyhow::anyhow!(
+            "reviewer: give a list of {{mode: \"model\", provider, model, effort}} or {{mode: \"pool\", pool}} entries: {e}"
+        )
+    })
+}
+
+fn quoted(line: &str) -> Vec<&str> {
+    line.split('`').skip(1).step_by(2).collect()
+}
+
+pub fn review_skill_default() -> Option<String> {
+    let bundle = crate::skills::Bundle::embedded();
+    let text = std::str::from_utf8(bundle.raw(&format!("{REVIEW_SKILL}/SKILL.md"))?).ok()?;
+    let line = text.lines().find(|l| l.contains("**built-in default** is"))?;
+    let [provider, model, effort, ..] = quoted(line)[..] else { return None };
+    let spec = json!({"provider": provider, "model": model, "effort": effort});
+    Some(slots::spec_label(&spec))
 }
 
 fn slot_value_problems(folders: &Folders, slot: &str, value: &Value) -> Vec<String> {
@@ -87,17 +115,27 @@ fn slot_entry(raw: &Map<String, Value>, eff: &Value, slot: &str) -> Value {
     entry
 }
 
+fn names_at(problem: &str, pat: &str) -> bool {
+    problem
+        .match_indices(pat)
+        .any(|(i, _)| problem[i + pat.len()..].chars().next().is_none_or(|c| matches!(c, ':' | '[' | '.' | ' ')))
+}
+
 fn problem_slot(problem: &str) -> Option<&'static str> {
     if problem.contains("AGENTS.md Credential renewal") {
         return Some("credentials");
     }
-    WORKFLOW_SLOTS.iter().copied().find(|slot| {
-        [format!(".{slot}"), format!("AGENTS.md {slot}")].iter().any(|pat| {
-            problem.match_indices(pat.as_str()).any(|(i, _)| {
-                problem[i + pat.len()..].chars().next().is_none_or(|c| matches!(c, ':' | '[' | '.' | ' '))
-            })
-        })
-    })
+    if names_at(problem, &format!(".models.{REVIEWER_SLOT}")) {
+        return Some(REVIEWER_SLOT);
+    }
+    WORKFLOW_SLOTS
+        .iter()
+        .copied()
+        .find(|slot| [format!(".{slot}"), format!("AGENTS.md {slot}")].iter().any(|pat| names_at(problem, pat)))
+}
+
+fn reviewer_source(r: &Resolved) -> &str {
+    r.models.iter().find(|m| m.role == REVIEWER_ROLE).map_or("default", |m| m.source.as_str())
 }
 
 fn repo_entries(r: &Resolved) -> Vec<Value> {
@@ -187,6 +225,18 @@ impl Wf {
         for slot in WORKFLOW_SLOTS {
             slots_out.insert((*slot).to_string(), slot_entry(&raw, &eff, slot));
         }
+        let saved = raw.get("models").and_then(|m| m.get(REVIEWER_ROLE));
+        let (reviewer, line) = self.reviewer_view(&resolved).await;
+        slots_out.insert(
+            REVIEWER_SLOT.to_string(),
+            json!({
+                "set": saved.is_some(),
+                "value": saved.cloned().unwrap_or(Value::Null),
+                "effective": reviewer,
+                "line": line,
+                "skillDefault": review_skill_default(),
+            }),
+        );
 
         let mut overrides = Vec::new();
         for p in &projects {
@@ -194,7 +244,12 @@ impl Wf {
             let pid = p["id"].as_str().unwrap_or_default().to_string();
             let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
             let Ok(r) = self.resolve_project_slots(Some(root)).await else { continue };
-            let entries = repo_entries(&r);
+            let mut entries = repo_entries(&r);
+            let source = reviewer_source(&r);
+            if REPO_SOURCES.contains(&source) {
+                let (_, line) = self.reviewer_view(&r).await;
+                entries.push(json!({"slot": REVIEWER_SLOT, "source": source, "line": line}));
+            }
             if entries.is_empty() {
                 continue;
             }
@@ -211,7 +266,7 @@ impl Wf {
             (
                 e["title"].as_str().unwrap_or_default().to_lowercase(),
                 e["projectId"].as_str().unwrap_or_default().to_string(),
-                e["slot"].as_str().and_then(|s| WORKFLOW_SLOTS.iter().position(|x| *x == s)).unwrap_or(usize::MAX),
+                e["slot"].as_str().and_then(|s| VIEW_ORDER.iter().position(|x| *x == s)).unwrap_or(usize::MAX),
             )
         });
 
@@ -228,8 +283,22 @@ impl Wf {
         }))
     }
 
+    async fn reviewer_view(&self, r: &Resolved) -> (Value, String) {
+        let caps = self.caps_for(r, None).await;
+        let mut eff = json!({"models": r.models_json(&caps)});
+        self.choose_reviewers(&Caller::default(), &mut eff, &caps, &caps, None).await;
+        let mut only = Map::new();
+        only.insert(REVIEWER_ROLE.to_string(), eff["models"][REVIEWER_ROLE].take());
+        let line = slots::slot_line(&json!({"models": only}), "models").join("; ");
+        (only.shift_remove(REVIEWER_ROLE).unwrap_or(Value::Null), line)
+    }
+
     pub async fn set_workflow_slot(&self, slot: &str, value: Value) -> Result<Value> {
         check_slot(slot)?;
+        if slot == REVIEWER_SLOT {
+            self.set_reviewer_models(reviewer_bodies(value)?).await?;
+            return self.workflow_view().await;
+        }
         let folders = self.base_folders()?;
         let (s, v) = (slot.to_string(), value.clone());
         let problems = tokio::task::spawn_blocking(move || slot_value_problems(&folders, &s, &v)).await?;
@@ -248,14 +317,15 @@ impl Wf {
         if slot == "delivery" {
             self.check_repo_deploy_skills(None).await?;
         }
-        self.write_workflow_slot(slot, None).await?;
+        let key = if slot == REVIEWER_SLOT { format!("models.{REVIEWER_ROLE}") } else { slot.to_string() };
+        self.write_workflow_slot(&key, None).await?;
         self.workflow_view().await
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::problem_slot;
+    use super::{problem_slot, review_skill_default};
 
     #[test]
     fn problem_slot_names_the_slot_a_repo_problem_is_about() {
@@ -265,5 +335,13 @@ mod tests {
         assert_eq!(problem_slot("AGENTS.md Credential renewal: 'x' is not `match` -> `skill`"), Some("credentials"));
         assert_eq!(problem_slot(".t3-workflow.json.models.worker: bad"), None);
         assert_eq!(problem_slot(".t3-workflow.json.reviewers: bad"), None);
+        assert_eq!(problem_slot(".inspan.json.models.reviewer[1]: a list entry needs model or pool"), Some("reviewer"));
+        assert_eq!(problem_slot(".inspan.json.models.reviewers: bad"), None);
+    }
+
+    #[test]
+    fn the_review_skill_default_comes_from_the_bundled_skill() {
+        let line = review_skill_default().expect("review-loop states its built-in default");
+        assert!(line.contains(" effort ") && line.contains(" on "), "{line}");
     }
 }

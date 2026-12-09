@@ -1,12 +1,15 @@
 import { WORKFLOW_SLOTS, type WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, type Choice, type ModelsData, type PickerForm, type ProviderModel } from "./models";
 import { secretText } from "./stashKey";
 
 export const WF_SLOTS = WORKFLOW_SLOTS;
+export const WF_SECTIONS = WF_SLOTS.filter((slot) => slot !== "reviewer");
 export const WF_NONE = "\u0000none";
 
 export const WF_TITLES: Record<WorkflowSlot, string> = {
   review: "Review",
+  reviewer: "Reviewer model",
   passes: "Passes",
   credentials: "Credential renewal",
   delivery: "Delivery",
@@ -14,6 +17,8 @@ export const WF_TITLES: Record<WorkflowSlot, string> = {
 
 export const WF_HELP: Record<WorkflowSlot, string> = {
   review: "The skill a worker runs on its branch before it opens the PR. None turns the review off; Clear returns to the default reviewer.",
+  reviewer:
+    "The model the review skill runs its reviewer on: one model, a pool, or an ordered list to fall back through. With a list, Inspan takes the first entry that can run and is of another model family than the worker. When every entry that can run shares the worker's family, it takes the first of them and warns that the review is not independent.",
   passes: "Skills a worker runs, in this order, on its finished work and on text it publishes.",
   credentials: "When a command fails with output that matches a pattern, the worker runs that skill to renew the credential. Patterns use Rust regex syntax.",
   delivery: "How a merged PR is delivered. Mode covers merge and tag-deploy. A config with steps or closeAfter is edited as JSON.",
@@ -26,6 +31,8 @@ export interface WfEntry {
   value: JsonValue;
   line: string;
   form: "mode" | "steps";
+  off: boolean;
+  skillDefault: string;
 }
 
 export interface WfOverride {
@@ -64,6 +71,7 @@ export interface DeliveryDraft {
 
 export interface Drafts {
   review: string;
+  reviewer: PickerForm[];
   passes: string[];
   credentials: Cred[];
   delivery: DeliveryDraft;
@@ -100,7 +108,14 @@ const text = (v: JsonValue | undefined): string => (v === undefined || v === nul
 
 function entryOf(v: JsonValue | undefined): WfEntry | undefined {
   if (!isObject(v)) return undefined;
-  return { set: v.set === true, value: v.value ?? null, line: text(v.line), form: v.form === "steps" ? "steps" : "mode" };
+  return {
+    set: v.set === true,
+    value: v.value ?? null,
+    line: text(v.line),
+    form: v.form === "steps" ? "steps" : "mode",
+    off: isObject(v.effective) && v.effective.skill === null,
+    skillDefault: text(v.skillDefault),
+  };
 }
 
 function overrideOf(v: JsonValue): WfOverride | null {
@@ -150,6 +165,7 @@ export function draftsFrom(data: WfData | null): Drafts {
     return e && e.set ? e.value : undefined;
   };
   const review = valueOf("review");
+  const reviewer = valueOf("reviewer");
   const passes = valueOf("passes");
   const creds = valueOf("credentials");
   const del = valueOf("delivery");
@@ -159,10 +175,60 @@ export function draftsFrom(data: WfData | null): Drafts {
   const skill = str(raw.skill);
   return {
     review: review === undefined ? "" : review === null ? WF_NONE : String(review),
+    reviewer: reviewerRows(reviewer),
     passes: Array.isArray(passes) ? passes.map((p) => String(p)) : [],
     credentials: Array.isArray(creds) ? creds.map((c) => ({ match: isObject(c) ? text(c.match) : "", skill: isObject(c) ? text(c.skill) : "" })) : [],
     delivery: { form, mode, skill, json: JSON.stringify(form === "steps" ? raw : stepsSeed(mode, skill), null, 2), jsonEdited: form === "steps" },
   };
+}
+
+function reviewerRows(v: JsonValue | undefined): PickerForm[] {
+  const row = (x: JsonValue): PickerForm => {
+    if (!isObject(x)) return { ...BLANK_FORM };
+    if ("pool" in x) return { ...BLANK_FORM, mode: "pool", pool: text(x.pool) };
+    return { ...BLANK_FORM, provider: text(x.provider), model: text(x.model), effort: text(x.effort) };
+  };
+  if (Array.isArray(v)) return v.map(row);
+  return isObject(v) ? [row(v)] : [];
+}
+
+function anyModels(d: ModelsData | null): ProviderModel[] {
+  const seen = new Map<string, { efforts: string[]; defaults: Set<string> }>();
+  for (const p of d?.providers ?? [])
+    for (const m of p.models ?? []) {
+      const got = seen.get(m.id) ?? { efforts: [], defaults: new Set<string>() };
+      for (const e of m.efforts ?? []) if (!got.efforts.includes(e)) got.efforts.push(e);
+      got.defaults.add(m.defaultEffort ?? "");
+      seen.set(m.id, got);
+    }
+  return [...seen].map(([id, m]) => ({ id, efforts: m.efforts, defaultEffort: m.defaults.size === 1 ? [...m.defaults][0] || null : null }));
+}
+
+export function reviewerProviderChoice(d: ModelsData | null): Choice {
+  const base = providerChoice(d);
+  if (base.disabled) return base;
+  return { options: [{ value: "", label: "Any instance with the model" }, ...base.options], disabled: false };
+}
+
+export function reviewerModelChoice(d: ModelsData | null, provider: string): Choice {
+  if (provider) return modelChoice(d, provider);
+  const models = anyModels(d);
+  if (!models.length) return { options: [{ value: "", label: "No models listed" }], disabled: true };
+  return { options: models.map((m) => ({ value: m.id, label: m.id })), disabled: false };
+}
+
+export function reviewerModelOf(d: ModelsData | null, provider: string, model: string): ProviderModel | null {
+  if (provider) return modelOf(d, provider, model);
+  const models = anyModels(d);
+  return models.find((m) => m.id === model) ?? models[0] ?? null;
+}
+
+export function settleReviewer(d: ModelsData | null, want: PickerForm): PickerForm {
+  const provider = want.provider ? pick(providerChoice(d).options, want.provider) : "";
+  const model = pick(reviewerModelChoice(d, provider).options, want.model);
+  const effort = pick(effortChoice(reviewerModelOf(d, provider, model)).options, want.effort);
+  const pool = pick(poolChoice(d).options, want.pool);
+  return { mode: want.mode, provider, model, effort, pool };
 }
 
 export function draftFrom<S extends WorkflowSlot>(data: WfData | null, slot: S): Drafts[S] {
@@ -190,6 +256,13 @@ export function payload(slot: WorkflowSlot, draft: SlotDrafts): JsonValue {
   switch (slot) {
     case "review":
       return draft.review === WF_NONE ? null : (draft.review ?? "");
+    case "reviewer":
+      return (draft.reviewer ?? []).map((r): JsonObject => {
+        if (r.mode === "pool") return { mode: "pool", pool: r.pool };
+        const body: JsonObject = r.provider ? { mode: "model", provider: r.provider, model: r.model } : { mode: "model", model: r.model };
+        if (r.effort) body.effort = r.effort;
+        return body;
+      });
     case "passes":
       return (draft.passes ?? []).slice();
     case "credentials":
@@ -205,6 +278,12 @@ export function payload(slot: WorkflowSlot, draft: SlotDrafts): JsonValue {
 
 export function draftProblem(slot: WorkflowSlot, draft: SlotDrafts): string {
   if (slot === "review") return draft.review ? "" : "Choose a reviewer, or none.";
+  if (slot === "reviewer") {
+    const rows = draft.reviewer ?? [];
+    if (!rows.length) return "Add a reviewer model, or Clear to use the review skill's default.";
+    const i = rows.findIndex((r) => (r.mode === "pool" ? !r.pool : !r.model));
+    return i < 0 ? "" : "Give reviewer " + (i + 1) + (rows[i]?.mode === "pool" ? " a pool." : " a model.");
+  }
   if (slot === "credentials") {
     const i = (draft.credentials ?? []).findIndex((c) => !c.match || !c.skill);
     return i < 0 ? "" : "Give row " + (i + 1) + " a pattern and a skill.";
@@ -247,17 +326,22 @@ export interface OverrideLine {
 
 export function overridesFor(data: WfData | null, slot: WorkflowSlot): OverrideLine[] {
   return (data?.repoOverrides ?? [])
-    .filter((o) => o.slot === slot || o.slot === null)
+    .filter((o) => o.slot === slot || (o.slot === null && slot !== "reviewer"))
     .map((o) => {
       const label = o.repo ? o.title + " (" + o.repo + ")" : o.title;
       return o.error
         ? { text: label + ": " + sourceLabel(o.source) + " - " + o.error, bad: true }
-        : { text: label + ": " + sourceLabel(o.source) + " sets " + o.line.replace(/^[a-z]+: /, ""), bad: false };
+        : { text: label + ": " + sourceLabel(o.source) + " sets " + o.line.replace(/^(?:model )?[a-z]+: /, ""), bad: false };
     });
 }
 
 export function rowErrors(slot: WorkflowSlot, message: string): RowErrors {
   const out: RowErrors = {};
+  if (slot === "reviewer") {
+    const m = /^reviewer (\d+): (.*)$/s.exec(message);
+    if (m) out[Number(m[1]) - 1] = m[2] ?? "";
+    return out;
+  }
   if (slot !== "credentials") return out;
   const heads = [...message.matchAll(/(?:config\.json\.)?credentials\[(\d+)\](?:\.(?:match|skill))?: /g)];
   heads.forEach((m, k) => {

@@ -6571,6 +6571,125 @@ async fn board_workflow_view_shows_repo_overrides_per_project() {
     assert_eq!(view["slots"]["review"]["effective"]["source"], "user", "repo overrides stay out of the user view");
 }
 
+async fn reviewer_slot_line(h: &H, repo: &std::path::Path) -> (Value, String) {
+    let out = h.exec(&format!("async () => (await wf.slots({{ repo: {:?} }})).models.reviewer", repo)).await;
+    let out: Value = serde_json::from_str(&out.text).unwrap();
+    let reviewer = out["result"].clone();
+    let line = inspan::slots::slot_line(&json!({"models": {"reviewer": reviewer.clone()}}), "models");
+    (reviewer, line.join("; "))
+}
+
+#[tokio::test]
+async fn board_workflow_reviewer_slot_sets_a_model_a_list_and_a_pool_then_clears() {
+    let s = workflow_server().await;
+    let base: Value = serde_json::from_str(WORKFLOW_BASE).unwrap();
+    write_workflow_config(&s.h, base.clone());
+    let docs = s.h.dir.path().join("docs");
+    let view = s.get("/api/settings/workflow").await;
+    let entry = &view["slots"]["reviewer"];
+    assert_eq!(entry["set"], false, "{view}");
+    assert_eq!(entry["value"], Value::Null);
+    assert_eq!(entry["line"], "model reviewer: unset (the review skill's own default) [default]", "{view}");
+    assert_eq!(entry["skillDefault"], "gpt-6.2-sol effort high on codex", "{view}");
+
+    let one = json!([{"mode": "model", "provider": "codex", "model": "gpt-6.2-sol", "effort": "high"}]);
+    let list = json!([
+        {"mode": "model", "provider": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"},
+        {"mode": "pool", "pool": "opus"}
+    ]);
+    let pool = json!([{"mode": "pool", "pool": "opus"}]);
+    let any = json!([{"mode": "model", "model": "gpt-6.2-sol", "effort": "high"}, {"mode": "pool", "pool": "opus"}]);
+    let cases = [
+        (any, json!([{"model": "gpt-6.2-sol", "effort": "high"}, {"pool": "opus"}])),
+        (one, json!({"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"})),
+        (list, json!([{"provider": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"}, {"pool": "opus"}])),
+        (pool, json!({"pool": "opus"})),
+    ];
+    for (sent, saved) in cases {
+        let r = s.put("/api/settings/workflow/reviewer", json!({"value": sent}), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 200, "{sent}");
+        let view: Value = r.json().await.unwrap();
+        let on_disk = read_workflow_config(&s.h);
+        assert_eq!(on_disk["models"]["reviewer"], saved, "{sent}");
+        assert_eq!(on_disk["models"]["worker"], base["models"]["worker"], "the worker model is kept");
+        assert_eq!(on_disk["review"], "sol-loop", "the review skill is kept");
+        assert_eq!(view["slots"]["reviewer"]["set"], true);
+        assert_eq!(view["slots"]["reviewer"]["value"], saved);
+        let (reviewer, line) = reviewer_slot_line(&s.h, &docs).await;
+        assert_eq!(reviewer["source"], "user", "{reviewer}");
+        assert_eq!(view["slots"]["reviewer"]["line"], line, "the board shows what inspan slots prints");
+        assert!(line.starts_with("model reviewer: ") && line.ends_with(" [user]"), "{line}");
+        assert_eq!(workflow_doctor_problems(&s.h), Vec::<String>::new(), "doctor after {sent}");
+    }
+    let view = s.get("/api/settings/workflow").await;
+    assert!(view["slots"]["reviewer"]["line"].as_str().unwrap().contains("pool opus"), "{view}");
+
+    let r = s.delete("/api/settings/workflow/reviewer", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let view: Value = r.json().await.unwrap();
+    assert_eq!(view["slots"]["reviewer"]["set"], false, "{view}");
+    assert_eq!(read_workflow_config(&s.h), base, "clear drops only models.reviewer");
+    let (reviewer, _) = reviewer_slot_line(&s.h, &docs).await;
+    assert_eq!(reviewer["source"], "default", "{reviewer}");
+
+    write_workflow_config(&s.h, json!({"version": 1, "models": {"reviewer": {"pool": "opus"}}}));
+    let r = s.delete("/api/settings/workflow/reviewer", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1}), "an emptied models block goes too");
+}
+
+#[tokio::test]
+async fn board_workflow_reviewer_slot_rejects_invalid_input_and_leaves_the_file_as_it_was() {
+    let s = workflow_server().await;
+    write_workflow_config(&s.h, serde_json::from_str(WORKFLOW_BASE).unwrap());
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let cases: Vec<(Value, &str)> = vec![
+        (json!([]), "list at least one reviewer model or pool"),
+        (json!({"mode": "pool", "pool": "opus"}), "reviewer: give a list"),
+        (json!([{"mode": "pool", "pool": "ghost"}]), "reviewer 1: "),
+        (
+            json!([{"mode": "pool", "pool": "opus"}, {"mode": "model", "provider": "claude-off", "model": "claude-opus-5-5"}]),
+            "reviewer 2: ",
+        ),
+        (json!([{"mode": "model", "provider": "codex", "model": "gpt-6.2-sol", "effort": "max"}]), "reviewer 1: "),
+        (json!([{"mode": "model", "provider": "codex", "model": "gpt-6.2-sol", "extra": 1}]), "reviewer: give a list"),
+        (json!([{"mode": "model", "model": "ghost-model"}]), "reviewer 1: "),
+        (
+            json!([{"mode": "model", "model": "gpt-6.2-sol", "pool": "opus"}]),
+            "reviewer 1: mode \"model\" does not accept pool",
+        ),
+        (json!([{"mode": "model"}]), "reviewer 1: "),
+    ];
+    for (value, want) in cases {
+        let r = s.put("/api/settings/workflow/reviewer", json!({"value": value}), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 400, "{value}");
+        let err: Value = r.json().await.unwrap();
+        assert!(err["error"].as_str().unwrap().contains(want), "{value}: {err}");
+        assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{value} changed the file");
+    }
+}
+
+#[tokio::test]
+async fn board_workflow_view_shows_a_repo_reviewer_override() {
+    let s = workflow_server().await;
+    let widgets = s.h.dir.path().join("widgets");
+    std::fs::write(
+        widgets.join(".t3-workflow.json"),
+        r#"{"version": 1, "models": {"reviewer": [{"model": "gpt-6.2-sol", "effort": "high"}, {"pool": "opus"}]}}"#,
+    )
+    .unwrap();
+    write_workflow_config(&s.h, json!({"version": 1, "models": {"reviewer": {"pool": "opus"}}}));
+    let view = s.get("/api/settings/workflow").await;
+    let ovr: Vec<&Value> =
+        view["repoOverrides"].as_array().unwrap().iter().filter(|o| o["slot"] == "reviewer").collect();
+    assert_eq!(ovr.len(), 1, "{view}");
+    assert_eq!(ovr[0]["title"], "p-widgets");
+    assert_eq!(ovr[0]["source"], ".t3-workflow.json");
+    let line = ovr[0]["line"].as_str().unwrap();
+    assert!(line.starts_with("model reviewer: ") && line.contains("chain [0] gpt-6.2-sol effort high"), "{line}");
+    assert_eq!(view["slots"]["reviewer"]["effective"]["source"], "user", "repo overrides stay out of the user view");
+}
+
 #[tokio::test]
 async fn state_reports_capacity_and_each_links_stall_fields() {
     let h = H::new();
