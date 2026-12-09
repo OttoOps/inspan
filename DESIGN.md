@@ -2,50 +2,59 @@
 name: "Inspan board"
 description: "Nocturnal Swiss Railway Dispatch design system for the Inspan board (dark default with architectural daylight toggle)."
 colors:
-  station-slate: "#0c1017"
-  railway-navy: "#131c2b"
-  telemetry-slate: "#101621"
-  panel-slate: "#121822"
-  panel-elevated: "#161e2b"
-  panel-hover: "#1b2434"
-  code-slate: "#1c2738"
-  hairline-border: "#233044"
-  control-border: "#4c6282"
-  structural-rule: "#3a5378"
-  track-rail: "#2c3b52"
-  pure-white: "#ffffff"
-  ink-primary: "#eef2f7"
-  ink-secondary: "#a3b3c9"
-  ink-muted: "#8395ae"
-  ink-header: "#f4f7fb"
-  ink-header-muted: "#9eb0c9"
-  signal-ochre: "#e29524"
-  ochre-ink: "#170f00"
-  ochre-text: "#f5bd63"
-  ochre-surface: "#1d170c"
-  ochre-border: "#5e4419"
-  signal-emerald: "#2da46e"
-  emerald-text: "#6ee0a8"
-  emerald-surface: "#0f1d16"
-  emerald-border: "#224f3a"
-  signal-blue: "#46a0e6"
-  blue-text: "#7cc4fa"
-  blue-surface: "#0f1e2e"
-  blue-border: "#244a6e"
-  signal-vermilion: "#e5534b"
-  vermilion-fill: "#c93830"
-  vermilion-text: "#ff948d"
-  vermilion-surface: "#241214"
-  vermilion-border: "#6b2929"
-  daylight-ground: "#f4f6f4"
-  daylight-navy: "#182232"
-  daylight-border: "#d5dce5"
-  daylight-ink: "#14181f"
-  daylight-ink-secondary: "#465366"
-  daylight-ochre: "#d98218"
-  daylight-emerald: "#1c8253"
-  daylight-blue: "#1a6cb0"
-  daylight-vermilion: "#cc3329"
+  canvas: "#0c1017"
+  strip: "#101621"
+  surface: "#121822"
+  surface-raised: "#161e2b"
+  surface-hover: "#1b2434"
+  surface-receded: "#0f141c"
+  code: "#1c2738"
+  code-text: "#dbe6f5"
+  header: "#131c2b"
+  header-border: "#24334a"
+  header-text: "#f4f7fb"
+  header-muted: "#9eb0c9"
+  border: "#233044"
+  border-strong: "#4c6282"
+  rule: "#3a5378"
+  track: "#2c3b52"
+  text: "#eef2f7"
+  text-2: "#a3b3c9"
+  text-3: "#8395ae"
+  go: "#e29524"
+  go-hover: "#eba336"
+  go-ink: "#170f00"
+  series-1: "#7cc4fa"
+  series-2: "#f0a46a"
+  series-3: "#5fd0c4"
+  series-4: "#c99bf0"
+  brand: "#e29524"
+  interrupt-fill: "#e29524"
+  interrupt-ink: "#170f00"
+  interrupt-text: "#f5bd63"
+  interrupt-surface: "#1d170c"
+  interrupt-border: "#5e4419"
+  done-fill: "#2da46e"
+  done-ink: "#04140c"
+  done-text: "#6ee0a8"
+  done-surface: "#0f1d16"
+  done-border: "#224f3a"
+  active-fill: "#46a0e6"
+  active-ink: "#ffffff"
+  active-text: "#7cc4fa"
+  active-surface: "#0f1e2e"
+  active-border: "#244a6e"
+  blocker-fill: "#c93830"
+  blocker-ink: "#ffffff"
+  blocker-text: "#ff948d"
+  blocker-surface: "#241214"
+  blocker-border: "#6b2929"
+  blocker-mark: "#e5534b"
+  paused-fill: "#b9a3f7"
+  paused-ink: "#160d33"
+  paused-text: "#b9a3f7"
+  paused-surface: "#18142a"
+  paused-border: "#4a3d78"
 typography:
   headline:
     fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
@@ -89,54 +98,54 @@ spacing:
   xl: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.signal-ochre}"
-    textColor: "{colors.ochre-ink}"
+    backgroundColor: "{colors.go}"
+    textColor: "{colors.go-ink}"
     typography: "{typography.label}"
     rounded: "{rounded.md}"
     padding: "0 13px"
     height: "32px"
   button-secondary:
-    backgroundColor: "{colors.panel-slate}"
-    textColor: "{colors.ink-primary}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     typography: "{typography.label}"
     rounded: "{rounded.md}"
     padding: "0 13px"
     height: "32px"
   button-danger:
-    backgroundColor: "{colors.vermilion-fill}"
-    textColor: "{colors.pure-white}"
+    backgroundColor: "{colors.blocker-fill}"
+    textColor: "{colors.blocker-ink}"
     typography: "{typography.label}"
     rounded: "{rounded.md}"
     padding: "0 13px"
     height: "32px"
   panel:
-    backgroundColor: "{colors.panel-slate}"
-    textColor: "{colors.ink-primary}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     rounded: "{rounded.md}"
     padding: "16px 20px"
   status-pill-gate:
-    backgroundColor: "{colors.ochre-surface}"
-    textColor: "{colors.ochre-text}"
+    backgroundColor: "{colors.interrupt-surface}"
+    textColor: "{colors.interrupt-text}"
     typography: "{typography.code}"
     rounded: "{rounded.sm}"
     padding: "2px 8px"
   gate-card:
-    backgroundColor: "{colors.ochre-surface}"
-    textColor: "{colors.ink-primary}"
+    backgroundColor: "{colors.interrupt-surface}"
+    textColor: "{colors.text}"
     typography: "{typography.title}"
     rounded: "{rounded.md}"
     padding: "14px 18px"
   input-search:
-    backgroundColor: "{colors.panel-slate}"
-    textColor: "{colors.ink-primary}"
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
     typography: "{typography.body}"
     rounded: "{rounded.md}"
     padding: "0 28px 0 32px"
     height: "30px"
     width: "220px"
   nav-tab:
-    backgroundColor: "{colors.railway-navy}"
-    textColor: "{colors.ink-header-muted}"
+    backgroundColor: "{colors.header}"
+    textColor: "{colors.header-muted}"
     typography: "{typography.label}"
     padding: "0 14px"
     height: "56px"
@@ -163,38 +172,60 @@ The system defaults to Nocturnal Station Slate for sustained low-glare readabili
 
 ## Colors
 
-### Primary
+Colors come from a theme laid over a fixed set of roles (ADR 0049). Each role is one CSS custom property on `:root`, named `--theme-<role>`. `web/src/theme/tokens.css` sets the roles for the built-in Dispatch and Workspace themes, a picked theme sets them through the CSSOM, and `web/src/theme/aliases.css` maps the variable names the components read onto the roles. The colors in this file's front matter are the Dispatch theme's dark values, the board's default, and `web/src/theme/builtins.ts` holds every built-in palette in both modes.
 
-Signal Ochre drives human attention and primary operational commitments across both themes.
+### Roles
 
-- **Signal Ochre (`signal-ochre`, `#e29524` dark / `daylight-ochre`, `#d98218` light):** Primary call-to-action fills (`Launch`, merge-gate answers), active navigation tab underlines, warning tab counts, text selection highlight, input caret color, and `Merge gate` pills.
-- **Ochre Ink (`ochre-ink`, `#170f00`):** High-contrast dark ink paired on solid Signal Ochre fills to maintain WCAG AA+ contrast on buttons and warning pills.
-- **Ochre Text (`ochre-text`, `#f5bd63`):** Luminous amber text used for gate category labels, status pills, and `Merge gate · aN` card jumps on dark tinted surfaces.
-- **Ochre Surface & Border (`ochre-surface`, `#1d170c` / `ochre-border`, `#5e4419`):** Tinted ground and four-sided 1px frame for waiting decision cards and gate pills.
+| Group | Roles | What they paint |
+|---|---|---|
+| Ground | `canvas`, `strip`, `surface`, `surface-raised`, `surface-hover`, `surface-receded`, `code`, `code-text` | The viewport, the telemetry strip, panels, group headers and inset bars, row hover and selection, the receded Standalone ground, and reference badges with their text |
+| Command bar | `header`, `header-border`, `header-text`, `header-muted` | The sticky top bar, its rule, and its labels |
+| Lines | `border`, `border-strong`, `rule`, `track` | Hairlines between panels and rows, frames on buttons, inputs, popovers and drawers, the 2px panel header rule, and the empty track of thin meters |
+| Ink | `text`, `text-2`, `text-3` | Titles and values, metadata and summaries, and tertiary timestamps, placeholders and icons |
+| Primary action | `go`, `go-hover`, `go-ink` | Launch and approval buttons, the selected tab underline, and hot tab counts |
+| Chart series | `series-1` to `series-4` | Chart lines and bars |
+| Effects | `shadow-pop`, `flash` | The color of the floating-layer shadow, and the row arrival flash |
+| Brand | `brand` | The signal stroke in the brand mark |
 
-### Secondary
+The command bar also carries three values that no theme sets, because the board derives them. `header-veil` is white over a dark bar and black over a light one, and tints the bar's buttons. `header-focus` and `header-interrupt` are the `active` and `interrupt` text colors of whichever mode matches the bar's ground, so a light theme with a dark bar, such as Swiss Daylight, keeps readable focus rings and drift labels on it.
 
-Three functional signal families complete the Swiss railway dispatch semaphore without competing with Signal Ochre.
+### Signal families
 
-- **Emerald - Merged & Ready (`signal-emerald`, `#2da46e` dark / `daylight-emerald`, `#1c8253` light):** Merged and ready status pills and their check glyphs, healthy telemetry dots, and the all-clear confirmation bar (`emerald-surface` `#0f1d16`, `emerald-text` `#6ee0a8`, `emerald-border` `#224f3a`).
-- **Signal Blue - In Flight & Focus (`signal-blue`, `#46a0e6` dark / `daylight-blue`, `#1a6cb0` light):** Keyboard `:focus-visible` rings, running and in-review status pills, the `Step n/m` text pill (`blue-text`), selected DAG dependency traces, and interactive hyperlinks (`blue-surface` `#0f1e2e`, `blue-text` `#7cc4fa`, `blue-border` `#244a6e`).
-- **Vermilion - Blockers & Failures (`signal-vermilion`, `#e5534b` dark / `daylight-vermilion`, `#cc3329` light):** CI-failing and blocked status pills, the `Holds n/m` badge on a blocked row that holds other work, blocker decision cards (`vermilion-surface` `#241214`, `vermilion-text` `#ff948d`, `vermilion-border` `#6b2929`), and destructive or escalation primary CTAs (`vermilion-fill` `#c93830` with `pure-white` `#ffffff` ink).
+Five families carry state, and each keeps its meaning in every theme. Each family has `fill`, `ink` for text on the fill, `text`, `surface` and `border`. Blocker adds `blocker-mark`, the brighter red of status dots, bars and invalid-field borders, because its fill darkens to carry white ink.
 
-### Neutral
+| Family | Meaning | OKLCH hue band |
+|---|---|---|
+| `interrupt` (ochre) | A human decision waits | 58 to 95, warm amber |
+| `done` (emerald) | Merged, ready, healthy | 130 to 175, green |
+| `active` (blue) | In flight, keyboard focus, links | 225 to 270, blue |
+| `blocker` (vermilion) | Blocked or failing | 350 to 38, red |
+| `paused` (violet) | Paused or stalled | 280 to 330, purple |
 
-Nocturnal Station Slate establishes a disciplined five-step dark tonal ladder while Architectural Swiss Daylight flips the workspace ground to paper-cool off-white under the same dark railway header.
+A color counts as saturated at an OKLCH chroma of 0.06 or more. A family's `fill` and `text` must be saturated and inside its band. Its other parts may be near-neutral, but a saturated one must sit inside the band too. The interrupt and blocker bands stay 20 degrees apart. The interrupt band is reserved: no role outside the interrupt family and `go` may take a saturated color inside it.
 
-- **Dark Canvas & Surfaces:** `station-slate` (`#0c1017`) forms the base viewport; `telemetry-slate` (`#101621`) anchors the live metrics strip; `panel-slate` (`#121822`) holds primary operational panels; `panel-elevated` (`#161e2b`) recesses group headers, drawer headers, and secondary bars; `panel-hover` (`#1b2434`) highlights interactive row hover and selection; `code-slate` (`#1c2738`) backs monospace reference badges and pressed segmented controls.
-- **Command Header & Rules:** `railway-navy` (`#131c2b` dark / `daylight-navy` `#182232` light) anchors the sticky top bar with `ink-header` (`#f4f7fb` / `#ffffff`) and `ink-header-muted` (`#9eb0c9`). `structural-rule` (`#3a5378` dark / `#182232` light) renders the signature 2px panel header underline.
-- **Borders & Rails:** `hairline-border` (`#233044` dark / `daylight-border` `#d5dce5` light) divides panels and ledger rows; `control-border` (`#4c6282`) frames interactive buttons, inputs, popovers, and drawers; `track-rail` (`#2c3b52`) is the empty track of thin meters such as the undo countdown bar.
-- **Ink Ladder:** `ink-primary` (`#eef2f7` dark / `daylight-ink` `#14181f` light) for titles and active values; `ink-secondary` (`#a3b3c9` dark / `daylight-ink-secondary` `#465366` light) for metadata and summaries; `ink-muted` (`#8395ae`) for tertiary timestamps, placeholders, and subtle icons.
-- **Daylight Ground:** `daylight-ground` (`#f4f6f4`) surrounds crisp `pure-white` (`#ffffff`) panels so light mode retains Swiss editorial contrast without harsh glare.
+### Seeds and contrast
+
+A theme file names two seeds, `canvas` and `accent`, which derive every role in OKLCH, and `colors` overrides single roles. The accent seeds `active` and focus, held inside the active band, and never touches `interrupt`. The interrupt, done, blocker and paused families come from fixed hues solved for contrast on the canvas. A theme that names one mode gets the other generated from its seeds.
+
+Every theme except Dispatch and Workspace passes the contrast gate in `web/src/theme/gate.ts` before it applies:
+
+- 4.5:1 for `text`, `text-2` and `text-3` on each ground surface, `header-text` and `header-muted` on the bar and on its strongest button veil, `header-interrupt` on the bar, `code-text` on `code`, each family's `text` on its `surface` and on `canvas`, each `ink` on its fill, `go-ink` on `go`, and `canvas` on `active-fill`.
+- 3:1 for `border-strong` on `canvas`, `surface` and `surface-raised`, `blocker-mark` on `surface`, and `header-focus` and `brand` on the bar.
+
+The generator aims `text` at 7:1, and falls back to black or white when a solve misses 4.5:1. Dispatch and Workspace keep their exact values, and a test lists their pairs below threshold, so a change to them cannot add one without notice.
+
+### Built-in themes
+
+- **Dispatch**, the default: Nocturnal Station Slate in dark mode, and Architectural Swiss Daylight in light mode, which keeps the dark Railway Navy command bar.
+- **Workspace**: the workspace skin's palette.
+- **Harbor**, **Graphite**, **Fjord** and **Linen**: built from seeds, each with light and dark.
+
+Each skin defaults to its namesake theme.
 
 ### Named Rules
 
-- **The Ochre Interrupt Rule.** Reserve Signal Ochre (#e29524 in dark mode, #d98218 in daylight mode) strictly for human-action interrupts and active operational focal points: waiting decision gate cards, primary approval and Launch buttons, active navigation tab underlines, warning count badges, and `Merge gate` pills. Never spend ochre on decorative chrome, passive labels, or completed states. Needs you tiles are the exception (ADR 0037): they spend no ochre, and amber marks only the pane's count badge.
-- **The Full-Border Framing Rule.** Frame waiting gate cards, blocker alerts, and the all-clear confirmation bar with complete four-sided 1px tinted borders (#5e4419 ochre, #6b2929 vermilion, #224f3a emerald) over deeply tinted surfaces. Never use thick one-sided left accent stripes, which break Swiss grid alignment and introduce visual noise. Needs you tiles are the exception (ADR 0037): each sits flat on `panel-elevated` with a `hairline-border` frame and no tint, and its one filled control, the reply, sits under the ticket number, filled in `ink-primary` with `panel-elevated` text. A blocker tile stays flat and keeps its triple encoding in its kind line: `Blocker` in `vermilion-text` with the warning triangle.
-- **The Triple-Encoded Status Rule.** Express every operational state through three simultaneous cues: semantic hue, distinct geometric shape or icon (diamond for merge gates, warning triangle for blockers, check for ready/merged, play triangle for building workers, clock for review), and explicit uppercase monospace wording. Never rely on color alone.
+- **The Ochre Interrupt Rule.** Reserve the interrupt family strictly for human-action interrupts and active operational focal points: waiting decision gate cards, primary approval and Launch buttons, active navigation tab underlines, warning count badges, and `Merge gate` pills. Never spend ochre on decorative chrome, passive labels, or completed states. Two exceptions are named. Needs you tiles (ADR 0037) spend no ochre, and amber marks only the pane's count badge. The Dispatch brand mark (ADR 0049) draws its signal stroke in Dispatch's interrupt fill, as it did before themes, so the default look stays pixel for pixel; every other theme keeps `brand` out of the interrupt band.
+- **The Full-Border Framing Rule.** Frame waiting gate cards, blocker alerts, and the all-clear confirmation bar with complete four-sided 1px tinted borders (`interrupt-border`, `blocker-border`, `done-border`) over the family's `surface`. Never use thick one-sided left accent stripes, which break Swiss grid alignment and introduce visual noise. Needs you tiles are the exception (ADR 0037): each sits flat on `surface-raised` with a `border` frame and no tint, and its one filled control, the reply, sits under the ticket number, filled in `text` with `surface-raised` text. A blocker tile stays flat and keeps its triple encoding in its kind line: `Blocker` in `blocker-text` with the warning triangle.
 
 ## Typography
 
@@ -240,8 +271,8 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 
 The Inspan board relies on flat architectural tonal layering rather than drop-shadow depth.
 
-- **Grounded Surfaces (Elevation 0):** The canvas (`#0c1017`), telemetry strip (`#101621`), panels (`#121822`), group headers and inset bars (`#161e2b`), and decision cards (`#1d170c` / `#241214` / `#0f1d16`) sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
-- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.nc-toast-dock` confirmations (`z-index: 50`, beneath the drawer scrims). Floating surfaces carry `--shadow-pop`: `0 12px 32px rgba(0, 0, 0, 0.45)` in dark mode and `0 12px 28px rgba(15, 23, 42, 0.14)` in light mode.
+- **Grounded Surfaces (Elevation 0):** The `canvas`, telemetry `strip`, panels on `surface`, group headers and inset bars on `surface-raised`, and decision cards on `interrupt-surface`, `blocker-surface` and `done-surface` sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
+- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.nc-toast-dock` confirmations (`z-index: 50`, beneath the drawer scrims). Floating surfaces carry `--shadow-pop`, a `0 12px 32px` shadow in dark mode and `0 12px 28px` in light mode, in the theme's `shadow-pop` color.
 - **Modal Scrims:** Drawers dim the underlying workspace with `rgba(6, 9, 14, 0.45)` (`.backdrop`, `z-index: 55`), while native modal dialogs use `rgba(6, 9, 14, 0.55)`.
 
 ## Shapes
@@ -249,15 +280,15 @@ The Inspan board relies on flat architectural tonal layering rather than drop-sh
 Geometry stays crisp, rectilinear, and engineered for dense information grids.
 
 - **Architectural Corners:** `3px` (`--r-sm`) for compact inline elements (reference badges, status pills, tab counts, keyboard focus outlines); `4px` (`--r-md`) for structural containers and interactive controls (panels, buttons, inputs, decision cards, popovers, dialogs, toasts); `999px` (`--r-pill`) reserved for pill-shaped modifiers where explicitly needed.
-- **2px Panel Header Rules:** Every `.panel-head` ends with a `2px solid` bottom rule (`#3a5378` dark / `#182232` light), creating an unmistakable horizontal ledger line across both columns.
+- **2px Panel Header Rules:** Every `.panel-head` ends with a `2px solid` bottom rule in `rule`, creating an unmistakable horizontal ledger line across both columns.
 - **Iconography:** All icons are inline drawn `16x16` SVGs with `1.7px-2px` strokes (`15px` `.ico` for controls and alerts, `13px` `.ico-sm` for pills and inline links).
 
 ## Components
 
 ### Buttons
-- **Primary (`.btn.primary`, `.hbtn.primary`):** `32px` height, `0 13px` padding (`0 12px` in header), `4px` radius, `Signal Ochre` background (`#e29524`), `Ochre Ink` text (`#170f00`), `700` weight. Reserved for primary approvals and `Launch`.
-- **Secondary (`.btn`, `.hbtn`):** `32px` height, `Panel Slate` (`#121822`) fill with `1px solid` `control-border` (`#4c6282`) on the workspace, or translucent `rgba(255, 255, 255, 0.04)` with `rgba(255, 255, 255, 0.2)` border inside the Railway Navy command bar.
-- **Danger (`.btn.danger`):** `Vermilion Fill` (`#c93830`) with `pure-white` (`#ffffff`) bold text, used strictly for primary blocker resolutions.
+- **Primary (`.btn.primary`, `.hbtn.primary`):** `32px` height, `0 13px` padding (`0 12px` in header), `4px` radius, `go` background, `go-ink` text, `700` weight. Reserved for primary approvals and `Launch`.
+- **Secondary (`.btn`, `.hbtn`):** `32px` height, `surface` fill with a `1px solid` `border-strong` frame on the workspace, or a 4% `header-veil` fill with a 28% `header-veil` border inside the command bar.
+- **Danger (`.btn.danger`):** `blocker-fill` with `blocker-ink` bold text, used strictly for primary blocker resolutions.
 - **Quiet & Small (`.btn.quiet`, `.btn.sm`):** Borderless transparent ghost actions for secondary utilities (`Pause`, `Reply`, `Details`, `Dismiss`); `.sm` tightens height to `28px` with `0 10px` padding and `12px` type.
 
 - **Icon buttons (`.icon-btn`, `IconButton`):** One shared control draws an icon-only action. Its name (the `name` prop, else its `label`) is the accessible name, and it shows as a tooltip above the button on hover (after `300ms`) and at once on keyboard focus, or below it when the scrolling pane's top edge would clip it: `12px` `600` text on `--surface` with a `1px` `--border-strong` edge, `3px` corners and `--shadow-pop`, with any shortcut key in a small monospace `kbd` after it. It is at most `320px` wide and no wider than the clipping pane or viewport, wraps a long name, and aligns to the button's left edge, sliding left only as far as it must to stay inside. The tooltip sits beside the button, not inside it, so a click on it does nothing. Hover and keyboard focus each keep it open, and placement is measured again as the pane scrolls; it hides while the pane has scrolled the button out of view or text labels are on. Escape hides it until hover and focus both end. When the button itself has focus, the tooltip takes that Escape from the board's row and search handlers; anywhere else the key goes on to its usual handler. The **Show text labels** header toggle (`data-labels="on"`, stored as `t3board.labels`) puts the short `label` beside the icon instead, so a row's Pause reads `Pause` while its name and tooltip say `Pause widgets#12`. While the control it opens is expanded (a menu or a composer), the tooltip stays shut. Icon buttons are the top bar's Ask, Launch, Edit layout, density, text labels, theme, layout, Settings and Keyboard shortcuts buttons (`44x44` under a coarse pointer); the Issues in progress row's Pause, Resume, Close, Retry and Drop (`24x24`, `ink-secondary`, `44x44` under a coarse pointer); the Needs you tile's Open full message and `⋯` More buttons and the notice dismiss; and the inspector card's Full message. Menus keep their words with a `13px` glyph before each item, and status pills keep their words (the Triple-Encoded Status Rule).
@@ -266,32 +297,32 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - `.status-pill` renders as an inline-flex `3px`-radius monospace badge (`11px`, `700`, uppercase, `0.02em` tracking, `2px 8px` padding) combining a `13px` semantic icon, explicit label, tinted surface, and `1px` tinted border across six states: `gate`, `ready`, `running`, `review`, `blocked`, and `merged`.
 
 ### Panels
-- `.panel` encloses tabular ledgers on `Panel Slate` (`#121822`) with a `1px solid` `hairline-border` (`#233044`) and `4px` corners. `.panel-head` locks title (`17px`, `800`) and metadata or `.seg` segmented filters above the `2px` `--rule-top` divider; `.panel-foot-bar` attaches quiet summary strips on `panel-elevated` (`#161e2b`).
+- `.panel` encloses tabular ledgers on `surface` with a `1px solid` `border` and `4px` corners. `.panel-head` locks title (`17px`, `800`) and metadata or `.seg` segmented filters above the `2px` `--rule-top` divider; `.panel-foot-bar` attaches quiet summary strips on `surface-raised`.
 
 ### Decision Gate Cards & 5-Second Undo
-- `.gate-card` uses a full four-sided `1px` border (`#5e4419` ochre for gates, `#6b2929` vermilion for `.kind-blocker`), `14px 18px` padding, a `28x28` filled icon badge (diamond or warning triangle), human headline, single-line metadata with external PR link, primary option buttons, and quiet `Reply` / `Details` / `Dismiss` triggers.
+- `.gate-card` uses a full four-sided `1px` border (`interrupt-border` for gates, `blocker-border` for `.kind-blocker`), `14px 18px` padding, a `28x28` filled icon badge (diamond or warning triangle), human headline, single-line metadata with external PR link, primary option buttons, and quiet `Reply` / `Details` / `Dismiss` triggers.
 - Clicking any answer replaces the card body in place with a DOM-stable 5-second `.undo-bar` countdown (`100ms` interval updates on `.undo-fill` and remaining seconds without re-rendering or stealing keyboard focus from the `Undo` button) before committing and emitting a `.toast`.
 - On `/v2`, each Needs you tile (ADR 0037, ADR 0046) shows an always-on quiet **Open full message** icon button under its ask: the `message` document glyph in a `32x32` square, `ink-secondary` with no fill or border, and at least `44x44` under a coarse pointer. It opens the full-message dialog, and the inspector's card items carry a Full message icon button before Go to card.
-- When zero decisions wait, `.needs-zone` renders `.all-clear` (`#0f1d16` fill, `#224f3a` border, `#6ee0a8` ink).
+- When zero decisions wait, `.needs-zone` renders `.all-clear` (`done-surface` fill, `done-border` frame, `done-text` ink).
 
 ### Issue Groups
-- `Issues in progress` groups rows under full-width `.tgroup` header buttons on `panel-elevated` (`#161e2b`): a chevron, the initiative name, quiet metadata (`run-1 · epic widgets#100`), and a right-aligned tabular tally (`5 tickets · 1 blocked · 3 running · 2/12 done`). A folded header keeps its monospace member keys and a violet `Stalled 6h` when the initiative is silent. `Standalone` work and its one-line `.tquiet` fold sit on the receded `--surface-receded` ground, always last.
-- An epic watcher leads its group on a faint `blue-surface` tint with an `epic watcher · run-1` chip. Sub-issue rows indent beside a `1px` `control-border` tree rail with low-contrast `of widgets#100` chips on `code-slate`; a nested epic gets a one-line `.tsub` header. A blocked row that holds other work adds a vermilion `Holds 5/6` badge, the only red on a healthy group.
+- `Issues in progress` groups rows under full-width `.tgroup` header buttons on `surface-raised`: a chevron, the initiative name, quiet metadata (`run-1 · epic widgets#100`), and a right-aligned tabular tally (`5 tickets · 1 blocked · 3 running · 2/12 done`). A folded header keeps its monospace member keys and a violet `Stalled 6h` when the initiative is silent. `Standalone` work and its one-line `.tquiet` fold sit on the receded `--surface-receded` ground, always last.
+- An epic watcher leads its group on a faint `active-surface` tint with an `epic watcher · run-1` chip. Sub-issue rows indent beside a `1px` `border-strong` tree rail with low-contrast `of widgets#100` chips on `code`; a nested epic gets a one-line `.tsub` header. A blocked row that holds other work adds a vermilion `Holds 5/6` badge, the only red on a healthy group.
 - A ticket split into pull requests reads `Step 3/4` in a blue text pill in both layouts, with the merged count in its tooltip, instead of a station track.
 - `PRs in progress` reuses the same `.tgroup` headers in the same initiative order, with a pull request tally (`4 PRs · 1 failing · 1 ready`) on the right. A folded group lists its members as `PR #31 (gizmo#21)`. Each row's parent line is repo-qualified (`ledger#40 · Step 2/3`), never a bare `#40`.
 - `New issues` takes a `Repository | Filing thread | Newest` segmented control. Its `.ngroup` headers are plain labels with a count, not toggles, since triage wants every row in view.
 - A merge gate reads `Merge gate` everywhere it shows: the card's tag, the ticket row's jump button and the pull request's pill.
 
 ### Inputs & Filters
-- `.search-box` houses a `30px`-tall (`36px` mobile) input with left magnifier icon, `0 28px 0 32px` padding, `#e29524` text caret, `/` focus shortcut, and conditional clear button.
-- Drawer form controls (`.field input`, `.field textarea`) sit on `station-slate` (`#0c1017`) with `control-border` (`#4c6282`), `4px` radius, and `2px solid` `signal-blue` (`#46a0e6`) `:focus-visible` outlines.
+- `.search-box` houses a `30px`-tall (`36px` mobile) input with left magnifier icon, `0 28px 0 32px` padding, `active-text` text caret, `/` focus shortcut, and conditional clear button.
+- Drawer form controls (`.field input`, `.field textarea`) sit on `canvas` with `border-strong`, `4px` radius, and `2px solid` `active-text` `:focus-visible` outlines.
 
 ### Navigation
-- `.main-nav` implements WAI-ARIA `role="tablist"` with roving `tabindex` (`ArrowLeft`, `ArrowRight`, `Home`, `End`, plus `1`-`4` shortcuts). Selected tabs lock a `3px` bottom `Signal Ochre` bar and full-brightness `#f4f7fb` label; `.nav-count` badges switch to solid ochre with dark ink when waiting decisions exceed zero.
+- `.main-nav` implements WAI-ARIA `role="tablist"` with roving `tabindex` (`ArrowLeft`, `ArrowRight`, `Home`, `End`, plus `1`-`4` shortcuts). Selected tabs lock a `3px` bottom `go` bar and a full-brightness `header-text` label; `.nav-count` badges switch to solid ochre with dark ink when waiting decisions exceed zero.
 
 ### Slide-Over Drawers, Popovers & Dialogs
-- **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `panel-elevated` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close.
-- **Routing Popover (`.popover`):** `360px` floating telemetry panel showing pool member share bars (`#2da46e` ready, `#e29524` reserve) and a 24-hour picks bar chart (`#46a0e6` active buckets).
+- **Detail Inspector & Launch/Ask Drawers (`.drawer`):** `460px` (`max-width: 100vw`) right-aligned surfaces sliding in over `200ms` (`cubic-bezier(0.16, 1, 0.3, 1)`), with `surface-raised` headers, scrolling sections, external GitHub/T3 links, and automatic focus return on `Esc` or close.
+- **Routing Popover (`.popover`):** `360px` floating telemetry panel showing pool member share bars (`done-fill` ready, `interrupt-fill` reserve) and a 24-hour picks bar chart (`active-fill` active buckets).
 - **Shortcuts Dialog (`<dialog>`):** Centered `440px` modal documenting all single-key dispatch bindings (`1-4`, `/`, `l`, `a`, `t`, `d`, `j/k`, `g i/s/r`, `Enter`/`Space`, `Esc`, `?`).
 
 ### Keyboard and Screen Readers
@@ -312,7 +343,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 
 ### Don't:
 - Don't add thick one-sided left border bars to decision cards, issue rows, or alert strips - always use full four-sided 1px borders and tonal surfaces.
-- Don't use Signal Ochre for decorative highlights, passive tags, or completed items; preserve it exclusively for waiting decisions, active CTAs, and active tab focus.
+- Don't use the interrupt family, Signal Ochre in Dispatch, for decorative highlights, passive tags, or completed items; preserve it exclusively for waiting decisions, active CTAs, and active tab focus. The Dispatch brand mark is the one named exception.
 - Don't apply drop shadows to grounded cards, panels, or table rows; reserve --shadow-pop strictly for floating popovers, slide-over drawers, modal dialogs, and toasts.
 - Don't import remote web fonts, external icon libraries, or third-party CSS frameworks that break the embedded, self-only serving and production CSP rules.
 - Don't duplicate counts or status chips across the top bar, telemetry strip, and panel headers - state each live metric once in its canonical location.
