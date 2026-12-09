@@ -370,7 +370,7 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
         .filter(|p| p.components().count() > 1)
         .or_else(|| {
             let path = std::env::var_os("PATH").unwrap_or_default();
-            std::env::split_paths(&path).map(|d| d.join(program)).find(|p| p.is_file())
+            std::env::split_paths(&path).map(|d| d.join(program)).find(|p| codex::is_executable(p))
         })
         .and_then(|p| std::path::absolute(p).ok())
         .map(|p| p.to_string_lossy().into_owned());
@@ -479,7 +479,14 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .iter()
         .filter_map(|n| given(n).map(String::from).or_else(|| server.and_then(|e| e.get(*n).cloned())))
         .collect();
-    let shells = codex::with_shells(host.shells.clone(), named.iter().collect());
+    let path = given("PATH").map(String::from).or_else(|| server.and_then(|e| e.get("PATH").cloned()));
+    let on_path: Vec<String> = path
+        .map(|p| codex::shells_on(std::ffi::OsStr::new(&p)))
+        .unwrap_or_default()
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let shells = codex::with_shells(host.shells.clone(), named.iter().chain(&on_path).collect());
     if shells.is_empty() {
         return None;
     }
@@ -582,6 +589,7 @@ fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result
             Err(_) => {}
         }
     };
+    tree.kill();
     if !status.success() {
         return Err(format!("it exited with {status}"));
     }

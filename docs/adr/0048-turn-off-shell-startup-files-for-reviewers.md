@@ -60,9 +60,10 @@ Debian, so inspan checks that file by running it.
 - `--codex-args` gains `-c allow_login_shell=false`, and inspan refuses a
   Codex instance whose launch arguments do not set it. A config file does
   not count, since a trusted project's config ranks above it.
-- For every instance, inspan starts each `zsh` and `bash` it finds on
-  `PATH`, in the usual system folders, as the account's login shell, or
-  named by `SHELL` or `CLAUDE_CODE_SHELL`, as
+- For every instance, inspan starts each `zsh` and `bash` it finds on its
+  own `PATH`, in the usual system folders, as the account's login shell,
+  or on the `PATH` or named by `SHELL` or `CLAUDE_CODE_SHELL` in the
+  instance's environment (else the T3 server's), as
   `<shell> -c` with the instance's command environment, and reads the
   environment back with `env -0`. It refuses the instance when a reviewer
   variable comes back changed, or when the shell fails or takes more than
@@ -87,7 +88,7 @@ shows what a command would get.
   cannot change an exported variable, but one that runs `gh` with a token
   inline still works.
 - Bad: inspan checks only the `zsh` and `bash` it finds, so it does not
-  check a login shell such as fish.
+  check a login shell such as fish, and on Windows it checks no shell.
 - Bad: judging a reviewer now starts a shell per instance, and each start
   runs the system startup files. inspan runs the check off the async
   runtime, so a slow start does not hold up other requests.
