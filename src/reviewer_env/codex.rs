@@ -67,7 +67,7 @@ impl Default for CodexHost {
     }
 }
 
-const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL"];
+const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL", "PATH"];
 pub const SHELL_VARIABLES: &[&str] = &["SHELL", "CLAUDE_CODE_SHELL"];
 
 impl CodexHost {
@@ -106,15 +106,37 @@ fn candidates(name: &str) -> impl Iterator<Item = PathBuf> {
         .into_iter()
         .chain(SHELL_DIRS.iter().map(PathBuf::from))
         .map(move |d| d.join(name))
-        .filter(|p| p.is_absolute() && p.is_file())
+        .filter(|p| p.is_absolute() && is_executable(p))
+}
+
+#[cfg(unix)]
+pub fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+pub fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 pub fn is_shell_name(name: &str) -> bool {
     ["zsh", "bash"].iter().any(|s| {
         name.strip_prefix(s).is_some_and(|rest| {
-            rest.is_empty() || rest.starts_with(['-', '.']) || rest.starts_with(|c: char| c.is_ascii_digit())
+            let version = rest.strip_prefix('-').unwrap_or(rest);
+            rest.is_empty()
+                || (version.starts_with(|c: char| c.is_ascii_digit())
+                    && version.chars().all(|c| c.is_ascii_digit() || c == '.'))
         })
     })
+}
+
+pub fn shells_on(path: &std::ffi::OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .flat_map(|d| ["zsh", "bash"].map(|s| d.join(s)))
+        .filter(|p| is_executable(p))
+        .collect()
 }
 
 pub fn find_program(name: &str) -> Option<PathBuf> {
@@ -131,7 +153,7 @@ pub fn installed_shells() -> Vec<PathBuf> {
 
 pub fn with_shells(shells: Vec<PathBuf>, extra: Vec<&String>) -> Vec<PathBuf> {
     let named = extra.into_iter().map(PathBuf::from).filter(|p| {
-        p.is_absolute() && p.is_file() && p.file_name().and_then(|f| f.to_str()).is_some_and(is_shell_name)
+        p.is_absolute() && is_executable(p) && p.file_name().and_then(|f| f.to_str()).is_some_and(is_shell_name)
     });
     let mut seen = std::collections::BTreeSet::new();
     shells

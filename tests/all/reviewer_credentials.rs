@@ -824,6 +824,22 @@ fn the_shell_an_instance_names_is_checked_too() {
     std::fs::write(&bashbug, "#!/bin/sh\nexit 2\n").unwrap();
     std::fs::set_permissions(&bashbug, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     assert_eq!(command(&bashbug), None, "a tool whose name starts with bash is not a shell");
+    let server = tools.path().join("bash-language-server");
+    std::fs::copy(&bashbug, &server).unwrap();
+    assert_eq!(command(&server), None, "nor one whose name goes on past a version");
+    let custom = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(&zsh, custom.path().join("zsh")).unwrap();
+    let on_path = Path::new("/nonexistent").join("bin");
+    let mut path = std::ffi::OsString::from(custom.path());
+    path.push(":");
+    path.push(&on_path);
+    let path = path.to_str().unwrap();
+    assert!(
+        claude(&no_shell, Some(("PATH", Path::new(path)))).unwrap_or_default().contains("GH_TOKEN"),
+        "a zsh the instance's PATH finds is checked"
+    );
+    let server_path = CodexHost { startup: no_shell.startup.clone(), ..host_at(dir.path(), &[("PATH", path)]) };
+    assert!(claude(&server_path, None).unwrap_or_default().contains("GH_TOKEN"), "and one the server's PATH finds");
     std::os::unix::fs::symlink(&zsh, tools.path().join("zsh-5.9")).unwrap();
     let cwd = std::env::current_dir().unwrap();
     if let Ok(relative) = tools.path().join("zsh-5.9").strip_prefix(&cwd) {

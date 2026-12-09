@@ -600,9 +600,10 @@ variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, an
 absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
 no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
 file, compiled (`.zwc`) or not.
-It then starts each `zsh` and `bash` it finds on `PATH`, in the usual
-system folders, as your account's login shell, or named by `SHELL` or
-`CLAUDE_CODE_SHELL` in the instance's environment or the T3 server's, as
+It then starts each `zsh` and `bash` it finds on its own `PATH`, in the
+usual system folders, as your account's login shell, or on the `PATH` or
+named by `SHELL` or `CLAUDE_CODE_SHELL` in the instance's environment
+(else the T3 server's), as
 `<shell> -c` with that environment, the way Codex and Claude Code run a
 command. It refuses the instance when the shell comes up with any of those
 variables changed. That catches a startup file the environment cannot turn
@@ -686,7 +687,8 @@ snapshot sources `~/.bashrc`, and Claude Code's snapshot sources
 function or alias there that runs `gh` or git with your token, such as
 `alias gh='GH_TOKEN=... gh'`, still reaches the reviewer. inspan checks
 only the shells it finds named `zsh` and `bash`, so it does not check
-another login shell such as fish.
+another login shell such as fish. On Windows it checks no shell at all, so
+the Git Bash that Claude Code runs there goes unchecked.
 
 The shell check runs each shell with the reviewer environment, `PATH` and
 `HOME` only. A system startup file that changes a reviewer variable only
