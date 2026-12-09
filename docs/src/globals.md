@@ -423,6 +423,16 @@ joined yet gets its join nudge only once its instance's limit has reset. An esca
 that each failed says how many runs failed in a row, in place of how long
 the thread sat idle.
 
+An escalation retires once its child recovers. When the child sends
+anything up or opens or clears a gate, or the watcher sees it start a new
+run that did not end `failed`, `interrupted` or `cancelled`, its nudge count
+restarts. A ticket's open `escalate` card then resolves with "the ticket
+reported again" or "the thread ran again". A worker's escalation still held
+for its ticket is dropped, and so is one held when the worker joins again or
+moves to another instance. One the ticket already received is followed by a
+note in its digest that the worker ran again. Each pass also resolves any
+open `escalate` card whose ticket is no longer escalated.
+
 The watcher also checks each launched thread that has not joined yet:
 - **Deleted, archived or settled thread:** it drops the launch on the next
   pass.
