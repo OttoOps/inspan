@@ -46,7 +46,8 @@ const CORE: &[&str] = &[
 /// be read; a variable it would supply then makes the instance unjudgeable.
 /// `startup` lists files each shell check runs first, as a system startup
 /// file would. `windows` says Codex runs on Windows, where inspan accepts no
-/// Codex reviewer.
+/// Codex reviewer. `claude_managed_dir` is the folder Claude Code reads its
+/// managed settings from.
 #[derive(Clone, Debug)]
 pub struct CodexHost {
     pub windows: bool,
@@ -55,6 +56,7 @@ pub struct CodexHost {
     pub shells: Vec<PathBuf>,
     pub startup: Vec<PathBuf>,
     pub cmd: Option<PathBuf>,
+    pub claude_managed_dir: Option<PathBuf>,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -67,13 +69,24 @@ impl Default for CodexHost {
             shells: Vec::new(),
             startup: Vec::new(),
             cmd: None,
+            claude_managed_dir: None,
             cancel: Default::default(),
         }
     }
 }
 
-const SERVER_VARIABLES: &[&str] =
-    &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL", GIT_BASH_PATH, "PATH"];
+const SERVER_VARIABLES: &[&str] = &[
+    CODEX_HOME,
+    LAUNCH_ARGS_ENV,
+    "HOME",
+    "SHELL",
+    "CLAUDE_CODE_SHELL",
+    GIT_BASH_PATH,
+    "PATH",
+    "USERPROFILE",
+    super::claude::CONFIG_DIR,
+    super::claude::PLUGIN_DIRS,
+];
 pub const GIT_BASH_PATH: &str = "CLAUDE_CODE_GIT_BASH_PATH";
 #[cfg(windows)]
 pub const SHELL_VARIABLES: &[&str] = &["SHELL", "CLAUDE_CODE_SHELL", GIT_BASH_PATH];
@@ -98,6 +111,7 @@ impl CodexHost {
             server_env,
             shells: installed_shells(),
             cmd: installed_cmd(),
+            claude_managed_dir: Some(super::claude::managed_dir()),
             ..CodexHost::default()
         }
     }
@@ -110,6 +124,7 @@ impl CodexHost {
             server_env: Ok(server_env),
             shells: installed_shells(),
             cmd: installed_cmd(),
+            claude_managed_dir: Some(super::claude::managed_dir()),
             ..CodexHost::default()
         }
     }
@@ -342,7 +357,7 @@ impl Launch<'_> {
     }
 }
 
-fn lexical(path: &Path) -> PathBuf {
+pub(super) fn lexical(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -456,7 +471,7 @@ fn read(path: &Path) -> Result<Option<Table>, String> {
     }
 }
 
-fn tokenize(input: &str) -> Vec<String> {
+pub(super) fn tokenize(input: &str) -> Vec<String> {
     let chars: Vec<char> = input.chars().collect();
     let mut tokens = Vec::new();
     let mut current = String::new();
@@ -697,7 +712,7 @@ impl ShellPolicy {
     }
 }
 
-fn same_name(a: &str, b: &str) -> bool {
+pub(super) fn same_name(a: &str, b: &str) -> bool {
     if cfg!(windows) { a.eq_ignore_ascii_case(b) } else { a == b }
 }
 

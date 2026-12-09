@@ -539,6 +539,7 @@ inspan github-app reviewer-env
 inspan github-app reviewer-env --json
 inspan github-app reviewer-env --codex-args
 inspan github-app reviewer-env -- codex exec ...
+inspan github-app reviewer-env -- claude -p ...
 ```
 
 It sets:
@@ -562,6 +563,11 @@ It sets:
 - `SHLVL=1`, so bash does not read `~/.bashrc` for a command when it
   thinks sshd started it, which it does when `SSH_CLIENT` is set at the
   first shell level;
+- `CLAUDE_CODE_PLUGIN_DIRS` to empty, so a Claude Code reviewer loads no
+  plugin from a folder the T3 server's environment names. inspan does not
+  require this one of a Codex instance, and refuses a Claude Code instance
+  only when the value it gets, from its own environment or else the T3
+  server's, is not empty;
 - `INSPAN_REVIEWER=1`, which marks the process as a review thread.
 
 With a command after `--`, it runs that command in the environment instead
@@ -572,7 +578,10 @@ bash. When
 the command is `codex`, inspan also passes the `--codex-args` overrides
 ahead of the command's own arguments, so Codex's `shell_environment_policy`
 cannot drop the variables from the commands the reviewer runs, and starts
-nothing when the command's own arguments would.
+nothing when the command's own arguments would. When the command is
+`claude`, inspan passes `--setting-sources user` ahead of its arguments
+and judges its Claude Code settings as it judges a Claude Code instance's
+(below), starting nothing when they would put a variable back.
 
 In T3 Code's settings, add a provider instance for each driver a reviewer
 runs on, such as a `codex-review` instance of the Codex driver, and give it
@@ -601,9 +610,28 @@ in T3's settings (ADR 0047, ADR 0049). On Windows, inspan accepts no Codex
 reviewer, so give a Windows reviewer a Claude Code instance (ADR 0050,
 ADR 0051, see below).
 
+A Claude Code instance needs two more. Claude Code applies the `env` block
+of each settings file it loads to its own process, over the environment T3
+gives it, and runs the hooks those files and its plugins define, which can
+write the file it sources before each command or rewrite a command. So:
+
+- Add `--setting-sources user` to the instance's **Launch arguments**, so
+  Claude Code loads no project or local settings from the review checkout.
+  inspan cannot read those before the review starts, and the checkout is
+  the branch under review. The reviewer then also skips the checkout's
+  `CLAUDE.md`. The launch arguments may hold only `--setting-sources`,
+  `--add-dir`, `--permission-mode`, `--dangerously-skip-permissions`,
+  `--append-system-prompt`, `--append-system-prompt-file`,
+  `--thinking-display`, `--verbose`, `--debug`, `--model`,
+  `--fallback-model`, `--effort` and `--max-turns`, read as T3 reads them.
+- Give the instance a Claude home of its own, its **Home path** in T3's
+  settings, with no hooks and no plugins, and sign in to Claude Code there
+  once. Your usual `~/.claude` most likely has both (ADR 0052).
+
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
-matches: every variable above set to its value, empty ones included, no
+matches: every variable above but `CLAUDE_CODE_PLUGIN_DIRS` set to its
+value, empty ones included, no
 variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, an
 absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
 no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
@@ -642,6 +670,34 @@ It also starts `cmd.exe /c` and refuses the instance when its `AutoRun`
 commands, under `Software\Microsoft\Command Processor` in the registry,
 change a reviewer variable, since any command can start `cmd.exe`
 (ADR 0051).
+
+For a Claude Code instance it reads the settings files Claude Code loads:
+the managed `managed-settings.json` and the `*.json` files in
+`managed-settings.d` beside it (in `/etc/claude-code`,
+`/Library/Application Support/ClaudeCode` on macOS, or
+`C:\Program Files\ClaudeCode` on Windows), and `remote-settings.json` and
+`settings.json` in the instance's Claude home (its home path, its
+`CLAUDE_CONFIG_DIR`, the T3 server's `CLAUDE_CONFIG_DIR`, or `.claude`
+under `HOME`, `USERPROFILE` on Windows). It refuses the instance when:
+
+- any of them sets one of the variables above, or
+  `CLAUDE_CODE_PLUGIN_DIRS`, in its `env`;
+- any of them defines a hook or enables a plugin, whatever
+  `disableAllHooks` says, since another layer can turn hooks back on;
+- a managed file names a `policyHelper`, whose policy inspan cannot read;
+- a skill, agent or command file under the Claude home, or under `.claude`
+  in the managed folder, declares `hooks` in its YAML frontmatter;
+- a file is not a regular file holding a JSON object;
+- the `CLAUDE_CODE_PLUGIN_DIRS` it gets is not empty: the instance's own
+  value, or the T3 server's when the instance sets none, which refuses it
+  too when inspan cannot read the server's environment;
+- the launch arguments do not set `--setting-sources user`, or pass a flag
+  outside the list above.
+
+A macOS configuration profile or Windows registry key for Claude Code's
+managed settings, which inspan cannot read, refuses every Claude Code
+instance, and so does, on WSL, a Windows managed settings file,
+`managed-settings.d` folder or registry key that Claude Code can inherit.
 For a Codex instance it also checks that the agent's shell commands keep
 those variables. It reads the `shell_environment_policy` from
 `/etc/codex/config.toml`, the instance's CODEX_HOME `config.toml` (its
@@ -741,9 +797,22 @@ The shell check runs each shell with the reviewer environment, `PATH` and
 `HOME` only, and on Windows the system variables such as `SYSTEMROOT` and
 `USERPROFILE`. A system startup file that changes a reviewer variable only
 when some other variable from the agent's environment is set gets past it.
-Claude Code's own settings are not read either: an `env` entry in a
-Claude Code settings file, or a `SessionStart` hook that writes the file
-Claude Code runs before each command, can still put a variable back. And
-none of this stops a command that reads your startup files on purpose,
+
+For a Claude Code reviewer, inspan does not run hooks to see what they
+change. A hook runs any command, so inspan refuses an instance where one
+can run at all: a hook in a settings file, an enabled plugin, which can
+carry hooks, or a skill, agent or command that declares hooks. It does not
+read a plugin's own files, so it refuses every enabled plugin, hooks or
+not, and it does not count `disableAllHooks`. Some of what a Claude Code
+session loads is out of its reach. Claude Code fetches server-managed
+settings for a Team or Enterprise account when it starts, so a cached
+`remote-settings.json` can be older than what the session gets, and an
+account with none cached yet can still receive hooks. Plugins and skills
+synced from your claude.ai account load without an `enabledPlugins`
+entry. Skills under a directory T3 adds with `--add-dir`, such as the
+review checkout, are not checked. And inspan does not judge the settings T3
+passes Claude Code itself.
+
+And none of this stops a command that reads your startup files on purpose,
 such as `bash -l`, `zsh -i` or `source ~/.zshenv`, including a command you
 hand to `reviewer-env --` itself: the files stay readable.

@@ -1895,6 +1895,9 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 if inspan::reviewer_env::runs_codex(program) {
                     cmd.args(inspan::reviewer_env::codex_cli_args(&dir));
                 }
+                if inspan::reviewer_env::runs_claude(program) {
+                    cmd.args(inspan::reviewer_env::claude_cli_args());
+                }
                 cmd.args(args).envs(inspan::reviewer_env::variables(&dir));
                 return run_in_reviewer_env(cmd, program);
             }
