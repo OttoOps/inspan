@@ -685,7 +685,9 @@ under `HOME`, `USERPROFILE` on Windows). It refuses the instance when:
   `disableAllHooks` says, since another layer can turn hooks back on;
 - a managed file names a `policyHelper`, whose policy inspan cannot read;
 - a skill, agent or command file under the Claude home, or under `.claude`
-  in the managed folder, declares `hooks` in its YAML frontmatter;
+  in the managed folder, declares `hooks` in its YAML frontmatter, or has
+  frontmatter that does not parse or a top-level `<<` merge key, which
+  inspan does not resolve;
 - a file is not a regular file holding a JSON object;
 - the `CLAUDE_CODE_PLUGIN_DIRS` it gets is not empty: the instance's own
   value, or the T3 server's when the instance sets none, which refuses it
