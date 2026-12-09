@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0](https://github.com/OttoOps/inspan/compare/v0.58.2...v0.59.0) - 2026-12-09
+
+### Added
+
+- *(board)* move density and layout into Settings
+
+### Fixed
+
+- *(github-app)* keep judging merged Codex pins
+- *(github-app)* require Codex pins in launch args
+- *(board)* portal Needs you card menu, add reply icon
+
+### Other
+
+- *(adr)* keep merged Codex pins in ADR 0049
+- allow a shell that skips stdin to exit
+- *(adr)* take Codex pins from launch args only
+- *(deps)* bump rquickjs 0.15 and rustls 0.23.48
+- *(adr)* adopt a role-based theme model
+- *(research)* fix OpenUI note per review round 3
+- *(research)* fix OpenUI note per review round 2
+- *(research)* fix OpenUI note per review
+- *(research)* tighten OpenUI note wording
+- *(research)* evaluate OpenUI for the board
+
 ## [0.58.2](https://github.com/OttoOps/inspan/compare/v0.58.1...v0.58.2) - 2026-12-09
 
 ### Fixed
