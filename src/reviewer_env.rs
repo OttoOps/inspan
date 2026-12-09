@@ -368,7 +368,11 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
     let environment = t3_environment(state_dir);
     let started = Some(PathBuf::from(program))
         .filter(|p| p.components().count() > 1)
-        .or_else(|| codex::find_program(program))
+        .or_else(|| {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            std::env::split_paths(&path).map(|d| d.join(program)).find(|p| p.is_file())
+        })
+        .and_then(|p| std::path::absolute(p).ok())
         .map(|p| p.to_string_lossy().into_owned());
     let host = &CodexHost { shells: codex::with_shells(host.shells.clone(), started.iter().collect()), ..host.clone() };
     if !runs_codex(program) {
@@ -470,7 +474,11 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .filter(|(n, v)| !n.is_empty() && !n.contains(['=', '\0']) && !v.contains('\0'))
         .collect();
     let given = |name: &str| entries.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
-    let named: Vec<String> = codex::SHELL_VARIABLES.iter().filter_map(|n| given(n)).map(String::from).collect();
+    let server = host.server_env.as_ref().ok();
+    let named: Vec<String> = codex::SHELL_VARIABLES
+        .iter()
+        .filter_map(|n| given(n).map(String::from).or_else(|| server.and_then(|e| e.get(*n).cloned())))
+        .collect();
     let shells = codex::with_shells(host.shells.clone(), named.iter().collect());
     if shells.is_empty() {
         return None;
@@ -563,10 +571,17 @@ fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result
             }
         }
     };
-    let out = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| {
-        tree.kill();
-        "a startup file left its output open".to_string()
-    })?;
+    let out = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+            Ok(out) => break out,
+            Err(_) if left.is_zero() || cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                tree.kill();
+                return Err("a startup file left its output open".into());
+            }
+            Err(_) => {}
+        }
+    };
     if !status.success() {
         return Err(format!("it exited with {status}"));
     }

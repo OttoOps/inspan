@@ -82,19 +82,18 @@ impl CodexHost {
                 .collect::<anyhow::Result<_>>()
                 .map_err(|e| format!("{e:#}")),
         };
-        let named = server_env
-            .as_ref()
-            .map(|e: &BTreeMap<String, String>| SHELL_VARIABLES.iter().filter_map(|n| e.get(*n)).collect::<Vec<_>>());
-        let shells = with_shells(installed_shells(), named.unwrap_or_default());
-        CodexHost { system_dir: Some(system_dir()), server_env, shells, ..CodexHost::default() }
+        CodexHost { system_dir: Some(system_dir()), server_env, shells: installed_shells(), ..CodexHost::default() }
     }
 
     pub fn local() -> CodexHost {
         let server_env =
             SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
-        let named: Vec<String> = SHELL_VARIABLES.iter().filter_map(|n| std::env::var(n).ok()).collect();
-        let shells = with_shells(installed_shells(), named.iter().collect());
-        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env), shells, ..CodexHost::default() }
+        CodexHost {
+            system_dir: Some(system_dir()),
+            server_env: Ok(server_env),
+            shells: installed_shells(),
+            ..CodexHost::default()
+        }
     }
 }
 
@@ -108,6 +107,14 @@ fn candidates(name: &str) -> impl Iterator<Item = PathBuf> {
         .chain(SHELL_DIRS.iter().map(PathBuf::from))
         .map(move |d| d.join(name))
         .filter(|p| p.is_absolute() && p.is_file())
+}
+
+pub fn is_shell_name(name: &str) -> bool {
+    ["zsh", "bash"].iter().any(|s| {
+        name.strip_prefix(s).is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with(['-', '.']) || rest.starts_with(|c: char| c.is_ascii_digit())
+        })
+    })
 }
 
 pub fn find_program(name: &str) -> Option<PathBuf> {
@@ -124,9 +131,7 @@ pub fn installed_shells() -> Vec<PathBuf> {
 
 pub fn with_shells(shells: Vec<PathBuf>, extra: Vec<&String>) -> Vec<PathBuf> {
     let named = extra.into_iter().map(PathBuf::from).filter(|p| {
-        p.is_absolute()
-            && p.is_file()
-            && p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with("zsh") || f.starts_with("bash"))
+        p.is_absolute() && p.is_file() && p.file_name().and_then(|f| f.to_str()).is_some_and(is_shell_name)
     });
     let mut seen = std::collections::BTreeSet::new();
     shells
