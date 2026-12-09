@@ -621,6 +621,22 @@ the worker its answer with
 `wf.reply({ ask: "<ask id>", body })`, as the message spells it, which goes
 to the card's worker and resolves the card, or act on your own card and clear its gate.
 
+**A reply about a card that is really a question.** If an `[inspan reply]`
+about a card is a question, not a decision, answer it with
+`wf.reviveCard`, never only in this thread. This covers a reply that opens
+"The user says <text> about <id>": inspan took the text as an answer and
+closed the card, so a follow-up is needed before the gate can move. Send
+`await wf.reviveCard("<id>", { answer: "<your answer>" })` before you clear,
+reopen or replace the card's gate, since after that it cannot come back. The
+card comes back on the board with the same buttons, the user's text as a
+question and your answer under it, and its gate stays open. Then end the
+turn. The
+user's pick arrives later, here or at the worker. You can revive your own
+cards, and the cards your workers sent past you, within 24 hours of the
+answer. When it throws that several cards with that id were answered, pass
+`msg`, the handle in the reply's header (`msg=m42`). A card still open
+("The user asks about <id>") takes `wf.cardReply`, above.
+
 Under an overseer thread, or with `relay` set to `false` for workers in
 inspan's roles config, the worker's blocker or gate wakes this thread
 instead.

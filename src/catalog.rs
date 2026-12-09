@@ -221,6 +221,13 @@ pub fn builtins() -> Vec<Entry> {
             obj(json!({"card": {"type": "string"}, "ask": {"type": "string"}, "body": {"type": "string"}}), &["card", "ask", "body"]),
         ),
         builtin(
+            "wf.reviveCard",
+            "wf",
+            "Put a card the user answered back on the board, with your answer to it. When an [inspan reply] that opens \"The user says <text> about <id>\" is really a question that needs a follow-up before the gate can move, call this in place of answering only in your thread: the card returns to Needs you with the same text and options, the user's text as an asked question with your answer under it (as wf.cardReply shows one), and the earlier resolution reads revived: <text> in place of answered: <text>. The revived card keeps its id unless another open card holds it now; the result names the id it has. It resolves as any card does, such as answered: <option> when the user picks one. Only the card's ticket, or the worker it relays, can revive it, and only within 24 hours of the answer. Card ids are reused, so when two answered cards with that id are yours within the window, pass msg, the handle in the [inspan reply]'s header (msg=m42). Throws for a card that is not yours, was resolved over 24 hours ago, belongs to a gate that was cleared, reopened or superseded by a newer gate, or to a thread that handed off, or was not answered by a reply sent to you (dismissed, settled, superseded, merged, or already revived).",
+            "wf.reviveCard(card: string, input: { answer: string; msg?: string }): Promise<{ card: string; revived: string; question: string; options: string[] }>;",
+            obj(json!({"card": {"type": "string"}, "answer": {"type": "string"}, "msg": {"type": "string"}}), &["card", "answer"]),
+        ),
+        builtin(
             "wf.gate",
             "wf",
             "Open a gate while you wait on a person ({open: \"merge\"}); the watcher does not nudge you until {clear: true}.",

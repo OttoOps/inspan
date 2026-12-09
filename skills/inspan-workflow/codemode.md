@@ -124,6 +124,16 @@ no ticket message lands in any model's context.
   then picks an answer, the ticket sends the worker the card relays its
   answer with `wf.reply({ ask: "<ask id>", body })`, the gate is cleared or
   superseded, or the ticket hands off. A card holds at most 20 questions.
+- **Reviving a card.** When a reply that inspan sent as an answer ("The
+  user says <text> about <id>") is really a question, the card has closed.
+  The ticket, or the worker the card relays, answers it with
+  `wf.reviveCard("<id>", { answer })`, never only in its own thread. The
+  card returns to the board with the same buttons, the user's text as an
+  asked question with that answer under it, and the earlier resolution
+  reads `revived: <text>`. Only a card answered within 24 hours, whose
+  gate is still open, can be revived. Card ids are reused, so when two
+  answered cards with that id qualify, `msg` (the reply's header handle)
+  picks one.
 - **Questions.** The ask box starts a throwaway thread that reads the board
   with `wf.board({ parent: "board", all: true })`, `wf.cards({ all: true })`
   and `wf.feed()`, writes the answer onto the page, and is archived.

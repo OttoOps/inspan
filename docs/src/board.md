@@ -165,6 +165,14 @@ Each Collapse button reports its state with `aria-expanded`.
   answer shows under the question. The card then waits for your answer as
   before, and its ticket and worker are not nudged meanwhile. A card holds
   at most 20 questions.
+  A reply inspan sent as an answer can still turn out to be a question.
+  The ticket, or the worker the card relays, then calls
+  `wf.reviveCard("<id>", { answer })`. The card comes back on Needs you
+  with the same text and buttons, and your reply shows as a question with
+  the thread's answer under it. In Finished, the earlier resolution reads
+  `revived: <your reply>`. Only the card's own ticket or worker can revive
+  it, within 24 hours of your answer and while its gate is open. A revived
+  card resolves like any other once you pick.
   A worker's blocker, or any gate it opens other than `merge` and
   `delivery:<id>`, comes to the board past its ticket, as
   [`relay`](config.md#workflow-layer) describes. Its card sits under the
