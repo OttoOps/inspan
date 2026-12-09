@@ -366,6 +366,11 @@ pub fn runs_codex(program: &str) -> bool {
 
 pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &CodexHost) -> Option<String> {
     let environment = t3_environment(state_dir);
+    let started = Some(PathBuf::from(program))
+        .filter(|p| p.components().count() > 1)
+        .or_else(|| codex::find_program(program))
+        .map(|p| p.to_string_lossy().into_owned());
+    let host = &CodexHost { shells: codex::with_shells(host.shells.clone(), started.iter().collect()), ..host.clone() };
     if !runs_codex(program) {
         return startup_change(&environment, host);
     }
@@ -457,9 +462,6 @@ fn reviewer_names() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
-    if host.shells.is_empty() {
-        return None;
-    }
     let entries: Vec<(&str, &str)> = shell_env
         .as_array()
         .into_iter()
@@ -470,6 +472,9 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
     let given = |name: &str| entries.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
     let named: Vec<String> = codex::SHELL_VARIABLES.iter().filter_map(|n| given(n)).map(String::from).collect();
     let shells = codex::with_shells(host.shells.clone(), named.iter().collect());
+    if shells.is_empty() {
+        return None;
+    }
     let Some(env_program) = codex::find_program("env") else {
         return Some("inspan cannot find `env`, so it cannot check what the shell's startup files change".into());
     };
@@ -478,6 +483,9 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .or_else(|| host.server_env.as_ref().ok().and_then(|e| e.get("HOME").cloned()))
         .or_else(|| std::env::var("HOME").ok());
     for shell in &shells {
+        if host.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return Some("inspan stopped checking the shell's startup files".into());
+        }
         let mut cmd = Command::new(shell);
         cmd.env_clear();
         if let Some(path) = std::env::var_os("PATH") {
@@ -492,7 +500,7 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
             .arg("inspan-startup-probe")
             .arg(&env_program)
             .args(&host.startup);
-        let got = match run_probe(cmd) {
+        let got = match run_probe(cmd, &host.cancel) {
             Ok(got) => got,
             Err(why) => {
                 return Some(format!("inspan cannot check what {}'s startup files change: {why}", shell.display()));
@@ -508,7 +516,7 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
     None
 }
 
-fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
+fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result<BTreeMap<String, String>, String> {
     use std::io::Read;
     crate::platform::ProcessTree::prepare_std(&mut cmd);
     let mut child =
@@ -523,24 +531,33 @@ fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
     };
     let stdout = child.stdout.take();
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let reader = std::thread::Builder::new().spawn(move || {
         let mut buf = Vec::new();
         if let Some(out) = stdout {
             let _ = out.take(PROBE_LIMIT).read_to_end(&mut buf);
         }
         let _ = tx.send(buf);
     });
+    if let Err(e) = reader {
+        tree.kill();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) if Instant::now() < deadline && !cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                std::thread::sleep(Duration::from_millis(10))
+            }
             outcome => {
                 tree.kill();
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(match outcome {
                     Err(e) => e.to_string(),
+                    _ if Instant::now() < deadline => "inspan stopped the check".to_string(),
                     _ => format!("it did not finish within {} s", PROBE_TIMEOUT.as_secs()),
                 });
             }

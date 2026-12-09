@@ -791,20 +791,32 @@ fn the_shell_an_instance_names_is_checked_too() {
     reviewer_env::prepare(&state).unwrap();
     let system = dir.path().join("zshenv");
     std::fs::write(&system, format!("[ -n \"$ZSH_VERSION\" ] && export GH_TOKEN={PERSONAL}\n")).unwrap();
-    let host = CodexHost { shells: vec![bash], startup: vec![system], ..host_at(dir.path(), &[]) };
-    let claude = |extra: Option<(&str, &Path)>| {
+    let with_bash = CodexHost { shells: vec![bash], startup: vec![system.clone()], ..host_at(dir.path(), &[]) };
+    let no_shell = CodexHost { startup: vec![system], ..host_at(dir.path(), &[]) };
+    let claude = |host: &CodexHost, extra: Option<(&str, &Path)>| {
         let mut env = reviewer_env::t3_environment(&state);
         if let Some((name, shell)) = extra {
             env.as_array_mut().unwrap().push(json!({"name": name, "value": shell}));
         }
         let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
-        reviewer_env::screen(&instances, &Policy::None, &host).1.remove("claude-review")
+        reviewer_env::screen(&instances, &Policy::None, host).1.remove("claude-review")
     };
-    assert_eq!(claude(None), None, "bash alone does not run the zsh-only line");
-    for name in ["CLAUDE_CODE_SHELL", "SHELL"] {
-        let why = claude(Some((name, &zsh))).unwrap_or_default();
-        assert!(why.contains("GH_TOKEN"), "{name}: {why}");
+    assert_eq!(claude(&with_bash, None), None, "bash alone does not run the zsh-only line");
+    for host in [&with_bash, &no_shell] {
+        for name in ["CLAUDE_CODE_SHELL", "SHELL"] {
+            let why = claude(host, Some((name, &zsh))).unwrap_or_default();
+            assert!(why.contains("GH_TOKEN"), "{name}: {why}");
+        }
     }
+
+    let command = |program: &Path| reviewer_env::command_refusal(&state, program.to_str().unwrap(), &[], &no_shell);
+    assert_eq!(command(Path::new("true")), None);
+    assert!(command(&zsh).unwrap_or_default().contains("GH_TOKEN"), "reviewer-env -- <zsh> checks that zsh");
+
+    let stopped = CodexHost { shells: vec![zsh], ..no_shell.clone() };
+    stopped.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    let why = claude(&stopped, None).unwrap_or_default();
+    assert!(why.contains("stopped"), "a dropped screen starts no more shells: {why}");
 }
 
 #[cfg(unix)]
