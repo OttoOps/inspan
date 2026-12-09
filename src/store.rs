@@ -237,6 +237,8 @@ pub struct Link {
     pub closed_how: Option<String>,
     pub unread: Vec<String>,
     pub bad_run: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub failed_runs: i64,
     #[serde(default)]
     pub settled_at: Option<String>,
     #[serde(default)]
@@ -969,6 +971,10 @@ pub enum RedeemResult {
     NotFound,
     AlreadyUsed,
     Expired,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 fn is_unexpired(now_iso: &str, expires_at: &str) -> bool {
@@ -3703,6 +3709,7 @@ mod tests {
             closed_how: None,
             unread: Vec::new(),
             bad_run: None,
+            failed_runs: 0,
             settled_at: None,
             restored_at: None,
             base: Default::default(),

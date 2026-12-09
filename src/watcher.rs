@@ -36,6 +36,11 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
                     continue;
                 }
             }
+            match app.wf.mark_limits().await {
+                Ok(actions) if actions.is_empty() => {}
+                Ok(actions) => tracing::info!(?actions, "pool limits"),
+                Err(e) => tracing::warn!("pool limit pass failed: {}", app.t3.redact(format!("{e:#}"))),
+            }
             match app.wf.tick().await {
                 Ok(actions) if actions.is_empty() => tracing::debug!("watcher pass: no action"),
                 Ok(actions) => tracing::info!(?actions, "watcher pass"),
@@ -47,11 +52,6 @@ pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
             let wf = app.wf.clone();
             if let Err(e) = tokio::task::spawn_blocking(move || wf.refresh_skills()).await {
                 tracing::warn!("skills check failed: {e}");
-            }
-            match app.wf.mark_limits().await {
-                Ok(actions) if actions.is_empty() => {}
-                Ok(actions) => tracing::info!(?actions, "pool limits"),
-                Err(e) => tracing::warn!("pool limit pass failed: {}", app.t3.redact(format!("{e:#}"))),
             }
             match app.wf.record_tokens().await {
                 Ok(actions) if actions.is_empty() => {}
