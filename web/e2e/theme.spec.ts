@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { themeProperties } from "../src/theme/apply";
 import { BUILTIN_THEMES, builtinTheme } from "../src/theme/builtins";
 import { parseColor } from "../src/theme/color";
-import { pane, watchCsp } from "./board";
+import { boardState, pane, serveBoard, watchCsp } from "./board";
 import { contrastMisses, serveParity, setPrefs } from "./parity";
 
 const VIEWS = [
@@ -66,4 +66,20 @@ for (const preset of BUILTIN_THEMES.filter((t) => t.id !== "dispatch")) {
       expect(await csp()).toEqual([]);
     });
   }
+}
+
+for (const mode of ["dark", "light"] as const) {
+  test(`workspace ${mode} paints the skill drift button in its interrupt colors`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "the top bar is checked at desktop size");
+    await setPrefs(page, mode, "workspace");
+    const board = boardState();
+    const skills = { present: true, release: "0.35.0", installed: "0.34.0", fix: "inspan skills update", fixes: ["inspan skills update"], missingSteps: [] };
+    await serveBoard(page, { ...board, service: { ...board.service, version: "0.35.0", skills } });
+    await page.goto("./");
+    const drift = page.locator(".hbtn.drift-btn");
+    await expect(drift).toBeVisible();
+    const palette = builtinTheme("workspace")!.theme[mode];
+    await expect(drift).toHaveCSS("color", computed(palette["header-interrupt"])!);
+    await expect(drift).toHaveCSS("border-top-color", computed(palette["interrupt-fill"])!);
+  });
 }
