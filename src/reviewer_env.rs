@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::github_app::REVIEWER_ENV;
 
 mod codex;
-pub use codex::{CodexHost, installed_shells};
+pub use codex::{CodexHost, installed_cmd, installed_shells};
 
 pub const DIR: &str = "reviewer";
 const GH_DIR: &str = "gh";
@@ -176,7 +176,8 @@ fn judge(environment: &Value) -> Option<String> {
             return Some(format!("{name} is set more than once"));
         }
     }
-    let entry = |name: &str| entries.iter().find(|e| e["name"].as_str() == Some(name));
+    let entry =
+        |name: &str| entries.iter().find(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == variable_key(name)));
     let value = |name: &str| {
         entry(name).and_then(|e| {
             let secret = e["secret"].is_object() || e["sensitive"] == json!(true) || e["valueRedacted"] == json!(true);
@@ -370,13 +371,15 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
         .filter(|p| p.components().count() > 1)
         .or_else(|| {
             let path = std::env::var_os("PATH").unwrap_or_default();
-            std::env::split_paths(&path).map(|d| d.join(program)).find(|p| codex::is_executable(p))
+            std::env::split_paths(&path)
+                .flat_map(|d| [d.join(program), d.join(codex::exe(program))])
+                .find(|p| codex::is_executable(p))
         })
         .and_then(|p| std::path::absolute(p).ok())
         .map(|p| p.to_string_lossy().into_owned());
     let host = &CodexHost { shells: codex::with_shells(host.shells.clone(), started.iter().collect()), ..host.clone() };
     if !runs_codex(program) {
-        return startup_change(&environment, host);
+        return startup_change(&environment, host, true);
     }
     let mut full = codex_cli_args(state_dir);
     full.extend(args.iter().cloned());
@@ -384,7 +387,7 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
         Err(why) => Some(why),
         Ok(shell) => pin_refusal(&shell, COMMAND_FILE_PINNED)
             .or_else(|| shell.login_refusal())
-            .or_else(|| startup_change(&shell.inherited, host)),
+            .or_else(|| startup_change(&shell.inherited, host, false)),
     }
 }
 
@@ -401,6 +404,44 @@ const PINNED: &str = "its Codex shell_environment_policy does not pin the review
 const OVERRIDDEN: &str = "a Codex config file overrides a reviewer variable its launch arguments pin, such as with a `set` key that differs only in case:";
 const FILE_PINNED: &str = "its Codex shell_environment_policy pins the reviewer environment, but not with both `set` and `include_only` in its launch arguments, and a trusted project's .codex/config.toml ranks above a config file, so it can undo a pin there; move the pins into the instance's launch arguments, as `inspan github-app reviewer-env --codex-args` prints them";
 const COMMAND_FILE_PINNED: &str = "the command's own arguments override the shell_environment_policy `set` or `include_only` that inspan passes ahead of them, and the pin left in a config file does not hold, since a trusted project's .codex/config.toml ranks above it; remove those arguments from the command";
+
+fn windows_launch_unknown(environment: &Value, host: &CodexHost) -> Option<String> {
+    if !cfg!(windows) || host.server_env.is_ok() {
+        return None;
+    }
+    let given = |name: &str| {
+        environment
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["name"].as_str().is_some_and(|n| variable_key(n) == name))
+            .filter_map(|e| e["value"].as_str())
+            .next_back()
+    };
+    let shell_ok = |v: &str| {
+        let path = Path::new(v);
+        v.is_empty()
+            || (path.is_absolute()
+                && codex::is_executable(path)
+                && path.file_name().and_then(|f| f.to_str()).is_some_and(codex::is_shell_name))
+    };
+    let missing: Vec<&str> = [
+        (codex::GIT_BASH_PATH, given(codex::GIT_BASH_PATH).is_some_and(codex::claude_git_bash)),
+        ("CLAUDE_CODE_SHELL", given("CLAUDE_CODE_SHELL").is_some_and(shell_ok)),
+        ("HOME", given("HOME").is_some_and(|v| Path::new(v).is_absolute())),
+    ]
+    .into_iter()
+    .filter_map(|(name, ok)| (!ok).then_some(name))
+    .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "inspan cannot read the T3 server's environment, which can choose the shell Claude Code runs and the home folder its startup files come from, so it cannot tell what to check; set {} in the instance's environment: {} to the absolute path of the Git Bash bash.exe Claude Code runs, CLAUDE_CODE_SHELL to empty or the absolute path of a bash or zsh, and HOME to the absolute path of the home folder",
+        missing.join(", "),
+        codex::GIT_BASH_PATH
+    ))
+}
 const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 
 fn effective_config(instance: &Value, policy: &Value) -> Value {
@@ -450,20 +491,36 @@ pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<Str
         return Some(why);
     }
     if instance["driver"].as_str() != Some("codex") {
-        return startup_change(&environment, host);
+        return windows_launch_unknown(&environment, host).or_else(|| startup_change(&environment, host, true));
     }
     let config = effective_config(instance, policy);
     match codex::shell_environment(&config, &environment, !policy.is_null(), host) {
         Err(why) => Some(why),
         Ok(shell) => pin_refusal(&shell, FILE_PINNED)
             .or_else(|| shell.login_refusal())
-            .or_else(|| startup_change(&shell.inherited, host)),
+            .or_else(|| startup_change(&shell.inherited, host, false)),
     }
 }
 
 const PROBE_MARK: &[u8] = b"\0inspan-startup-probe\0";
 const PROBE: &str =
     r#"e=$1; shift; for f in "$@"; do . "$f"; done; printf '\0%s\0' inspan-startup-probe; exec "$e" -0"#;
+const WINDOWS_SYSTEM: &[&str] = &[
+    "SYSTEMROOT",
+    "WINDIR",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "USERNAME",
+];
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_LIMIT: u64 = 1 << 20;
 
@@ -475,7 +532,7 @@ fn reviewer_names() -> impl Iterator<Item = &'static str> {
         .chain(FIXED.iter().map(|(name, _)| *name).filter(|name| *name != SHLVL))
 }
 
-pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
+pub fn startup_change(shell_env: &Value, host: &CodexHost, login: bool) -> Option<String> {
     let entries: Vec<(&str, &str)> = shell_env
         .as_array()
         .into_iter()
@@ -483,7 +540,7 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .filter_map(|e| Some((e["name"].as_str()?, e["value"].as_str()?)))
         .filter(|(n, v)| !n.is_empty() && !n.contains(['=', '\0']) && !v.contains('\0'))
         .collect();
-    let given = |name: &str| entries.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let given = |name: &str| entries.iter().rev().find(|(n, _)| variable_key(n) == variable_key(name)).map(|(_, v)| *v);
     let server = host.server_env.as_ref().ok();
     let named: Vec<String> = codex::SHELL_VARIABLES
         .iter()
@@ -497,51 +554,139 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let shells = codex::with_shells(host.shells.clone(), named.iter().chain(&on_path).collect());
-    if shells.is_empty() {
-        return None;
-    }
-    let Some(env_program) = codex::find_program("env") else {
-        return Some("inspan cannot find `env`, so it cannot check what the shell's startup files change".into());
-    };
     let home = given("HOME")
         .map(String::from)
         .or_else(|| host.server_env.as_ref().ok().and_then(|e| e.get("HOME").cloned()))
         .or_else(|| std::env::var("HOME").ok());
-    for shell in &shells {
-        if host.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            return Some("inspan stopped checking the shell's startup files".into());
-        }
-        let mut cmd = Command::new(shell);
+    let command = |program: &Path| {
+        let mut cmd = Command::new(program);
         cmd.env_clear();
-        if let Some(path) = std::env::var_os("PATH") {
-            cmd.env("PATH", path);
+        for name in std::iter::once("PATH").chain(WINDOWS_SYSTEM.iter().copied().filter(|_| cfg!(windows))) {
+            if let Some(value) = std::env::var_os(name) {
+                cmd.env(name, value);
+            }
         }
         if let Some(home) = &home {
             cmd.env("HOME", home);
         }
-        cmd.envs(entries.iter().copied())
-            .arg("-c")
-            .arg(PROBE)
-            .arg("inspan-startup-probe")
-            .arg(&env_program)
-            .args(&host.startup);
-        let got = match run_probe(cmd, &host.cancel) {
-            Ok(got) => got,
-            Err(why) => {
-                return Some(format!("inspan cannot check what {}'s startup files change: {why}", shell.display()));
+        cmd.envs(entries.iter().map(|(n, v)| (variable_key(n), *v)));
+        cmd
+    };
+    let (batch, sourced): (Vec<&PathBuf>, Vec<&PathBuf>) = host.startup.iter().partition(|f| is_batch_file(f));
+    let stopped = || host.cancel.load(std::sync::atomic::Ordering::Relaxed);
+    for shell in &shells {
+        for login in [false, true].into_iter().filter(|l| login || !l) {
+            if stopped() {
+                return Some("inspan stopped checking the shell's startup files".into());
             }
-        };
-        if let Some(name) = reviewer_names().find(|n| given(n) != got.get(*n).map(String::as_str)) {
-            return Some(format!(
-                "{} changes {name} when it starts, in a startup file inspan cannot turn off, such as /etc/zshenv",
-                shell.display()
-            ));
+            let Some(env_program) = codex::env_program(shell) else {
+                return Some(format!(
+                    "inspan cannot find `env` for {}, so it cannot check what its startup files change",
+                    shell.display()
+                ));
+            };
+            let mut cmd = command(shell);
+            if login {
+                cmd.arg("-l");
+            }
+            cmd.arg("-c").arg(PROBE).arg("inspan-startup-probe").arg(&env_program).args(&sourced);
+            let got = match run_probe(cmd, &host.cancel).and_then(|out| probed_env(&out)) {
+                Ok(got) => got,
+                Err(why) => {
+                    return Some(format!("inspan cannot check what {}'s startup files change: {why}", shell.display()));
+                }
+            };
+            let changed = |n: &&str| {
+                let now = got.get(&variable_key(n)).map(String::as_str);
+                given(n) != now && !(login && given(n).is_none_or(str::is_empty) && git_askpass(shell, n, now))
+            };
+            if let Some(name) = reviewer_names().find(changed) {
+                let file = if login {
+                    "as a login shell, which Claude Code starts for each command when it has no shell snapshot, in a startup file such as ~/.bash_profile or /etc/profile"
+                } else {
+                    "in a startup file inspan cannot turn off, such as /etc/zshenv"
+                };
+                return Some(format!("{} changes {name} when it starts {file}", shell.display()));
+            }
         }
     }
-    None
+    let cmd_exe = host.cmd.as_ref()?;
+    if stopped() {
+        return Some("inspan stopped checking the shell's startup files".into());
+    }
+    let mut cmd = command(cmd_exe);
+    cmd_probe(&mut cmd, &batch);
+    let got = match run_probe(cmd, &host.cancel).and_then(|out| cmd_env(&out)) {
+        Ok(got) => got,
+        Err(why) => {
+            return Some(format!("inspan cannot check what {}'s AutoRun commands change: {why}", cmd_exe.display()));
+        }
+    };
+    let set = |v: Option<&str>| v.filter(|v| !v.is_empty()).map(String::from);
+    reviewer_names().find(|n| set(given(n)) != set(got.get(&variable_key(n)).map(String::as_str))).map(|name| {
+        format!(
+            "{} changes {name} when it starts, in the AutoRun commands under HKCU or HKLM\\Software\\Microsoft\\Command Processor",
+            cmd_exe.display()
+        )
+    })
 }
 
-fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result<BTreeMap<String, String>, String> {
+fn git_askpass(shell: &Path, name: &str, value: Option<&str>) -> bool {
+    const PREFIXES: [&str; 3] = ["mingw64", "mingw32", "clangarm64"];
+    let Some(value) = value.filter(|_| cfg!(windows) && name == "SSH_ASKPASS") else { return false };
+    let root =
+        shell.parent().and_then(Path::parent).and_then(|d| if d.ends_with("usr") { d.parent() } else { Some(d) });
+    PREFIXES.iter().any(|prefix| {
+        value == format!("/{prefix}/bin/git-askpass.exe")
+            || root.is_some_and(|r| Path::new(value) == r.join(prefix).join("bin").join("git-askpass.exe"))
+    })
+}
+
+fn is_batch_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+#[cfg(windows)]
+fn cmd_probe(cmd: &mut Command, startup: &[&PathBuf]) {
+    use std::os::windows::process::CommandExt;
+    let calls: String = startup.iter().map(|f| format!("call \"{}\" & ", f.display())).collect();
+    cmd.raw_arg(format!("/u /s /c \"{calls}echo {CMD_MARK}& set\""));
+}
+
+#[cfg(not(windows))]
+fn cmd_probe(cmd: &mut Command, startup: &[&PathBuf]) {
+    let calls: String = startup.iter().map(|f| format!("call \"{}\" & ", f.display())).collect();
+    cmd.args(["/u", "/s", "/c"]).arg(format!("{calls}echo {CMD_MARK}& set"));
+}
+
+const CMD_MARK: &str = "inspan-startup-probe";
+
+fn cmd_env(out: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let mark: Vec<u8> = CMD_MARK.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let Some(at) = out.windows(mark.len()).position(|w| w == mark) else {
+        return Err("it printed no environment".into());
+    };
+    let units: Vec<u16> = out[at + mark.len()..].as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect();
+    let text = String::from_utf16_lossy(&units);
+    Ok(text.lines().skip(1).filter_map(|l| l.split_once('=')).map(|(k, v)| (variable_key(k), v.to_string())).collect())
+}
+
+fn probed_env(out: &[u8]) -> Result<BTreeMap<String, String>, String> {
+    let Some(at) = out.windows(PROBE_MARK.len()).position(|w| w == PROBE_MARK) else {
+        return Err("it printed no environment".into());
+    };
+    Ok(out[at + PROBE_MARK.len()..]
+        .split(|b| *b == 0)
+        .filter_map(|line| {
+            let line = String::from_utf8_lossy(line);
+            line.split_once('=').map(|(k, v)| (variable_key(k), v.to_string()))
+        })
+        .collect())
+}
+
+fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<u8>, String> {
     use std::io::Read;
     crate::platform::ProcessTree::prepare_std(&mut cmd);
     let mut child =
@@ -603,16 +748,7 @@ fn run_probe(mut cmd: Command, cancel: &std::sync::atomic::AtomicBool) -> Result
     if !status.success() {
         return Err(format!("it exited with {status}"));
     }
-    let Some(at) = out.windows(PROBE_MARK.len()).position(|w| w == PROBE_MARK) else {
-        return Err("it printed no environment".into());
-    };
-    Ok(out[at + PROBE_MARK.len()..]
-        .split(|b| *b == 0)
-        .filter_map(|line| {
-            let line = String::from_utf8_lossy(line);
-            line.split_once('=').map(|(k, v)| (k.to_string(), v.to_string()))
-        })
-        .collect())
+    Ok(out)
 }
 
 pub fn refusals(provider_instances: &Value, policy: &Policy, host: &CodexHost) -> BTreeMap<String, String> {
@@ -680,5 +816,31 @@ mod tests {
         let why = pin_refusal(&shell(&pins, &broken), FILE_PINNED).unwrap();
         assert!(why.starts_with(OVERRIDDEN) && why.contains("GH_TOKEN"), "{why}");
         assert_eq!(pin_refusal(&shell(&broken, &pins), FILE_PINNED).as_deref(), Some(FILE_PINNED));
+    }
+
+    #[test]
+    fn cmd_output_is_read_as_the_utf16_that_cmd_u_writes() {
+        let text = "welcome\r\ninspan-startup-probe\r\nGH_TOKEN=caf\u{e9}\r\nPATH=C:\\x\r\n";
+        let out: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        for banner in ["", "an AutoRun program's own banner\r\n", "odd\r\n"] {
+            let env = cmd_env(&[banner.as_bytes(), &out].concat()).unwrap();
+            assert_eq!(env.get(&variable_key("GH_TOKEN")).map(String::as_str), Some("caf\u{e9}"), "{banner:?}");
+        }
+        let env = cmd_env(&out).unwrap();
+        assert_eq!(env.get(&variable_key("GH_TOKEN")).map(String::as_str), Some("caf\u{e9}"));
+        assert_eq!(env.get(&variable_key("PATH")).map(String::as_str), Some("C:\\x"));
+        assert!(!env.contains_key(&variable_key("welcome")));
+        assert!(cmd_env(&"no marker\r\n".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()).is_err());
+    }
+
+    #[test]
+    fn judge_finds_the_pins_whatever_the_case_of_their_names_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        prepare(dir.path()).unwrap();
+        let pins: Vec<Value> = variables(dir.path())
+            .into_iter()
+            .map(|(name, value)| json!({"name": if cfg!(windows) { name.to_ascii_lowercase() } else { name }, "value": value}))
+            .collect();
+        assert_eq!(judge(&Value::Array(pins)), None);
     }
 }
