@@ -218,6 +218,10 @@ fn sheet(rows: &[LayoutRow]) -> ThemeSheet {
     ThemeSheet { active: ActiveTheme { light: light.map(|(id, _)| id), dark: dark.map(|(id, _)| id) }, css, rev }
 }
 
+fn names_null_theme(raw: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(raw).is_ok_and(|v| v.get("theme").is_some_and(Value::is_null))
+}
+
 impl Wf {
     pub fn board_theme_sheet(&self) -> anyhow::Result<ThemeSheet> {
         Ok(sheet(&self.store.board_themes_all()?))
@@ -308,10 +312,11 @@ impl Wf {
                 body.version
             )));
         }
+        let null_theme = names_null_theme(raw);
         let pick = match (body.theme, body.light, body.dark) {
             (Some(one), None, None) => Some(ThemePick { light: one.clone(), dark: one }),
-            (None, Some(light), Some(dark)) => Some(ThemePick { light, dark }),
-            (None, None, None) => None,
+            (None, Some(light), Some(dark)) if !null_theme => Some(ThemePick { light, dark }),
+            (None, None, None) if null_theme => None,
             _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
         };
         let Some(pick) = pick else {

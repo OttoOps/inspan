@@ -67,6 +67,8 @@ pub fn contrast_pairs() -> Vec<ContrastPair> {
     out.push(text("header-text", "header-hover", Some(&["header"])));
     out.push(text("header-interrupt", "header-hover", Some(&["header"])));
     out.push(text("code-text", "code", None));
+    out.push(text("text", "code", None));
+    out.push(text("text-2", "code", None));
     out.push(text("interrupt-text", "strip", None));
     for f in FAMILIES {
         let strip_too: &[&'static str] = &["canvas", "surface", "surface-raised", "strip"];

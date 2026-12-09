@@ -50,6 +50,8 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   text("header-text", "header-hover", ["header"]),
   text("header-interrupt", "header-hover", ["header"]),
   text("code-text", "code"),
+  text("text", "code"),
+  text("text-2", "code"),
   text("interrupt-text", "strip"),
   ...FAMILIES.flatMap((f) => [
     text(`${f}-text`, `${f}-surface`, f === "interrupt" ? [...BODY, "strip"] : BODY),

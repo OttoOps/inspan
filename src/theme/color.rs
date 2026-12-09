@@ -165,7 +165,8 @@ fn hex2(n: f64) -> String {
 }
 
 pub fn js_round(n: f64) -> f64 {
-    (n + 0.5).floor()
+    let floor = n.floor();
+    if n - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
 pub fn to_hex(c: Rgba) -> String {

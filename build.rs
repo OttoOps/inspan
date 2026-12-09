@@ -63,6 +63,9 @@ fn bundle_problem(dist: &Path) -> Option<String> {
     let Ok(html) = std::fs::read_to_string(dist.join("index.html")) else {
         return Some("is missing".to_string());
     };
+    if !html.contains("name=\"inspan-theme\"") {
+        return Some("was built before the board linked its theme".to_string());
+    }
     for path in attr_paths(&html) {
         if path.starts_with("/v2/") {
             return Some("was built for /v2, before the board moved to /".to_string());
