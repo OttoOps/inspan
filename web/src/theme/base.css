@@ -8,7 +8,7 @@ body {
   font: 400 14px/1.45 var(--sans);
   caret-color: var(--blue-text);
 }
-::selection { background: var(--blue); color: #ffffff; }
+::selection { background: var(--blue); color: var(--blue-ink); }
 a { color: var(--accent); text-decoration: none; }
 a:hover, a:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-md); }
