@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.1](https://github.com/OttoOps/inspan/compare/v0.60.0...v0.60.1) - 2026-12-09
+
+### Fixed
+
+- *(watcher)* skip nudges for limit-stopped runs
+- *(watcher)* nudge a failed run on an asked card
+- *(board)* keep a card open when a reply asks
+- *(github-app)* judge frontmatter by parsed keys
+- *(github-app)* screen Claude Code settings env
+- *(github-app)* accept Git's git-gui--askpass
+
+### Other
+
+- snapshot the #867 limit-stop replay rows
+- give Windows Claude fixtures launch args
+- add HeyDeer as an ai-review reviewer
+
 ## [0.60.0](https://github.com/OttoOps/inspan/compare/v0.59.0...v0.60.0) - 2026-12-09
 
 ### Added
