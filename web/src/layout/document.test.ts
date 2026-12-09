@@ -13,9 +13,9 @@ function doc(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function memory(): { getItem(k: string): string | null; setItem(k: string, v: string): void; data: Map<string, string> } {
+function memory(): { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void; data: Map<string, string> } {
   const data = new Map<string, string>();
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 }
 
 describe("layout documents", () => {
@@ -105,6 +105,9 @@ describe("layout documents", () => {
         throw new Error("denied");
       },
       setItem: () => {
+        throw new Error("denied");
+      },
+      removeItem: () => {
         throw new Error("denied");
       },
     };

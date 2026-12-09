@@ -17,7 +17,6 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["l", "Open Launch"],
   ["a", "Open Ask"],
   ["t", "Switch the theme"],
-  ["d", "Compact or comfortable rows"],
   ["[", "Fold the Workspace sidebar to icons, or open it again"],
   ["/", "Focus search; Esc clears it"],
   ["r", "Reply to the focused card"],

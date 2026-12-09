@@ -49,8 +49,9 @@ host's own. If it cannot read the host's login, it answers 503, which refuses
 nothing, so the caller can try again. With `board.remote.allowUsers` also
 empty, the board's own check needs that login first and answers 401. The
 workflow routes sit behind the same limit because a workflow slot names the
-skills that every worker runs. A page served to a remote request shows Settings only after its own
-`GET /api/settings` answers 200. The routes enforce the limit. A save also
+skills that every worker runs. A page served to a remote request shows the full Settings dialog only after
+its own `GET /api/settings` answers 200; until then, and on a refusal, it
+shows the model pickers and the browser-only display choices. The routes enforce the limit. A save also
 needs the CSRF token, and the service logs each remote save at info level with
 the login and the dotted paths of the keys it changed, never their values.
 

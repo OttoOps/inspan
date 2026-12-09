@@ -196,12 +196,12 @@ function board(): Item[] {
           ["dispatch", "Dispatch"],
           ["workspace", "Workspace"],
         ],
-        help: "A browser that never picked a layout opens in this one. A layout picked with the layout button wins in that browser.",
+        help: "A browser opens in this layout when its own Layout, under This browser, is Board default. A browser already open takes a change when it next loads the board.",
       }),
     ),
     group(
       "Remote board",
-      meta("Who can reach the board from another device. A change here, revoking a login included, waits for a restart. Settings open remotely only in Tailscale mode, for the logins below."),
+      meta("Who can reach the board from another device. A change here, revoking a login included, waits for a restart. The full Settings dialog opens remotely only in Tailscale mode, for the logins below. Every other remote board gets the model pickers and This browser."),
       slot(sec, [["board", "remote"]]),
       grid(
         select(sec, remote("mode"), {
@@ -228,7 +228,7 @@ function board(): Item[] {
         }),
         toggle(sec, remote("requirePairing"), { label: "Also require pairing", restart: true, preset: false, help: "Applies in Tailscale mode." }),
         lines(sec, remote("settingsUsers"), {
-          label: "Tailscale logins that can open Settings",
+          label: "Tailscale logins that can open the full Settings",
           restart: true,
           preset: [],
           help: "One per line, each also allowed above. Empty allows only this host's login. Applies in Tailscale mode.",
@@ -693,7 +693,7 @@ function pools(m: ConfModel): Item[] {
 }
 
 export function buildSection(m: ConfModel, sec: Section): Item[] {
-  if (sec === "workflow" || !m.draft) return [];
+  if (sec === "workflow" || sec === "browser" || !m.draft) return [];
   switch (sec) {
     case "launches":
       return launches(m);

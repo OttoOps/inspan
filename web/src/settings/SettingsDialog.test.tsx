@@ -9,6 +9,11 @@ import type { JsonObj } from "./conf";
 import type { ModelPickersProps } from "./ModelPickers";
 import { SettingsDialog } from "./SettingsDialog";
 import { SettingsProvider, useSettings } from "./SettingsProvider";
+import { usePrefs } from "../shell/usePrefs";
+import { PREF_KEYS, type Prefs, type PrefStorage } from "../theme/prefs";
+import { PrefsContext } from "../theme/PrefsContext";
+import { memoryStorage } from "../shell/harness";
+import type { ReactNode } from "react";
 
 vi.mock("./ModelPickers", () => ({
   ModelPickers: (p: ModelPickersProps) => (
@@ -54,13 +59,22 @@ function Opener() {
   );
 }
 
-function renderDialog(api: Partial<BoardApi> = {}, loopback = true) {
+const PLAIN: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false };
+
+function PrefsHost({ initial, storage, children }: { initial: Prefs; storage: PrefStorage | null; children: ReactNode }) {
+  const [prefs, setPrefs] = usePrefs(initial, storage);
+  return <PrefsContext.Provider value={{ prefs, setPrefs }}>{children}</PrefsContext.Provider>;
+}
+
+function renderDialog(api: Partial<BoardApi> = {}, loopback = true, prefs: { initial?: Prefs; storage?: PrefStorage | null } = {}) {
   const settings = vi.fn(async () => view());
   const saveSettings = vi.fn(async () => ({ revision: "r2", restart: [], warnings: [] }));
   const out = renderWithStore(
     <SettingsProvider loopback={loopback}>
-      <Opener />
-      <SettingsDialog />
+      <PrefsHost initial={prefs.initial ?? PLAIN} storage={prefs.storage ?? null}>
+        <Opener />
+        <SettingsDialog />
+      </PrefsHost>
     </SettingsProvider>,
     { api: { settings, saveSettings, ...api } },
   );
@@ -101,6 +115,7 @@ describe("SettingsDialog modes", () => {
       "Workflow",
       "Pools",
       "Board",
+      "This browser",
       "Flow",
       "Workflow links",
       "Runtime",
@@ -151,6 +166,63 @@ describe("SettingsDialog modes", () => {
   });
 });
 
+describe("SettingsDialog, this browser", () => {
+  it("sets density and layout in this browser without touching the settings draft", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const { saveSettings } = renderDialog({}, true, { storage });
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "This browser" }));
+    const panel = screen.getByRole("tabpanel", { name: "This browser" });
+    await user.click(within(panel).getByRole("switch", { name: "Compact rows" }));
+    expect(document.documentElement.dataset.density).toBe("compact");
+    expect(storage.data.get(PREF_KEYS.density)).toBe("compact");
+    const layout = within(panel).getByRole("combobox", { name: "Layout" });
+    expect(layout).toHaveValue("");
+    await user.selectOptions(layout, "workspace");
+    expect(storage.data.get(PREF_KEYS.skin)).toBe("workspace");
+    expect(within(panel).getByText(/^This browser keeps Workspace/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveAttribute("aria-disabled", "true");
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("shows a stored layout to a client that can't use the settings file, and clears it", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage({ [PREF_KEYS.skin]: "workspace" });
+    const settings = vi.fn(async () => Promise.reject(new ApiError("auth", "board settings are only allowed from loopback", 403, { error: "board settings are only allowed from loopback" })));
+    const { emit } = renderDialog({ settings }, false, { storage, initial: { ...PLAIN, skin: "workspace", layout: "workspace" } });
+    await emit();
+    await waitFor(() => expect(screen.getByTestId("access")).toHaveTextContent("models"));
+    const dlg = await openDialog(user);
+    expect(dlg).toHaveClass("models-only");
+    const group = within(dlg).getByRole("region", { name: "This browser" });
+    const layout = within(group).getByRole("combobox", { name: "Layout" });
+    expect(layout).toHaveValue("workspace");
+    await user.selectOptions(layout, "Board default (Dispatch)");
+    expect(layout).toHaveValue("");
+    expect(storage.data.has(PREF_KEYS.skin)).toBe(false);
+    expect(document.documentElement.dataset.layout).toBe("dispatch");
+    await user.click(within(group).getByRole("switch", { name: "Compact rows" }));
+    expect(storage.data.get(PREF_KEYS.density)).toBe("compact");
+  });
+  it.each(["Open settings", "Edit ask model"])("keeps This browser and its focused control when a slow access check grants the full dialog, opened from %s", async (opener) => {
+    const user = userEvent.setup();
+    let grant: (v: SettingsView) => void = () => {};
+    const settings = vi.fn(async () => view());
+    settings.mockImplementationOnce(() => new Promise<SettingsView>((r) => (grant = r)));
+    const { emit } = renderDialog({ settings }, false);
+    await emit();
+    const dlg = await openDialog(user, opener);
+    expect(dlg).toHaveClass("models-only");
+    within(dlg).getByRole("combobox", { name: "Layout" }).focus();
+    await act(async () => grant(view()));
+    await waitFor(() => expect(dlg).not.toHaveClass("models-only"));
+    expect(screen.getByRole("tab", { name: "This browser" })).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => expect(within(screen.getByRole("tabpanel", { name: "This browser" })).getByRole("combobox", { name: "Layout" })).toHaveFocus());
+  });
+});
+
 describe("SettingsDialog navigation", () => {
   it("switches sections by tab, arrow keys with wrapping, Home and End", async () => {
     const user = userEvent.setup();
@@ -160,6 +232,8 @@ describe("SettingsDialog navigation", () => {
     await user.click(screen.getByRole("tab", { name: "Board" }));
     expect(screen.getByRole("tabpanel", { name: "Board" })).toBeVisible();
     expect(feed()).toHaveValue(200);
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "This browser" })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Flow" })).toHaveFocus();

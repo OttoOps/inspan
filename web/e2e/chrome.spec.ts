@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, gateCards, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
 
 const SERVICE = {
   version: "0.35.0",
@@ -121,7 +121,9 @@ test("the top bar keeps every control on screen with a name", async ({ page }) =
   await expect(page.getByRole("button", { name: "Update to 0.36.0" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
   await fitsTopBar(page);
-  await page.getByRole("button", { name: /^Layout: Dispatch/ }).click();
+  await expect(page.getByRole("button", { name: "Compact rows" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Layout:/ })).toHaveCount(0);
+  await pickLayout(page, "workspace");
   await expect(page.locator("html")).toHaveAttribute("data-layout", "workspace");
   await fitsTopBar(page);
 });

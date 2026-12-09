@@ -19,8 +19,8 @@ to `/`.
 ## What the page shows
 
 The page is a command bar over four views. The bar holds the view tabs, Ask,
-Launch, Edit layout on Dispatch, and the update, skills, notification,
-density, text labels, theme, layout, settings and shortcut buttons. Each tab
+Launch, Edit layout on Dispatch, and the update, skills, notification, text
+labels, theme, settings and shortcut buttons. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
 with no ticket, Queue & Graph the issues ready to launch, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
@@ -529,26 +529,27 @@ Times show as ages (`36m`, `1h 32m`); hover one for the local time.
 The page starts dark. The theme button in the command bar, or `t`, switches
 it to Light, then System, which follows your system's setting, then back to
 Dark, and this browser remembers the choice. A browser that blocks storage
-still switches, but goes back to Dark on reload. The density button, or `d`,
-switches the rows between comfortable and compact. At 640 px and below the
-button hides.
+still switches, but goes back to Dark on reload. **Compact rows**, under
+[This browser](#this-browser) in Settings, switches the rows between
+comfortable and compact.
 
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
-a tooltip with its name; Escape hides the tooltip. The text labels button,
-next to the density button, puts each such control's name beside its icon,
-and this browser remembers the choice. These controls show only an icon: Ask,
-Launch, Edit layout, density, text labels, theme, layout, Settings and
-Keyboard shortcuts in the top bar, where the tooltips of Ask, Launch, density,
-theme and Keyboard shortcuts also show their shortcut key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
+a tooltip with its name; Escape hides the tooltip. The text labels button
+puts each such control's name beside its icon, and this browser remembers the
+choice. These controls show only an icon: Ask, Launch, Edit layout, text
+labels, theme, Settings and Keyboard shortcuts in the top bar, where the
+tooltips of Ask, Launch, theme and Keyboard shortcuts also show their shortcut
+key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
 Open full message and `⋯` More buttons and the dismiss button on a notice;
 and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.
 
-The layout button, next to the theme button, switches between two looks of
-the same board, and this browser remembers the choice. A browser that never
-picked one opens in the layout `board.layout` names in
-[the config](config.md), Dispatch unless it says `workspace`. Both have the
+**Layout**, under [This browser](#this-browser) in Settings, picks between
+two looks of the same board. At **Board default**, the browser opens in the
+layout `board.layout` names in [the config](config.md), Dispatch unless it
+says `workspace`. Dispatch or Workspace there is this browser's own pick,
+which wins over `board.layout` until you set it back to Board default. Both have the
 command bar, telemetry line and views this page describes. **Workspace** uses
 a calmer, neutral palette with one accent color for primary actions, and on
 Dispatch, wider than 720 px, it adds a Workspace sidebar on the left:
@@ -567,14 +568,14 @@ and `#tickets-settled` Finished.
 
 The top bar keeps every button on screen in both layouts. The update and
 skills buttons drop their labels at 1279 px and below, or at 1799 px and below
-while the update or skills button shows, and at 640 px and below the density and shortcut
-buttons hide. With text labels on, no top bar button drops its label at any
+while the update or skills button shows, and at 640 px and below the shortcut
+button hides. With text labels on, no top bar button drops its label at any
 width, and the top bar wraps its buttons onto more lines when they do not
 fit.
 
 Single-key shortcuts work while no field has focus and no modifier key is
 held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t` switches the
-theme, `d` switches the density, `1` to `4` open Dispatch, New Issues, Queue &
+theme, `1` to `4` open Dispatch, New Issues, Queue &
 Graph and Activity, `g` then `d`, `t`, `p`, `n`, `q` or `a` goes to Needs you,
 Issues in progress, PRs in progress, New Issues, Queue & Graph or Activity, `g`
 then `i`, `s` or `r` groups Issues in progress by Initiative, State or Repo, `j`
@@ -734,9 +735,12 @@ of these:
 Any other remote board, including a pairing-mode session and an allowed
 Tailscale user who is not a settings user, gets 403 from the
 [settings API](#settings-api), and its gear opens Settings with only the
-ticket, worker and ask model pickers, which save as usual. A 503 means the
-owner check could not read the host's Tailscale login; the board shows the
-pickers only, and asks again the next time Settings opens. See
+ticket, worker and ask model pickers, which save as usual, and
+[This browser](#this-browser) below them. A 503 means the owner check could
+not read the host's Tailscale login; the board shows the pickers and This
+browser only, and asks again the next time Settings opens. When the check
+answers 200 while that smaller dialog is open with focus in This browser,
+the full dialog opens on This browser with the same control focused. See
 [Board settings](security.md#board-settings) for why, and for what a remote
 read returns.
 
@@ -755,6 +759,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
+| This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, the execution slots `maxActiveWork`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
@@ -905,6 +910,22 @@ a key, the last one wins and Settings drops the others. When `link`, `board`,
 edits nothing until `inspan config edit` makes it an object. The JSON editors
 show any literal credential in the file, so use an `${env:NAME}` or
 `${file:path}` reference in `upstreams`.
+
+### This browser
+
+This browser's own display choices sit in Settings under **This browser**:
+**Compact rows** and **Layout**. They are not part of `config.json`. Each
+takes effect at once, is kept in this browser's local storage, and leaves
+**Save settings** alone. Other open tabs of the board in the same browser
+follow a change. Layout offers **Board default**, which follows
+`board.layout` as it stood when the page loaded, and **Dispatch** and
+**Workspace**, which pin this browser to one layout. A layout picked before
+this control existed (the `t3board.layout` key) shows as this browser's pick,
+and Board default clears it.
+
+A remote board without access to the settings file still gets this group: its
+gear opens Settings with the model pickers and **This browser** below them, so
+every browser that can open the board can set its own density and layout.
 
 ## Updates
 
@@ -2644,10 +2665,11 @@ without changing direct loopback behavior:
   `POST /api/open`; server-side, authenticated remote `POST /api/open` requests
   receive 403 while unauthenticated or disallowed requests receive the usual
   401/403 guard refusal.
-- **Settings open for the Tailscale owner only.** In `"tailscale"` mode, the
+- **Full Settings open for the Tailscale owner only.** In `"tailscale"` mode, the
   host's own login, or each login in `board.remote.settingsUsers`, sees the
   full [Settings](#settings) dialog over HTTPS. Every other remote board sees
-  only the model pickers there, and the [settings API](#settings-api) refuses
+  only the model pickers and [This browser](#this-browser) there, and the
+  [settings API](#settings-api) refuses
   its requests with 403, reads included. The board's guard refuses an
   unauthenticated remote request with its usual 401 or 403.
 - **Add to Home Screen.** The board serves one embedded

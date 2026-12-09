@@ -267,7 +267,7 @@ describe("Workbench", () => {
 
 function memoryStorage(entries: Record<string, string> = {}): PrefStorage & { data: Map<string, string> } {
   const data = new Map(Object.entries(entries));
-  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 }
 
 function headers(): HTMLElement[] {

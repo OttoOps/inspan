@@ -6,8 +6,13 @@ export interface Prefs {
   theme: ThemePref;
   density: Density;
   skin: Skin;
+  layout: Skin | null;
   labels: boolean;
 }
+
+export const SKIN_WORD: Record<Skin, string> = { dispatch: "Dispatch", workspace: "Workspace" };
+
+export type PrefsPatch = Partial<Omit<Prefs, "skin">>;
 
 export const PREF_KEYS = {
   theme: "t3board.theme",
@@ -19,6 +24,11 @@ export const PREF_KEYS = {
 export interface PrefStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function isSkin(value: string): value is Skin {
+  return value === "workspace" || value === "dispatch";
 }
 
 function read(storage: PrefStorage | null, key: string): string {
@@ -35,25 +45,36 @@ export function serverSkin(doc: Document = document): Skin {
 
 export function loadPrefs(storage: PrefStorage | null, fallbackSkin: Skin = "dispatch"): Prefs {
   const theme = read(storage, PREF_KEYS.theme);
-  const skin = read(storage, PREF_KEYS.skin);
+  const stored = read(storage, PREF_KEYS.skin);
+  const layout = isSkin(stored) ? stored : null;
   return {
     theme: theme === "light" || theme === "system" ? theme : "dark",
     density: read(storage, PREF_KEYS.density) === "compact" ? "compact" : "comfortable",
-    skin: skin === "workspace" || skin === "dispatch" ? skin : fallbackSkin,
+    skin: layout ?? fallbackSkin,
+    layout,
     labels: read(storage, PREF_KEYS.labels) === "on",
   };
 }
 
-export function savePrefs(storage: PrefStorage | null, prefs: Partial<Prefs>): void {
+export function savePrefs(storage: PrefStorage | null, prefs: PrefsPatch): void {
   try {
-    for (const key of ["theme", "density", "skin"] as const) {
+    for (const key of ["theme", "density"] as const) {
       const value = prefs[key];
       if (value) storage?.setItem(PREF_KEYS[key], value);
+    }
+    if (prefs.layout !== undefined) {
+      if (prefs.layout) storage?.setItem(PREF_KEYS.skin, prefs.layout);
+      else storage?.removeItem(PREF_KEYS.skin);
     }
     if (prefs.labels !== undefined) storage?.setItem(PREF_KEYS.labels, prefs.labels ? "on" : "off");
   } catch {
     return;
   }
+}
+
+export function withPatch(prefs: Prefs, patch: PrefsPatch, fallbackSkin: Skin): Prefs {
+  const next = { ...prefs, ...patch };
+  return patch.layout === undefined ? next : { ...next, skin: patch.layout ?? fallbackSkin };
 }
 
 export function themeColor(dark: boolean, skin: Skin): string {

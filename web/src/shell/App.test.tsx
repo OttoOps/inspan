@@ -15,7 +15,7 @@ import { App } from "./App";
 import { fakeApi, memoryStorage } from "./harness";
 import { setShortcutsOn, SHORTCUTS_KEY } from "./shortcuts";
 
-const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", labels: false };
+const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false };
 
 function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi> } = {}) {
   const sources = fakeEventSources();
@@ -88,26 +88,112 @@ describe("App shell", () => {
     expect(screen.queryByRole("link", { name: /execution slots used/ })).not.toBeInTheDocument();
   });
 
-  it("switches theme, density and skin on the root element", async () => {
+  it("switches the theme from the top bar, which has no density or layout button", async () => {
     const user = userEvent.setup();
     renderApp();
     const root = document.documentElement;
     await user.click(screen.getByRole("button", { name: "Theme: Dark. Switch to Light" }));
     expect(root.dataset.theme).toBe("light");
     expect(screen.getByRole("button", { name: "Theme: Light. Switch to System" })).toBeInTheDocument();
-    const compact = screen.getByRole("button", { name: "Compact rows" });
+    expect(screen.queryByRole("button", { name: "Compact rows" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Layout:/ })).not.toBeInTheDocument();
+  });
+
+  it("sets density and layout for this browser from Settings", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const { sources } = renderApp(undefined, { storage });
+    await act(async () => sources.last().emit("state", boardState()));
+    const root = document.documentElement;
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "This browser" }));
+    const compact = await screen.findByRole("switch", { name: "Compact rows" });
+    expect(compact).not.toBeChecked();
     await user.click(compact);
     expect(root.dataset.density).toBe("compact");
-    expect(compact).toHaveAttribute("aria-pressed", "true");
-    await user.click(screen.getByRole("button", { name: "Layout: Dispatch. Switch to Workspace" }));
+    expect(storage.data.get(PREF_KEYS.density)).toBe("compact");
+    const layout = screen.getByRole("combobox", { name: "Layout" });
+    expect(layout).toHaveValue("");
+    expect(within(layout).getByRole("option", { name: "Board default (Dispatch)" })).toBeInTheDocument();
+    await user.selectOptions(layout, "workspace");
     expect(root.dataset.layout).toBe("workspace");
-    expect(screen.getByRole("button", { name: "Layout: Workspace. Switch to Dispatch" })).toBeInTheDocument();
+    expect(storage.data.get(PREF_KEYS.skin)).toBe("workspace");
+    await user.selectOptions(layout, "");
+    expect(root.dataset.layout).toBe("dispatch");
+    expect(storage.data.has(PREF_KEYS.skin)).toBe(false);
+  });
+
+  it("follows density and layout changes made in another tab", async () => {
+    const storage = memoryStorage();
+    const { sources } = renderApp(undefined, { storage });
+    await act(async () => sources.last().emit("state", boardState()));
+    const root = document.documentElement;
+    storage.data.set(PREF_KEYS.skin, "workspace");
+    storage.data.set(PREF_KEYS.density, "compact");
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: PREF_KEYS.skin })));
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: PREF_KEYS.density })));
+    expect(root.dataset.layout).toBe("workspace");
+    expect(root.dataset.density).toBe("compact");
+    storage.data.delete(PREF_KEYS.skin);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: PREF_KEYS.skin })));
+    expect(root.dataset.layout).toBe("dispatch");
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "toString" })));
+    expect(root.dataset.layout).toBe("dispatch");
+    expect(root.dataset.density).toBe("compact");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "This browser" }));
+    expect(await screen.findByRole("combobox", { name: "Layout" })).toHaveValue("");
+  });
+
+  it("keeps an unsaved choice when another tab changes a different pref", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const write = storage.setItem;
+    storage.setItem = (k, v) => {
+      if (k === PREF_KEYS.density) throw new Error("quota");
+      write(k, v);
+    };
+    const { sources } = renderApp(undefined, { storage });
+    await act(async () => sources.last().emit("state", boardState()));
+    const root = document.documentElement;
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "This browser" }));
+    await user.click(await screen.findByRole("switch", { name: "Compact rows" }));
+    expect(root.dataset.density).toBe("compact");
+    expect(storage.data.has(PREF_KEYS.density)).toBe(false);
+    storage.data.set(PREF_KEYS.skin, "workspace");
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: PREF_KEYS.skin })));
+    expect(root.dataset.layout).toBe("workspace");
+    expect(root.dataset.density).toBe("compact");
+  });
+
+  it("shows a stored layout as this browser's pick and clears it back to the board default", async () => {
+    const user = userEvent.setup();
+    document.head.insertAdjacentHTML("beforeend", '<meta name="inspan-layout" content="workspace">');
+    try {
+      const storage = memoryStorage({ [PREF_KEYS.skin]: "dispatch" });
+      const { sources } = renderApp(undefined, { storage, prefs: loadPrefs(storage, "workspace") });
+      await act(async () => sources.last().emit("state", boardState()));
+      const root = document.documentElement;
+      expect(root.dataset.layout).toBe("dispatch");
+      await user.click(screen.getByRole("button", { name: "Settings" }));
+      await user.click(await screen.findByRole("tab", { name: "This browser" }));
+      const layout = await screen.findByRole("combobox", { name: "Layout" });
+      expect(layout).toHaveValue("dispatch");
+      expect(within(layout).getByRole("option", { name: "Board default (Workspace)" })).toBeInTheDocument();
+      await user.selectOptions(layout, "");
+      expect(root.dataset.layout).toBe("workspace");
+      expect(storage.data.has(PREF_KEYS.skin)).toBe(false);
+    } finally {
+      document.head.querySelector('meta[name="inspan-layout"]')?.remove();
+    }
   });
 
   it("shows text labels on icon buttons from the top bar and keeps the choice", async () => {
     const user = userEvent.setup();
     const data: Record<string, string> = {};
-    const storage: PrefStorage = { getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
+    const storage: PrefStorage = { getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v), removeItem: (k) => void delete data[k] };
     renderApp(undefined, { storage });
     const root = document.documentElement;
     const labels = screen.getByRole("button", { name: "Show text labels" });
@@ -146,14 +232,14 @@ describe("App shell", () => {
     }
   });
 
-  it("switches theme and density from t and d only when a single key is free to act", async () => {
+  it("switches the theme from t only when a single key is free to act, and d leaves the density alone", async () => {
     const user = userEvent.setup();
     renderApp();
     const root = document.documentElement;
     await user.keyboard("t");
     expect(root.dataset.theme).toBe("light");
     await user.keyboard("d");
-    expect(root.dataset.density).toBe("compact");
+    expect(root.hasAttribute("data-density")).toBe(false);
     await user.keyboard("{Control>}t{/Control}");
     expect(root.dataset.theme).toBe("light");
     const field = document.createElement("input");
@@ -163,8 +249,8 @@ describe("App shell", () => {
     expect(root.dataset.theme).toBe("light");
     field.remove();
     await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
-    await user.keyboard("d");
-    expect(root.dataset.density).toBe("compact");
+    await user.keyboard("t");
+    expect(root.dataset.theme).toBe("light");
   });
 
   it("lists the shortcuts in a dialog that ? opens and Escape closes", async () => {
@@ -174,7 +260,8 @@ describe("App shell", () => {
     const dialog = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(dialog).toHaveAttribute("open");
     expect(within(dialog).getByRole("checkbox", { name: "Single-key shortcuts" })).toHaveFocus();
-    for (const key of ["/", "j / k", "Enter, Space", "Esc", "[", "t", "d", "?"]) expect(within(dialog).getByText(key, { selector: "dt" })).toBeInTheDocument();
+    for (const key of ["/", "j / k", "Enter, Space", "Esc", "[", "t", "?"]) expect(within(dialog).getByText(key, { selector: "dt" })).toBeInTheDocument();
+    expect(within(dialog).queryByText("d", { selector: "dt" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(dialog).not.toHaveAttribute("open");
   });
@@ -559,12 +646,16 @@ describe("shell parity with the full board", () => {
     const said = () => document.querySelector('.app > p[role="status"]')?.textContent;
     await user.keyboard("t");
     expect(said()).toBe("Theme: Light.");
-    await user.keyboard("d");
-    expect(said()).toBe("Compact rows.");
-    await user.click(screen.getByRole("button", { name: /^Layout: Dispatch/ }));
-    expect(said()).toBe("Layout: Workspace.");
     await user.click(screen.getByRole("button", { name: "Show text labels" }));
     expect(said()).toBe("Text labels shown.");
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "This browser" }));
+    await user.click(await screen.findByRole("switch", { name: "Compact rows" }));
+    expect(said()).toBe("Compact rows.");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Layout" }), "workspace");
+    expect(said()).toBe("Layout: Workspace.");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Layout" }), "");
+    expect(said()).toBe("Layout: board default.");
   });
 
   it("counts the waiting cards in the page title", async () => {

@@ -110,7 +110,7 @@ test("every shortcut on the full board has a key here", async ({ page, isMobile 
   await open(page, 1440, 900, "dark", "dispatch");
   await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
   const terms = await page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByRole("term").allTextContents();
-  for (const key of ["j / k", "1 to 4", "g t, g p", "g i, g s, g r", "Arrows", "Home, End", "l", "a", "t", "d", "/", "r", "1 to 9 on a card", "Enter, Space", "Shift+F10", "Esc", "Esc while dictating", "?"]) {
+  for (const key of ["j / k", "1 to 4", "g t, g p", "g i, g s, g r", "Arrows", "Home, End", "l", "a", "t", "/", "r", "1 to 9 on a card", "Enter, Space", "Shift+F10", "Esc", "Esc while dictating", "?"]) {
     expect(terms).toContain(key);
   }
 });

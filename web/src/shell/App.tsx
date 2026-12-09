@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { cardKey } from "../api/board";
 import { FilterBar } from "../filter/FilterBar";
 import { FilterProvider } from "../filter/FilterProvider";
@@ -16,7 +16,8 @@ import { REPLY_SLOT } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import { useBoard, useBoardStore } from "../store/react";
-import type { PrefStorage, Prefs } from "../theme/prefs";
+import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../theme/prefs";
+import { PrefsContext } from "../theme/PrefsContext";
 import { singleKey } from "./keys";
 import { lazyPart, PartGuard } from "./lazy";
 import { settingsWaiting } from "../settings/stashKey";
@@ -26,7 +27,7 @@ import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
-import { NEXT_THEME, SKIN_WORD, THEME_WORD, TopBar } from "./TopBar";
+import { NEXT_THEME, THEME_WORD, TopBar } from "./TopBar";
 import { useViewportBucket } from "./useBucket";
 import { usePrefs } from "./usePrefs";
 import { MOVED } from "../voice/dictation";
@@ -200,9 +201,9 @@ function whenPane(id: string, then: (pane: HTMLElement) => boolean, miss: () => 
   });
 }
 
-function prefsSaid(patch: Partial<Prefs>): string {
+function prefsSaid(patch: PrefsPatch): string {
   if (patch.theme) return `Theme: ${THEME_WORD[patch.theme]}.`;
-  if (patch.skin) return `Layout: ${SKIN_WORD[patch.skin]}.`;
+  if (patch.layout !== undefined) return patch.layout ? `Layout: ${SKIN_WORD[patch.layout]}.` : "Layout: board default.";
   if (patch.density) return patch.density === "compact" ? "Compact rows." : "Comfortable rows.";
   if (patch.labels !== undefined) return patch.labels ? "Text labels shown." : "Text labels hidden.";
   return "";
@@ -212,13 +213,14 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const [prefs, storePrefs] = usePrefs(initialPrefs, storage);
   const [said, setSaid] = useState("");
   const setPrefs = useCallback(
-    (patch: Partial<Prefs>) => {
+    (patch: PrefsPatch) => {
       storePrefs(patch);
       const line = prefsSaid(patch);
       if (line) setSaid(line);
     },
     [storePrefs],
   );
+  const prefsControl = useMemo(() => ({ prefs, setPrefs }), [prefs, setPrefs]);
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
   const inspector = useInspector();
@@ -422,14 +424,13 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
       }
       if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
       else if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
-      else if (e.key === "d") setPrefs({ density: prefs.density === "compact" ? "comfortable" : "compact" });
       else if (e.key === "?") setKeysOpen(true);
       else return;
       e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, prefs.density, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
+  }, [prefs.theme, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -592,7 +593,9 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
           <Suspense fallback={null}>{composerSeen ? <Composer /> : null}</Suspense>
         </PartGuard>
         <PartGuard name="Settings">
-          <Suspense fallback={null}>{settingsSeen ? <SettingsDialog /> : null}</Suspense>
+          <PrefsContext.Provider value={prefsControl}>
+            <Suspense fallback={null}>{settingsSeen ? <SettingsDialog /> : null}</Suspense>
+          </PrefsContext.Provider>
         </PartGuard>
         <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
       </div>

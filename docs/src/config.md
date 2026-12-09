@@ -432,7 +432,7 @@ All under `board`:
 | `reconcileActiveMinutes` | `2` | Minutes between pull request checks, on GitHub and on the GitLab hosts in `forges`, while any tracked pull request is queued or waiting to be queued. From 1 to `reconcileIdleMinutes`. |
 | `reconcileIdleMinutes` | `10` | Minutes between pull request checks otherwise; `0` turns the check off, page loads included. See [The board](board.md#github-reconcile). |
 | `openLinks` | `desktop` | `desktop`: thread links open in the running T3 Code desktop app, or in a new tab when it is not running. The app check needs Windows, natively or through WSL, so macOS and Linux without WSL always get a tab. `tab`: always a new tab. |
-| `layout` | `dispatch` | The board layout a browser opens in until it picks one with the layout button: `dispatch` or `workspace`. A browser's own pick always wins. See [The board](board.md). |
+| `layout` | `dispatch` | The board layout a browser opens in while its own Layout, under This browser in Settings, is Board default: `dispatch` or `workspace`. A browser's own pick of Dispatch or Workspace wins until it is set back to Board default. An open page takes a change when it next loads. See [This browser](board.md#this-browser). |
 | `remote` | `null` | Opt-in HTTPS remote board access behind a reverse proxy. `null` or `{"mode": "off"}` keeps the board loopback-only. See [Remote board](#remote-board). |
 
 #### Remote board
@@ -476,7 +476,7 @@ HTTPS origin:
 | `origin` | unset | Required when `mode` is not `"off"`. Canonical `https://` origin with no path, query, fragment, or credentials, such as `"https://box.acme.ts.net:47732"` or `"https://board.example.com"`. |
 | `allowUsers` | `[]` | Tailscale logins allowed in `"tailscale"` mode (matched case-insensitively). When omitted or empty, defaults to the host's own login from `tailscale status --json`. When non-empty, it replaces that default, so include your own login if you want to keep access. Ignored outside `"tailscale"` mode. |
 | `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-inspan_session` pairing cookie minted with `inspan board pair`. Pairing is always required in `"pairing"` mode. |
-| `settingsUsers` | `[]` | Tailscale logins that may open [Settings](board.md#settings) from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where remote Settings stay closed. |
+| `settingsUsers` | `[]` | Tailscale logins that may open the full [Settings](board.md#settings) dialog from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where a remote board gets only the model pickers and This browser in Settings. |
 
 `/mcp`, `/healthz` and `/reload` remain strictly loopback-only regardless of `board.remote`.
 See [Remote access](board.md#remote-access) for Tailscale Serve, pairing
