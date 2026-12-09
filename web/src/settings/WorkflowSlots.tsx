@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { useBoardStore } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
+import { asModelsData, BLANK_FORM, effortChoice, poolChoice, poolInfo, settle, type Choice, type ModelsData, type PickerForm } from "./models";
 import { stashTake, useAuthStash } from "./stash";
 import {
   wfRestore,
@@ -9,7 +10,7 @@ import {
   type WfStash,
   WF_HELP,
   WF_NONE,
-  WF_SLOTS,
+  WF_SECTIONS,
   WF_TITLES,
   applySnapshot,
   asWorkflow,
@@ -22,6 +23,10 @@ import {
   move,
   options,
   overridesFor,
+  reviewerModelChoice,
+  reviewerModelOf,
+  reviewerProviderChoice,
+  settleReviewer,
   payload,
   rowErrors,
   saveBlocked,
@@ -30,6 +35,7 @@ import {
   setDeliveryForm,
   withDraft,
   type Drafts,
+  type WfEntry,
   type WfOption,
   type WfState,
 } from "./workflow";
@@ -63,6 +69,146 @@ function Review({ value, skills, edit }: { value: string; skills: string[]; edit
       <select id="wf-review" value={value} onChange={(e) => edit("review", () => e.target.value)}>
         <Options list={options(skills, value, lead)} />
       </select>
+    </div>
+  );
+}
+
+function withCurrent(choice: Choice, value: string): Choice {
+  if (!value || choice.options.some((o) => o.value === value)) return choice;
+  return { options: [...choice.options, { value, label: value + " (not offered)" }], disabled: false };
+}
+
+function Pick({ id, label, choice, value, onChange }: { id: string; label: string; choice: Choice; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="wf-field">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} disabled={choice.disabled} onChange={(e) => onChange(e.target.value)}>
+        <Options list={choice.options} />
+      </select>
+    </div>
+  );
+}
+
+function ReviewerRow({ i, count, row, models, err, edit }: { i: number; count: number; row: PickerForm; models: ModelsData | null; err: string | undefined; edit: Edit }) {
+  const set = (next: (r: PickerForm) => PickerForm) => edit("reviewer", (l) => l.map((r, k) => (k === i ? next(r) : r)));
+  const fit = (r: PickerForm) => (models ? settleReviewer(models, r) : r);
+  const name = `Reviewer ${i + 1}`;
+  const id = (part: string) => `wf-reviewer-${i}-${part}`;
+  return (
+    <li className="wf-rv" role="group" aria-label={name} aria-describedby={err ? id("err") : undefined}>
+      <div className="wf-row">
+        <span className="wf-name">{name}</span>
+        <div className="wf-modes" role="group" aria-label={`${name} mode`}>
+          <button className="pbtn" type="button" id={id("mode-model")} aria-pressed={row.mode === "model"} onClick={() => set((r) => fit({ ...r, mode: "model" }))}>
+            Specific model
+          </button>
+          <button className="pbtn" type="button" id={id("mode-pool")} aria-pressed={row.mode === "pool"} onClick={() => set((r) => fit({ ...r, mode: "pool" }))}>
+            Pool
+          </button>
+        </div>
+        <button className="pbtn" type="button" id={id("up")} aria-label={`Move reviewer ${i + 1} up`} disabled={i === 0} onClick={() => edit("reviewer", (l) => move(l, i, i - 1))}>
+          Up
+        </button>
+        <button className="pbtn" type="button" id={id("down")} aria-label={`Move reviewer ${i + 1} down`} disabled={i === count - 1} onClick={() => edit("reviewer", (l) => move(l, i, i + 1))}>
+          Down
+        </button>
+        <button className="pbtn" type="button" id={id("remove")} aria-label={`Remove reviewer ${i + 1}`} onClick={() => edit("reviewer", (l) => l.filter((_, k) => k !== i))}>
+          Remove
+        </button>
+      </div>
+      {row.mode === "model" ? (
+        <div className="wf-grid wf-grid-3">
+          <Pick id={id("provider")} label="Instance" choice={withCurrent(reviewerProviderChoice(models), row.provider)} value={row.provider} onChange={(v) => set((r) => fit({ ...r, provider: v }))} />
+          <Pick id={id("model")} label="Model" choice={withCurrent(reviewerModelChoice(models, row.provider), row.model)} value={row.model} onChange={(v) => set((r) => fit({ ...r, model: v }))} />
+          <Pick
+            id={id("effort")}
+            label="Effort"
+            choice={withCurrent(effortChoice(reviewerModelOf(models, row.provider, row.model)), row.effort)}
+            value={row.effort}
+            onChange={(v) => set((r) => ({ ...r, effort: v }))}
+          />
+        </div>
+      ) : (
+        <>
+          <Pick id={id("pool")} label="Pool" choice={withCurrent(poolChoice(models), row.pool)} value={row.pool} onChange={(v) => set((r) => ({ ...r, pool: v }))} />
+          <p className="wf-meta">{poolInfo(models, row.pool)}</p>
+        </>
+      )}
+      {err ? (
+        <p className="wf-err" id={id("err")}>
+          {err}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function DefaultText({ entry }: { entry: WfEntry }) {
+  return (
+    <>
+      {"Clear removes "}
+      <code className="mono">models.reviewer</code>
+      {", so the review skill picks its own reviewer."}
+      {entry.skillDefault ? ` review-loop's built-in default is ${entry.skillDefault}.` : ""}
+    </>
+  );
+}
+
+function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: ModelsData | null; edit: Edit; save: () => void; clear: () => void }) {
+  const rows = s.draft.reviewer;
+  const entry = s.data?.slots.reviewer;
+  if (!rows || !entry) return null;
+  const msg = s.msg.reviewer;
+  const errs = s.rowErr.reviewer ?? {};
+  const ovr = overridesFor(s.data, "reviewer");
+  return (
+    <div className="wf-sub" id="wf-sec-reviewer" role="group" aria-labelledby="wf-reviewer-h">
+      <h4 id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
+      <p className="wf-meta">{WF_HELP.reviewer}</p>
+      <p className="wf-meta" id="wf-reviewer-default">
+        <DefaultText entry={entry} />
+      </p>
+      <div className="wf-fields" inert={s.busy.reviewer ? true : undefined}>
+        {rows.length ? (
+          <ol className="wf-list" id="wf-reviewer-list">
+            {rows.map((row, i) => (
+              <ReviewerRow key={i} i={i} count={rows.length} row={row} models={models} err={errs[i]} edit={edit} />
+            ))}
+          </ol>
+        ) : (
+          <p className="wf-meta" id="wf-reviewer-list">
+            No reviewer model in the user config. Add one to save; Clear leaves the choice to the review skill.
+          </p>
+        )}
+        <div className="wf-row">
+          <button className="pbtn" type="button" id="wf-reviewer-add" onClick={() => edit("reviewer", (l) => [...l, models ? settle(models, BLANK_FORM) : { ...BLANK_FORM }])}>
+            Add reviewer
+          </button>
+        </div>
+      </div>
+      {ovr.length ? (
+        <div className="wf-ovr" id="wf-reviewer-ovr">
+          <p className="wf-meta">Repo overrides take precedence over the user setting above for those projects:</p>
+          <ul id="wf-reviewer-ovr-list">
+            {ovr.map((o, i) => (
+              <li key={i} className={o.bad ? "bad" : undefined}>
+                {o.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      <div className="wf-acts">
+        <button className="pbtn wf-go" type="button" id="wf-reviewer-save" disabled={saveBlocked(s, "reviewer")} onClick={save}>
+          Save reviewer model
+        </button>
+        <button className="pbtn" type="button" id="wf-reviewer-clear" aria-label="Clear reviewer model" disabled={clearBlocked(s, "reviewer")} onClick={clear}>
+          Clear
+        </button>
+        <span className="wf-msg" data-tone={msg?.tone} id="wf-reviewer-msg" aria-live="polite">
+          {msg ? msg.text : ""}
+        </span>
+      </div>
     </div>
   );
 }
@@ -230,15 +376,24 @@ function Fields({ slot, s, edit }: { slot: WorkflowSlot; s: WfState; edit: Edit 
   return d.delivery ? <Delivery d={d.delivery} skills={skills} edit={edit} /> : null;
 }
 
-function Section({ slot, s, edit, save, clear }: { slot: WorkflowSlot; s: WfState; edit: Edit; save: () => void; clear: () => void }) {
+function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot; s: WfState; edit: Edit; save: () => void; clear: () => void; children?: ReactNode }) {
   const msg = s.msg[slot];
   const ovr = overridesFor(s.data, slot);
+  const reviewer = slot === "review" ? s.data?.slots.reviewer : undefined;
+  const shown = reviewer && !s.data?.slots.review?.off;
   return (
     <section className="wf-sec" id={`wf-sec-${slot}`} aria-labelledby={`wf-${slot}-h`}>
       <div className="wf-sec-h">
         <h3 id={`wf-${slot}-h`}>{WF_TITLES[slot]}</h3>
-        <span className="wf-cur" id={`wf-${slot}-cur`}>
-          {currentLine(s.data, slot)}
+        <span className="wf-curs">
+          <span className="wf-cur" id={`wf-${slot}-cur`}>
+            {currentLine(s.data, slot)}
+          </span>
+          {shown ? (
+            <span className="wf-cur mono" id="wf-reviewer-cur">
+              {reviewer.line}
+            </span>
+          ) : null}
         </span>
       </div>
       <p className="wf-meta">{WF_HELP[slot]}</p>
@@ -268,12 +423,14 @@ function Section({ slot, s, edit, save, clear }: { slot: WorkflowSlot; s: WfStat
           {msg ? msg.text : ""}
         </span>
       </div>
+      {children}
     </section>
   );
 }
 
 export function WorkflowSlots({ active, opened = 0, keep = false }: { active: boolean; opened?: number; keep?: boolean }) {
   const store = useBoardStore();
+  const models = asModelsData(useBoard((b) => b.models.data));
   const [first] = useState(() => wfRestore(stashTake<WfStash>("workflow")));
   const st = useRef<WfState>(first);
   const [view, setView] = useState<WfState>(first);
@@ -334,7 +491,8 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     if (!active) return;
     commit(seedMissing(st.current));
     void refresh();
-  }, [active, opened, refresh, commit]);
+    void store.refreshModels();
+  }, [active, opened, refresh, commit, store]);
 
   const edit: Edit = useCallback((slot, change) => commit(editDraft(st.current, slot, change)), [commit]);
 
@@ -388,8 +546,12 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
   const errs = [view.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
   let body: ReactNode = null;
   if (d)
-    body = WF_SLOTS.map((slot) => (
-      <Section key={slot} slot={slot} s={view} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")} />
+    body = WF_SECTIONS.map((slot) => (
+      <Section key={slot} slot={slot} s={view} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
+        {slot === "review" && view.draft.review !== WF_NONE ? (
+          <ReviewerModels s={view} models={models} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+        ) : null}
+      </Section>
     ));
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;
 

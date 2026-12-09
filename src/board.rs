@@ -809,6 +809,23 @@ enum ValidatedModelSetting {
     Pool { pool: String },
 }
 
+impl ValidatedModelSetting {
+    fn spec(self) -> Value {
+        match self {
+            ValidatedModelSetting::Model { provider, model, effort } => {
+                let mut m = serde_json::Map::new();
+                m.insert("provider".into(), json!(provider));
+                m.insert("model".into(), json!(model));
+                if let Some(e) = effort {
+                    m.insert("effort".into(), json!(e));
+                }
+                Value::Object(m)
+            }
+            ValidatedModelSetting::Pool { pool } => json!({"pool": pool}),
+        }
+    }
+}
+
 struct SpecificModel<'a> {
     provider: Option<&'a str>,
     model: &'a str,
@@ -6409,21 +6426,40 @@ impl Wf {
     }
 
     pub async fn set_model_slot(&self, role: &str, body: ModelSettingBody) -> Result<Value> {
-        let validated = self.validate_model_setting(body).await?;
-        let spec = match validated {
-            ValidatedModelSetting::Model { provider, model, effort } => {
-                let mut m = serde_json::Map::new();
-                m.insert("provider".into(), json!(provider));
-                m.insert("model".into(), json!(model));
-                if let Some(e) = effort {
-                    m.insert("effort".into(), json!(e));
-                }
-                Value::Object(m)
-            }
-            ValidatedModelSetting::Pool { pool } => json!({"pool": pool}),
-        };
+        let spec = self.validate_model_setting(body).await?.spec();
         self.write_workflow_slot(&format!("models.{role}"), Some(spec)).await?;
         self.models_view().await
+    }
+
+    async fn any_instance_spec(&self, body: ModelSettingBody) -> Result<Value> {
+        if nonempty(body.pool).is_some() {
+            bail!("mode \"model\" does not accept pool");
+        }
+        let model = nonempty(body.model).ok_or_else(|| anyhow!("model is required for mode \"model\""))?;
+        let effort = nonempty(body.effort);
+        self.resolve_specific_model(None, model.clone(), effort.clone(), false, None, "user".into()).await?;
+        let mut m = serde_json::Map::new();
+        m.insert("model".into(), json!(model));
+        if let Some(e) = effort {
+            m.insert("effort".into(), json!(e));
+        }
+        Ok(Value::Object(m))
+    }
+
+    pub(crate) async fn set_reviewer_models(&self, bodies: Vec<ModelSettingBody>) -> Result<()> {
+        if bodies.is_empty() {
+            bail!("list at least one reviewer model or pool, or clear models.reviewer");
+        }
+        let mut specs = Vec::with_capacity(bodies.len());
+        for (i, body) in bodies.into_iter().enumerate() {
+            let spec = match (body.mode.trim(), nonempty(body.provider.clone())) {
+                ("model", None) => self.any_instance_spec(body).await,
+                _ => self.validate_model_setting(body).await.map(ValidatedModelSetting::spec),
+            };
+            specs.push(spec.map_err(|e| anyhow!("reviewer {}: {e:#}", i + 1))?);
+        }
+        let value = if specs.len() == 1 { specs.remove(0) } else { Value::Array(specs) };
+        self.write_workflow_slot(&format!("models.{}", slots::REVIEWER_ROLE), Some(value)).await
     }
 
     pub async fn clear_model_slot(&self, role: &str) -> Result<Value> {

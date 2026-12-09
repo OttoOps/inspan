@@ -776,7 +776,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, each with its own Save and Clear |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config and the reviewer model `models.reviewer`, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
@@ -824,7 +824,7 @@ include them. A section's heading shows the slot in effect and its layer:
 
 | Section | Edits |
 |---|---|
-| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off |
+| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off. Below it, **Reviewer model** sets `models.reviewer` (see below). |
 | Passes | `passes`: an ordered list of installed skills. **Add pass**, **Up**, **Down** and **Remove** change the list, and an empty list turns passes off. |
 | Credential renewal | `credentials`: rows of a `match` pattern and the skill that renews it. Patterns use Rust regex syntax, so a pattern the checks refuse shows its error under its row. |
 | Delivery | `delivery`. **Mode** picks `merge`, or `tag-deploy` and its deploy skill. **Steps (JSON)** edits the whole block as JSON, for `steps` and `closeAfter`. A config that already uses `steps` or `closeAfter` opens in Steps. Switching from Mode to Steps fills in the steps that mode stands for. |
@@ -837,6 +837,26 @@ the file, so the slot's default applies again, as
 the board lists each project whose `.inspan.json` or `AGENTS.md` sets
 that slot, which wins over the user setting for that project, along with any
 problem in that file's setting.
+
+**Reviewer model**, under Review, sets `models.reviewer`, the model the review
+skill runs its reviewer on. It shows with any review skill and hides while
+Review is **None**. Each row is a specific model (instance, model and effort)
+or a pool, as in the launch pickers, and its Instance can also be **Any
+instance with the model**, which saves the entry without a `provider`.
+**Add reviewer**, **Up**, **Down** and **Remove** build an ordered fallback
+list: Inspan takes the first entry that can run and is of another model family
+than the worker, and when every entry that can run shares the worker's family,
+it takes the first of them and warns that the review is not independent
+([the workflow config](config.md#the-workflow-config)). Save writes one row
+as a single model or pool, and more rows as a list. Each row is checked as the
+launch pickers check theirs, and a row the checks refuse shows its error under
+it. **Clear** takes `models.reviewer` out of the file, so the review skill
+picks its own reviewer; the section names `review-loop`'s built-in default,
+read from the bundled skill. The Review heading shows the reviewer in effect as
+`inspan slots` prints it, such as
+`model reviewer: gemini-4-neon effort medium on antigravity [user]`, and a
+project whose `.inspan.json` or `AGENTS.md` sets `models.reviewer` is listed
+under it, read-only.
 
 A save writes nothing and shows the checker's message when the value fails the
 workflow config checks: a pattern that is not a regular expression, a name
@@ -2900,7 +2920,8 @@ changes the ticket launch model with `PUT /api/models/ticket`, which writes
 model with `PUT` and `DELETE /api/models/worker`.
 
 `/api/settings/workflow` reads and writes the `review`, `passes`,
-`credentials` and `delivery` slots of the user workflow config for the
+`credentials` and `delivery` slots and `models.reviewer` (as the slot
+`reviewer`) of the user workflow config for the
 [Workflow](#settings) section, with the same access rules as
 `/api/settings`. `GET` returns these fields:
 
@@ -2908,14 +2929,19 @@ model with `PUT` and `DELETE /api/models/worker`.
 |---|---|
 | `configPath` | The user workflow config |
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
-| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode` |
+| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode`. `reviewer` holds `models.reviewer` the same way, with `effective` as `wf.slots` reports `models.reviewer`, and `skillDefault`, `review-loop`'s built-in reviewer from the bundled skill, or `null` |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
-| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots, as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. |
+| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. |
 | `projectsError` | Why T3 could not list projects, or `null` |
 | `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |
 
 `PUT /api/settings/workflow/<slot>` with `{"value": ...}` sets the slot to
-`value`, and `DELETE /api/settings/workflow/<slot>` drops it. Both need the
+`value`, and `DELETE /api/settings/workflow/<slot>` drops it. For `reviewer`,
+`value` is a non-empty list of `{mode: "model", provider?, model, effort?}` or
+`{mode: "pool", pool}` entries, each checked as `PUT /api/models/worker`
+checks its body, except that a model entry may leave out `provider` to run on
+any instance that offers the model; one entry saves as a single model or pool, and more save as
+a list. An entry the checks refuse names it as `reviewer <n>: `. Both need the
 `X-Inspan-CSRF` token and return the updated view. Any other slot name, a body
 with another key, or a value the checks refuse is a 400 that writes nothing.
 
@@ -2947,7 +2973,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
 | `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to Inspan's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
 | `GET /api/settings` | Loopback or the Tailscale owner: the config file, its revision, the saved, default and running values, the keys that need a restart, and any errors. See [Settings API](#settings-api) |
-| `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
+| `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots and `models.reviewer` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
 | `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check; keeps every other key; returns the updated view |
 | `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
