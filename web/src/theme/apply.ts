@@ -15,4 +15,6 @@ export function applyTheme(root: HTMLElement, theme: ResolvedTheme, dark: boolea
 
 export function clearTheme(root: HTMLElement): void {
   for (const name of THEME_PROPERTIES) root.style.removeProperty(name);
+  const header = root.ownerDocument.defaultView?.getComputedStyle(root).getPropertyValue(cssVar("header")).trim();
+  if (header) root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", header);
 }

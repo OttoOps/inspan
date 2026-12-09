@@ -39,6 +39,7 @@ export function parseColor(input: string): Rgba | null {
   if (!m) return null;
   const [, r, g, b, a] = m;
   if (r === undefined || g === undefined || b === undefined) return null;
+  if (new Set([r, g, b].map((v) => v.endsWith("%"))).size > 1) return null;
   return { r: channel(r), g: channel(g), b: channel(b), a: alpha(a) };
 }
 

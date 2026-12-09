@@ -1,6 +1,6 @@
-import { parseColor } from "./color";
+import { BLACK, composite, contrast, parseColor, toHex, WHITE, type Rgba } from "./color";
 import { bandMisses, contrastMisses } from "./gate";
-import { generate, isDarkCanvas, mirrorCanvas, type Appearance } from "./generate";
+import { FAMILY_HUE, generate, isDarkCanvas, mirrorCanvas, readable, TEXT_MIN, VEIL_MAX, type Appearance } from "./generate";
 import type { Palette, ResolvedPalette, Role } from "./roles";
 import { validateThemeFile, validateThemeId, type Problem, type RoleColors, type ThemeFile } from "./schema";
 
@@ -43,10 +43,18 @@ export function derive(palettes: ThemePalettes): ResolvedTheme {
       ...p,
       "header-veil": darkHeader ? "#ffffff" : "#000000",
       "header-focus": source["active-text"],
-      "header-interrupt": source["interrupt-text"],
+      "header-interrupt": headerInterrupt(source["interrupt-text"], header, darkHeader),
     };
   };
   return { light: one("light"), dark: one("dark") };
+}
+
+function headerInterrupt(text: string, header: Rgba | null, darkHeader: boolean): string {
+  const ink = parseColor(text);
+  if (!header || !ink) return text;
+  const grounds = [header, composite({ ...(darkHeader ? WHITE : BLACK), a: VEIL_MAX }, header)];
+  if (grounds.every((g) => contrast(ink, g) >= TEXT_MIN)) return text;
+  return toHex(readable(grounds, 4.8, FAMILY_HUE.interrupt, 0.13, darkHeader));
 }
 
 export function resolveTheme(file: ThemeFile): ResolvedTheme {

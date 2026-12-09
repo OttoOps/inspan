@@ -26,13 +26,17 @@ export interface ContrastPair {
   fg: Slot;
   bg: Backdrop;
   min: number;
+  under?: readonly Role[];
 }
 
 const SURFACES: readonly Role[] = ["canvas", "strip", "surface", "surface-raised", "surface-hover", "surface-receded"];
 const LINE_BACKS: readonly Role[] = ["canvas", "surface", "surface-raised"];
 
-const text = (fg: Slot, bg: Backdrop): ContrastPair => ({ fg, bg, min: 4.5 });
-const line = (fg: Slot, bg: Backdrop): ContrastPair => ({ fg, bg, min: 3 });
+const BODY: readonly Role[] = ["canvas", "surface", "surface-raised"];
+const BODY_AND_HEADER: readonly Role[] = [...BODY, "header"];
+
+const text = (fg: Slot, bg: Backdrop, under: readonly Role[] = BODY): ContrastPair => ({ fg, bg, min: 4.5, under });
+const line = (fg: Slot, bg: Backdrop): ContrastPair => ({ fg, bg, min: 3, under: BODY });
 
 export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   ...(["text", "text-2", "text-3"] as const).flatMap((fg) => SURFACES.map((bg) => text(fg, bg))),
@@ -41,9 +45,16 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   text("header-text", HEADER_VEILED),
   text("header-muted", HEADER_VEILED),
   text("header-interrupt", "header"),
+  text("header-interrupt", HEADER_VEILED),
   text("code-text", "code"),
-  ...FAMILIES.flatMap((f) => [text(`${f}-text`, `${f}-surface`), text(`${f}-text`, "canvas"), text(`${f}-ink`, `${f}-fill`)]),
-  text("go-ink", "go"),
+  ...FAMILIES.flatMap((f) => [
+    text(`${f}-text`, `${f}-surface`),
+    text("text", `${f}-surface`),
+    text(`${f}-text`, "canvas"),
+    text(`${f}-ink`, `${f}-fill`),
+  ]),
+  text("go-ink", "go", BODY_AND_HEADER),
+  text("go-ink", "go-hover", BODY_AND_HEADER),
   text("canvas", "active-fill"),
   ...LINE_BACKS.map((bg) => line("border-strong", bg)),
   line("blocker-mark", "surface"),
@@ -62,15 +73,26 @@ export interface ContrastMiss {
 export const OPAQUE_ROLES: readonly Role[] = ["canvas", "surface", "header", "code"];
 
 function onGround(palette: ResolvedPalette, slot: Backdrop): Rgba | null {
+  return onGrounds(palette, slot, ["surface"])[0] ?? null;
+}
+
+function onGrounds(palette: ResolvedPalette, slot: Backdrop, under: readonly Role[]): Rgba[] {
   if (slot === HEADER_VEILED) {
     const header = parseColor(palette.header);
     const veil = parseColor(palette["header-veil"]);
-    return header && veil ? composite({ ...veil, a: VEIL_MAX }, header) : null;
+    return header && veil ? [composite({ ...veil, a: VEIL_MAX }, header)] : [];
   }
   const color = parseColor(palette[slot]);
-  if (!color || color.a >= 1) return color;
-  const under = parseColor(palette.surface);
-  return under && under.a >= 1 && slot !== "surface" ? composite(color, under) : color;
+  if (!color) return [];
+  if (color.a >= 1) return [color];
+  const grounds = under.filter((u) => u !== slot).flatMap((u) => {
+    const ground = parseColor(palette[u]);
+    if (!ground) return [];
+    if (ground.a >= 1) return [ground];
+    const surface = parseColor(palette.surface);
+    return surface && surface.a >= 1 ? [composite(ground, surface)] : [];
+  });
+  return grounds.length > 0 ? grounds.map((g) => composite(color, g)) : [color];
 }
 
 export function pairName(p: ContrastPair): string {
@@ -84,10 +106,10 @@ export function round2(n: number): number {
 export function contrastMisses(palette: ResolvedPalette): ContrastMiss[] {
   const misses: ContrastMiss[] = [];
   for (const p of CONTRAST_PAIRS) {
-    const bg = onGround(palette, p.bg);
+    const bgs = onGrounds(palette, p.bg, p.under ?? BODY);
     const fg = parseColor(palette[p.fg]);
-    if (!bg || !fg) continue;
-    const ratio = contrast(fg, bg);
+    if (bgs.length === 0 || !fg) continue;
+    const ratio = Math.min(...bgs.map((bg) => contrast(fg, bg)));
     if (ratio < p.min) misses.push({ pair: pairName(p), fg: p.fg, bg: p.bg, ratio: round2(ratio), min: p.min });
   }
   return misses;
@@ -110,7 +132,6 @@ export function bandMisses(palette: ResolvedPalette): BandMiss[] {
   const misses: BandMiss[] = [];
   const interrupt = HUE_BANDS.interrupt;
   for (const role of [...ROLES, ...DERIVED] as Slot[]) {
-    if (role === "shadow-pop") continue;
     const color = onGround(palette, role);
     if (!color) continue;
     const { h, c } = toOklch(color);
