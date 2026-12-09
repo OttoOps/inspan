@@ -3761,7 +3761,6 @@ mod tests {
         payload.downcast_ref::<StoreCrash>().copied()
     }
 
-    #[cfg(feature = "test-faults")]
     #[test]
     fn a_second_process_answer_survives_a_question_added_after_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -3795,6 +3794,7 @@ mod tests {
         assert_eq!(service.outbox_all().unwrap().len(), 2, "a refused question queues no wake");
     }
 
+    #[cfg(feature = "test-faults")]
     #[test]
     fn set_fault_counts_only_commits_and_crashes_at_the_nth_write() {
         let dir = tempfile::tempdir().unwrap();
