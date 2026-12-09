@@ -229,6 +229,8 @@ pub struct Link {
     pub last_nudge: Option<String>,
     pub nudges: i64,
     pub escalated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation: Option<Escalation>,
     pub reported: Vec<String>,
     pub gate: Option<String>,
     pub gate_since: Option<String>,
@@ -263,6 +265,25 @@ pub struct Link {
     pub launch_id: Option<String>,
     #[serde(skip)]
     pub base: LinkBase,
+}
+
+pub fn close_call(child: &str) -> String {
+    format!("wf.close({{child: {}}})", Value::from(child))
+}
+
+const CLOSE_TAIL: &str = " or wf.close({child: ";
+
+fn escalation_about(text: &str, child: &str) -> bool {
+    text.rfind(CLOSE_TAIL).is_some_and(|at| text[at + 4..].starts_with(&format!("{}. Its thread: ", close_call(child))))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Escalation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
 }
 
 /// The stored row a [`Link`] was read from or last saved as.
@@ -2068,6 +2089,25 @@ impl Store {
         })
     }
 
+    pub fn outbox_drop_escalation(&self, to: &str, child: &str, handle: Option<&str>) -> Result<usize> {
+        self.with(|c| Self::drop_escalation(c, to, child, handle))
+    }
+
+    fn drop_escalation(c: &Connection, to: &str, child: &str, handle: Option<&str>) -> rusqlite::Result<usize> {
+        let mut dropped = match handle {
+            Some(h) => c.execute("DELETE FROM outbox WHERE to_id = ?1 AND handle = ?2", [to, h])?,
+            None => 0,
+        };
+        let mut st =
+            c.prepare("SELECT id, text FROM outbox WHERE to_id = ?1 AND text LIKE '[inspan escalate from=%'")?;
+        let held: Vec<(i64, String)> =
+            st.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        for (id, _) in held.into_iter().filter(|(_, t)| escalation_about(t, child)) {
+            dropped += c.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+        }
+        Ok(dropped)
+    }
+
     pub fn outbox_drop_to(&self, to: &str) -> Result<usize> {
         self.with(|c| c.execute("DELETE FROM outbox WHERE to_id = ?1", [to]))
     }
@@ -2106,12 +2146,15 @@ impl Store {
         let mut rebound = false;
         let own: Vec<(i64, Link)> = read(&tx, "SELECT rowid, data FROM links WHERE child = ?1 AND closed = 0", [old])?;
         if let Some((_, ln)) = own.into_iter().next() {
+            let held = ln.escalation.as_ref().and_then(|e| e.handle.clone());
+            Self::drop_escalation(&tx, &ln.parent, old, held.as_deref())?;
             let moved = Link {
                 child: new.into(),
                 link: link.map(String::from).or(ln.link.clone()),
                 last_nudge: None,
                 nudges: 0,
                 escalated: false,
+                escalation: None,
                 bad_run: None,
                 busy_since: None,
                 settled_at: None,
@@ -3758,6 +3801,7 @@ mod tests {
             last_nudge: None,
             nudges: 0,
             escalated: false,
+            escalation: None,
             reported: Vec::new(),
             gate: None,
             gate_since: None,

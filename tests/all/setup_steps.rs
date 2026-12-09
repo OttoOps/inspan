@@ -528,6 +528,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             last_nudge: None,
             nudges: 0,
             escalated: false,
+            escalation: None,
             reported: Vec::new(),
             gate: None,
             gate_since: None,

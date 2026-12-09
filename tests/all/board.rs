@@ -814,7 +814,9 @@ async fn watcher_escalations_about_board_children_are_cards_never_sends() {
     assert_eq!(c[0]["ticket"], TICKET);
     h.fake.update(TICKET, json!({"status": "waiting", "pendingRequestCount": 1, "latestRunId": "run:2"}));
     h.tick(400).await;
-    assert_eq!(cards(&h).len(), 2);
+    let c = cards(&h);
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!(c[0]["kind"], "report");
     assert!(sent_to(&h, BOARD).is_empty());
     assert!(h.sent().iter().all(|s| s["threadId"] == TICKET));
 }
