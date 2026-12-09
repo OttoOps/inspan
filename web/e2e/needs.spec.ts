@@ -988,6 +988,7 @@ test("keeps cards still when a done notice rewraps before it fades", async ({ pa
   await page.mouse.move(0, 0);
   const link = toast.getByRole("link", { name: "Activity & Settled" });
   await link.focus();
+  if (isMobile) await page.setViewportSize({ width: 600, height: 844 });
   const wide = (await toast.boundingBox())!.height;
   if (isMobile) await page.setViewportSize({ width: 300, height: 844 });
   else await slot(page, 260);
@@ -1008,7 +1009,7 @@ test("keeps cards still when a widened pane rewraps a done notice shorter at the
   const push = await liveStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
-  if (isMobile) await page.setViewportSize({ width: 380, height: 844 });
+  if (isMobile) await page.setViewportSize({ width: 340, height: 844 });
   else await slot(page, 320);
   await card(page, "c0")
     .getByRole("button", { name: /^Hold the deploy .*, reply to c0/ })
@@ -1025,7 +1026,7 @@ test("keeps cards still when a widened pane rewraps a done notice shorter at the
   const tall = (await toast.boundingBox())!.height;
   const top = () => tiles.last().evaluate((el) => Math.round(el.getBoundingClientRect().top));
   const held = await top();
-  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  if (isMobile) await page.setViewportSize({ width: 600, height: 844 });
   else await slot(page, 390);
   await expect.poll(async () => (await toast.boundingBox())!.height).toBeLessThan(tall);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
