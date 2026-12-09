@@ -7698,6 +7698,11 @@ async fn an_asked_ticket_blocker_holds_off_nudges() {
     assert_eq!(sent_to(&h, TICKET).len(), 1);
     h.tick(300).await;
     assert_eq!(sent_to(&h, TICKET).len(), 1, "a ticket whose card the user asked about is not nudged");
+    h.fake.update(TICKET, json!({"status": "failed", "updatedAt": at(301)}));
+    h.tick(302).await;
+    let sent = texts(&sent_to(&h, TICKET));
+    assert_eq!(sent.len(), 2, "a failed run is still nudged: {sent:?}");
+    assert!(sent[1].contains("Your last run ended failed."), "{}", sent[1]);
 }
 
 #[tokio::test]

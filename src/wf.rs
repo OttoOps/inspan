@@ -2058,12 +2058,13 @@ impl Wf {
         if ln.gate.is_some() {
             return Ok(());
         }
-        if ln.parent == BOARD
+        let bad_end = ENDED_BADLY.contains(&status) && ln.bad_run != latest_run;
+        if !bad_end
+            && ln.parent == BOARD
             && self.cards()?.iter().any(|c| c.ticket.as_deref() == Some(&ln.child) && !c.asked.is_empty())
         {
             return Ok(());
         }
-        let bad_end = ENDED_BADLY.contains(&status) && ln.bad_run != latest_run;
         if !bad_end && self.config().board.reconcile_idle_minutes > 0 && ln.pr.as_ref().is_some_and(|p| p.waiting) {
             return Ok(());
         }
