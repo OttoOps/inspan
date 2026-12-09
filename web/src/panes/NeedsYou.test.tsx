@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BoardApi } from "../api/board";
+import { cardKey, type BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
 import type { ContextBody } from "../api/generated/ContextBody";
@@ -619,6 +619,24 @@ describe("Needs you pane", () => {
       await away(user);
       expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
       expect(screen.getByRole("list", { name: "Kept drafts" })).toHaveTextContent("“hold for now”");
+    });
+
+    it("keeps the earlier-draft row on a card that goes stale mid-dictation, with its controls off", async () => {
+      const v = fakeDictation("hold for now");
+      const { user, emit, store } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      store.setDraft(cardKey(card({ token: "tok-old" })), "ship it Friday");
+      await emit(boardState({ rev: 2, cards: [card()] }));
+      await open(user);
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ rev: 3, cards: [] }));
+      const tile = screen.getByRole("article");
+      expect(within(tile).getByText("Your earlier draft: “ship it Friday”")).toBeInTheDocument();
+      const drop = within(tile).getByRole("button", { name: "Discard your earlier draft for c1 widgets#12" });
+      expect(drop).toHaveAttribute("aria-disabled", "true");
+      await user.click(drop);
+      expect(store.draft(cardKey(card({ token: "tok-old" })))).toBe("ship it Friday");
     });
 
     it("keeps a held card's note when its mic is pressed, and turns off its Full message", async () => {

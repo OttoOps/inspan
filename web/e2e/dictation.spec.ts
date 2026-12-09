@@ -211,11 +211,15 @@ test("holds a dictated card reply back when the card changes while recording", a
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
   const [card] = gateCards(1);
+  const slot = pane(page, "needs").locator(".nc-item").first();
+  const tall = (await slot.boundingBox())!.height;
   await emit({ ...state, rev: 2, cards: [{ ...card, token: "tok-moved", text: "Merge #81 at e5ec08d?" }] });
   const tiles = pane(page, "needs").locator("article.nc");
-  await expect(tiles).toHaveCount(2);
+  await expect(tiles).toHaveCount(1);
+  await expect(pane(page, "needs").locator(".nc-wait")).toHaveText("Order updates when you move away");
   const held = pane(page, "needs").locator("article.nc[data-stale]");
   await expect(held).toHaveCount(1);
+  expect((await slot.boundingBox())!.height).toBeCloseTo(tall, 0);
   await expect(held.getByRole("group", { name: "Dictation" })).toContainText("Recording");
   await held.getByRole("textbox", { name: "Reply to c0 widgets#10" }).press("Enter");
   await expect(held.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toHaveValue("Merge it.");
@@ -224,8 +228,14 @@ test("holds a dictated card reply back when the card changes while recording", a
   await page.waitForTimeout(1500);
   expect(answers).toEqual([]);
   await held.getByRole("group", { name: "Dictation" }).getByRole("button", { name: "Close" }).click();
-  await expect(tiles).toHaveCount(1);
+  await expect(pane(page, "needs").getByRole("group", { name: "c0 changed" })).toContainText("“Merge it.”");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(0, 0);
+  await pane(page, "needs").locator(".pane-body").evaluate((el) => el.scrollTo(0, 0));
+  await expect(tiles).toHaveCount(1, { timeout: 10000 });
   await expect(pane(page, "needs").locator("article.nc[data-stale]")).toHaveCount(0);
+  await expect(tiles.getByRole("button", { name: "Use your earlier draft for c0 widgets#10" })).toBeVisible();
+  expect(answers).toEqual([]);
 });
 
 test("sends a dictated card reply when a filter hides its card mid-dictation", async ({ page }) => {
