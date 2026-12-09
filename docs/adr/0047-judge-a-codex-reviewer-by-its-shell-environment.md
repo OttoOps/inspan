@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: "superseded by ADR 0049 for where the shell_environment_policy pins may come from; the rest stands"
 date: 2026-12-08
 ---
 

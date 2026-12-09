@@ -591,7 +591,7 @@ so Codex does not run a command in a login shell, whose startup files would
 run after Codex sets the environment, unless a managed requirement inspan
 cannot read forces one (see below). Add them to the instance's **Launch
 arguments**
-in T3's settings (ADR 0047).
+in T3's settings (ADR 0047, ADR 0049).
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
@@ -619,9 +619,12 @@ CODEX_HOME path, shadow home, `CODEX_HOME` variable, the T3 server's
 overrides, skipping the home's files when `--ignore-user-config` tells
 Codex to, taking `T3CODE_CODEX_LAUNCH_ARGS` from the instance's
 environment or the T3 server as T3 does. It accepts the instance only when
-the policy's `set` pins every variable above to its value and its launch
-arguments set `allow_login_shell=false`. A config file is not enough for
-that one, since a trusted project's `.codex/config.toml` ranks above it. A
+its launch arguments pin every variable above to its value with `set`, set
+`include_only` so the pins survive it, and set `allow_login_shell=false`.
+A config file is not enough for any of these, since a trusted project's
+`.codex/config.toml` ranks above it and can undo them, so an instance
+pinned only in `config.toml` or a profile file is refused with a message
+that says to move the pins into its launch arguments. A
 Codex home T3
 manages, a `/etc/codex/requirements.toml` or `managed_config.toml` that
 sets the policy or `allow_login_shell`, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
@@ -666,11 +669,13 @@ puts your own git config back, still reaches it. A `gh` login kept in the
 system keyring stays reachable through the keyring. For a Codex reviewer,
 inspan does not read Codex's project config (`.codex/config.toml` in a
 trusted checkout), enterprise cloud config, cloud or macOS managed
-requirements, or macOS managed preferences. The `--codex-args` overrides
-rank above project and cloud config when they are in the instance's launch
-arguments, but a pin that comes only from a config file can be overridden
-by a trusted project's config, and managed requirements can still force a
-value such as `allow_login_shell`.
+requirements, or macOS managed preferences. It accepts only pins in the
+instance's launch arguments, which rank above project and cloud config, so
+a trusted project's config cannot undo them, except on Windows: there a
+project's `set` entry that spells a pinned variable in another case, such
+as `gh_token`, can still win, since Codex merges `set` keys
+case-sensitively and applies them in no fixed order (issue #856). Managed
+requirements can still force a value such as `allow_login_shell`.
 
 Your own shell startup files do not reach a reviewer's commands as
 exports, unless a Codex managed requirement forces a login shell. Codex and
