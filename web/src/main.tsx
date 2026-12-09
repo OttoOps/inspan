@@ -11,6 +11,7 @@ import { BoardStoreProvider } from "./store/react";
 import { createBoardStore } from "./store/store";
 import { loadPrefs, safeStorage, serverSkin } from "./theme/prefs";
 import "./theme/tokens.css";
+import "./theme/aliases.css";
 import "./theme/base.css";
 import "./shell/shell.css";
 

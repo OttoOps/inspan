@@ -1,3 +1,5 @@
+import { skinTheme } from "./builtins";
+
 export type ThemePref = "system" | "dark" | "light";
 export type Density = "comfortable" | "compact";
 export type Skin = "dispatch" | "workspace";
@@ -78,8 +80,7 @@ export function withPatch(prefs: Prefs, patch: PrefsPatch, fallbackSkin: Skin): 
 }
 
 export function themeColor(dark: boolean, skin: Skin): string {
-  if (skin === "workspace") return dark ? "#0d1117" : "#ffffff";
-  return dark ? "#131c2b" : "#182232";
+  return skinTheme(skin).theme[dark ? "dark" : "light"].header;
 }
 
 export function resolveDark(theme: ThemePref, systemDark: boolean): boolean {
