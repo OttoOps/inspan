@@ -14,7 +14,7 @@ in a recommendation.
   framework whose React renderer draws UI that a model writes in its own
   language, OpenUI Lang. wandb/openui is a standalone app that generates UI
   code for a person to copy, and the W3C Open UI Community Group writes
-  proposals that become browser features, not a package.
+  proposals that browsers implement, so it has nothing to install.
 - **The board would gain little.** Its panes are live views over the
   store, with holds, keyboard paths and reply routing written for each one.
   None of them is content a model writes. The one place an agent writes what
@@ -54,8 +54,8 @@ comes from MDN's
 
 **Limits.**
 
-- The bundle numbers are from esbuild, not Vite. Both use the same
-  minifier family, and the deltas over the React-only probe are what
+- I measured the probes with esbuild, while the board builds with Vite.
+  Both use the same minifier family, and the deltas over the React-only probe are what
   matter, but a real integration would differ by a few kilobytes.
 - I did not run the renderer under the board's Content Security Policy in a
   browser. The CSP finding comes from reading the bundle for the calls the
@@ -95,8 +95,8 @@ browser, with nothing to install. It is covered
 
 **Thesys OpenUI is the candidate.** Its README describes "a full-stack,
 framework-agnostic Generative UI framework built around a compact,
-streaming-first language". The loop: define the components a model may use
-(with Zod schemas), generate a system prompt from that library, have the
+streaming-first language". You define the components a model may use,
+with Zod schemas for their props, generate a system prompt from that library, have the
 model write OpenUI Lang, and render it with `Renderer` as it streams. This
 is the only reading of "agent-rendered panes" that names a real library, so
 the rest of this note evaluates it.
@@ -134,8 +134,9 @@ tests, written by a person or a coding agent. OpenUI does not generate
 those.
 
 **Better components.** `@openuidev/react-ui` brings Radix-based charts,
-forms, tables and chat layouts. They are built for chat surfaces, styled by
-their own CSS, and sized for a page rather than a dense dockview pane. The
+forms, tables and chat layouts. They are built for chat apps, styled by
+their own CSS, and sized for a full page, which is roomier than a dockview
+pane. The
 board would take them on as a second design system beside its own.
 
 ## What it would cost
@@ -164,7 +165,7 @@ three `@openuidev` packages, with `@modelcontextprotocol/sdk` as an
 optional peer. The component library brings about 30 more, from Radix,
 D3 and TanStack Table to `react-markdown`, KaTeX and a syntax highlighter
 ([`react-ui` package.json](https://github.com/thesysdev/openui/blob/main/packages/react-ui/package.json)).
-The project moves fast: `react-lang` shipped 1.2.0, 1.2.1 and 1.3.0 in the
+Releases come often: `react-lang` shipped 1.2.0, 1.2.1 and 1.3.0 in the
 two weeks before this note, and `react-ui` is still 0.x.
 
 **Content Security Policy.** The Rust server sends
@@ -181,12 +182,12 @@ fit a dependency weakens the board's defence against injected content, and
 own: the only URLs in the `react-lang` probe bundle are documentation links,
 and the docs say "Browser calls never send runtime telemetry"
 ([telemetry](https://github.com/thesysdev/openui/blob/main/docs/content/docs/openui-lang/telemetry.mdx)).
-Installing it is another matter. `@openuidev/lang-core` has a `postinstall`
+Installing it does send data. `@openuidev/lang-core` has a `postinstall`
 script, and its docs say "Installation telemetry is on by default". It
 sends an installation ID, a project ID derived locally, and version, OS,
-CI and Docker facts to a PostHog capture endpoint behind CloudFront (the
-`getPostHogConfig` default in the installed `lang-core` 1.3.0). `build.rs` runs `npm --prefix web ci`
-for release builds, so every release build, every CI run and every
+CI and Docker facts to a PostHog capture endpoint behind CloudFront, the
+`getPostHogConfig` default in the installed `lang-core` 1.3.0.
+`build.rs` runs `npm --prefix web ci` for release builds, so every release build, every CI run and every
 contributor's install would report unless each sets
 `OPENUI_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
 
@@ -204,8 +205,8 @@ board's holds, row navigation or reply routing, so any pane that mounts it
 gives those up inside the rendered area.
 
 **The Rust server boundary.** The server stores and relays message bodies
-as text, and the board's API would carry OpenUI Lang unchanged. The work
-lands on the other side. Clicks in generated UI arrive as `onAction`
+as text, and the board's API would carry OpenUI Lang unchanged, so the
+work sits in the board. Clicks in generated UI arrive as `onAction`
 events, and `Query` and `Mutation` statements call whatever functions the
 host passes as `toolProvider`, which "run in the browser"
 ([queries and mutations](https://github.com/thesysdev/openui/blob/main/docs/content/docs/openui-lang/queries-mutations.mdx),
@@ -256,16 +257,16 @@ while Firefox ships it behind a flag.
 **No.** Do not adopt Thesys OpenUI, and close #838 with these findings.
 
 - The board's panes are views with behaviour a model should not redraw, and
-  the one surface agents do write, the message body, is already rich enough
+  the one thing agents do write there, the message body, is already rich enough
   and must still read as text in a thread.
 - The cost is out of proportion: a third more JavaScript for the renderer
-  alone, a fight with the board's CSP, install telemetry in every build, and
+  alone, a conflict with the board's CSP, install telemetry in every build, and
   a fast-moving 0.x component library.
-- wandb/openui is an app, not a library. W3C Open UI needs no adoption step;
+- wandb/openui is a standalone app that the board cannot import. W3C Open UI needs no adoption step;
   a row menu built on `popover` and anchor positioning can be filed as a
   board issue if it is wanted.
 
 If agents later need structured content the reply buttons cannot express,
 such as a form with several fields, revisit this with that case in hand.
 The better first step then would be a few more body forms in the board's
-own Markdown parser, not a generative UI runtime.
+own Markdown parser, which adds no dependency.
