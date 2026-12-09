@@ -1073,6 +1073,38 @@ impl Wf {
             .any(|i| i.kind == "error" && i.title.as_deref() == Some(LIMIT_TITLE) && i.run_id.as_deref() == Some(run)))
     }
 
+    async fn run_stop(&self, t: &Thread, run: &str) -> Result<LimitStop> {
+        if let Some(s) = self.store.limit_stop(&t.id, run)? {
+            return Ok(s);
+        }
+        let now = self.clock.now();
+        let limit = self.stopped_on_limit(t, &t.id, run).await?;
+        let hold = self.config().limit_hold_minutes;
+        let (until, how) = match snooze_until(t) {
+            _ if !limit => (None, None),
+            Some(u) => (Some(u), Some("reset time from T3's limit snooze".to_string())),
+            None => (Some(iso(plus_minutes(now, hold as f64))), Some(format!("reset time unknown, held {hold} min"))),
+        };
+        let s = LimitStop { limit, seen_at: iso(now), until, how };
+        self.store.limit_stop_put(&t.id, run, &s)?;
+        Ok(s)
+    }
+
+    pub(crate) async fn limited_until(&self, t: &Thread) -> Result<Option<String>> {
+        let now = self.clock.now();
+        let limits = self.store.limits()?;
+        if let Some(l) = t.provider_instance_id.as_deref().and_then(|i| active_limit(&limits, i, now)) {
+            return Ok(Some(l.until.clone()));
+        }
+        let Some(run) = t.latest_run_id.as_deref().filter(|_| t.status == "failed") else { return Ok(None) };
+        let stop = match self.store.limit_stop(&t.id, run)? {
+            Some(s) => s,
+            None if self.mins(t.updated_at.as_deref()).is_none_or(|m| m > LOOKBACK_MINUTES) => return Ok(None),
+            None => self.run_stop(t, run).await?,
+        };
+        Ok(stop.until.filter(|u| stop.limit && parse_ts(u).is_some_and(|u| u > now)))
+    }
+
     async fn limit_from_thread(&self, t: &Thread, members: &BTreeSet<String>) -> Result<Option<(String, Limit)>> {
         let Some(instance) = t.provider_instance_id.as_deref().filter(|i| members.contains(*i)) else {
             return Ok(None);
@@ -1084,24 +1116,7 @@ impl Wf {
             return Ok(None);
         }
         let now = self.clock.now();
-        let stop = match self.store.limit_stop(thread, run)? {
-            Some(s) => s,
-            None => {
-                let limit = self.stopped_on_limit(t, thread, run).await?;
-                let hold = self.config().limit_hold_minutes;
-                let (until, how) = match snooze_until(t) {
-                    _ if !limit => (None, None),
-                    Some(u) => (Some(u), Some("reset time from T3's limit snooze".to_string())),
-                    None => (
-                        Some(iso(plus_minutes(now, hold as f64))),
-                        Some(format!("reset time unknown, held {hold} min")),
-                    ),
-                };
-                let s = LimitStop { limit, seen_at: iso(now), until, how };
-                self.store.limit_stop_put(thread, run, &s)?;
-                s
-            }
-        };
+        let stop = self.run_stop(t, run).await?;
         let (Some(until), Some(how)) = (stop.until, stop.how) else {
             return Ok(None);
         };

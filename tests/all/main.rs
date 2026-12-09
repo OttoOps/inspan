@@ -24,6 +24,7 @@ mod harness;
 mod issues;
 mod launch_request;
 mod lifecycle;
+mod limit_watcher;
 mod live_github;
 mod live_gitlab;
 mod loose_cards;

@@ -1,5 +1,5 @@
 use crate::common::*;
-use inspan::store::{Bind, Link, Store};
+use inspan::store::{Bind, Limit, Link, Store};
 use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
 
@@ -484,6 +484,21 @@ async fn a_launched_worker_that_goes_idle_is_nudged_once_with_its_own_join_call(
 }
 
 #[tokio::test]
+async fn a_launched_worker_on_a_limited_instance_gets_its_join_nudge_after_the_reset() {
+    let h = H::new();
+    h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+    launch_worker(&h, TICKET, "w1").await;
+    let limit = Limit { until: at(30), reason: Some("usage limit".into()), at: T0.into(), thread: None };
+    h.app.store.limit_set("claude-2", &limit).unwrap();
+    h.fake.update("launch:1", json!({"status": "idle", "providerInstanceId": "claude-2"}));
+    assert!(h.tick(5).await.is_empty());
+    assert!(h.tick(29).await.is_empty());
+    assert!(sent_to(&h, "launch:1").is_empty());
+    assert_eq!(h.tick(31).await, vec!["nudge pending w1"]);
+    assert_eq!(sent_to(&h, "launch:1").len(), 1);
+}
+
+#[tokio::test]
 async fn a_join_nudge_that_fails_to_send_is_retried_for_the_current_parent() {
     let h = H::new();
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
@@ -802,6 +817,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         closed_how: None,
         unread: Vec::new(),
         bad_run: None,
+        failed_runs: 0,
         settled_at: None,
         restored_at: None,
         base: Default::default(),

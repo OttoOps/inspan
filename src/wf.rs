@@ -307,6 +307,10 @@ fn launch_failure(r: &Value, fallback: &str) -> String {
     }
 }
 
+fn watcher_wake(item: &crate::store::OutboxItem) -> bool {
+    ["nudge", "escalate"].iter().any(|k| item.text.starts_with(&format!("[inspan {k} from=")))
+}
+
 pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> String {
     let gate = gate.map(|g| format!(" gate={g}")).unwrap_or_default();
     format!("[inspan {kind} from={} msg={handle}{gate}]", quote_label(from))
@@ -1095,6 +1099,7 @@ impl Wf {
                 closed_how: None,
                 unread: old.as_ref().map(|o| o.unread.clone()).unwrap_or_default(),
                 bad_run: None,
+                failed_runs: 0,
                 busy_since: None,
                 settled_at: None,
                 restored_at: None,
@@ -1852,10 +1857,20 @@ impl Wf {
                 }
                 items = keep;
             }
-            if !force && let Ok(th) = self.read_thread(&to).await {
+            let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
+            if !force && let Some(th) = &th {
                 let held = self.mins(Some(&items[0].queued)).unwrap_or(0.0);
                 if ACTIVE.contains(&th["status"].as_str().unwrap_or("")) && held < self.config().max_hold_minutes {
                     self.reach.hit(ReachPoint::OutboxHeld);
+                    continue;
+                }
+            }
+            if let Some(th) = &th
+                && items.iter().any(watcher_wake)
+                && self.limited(&to, Some(th)).await
+            {
+                items.retain(|i| !watcher_wake(i));
+                if items.is_empty() {
                     continue;
                 }
             }
@@ -1921,6 +1936,24 @@ impl Wf {
         ln.link.clone().unwrap_or_else(|| ln.child.clone())
     }
 
+    pub(crate) async fn limited(&self, id: &str, read: Option<&Value>) -> bool {
+        let thread = match read {
+            Some(th) => serde_json::from_value::<Thread>(th.clone()).map_err(anyhow::Error::from),
+            None => self.harness().read_thread(&ReadThread::latest(id)).await.map(|r| r.thread).map_err(Into::into),
+        };
+        let until = match thread {
+            Ok(t) => self.limited_until(&t).await,
+            Err(e) => Err(e),
+        };
+        match until {
+            Ok(until) => until.is_some(),
+            Err(e) => {
+                tracing::warn!("usage limit check skipped thread {id}: {}", self.t3.redact(format!("{e:#}")));
+                false
+            }
+        }
+    }
+
     async fn tick_link(&self, ln: &mut Link, actions: &mut Vec<String>) -> Result<()> {
         let p = ln.params;
         let now = self.now();
@@ -1982,6 +2015,9 @@ impl Wf {
         let own_wait = truthy(&th["blockedOnThreadWait"]) || truthy(&th["pendingBackgroundTasks"]);
         let busy = ACTIVE.contains(&status) || own_wait;
         let asks = truthy(&th["pendingRequestCount"]) || (status == "waiting" && !own_wait);
+        if !ENDED_BADLY.contains(&status) && !ACTIVE.contains(&status) && status != "waiting" {
+            ln.failed_runs = 0;
+        }
         if !busy {
             ln.busy_since = None;
         } else if ln.busy_since.is_none() {
@@ -2032,15 +2068,34 @@ impl Wf {
         }
         let since_nudge = ln.last_nudge.as_deref().and_then(|t| self.mins(Some(t)));
         let due = bad_end || (idle >= p.down as f64 && since_nudge.is_none_or(|s| s >= p.down as f64));
-        if !due {
+        if !due || self.limited(&ln.child, Some(&th)).await {
+            return Ok(());
+        }
+        let stop = match latest_run.as_deref() {
+            Some(run) if bad_end && status == "failed" => self.store.limit_stop(&ln.child, run)?,
+            _ => None,
+        };
+        if stop.is_some_and(|s| s.limit) {
+            ln.bad_run = latest_run;
+            ln.last_nudge = Some(now.clone());
+            let why = "Your last run stopped on a usage limit, which has now reset.";
+            self.nudge(ln, why, "", format!("nudge {} after its usage limit reset", ln.label), actions).await?;
             return Ok(());
         }
         if ln.nudges >= p.miss {
             if !ln.escalated {
+                if ln.parent != BOARD && self.limited(&ln.parent, None).await {
+                    return Ok(());
+                }
                 ln.escalated = true;
                 self.reach.hit(ReachPoint::IdleEscalated);
+                let how = match status {
+                    "failed" if bad_end => format!("failed {} runs in a row", ln.failed_runs.clamp(0, ln.nudges) + 1),
+                    _ if bad_end => format!("had its last run end {status}"),
+                    _ => format!("has sat idle for {idle:.0} min"),
+                };
                 let body = format!(
-                    "{} has sat idle for {idle:.0} min through {} nudges, with no gate open. Look at it \
+                    "{} {how} through {} nudges, with no gate open. Look at it \
                      (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({{child: {}}}). Its thread: {}",
                     ln.label,
                     ln.nudges,
@@ -2053,6 +2108,7 @@ impl Wf {
             }
             return Ok(());
         }
+        ln.failed_runs = if bad_end && status == "failed" { ln.failed_runs.clamp(0, ln.nudges) + 1 } else { 0 };
         ln.nudges += 1;
         ln.last_nudge = Some(now.clone());
         if bad_end {
@@ -2064,17 +2120,21 @@ impl Wf {
         } else {
             format!("This thread has been idle {idle:.0} min with its link to its parent open and no gate.")
         };
-        let handle = self.store.msg_new(WATCHER, &ln.child, "nudge", &why, &now)?;
+        let count = format!(" Nudge {} of {}.", ln.nudges, p.miss);
+        let action = format!("nudge {} ({}/{})", ln.label, ln.nudges, p.miss);
+        self.nudge(ln, &why, &count, action, actions).await
+    }
+
+    async fn nudge(&self, ln: &Link, why: &str, count: &str, action: String, actions: &mut Vec<String>) -> Result<()> {
+        let now = self.now();
+        let handle = self.store.msg_new(WATCHER, &ln.child, "nudge", why, &now)?;
         let text = format!(
             "{}\n{why} Run your role's resume step, then tell your parent what changed with wf.send \
              (kind \"note\" for routine progress). Waiting on a person: wf.gate({{open: \"<what>\"}}). \
-             Done: wf.send({{kind: \"handoff\", body}}). Stopped for good: wf.send({{kind: \"closed\", body}}). \
-             Nudge {} of {}.",
+             Done: wf.send({{kind: \"handoff\", body}}). Stopped for good: wf.send({{kind: \"closed\", body}}).{count}",
             header("nudge", "watcher", &handle, None),
-            ln.nudges,
-            p.miss
         );
-        actions.push(format!("nudge {} ({}/{})", ln.label, ln.nudges, p.miss));
+        actions.push(action);
         let send = Message {
             thread_id: ln.child.clone(),
             message: text.clone(),

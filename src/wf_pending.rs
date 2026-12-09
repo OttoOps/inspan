@@ -344,6 +344,9 @@ impl Wf {
         ended: f64,
         actions: &mut Vec<String>,
     ) -> Result<bool> {
+        if self.limited(thread, None).await {
+            return Ok(true);
+        }
         let now = self.now();
         let call = match p.parent == BOARD {
             true => board_join_call(&p.label, &p.identity, p.profile.as_deref(), p.launch_id.as_deref()),

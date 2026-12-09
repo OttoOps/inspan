@@ -407,6 +407,22 @@ pending requests once, escalates after repeated misses, closes links whose
 thread was deleted or archived, and marks [pool](config.md#limits) members
 limited when one of their threads stops on a usage limit.
 
+A thread whose last run stopped on a usage limit, or whose instance is
+limited, gets no nudge and no escalation until the reset passes, and those
+runs do not count toward `miss`. Its pool's
+[move card](config.md#moving-a-limited-thread), when the pool offers one, is
+the signal instead. Each pass marks limited members before it checks links,
+so a thread that sits idle on a member that has just hit its limit is left
+alone too. Once the reset passes, a thread whose last run stopped on the
+limit gets one nudge saying its limit has reset, which does not count toward
+`miss` either. A thread that sat idle on a limited instance picks up where it
+left off: if it had already used its nudges, it escalates. The watcher also
+holds a child's escalation, and any queued nudge, while the thread it goes to
+is limited, and delivers it after the reset. A launched thread that has not
+joined yet gets its join nudge only once its instance's limit has reset. An escalation after nudged runs
+that each failed says how many runs failed in a row, in place of how long
+the thread sat idle.
+
 The watcher also checks each launched thread that has not joined yet:
 - **Deleted, archived or settled thread:** it drops the launch on the next
   pass.
