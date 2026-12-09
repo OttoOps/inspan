@@ -3131,13 +3131,21 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
-    pub fn board_theme_delete(&self, kind: &str, id: &str) -> Result<(bool, Vec<LayoutRow>)> {
+    pub fn board_theme_delete<E>(
+        &self,
+        kind: &str,
+        id: &str,
+        check: impl FnOnce(bool, &[LayoutRow]) -> std::result::Result<(), E>,
+    ) -> Result<std::result::Result<(bool, Vec<LayoutRow>), E>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let deleted = tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])? > 0;
         let after = Self::board_rows_in(&tx, BoardTable::Themes)?;
+        if let Err(e) = check(deleted, &after) {
+            return Ok(Err(e));
+        }
         self.commit(tx)?;
-        Ok((deleted, after))
+        Ok(Ok((deleted, after)))
     }
 
     pub fn context_delete(&self, id: &str) -> Result<bool> {
