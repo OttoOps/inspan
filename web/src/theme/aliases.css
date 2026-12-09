@@ -11,6 +11,7 @@
   --header-border: var(--theme-header-border);
   --header-fg: var(--theme-header-text);
   --header-muted: var(--theme-header-muted);
+  --header-hover: var(--theme-header-hover);
   --header-veil: var(--theme-header-veil);
   --header-focus: var(--theme-header-focus);
   --header-interrupt: var(--theme-header-interrupt);

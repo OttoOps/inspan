@@ -35,11 +35,12 @@ export function parseColor(input: string): Rgba | null {
     const n = (i: number) => parseInt(hex.slice(i, i + 2), 16);
     return { r: n(0), g: n(2), b: n(4), a: hex.length === 8 ? n(6) / 255 : 1 };
   }
-  const m = RGB_SPACE.exec(text) ?? RGB_COMMA.exec(text);
+  const comma = RGB_COMMA.exec(text);
+  const m = RGB_SPACE.exec(text) ?? comma;
   if (!m) return null;
   const [, r, g, b, a] = m;
   if (r === undefined || g === undefined || b === undefined) return null;
-  if (new Set([r, g, b].map((v) => v.endsWith("%"))).size > 1) return null;
+  if (comma && new Set([r, g, b].map((v) => v.endsWith("%"))).size > 1) return null;
   return { r: channel(r), g: channel(g), b: channel(b), a: alpha(a) };
 }
 

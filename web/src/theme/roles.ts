@@ -1,6 +1,6 @@
 export const ROLE_GROUPS = {
   ground: ["canvas", "strip", "surface", "surface-raised", "surface-hover", "surface-receded", "code", "code-text"],
-  commandBar: ["header", "header-border", "header-text", "header-muted"],
+  commandBar: ["header", "header-border", "header-text", "header-muted", "header-hover"],
   lines: ["border", "border-strong", "rule", "track"],
   ink: ["text", "text-2", "text-3"],
   primaryAction: ["go", "go-hover", "go-ink"],

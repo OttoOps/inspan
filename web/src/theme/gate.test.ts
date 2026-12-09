@@ -153,6 +153,28 @@ describe("contrast gate", () => {
     expect(!launch.ok && launch.refusals.some((r) => r.pair === "go-ink on go")).toBe(true);
   });
 
+  it("checks the bar's inks on the Workspace bar-button hover", () => {
+    const out = check(seed({ colors: { "header-hover": "#f0f0f0" } }));
+    expect(!out.ok && out.refusals.some((r) => r.pair === "header-text on header-hover")).toBe(true);
+  });
+
+  it("measures a translucent signal surface over the telemetry strip", () => {
+    const out = check(seed({ colors: { strip: "#666666", "interrupt-surface": "#00000000" } }));
+    expect(!out.ok && out.refusals.some((r) => r.pair === "interrupt-text on interrupt-surface")).toBe(true);
+  });
+
+  it("refuses a canvas override that reads as the other appearance", () => {
+    const out = check(seed({ colors: { canvas: "#f1f7ff" } }));
+    expect(!out.ok && out.refusals.some((r) => r.role === "canvas" && r.mode === "dark")).toBe(true);
+  });
+
+  it("finds a saturated bar interrupt label inside the band when the body's misses on the bar", () => {
+    const out = check(seed({ colors: { header: "#4a4a4a" } }));
+    if (!out.ok) expect(out.refusals.filter((r) => r.role === "header-interrupt")).toEqual([]);
+    const theme = resolveTheme(seed({ colors: { header: "#4a4a4a" } }));
+    expect(toOklch(parseColor(theme.dark["header-interrupt"])!).c).toBeGreaterThanOrEqual(CHROMA_FLOOR);
+  });
+
   it("checks the white ink on blocker badges as blocker-ink on blocker-fill", () => {
     const out = check(seed({ colors: { "blocker-fill": "#ff9a94", "blocker-ink": "#ffffff" } }));
     expect(out.ok).toBe(false);

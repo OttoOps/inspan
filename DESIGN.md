@@ -14,6 +14,7 @@ colors:
   header-border: "#24334a"
   header-text: "#f4f7fb"
   header-muted: "#9eb0c9"
+  header-hover: "#39404d"
   border: "#233044"
   border-strong: "#4c6282"
   rule: "#3a5378"
@@ -179,7 +180,7 @@ Colors come from a theme laid over a fixed set of roles (ADR 0049). Each role is
 | Group | Roles | What they paint |
 |---|---|---|
 | Ground | `canvas`, `strip`, `surface`, `surface-raised`, `surface-hover`, `surface-receded`, `code`, `code-text` | The viewport, the telemetry strip, panels, group headers and inset bars, row hover and selection, the receded Standalone ground, and reference badges with their text |
-| Command bar | `header`, `header-border`, `header-text`, `header-muted` | The sticky top bar, its rule, and its labels |
+| Command bar | `header`, `header-border`, `header-text`, `header-muted`, `header-hover` | The sticky top bar, its rule, its labels, and the Workspace skin's hovered and pressed bar buttons |
 | Lines | `border`, `border-strong`, `rule`, `track` | Hairlines between panels and rows, frames on buttons, inputs, popovers and drawers, the 2px panel header rule, and the empty track of thin meters |
 | Ink | `text`, `text-2`, `text-3` | Titles and values, metadata and summaries, and tertiary timestamps, placeholders and icons |
 | Primary action | `go`, `go-hover`, `go-ink` | Launch and approval buttons, the selected tab underline, and hot tab counts |
@@ -209,7 +210,7 @@ A theme file names two seeds, `canvas` and `accent`, which derive every role in 
 
 Every theme except Dispatch and Workspace passes the contrast gate in `web/src/theme/gate.ts` before it applies:
 
-- 4.5:1 for `text`, `text-2` and `text-3` on each ground surface, `header-text` and `header-muted` on the bar and on its strongest button veil, `header-interrupt` on the bar, `code-text` on `code`, each family's `text` on its `surface` and on `canvas`, each `ink` on its fill, `go-ink` on `go`, and `canvas` on `active-fill`.
+- 4.5:1 for `text`, `text-2` and `text-3` on each ground surface, `header-text` and `header-muted` on the bar and on its strongest button veil, `header-text` and `header-interrupt` on `header-hover`, `header-interrupt` on the bar and its strongest veil, `code-text` on `code`, each family's `text` on its `surface` and on `canvas`, body `text` on each family's `surface`, each `ink` on its fill, `go-ink` on `go` and `go-hover`, and `canvas` on `active-fill`. A translucent background counts at its worst over each ground it can sit on.
 - 3:1 for `border-strong` on `canvas`, `surface` and `surface-raised`, `blocker-mark` on `surface`, and `header-focus` and `brand` on the bar.
 
 The generator aims `text` at 7:1, and falls back to black or white when a solve misses 4.5:1. Dispatch and Workspace keep their exact values, and a test lists their pairs below threshold, so a change to them cannot add one without notice.

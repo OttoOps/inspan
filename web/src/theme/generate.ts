@@ -177,6 +177,7 @@ export function generate(canvasHex: string, accentHex: string): Palette {
     "header-border": hex(headerBorder),
     "header-text": hex(headerText),
     "header-muted": hex(headerMuted),
+    "header-hover": hex(veiled),
     border: hex(border),
     "border-strong": hex(borderStrong),
     rule: hex(rule),

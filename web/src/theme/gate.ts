@@ -32,7 +32,7 @@ export interface ContrastPair {
 const SURFACES: readonly Role[] = ["canvas", "strip", "surface", "surface-raised", "surface-hover", "surface-receded"];
 const LINE_BACKS: readonly Role[] = ["canvas", "surface", "surface-raised"];
 
-const BODY: readonly Role[] = ["canvas", "surface", "surface-raised"];
+const BODY: readonly Role[] = ["canvas", "strip", "surface", "surface-raised"];
 const BODY_AND_HEADER: readonly Role[] = [...BODY, "header"];
 
 const text = (fg: Slot, bg: Backdrop, under: readonly Role[] = BODY): ContrastPair => ({ fg, bg, min: 4.5, under });
@@ -46,6 +46,8 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   text("header-muted", HEADER_VEILED),
   text("header-interrupt", "header"),
   text("header-interrupt", HEADER_VEILED),
+  text("header-text", "header-hover", ["header"]),
+  text("header-interrupt", "header-hover", ["header"]),
   text("code-text", "code"),
   ...FAMILIES.flatMap((f) => [
     text(`${f}-text`, `${f}-surface`),
