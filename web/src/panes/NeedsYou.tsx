@@ -947,7 +947,8 @@ export function NeedsYou() {
     }
   });
   const guardClick = (e: MouseEvent<HTMLUListElement>) => {
-    if (e.detail === 0) return;
+    menuOn.onClickCapture(e);
+    if (e.detail === 0 || e.isPropagationStopped()) return;
     const k = (e.target as Element).closest<HTMLElement>(".nc-item")?.dataset.key;
     if (!k || (guard.current.get(k) ?? 0) <= Date.now()) return;
     e.preventDefault();
@@ -1107,17 +1108,17 @@ export function NeedsYou() {
           </p>
         )}
         {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        {kept.length ? (
+          <ul className="nc-kept-list" aria-label="Kept drafts">
+            {kept.map((d) => (
+              <li key={d.key}>
+                <KeptDraftLine draft={d} announce={announce} onDrop={bump} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {menu}
       </div>
-      {kept.length ? (
-        <ul className="nc-kept-list" aria-label="Kept drafts">
-          {kept.map((d) => (
-            <li key={d.key}>
-              <KeptDraftLine draft={d} announce={announce} onDrop={bump} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
       <div className="nc-toast-dock">
         {notices
           .filter((n) => n.tone === "done")
