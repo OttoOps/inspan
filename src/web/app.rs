@@ -3,6 +3,7 @@ use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
 use super::Web;
+use crate::board_themes::{ActiveTheme, ThemeSheet};
 
 mod embedded {
     include!(concat!(env!("OUT_DIR"), "/web.rs"));
@@ -15,6 +16,7 @@ const INDEX: &str = "index.html";
 const CSRF_PLACEHOLDER: &str = r#"<meta name="inspan-csrf" content="{{CSRF}}">"#;
 const VERSION_PLACEHOLDER: &str = r#"<meta name="inspan-version" content="{{VERSION}}">"#;
 const LAYOUT_PLACEHOLDER: &str = r#"<meta name="inspan-layout" content="{{LAYOUT}}">"#;
+const THEME_PLACEHOLDER: &str = r#"<meta name="inspan-theme" content="{{THEME}}">"#;
 const IMMUTABLE: &str = "private, max-age=31536000, immutable";
 const NOT_BUILT: &str = r#"<!doctype html>
 <html lang="en">
@@ -75,7 +77,35 @@ pub(super) async fn index(State(web): State<Web>) -> Response {
         return respond(StatusCode::SERVICE_UNAVAILABLE, "text/html; charset=utf-8", "no-store", NOT_BUILT);
     };
     let layout = web.app.config().board.layout.as_str();
-    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", fill(html, &web.app.csrf, layout))
+    let sheet = web.app.wf.board_theme_sheet().unwrap_or_else(|e| {
+        tracing::warn!("reading the board theme failed: {e:#}");
+        ThemeSheet { active: ActiveTheme::default(), css: String::new(), rev: None }
+    });
+    let html = fill(html, &web.app.csrf, layout).replacen(THEME_PLACEHOLDER, &theme_link(&sheet), 1);
+    respond(StatusCode::OK, "text/html; charset=utf-8", "no-store", html)
+}
+
+fn theme_link(sheet: &ThemeSheet) -> String {
+    let Some(rev) = &sheet.rev else { return String::new() };
+    let attr = |name: &str, id: &Option<String>| {
+        id.as_deref().map(|id| format!(r#" data-{name}="{}""#, super::escape_html(id))).unwrap_or_default()
+    };
+    format!(
+        r#"<link rel="stylesheet" id="inspan-theme" href="/api/board/theme.css?rev={}"{}{}>"#,
+        super::escape_html(rev),
+        attr("light", &sheet.active.light),
+        attr("dark", &sheet.active.dark),
+    )
+}
+
+pub(super) async fn theme_css(State(web): State<Web>, uri: Uri) -> Response {
+    let sheet = match web.app.wf.board_theme_sheet() {
+        Ok(sheet) => sheet,
+        Err(e) => return super::error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+    };
+    let asked = uri.query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("rev="));
+    let cache = if sheet.rev.is_some() && asked == sheet.rev.as_deref() { IMMUTABLE } else { "no-store" };
+    respond(StatusCode::OK, "text/css; charset=utf-8", cache, sheet.css)
 }
 
 fn fill(html: &str, csrf: &str, layout: &str) -> String {
@@ -140,12 +170,28 @@ mod tests {
     }
 
     #[test]
+    fn the_theme_link_names_the_revision_and_the_picked_ids() {
+        let none = ThemeSheet { active: ActiveTheme::default(), css: String::new(), rev: None };
+        assert_eq!(theme_link(&none), "");
+        let picked = ThemeSheet {
+            active: ActiveTheme { light: Some("linen".into()), dark: None },
+            css: "x".into(),
+            rev: Some("0a1b".into()),
+        };
+        assert_eq!(
+            theme_link(&picked),
+            r#"<link rel="stylesheet" id="inspan-theme" href="/api/board/theme.css?rev=0a1b" data-light="linen">"#
+        );
+    }
+
+    #[test]
     fn an_embedded_build_carries_the_csrf_placeholder() {
         if EMBEDDED {
             let html = std::str::from_utf8(file(INDEX).expect("index.html is embedded")).unwrap();
             assert!(html.contains(CSRF_PLACEHOLDER), "{html}");
             assert!(html.contains(VERSION_PLACEHOLDER), "{html}");
             assert!(html.contains(LAYOUT_PLACEHOLDER), "{html}");
+            assert!(html.contains(THEME_PLACEHOLDER), "{html}");
         } else {
             assert!(embedded::FILES.is_empty());
         }

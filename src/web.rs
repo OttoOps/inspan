@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
+use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeError};
 use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
@@ -1680,6 +1681,47 @@ async fn delete_board_layout(State(web): State<Web>, Path(id): Path<String>) -> 
     }
 }
 
+fn theme_failed(app: &App, e: ThemeError) -> Response {
+    let status = match e {
+        ThemeError::Invalid(_) | ThemeError::Refused(_) => StatusCode::BAD_REQUEST,
+        ThemeError::Missing(_) => StatusCode::NOT_FOUND,
+        ThemeError::Protected(_) => StatusCode::FORBIDDEN,
+        ThemeError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    match e {
+        ThemeError::Refused(r) => json_ok(status, json!(r)),
+        e => error(status, app.t3.redact(e.to_string())),
+    }
+}
+
+async fn get_board_themes(State(web): State<Web>) -> Response {
+    match web.app.wf.board_themes() {
+        Ok(v) => json_ok(StatusCode::OK, json!(v)),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+    }
+}
+
+async fn put_board_theme(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    match web.app.wf.put_board_theme(&id, &raw) {
+        Ok((created, saved)) => json_ok(if created { StatusCode::CREATED } else { StatusCode::OK }, json!(saved)),
+        Err(e) => theme_failed(&web.app, e),
+    }
+}
+
+async fn delete_board_theme(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.delete_board_theme(&id) {
+        Ok(gone) => json_ok(StatusCode::OK, json!(gone)),
+        Err(e) => theme_failed(&web.app, e),
+    }
+}
+
+async fn pick_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
+    match web.app.wf.pick_board_theme(&raw) {
+        Ok(picked) => json_ok(StatusCode::OK, json!(picked)),
+        Err(e) => theme_failed(&web.app, e),
+    }
+}
+
 async fn get_models(State(web): State<Web>) -> Response {
     match web.app.wf.models_view().await {
         Ok(v) => json_ok(StatusCode::OK, v),
@@ -1902,6 +1944,13 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
             "/api/board/layouts/{id}",
             put(put_board_layout).delete(delete_board_layout).layer(DefaultBodyLimit::max(LAYOUT_BODY_LIMIT)),
         )
+        .route("/api/board/themes", get(get_board_themes))
+        .route(
+            "/api/board/themes/{id}",
+            put(put_board_theme).delete(delete_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)),
+        )
+        .route("/api/board/theme", put(pick_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
+        .route("/api/board/theme.css", get(app::theme_css))
         .route("/api/voice/status", get(voice::status))
         .route("/api/voice/stream-ticket", post(voice::stream_ticket))
         .route("/api/voice/stream", get(voice::stream))

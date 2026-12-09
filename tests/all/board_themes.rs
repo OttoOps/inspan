@@ -1,0 +1,345 @@
+use inspan::board_themes::MAX_THEMES;
+use reqwest::Method;
+use serde_json::{Value, json};
+
+use crate::board::{Srv, start, tailscale_config};
+use crate::common::*;
+
+const TS_HOST: &str = "box.acme.ts.net:47732";
+const TS_ORIGIN: &str = "https://box.acme.ts.net:47732";
+
+fn harbor_night() -> Value {
+    json!({
+        "version": 1,
+        "name": "  Harbor Night ",
+        "appearance": "dark",
+        "canvas": "#0e141b",
+        "accent": "#4ea1e8",
+        "colors": {"surface": "#131b24"},
+        "variants": {"light": {"canvas": "#f5f7f8"}},
+        "source": {"kind": "vscode", "label": "Harbor"}
+    })
+}
+
+async fn call(s: &Srv, method: Method, path: &str, body: Option<Value>, csrf: Option<&str>) -> (u16, Value) {
+    let mut req = s.http.request(method, format!("{}{path}", s.base)).header("Origin", &s.base);
+    if let Some(b) = body {
+        req = req.json(&b);
+    }
+    if let Some(c) = csrf {
+        req = req.header("X-Inspan-CSRF", c);
+    }
+    let r = req.send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+async fn theme(s: &Srv, method: Method, id: &str, body: Option<Value>, csrf: Option<&str>) -> (u16, Value) {
+    call(s, method, &format!("/api/board/themes/{id}"), body, csrf).await
+}
+
+async fn pick(s: &Srv, body: Value) -> (u16, Value) {
+    call(s, Method::PUT, "/api/board/theme", Some(body), Some(&s.csrf())).await
+}
+
+async fn sheet(s: &Srv, rev: Option<&str>) -> (u16, String, String) {
+    let q = rev.map(|r| format!("?rev={r}")).unwrap_or_default();
+    let r = s.http.get(format!("{}/api/board/theme.css{q}", s.base)).send().await.unwrap();
+    let cache = r.headers()["cache-control"].to_str().unwrap().to_string();
+    assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
+    assert!(r.headers().contains_key("content-security-policy"));
+    (r.status().as_u16(), cache, r.text().await.unwrap())
+}
+
+fn ids(list: &Value) -> Vec<&str> {
+    list.as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn board_themes_start_with_the_built_ins_and_no_pick() {
+    let s = start(H::new()).await;
+    let v = s.get("/api/board/themes").await;
+    assert_eq!((&v["version"], &v["defaultTheme"], &v["maxThemes"]), (&json!(1), &json!("dispatch"), &json!(50)));
+    assert_eq!(ids(&v["builtins"]), ["dispatch", "workspace", "harbor", "graphite", "fjord", "linen"]);
+    assert_eq!(v["builtins"][0]["exact"], true);
+    assert_eq!(v["builtins"][2]["file"]["canvas"], "#0e141b");
+    assert_eq!((&v["themes"], &v["pick"], &v["rev"]), (&json!([]), &Value::Null, &Value::Null));
+    assert_eq!(v["active"], json!({"light": null, "dark": null}));
+    let (code, cache, css) = sheet(&s, None).await;
+    assert_eq!((code, cache.as_str(), css.as_str()), (200, "no-store", ""));
+}
+
+#[tokio::test]
+async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let (code, saved) = theme(&s, Method::PUT, "harbor-night", Some(harbor_night()), Some(&csrf)).await;
+    assert_eq!(code, 201, "{saved}");
+    assert_eq!((&saved["theme"]["name"], &saved["theme"]["updatedAt"]), (&json!("Harbor Night"), &json!(T0)));
+    assert_eq!(saved["theme"]["file"]["colors"], json!({"surface": "#131b24"}));
+    assert_eq!(saved["rev"], Value::Null);
+
+    let (code, picked) = pick(&s, json!({"version": 1, "theme": "harbor-night"})).await;
+    assert_eq!(code, 200, "{picked}");
+    assert_eq!(picked["pick"], json!({"light": "harbor-night", "dark": "harbor-night"}));
+    assert_eq!(picked["active"], json!({"light": "harbor-night", "dark": "harbor-night"}));
+    let rev = picked["rev"].as_str().unwrap().to_string();
+
+    let (code, cache, css) = sheet(&s, Some(&rev)).await;
+    assert_eq!((code, cache.as_str()), (200, "private, max-age=31536000, immutable"));
+    assert!(css.starts_with("html:root[data-layout][data-theme=\"dark\"] {\n  --theme-canvas: #0e141b;\n"), "{css}");
+    assert!(css.contains("  --theme-surface: #131b24;\n"), "{css}");
+    assert!(css.contains("html:root[data-layout][data-theme=\"light\"] {\n  --theme-canvas: #f5f7f8;\n"), "{css}");
+    assert!(css.contains("--theme-header-interrupt:"), "{css}");
+    assert_eq!(sheet(&s, Some("stale")).await.1, "no-store");
+
+    let edited =
+        json!({"version": 1, "name": "Harbor Night", "appearance": "dark", "canvas": "#101820", "accent": "#4ea1e8"});
+    let (code, again) = theme(&s, Method::PUT, "harbor-night", Some(edited), Some(&csrf)).await;
+    assert_eq!(code, 200, "{again}");
+    let rev2 = again["rev"].as_str().unwrap().to_string();
+    assert_ne!(rev2, rev);
+    assert!(sheet(&s, Some(&rev2)).await.2.contains("--theme-canvas: #101820;"));
+
+    let before = s.get("/api/board/themes").await;
+    let s = s.restart().await;
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(v, before);
+    assert_eq!(ids(&v["themes"]), ["harbor-night"]);
+    assert_eq!(v["rev"], json!(rev2));
+
+    let (code, split) = pick(&s, json!({"version": 1, "light": "linen", "dark": "harbor-night"})).await;
+    assert_eq!(code, 200, "{split}");
+    let css = sheet(&s, None).await.2;
+    let linen = &s.get("/api/board/themes").await["builtins"][5]["file"]["variants"]["dark"]["canvas"];
+    assert_eq!(linen, "#1a1814");
+    assert!(css.contains("--theme-canvas: #101820;") && css.contains("--theme-canvas: #f7f4ee;"), "{css}");
+
+    let (code, gone) = theme(&s, Method::DELETE, "harbor-night", None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+    assert_eq!(gone["active"], json!({"light": "linen", "dark": null}));
+    let css = sheet(&s, None).await.2;
+    assert!(!css.contains("data-theme=\"dark\"") && css.contains("--theme-canvas: #f7f4ee;"), "{css}");
+
+    let (code, cleared) = pick(&s, json!({"version": 1, "theme": null})).await;
+    assert_eq!((code, &cleared["pick"], &cleared["rev"]), (200, &Value::Null, &Value::Null));
+    assert_eq!(sheet(&s, None).await.2, "");
+}
+
+#[tokio::test]
+async fn the_page_links_the_picked_theme_before_first_paint() {
+    let s = start(H::new()).await;
+    if !inspan::web::WEB_EMBEDDED {
+        return;
+    }
+    let html = s.http.get(format!("{}/", s.base)).send().await.unwrap().text().await.unwrap();
+    assert!(!html.contains("inspan-theme") && !html.contains("{{THEME}}"), "{html}");
+    let (_, picked) = pick(&s, json!({"version": 1, "light": "linen", "dark": "workspace"})).await;
+    let rev = picked["rev"].as_str().unwrap();
+    let r = s.http.get(format!("{}/", s.base)).send().await.unwrap();
+    let csp = r.headers()["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("style-src 'self';") && !csp.contains("unsafe-inline"), "{csp}");
+    let html = r.text().await.unwrap();
+    let link = format!(
+        r#"<link rel="stylesheet" id="inspan-theme" href="/api/board/theme.css?rev={rev}" data-light="linen" data-dark="workspace">"#
+    );
+    assert!(html.contains(&link), "{html}");
+    assert!(html.find(&link).unwrap() < html.find("</head>").unwrap());
+}
+
+#[tokio::test]
+async fn theme_routes_refuse_built_ins_and_failing_overrides() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    for id in ["dispatch", "harbor"] {
+        let (code, r) = theme(&s, Method::PUT, id, Some(harbor_night()), Some(&csrf)).await;
+        assert_eq!(code, 403, "{r}");
+        assert!(r["error"].as_str().unwrap().ends_with("is a built-in theme and cannot be changed"), "{r}");
+        let (code, r) = theme(&s, Method::DELETE, id, None, Some(&csrf)).await;
+        assert_eq!(code, 403, "{r}");
+        assert!(r["error"].as_str().unwrap().ends_with("cannot be deleted"), "{r}");
+    }
+    let (code, r) = theme(&s, Method::PUT, "system", Some(harbor_night()), Some(&csrf)).await;
+    assert_eq!((code, &r["error"]), (403, &json!("\"system\" is a reserved theme id and cannot be changed")));
+
+    let mut dim = harbor_night();
+    dim["colors"] = json!({"text": "#333333"});
+    let (code, r) = theme(&s, Method::PUT, "dim", Some(dim), Some(&csrf)).await;
+    assert_eq!(code, 400, "{r}");
+    let first = &r["refusals"][0];
+    assert_eq!(
+        (&first["mode"], &first["role"], &first["pair"], &first["min"]),
+        (&json!("dark"), &json!("text"), &json!("text on canvas"), &json!(4.5))
+    );
+    assert!(first["ratio"].as_f64().unwrap() < 4.5, "{r}");
+    assert!(r["error"].as_str().unwrap().starts_with("dark: text reaches "), "{r}");
+    assert_eq!(r["problems"], json!([]));
+
+    let mut red = harbor_night();
+    red["colors"] = json!({"done-fill": "#ff0000"});
+    let (code, r) = theme(&s, Method::PUT, "red", Some(red), Some(&csrf)).await;
+    assert_eq!(code, 400, "{r}");
+    assert!(
+        r["refusals"][0]["message"].as_str().unwrap().contains("done-fill hue 29 leaves the green done band"),
+        "{r}"
+    );
+
+    let bad = [
+        ("Bad", harbor_night(), "id", "id must match [a-z0-9][a-z0-9-]{0,47}"),
+        (
+            "ok",
+            json!({"version": 1, "name": "x", "appearance": "dark", "canvas": "#0e141b80", "accent": "#fff"}),
+            "canvas",
+            "must be opaque",
+        ),
+        (
+            "ok",
+            json!({"version": 1, "name": "x", "appearance": "light", "canvas": "#0e141b", "accent": "#fff"}),
+            "canvas",
+            "reads as dark, but appearance is light",
+        ),
+        (
+            "ok",
+            json!({"version": 1, "name": "x", "appearance": "dark", "canvas": "rgb(10, 20%, 30)", "accent": "#fff"}),
+            "canvas",
+            "must be a hex or rgb() color",
+        ),
+        (
+            "ok",
+            json!({"version": 1, "name": "x".repeat(49), "appearance": "dark", "canvas": "#000", "accent": "#fff"}),
+            "name",
+            "must be 1 to 48 characters",
+        ),
+        (
+            "ok",
+            json!({"version": 1, "name": "x", "appearance": "dark", "canvas": "#000", "accent": "#fff", "css": "body{}"}),
+            "css",
+            "is not a theme field; a theme sets colors only",
+        ),
+    ];
+    for (id, body, path, message) in bad {
+        let (code, r) = theme(&s, Method::PUT, id, Some(body.clone()), Some(&csrf)).await;
+        assert_eq!(code, 400, "{body}: {r}");
+        assert_eq!(r["problems"][0], json!({"path": path, "message": message}), "{body}: {r}");
+    }
+    let garbled = s
+        .http
+        .put(format!("{}/api/board/themes/ok", s.base))
+        .header("Origin", &s.base)
+        .header("X-Inspan-CSRF", &csrf)
+        .body("{\"version\": 1,")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(garbled.status(), 400);
+    let huge = json!({"version": 1, "name": "x", "pad": "x".repeat(40 * 1024)});
+    assert_eq!(theme(&s, Method::PUT, "huge", Some(huge), Some(&csrf)).await.0, 413);
+
+    assert_eq!(s.get("/api/board/themes").await["themes"], json!([]));
+    assert_eq!(theme(&s, Method::DELETE, "nope", None, Some(&csrf)).await.0, 404);
+
+    let picks = [
+        (json!({"version": 1, "theme": "nope"}), "no theme \"nope\""),
+        (json!({"version": 1, "light": "linen"}), "pick one theme"),
+        (json!({"version": 1, "theme": "linen", "dark": "harbor"}), "pick one theme"),
+        (json!({"version": 2, "theme": "linen"}), "unsupported theme pick version 2"),
+        (json!({"version": 1, "theme": "linen", "mode": "dark"}), "unknown field `mode`"),
+    ];
+    for (body, want) in picks {
+        let (code, r) = pick(&s, body.clone()).await;
+        assert_eq!(code, 400, "{body}: {r}");
+        assert!(r["error"].as_str().unwrap().contains(want), "{body}: {r}");
+    }
+
+    for n in 0..MAX_THEMES {
+        let body = json!({"version": 1, "name": format!("n{n}"), "appearance": "dark", "canvas": "#0e141b", "accent": "#4ea1e8"});
+        s.h.app.wf.put_board_theme(&format!("t{n}"), body.to_string().as_bytes()).unwrap();
+    }
+    let (code, r) = theme(&s, Method::PUT, "one-more", Some(harbor_night()), Some(&csrf)).await;
+    assert_eq!((code, &r["error"]), (400, &json!("the board keeps at most 50 themes")));
+    assert_eq!(theme(&s, Method::PUT, "t0", Some(harbor_night()), Some(&csrf)).await.0, 200);
+}
+
+#[tokio::test]
+async fn stored_themes_that_are_corrupt_are_discarded_and_never_painted() {
+    let s = start(H::new()).await;
+    let raw = [
+        ("theme", "garbled", "{not json".to_string()),
+        ("theme", "dispatch", harbor_night().to_string()),
+        ("theme", "Upper", harbor_night().to_string()),
+        (
+            "theme",
+            "translucent",
+            json!({"version": 1, "name": "T", "appearance": "dark", "canvas": "#00000080", "accent": "#fff"})
+                .to_string(),
+        ),
+        ("pick", "active", json!({"version": 1, "light": "translucent", "dark": "garbled"}).to_string()),
+        ("mystery", "x", "{}".to_string()),
+    ];
+    for (kind, id, data) in raw {
+        s.h.app.store.board_theme_put(kind, id, &data, T0, |_| Ok::<(), ()>(())).unwrap().unwrap();
+    }
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(v["themes"], json!([]));
+    assert_eq!(v["discarded"], json!(["x", "Upper", "dispatch", "garbled", "translucent"]));
+    assert_eq!(v["pick"], json!({"light": "translucent", "dark": "garbled"}));
+    assert_eq!((&v["active"], &v["rev"]), (&json!({"light": null, "dark": null}), &Value::Null));
+    assert_eq!(sheet(&s, None).await.2, "");
+}
+
+#[tokio::test]
+async fn board_themes_follow_tailscale_auth_and_csrf() {
+    let h = H::build(Vec::new(), tailscale_config(None, false));
+    h.tailscale.set_host_login("alice@acme.example");
+    let s = start(h).await;
+    let csrf = s.csrf();
+    let send = |method: Method, path: &str, login: &str, csrf: Option<&str>, body: Option<Value>| {
+        let mut req = s
+            .http
+            .request(method, format!("{}{path}", s.base))
+            .header("Host", TS_HOST)
+            .header("Origin", TS_ORIGIN)
+            .header("X-Forwarded-Proto", "https")
+            .header("Tailscale-User-Login", login);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        if let Some(c) = csrf {
+            req = req.header("X-Inspan-CSRF", c);
+        }
+        req.send()
+    };
+    let status = |r: reqwest::Response| r.status().as_u16();
+    assert_eq!(status(send(Method::GET, "/api/board/themes", "ALICE@ACME.EXAMPLE", None, None).await.unwrap()), 200);
+    assert_eq!(status(send(Method::GET, "/api/board/themes", "mallory@acme.example", None, None).await.unwrap()), 403);
+    assert_eq!(
+        status(send(Method::GET, "/api/board/theme.css", "mallory@acme.example", None, None).await.unwrap()),
+        403
+    );
+    assert_eq!(status(send(Method::GET, "/api/board/theme.css", "alice@acme.example", None, None).await.unwrap()), 200);
+    let path = "/api/board/themes/harbor-night";
+    let body = Some(harbor_night());
+    assert_eq!(status(send(Method::PUT, path, "alice@acme.example", None, body.clone()).await.unwrap()), 403);
+    assert_eq!(status(send(Method::PUT, path, "mallory@acme.example", Some(&csrf), body.clone()).await.unwrap()), 403);
+    assert_eq!(status(send(Method::PUT, path, "alice@acme.example", Some(&csrf), body).await.unwrap()), 201);
+    let choose = Some(json!({"version": 1, "theme": "harbor-night"}));
+    assert_eq!(
+        status(send(Method::PUT, "/api/board/theme", "alice@acme.example", None, choose.clone()).await.unwrap()),
+        403
+    );
+    assert_eq!(
+        status(send(Method::PUT, "/api/board/theme", "alice@acme.example", Some(&csrf), choose).await.unwrap()),
+        200
+    );
+    assert_eq!(status(send(Method::DELETE, path, "alice@acme.example", None, None).await.unwrap()), 403);
+    assert_eq!(status(send(Method::DELETE, path, "alice@acme.example", Some(&csrf), None).await.unwrap()), 200);
+    let foreign = s
+        .http
+        .put(format!("{}/api/board/theme", s.base))
+        .json(&json!({"version": 1, "theme": "linen"}))
+        .header("X-Inspan-CSRF", &csrf)
+        .header("Origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), 403);
+}

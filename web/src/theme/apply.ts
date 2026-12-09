@@ -18,3 +18,9 @@ export function clearTheme(root: HTMLElement): void {
   const header = root.ownerDocument.defaultView?.getComputedStyle(root).getPropertyValue(cssVar("header")).trim();
   if (header) root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", header);
 }
+
+export function themeCss(light: ResolvedPalette, dark: ResolvedPalette): string {
+  return ([["dark", dark], ["light", light]] as const)
+    .map(([mode, palette]) => `html:root[data-layout][data-theme="${mode}"] {\n${themeProperties(palette).map(([name, value]) => `  ${name}: ${value};\n`).join("")}}\n`)
+    .join("");
+}

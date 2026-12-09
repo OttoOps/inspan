@@ -1,0 +1,54 @@
+import { BUILTIN_IDS } from "../theme/builtins";
+import { checkTheme } from "../theme/resolve";
+import { MODE_IDS } from "../theme/schema";
+import { ApiError } from "./errors";
+import type { BoardThemes } from "./generated/BoardThemes";
+import type { ThemeDeleted } from "./generated/ThemeDeleted";
+import type { ThemePickBody } from "./generated/ThemePickBody";
+import type { ThemePicked } from "./generated/ThemePicked";
+import type { ThemeSaved } from "./generated/ThemeSaved";
+import type { HttpClient } from "./http";
+
+export const THEME_PICK_VERSION = 1;
+
+export type ThemeChoice = { theme: string | null } | { light: string; dark: string };
+
+export interface ThemeClient {
+  list(): Promise<BoardThemes>;
+  save(id: string, file: unknown): Promise<ThemeSaved>;
+  remove(id: string): Promise<ThemeDeleted>;
+  pick(choice: ThemeChoice): Promise<ThemePicked>;
+}
+
+function refuseReserved(id: string, verb: "changed" | "deleted"): void {
+  if (BUILTIN_IDS.includes(id)) throw new ApiError("http", `${id} is a built-in theme and cannot be ${verb}.`, 403, null);
+  if ((MODE_IDS as readonly string[]).includes(id)) throw new ApiError("http", `${id} is a reserved theme id and cannot be ${verb}.`, 403, null);
+}
+
+export function createThemeClient(http: HttpClient): ThemeClient {
+  const path = (id: string) => `/api/board/themes/${encodeURIComponent(id)}`;
+  return {
+    list: () => http.get<BoardThemes>("/api/board/themes"),
+
+    async save(id, file) {
+      refuseReserved(id, "changed");
+      const check = checkTheme(id, file, BUILTIN_IDS);
+      if (!check.ok) {
+        const lines = [...check.problems.map((p) => (p.path ? `${p.path}: ${p.message}` : p.message)), ...check.refusals.map((r) => r.message)];
+        const more = lines.length > 1 ? ` (and ${lines.length - 1} more)` : "";
+        throw new ApiError("http", `${lines[0] ?? "the theme was refused"}${more}`, 400, { problems: check.problems, refusals: check.refusals });
+      }
+      return http.request<ThemeSaved>("PUT", path(id), { body: check.file });
+    },
+
+    async remove(id) {
+      refuseReserved(id, "deleted");
+      return http.request<ThemeDeleted>("DELETE", path(id));
+    },
+
+    pick(choice) {
+      const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice };
+      return http.request<ThemePicked>("PUT", "/api/board/theme", { body });
+    },
+  };
+}
