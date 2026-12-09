@@ -1,0 +1,1796 @@
+{
+ "about": "Replay of a pool usage limit (inspan#867): worker runs on member claude-2 failed on the limit, the idle watcher nudged each one into the limited pool, escalated each worker to its ticket, then each ticket to the board. Rows come from the store tables of the same names, with made-up thread ids, labels and repos. cards: board waiting rows; messages: the nudge and escalate cascade; limitStops: the limit_stops rows the watcher ignored; links: the six tickets whose escalate cards stayed open after they recovered. openAsOf is when the issue was filed: the escalate cards still open then are the ones PR 2 retires, although one was answered by hand before the rows were read.",
+ "openAsOf": "2026-12-09T21:14:14Z",
+ "cards": [
+  {
+   "seq": 242,
+   "owner": "board",
+   "id": "c8",
+   "text": "reply \"open the PR\" to push and open #849's PR at head 0000001, or \"one more review round\" to have gpt-6.2-sol check the last fix first",
+   "from_label": "widgets#849",
+   "link": "https://t3/mcp:t02",
+   "opened_at": "2026-12-09T19:44:42Z",
+   "resolved_at": "2026-12-09T19:45:36Z",
+   "note": "answered: open the PR",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t03",
+    "handle": "m1819",
+    "options": [
+     "open the PR",
+     "one more review round"
+    ],
+    "pr": null,
+    "worker": {
+     "thread": "mcp:t02",
+     "label": "#849 PR 1/1",
+     "link": "https://t3/mcp:t02",
+     "gate": "review"
+    }
+   }
+  },
+  {
+   "seq": 243,
+   "owner": "board",
+   "id": "c9",
+   "text": "#827 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t04",
+   "from_label": "#827 PR 1/1",
+   "link": "https://t3/mcp:t04",
+   "opened_at": "2026-12-09T19:48:25Z",
+   "resolved_at": "2026-12-09T19:50:25Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t04",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t04",
+     "run": "run:thread:mcp%3At04:ordinal:20",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#827 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 244,
+   "owner": "board",
+   "id": "d1",
+   "text": "#841 PR 1/2 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t19",
+   "from_label": "#841 PR 1/2",
+   "link": "https://t3/mcp:t19",
+   "opened_at": "2026-12-09T19:48:25Z",
+   "resolved_at": "2026-12-09T19:49:25Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t19",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t19",
+     "run": "run:thread:mcp%3At19:ordinal:2",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#841 PR 1/2: widget work"
+    }
+   }
+  },
+  {
+   "seq": 245,
+   "owner": "board",
+   "id": "d2",
+   "text": "#859 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t20",
+   "from_label": "#859 PR 1/1",
+   "link": "https://t3/mcp:t20",
+   "opened_at": "2026-12-09T19:48:25Z",
+   "resolved_at": "2026-12-09T19:49:25Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t20",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t20",
+     "run": "run:thread:mcp%3At20:ordinal:1",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#859 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 246,
+   "owner": "board",
+   "id": "d3",
+   "text": "#846 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t05",
+   "from_label": "#846 PR 1/1",
+   "link": "https://t3/mcp:t05",
+   "opened_at": "2026-12-09T19:49:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t05",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t05",
+     "run": "run:thread:mcp%3At05:ordinal:7",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#846 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 247,
+   "owner": "board",
+   "id": "d4",
+   "text": "#856 PR 2/2 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t06",
+   "from_label": "#856 PR 2/2",
+   "link": "https://t3/mcp:t06",
+   "opened_at": "2026-12-09T19:49:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t06",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t06",
+     "run": "run:thread:mcp%3At06:ordinal:3",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#856 PR 2/2: widget work"
+    }
+   }
+  },
+  {
+   "seq": 248,
+   "owner": "board",
+   "id": "d5",
+   "text": "#849 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t02",
+   "from_label": "#849 PR 1/1",
+   "link": "https://t3/mcp:t02",
+   "opened_at": "2026-12-09T19:49:25Z",
+   "resolved_at": "2026-12-09T20:51:37Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t02",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t02",
+     "run": "run:thread:mcp%3At02:ordinal:7",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#849 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 249,
+   "owner": "board",
+   "id": "d6",
+   "text": "#848 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t21",
+   "from_label": "#848 PR 1/1",
+   "link": "https://t3/mcp:t21",
+   "opened_at": "2026-12-09T19:49:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t21",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t21",
+     "run": "run:thread:mcp%3At21:ordinal:9",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#848 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 250,
+   "owner": "board",
+   "id": "d7",
+   "text": "#827 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t04",
+   "from_label": "#827 PR 1/1",
+   "link": "https://t3/mcp:t04",
+   "opened_at": "2026-12-09T19:50:25Z",
+   "resolved_at": "2026-12-09T19:52:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t04",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t04",
+     "run": "run:thread:mcp%3At04:ordinal:21",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#827 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 251,
+   "owner": "board",
+   "id": "d8",
+   "text": "widgets#846 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t07",
+   "from_label": "widgets#846",
+   "link": "https://t3/mcp:t07",
+   "opened_at": "2026-12-09T19:50:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t07",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t07",
+     "run": "run:thread:mcp%3At07:ordinal:3",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#846: widget work"
+    }
+   }
+  },
+  {
+   "seq": 252,
+   "owner": "board",
+   "id": "d9",
+   "text": "#851 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t08",
+   "from_label": "#851 PR 1/1",
+   "link": "https://t3/mcp:t08",
+   "opened_at": "2026-12-09T19:50:25Z",
+   "resolved_at": "2026-12-09T20:52:37Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t08",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t08",
+     "run": "run:thread:mcp%3At08:ordinal:8",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#851 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 253,
+   "owner": "board",
+   "id": "a1",
+   "text": "#132 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t09",
+   "from_label": "#132 PR 1/1",
+   "link": "https://t3/mcp:t09",
+   "opened_at": "2026-12-09T19:50:25Z",
+   "resolved_at": "2026-12-09T20:15:25Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t09",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t09",
+     "run": "run:thread:mcp%3At09:ordinal:9",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#132 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 254,
+   "owner": "board",
+   "id": "a2",
+   "text": "widgets#859 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t10",
+   "from_label": "widgets#859",
+   "link": "https://t3/mcp:t10",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T19:52:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t10",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t10",
+     "run": "run:thread:mcp%3At10:ordinal:3",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#859: widget work"
+    }
+   }
+  },
+  {
+   "seq": 255,
+   "owner": "board",
+   "id": "a3",
+   "text": "widgets#841 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t11",
+   "from_label": "widgets#841",
+   "link": "https://t3/mcp:t11",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T19:52:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t11",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t11",
+     "run": "run:thread:mcp%3At11:ordinal:3",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#841: widget work"
+    }
+   }
+  },
+  {
+   "seq": 256,
+   "owner": "board",
+   "id": "a4",
+   "text": "widgets#848 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t12",
+   "from_label": "widgets#848",
+   "link": "https://t3/mcp:t12",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t12",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t12",
+     "run": "run:thread:mcp%3At12:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#848: widget work"
+    }
+   }
+  },
+  {
+   "seq": 257,
+   "owner": "board",
+   "id": "a5",
+   "text": "widgets#851 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t13",
+   "from_label": "widgets#851",
+   "link": "https://t3/mcp:t13",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T19:52:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t13",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t13",
+     "run": "run:thread:mcp%3At13:ordinal:4",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#851: widget work"
+    }
+   }
+  },
+  {
+   "seq": 258,
+   "owner": "board",
+   "id": "a6",
+   "text": "widgets#847 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t14",
+   "from_label": "widgets#847",
+   "link": "https://t3/mcp:t14",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t14",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t14",
+     "run": "run:thread:mcp%3At14:ordinal:8",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#847: widget work"
+    }
+   }
+  },
+  {
+   "seq": 259,
+   "owner": "board",
+   "id": "a7",
+   "text": "widgets#849 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t03",
+   "from_label": "widgets#849",
+   "link": "https://t3/mcp:t03",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T20:51:15Z",
+   "note": "answered: move; moved widgets#849: https://github.com/acme/widgets/issues/849 from claude-2 to mcp:t22:fork on claudeAgent (claudeAgent claude-opus-5-5, effort high; last resort: claudeAgent holds a 20% reserve and every other member is out; weighted: weight 1 of 1; skipped claude-2 is the member the thread stopped on)",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t03",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t03",
+     "run": "run:thread:mcp%3At03:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#849: widget work"
+    }
+   }
+  },
+  {
+   "seq": 260,
+   "owner": "board",
+   "id": "a8",
+   "text": "gadgets#132 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t15",
+   "from_label": "gadgets#132",
+   "link": "https://t3/mcp:t15",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T19:52:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t15",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t15",
+     "run": "run:thread:mcp%3At15:ordinal:4",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "gadgets#132: widget work"
+    }
+   }
+  },
+  {
+   "seq": 261,
+   "owner": "board",
+   "id": "a9",
+   "text": "#841 PR 1/2 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t19",
+   "from_label": "#841 PR 1/2",
+   "link": "https://t3/mcp:t19",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T20:15:25Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t19",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t19",
+     "run": "run:thread:mcp%3At19:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#841 PR 1/2: widget work"
+    }
+   }
+  },
+  {
+   "seq": 262,
+   "owner": "board",
+   "id": "b1",
+   "text": "#859 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t20",
+   "from_label": "#859 PR 1/1",
+   "link": "https://t3/mcp:t20",
+   "opened_at": "2026-12-09T19:51:29Z",
+   "resolved_at": "2026-12-09T20:16:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t20",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t20",
+     "run": "run:thread:mcp%3At20:ordinal:4",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#859 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 263,
+   "owner": "board",
+   "id": "b2",
+   "text": "widgets#849 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t03\"}). Its thread: https://t3/mcp:t03",
+   "from_label": "widgets#849",
+   "link": "https://t3/mcp:t22:fork",
+   "opened_at": "2026-12-09T19:52:24Z",
+   "resolved_at": "2026-12-09T21:09:34Z",
+   "note": "ticket finished",
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t22:fork",
+    "handle": "m1858",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 264,
+   "owner": "board",
+   "id": "b3",
+   "text": "widgets#847 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t14\"}). Its thread: https://t3/mcp:t14",
+   "from_label": "widgets#847",
+   "link": "https://t3/mcp:t14",
+   "opened_at": "2026-12-09T19:52:24Z",
+   "resolved_at": null,
+   "note": null,
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t14",
+    "handle": "m1859",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 265,
+   "owner": "board",
+   "id": "b4",
+   "text": "widgets#848 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t12\"}). Its thread: https://t3/mcp:t12",
+   "from_label": "widgets#848",
+   "link": "https://t3/mcp:t12",
+   "opened_at": "2026-12-09T19:52:24Z",
+   "resolved_at": null,
+   "note": null,
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t12",
+    "handle": "m1860",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 266,
+   "owner": "board",
+   "id": "b5",
+   "text": "#827 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t04",
+   "from_label": "#827 PR 1/1",
+   "link": "https://t3/mcp:t04",
+   "opened_at": "2026-12-09T19:52:24Z",
+   "resolved_at": "2026-12-09T20:48:24Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t04",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t04",
+     "run": "run:thread:mcp%3At04:ordinal:22",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#827 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 267,
+   "owner": "board",
+   "id": "b6",
+   "text": "widgets#851 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t13\"}). Its thread: https://t3/mcp:t13",
+   "from_label": "widgets#851",
+   "link": "https://t3/mcp:t23:fork",
+   "opened_at": "2026-12-09T19:53:24Z",
+   "resolved_at": null,
+   "note": null,
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t23:fork",
+    "handle": "m1864",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 268,
+   "owner": "board",
+   "id": "b7",
+   "text": "gadgets#132 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t15\"}). Its thread: https://t3/mcp:t15",
+   "from_label": "gadgets#132",
+   "link": "https://t3/mcp:t24:fork",
+   "opened_at": "2026-12-09T19:53:24Z",
+   "resolved_at": null,
+   "note": null,
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t24:fork",
+    "handle": "m1865",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 269,
+   "owner": "board",
+   "id": "b8",
+   "text": "widgets#851 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t13",
+   "from_label": "widgets#851",
+   "link": "https://t3/mcp:t13",
+   "opened_at": "2026-12-09T19:53:24Z",
+   "resolved_at": "2026-12-09T20:51:19Z",
+   "note": "answered: move; moved widgets#851: https://github.com/acme/widgets/issues/851 from claude-2 to mcp:t23:fork on claudeAgent (claudeAgent claude-opus-5-5, effort high; last resort: claudeAgent holds a 20% reserve and every other member is out; weighted: weight 1 of 1; skipped claude-2 is the member the thread stopped on)",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t13",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t13",
+     "run": "run:thread:mcp%3At13:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#851: widget work"
+    }
+   }
+  },
+  {
+   "seq": 270,
+   "owner": "board",
+   "id": "b9",
+   "text": "gadgets#132 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t15",
+   "from_label": "gadgets#132",
+   "link": "https://t3/mcp:t15",
+   "opened_at": "2026-12-09T19:53:24Z",
+   "resolved_at": "2026-12-09T20:51:24Z",
+   "note": "answered: move; moved gadgets#132: https://github.com/acme/gadgets/issues/132 from claude-2 to mcp:t24:fork on claudeAgent (claudeAgent claude-opus-5-5, effort high; last resort: claudeAgent holds a 20% reserve and every other member is out; weighted: weight 1 of 1; skipped claude-2 is the member the thread stopped on)",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t15",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t15",
+     "run": "run:thread:mcp%3At15:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "gadgets#132: widget work"
+    }
+   }
+  },
+  {
+   "seq": 271,
+   "owner": "board",
+   "id": "c1",
+   "text": "widgets#841 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t11\"}). Its thread: https://t3/mcp:t11",
+   "from_label": "widgets#841",
+   "link": "https://t3/mcp:t25:fork",
+   "opened_at": "2026-12-09T19:54:24Z",
+   "resolved_at": null,
+   "note": null,
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t25:fork",
+    "handle": "m1868",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 272,
+   "owner": "board",
+   "id": "c2",
+   "text": "widgets#859 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t10\"}). Its thread: https://t3/mcp:t10",
+   "from_label": "widgets#859",
+   "link": "https://t3/mcp:t10",
+   "opened_at": "2026-12-09T19:54:24Z",
+   "resolved_at": "2026-12-09T21:21:33Z",
+   "note": "ticket finished",
+   "data": {
+    "kind": "escalate",
+    "ticket": "mcp:t10",
+    "handle": "m1869",
+    "options": [],
+    "pr": null
+   }
+  },
+  {
+   "seq": 273,
+   "owner": "board",
+   "id": "c3",
+   "text": "widgets#841 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t11",
+   "from_label": "widgets#841",
+   "link": "https://t3/mcp:t11",
+   "opened_at": "2026-12-09T19:54:25Z",
+   "resolved_at": "2026-12-09T20:56:28Z",
+   "note": "answered: move; moved widgets#841: Add role-based theme model and built-in presets from claude-2 to mcp:t25:fork on claudeAgent (claudeAgent claude-opus-5-5, effort high; last resort: claudeAgent holds a 20% reserve and every other member is out; weighted: weight 1 of 1; skipped claude-2 is the member the thread stopped on)",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t11",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t11",
+     "run": "run:thread:mcp%3At11:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#841: widget work"
+    }
+   }
+  },
+  {
+   "seq": 274,
+   "owner": "board",
+   "id": "c4",
+   "text": "widgets#859 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t10",
+   "from_label": "widgets#859",
+   "link": "https://t3/mcp:t10",
+   "opened_at": "2026-12-09T19:54:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t10",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t10",
+     "run": "run:thread:mcp%3At10:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#859: widget work"
+    }
+   }
+  },
+  {
+   "seq": 275,
+   "owner": "board",
+   "id": "c5",
+   "text": "reply \"approve\" to approve this 3-PR split for [[issue:acme/widgets#861]], or reply with changes, here: https://github.com/acme/widgets/issues/861",
+   "from_label": "widgets#861",
+   "link": "https://t3/mcp:t16",
+   "opened_at": "2026-12-09T20:00:13Z",
+   "resolved_at": "2026-12-09T20:50:33Z",
+   "note": "answered: approve",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t16",
+    "handle": "m1871",
+    "options": [
+     "approve"
+    ],
+    "pr": null
+   }
+  },
+  {
+   "seq": 276,
+   "owner": "board",
+   "id": "c6",
+   "text": "#132 PR 1/1 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t09",
+   "from_label": "#132 PR 1/1",
+   "link": "https://t3/mcp:t09",
+   "opened_at": "2026-12-09T20:15:25Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t09",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t09",
+     "run": "run:thread:mcp%3At09:ordinal:10",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#132 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 277,
+   "owner": "board",
+   "id": "c7",
+   "text": "#841 PR 1/2 stopped on a usage limit on claude-2 until 14:00 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t19",
+   "from_label": "#841 PR 1/2",
+   "link": "https://t3/mcp:t19",
+   "opened_at": "2026-12-09T20:15:25Z",
+   "resolved_at": "2026-12-09T20:57:37Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t19",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t19",
+     "run": "run:thread:mcp%3At19:ordinal:6",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#841 PR 1/2: widget work"
+    }
+   }
+  },
+  {
+   "seq": 278,
+   "owner": "board",
+   "id": "c8",
+   "text": "#859 PR 1/1 stopped on a usage limit on claude-2 until 14:16 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t20",
+   "from_label": "#859 PR 1/1",
+   "link": "https://t3/mcp:t20",
+   "opened_at": "2026-12-09T20:16:24Z",
+   "resolved_at": "2026-12-09T21:00:38Z",
+   "note": "the thread ran again",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t20",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t20",
+     "run": "run:thread:mcp%3At20:ordinal:5",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#859 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 279,
+   "owner": "board",
+   "id": "c9",
+   "text": "#827 PR 1/1 stopped on a usage limit on claude-2 until 14:48 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t04",
+   "from_label": "#827 PR 1/1",
+   "link": "https://t3/mcp:t04",
+   "opened_at": "2026-12-09T20:48:24Z",
+   "resolved_at": "2026-12-09T21:01:56Z",
+   "note": "dismissed",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t04",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t04",
+     "run": "run:thread:mcp%3At04:ordinal:23",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "#827 PR 1/1: widget work"
+    }
+   }
+  },
+  {
+   "seq": 280,
+   "owner": "board",
+   "id": "d1",
+   "text": "widgets#726 stopped on a usage limit on claude-2 until 14:48 MST: reply \"move\" to move it to a ready member of pool claude, or \"wait\" to leave it until the reset, here: https://t3/mcp:t17",
+   "from_label": "widgets#726",
+   "link": "https://t3/mcp:t17",
+   "opened_at": "2026-12-09T20:49:37Z",
+   "resolved_at": "2026-12-09T20:51:49Z",
+   "note": "answered: move; moved widgets#726: https://github.com/acme/widgets/issues/726 from claude-2 to mcp:t26:fork on claudeAgent (claudeAgent claude-opus-5-5, effort high; last resort: claudeAgent holds a 20% reserve and every other member is out; weighted: weight 1 of 1; skipped claude-2 is the member the thread stopped on)",
+   "data": {
+    "kind": "report",
+    "ticket": "mcp:t17",
+    "handle": null,
+    "options": [
+     "move",
+     "wait"
+    ],
+    "pr": null,
+    "move": {
+     "thread": "mcp:t17",
+     "run": "run:thread:mcp%3At17:ordinal:15",
+     "pool": "claude",
+     "instanceId": "claude-2",
+     "title": "widgets#726: widget work"
+    }
+   }
+  },
+  {
+   "seq": 281,
+   "owner": "board",
+   "id": "d2",
+   "text": "reply \"file it\" to file those three as one low-priority follow-up under #640, or \"drop it\" to leave them, here: https://github.com/acme/widgets/pull/860",
+   "from_label": "widgets#726",
+   "link": "https://t3/mcp:t26:fork",
+   "opened_at": "2026-12-09T20:52:34Z",
+   "resolved_at": "2026-12-09T20:56:08Z",
+   "note": "answered: file it",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t26:fork",
+    "handle": "m1888",
+    "options": [
+     "file it",
+     "drop it"
+    ],
+    "pr": {
+     "repo": "acme/widgets",
+     "number": 860
+    }
+   }
+  },
+  {
+   "seq": 282,
+   "owner": "board",
+   "id": "d3",
+   "text": "decide each open review finding: fix it, or ship as is, here: `git log --oneline origin/main..fix/132-widget-change`",
+   "from_label": "gadgets#132",
+   "link": "https://t3/mcp:t09",
+   "opened_at": "2026-12-09T21:02:12Z",
+   "resolved_at": "2026-12-09T21:18:14Z",
+   "note": "answered: ship as is",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t24:fork",
+    "handle": "m1912",
+    "options": [
+     "ship as is",
+     "fix it"
+    ],
+    "pr": null,
+    "worker": {
+     "thread": "mcp:t09",
+     "label": "#132 PR 1/1",
+     "link": "https://t3/mcp:t09",
+     "gate": "review"
+    }
+   }
+  },
+  {
+   "seq": 283,
+   "owner": "board",
+   "id": "d4",
+   "text": "decide whether to open the PR now or run one more review round, here: acme/widgets#851 (branch fix/851-widget-change, commit 0000002)",
+   "from_label": "widgets#851",
+   "link": "https://t3/mcp:t08",
+   "opened_at": "2026-12-09T21:06:50Z",
+   "resolved_at": "2026-12-09T21:18:20Z",
+   "note": "answered: open the PR",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t23:fork",
+    "handle": "m1914",
+    "options": [
+     "open the PR",
+     "run one more review round"
+    ],
+    "pr": null,
+    "worker": {
+     "thread": "mcp:t08",
+     "label": "#851 PR 1/1",
+     "link": "https://t3/mcp:t08",
+     "gate": "review"
+    }
+   }
+  },
+  {
+   "seq": 284,
+   "owner": "board",
+   "id": "d5",
+   "text": "decide each open review finding: fix it, or ship as is, here: local branch `feat/848-widget-change` (not pushed)",
+   "from_label": "widgets#848",
+   "link": "https://t3/mcp:t21",
+   "opened_at": "2026-12-09T21:10:14Z",
+   "resolved_at": "2026-12-09T21:18:27Z",
+   "note": "answered: ship as is",
+   "data": {
+    "kind": "gate",
+    "ticket": "mcp:t12",
+    "handle": "m1918",
+    "options": [
+     "fix it",
+     "ship as is"
+    ],
+    "pr": null,
+    "worker": {
+     "thread": "mcp:t21",
+     "label": "#848 PR 1/1",
+     "link": "https://t3/mcp:t21",
+     "gate": "review"
+    }
+   }
+  }
+ ],
+ "messages": [
+  {
+   "seq": 1825,
+   "from_id": "inspan",
+   "to_id": "mcp:t02",
+   "kind": "nudge",
+   "at": "2026-12-09T19:47:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1826,
+   "from_id": "inspan",
+   "to_id": "mcp:t21",
+   "kind": "nudge",
+   "at": "2026-12-09T19:47:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1827,
+   "from_id": "inspan",
+   "to_id": "mcp:t05",
+   "kind": "nudge",
+   "at": "2026-12-09T19:47:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1828,
+   "from_id": "inspan",
+   "to_id": "mcp:t06",
+   "kind": "nudge",
+   "at": "2026-12-09T19:47:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1829,
+   "from_id": "inspan",
+   "to_id": "mcp:t08",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1830,
+   "from_id": "inspan",
+   "to_id": "mcp:t02",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1831,
+   "from_id": "inspan",
+   "to_id": "mcp:t21",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1832,
+   "from_id": "inspan",
+   "to_id": "mcp:t05",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1833,
+   "from_id": "inspan",
+   "to_id": "mcp:t09",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1834,
+   "from_id": "inspan",
+   "to_id": "mcp:t06",
+   "kind": "nudge",
+   "at": "2026-12-09T19:48:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1835,
+   "from_id": "inspan",
+   "to_id": "mcp:t08",
+   "kind": "nudge",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1836,
+   "from_id": "inspan",
+   "to_id": "mcp:t03",
+   "kind": "escalate",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "#849 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t02\"}). Its thread: https://t3/mcp:t02"
+  },
+  {
+   "seq": 1837,
+   "from_id": "inspan",
+   "to_id": "mcp:t12",
+   "kind": "escalate",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "#848 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t21\"}). Its thread: https://t3/mcp:t21"
+  },
+  {
+   "seq": 1838,
+   "from_id": "inspan",
+   "to_id": "mcp:t07",
+   "kind": "escalate",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "#846 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t05\"}). Its thread: https://t3/mcp:t05"
+  },
+  {
+   "seq": 1839,
+   "from_id": "inspan",
+   "to_id": "mcp:t09",
+   "kind": "nudge",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1840,
+   "from_id": "inspan",
+   "to_id": "mcp:t19",
+   "kind": "nudge",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1841,
+   "from_id": "inspan",
+   "to_id": "mcp:t20",
+   "kind": "nudge",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1842,
+   "from_id": "inspan",
+   "to_id": "mcp:t14",
+   "kind": "escalate",
+   "at": "2026-12-09T19:49:24Z",
+   "body": "#856 PR 2/2 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t06\"}). Its thread: https://t3/mcp:t06"
+  },
+  {
+   "seq": 1843,
+   "from_id": "inspan",
+   "to_id": "mcp:t13",
+   "kind": "escalate",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "#851 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t08\"}). Its thread: https://t3/mcp:t08"
+  },
+  {
+   "seq": 1844,
+   "from_id": "inspan",
+   "to_id": "mcp:t03",
+   "kind": "nudge",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1845,
+   "from_id": "inspan",
+   "to_id": "mcp:t14",
+   "kind": "nudge",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1846,
+   "from_id": "inspan",
+   "to_id": "mcp:t12",
+   "kind": "nudge",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1847,
+   "from_id": "inspan",
+   "to_id": "mcp:t15",
+   "kind": "escalate",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "#132 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t09\"}). Its thread: https://t3/mcp:t09"
+  },
+  {
+   "seq": 1848,
+   "from_id": "inspan",
+   "to_id": "mcp:t19",
+   "kind": "nudge",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1849,
+   "from_id": "inspan",
+   "to_id": "mcp:t20",
+   "kind": "nudge",
+   "at": "2026-12-09T19:50:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1850,
+   "from_id": "inspan",
+   "to_id": "mcp:t13",
+   "kind": "nudge",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1851,
+   "from_id": "inspan",
+   "to_id": "mcp:t03",
+   "kind": "nudge",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1852,
+   "from_id": "inspan",
+   "to_id": "mcp:t14",
+   "kind": "nudge",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1853,
+   "from_id": "inspan",
+   "to_id": "mcp:t12",
+   "kind": "nudge",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1854,
+   "from_id": "inspan",
+   "to_id": "mcp:t15",
+   "kind": "nudge",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1855,
+   "from_id": "inspan",
+   "to_id": "mcp:t11",
+   "kind": "escalate",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "#841 PR 1/2 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t19\"}). Its thread: https://t3/mcp:t19"
+  },
+  {
+   "seq": 1856,
+   "from_id": "inspan",
+   "to_id": "mcp:t10",
+   "kind": "escalate",
+   "at": "2026-12-09T19:51:24Z",
+   "body": "#859 PR 1/1 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t20\"}). Its thread: https://t3/mcp:t20"
+  },
+  {
+   "seq": 1857,
+   "from_id": "inspan",
+   "to_id": "mcp:t13",
+   "kind": "nudge",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1858,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "widgets#849 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t03\"}). Its thread: https://t3/mcp:t03"
+  },
+  {
+   "seq": 1859,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "widgets#847 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t14\"}). Its thread: https://t3/mcp:t14"
+  },
+  {
+   "seq": 1860,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "widgets#848 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t12\"}). Its thread: https://t3/mcp:t12"
+  },
+  {
+   "seq": 1861,
+   "from_id": "inspan",
+   "to_id": "mcp:t15",
+   "kind": "nudge",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1862,
+   "from_id": "inspan",
+   "to_id": "mcp:t11",
+   "kind": "nudge",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1863,
+   "from_id": "inspan",
+   "to_id": "mcp:t10",
+   "kind": "nudge",
+   "at": "2026-12-09T19:52:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1864,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:53:24Z",
+   "body": "widgets#851 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t13\"}). Its thread: https://t3/mcp:t13"
+  },
+  {
+   "seq": 1865,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:53:24Z",
+   "body": "gadgets#132 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t15\"}). Its thread: https://t3/mcp:t15"
+  },
+  {
+   "seq": 1866,
+   "from_id": "inspan",
+   "to_id": "mcp:t11",
+   "kind": "nudge",
+   "at": "2026-12-09T19:53:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1867,
+   "from_id": "inspan",
+   "to_id": "mcp:t10",
+   "kind": "nudge",
+   "at": "2026-12-09T19:53:24Z",
+   "body": "Your last run ended failed."
+  },
+  {
+   "seq": 1868,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:54:24Z",
+   "body": "widgets#841 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t11\"}). Its thread: https://t3/mcp:t11"
+  },
+  {
+   "seq": 1869,
+   "from_id": "inspan",
+   "to_id": "board",
+   "kind": "escalate",
+   "at": "2026-12-09T19:54:24Z",
+   "body": "widgets#859 has sat idle for 1 min through 2 nudges, with no gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({child: \"mcp:t10\"}). Its thread: https://t3/mcp:t10"
+  }
+ ],
+ "limitStops": [
+  {
+   "thread": "u27",
+   "run": "run:thread:u27:ordinal:10",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:47:24Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "thread:delegated-task:d01",
+   "run": "run:thread:thread%3Adelegated-task%3Ad01:ordinal:16",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:47:24Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t18",
+   "run": "run:thread:mcp%3At18:ordinal:180",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:47:24Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t04",
+   "run": "run:thread:mcp%3At04:ordinal:20",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:48:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t19",
+   "run": "run:thread:mcp%3At19:ordinal:2",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:48:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t20",
+   "run": "run:thread:mcp%3At20:ordinal:1",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:48:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t05",
+   "run": "run:thread:mcp%3At05:ordinal:7",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:49:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t06",
+   "run": "run:thread:mcp%3At06:ordinal:3",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:49:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t02",
+   "run": "run:thread:mcp%3At02:ordinal:7",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:49:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  },
+  {
+   "thread": "mcp:t21",
+   "run": "run:thread:mcp%3At21:ordinal:9",
+   "data": {
+    "limit": true,
+    "seenAt": "2026-12-09T19:49:25Z",
+    "until": "2026-12-09T21:00:00Z",
+    "how": "reset time from T3's limit snooze"
+   }
+  }
+ ],
+ "links": [
+  {
+   "child": "mcp:t25:fork",
+   "data": {
+    "child": "mcp:t25:fork",
+    "parent": "board",
+    "label": "widgets#841",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t25:fork",
+    "opened": "2026-12-09T19:14:52Z",
+    "lastUp": "2026-12-09T20:56:56Z",
+    "lastSeen": "2026-12-09T20:59:00.822Z",
+    "lastNudge": null,
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": null,
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-widgets",
+    "issue": "acme/widgets#841",
+    "parentIssue": "acme/widgets#839"
+   }
+  },
+  {
+   "child": "mcp:t23:fork",
+   "data": {
+    "child": "mcp:t23:fork",
+    "parent": "board",
+    "label": "widgets#851",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t23:fork",
+    "opened": "2026-12-09T18:43:46Z",
+    "lastUp": "2026-12-09T20:51:47Z",
+    "lastSeen": "2026-12-09T20:53:50.445Z",
+    "lastNudge": null,
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": null,
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-widgets",
+    "issue": "acme/widgets#851"
+   }
+  },
+  {
+   "child": "mcp:t24:fork",
+   "data": {
+    "child": "mcp:t24:fork",
+    "parent": "board",
+    "label": "gadgets#132",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t24:fork",
+    "opened": "2026-12-09T18:57:54Z",
+    "lastUp": "2026-12-09T20:51:40Z",
+    "lastSeen": "2026-12-09T21:06:35.329Z",
+    "lastNudge": null,
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": null,
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-gadgets",
+    "issue": "acme/gadgets#132"
+   }
+  },
+  {
+   "child": "mcp:t14",
+   "data": {
+    "child": "mcp:t14",
+    "parent": "board",
+    "label": "widgets#847",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t14",
+    "opened": "2026-12-09T18:49:44Z",
+    "lastUp": "2026-12-09T21:00:11Z",
+    "lastSeen": "2026-12-09T21:02:12.748Z",
+    "lastNudge": "2026-12-09T19:51:24Z",
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": "run:thread:mcp%3At14:ordinal:7",
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-widgets",
+    "issue": "acme/widgets#847"
+   }
+  },
+  {
+   "child": "mcp:t10",
+   "data": {
+    "child": "mcp:t10",
+    "parent": "board",
+    "label": "widgets#859",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t10",
+    "opened": "2026-12-09T19:28:48Z",
+    "lastUp": "2026-12-09T21:00:11Z",
+    "lastSeen": "2026-12-09T21:02:12.980Z",
+    "lastNudge": "2026-12-09T19:53:24Z",
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "gatePr": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": "run:thread:mcp%3At10:ordinal:4",
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-widgets",
+    "issue": "acme/widgets#859"
+   }
+  },
+  {
+   "child": "mcp:t12",
+   "data": {
+    "child": "mcp:t12",
+    "parent": "board",
+    "label": "widgets#848",
+    "role": "ticket",
+    "parentRole": "overseer",
+    "params": {
+     "down": 75,
+     "miss": 2,
+     "stall": 480
+    },
+    "link": "https://t3/mcp:t12",
+    "opened": "2026-12-09T18:49:46Z",
+    "lastUp": "2026-12-09T21:00:12Z",
+    "lastSeen": "2026-12-09T21:02:14.146Z",
+    "lastNudge": "2026-12-09T19:51:24Z",
+    "nudges": 0,
+    "escalated": false,
+    "reported": [],
+    "gate": null,
+    "gateSince": null,
+    "closed": false,
+    "closedAt": null,
+    "closedHow": null,
+    "unread": [],
+    "badRun": "run:thread:mcp%3At12:ordinal:4",
+    "settledAt": null,
+    "restoredAt": null,
+    "project": "p-widgets",
+    "issue": "acme/widgets#848"
+   }
+  }
+ ]
+}
