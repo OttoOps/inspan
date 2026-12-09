@@ -376,12 +376,66 @@ describe("Needs you pane", () => {
     expect(more).toHaveFocus();
   });
 
+  it("portals the more menu to the body, outside the card and the pane", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "More for c1 widgets#12" }));
+    const menu = screen.getByRole("menu", { name: "More for c1 widgets#12" });
+    expect(menu.parentElement).toBe(document.body);
+    expect(screen.getByRole("article").contains(menu)).toBe(false);
+  });
+
+  it("keeps the more menu by its button on a scroll and closes it once the button leaves the pane", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    const more = screen.getByRole("button", { name: "More for c1 widgets#12" });
+    await user.click(more);
+    fireEvent.scroll(screen.getByRole("article"));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    const body = screen.getByRole("article").closest<HTMLElement>(".nc-pane")!;
+    body.classList.add("pane-body");
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 100, width: 400, height: 200 }));
+    vi.spyOn(more, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 300, y: 40, width: 32, height: 32 }));
+    fireEvent.scroll(body);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("keeps the more menu on a window resize and closes it onto More once the resize hides the button", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    const more = screen.getByRole("button", { name: "More for c1 widgets#12" });
+    await user.click(more);
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    fireEvent(window, new Event("resize"));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    const body = screen.getByRole("article").closest<HTMLElement>(".nc-pane")!;
+    body.classList.add("pane-body");
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 100, width: 400, height: 200 }));
+    vi.spyOn(more, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 300, y: 40, width: 32, height: 32 }));
+    fireEvent(window, new Event("resize"));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(more).toHaveFocus();
+  });
+
+  it("opens the reply box from the reply icon beside Full message", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    const c = screen.getByRole("article");
+    const reply = within(c).getByRole("button", { name: "Reply in your own words to c1 widgets#12" });
+    expect(reply.closest(".nc-quick")).toBe(within(c).getByRole("button", { name: "Open full message" }).closest(".nc-quick"));
+    await user.click(reply);
+    expect(within(c).getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveFocus();
+  });
+
+  it("shows no reply icon on a card with no ticket", async () => {
+    await mount(boardState({ cards: [card({ ticket: null })] }));
+    expect(screen.queryByRole("button", { name: /^Reply in your own words/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open full message" })).toBeInTheDocument();
+  });
+
   it("shows Full message under the ask on a long card", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish" }];
     const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
     const full = screen.getByRole("button", { name: "Open full message" });
     expect(full).toHaveAttribute("aria-haspopup", "dialog");
-    expect(full.closest(".icon-btn-wrap")?.previousElementSibling).toHaveTextContent("The docs fix.");
+    expect(full.closest(".nc-quick")?.previousElementSibling).toHaveTextContent("The docs fix.");
     await user.click(full);
     expect(screen.getByRole("dialog", { name: "widgets#12 Publish" })).toBeInTheDocument();
   });
@@ -1057,6 +1111,26 @@ describe("Needs you pane", () => {
     vi.restoreAllMocks();
   });
 
+  it("gives Undo focus after a keyboard Dismiss from the more menu", async () => {
+    const { user } = await mount(boardState({ cards: [card()] }));
+    screen.getByRole("button", { name: "More for c1 widgets#12" }).focus();
+    await user.keyboard("{Enter}{End}{Enter}");
+    expect(screen.getByRole("button", { name: "Undo dismiss of c1" })).toHaveFocus();
+  });
+
+  it("moves focus from an open more menu to the stand-in when its card resolves", async () => {
+    const { emit } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.click(screen.getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await emit(boardState({ rev: 2, cards: [card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    const stand = screen.getByRole("group", { name: "c1 resolved" });
+    expect(stand).toHaveFocus();
+    expect(focus.mock.calls[focus.mock.contexts.lastIndexOf(stand)]).toEqual([{ preventScroll: true }]);
+  });
+
   it("opens thread links on the desktop when the board is set to", async () => {
     const service = { ...boardState().service, openLinks: "desktop" as const };
     const { api, user } = await mount(boardState({ service, cards: [card({ link: "https://app.t3.codes/threads/p/t" })] }));
@@ -1455,7 +1529,7 @@ describe("Needs you pane", () => {
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
     const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
     expect(tight?.[2]).toMatch(/\.nc-opts \.nc-btn \{[^}]*flex: 1 1 100%/);
-    expect(css).toMatch(/\.nc-menu \{[^}]*max-width: 100cqi;/);
+    expect(css).toMatch(/\.nc-menu \{[^}]*position: fixed;[^}]*z-index: 70;/);
   });
 
   it("names the more button and every answer with the ticket", async () => {

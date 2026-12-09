@@ -22,7 +22,7 @@ export interface MenuSpec {
   items: MenuEntry[];
 }
 
-interface At {
+export interface At {
   x: number;
   y: number;
   above: number;
@@ -76,6 +76,49 @@ function nativeMenu(t: EventTarget | null): boolean {
   const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
   if (!sel || sel.isCollapsed || !String(sel)) return false;
   return !(t instanceof Node) || typeof sel.containsNode !== "function" || sel.containsNode(t, true);
+}
+
+export function placeMenu(el: HTMLElement, at: At, floor = Infinity) {
+  const r = el.getBoundingClientRect();
+  const vh = window.innerHeight;
+  const x = Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE));
+  const fits = (limit: number) => at.y + r.height <= limit - EDGE;
+  const roomAbove = at.above - r.height >= EDGE;
+  const y = fits(Math.min(floor, vh)) || (!roomAbove && fits(vh)) ? at.y : Math.max(EDGE, at.above - r.height);
+  el.style.left = `${x}px`;
+  el.style.top = `${y}px`;
+}
+
+export function useMenuDismiss(open: boolean, inside: (t: EventTarget | null) => boolean, onClose: (back: boolean) => void, onMove?: () => void) {
+  const keep = useRef(inside);
+  keep.current = inside;
+  const close = useRef(onClose);
+  close.current = onClose;
+  const moved = useRef(onMove);
+  moved.current = onMove;
+  useLayoutEffect(() => {
+    if (!open) return;
+    const out = (e: Event) => {
+      if (!keep.current(e.target)) close.current(false);
+    };
+    const move = () => (moved.current ? moved.current() : close.current(false));
+    const scroll = (e: Event) => {
+      if (!keep.current(e.target)) move();
+    };
+    const away = () => close.current(false);
+    document.addEventListener("pointerdown", out, true);
+    document.addEventListener("focusin", out);
+    document.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", move);
+    window.addEventListener("blur", away);
+    return () => {
+      document.removeEventListener("pointerdown", out, true);
+      document.removeEventListener("focusin", out);
+      document.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("resize", move);
+      window.removeEventListener("blur", away);
+    };
+  }, [open]);
 }
 
 function atOf(el: HTMLElement): At {
@@ -203,13 +246,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const x = Math.max(EDGE, Math.min(open.at.x, vw - r.width - EDGE));
-    const y = open.at.y + r.height > vh - EDGE ? Math.max(EDGE, open.at.above - r.height) : open.at.y;
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
+    placeMenu(el, open.at);
     (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
   }, [open, sub]);
 
@@ -223,31 +260,7 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
     (el.querySelector<HTMLElement>(`${ITEM}:not([aria-disabled="true"])`) ?? el.querySelector<HTMLElement>(ITEM))?.focus();
   });
 
-  useLayoutEffect(() => {
-    const inside = (t: EventTarget | null) => t instanceof Node && !!box.current?.contains(t);
-    const down = (e: Event) => {
-      if (!inside(e.target)) onClose(false);
-    };
-    const focus = (e: FocusEvent) => {
-      if (!inside(e.target)) onClose(false);
-    };
-    const scroll = (e: Event) => {
-      if (!inside(e.target)) onClose(false);
-    };
-    const away = () => onClose(false);
-    document.addEventListener("pointerdown", down, true);
-    document.addEventListener("focusin", focus);
-    document.addEventListener("scroll", scroll, true);
-    window.addEventListener("resize", away);
-    window.addEventListener("blur", away);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("focusin", focus);
-      document.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("resize", away);
-      window.removeEventListener("blur", away);
-    };
-  }, [onClose]);
+  useMenuDismiss(true, (t) => t instanceof Node && !!box.current?.contains(t), onClose);
 
   const run = (it: MenuItem) => {
     if (it.disabled) return;
