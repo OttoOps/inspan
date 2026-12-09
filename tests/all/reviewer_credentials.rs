@@ -784,6 +784,31 @@ fn a_reviewer_whose_shell_runs_a_startup_file_that_changes_a_reviewer_variable_i
 
 #[cfg(unix)]
 #[test]
+fn the_shell_an_instance_names_is_checked_too() {
+    let (Some(zsh), Some(bash)) = (shell_named("zsh"), shell_named("bash")) else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let system = dir.path().join("zshenv");
+    std::fs::write(&system, format!("[ -n \"$ZSH_VERSION\" ] && export GH_TOKEN={PERSONAL}\n")).unwrap();
+    let host = CodexHost { shells: vec![bash], startup: vec![system], ..host_at(dir.path(), &[]) };
+    let claude = |extra: Option<(&str, &Path)>| {
+        let mut env = reviewer_env::t3_environment(&state);
+        if let Some((name, shell)) = extra {
+            env.as_array_mut().unwrap().push(json!({"name": name, "value": shell}));
+        }
+        let instances = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+        reviewer_env::screen(&instances, &Policy::None, &host).1.remove("claude-review")
+    };
+    assert_eq!(claude(None), None, "bash alone does not run the zsh-only line");
+    for name in ["CLAUDE_CODE_SHELL", "SHELL"] {
+        let why = claude(Some((name, &zsh))).unwrap_or_default();
+        assert!(why.contains("GH_TOKEN"), "{name}: {why}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn reviewer_env_starts_a_zsh_that_skips_the_users_zshenv() {
     let Some(zsh) = shell_named("zsh") else { return };
     let dir = tempfile::tempdir().unwrap();

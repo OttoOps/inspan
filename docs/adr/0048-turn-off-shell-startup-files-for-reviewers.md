@@ -61,8 +61,8 @@ Debian, so inspan checks that file by running it.
   Codex instance whose launch arguments do not set it. A config file does
   not count, since a trusted project's config ranks above it.
 - For every instance, inspan starts each `zsh` and `bash` it finds on
-  `PATH`, in the usual system folders, as the account's login shell or as
-  `SHELL`, as
+  `PATH`, in the usual system folders, as the account's login shell, or
+  named by `SHELL` or `CLAUDE_CODE_SHELL`, as
   `<shell> -c` with the instance's command environment, and reads the
   environment back with `env -0`. It refuses the instance when a reviewer
   variable comes back changed, or when the shell fails or takes more than

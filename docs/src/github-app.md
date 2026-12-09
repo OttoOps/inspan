@@ -599,7 +599,8 @@ absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
 no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
 file, compiled (`.zwc`) or not.
 It then starts each `zsh` and `bash` it finds on `PATH`, in the usual
-system folders, as your account's login shell or as `SHELL`, as
+system folders, as your account's login shell, or named by `SHELL` or
+`CLAUDE_CODE_SHELL` in the instance's environment or the T3 server's, as
 `<shell> -c` with that environment, the way Codex and Claude Code run a
 command. It refuses the instance when the shell comes up with any of those
 variables changed. That catches a startup file the environment cannot turn
@@ -661,8 +662,12 @@ path, such as `~/.config/gh/hosts.yml` or the App's private key, or one that
 puts your own git config back, still reaches it. A `gh` login kept in the
 system keyring stays reachable through the keyring. For a Codex reviewer,
 inspan does not read Codex's project config (`.codex/config.toml` in a
-trusted checkout), enterprise cloud config or macOS managed preferences;
-the `--codex-args` overrides rank above the first two.
+trusted checkout), enterprise cloud config, cloud or macOS managed
+requirements, or macOS managed preferences. The `--codex-args` overrides
+rank above project and cloud config when they are in the instance's launch
+arguments, but a pin that comes only from a config file can be overridden
+by a trusted project's config, and managed requirements can still force a
+value such as `allow_login_shell`.
 
 Your own shell startup files do not reach a reviewer's commands as
 exports. Codex and Claude Code each run your login shell once when a
