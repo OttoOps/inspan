@@ -702,15 +702,17 @@ async function apart(page: Page, toast: Locator, other: Locator) {
 }
 
 async function docked(page: Page, toast: Locator) {
-  const frame = needsPane(page);
-  const [box, pane, body] = await Promise.all([toast.boundingBox(), frame.boundingBox(), frame.locator(".pane-body").boundingBox()]);
-  expect(box && pane && body).toBeTruthy();
+  await expect(needsPane(page).locator(".nc-toast")).toHaveCount(0);
+  expect(await toast.evaluate((el) => getComputedStyle(el.parentElement!).position)).toBe("fixed");
+  const box = await toast.boundingBox();
+  const view = page.viewportSize()!;
+  expect(box).toBeTruthy();
   expect(box!.width).toBeLessThanOrEqual(460);
-  expect(box!.x).toBeGreaterThanOrEqual(pane!.x);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(pane!.x + pane!.width);
-  expect(Math.abs(box!.x + box!.width / 2 - (pane!.x + pane!.width / 2))).toBeLessThanOrEqual(1);
-  expect(box!.y).toBeGreaterThanOrEqual(body!.y + body!.height);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(pane!.y + pane!.height);
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(view.width);
+  expect(Math.abs(box!.x + box!.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(view.height);
+  expect(box!.y + box!.height).toBeGreaterThanOrEqual(view.height - 40);
 }
 
 async function opaqueInEveryTheme(page: Page, toast: Locator) {
@@ -738,7 +740,7 @@ async function opaqueInEveryTheme(page: Page, toast: Locator) {
   }, root);
 }
 
-test("docks a done notice below the cards, opaque, then fades it, without moving a card", async ({ page }) => {
+test("floats a done notice over the board at the screen foot, opaque, then fades it, without moving a card", async ({ page }) => {
   const cards = gateCards(4);
   cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
   await serveCards(page, cards);
@@ -766,7 +768,6 @@ test("docks a done notice below the cards, opaque, then fades it, without moving
   expect(await spots()).toEqual(before);
   await tiles.first().scrollIntoViewIfNeeded();
   await docked(page, toast);
-  await apart(page, toast, tiles.first());
   await opaqueInEveryTheme(page, toast);
 
   await toBottom(page);
@@ -776,6 +777,144 @@ test("docks a done notice below the cards, opaque, then fades it, without moving
   await expect(toast).toBeHidden({ timeout: 8000 });
   expect(await onScreen()).toEqual(held);
   expect(await spots()).toEqual(before);
+});
+
+test("leaves a scrolled pane and its cards still while a done notice appears and fades", async ({ page }) => {
+  const cards = gateCards(12);
+  const state = { ...boardState(cards), service: { undoSecs: 1 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const tiles = page.locator("article.nc");
+  await expect(tiles).toHaveCount(12);
+  const body = needsPane(page).locator(".pane-body");
+  const target = "c6";
+  await body.evaluate((el, id) => {
+    const btn = el.querySelector(`article[data-card="${id}"] button[data-opt="1"]`)!.getBoundingClientRect();
+    const frame = el.getBoundingClientRect();
+    el.scrollTop += Math.round(btn.top - frame.top - (frame.height - btn.height) / 2);
+  }, target);
+  expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await body.evaluate((el, skip) => {
+    const w = window as unknown as { __frames: string[]; __stop: boolean };
+    w.__frames = [];
+    w.__stop = false;
+    const sample = () => {
+      const cards = [...el.querySelectorAll<HTMLElement>("article.nc")].filter((c) => c.dataset.card !== skip);
+      const boxes = cards.map((c) => {
+        const r = c.getBoundingClientRect();
+        return `${c.dataset.card}:${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)}x${Math.round(r.height)}`;
+      });
+      w.__frames.push(`${el.scrollTop}|${document.querySelector(".nc-toast") ? "toast" : "none"}|${boxes.join(" ")}`);
+      if (!w.__stop) requestAnimationFrame(sample);
+    };
+    sample();
+  }, target);
+
+  await card(page, target).getByRole("button", { name: /^merge, reply to / }).click();
+  await page.mouse.move(0, 0);
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/answered: merge/, { timeout: 8000 });
+  await push({ ...boardState(cards.filter((c) => c.id !== target)), service: { undoSecs: 1 }, rev: 2 });
+  await expect(needsPane(page).locator(".nc-gone")).toBeFocused();
+  await toast.hover();
+  await docked(page, toast);
+  await page.mouse.move(0, 0);
+  await expect(toast).toBeHidden({ timeout: 8000 });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const frames = await page.evaluate(() => {
+    const w = window as unknown as { __frames: string[]; __stop: boolean };
+    w.__stop = true;
+    return w.__frames;
+  });
+  const states = frames.map((f) => f.split("|"));
+  expect(states.some(([, t]) => t === "toast")).toBe(true);
+  expect(states.at(-1)![1]).toBe("none");
+  const still = new Set(states.map(([top, , boxes]) => `${top}|${boxes}`));
+  expect([...still]).toEqual([`${states[0]![0]}|${states[0]![2]}`]);
+});
+
+test("follows Activity & Settled from the keyboard into the view and lets the done notice fade", async ({ page }) => {
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  await page.mouse.move(0, 0);
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  const link = toast.getByRole("link", { name: "Activity & Settled" });
+  await link.focus();
+  await link.press("Enter");
+  await expect(page.locator("#vtab-activity")).toHaveAttribute("aria-selected", "true");
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest(".nc-toast"))).toBe(false);
+  await expect(toast).toBeHidden({ timeout: 8000 });
+});
+
+test("moves focus off the done notice when Activity & Settled is followed from the Activity view", async ({ page }) => {
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await page.locator("#vtab-activity").click();
+  await expect(page.locator("#vtab-activity")).toHaveAttribute("aria-selected", "true");
+  await page.mouse.move(0, 0);
+  const link = toast.getByRole("link", { name: "Activity & Settled" });
+  await link.focus();
+  await link.press("Enter");
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest(".nc-toast"))).toBe(false);
+  await expect(toast).toBeHidden({ timeout: 8000 });
+});
+
+test("leaves the view alone when Activity & Settled is ctrl-clicked", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop modifier click");
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  const opened = page.context().waitForEvent("page");
+  await toast.getByRole("link", { name: "Activity & Settled" }).click({ modifiers: ["ControlOrMeta"] });
+  await (await opened).close();
+  await expect(page.locator("#vtab-dispatch")).toHaveAttribute("aria-selected", "true");
+});
+
+test("moves focus to the view tab when a done notice is dismissed while another pane is maximized", async ({ page, isMobile }) => {
+  test.skip(isMobile, "maximizes a desktop pane");
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Maximize Issues in progress" }).click();
+  const dismiss = toast.getByRole("button", { name: "Dismiss this notice" });
+  await dismiss.focus();
+  await dismiss.press("Enter");
+  await expect(toast).toBeHidden();
+  await expect(page.locator("#vtab-dispatch")).toBeFocused();
+});
+
+test("keeps the done notice beneath an open details drawer", async ({ page }) => {
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await toast.getByRole("link", { name: "Activity & Settled" }).focus();
+  await card(page, "c0").locator(".nc-title").click();
+  await expect(page.locator(".insp-scrim")).toBeVisible();
+  const box = (await toast.boundingBox())!;
+  const top = await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest(".nc-toast"), [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(top).toBe(false);
+});
+
+test("moves focus to Expand Needs you when a done notice is dismissed under a collapsed pane", async ({ page, isMobile }) => {
+  test.skip(isMobile, "collapses a desktop pane");
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await page.getByRole("button", { name: "Collapse Needs you" }).click();
+  const dismiss = toast.getByRole("button", { name: "Dismiss this notice" });
+  await dismiss.focus();
+  await dismiss.press("Enter");
+  await expect(toast).toBeHidden();
+  await expect(page.getByRole("button", { name: "Expand Needs you" })).toBeFocused();
 });
 
 test.describe("holding cards still while the pane is in use", () => {
@@ -1065,6 +1204,24 @@ test("shows the focused card when a done notice is dismissed from the bottom of 
   expect(box!.y + box!.height).toBeGreaterThan(body!.y);
 });
 
+test("keeps the pane's scroll when a done notice is dismissed with a click or tap", async ({ page }) => {
+  const cards = gateCards(4);
+  cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
+  await serveQuick(page, cards);
+  await card(page, "c3").getByRole("button", { name: "merge, reply to c3 widgets#13" }).click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveText(/widgets#13 answered: merge/, { timeout: 8000 });
+  await toast.hover();
+  await toBottom(page);
+  const body = needsPane(page).locator(".pane-body");
+  const top = await body.evaluate((el) => el.scrollTop);
+  expect(top).toBeGreaterThan(0);
+  await toast.getByRole("button", { name: "Dismiss this notice" }).click();
+  await expect(toast).toBeHidden();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(top);
+});
+
 test("shows the focused card when dismissing a done notice leaves a list that fits", async ({ page, isMobile }) => {
   test.skip(isMobile, "sizes a desktop pane");
   const cards: unknown[] = gateCards(2);
@@ -1099,7 +1256,7 @@ test("shows the focused card when dismissing a done notice leaves a list that fi
   expect(box!.y).toBeLessThan(body!.y + body!.height);
 });
 
-test("keeps cards still when a done notice rewraps before it fades", async ({ page, isMobile }) => {
+test("keeps cards still when a done notice rewraps before it fades", async ({ page }) => {
   const cards = gateCards(4);
   cards[3] = { ...cards[3]!, options: ["Hold the deploy until the canary has run in both regions for a full day and the error budget recovers", "hold"] };
   await serveQuick(page, cards);
@@ -1110,10 +1267,9 @@ test("keeps cards still when a done notice rewraps before it fades", async ({ pa
   await page.mouse.move(0, 0);
   const link = toast.getByRole("link", { name: "Activity & Settled" });
   await link.focus();
-  if (isMobile) await page.setViewportSize({ width: 600, height: 844 });
+  await page.setViewportSize({ width: 600, height: 844 });
   const wide = (await toast.boundingBox())!.height;
-  if (isMobile) await page.setViewportSize({ width: 300, height: 844 });
-  else await slot(page, 260);
+  await page.setViewportSize({ width: 300, height: 844 });
   await expect.poll(async () => (await toast.boundingBox())!.height).toBeGreaterThan(wide);
   await toBottom(page);
   const tops = () => tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
@@ -1121,52 +1277,6 @@ test("keeps cards still when a done notice rewraps before it fades", async ({ pa
   await link.blur();
   await expect(toast).toBeHidden({ timeout: 8000 });
   expect(await tops()).toEqual(held);
-});
-
-test("keeps cards still when a widened pane rewraps a done notice shorter at the bottom", async ({ page, isMobile }) => {
-  const cards = gateCards(12).map((c) => ({ ...c, text: "Merge?", options: ["yes"] }));
-  cards[0] = { ...cards[0]!, options: ["Hold the deploy until both canaries finish and the error budget fully recovers", "hold"] };
-  const state = { ...boardState(cards), service: { undoSecs: 1 } };
-  await serveBoard(page, state);
-  const push = await liveStream(page, state);
-  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
-  await page.goto("./");
-  if (isMobile) await page.setViewportSize({ width: 340, height: 844 });
-  else await slot(page, 320);
-  await card(page, "c0")
-    .getByRole("button", { name: /^Hold the deploy .*, reply to c0/ })
-    .evaluate((el) => (el as HTMLButtonElement).click());
-  const toast = page.locator(".nc-toast");
-  await expect(toast).toBeVisible({ timeout: 8000 });
-  await push({ ...boardState(cards.slice(1)), rev: 2 });
-  const tiles = page.locator("article.nc");
-  await expect(tiles).toHaveCount(cards.length - 1);
-  await letGo(page);
-  await toast.getByRole("link", { name: "Activity & Settled" }).focus();
-  await expect(page.locator(".nc-item[data-gone]")).toHaveCount(0, { timeout: 10000 });
-  await toBottom(page);
-  const tall = (await toast.boundingBox())!.height;
-  const top = () => tiles.last().evaluate((el) => Math.round(el.getBoundingClientRect().top));
-  const held = await top();
-  if (isMobile) await page.setViewportSize({ width: 600, height: 844 });
-  else await slot(page, 390);
-  await expect.poll(async () => (await toast.boundingBox())!.height).toBeLessThan(tall);
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  expect(await top()).toBe(held);
-});
-
-test("leaves no blank space after Needs you is collapsed and reopened under a done notice", async ({ page, isMobile }) => {
-  test.skip(isMobile, "collapses a desktop pane");
-  const cards = gateCards(4);
-  cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
-  await serveQuick(page, cards);
-  await card(page, "c3").getByRole("button", { name: "merge, reply to c3 widgets#13" }).click();
-  const toast = page.locator(".nc-toast");
-  await expect(toast).toHaveText(/answered: merge/, { timeout: 8000 });
-  await toBottom(page);
-  await page.getByRole("button", { name: "Collapse Needs you" }).click();
-  await page.getByRole("button", { name: "Expand Needs you" }).click();
-  await expect(page.locator(".nc-spacer")).toHaveJSProperty("offsetHeight", 0);
 });
 
 test("keeps a wrapped done notice's controls reachable in a minimum-height pane", async ({ page, isMobile }) => {
@@ -1184,15 +1294,16 @@ test("keeps a wrapped done notice's controls reachable in a minimum-height pane"
   const dismiss = toast.getByRole("button", { name: "Dismiss this notice" });
   await dismiss.focus();
   expect(await needsPane(page).evaluate((el) => el.scrollTop)).toBe(0);
-  const [btn, frame] = await Promise.all([dismiss.boundingBox(), needsPane(page).boundingBox()]);
-  expect(btn && frame).toBeTruthy();
-  expect(btn!.y).toBeGreaterThanOrEqual(frame!.y);
-  expect(btn!.y + btn!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
+  const btn = await dismiss.boundingBox();
+  const view = page.viewportSize()!;
+  expect(btn).toBeTruthy();
+  expect(btn!.y).toBeGreaterThanOrEqual(0);
+  expect(btn!.y + btn!.height).toBeLessThanOrEqual(view.height);
   await dismiss.press("Enter");
   await expect(toast).toBeHidden();
 });
 
-test("docks a done notice clear of the all-clear message, and hides it with the pane", async ({ page, isMobile }) => {
+test("floats a done notice clear of the all-clear message, and keeps it when Needs you collapses", async ({ page, isMobile }) => {
   const state = boardState(gateCards(1));
   await serveBoard(page, state);
   const push = await liveStream(page, state);
@@ -1215,5 +1326,6 @@ test("docks a done notice clear of the all-clear message, and hides it with the 
 
   if (isMobile) return;
   await page.getByRole("button", { name: "Collapse Needs you" }).click();
-  await expect(toast).toBeHidden();
+  await expect(toast).toBeVisible();
+  await docked(page, toast);
 });

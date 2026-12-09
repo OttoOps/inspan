@@ -9,7 +9,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import type { CardSend, KeptDraft, Notice } from "../store/store";
+import type { CardSend, KeptDraft } from "../store/store";
 import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
@@ -335,7 +335,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     const lost = !document.activeElement || document.activeElement === document.body;
     if ((was === "waiting" || was === "sending") && send?.phase !== was && owns.current && lost && !refocus.current) {
       const reply = send?.phase === "failed" ? root.current?.querySelector<HTMLElement>(".nc-act button") : null;
-      (reply ?? root.current)?.focus();
+      (reply ?? root.current)?.focus({ preventScroll: true });
       owns.current = false;
     }
     if (!send || send.phase === "failed") owns.current = false;
@@ -665,51 +665,6 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   );
 }
 
-function DoneToast({ notice, onDismiss }: { notice: Notice; onDismiss: (btn: HTMLButtonElement, id: number) => void }) {
-  const { id, text, seq } = notice;
-  const lead = notice.lead && text.startsWith(notice.lead) ? notice.lead : text;
-  const said = text.slice(lead.length).trim();
-  const store = useBoardStore();
-  const hover = useRef(false);
-  const focus = useRef(false);
-  const hold = (h: boolean, f: boolean) => {
-    const was = hover.current || focus.current;
-    hover.current = h;
-    focus.current = f;
-    if (was !== (h || f)) store.holdNotice(id, h || f);
-  };
-  useEffect(() => () => store.holdNotice(id, false), [store, id]);
-  return (
-    <p
-      className="nc-alert nc-toast is-done"
-      role="status"
-      onPointerEnter={() => hold(true, focus.current)}
-      onPointerLeave={() => hold(false, focus.current)}
-      onFocus={() => hold(hover.current, true)}
-      onBlur={(e) => hold(hover.current, e.currentTarget.contains(e.relatedTarget as Node | null))}
-    >
-      <span className="nc-toast-main">
-        <Icon name="clear" small />
-        <span key={seq} className="nc-alert-text">
-          {lead}
-          {said ? (
-            <>
-              {" "}
-              <span className="nc-toast-said">{said}</span>
-            </>
-          ) : null}
-        </span>
-      </span>
-      <span className="nc-toast-acts">
-        <a className="nc-toast-link" href="#activity">
-          Activity &amp; Settled
-        </a>
-        <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => onDismiss(e.currentTarget, id)} />
-      </span>
-    </p>
-  );
-}
-
 type Box = { x: number; y: number };
 
 const itemsOf = (root: Element | null | undefined) => [...(root?.querySelectorAll<HTMLElement>(":scope > .nc-item") ?? [])];
@@ -964,53 +919,6 @@ export function NeedsYou() {
     if (first) request(first.id);
   };
   const pane = useRef<HTMLDivElement>(null);
-  const [frame, setFrame] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const at = pane.current?.closest<HTMLElement>(".pane") ?? null;
-    if (at !== frame) setFrame(at);
-  });
-  const toasting = notices.some((n) => n.tone === "done");
-  const spacer = useRef<HTMLDivElement>(null);
-  const keep = useRef({ top: 0, dock: 0, skip: false });
-  const settle = (body: HTMLElement) => {
-    const k = keep.current;
-    const dock = body.parentElement?.querySelector<HTMLElement>(":scope > .nc-toast-dock")?.offsetHeight ?? 0;
-    const drop = Math.min(k.dock - dock, k.top - body.scrollTop);
-    k.dock = dock;
-    if (!body.clientHeight) return;
-    const tail = spacer.current;
-    if (!k.skip && tail && drop > 0 && body.scrollTop >= body.scrollHeight - body.clientHeight - 1) {
-      tail.style.height = `${tail.offsetHeight + drop}px`;
-      body.scrollTop += drop;
-    }
-    k.skip = false;
-    k.top = body.scrollTop;
-  };
-  useLayoutEffect(() => {
-    const body = pane.current?.closest<HTMLElement>(".pane-body");
-    if (body) settle(body);
-  });
-  useLayoutEffect(() => {
-    const body = pane.current?.closest<HTMLElement>(".pane-body");
-    const dock = body?.parentElement?.querySelector<HTMLElement>(":scope > .nc-toast-dock");
-    if (!body || !dock) return;
-    const watch = new ResizeObserver(() => settle(body));
-    watch.observe(dock);
-    return () => watch.disconnect();
-  }, [toasting, frame]);
-  useLayoutEffect(() => {
-    const body = pane.current?.closest<HTMLElement>(".pane-body");
-    if (!body) return;
-    const track = () => {
-      settle(body);
-      const t = spacer.current;
-      if (!t?.offsetHeight) return;
-      const below = t.getBoundingClientRect().bottom - (body.getBoundingClientRect().top + body.clientHeight);
-      if (below > 0) t.style.height = `${Math.max(0, t.offsetHeight - below)}px`;
-    };
-    body.addEventListener("scroll", track, { passive: true });
-    return () => body.removeEventListener("scroll", track);
-  }, [frame]);
   useLayoutEffect(() => {
     const to = land.current;
     if (to === null) return;
@@ -1101,7 +1009,6 @@ export function NeedsYou() {
     const note = btn.closest(".nc-alert");
     const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert:not(.sr)"));
     const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .nc-gone, .all-clear, .nc-none")) : null;
-    if (next) keep.current.skip = true;
     store.dismissNotice(id);
     next?.focus();
   };
@@ -1109,15 +1016,6 @@ export function NeedsYou() {
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(all.map((c) => c.id));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
-  const dock = (
-    <div className="nc-toast-dock">
-      {notices
-        .filter((n) => n.tone === "done")
-        .map((n) => (
-          <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
-        ))}
-    </div>
-  );
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
@@ -1234,8 +1132,6 @@ export function NeedsYou() {
         ) : null}
         {menu}
       </div>
-      <div ref={spacer} className="nc-spacer" aria-hidden="true" />
-      {toasting ? (frame ? createPortal(dock, frame) : dock) : null}
     </div>
   );
 }

@@ -19,6 +19,7 @@ import { fakeEventSources } from "../test/fakeEventSource";
 import { FullProvider } from "./FullMessage";
 import { GUARD_MS, IDLE_MS } from "./liveEdge";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { DoneToasts } from "../shell/DoneToasts";
 import { VoiceProvider } from "../voice/Voice";
 import { Dictation, MOVED, type ContextLike, type DictEnv } from "../voice/dictation";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
@@ -129,11 +130,13 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
           <VoiceProvider storage={null} dictation={opts.dictation}>
             <Summary />
             <Host />
+            <DoneToasts />
           </VoiceProvider>
         ) : (
           <>
             <Summary />
             <Host />
+            <DoneToasts />
           </>
         )}
       </FullProvider>
