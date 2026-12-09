@@ -53,7 +53,14 @@ export function cardKey(card: Pick<PlacedCard, "id" | "at" | "ticket" | "handle"
 export type LaunchStep = "retry" | "drop";
 
 export interface LaunchReply {
+  dropped?: unknown;
   launch?: { ok?: boolean; error?: string | null } | null;
+}
+
+export function launchAgainFailed(label: string, r: LaunchReply | null): string | null {
+  if (!r?.launch || r.launch.ok !== false) return null;
+  const why = r.launch.error || "no reason given";
+  return r.dropped ? `Dropped ${label}, but launching it again failed: ${why}` : `Could not launch ${label} again: ${why}`;
 }
 
 export type IssueStep = "launch" | "dismiss" | "restore";

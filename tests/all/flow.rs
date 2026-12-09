@@ -10729,7 +10729,7 @@ async fn a_retry_whose_slug_moves_during_its_preview_keeps_the_stuck_launch() {
     .await;
 
     let e = format!("{:#}", retried.unwrap_err());
-    assert!(e.contains("cannot retry widgets#11 yet: acme/widgets#11 now points at another issue"), "{e}");
+    assert!(e.contains("cannot retry widgets#11 yet: Cannot launch widgets#11: acme/widgets#11 now points"), "{e}");
     assert_eq!(pending_launch_id(&h, "widgets#11"), id, "the stuck launch and its Retry stay");
     assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
 }
@@ -10785,6 +10785,68 @@ async fn a_retry_whose_slug_moves_while_t3_finds_its_project_keeps_the_stuck_lau
     assert!(e.contains("cannot retry widgets#11 yet: Cannot launch widgets#11: acme/widgets#11 now points"), "{e}");
     assert_eq!(pending_launch_id(&h, "widgets#11"), id, "the stuck launch and its Retry stay");
     assert_eq!(titles(&h).len(), 1, "{:?}", titles(&h));
+}
+
+#[tokio::test]
+async fn a_launch_of_a_retrys_label_waits_while_the_retry_reads_its_issue() {
+    let h = flowing(2);
+    issue(&h, REPO, 11, &[FLOW], 1);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    let id = pending_launch_id(&h, "widgets#11");
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+
+    let (retried, ()) = within("the retry", async {
+        tokio::join!(h.app.wf.retry_launch("widgets#11", &id), async {
+            gate.arrived().await;
+            h.app.wf.drop_launch("widgets#11", &id).await.unwrap();
+            let other = h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#11' })").await;
+            assert!(err_text(&other).contains("widgets#11 is launching now"), "{}", other.text);
+            gate.release();
+        })
+    })
+    .await;
+
+    let e = format!("{:#}", retried.unwrap_err());
+    assert!(e.contains("no pending launch \"widgets#11\""), "{e}");
+    let again = result(&h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#11' })").await);
+    assert_eq!(again["ok"], true, "the retry's hold ends with it: {again}");
+}
+
+#[tokio::test]
+async fn a_flow_launch_of_a_retrys_label_defers_instead_of_skipping_the_issue() {
+    let h = flowing(2);
+    issue(&h, REPO, 11, &[FLOW], 1);
+    let picked = next(&h).await;
+    let card = picked["picked"][0]["card"].as_str().unwrap_or_else(|| panic!("no card: {picked}")).to_string();
+    h.app.wf.answer(&card, "launch").await.unwrap();
+    let id = pending_launch_id(&h, "widgets#11");
+    let auto = json!({
+        "maxTicketsTotal": 8,
+        "flow": {"repos": [REPO, TOOLS], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "auto"},
+    });
+    std::fs::write(h.dir.path().join("inspan-config.json"), auto.to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+
+    let (retried, ()) = within("the retry", async {
+        tokio::join!(h.app.wf.retry_launch("widgets#11", &id), async {
+            gate.arrived().await;
+            h.app.wf.drop_launch("widgets#11", &id).await.unwrap();
+            let r = next(&h).await;
+            assert_ne!(r["picked"][0]["launched"]["ok"], true, "{r}");
+            gate.release();
+        })
+    })
+    .await;
+
+    assert!(retried.is_err());
+    assert!(labels(&flow(&h).await["skipped"]).is_empty());
+    let r = next(&h).await;
+    assert_eq!(r["picked"][0]["launched"]["ok"], true, "{r}");
 }
 
 #[tokio::test]

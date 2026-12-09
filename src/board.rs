@@ -26,8 +26,8 @@ use crate::pools::{HeldPick, Picked};
 use crate::reconcile::{CardPr, card_pr};
 use crate::slots::{self, Caps, REPO_CONFIG_FILE};
 use crate::store::{
-    AfterLaunch, AskLaunch, BoardContext, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending, PendingLaunch,
-    PickHold, ScratchLaunch, UnsentBrief,
+    AfterLaunch, AskLaunch, BoardContext, DroppedLaunch, Identity, LaunchAfter, LaunchStage, Link, LinkPr, Pending,
+    PendingLaunch, PickHold, ScratchLaunch, UnsentBrief,
 };
 use crate::t3::{BoxFut, truncate_chars};
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
@@ -1023,20 +1023,78 @@ pub(crate) struct Prelaunch<'a> {
     claim: Option<LaunchClaim<'a>>,
     epic: Option<EpicLaunch>,
     flow: bool,
-    restore: Option<Pending>,
+    swap: Option<&'a Swap>,
 }
 
 impl<'a> Prelaunch<'a> {
     pub(crate) fn new(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: false, restore: None }
+        Prelaunch { claim, epic, flow: false, swap: None }
     }
 
     pub(crate) fn flow(claim: Option<LaunchClaim<'a>>, epic: Option<EpicLaunch>) -> Prelaunch<'a> {
-        Prelaunch { claim, epic, flow: true, restore: None }
+        Prelaunch { claim, epic, flow: true, swap: None }
     }
 
-    pub(crate) fn restoring(self, row: Pending) -> Prelaunch<'a> {
-        Prelaunch { restore: Some(row), ..self }
+    pub(crate) fn swapping(self, swap: &'a Swap) -> Prelaunch<'a> {
+        Prelaunch { swap: Some(swap), ..self }
+    }
+
+    fn own(&self) -> Own<'a> {
+        Own { claim: self.claim.as_ref().map(|c| c.id), swap: self.swap }
+    }
+}
+
+pub(crate) struct Swap {
+    stuck: Pending,
+    dropped: std::sync::OnceLock<DroppedLaunch>,
+}
+
+impl Swap {
+    pub(crate) fn new(stuck: Pending) -> Swap {
+        Swap { stuck, dropped: std::sync::OnceLock::new() }
+    }
+
+    pub(crate) fn stuck(&self) -> &Pending {
+        &self.stuck
+    }
+
+    pub(crate) fn into_dropped(self) -> Option<DroppedLaunch> {
+        self.dropped.into_inner()
+    }
+}
+
+pub(crate) struct SwapHold<'a> {
+    wf: &'a Wf,
+    swap: &'a Swap,
+}
+
+impl Drop for SwapHold<'_> {
+    fn drop(&mut self) {
+        if self.swap.dropped.get().is_none() {
+            self.wf.launching_set().remove(&board_launch_key(&self.swap.stuck.label));
+        }
+    }
+}
+
+enum Unreserved {
+    Full(String),
+    Launching(String),
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Own<'a> {
+    claim: Option<u64>,
+    swap: Option<&'a Swap>,
+}
+
+impl Own<'_> {
+    fn claims(&self) -> &[u64] {
+        self.claim.as_slice()
+    }
+
+    fn swaps(&self, p: &Pending) -> bool {
+        self.swap
+            .is_some_and(|s| p.parent == s.stuck.parent && p.label == s.stuck.label && p.launch_id == s.stuck.launch_id)
     }
 }
 
@@ -2557,13 +2615,7 @@ impl Wf {
         Ok(rows)
     }
 
-    fn ensure_not_on_board(
-        &self,
-        label: &str,
-        issue: Option<&str>,
-        node: Option<&str>,
-        own: Option<u64>,
-    ) -> Result<()> {
+    fn ensure_not_on_board(&self, label: &str, issue: Option<&str>, node: Option<&str>, own: Own<'_>) -> Result<()> {
         let same = |l: &str, i: Option<&str>| match (issue, i) {
             (Some(a), Some(b)) => self.same_issue_slug(a, b),
             _ => l == label || issue.is_some_and(|a| self.same_issue_slug(a, l)),
@@ -2577,13 +2629,14 @@ impl Wf {
         let pending = self.store.pending_all()?;
         if let Some(p) = pending.iter().find(|p| {
             p.parent == BOARD
+                && !own.swaps(p)
                 && same(&p.label, p.identity.issue.as_deref())
                 && !elsewhere(p.identity.issue_node.as_deref())
         }) {
             bail!("{} was launched and has not joined yet; the board reports it if it never does", p.label);
         }
         if let Some(c) = self
-            .claimed_launches(own.as_slice())
+            .claimed_launches(own.claims())
             .into_iter()
             .find(|c| same(&c.label, Some(&c.issue)) && !elsewhere(c.node.as_deref()))
         {
@@ -2592,7 +2645,7 @@ impl Wf {
         Ok(())
     }
 
-    fn ensure_jira_not_in_project(&self, issue: &Issue, project_id: &str) -> Result<()> {
+    fn ensure_jira_not_in_project(&self, issue: &Issue, project_id: &str, own: Own<'_>) -> Result<()> {
         if issue.tracker != Tracker::Jira {
             return Ok(());
         }
@@ -2613,7 +2666,7 @@ impl Wf {
         }
         let pending = self.store.pending_all()?;
         if let Some(p) = pending.iter().find(|p| {
-            if p.parent != BOARD {
+            if p.parent != BOARD || own.swaps(p) {
                 return false;
             }
             let live = p.thread.as_deref().and_then(|t| self.live_of(t));
@@ -3184,7 +3237,8 @@ impl Wf {
     }
 
     pub(crate) fn launch_taken(&self, raw: &str, node: Option<&str>) -> bool {
-        parse_issue(raw).is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), node, None).is_err())
+        parse_issue(raw)
+            .is_some_and(|i| self.ensure_not_on_board(&i.label(), Some(&i.slug()), node, Own::default()).is_err())
     }
 
     pub(crate) async fn claim_launch(&self, raw: &str, node: Option<&str>) -> Result<Option<LaunchClaim<'_>>> {
@@ -3192,10 +3246,10 @@ impl Wf {
         if issue.github_parts().is_none() || !self.epic_preview_on() {
             return Ok(None);
         }
-        self.ticket_cap_full_rechecked(None).await?;
+        self.ticket_cap_full_rechecked(Own::default()).await?;
         let _g = self.lock.lock().await;
-        if self.ensure_not_on_board(&issue.label(), Some(&issue.slug()), node, None).is_err()
-            || self.ticket_cap_full(None)?.is_some()
+        if self.ensure_not_on_board(&issue.label(), Some(&issue.slug()), node, Own::default()).is_err()
+            || self.ticket_cap_full(Own::default())?.is_some()
         {
             return Ok(None);
         }
@@ -3269,7 +3323,7 @@ impl Wf {
     ) -> Result<(Value, Option<LaunchSteps<'_>>)> {
         let started = std::time::Instant::now();
         tracing::info!(issue = %a.issue, "launch of {} starting", a.issue);
-        let own = pre.claim.as_ref().map(|c| c.id);
+        let own = pre.own();
         let issue = parse_issue(&a.issue).ok_or_else(|| {
             anyhow!(
                 "{:?} is not a supported issue reference; use a GitHub issue (<owner>/<repo>#<n> or URL), a GitLab issue URL (https://<host>/<group>/<project>/-/issues/<n>), or a Jira key/URL (PROJ-123 or https://<host>/browse/PROJ-123)",
@@ -3282,7 +3336,7 @@ impl Wf {
             ..checked_identity("launchTicket", None, a.parent_issue.as_deref(), a.part.as_deref())?
         };
         self.ensure_not_on_board(&issue.label(), identity.issue.as_deref(), identity.issue_node.as_deref(), own)?;
-        let err_label = if self.open_labels()?.contains(&issue.label()) { issue.slug() } else { issue.label() };
+        let err_label = if self.open_labels(own)?.contains(&issue.label()) { issue.slug() } else { issue.label() };
         let full = if pre.flow { self.ticket_cap_full(own)? } else { self.ticket_cap_full_rechecked(own).await? };
         if let Some(full) = full {
             return self.at_ticket_cap(&err_label, &full).map(|v| (v, None));
@@ -3317,7 +3371,7 @@ impl Wf {
             }
         };
         let project_id = project["id"].as_str().unwrap_or_default().to_string();
-        self.ensure_jira_not_in_project(&issue, &project_id)?;
+        self.ensure_jira_not_in_project(&issue, &project_id, own)?;
         let workspace_root = project["workspaceRoot"].as_str().filter(|s| !s.is_empty());
         let repo = match identity_repo(&project) {
             Some(r) => Some(r),
@@ -3339,19 +3393,11 @@ impl Wf {
             && let Some(why) = self.node_left_slug(&issue.slug(), node).await
         {
             tracing::warn!(label = %err_label, "launch of {err_label} stopped: {why}; retryable");
-            let restored = match &pre.restore {
-                Some(row) => {
-                    let _g = self.lock.lock().await;
-                    self.store.pending_restore(row)?
-                }
-                None => false,
-            };
             return Ok((
                 json!({
                     "ok": false,
                     "retryable": true,
                     "nodeMoved": true,
-                    "restored": restored,
                     "label": err_label,
                     "error": format!("Cannot launch {err_label}: {why} since it was picked, so nothing launched"),
                 }),
@@ -3372,7 +3418,11 @@ impl Wf {
             .await?
         {
             Ok(reserved) => reserved,
-            Err(full) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
+            Err(Unreserved::Full(full)) => return self.at_ticket_cap(&err_label, &full).map(|v| (v, None)),
+            Err(Unreserved::Launching(busy)) => {
+                tracing::info!(label = %err_label, "launch of {err_label} waits: {busy}");
+                return Ok((json!({"ok": false, "retryable": true, "label": err_label, "error": busy}), None));
+            }
         };
         let title = match nonempty(a.title) {
             Some(t) => {
@@ -3494,13 +3544,14 @@ impl Wf {
                 None,
                 &Identity::default(),
                 resolved.profile.as_deref(),
-                None,
+                Own::default(),
                 false,
             )
             .await?
         {
             Ok(reserved) => reserved,
-            Err(full) => return self.at_ticket_cap(&base, &full),
+            Err(Unreserved::Full(full)) => return self.at_ticket_cap(&base, &full),
+            Err(Unreserved::Launching(busy)) => bail!(busy),
         };
         let message = dispatch_brief(request, &label, resolved.profile.as_deref(), &launch_id);
         let caller = caller.filter(|c| !c.is_empty());
@@ -3577,24 +3628,26 @@ impl Wf {
         Ok(taken)
     }
 
-    fn open_labels(&self) -> Result<std::collections::HashSet<String>> {
+    fn open_labels(&self, own: Own<'_>) -> Result<std::collections::HashSet<String>> {
         let mut open: std::collections::HashSet<String> =
             self.store.children(BOARD, true)?.into_iter().map(|l| l.label).collect();
-        open.extend(self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD).map(|p| p.label));
+        open.extend(
+            self.store.pending_all()?.into_iter().filter(|p| p.parent == BOARD && !own.swaps(p)).map(|p| p.label),
+        );
         Ok(open)
     }
 
-    fn open_ticket_count_but(&self, own: Option<u64>) -> Result<usize> {
+    fn open_ticket_count_but(&self, own: Own<'_>) -> Result<usize> {
         Ok(self.slot_counts_with(own, &self.run_watch()?)?.open)
     }
 
-    pub(crate) fn slot_counts_with(&self, own: Option<u64>, watch: &RunWatch) -> Result<SlotCounts> {
+    pub(crate) fn slot_counts_with(&self, own: Own<'_>, watch: &RunWatch) -> Result<SlotCounts> {
         let links = self.store.children(BOARD, true)?;
         let open: std::collections::HashSet<String> = links.iter().map(|l| l.child.clone()).collect();
         let all_pending = self.store.pending_all()?;
         let pending: Vec<&Pending> = all_pending
             .iter()
-            .filter(|p| p.parent == BOARD && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
+            .filter(|p| p.parent == BOARD && !own.swaps(p) && !p.thread.as_ref().is_some_and(|t| open.contains(t)))
             .collect();
         let holds = |c: &Claimed, held: &Identity| {
             held.issue.as_deref().is_some_and(|i| self.same_issue_slug(i, &c.issue))
@@ -3602,7 +3655,7 @@ impl Wf {
         };
         let held =
             |c: &Claimed| links.iter().any(|l| holds(c, &l.identity)) || pending.iter().any(|p| holds(c, &p.identity));
-        let claimed = self.claimed_launches(own.as_slice()).iter().filter(|c| !held(c)).count();
+        let claimed = self.claimed_launches(own.claims()).iter().filter(|c| !held(c)).count();
         let (mut tickets, mut active) = (0, 0);
         for l in &links {
             if self.watches_run(l, watch) {
@@ -3630,7 +3683,7 @@ impl Wf {
     }
 
     pub(crate) fn slot_counts(&self) -> Result<SlotCounts> {
-        self.slot_counts_with(None, &self.run_watch()?)
+        self.slot_counts_with(Own::default(), &self.run_watch()?)
     }
 
     pub(crate) fn flow_room_with(&self, watch: &RunWatch) -> Result<usize> {
@@ -3642,7 +3695,7 @@ impl Wf {
     }
 
     fn flow_room_under(&self, cfg: &Config, watch: &RunWatch) -> Result<usize> {
-        let c = self.slot_counts_with(None, watch)?;
+        let c = self.slot_counts_with(Own::default(), watch)?;
         Ok(cfg.max_tickets_total.saturating_sub(c.open).min(cfg.active_work_cap().saturating_sub(c.active)))
     }
 
@@ -3651,13 +3704,13 @@ impl Wf {
     }
 
     pub(crate) fn flow_cap_full(&self) -> Result<Option<String>> {
-        match self.ticket_cap_full(None)? {
+        match self.ticket_cap_full(Own::default())? {
             Some(full) => Ok(Some(full)),
-            None => self.active_work_full(None),
+            None => self.active_work_full(Own::default()),
         }
     }
 
-    fn active_work_full(&self, own: Option<u64>) -> Result<Option<String>> {
+    fn active_work_full(&self, own: Own<'_>) -> Result<Option<String>> {
         let cap = self.config().active_work_cap();
         let used = self.slot_counts_with(own, &self.run_watch()?)?.active;
         Ok((used >= cap).then(|| {
@@ -3666,7 +3719,7 @@ impl Wf {
         }))
     }
 
-    pub(crate) fn ticket_cap_full(&self, own: Option<u64>) -> Result<Option<String>> {
+    pub(crate) fn ticket_cap_full(&self, own: Own<'_>) -> Result<Option<String>> {
         let cap = self.config().max_tickets_total;
         let running = self.open_ticket_count_but(own)?;
         Ok((running >= cap).then(|| {
@@ -3675,7 +3728,7 @@ impl Wf {
         }))
     }
 
-    pub(crate) async fn ticket_cap_full_rechecked(&self, own: Option<u64>) -> Result<Option<String>> {
+    pub(crate) async fn ticket_cap_full_rechecked(&self, own: Own<'_>) -> Result<Option<String>> {
         if self.ticket_cap_full(own)?.is_none() {
             return Ok(None);
         }
@@ -3699,19 +3752,19 @@ impl Wf {
         issue: Option<&Issue>,
         identity: &Identity,
         profile: Option<&str>,
-        own: Option<u64>,
+        own: Own<'_>,
         flow: bool,
-    ) -> Result<std::result::Result<(String, String), String>> {
+    ) -> Result<std::result::Result<(String, String), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         if !flow {
             self.recheck_watcher_slugs().await;
         }
         let _g = self.lock.lock().await;
         if let Some(full) = self.ticket_cap_full(own)? {
-            return Ok(Err(full));
+            return Ok(Err(Unreserved::Full(full)));
         }
         if flow && let Some(full) = self.active_work_full(own)? {
-            return Ok(Err(full));
+            return Ok(Err(Unreserved::Full(full)));
         }
         let label = if suffix {
             let taken = self.board_labels()?;
@@ -3722,9 +3775,9 @@ impl Wf {
         } else {
             self.ensure_not_on_board(wanted, identity.issue.as_deref(), identity.issue_node.as_deref(), own)?;
             if let (Some(iss), Some(pid)) = (issue, project) {
-                self.ensure_jira_not_in_project(iss, pid)?;
+                self.ensure_jira_not_in_project(iss, pid, own)?;
             }
-            let open = self.open_labels()?;
+            let open = self.open_labels(own)?;
             if !open.contains(wanted) {
                 wanted.to_string()
             } else if let Some(iss) = issue {
@@ -3742,8 +3795,16 @@ impl Wf {
                 bail!("{wanted} is already on the board; close or finish it before launching it again");
             }
         };
+        let held = own.swap.is_some_and(|s| s.stuck.label == label);
+        if !held && self.launching_set().contains(&board_launch_key(&label)) {
+            let busy = format!("{label} is launching now; it shows on the board once it launches");
+            if flow {
+                return Ok(Err(Unreserved::Launching(busy)));
+            }
+            bail!(busy);
+        }
         let launch_id = random_id();
-        self.store.pending_put(&Pending {
+        let row = Pending {
             parent: BOARD.into(),
             label: label.clone(),
             role: "ticket".into(),
@@ -3764,9 +3825,19 @@ impl Wf {
             },
             launch_id: Some(launch_id.clone()),
             profile: profile.map(String::from),
-        })?;
+        };
+        match own.swap {
+            Some(swap) => {
+                let dropped = self.swap_stuck(&swap.stuck, &row)?;
+                if swap.stuck.label != label {
+                    self.launching_set().remove(&board_launch_key(&swap.stuck.label));
+                }
+                let _ = swap.dropped.set(dropped);
+            }
+            None => self.store.pending_put(&row)?,
+        }
         self.launching_set().insert(board_launch_key(&label));
-        if let Some(id) = own {
+        if let Some(id) = own.claim {
             self.unclaim(id);
         }
         drop(_g);
@@ -3959,6 +4030,21 @@ impl Wf {
         Ok(())
     }
 
+    pub(crate) async fn hold_stuck<'a>(&'a self, swap: &'a Swap) -> Result<SwapHold<'a>> {
+        let _g = self.lock.lock().await;
+        let stuck = &swap.stuck;
+        let own = Own { claim: None, swap: Some(swap) };
+        let still = self.store.pending_all()?.iter().any(|p| own.swaps(p));
+        if !still {
+            let launch_id = stuck.launch_id.as_deref().unwrap_or_default();
+            bail!("no pending launch {:?} with launch id {launch_id} on the board", stuck.label);
+        }
+        if !self.launching_set().insert(board_launch_key(&stuck.label)) {
+            bail!("{} is launching now; it shows on the board once it launches", stuck.label);
+        }
+        Ok(SwapHold { wf: self, swap })
+    }
+
     pub(crate) fn launch_in_flight(&self, label: &str) -> bool {
         self.launching_set().contains(&board_launch_key(label))
     }
@@ -4013,8 +4099,8 @@ impl Wf {
             let left = self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &q.after).await;
             self.launch_steps_done(&q.label, &thread, &left);
         }
-        for (p, _busy) in resend {
-            self.resend_launch(p).await;
+        for (p, busy) in resend {
+            self.resend_launch(p, busy).await;
         }
         let asks: Vec<(AskLaunch, Launching<'_>)> = self
             .store
@@ -4092,7 +4178,7 @@ impl Wf {
         }
     }
 
-    async fn resend_launch(&self, p: Pending) {
+    async fn resend_launch(&self, p: Pending, busy: Launching<'_>) {
         let label = p.label.as_str();
         let request_id = p.launch.client_request_id.clone().unwrap_or_default();
         tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
@@ -4117,6 +4203,7 @@ impl Wf {
                 if let Err(e) = self.bind_launched(label, &request_id, &project_id, &thread, link.as_deref()).await {
                     tracing::warn!(label, "launch of {label}: recording thread {thread} failed: {e:#}");
                 }
+                drop(busy);
                 if let Some(after) = &p.launch.after {
                     let left = self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
                     self.launch_steps_done(label, &thread, &left);

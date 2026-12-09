@@ -91,6 +91,69 @@ CREATE TABLE IF NOT EXISTS board_layouts (
   kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (kind, id));
 "#;
 
+fn ensure_not_joined(c: &Connection, parent: &str, label: &str) -> Result<()> {
+    let joined: Option<String> = c
+        .query_row(
+            "SELECT child FROM links WHERE parent = ?1 AND closed = 0 AND json_extract(data, '$.label') = ?2 LIMIT 1",
+            params![parent, label],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(child) = joined {
+        bail!(
+            "{label} already joined {parent} as {child}, so it is not stuck; inspan keeps resending its launch \
+             until T3 confirms it"
+        );
+    }
+    Ok(())
+}
+
+fn drop_pending_in(
+    tx: &rusqlite::Transaction,
+    board: &str,
+    seen: &Pending,
+    note: &str,
+    at: &str,
+) -> Result<Option<DroppedLaunch>> {
+    let (parent, label) = (seen.parent.as_str(), seen.label.as_str());
+    let raw: Option<String> = tx
+        .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| r.get(0))
+        .optional()?;
+    let Some(raw) = raw else { return Ok(None) };
+    let pending: Pending = serde_json::from_str(&raw)?;
+    if pending.at != seen.at || pending.launch_id != seen.launch_id || pending.thread != seen.thread {
+        return Ok(None);
+    }
+    ensure_not_joined(tx, parent, label)?;
+    tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
+    let mut picks = Vec::new();
+    if let Some(h) = &pending.launch.pick
+        && rollback_pick(tx, h.seq, &h.pool, &h.debit)?
+    {
+        picks.push(h.seq);
+    }
+    let mut cards = Vec::new();
+    if parent == board {
+        let ids: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM waiting
+                 WHERE owner = ?1 AND resolved_at IS NULL AND from_label = ?2
+                   AND json_extract(data, '$.kind') = 'report'
+                   AND (json_extract(data, '$.ticket') IS NULL OR json_extract(data, '$.ticket') = ?3)",
+            )?;
+            st.query_map(params![board, label, pending.thread], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        for id in ids {
+            tx.execute(
+                "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND id = ?2 AND resolved_at IS NULL",
+                params![board, id, at, note],
+            )?;
+            cards.push(id);
+        }
+    }
+    Ok(Some(DroppedLaunch { pending, picks, cards }))
+}
+
 fn retire_pending(
     tx: &rusqlite::Transaction,
     parent: &str,
@@ -1447,17 +1510,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn pending_restore(&self, p: &Pending) -> Result<bool> {
-        let data = serde_json::to_string(p)?;
-        let added = self.with(|c| {
-            c.execute(
-                "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3) ON CONFLICT (parent, label) DO NOTHING",
-                params![p.parent, p.label, data],
-            )
-        })?;
-        Ok(added == 1)
-    }
-
     pub fn pending_mark_nudged(&self, parent: &str, label: &str, at: &str) -> Result<bool> {
         Ok(self.with(|c| {
             c.execute(
@@ -1524,60 +1576,39 @@ impl Store {
     }
 
     pub fn pending_drop(&self, board: &str, seen: &Pending, note: &str, at: &str) -> Result<Option<DroppedLaunch>> {
-        let (parent, label) = (seen.parent.as_str(), seen.label.as_str());
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw: Option<String> = tx
-            .query_row("SELECT data FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        let Some(raw) = raw else { return Ok(None) };
-        let pending: Pending = serde_json::from_str(&raw)?;
-        if pending.at != seen.at || pending.launch_id != seen.launch_id || pending.thread != seen.thread {
-            return Ok(None);
+        let dropped = drop_pending_in(&tx, board, seen, note, at)?;
+        if dropped.is_some() {
+            self.commit(tx)?;
         }
-        let joined: Option<String> = tx
-            .query_row(
-                "SELECT child FROM links WHERE parent = ?1 AND closed = 0 AND json_extract(data, '$.label') = ?2 LIMIT 1",
-                params![parent, label],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(child) = joined {
-            bail!(
-                "{label} already joined {parent} as {child}, so it is not stuck; inspan keeps resending its launch \
-                 until T3 confirms it"
-            );
-        }
-        tx.execute("DELETE FROM pending WHERE parent = ?1 AND label = ?2", params![parent, label])?;
-        let mut picks = Vec::new();
-        if let Some(h) = &pending.launch.pick
-            && rollback_pick(&tx, h.seq, &h.pool, &h.debit)?
-        {
-            picks.push(h.seq);
-        }
-        let mut cards = Vec::new();
-        if parent == board {
-            let ids: Vec<String> = {
-                let mut st = tx.prepare(
-                    "SELECT id FROM waiting
-                     WHERE owner = ?1 AND resolved_at IS NULL AND from_label = ?2
-                       AND json_extract(data, '$.kind') = 'report'
-                       AND (json_extract(data, '$.ticket') IS NULL OR json_extract(data, '$.ticket') = ?3)",
-                )?;
-                st.query_map(params![board, label, pending.thread], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
-            };
-            for id in ids {
-                tx.execute(
-                    "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND id = ?2 AND resolved_at IS NULL",
-                    params![board, id, at, note],
-                )?;
-                cards.push(id);
-            }
-        }
+        Ok(dropped)
+    }
+
+    pub fn pending_swap(
+        &self,
+        board: &str,
+        seen: &Pending,
+        new: &Pending,
+        note: &str,
+        at: &str,
+    ) -> Result<Option<DroppedLaunch>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(dropped) = drop_pending_in(&tx, board, seen, note, at)? else { return Ok(None) };
+        tx.execute(
+            "INSERT INTO pending (parent, label, data) VALUES (?1, ?2, ?3)",
+            params![new.parent, new.label, serde_json::to_string(new)?],
+        )?;
         self.commit(tx)?;
-        Ok(Some(DroppedLaunch { pending, picks, cards }))
+        Ok(Some(dropped))
+    }
+
+    pub fn pending_joined(&self, parent: &str, label: &str) -> Result<()> {
+        let conn = self.lock();
+        let out = ensure_not_joined(&conn, parent, label);
+        self.crashed();
+        out
     }
 
     pub fn pending_all(&self) -> Result<Vec<Pending>> {

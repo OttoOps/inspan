@@ -325,10 +325,15 @@ describe("Issues in progress pane", () => {
     await settle();
     expect(screen.getByRole("status")).toHaveTextContent("Dropped widgets#9's launch. Its slot is free.");
 
-    vi.mocked(api.pendingLaunch).mockResolvedValueOnce({ launch: { ok: false, error: "no free slot" } });
+    vi.mocked(api.pendingLaunch).mockResolvedValueOnce({ dropped: null, launch: { ok: false, error: "no free slot" } });
     await user.click(within(stuck).getByRole("button", { name: "Retry the launch of widgets#8" }));
     await settle();
-    expect(screen.getByRole("alert")).toHaveTextContent("Dropped widgets#8, but launching it again failed: no free slot");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not launch widgets#8 again: no free slot");
+
+    vi.mocked(api.pendingLaunch).mockResolvedValueOnce({ dropped: { label: "widgets#8" }, launch: { ok: false, error: "T3 refused" } });
+    await user.click(within(stuck).getByRole("button", { name: "Retry the launch of widgets#8" }));
+    await settle();
+    expect(screen.getByRole("alert")).toHaveTextContent("Dropped widgets#8, but launching it again failed: T3 refused");
   });
 
   it("inspects a ticket from its title, a worker, or its pull request chip", async () => {

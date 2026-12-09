@@ -5,7 +5,7 @@ use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::board::LaunchArgs;
+use crate::board::{LaunchArgs, Own};
 use crate::flow::{FlowView, OPT_IN_UNCOVERED};
 use crate::issues::{FlowLabelEdit, OptInOutcome, flow_issue_target};
 use crate::wf::Wf;
@@ -252,10 +252,10 @@ impl Wf {
             };
             let still_full = full
                 && if rechecked {
-                    self.ticket_cap_full(None).ok().flatten().is_some()
+                    self.ticket_cap_full(Own::default()).ok().flatten().is_some()
                 } else {
                     rechecked = true;
-                    self.ticket_cap_full_rechecked(None).await.ok().flatten().is_some()
+                    self.ticket_cap_full_rechecked(Own::default()).await.ok().flatten().is_some()
                 };
             if still_full {
                 out.push(BulkFlowResult::failed(issue, "error", AT_CAP.into()));
