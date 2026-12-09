@@ -23,6 +23,7 @@ import { lazyPart, PartGuard } from "./lazy";
 import { settingsWaiting } from "../settings/stashKey";
 import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
+import { DoneToasts } from "./DoneToasts";
 import { useBackStep } from "./backStep";
 import { CardGo, GoCheck, HELD_SAID, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
@@ -136,6 +137,15 @@ const LIVE_CARD = "article.nc[data-card]";
 
 function shownCard(el: Element | null): el is HTMLElement {
   return el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [aria-hidden='true']");
+}
+
+function landIn(view: ViewId) {
+  const main = document.getElementById(`view-${view}`);
+  if (!main) return;
+  const stop = firstRow(main);
+  if (stop) return focusStop(rowOpener(stop) ?? stop);
+  const body = main.querySelector<HTMLElement>(".pane-body");
+  if (body) focusStop(body);
 }
 
 const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> = {
@@ -316,14 +326,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   useEffect(() => {
     if (!landFocus.current) return;
     landFocus.current = false;
-    const frame = requestAnimationFrame(() => {
-      const main = document.getElementById(`view-${view}`);
-      if (!main) return;
-      const stop = firstRow(main);
-      if (stop) return focusStop(rowOpener(stop) ?? stop);
-      const body = main.querySelector<HTMLElement>(".pane-body");
-      if (body) focusStop(body);
-    });
+    const frame = requestAnimationFrame(() => landIn(view));
     return () => cancelAnimationFrame(frame);
   }, [view]);
 
@@ -586,6 +589,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
             </PartGuard>
           )}
         </main>
+        <DoneToasts onActivity={() => (view === "activity" ? landIn(view) : goView("activity", true))} />
         <PartGuard name="Details">
           <Suspense fallback={null}>{inspectorSeen ? <InspectorDrawer onGoToCard={goToCard} /> : null}</Suspense>
         </PartGuard>

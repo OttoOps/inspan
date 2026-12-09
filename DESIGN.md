@@ -241,7 +241,7 @@ The board is structured as a full-bleed operational shell paired with a `1640px`
 The Inspan board relies on flat architectural tonal layering rather than drop-shadow depth.
 
 - **Grounded Surfaces (Elevation 0):** The canvas (`#0c1017`), telemetry strip (`#101621`), panels (`#121822`), group headers and inset bars (`#161e2b`), and decision cards (`#1d170c` / `#241214` / `#0f1d16`) sit flush with zero box-shadows, separated cleanly by tonal steps, `1px` hairlines, and `2px` panel header rules.
-- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.toast` confirmations (`z-index: 80`). Floating surfaces carry `--shadow-pop`: `0 12px 32px rgba(0, 0, 0, 0.45)` in dark mode and `0 12px 28px rgba(15, 23, 42, 0.14)` in light mode.
+- **Floating Layers (Elevation 1):** Shadows appear exclusively when an element detaches above the workspace plane - specifically the `360px` pool routing `.popover` (`z-index: 50`), `460px` right-edge slide-over `.drawer` overlays (`z-index: 60`), native `<dialog>` shortcuts modal, and bottom-center `.nc-toast-dock` confirmations (`z-index: 50`, beneath the drawer scrims). Floating surfaces carry `--shadow-pop`: `0 12px 32px rgba(0, 0, 0, 0.45)` in dark mode and `0 12px 28px rgba(15, 23, 42, 0.14)` in light mode.
 - **Modal Scrims:** Drawers dim the underlying workspace with `rgba(6, 9, 14, 0.45)` (`.backdrop`, `z-index: 55`), while native modal dialogs use `rgba(6, 9, 14, 0.55)`.
 
 ## Shapes

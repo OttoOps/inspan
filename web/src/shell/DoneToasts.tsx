@@ -1,0 +1,85 @@
+import { useEffect, useRef } from "react";
+import { Icon } from "../layout/icons";
+import { IconButton } from "../layout/IconButton";
+import { useBoard, useBoardStore } from "../store/react";
+import type { Notice } from "../store/store";
+import "../panes/needs.css";
+import "./toast.css";
+
+function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismiss: (btn: HTMLButtonElement, id: number, pointer: boolean) => void; onActivity?: () => void }) {
+  const { id, text, seq } = notice;
+  const lead = notice.lead && text.startsWith(notice.lead) ? notice.lead : text;
+  const said = text.slice(lead.length).trim();
+  const store = useBoardStore();
+  const hover = useRef(false);
+  const focus = useRef(false);
+  const hold = (h: boolean, f: boolean) => {
+    const was = hover.current || focus.current;
+    hover.current = h;
+    focus.current = f;
+    if (was !== (h || f)) store.holdNotice(id, h || f);
+  };
+  useEffect(() => () => store.holdNotice(id, false), [store, id]);
+  return (
+    <p
+      className="nc-alert nc-toast is-done"
+      role="status"
+      onPointerEnter={() => hold(true, focus.current)}
+      onPointerLeave={() => hold(false, focus.current)}
+      onFocus={() => hold(hover.current, true)}
+      onBlur={(e) => hold(hover.current, e.currentTarget.contains(e.relatedTarget as Node | null))}
+    >
+      <span className="nc-toast-main">
+        <Icon name="clear" small />
+        <span key={seq} className="nc-alert-text">
+          {lead}
+          {said ? (
+            <>
+              {" "}
+              <span className="nc-toast-said">{said}</span>
+            </>
+          ) : null}
+        </span>
+      </span>
+      <span className="nc-toast-acts">
+        <a
+          className="nc-toast-link"
+          href="#activity"
+          onClick={(e) => {
+            if (!onActivity || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            onActivity();
+          }}
+        >
+          Activity &amp; Settled
+        </a>
+        <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => onDismiss(e.currentTarget, id, e.detail > 0)} />
+      </span>
+    </p>
+  );
+}
+
+const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !el.closest("[hidden]")) ? el : null);
+
+export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
+  const store = useBoardStore();
+  const done = useBoard((s) => s.notices).filter((n) => n.tone === "done");
+  if (!done.length) return null;
+  const dismiss = (btn: HTMLButtonElement, id: number, pointer: boolean) => {
+    const next =
+      btn === document.activeElement
+        ? (shown(document.querySelector<HTMLElement>(".nc-pane :is(.nc, .nc-gone, .all-clear, .nc-none)")) ??
+          shown(document.querySelector<HTMLElement>('.pane[data-pane="needs"][data-folded] button[aria-label="Expand Needs you"]')) ??
+          document.querySelector<HTMLElement>('.vtab[aria-selected="true"]'))
+        : null;
+    store.dismissNotice(id);
+    next?.focus({ preventScroll: pointer });
+  };
+  return (
+    <div className="nc-toast-dock">
+      {done.map((n) => (
+        <DoneToast key={n.id} notice={n} onDismiss={dismiss} onActivity={onActivity} />
+      ))}
+    </div>
+  );
+}
