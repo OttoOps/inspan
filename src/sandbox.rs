@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rquickjs::prelude::Async;
-use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Promise};
+use rquickjs::{
+    AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Exception, Function, JobError, Promise, Type,
+};
 use serde_json::{Value, json};
 
 use crate::t3::BoxFut;
@@ -164,7 +166,9 @@ globalThis.__fmtError = (e) => {
     const name = e.name && e.name !== "Error" ? e.name + ": " : "";
     return name + e.message;
   }
-  try { return "thrown value: " + JSON.stringify(e); } catch (_) { return "thrown value: " + String(e); }
+  let json;
+  try { json = JSON.stringify(e); } catch (_) {}
+  return "thrown value: " + (json === undefined ? typeof e : json);
 };
 globalThis.console = ((log) => {
   const show = (x) => {
@@ -179,8 +183,7 @@ delete globalThis.SharedArrayBuffer;
 delete globalThis.Atomics;
 "#;
 
-fn caught(ctx: &Ctx<'_>, e: CaughtError<'_>) -> String {
-    let _ = ctx;
+fn caught<'js>(ctx: &Ctx<'js>, e: CaughtError<'js>) -> String {
     match e {
         CaughtError::Exception(ex) => {
             let msg = ex.message().unwrap_or_default();
@@ -190,8 +193,36 @@ fn caught(ctx: &Ctx<'_>, e: CaughtError<'_>) -> String {
                 _ => msg,
             }
         }
-        CaughtError::Value(v) => format!("thrown value: {v:?}"),
+        CaughtError::Value(v) => {
+            let json = ctx.json_stringify(v.clone()).catch(ctx).ok().flatten().and_then(|s| s.to_string().ok());
+            format!("thrown value: {}", json.unwrap_or_else(|| type_of(&v).to_string()))
+        }
         CaughtError::Error(e) => e.to_string(),
+    }
+}
+
+fn type_of(v: &rquickjs::Value<'_>) -> &'static str {
+    if v.is_function() {
+        return "function";
+    }
+    match v.type_of() {
+        Type::Undefined | Type::Uninitialized => "undefined",
+        Type::Bool => "boolean",
+        Type::Int | Type::Float => "number",
+        Type::String => "string",
+        Type::Symbol => "symbol",
+        Type::BigInt => "bigint",
+        _ => "object",
+    }
+}
+
+fn job_failed(ctx: &Ctx<'_>, e: &JobError) -> String {
+    match e.into_value(ctx) {
+        Ok(v) => match v.as_object().and_then(|o| Exception::from_object(o.clone())) {
+            Some(ex) => caught(ctx, CaughtError::Exception(ex)),
+            None => caught(ctx, CaughtError::Value(v)),
+        },
+        Err(err) => format!("{e}: {err}"),
     }
 }
 
@@ -214,7 +245,7 @@ pub async fn run(job: Run) -> Outcome {
     let host = job.host.clone();
     let m2 = meter.clone();
     let keep_vars = job.keep_vars;
-    let fut = ctx.async_with(async move |ctx| -> Result<(String, Option<String>), String> {
+    let with = ctx.async_with(async move |ctx| -> Result<(String, Option<String>), String> {
         let g = ctx.globals();
         let m3 = m2.clone();
         let call = Function::new(
@@ -255,6 +286,12 @@ pub async fn run(job: Run) -> Outcome {
         };
         Ok((out, vars))
     });
+    let fut = async {
+        match with.await {
+            Ok(r) => r,
+            Err(e) => Err(ctx.with(|ctx| job_failed(&ctx, &e)).await),
+        }
+    };
     let res = tokio::time::timeout(job.limits.wall, fut).await;
     drop(ctx);
     drop(rt);
