@@ -3061,21 +3061,16 @@ impl Store {
     }
 
     pub fn board_layout_delete(&self, kind: &str, id: &str) -> Result<bool> {
-        Ok(self.board_row_delete(BoardTable::Layouts, kind, id)?.is_some())
+        Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
-    pub fn board_theme_delete(&self, kind: &str, id: &str) -> Result<Option<Vec<LayoutRow>>> {
-        self.board_row_delete(BoardTable::Themes, kind, id)
-    }
-
-    fn board_row_delete(&self, table: BoardTable, kind: &str, id: &str) -> Result<Option<Vec<LayoutRow>>> {
+    pub fn board_theme_delete(&self, kind: &str, id: &str) -> Result<(bool, Vec<LayoutRow>)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let sql = format!("DELETE FROM {} WHERE kind = ?1 AND id = ?2", table.name());
-        let deleted = tx.execute(&sql, params![kind, id])? > 0;
-        let after = Self::board_rows_in(&tx, table)?;
+        let deleted = tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])? > 0;
+        let after = Self::board_rows_in(&tx, BoardTable::Themes)?;
         self.commit(tx)?;
-        Ok(deleted.then_some(after))
+        Ok((deleted, after))
     }
 
     pub fn context_delete(&self, id: &str) -> Result<bool> {
