@@ -632,14 +632,15 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost, login: bool) -> Optio
 }
 
 fn git_askpass(shell: &Path, name: &str, value: Option<&str>) -> bool {
-    const PREFIXES: [&str; 3] = ["mingw64", "mingw32", "clangarm64"];
+    const PREFIXES: [&str; 4] = ["mingw64", "ucrt64", "mingw32", "clangarm64"];
+    const PROGRAMS: [&str; 2] = ["bin/git-askpass.exe", "libexec/git-core/git-gui--askpass"];
     let Some(value) = value.filter(|_| cfg!(windows) && name == "SSH_ASKPASS") else { return false };
     let root =
         shell.parent().and_then(Path::parent).and_then(|d| if d.ends_with("usr") { d.parent() } else { Some(d) });
-    PREFIXES.iter().any(|prefix| {
-        value == format!("/{prefix}/bin/git-askpass.exe")
-            || root.is_some_and(|r| Path::new(value) == r.join(prefix).join("bin").join("git-askpass.exe"))
-    })
+    PREFIXES
+        .iter()
+        .flat_map(|prefix| PROGRAMS.map(|program| format!("{prefix}/{program}")))
+        .any(|stock| value == format!("/{stock}") || root.is_some_and(|r| Path::new(value) == r.join(&stock)))
 }
 
 fn is_batch_file(path: &Path) -> bool {

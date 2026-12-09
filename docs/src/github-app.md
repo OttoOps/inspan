@@ -634,9 +634,10 @@ a Claude Code instance unless the instance's own environment sets
 `CLAUDE_CODE_GIT_BASH_PATH` to the absolute path of a Git Bash `bash.exe`,
 `CLAUDE_CODE_SHELL` to empty or the absolute path of a bash or zsh (Claude
 Code tries that shell before Git Bash), and `HOME` to an absolute path.
-A Git Bash login shell sets `SSH_ASKPASS` to Git's own `git-askpass.exe`
-in `/etc/profile.d/env.sh`, a dialog that asks the person at the desktop
-and stores nothing, so inspan lets that one change through.
+A Git Bash login shell sets an empty `SSH_ASKPASS` to Git's own
+`git-askpass.exe` or `git-gui--askpass` in `/etc/profile.d/env.sh`, a
+dialog that asks the person at the desktop and stores nothing, so inspan
+lets those values through.
 It also starts `cmd.exe /c` and refuses the instance when its `AutoRun`
 commands, under `Software\Microsoft\Command Processor` in the registry,
 change a reviewer variable, since any command can start `cmd.exe`
