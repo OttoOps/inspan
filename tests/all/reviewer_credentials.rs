@@ -944,6 +944,26 @@ fn the_shell_an_instance_names_is_checked_too() {
 
 #[cfg(unix)]
 #[test]
+fn a_login_profile_that_exports_a_token_refuses_a_claude_reviewer_but_not_a_codex_one() {
+    let Some(bash) = shell_named("bash") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let state = home.join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let host = CodexHost { shells: vec![bash], ..host_at(home, &[]) };
+    let claude = json!({"claude-review": {"driver": "claudeAgent", "environment": env}});
+    let codex = codex_instance(&env, json!({"launchArgs": reviewer_env::codex_launch_arg(&state)}));
+    assert_eq!(reviewer_env::screen(&claude, &Policy::None, &host).1.remove("claude-review"), None);
+
+    std::fs::write(home.join(".bash_profile"), format!("export GH_TOKEN={PERSONAL}\n")).unwrap();
+    let why = reviewer_env::screen(&claude, &Policy::None, &host).1.remove("claude-review").unwrap_or_default();
+    assert!(why.contains("login shell") && why.contains("GH_TOKEN"), "Claude Code falls back to bash -l: {why}");
+    assert_eq!(codex_refusal(&codex, &host), None, "Codex never starts a login shell");
+}
+
+#[cfg(unix)]
+#[test]
 fn reviewer_env_starts_a_zsh_that_skips_the_users_zshenv() {
     let Some(zsh) = shell_named("zsh") else { return };
     let dir = tempfile::tempdir().unwrap();

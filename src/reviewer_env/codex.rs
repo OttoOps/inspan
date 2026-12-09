@@ -54,6 +54,7 @@ pub struct CodexHost {
     pub server_env: Result<BTreeMap<String, String>, String>,
     pub shells: Vec<PathBuf>,
     pub startup: Vec<PathBuf>,
+    pub cmd: Option<PathBuf>,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -65,13 +66,20 @@ impl Default for CodexHost {
             server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])),
             shells: Vec::new(),
             startup: Vec::new(),
+            cmd: None,
             cancel: Default::default(),
         }
     }
 }
 
-const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL", "PATH"];
+const SERVER_VARIABLES: &[&str] =
+    &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL", GIT_BASH_PATH, "PATH"];
+pub const GIT_BASH_PATH: &str = "CLAUDE_CODE_GIT_BASH_PATH";
+#[cfg(windows)]
+pub const SHELL_VARIABLES: &[&str] = &["SHELL", "CLAUDE_CODE_SHELL", GIT_BASH_PATH];
+#[cfg(not(windows))]
 pub const SHELL_VARIABLES: &[&str] = &["SHELL", "CLAUDE_CODE_SHELL"];
+const GIT_BASH: &[&str] = &[r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"];
 
 impl CodexHost {
     pub fn production() -> CodexHost {
@@ -85,7 +93,13 @@ impl CodexHost {
                 .collect::<anyhow::Result<_>>()
                 .map_err(|e| format!("{e:#}")),
         };
-        CodexHost { system_dir: Some(system_dir()), server_env, shells: installed_shells(), ..CodexHost::default() }
+        CodexHost {
+            system_dir: Some(system_dir()),
+            server_env,
+            shells: installed_shells(),
+            cmd: installed_cmd(),
+            ..CodexHost::default()
+        }
     }
 
     pub fn local() -> CodexHost {
@@ -95,6 +109,7 @@ impl CodexHost {
             system_dir: Some(system_dir()),
             server_env: Ok(server_env),
             shells: installed_shells(),
+            cmd: installed_cmd(),
             ..CodexHost::default()
         }
     }
@@ -108,8 +123,12 @@ fn candidates(name: &str) -> impl Iterator<Item = PathBuf> {
         .collect::<Vec<_>>()
         .into_iter()
         .chain(SHELL_DIRS.iter().map(PathBuf::from))
-        .map(move |d| d.join(name))
+        .map(move |d| d.join(exe(name)))
         .filter(|p| p.is_absolute() && is_executable(p))
+}
+
+pub fn exe(name: &str) -> String {
+    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
 }
 
 #[cfg(unix)]
@@ -124,7 +143,14 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 pub fn is_shell_name(name: &str) -> bool {
-    ["zsh", "bash"].iter().any(|s| {
+    let lower = name.to_ascii_lowercase();
+    let name = if cfg!(windows) { lower.as_str() } else { name };
+    let (name, shells): (&str, &[&str]) = match name.rsplit_once('.') {
+        Some((stem, "exe")) if cfg!(windows) => (stem, &["zsh", "bash", "sh"]),
+        _ if cfg!(windows) => (name, &["zsh", "bash", "sh"]),
+        _ => (name, &["zsh", "bash"]),
+    };
+    shells.iter().any(|s| {
         name.strip_prefix(s).is_some_and(|rest| {
             let version = rest.strip_prefix('-').unwrap_or(rest);
             rest.is_empty()
@@ -135,11 +161,35 @@ pub fn is_shell_name(name: &str) -> bool {
 }
 
 pub fn shells_on(path: &std::ffi::OsStr) -> Vec<PathBuf> {
-    std::env::split_paths(path)
-        .filter(|d| d.is_absolute())
-        .flat_map(|d| ["zsh", "bash"].map(|s| d.join(s)))
-        .filter(|p| is_executable(p))
-        .collect()
+    let dirs = std::env::split_paths(path).filter(|d| d.is_absolute());
+    if cfg!(windows) {
+        return dirs.filter_map(|d| git_bash_beside(&d.join(exe("git")))).collect();
+    }
+    dirs.flat_map(|d| ["zsh", "bash"].map(|s| d.join(s))).filter(|p| is_executable(p)).collect()
+}
+
+fn git_bash_beside(git: &Path) -> Option<PathBuf> {
+    let bash = lexical(&git.join("..").join("..").join("bin").join(exe("bash")));
+    (is_executable(git) && is_executable(&bash)).then_some(bash)
+}
+
+pub fn installed_cmd() -> Option<PathBuf> {
+    let root = std::env::var_os("SYSTEMROOT").filter(|_| cfg!(windows))?;
+    Some(Path::new(&root).join("System32").join("cmd.exe")).filter(|p| is_executable(p))
+}
+
+pub fn claude_git_bash(value: &str) -> bool {
+    let path = Path::new(value);
+    let name = path.file_name().and_then(|f| f.to_str()).map(str::to_ascii_lowercase);
+    name.is_some_and(|n| ["bash.exe", "sh.exe", "bash", "sh"].contains(&n.as_str()))
+        && path.is_absolute()
+        && path.is_file()
+}
+
+pub fn env_program(shell: &Path) -> Option<PathBuf> {
+    let git_bash = shell.parent().filter(|_| cfg!(windows));
+    let beside = git_bash.into_iter().flat_map(|d| [d.to_path_buf(), lexical(&d.join("..").join("usr").join("bin"))]);
+    beside.map(|d| d.join(exe("env"))).filter(|p| is_executable(p)).chain(find_program("env")).next()
 }
 
 pub fn find_program(name: &str) -> Option<PathBuf> {
@@ -148,7 +198,9 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 
 pub fn installed_shells() -> Vec<PathBuf> {
     if cfg!(windows) {
-        return Vec::new();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let fixed = GIT_BASH.iter().map(PathBuf::from).filter(|p| is_executable(p));
+        return with_shells(fixed.chain(shells_on(&path)).collect(), Vec::new());
     }
     let found = ["zsh", "bash"].into_iter().flat_map(candidates).collect();
     with_shells(found, account_shell().as_ref().into_iter().collect())
@@ -718,6 +770,25 @@ mod tests {
         assert_eq!(overrides["k"].as_str(), Some("v"));
         assert!(!ignore_user_config);
         assert!(parse_args(&tokenize("exec --ignore-user-config")).ignore_user_config);
+    }
+
+    #[test]
+    fn git_bash_is_the_bash_two_folders_up_from_git_as_claude_code_finds_it() {
+        let root = tempfile::tempdir().unwrap();
+        let git = root.path().join("Git");
+        for (dir, name) in [("cmd", "git"), ("mingw64/bin", "git"), ("bin", "bash")] {
+            let file = git.join(dir).join(exe(name));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "").unwrap();
+            #[cfg(unix)]
+            std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let bash = git.join("bin").join(exe("bash"));
+        assert_eq!(git_bash_beside(&git.join("cmd").join(exe("git"))), Some(bash.clone()));
+        assert_eq!(git_bash_beside(&git.join("mingw64").join("bin").join(exe("git"))), None);
+        assert_eq!(git_bash_beside(&git.join("bin").join(exe("git"))), None, "no git there");
+        std::fs::remove_file(&bash).unwrap();
+        assert_eq!(git_bash_beside(&git.join("cmd").join(exe("git"))), None, "no bash beside it");
     }
 
     #[test]

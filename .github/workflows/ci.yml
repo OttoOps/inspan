@@ -21,6 +21,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       os: ${{ steps.diff.outputs.os }}
       web: ${{ steps.diff.outputs.web }}
+      windows: ${{ steps.diff.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,6 +38,7 @@ jobs:
               echo "code=true"
               echo "os=$linux"
               echo "web=true"
+              echo "windows=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -46,15 +48,20 @@ jobs:
               echo "code=false"
               echo "os=$linux"
               echo "web=false"
+              echo "windows=false"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files=$(git diff --name-only --no-renames "$BASE" HEAD)
           code=false
           web=false
+          windows=false
           while IFS= read -r path; do
             case "$path" in
               web/*|.github/workflows/ci.yml) web=true ;;
+            esac
+            case "$path" in
+              src/reviewer_env.rs|src/reviewer_env/*|src/platform.rs|tests/all/main.rs|tests/all/reviewer_git_bash.rs|Cargo.lock|.github/workflows/ci.yml) windows=true ;;
             esac
             case "$path" in
               .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
@@ -69,6 +76,8 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "web=$web"
           echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "windows=$windows"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
           if [ "$(python3 .github/scripts/macos_scope.py "$BASE")" = true ]; then
             echo "os=$every" >> "$GITHUB_OUTPUT"
           else
@@ -120,6 +129,30 @@ jobs:
         run: python3 -m unittest discover -s tests/skills -v
       - if: matrix.os == 'ubuntu-latest'
         run: python3 -m unittest discover -s tests/ci -v
+
+  windows:
+    name: reviewer shells (windows-latest)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      INSPAN_REQUIRE_GIT_BASH: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run the Git Bash and cmd.exe tests, and check that all 8 ran
+        shell: bash
+        run: |
+          cargo test --locked --lib --test all -- git_bash reviewer_env::tests 2>&1 | tee test.log
+          test "${PIPESTATUS[0]}" -eq 0
+          ran=$(grep -cE '^test .*(git_bash|reviewer_env::tests::).* \.\.\. ok$' test.log)
+          echo "ran $ran"
+          test "$ran" -eq 8
 
   sentinel:
     name: sentinel
@@ -217,16 +250,18 @@ jobs:
           retention-days: 14
 
   check:
-    needs: [changes, platform, sentinel, web, e2e]
+    needs: [changes, platform, windows, sentinel, web, e2e]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every platform, the sentinels, the web app and its e2e suite passed, or the change needs none
+      - name: Every platform, the Windows reviewer shells, the sentinels, the web app and its e2e suite passed, or the change needs none
         env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           PLATFORM: ${{ needs.platform.result }}
           SENTINEL: ${{ needs.sentinel.result }}
+          WINDOWS_CHANGED: ${{ needs.changes.outputs.windows }}
+          WINDOWS: ${{ needs.windows.result }}
           WEB_CHANGED: ${{ needs.changes.outputs.web }}
           WEB: ${{ needs.web.result }}
           E2E: ${{ needs.e2e.result }}
@@ -238,6 +273,10 @@ jobs:
               *) exit 1 ;;
             esac
           done
+          case "$WINDOWS_CHANGED/$WINDOWS" in
+            true/success|false/skipped) ;;
+            *) exit 1 ;;
+          esac
           for result in "$WEB" "$E2E"; do
             case "$CODE/$WEB_CHANGED/$result" in
               true/*/success|false/true/success|false/false/skipped) ;;
