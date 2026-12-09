@@ -1,0 +1,50 @@
+name: mutants label
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: mutants-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dispatch:
+    if: >-
+      (github.event.action == 'labeled' && github.event.label.name == 'mutants') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'mutants'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Grade a pull request labelled mutants
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'mutants') }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          case $ACTION in
+            labeled) [[ $LABEL == mutants ]] || exit 0 ;;
+            synchronize | reopened) [[ $LABELLED == true ]] || exit 0 ;;
+            *) exit 0 ;;
+          esac
+          if [[ $HEAD_REPO != "$REPO" ]]; then
+            echo "::notice::#$PR comes from $HEAD_REPO, and the mutants label grades only branches in $REPO. See \"Grading a pull request\" in docs/src/contributing.md."
+            exit 0
+          fi
+          if ! gh workflow run mutants-diff.yml -R "$REPO" --ref "$HEAD_REF" -f base="$BASE_SHA" -f head="$HEAD_SHA" -f pr="$PR"; then
+            echo "::warning::Could not dispatch mutants-diff.yml on $HEAD_REF. A branch cut before the mutants label existed has an older mutants-diff.yml; merge or rebase main into it, then push."
+            exit 1
+          fi
+          echo "Dispatched mutants-diff.yml on $HEAD_REF to grade #$PR at $HEAD_SHA."
