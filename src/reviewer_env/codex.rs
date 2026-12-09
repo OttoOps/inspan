@@ -303,12 +303,16 @@ fn lexical(path: &Path) -> PathBuf {
 }
 
 /// The environment a Codex shell command gets (`inherited`), the part of it
-/// the policy's `set` pins (`pinned`), and whether a command may run in a
-/// login shell (`login`). Codex replays a login shell's exports over
-/// inherited values, and only `set` entries win after that.
+/// the launch arguments' `set` pins after their `include_only` (`pinned`),
+/// the part every layer's merged `set` pins (`file_pinned`), and whether a
+/// command may run in a login shell (`login`). Codex replays a login shell's
+/// exports over inherited values, and only `set` entries win after that. A
+/// trusted project's `.codex/config.toml` ranks between the config files and
+/// the launch arguments, and inspan does not read it, so only `pinned` holds.
 pub struct Shell {
     pub inherited: Value,
     pub pinned: Value,
+    pub file_pinned: Value,
     pub login: bool,
 }
 
@@ -362,9 +366,14 @@ fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host:
         }
     }
     let login = overrides.get(LOGIN_SHELL).and_then(Toml::as_bool) != Some(false);
+    let launch = overrides.get(POLICY).filter(|p| p.get("include_only").is_some());
+    let pinned = match launch {
+        Some(launch) => ShellPolicy::parse(Some(launch))?.apply(&json!([])),
+        None => json!([]),
+    };
     merge(&mut merged, overrides, &mut Vec::new());
     let policy = ShellPolicy::parse(merged.get(POLICY))?;
-    Ok(Shell { inherited: policy.apply(environment), pinned: policy.apply(&json!([])), login })
+    Ok(Shell { inherited: policy.apply(environment), pinned, file_pinned: policy.apply(&json!([])), login })
 }
 
 fn find(homes: &[PathBuf], name: &str) -> Option<PathBuf> {

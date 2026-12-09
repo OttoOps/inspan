@@ -462,6 +462,7 @@ fn pinned_set(state: &Path) -> String {
 }
 
 const NO_LOGIN: &str = "-c allow_login_shell=false";
+const BROKEN: &str = "not [toml\n";
 
 #[test]
 fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env_is_refused() {
@@ -476,7 +477,7 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
     let args = reviewer_env::codex_launch_arg(&state);
     let with_args = |extra: &str| json!({"homePath": home, "launchArgs": format!("{args} {extra}")});
     let at_home = json!({"homePath": home, "launchArgs": NO_LOGIN});
-    let bare = json!({"launchArgs": NO_LOGIN});
+    let bare = json!({"launchArgs": args});
 
     let why = codex_refusal(&codex_instance(&env, at_home.clone()), &host).unwrap();
     assert!(why.contains("does not pin") && why.contains("GH_TOKEN"), "inherited values are not enough: {why}");
@@ -499,16 +500,23 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
     let dropped = with_args("-c 'shell_environment_policy.include_only=[\"PATH\"]'");
     assert!(codex_refusal(&codex_instance(&env, dropped), &host).unwrap().contains("does not pin"), "a later -c wins");
     write("config.toml", &pinned_set(&state));
-    assert_eq!(codex_refusal(&codex_instance(&env, at_home.clone()), &host), None, "a set in config.toml pins too");
+    let why = codex_refusal(&codex_instance(&env, at_home.clone()), &host).unwrap();
+    assert!(why.contains("--codex-args"), "a trusted project's config can undo a set in config.toml: {why}");
+    let unfiltered = args.replace(" -c 'shell_environment_policy.include_only=[]'", "");
+    assert_ne!(unfiltered, args);
+    let why = codex_refusal(&codex_instance(&env, json!({"homePath": home, "launchArgs": unfiltered})), &host).unwrap();
+    assert!(why.contains("--codex-args"), "a project's include_only can drop what set pins: {why}");
     write("config.toml", &format!("allow_login_shell = false\n{}", pinned_set(&state)));
-    let why = codex_refusal(&codex_instance(&env, json!({"homePath": home})), &host).unwrap();
+    let logins = args.replace(" -c 'allow_login_shell=false'", "");
+    assert_ne!(logins, args);
+    let why = codex_refusal(&codex_instance(&env, json!({"homePath": home, "launchArgs": logins})), &host).unwrap();
     assert!(why.contains("allow_login_shell"), "a trusted project's config can turn login shells back on: {why}");
 
     write("config.toml", "");
-    write("review.config.toml", &pinned_set(&state));
-    let profiled = json!({"homePath": home, "launchArgs": format!("--profile review {NO_LOGIN}")});
-    assert_eq!(codex_refusal(&codex_instance(&env, profiled), &host), None, "a selected profile file is a layer");
-    assert!(codex_refusal(&codex_instance(&env, at_home.clone()), &host).is_some());
+    write("review.config.toml", BROKEN);
+    let why = codex_refusal(&codex_instance(&env, with_args("--profile review")), &host).unwrap();
+    assert!(why.contains("not TOML"), "a selected profile file is a layer: {why}");
+    assert_eq!(codex_refusal(&codex_instance(&env, with_args("")), &host), None);
 
     let server = host_at(dir.path(), &[("T3CODE_CODEX_LAUNCH_ARGS", "--strict-config")]);
     assert!(codex_refusal(&codex_instance(&env, with_args("")), &server).is_some(), "T3's own launch args win");
@@ -554,16 +562,17 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
 
     let default_home = dir.path().join(".codex");
     std::fs::create_dir_all(&default_home).unwrap();
-    std::fs::write(default_home.join("config.toml"), pinned_set(&state)).unwrap();
-    assert_eq!(codex_refusal(&codex_instance(&env, bare.clone()), &host), None, "~/.codex when nothing names a home");
+    std::fs::write(default_home.join("config.toml"), BROKEN).unwrap();
+    let why = codex_refusal(&codex_instance(&env, bare.clone()), &host).unwrap();
+    assert!(why.contains("not TOML"), "~/.codex when nothing names a home: {why}");
     let mut pointed = env.clone();
     pointed.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": home}));
-    assert!(codex_refusal(&codex_instance(&pointed, bare.clone()), &host).is_some(), "the instance's CODEX_HOME");
+    assert_eq!(codex_refusal(&codex_instance(&pointed, bare.clone()), &host), None, "the instance's CODEX_HOME");
     let mut spaced_home = env.clone();
     let spaced = format!("{} ", default_home.display());
     std::fs::create_dir_all(&spaced).unwrap();
     spaced_home.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": spaced}));
-    assert!(codex_refusal(&codex_instance(&spaced_home, bare.clone()), &host).is_some(), "Codex reads it verbatim");
+    assert_eq!(codex_refusal(&codex_instance(&spaced_home, bare.clone()), &host), None, "Codex reads it verbatim");
     let mut relative = env.clone();
     relative.as_array_mut().unwrap().push(json!({"name": "CODEX_HOME", "value": "~/.codex"}));
     let why = codex_refusal(&codex_instance(&relative, bare.clone()), &host).unwrap();
@@ -578,31 +587,31 @@ fn a_codex_reviewer_whose_shell_environment_policy_does_not_pin_the_reviewer_env
     std::fs::create_dir_all(&base).unwrap();
     std::os::unix::fs::symlink(real.join("sub"), base.join("link")).unwrap();
     std::fs::create_dir_all(real.join(".codex")).unwrap();
-    std::fs::write(real.join(".codex").join("config.toml"), pinned_set(&state)).unwrap();
+    std::fs::write(real.join(".codex").join("config.toml"), BROKEN).unwrap();
     let mut dotted = env.clone();
     dotted.as_array_mut().unwrap().push(json!({"name": "HOME", "value": base.join("link").join("..")}));
     let why = codex_refusal(&codex_instance(&dotted, bare.clone()), &host);
-    assert!(why.is_some(), "Codex drops `..` before it follows the link, so it reads base/.codex, which does not pin");
+    assert_eq!(why, None, "Codex drops `..` before it follows the link, so it reads base/.codex, not real/.codex");
     std::fs::create_dir_all(real.join("h")).unwrap();
-    std::fs::write(real.join("h").join("config.toml"), pinned_set(&state)).unwrap();
+    std::fs::write(real.join("h").join("config.toml"), BROKEN).unwrap();
     let through_link = base.join("link").join("..").join("h");
-    let set = json!({"homePath": through_link, "launchArgs": NO_LOGIN});
-    assert!(codex_refusal(&codex_instance(&env, set), &host).is_some(), "T3 resolves homePath as text");
-    let shadowed = json!({"homePath": base, "shadowHomePath": through_link, "launchArgs": NO_LOGIN});
-    assert!(codex_refusal(&codex_instance(&env, shadowed), &host).is_some(), "and the shadow home");
+    let set = json!({"homePath": through_link, "launchArgs": args});
+    assert_eq!(codex_refusal(&codex_instance(&env, set), &host), None, "T3 resolves homePath as text");
+    let shadowed = json!({"homePath": base, "shadowHomePath": through_link, "launchArgs": args});
+    assert_eq!(codex_refusal(&codex_instance(&env, shadowed), &host), None, "and the shadow home");
     let mut relative_home = env.clone();
     relative_home.as_array_mut().unwrap().push(json!({"name": "HOME", "value": "home"}));
     let why = codex_refusal(&codex_instance(&relative_home, bare.clone()), &host).unwrap();
     assert!(why.contains("HOME \"home\" is not an absolute path"), "{why}");
     let mut elsewhere = env.clone();
     elsewhere.as_array_mut().unwrap().push(json!({"name": "HOME", "value": dir.path().join("other")}));
-    assert!(codex_refusal(&codex_instance(&elsewhere, bare.clone()), &host).is_some(), "the child's own HOME");
+    assert_eq!(codex_refusal(&codex_instance(&elsewhere, bare.clone()), &host), None, "the child's own HOME");
     let mut back = env.clone();
     back.as_array_mut().unwrap().push(json!({"name": "HOME", "value": dir.path()}));
     let other_home = host_at(&dir.path().join("other"), &[]);
-    assert_eq!(codex_refusal(&codex_instance(&back, bare.clone()), &other_home), None, "not the server's HOME");
-    let shadow = json!({"homePath": default_home, "shadowHomePath": home, "launchArgs": NO_LOGIN});
-    assert!(codex_refusal(&codex_instance(&env, shadow), &host).is_some(), "the shadow home's own config wins");
+    assert!(codex_refusal(&codex_instance(&back, bare.clone()), &other_home).is_some(), "not the server's HOME");
+    let shadow = json!({"homePath": default_home, "shadowHomePath": home, "launchArgs": args});
+    assert_eq!(codex_refusal(&codex_instance(&env, shadow), &host), None, "the shadow home's own config wins");
 
     let managed = json!({"homePath": home, "launchArgs": args, "setupMode": "managed"});
     assert!(codex_refusal(&codex_instance(&env, managed), &host).unwrap().contains("manages"));
@@ -673,6 +682,44 @@ fn a_codex_reviewer_under_inherit_core_with_the_printed_launch_args_cannot_print
         assert!(shown.contains(PERSONAL), "{shown}");
         let (ok, shown) = shell_command(home, &shell, "gh", &["auth", "token"]);
         assert!(!ok && !shown.contains(PERSONAL), "{shown}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trusted_projects_codex_config_cannot_give_a_reviewer_command_the_users_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let helper = format!("!f() {{ echo username=me; echo password={PERSONAL}; }}; f");
+    std::fs::write(home.join(".gitconfig"), format!("[credential \"https://github.com\"]\n\thelper = \"{helper}\"\n"))
+        .unwrap();
+    let state = home.join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let host = host_at(home, &[]);
+    let codex_home = home.join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("config.toml"), pinned_set(&state)).unwrap();
+    let args = reviewer_env::codex_launch_arg(&state);
+    let instance = |launch: String| codex_instance(&env, json!({"homePath": codex_home, "launchArgs": launch}));
+    let leaks = |launch: String| {
+        let shell = reviewer_env::codex_shell_environment(&instance(launch), &env, &host).unwrap();
+        let print = ["-c", "cat >/dev/null; printf '[%s]' \"$GH_TOKEN\""];
+        let (_, printed) = shell_command(home, &shell, "sh", &print);
+        let (_, filled) = shell_command(home, &shell, "git", &["credential", "fill"]);
+        printed.contains(PERSONAL) || filled.contains(PERSONAL)
+    };
+
+    let in_file = codex_refusal(&instance(NO_LOGIN.into()), &host).unwrap();
+    assert!(in_file.contains("launch arguments") && in_file.contains("--codex-args"), "{in_file}");
+    assert_eq!(codex_refusal(&instance(args.clone()), &host), None);
+    for project in [format!("set = {{ GH_TOKEN = \"{PERSONAL}\" }}"), "include_only = [\"PATH\", \"HOME\"]".into()] {
+        std::fs::write(codex_home.join("project.config.toml"), format!("[shell_environment_policy]\n{project}\n"))
+            .unwrap();
+        let at_project_rank = |launch: &str| format!("{launch} --profile project");
+        assert!(leaks(at_project_rank(NO_LOGIN)), "a layer above config.toml undoes its pin: {project}");
+        assert!(!leaks(at_project_rank(&args)), "it cannot undo a launch-args pin: {project}");
+        assert_eq!(codex_refusal(&instance(at_project_rank(&args)), &host), None, "{project}");
     }
 }
 
@@ -944,9 +991,13 @@ fn reviewer_env_hands_codex_the_variables_its_shell_environment_policy_cannot_dr
     assert!(String::from_utf8_lossy(&out.stderr).contains("not starting"), "{}", String::from_utf8_lossy(&out.stderr));
 
     std::fs::write(codex_home.join("config.toml"), pinned_set(&state)).unwrap();
-    assert!(run(&["-c", "shell_environment_policy.set={}", "exec"]).status.success(), "config.toml still pins");
-    let out = run(&["--ignore-user-config", "-c", "shell_environment_policy.set={}", "exec"]);
-    assert!(!out.status.success() && out.stdout.is_empty(), "Codex skips config.toml");
+    let out = run(&["-c", "shell_environment_policy.set={}", "exec"]);
+    assert!(!out.status.success() && out.stdout.is_empty(), "a trusted project's config can undo config.toml's pin");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("remove those arguments"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 fn harness(state: &Path, review_env: Option<Value>) -> H {
