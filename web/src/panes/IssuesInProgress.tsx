@@ -723,7 +723,8 @@ export function IssuesInProgress() {
           el.scrollIntoView?.({ block: "nearest" });
           el.focus({ preventScroll: true });
         } else if (left-- > 0) {
-          document.querySelector<HTMLElement>('[data-pane="needs"] .nc-new')?.click();
+          const more = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] [data-reveal]')].find((x) => x.dataset.reveal === card.id);
+          (more ?? document.querySelector<HTMLElement>('[data-pane="needs"] .nc-new'))?.click();
           requestAnimationFrame(seek);
         } else setSaid(`${card.id} is no longer waiting in Needs you.`);
       };

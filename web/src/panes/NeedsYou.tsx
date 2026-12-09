@@ -8,7 +8,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import type { CardSend, Notice } from "../store/store";
+import type { CardSend, KeptDraft, Notice } from "../store/store";
 import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
@@ -17,7 +17,7 @@ import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { ctlItem } from "./rowItems";
-import { GONE_MS, useLiveEdge } from "./liveEdge";
+import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
@@ -36,7 +36,7 @@ interface TileActs {
 
 type ActsMap = Map<string, { current: TileActs }>;
 
-type Slot = { key: string; card: PlacedCard; stale: boolean } | { key: string; gone: string };
+type Slot = { key: string; card: PlacedCard; stale: boolean } | { key: string; gone: string; id: string; changed: boolean };
 
 const quote = (s: string) => `“${s}”`;
 
@@ -219,10 +219,11 @@ interface TileProps {
   announce: Announce;
   openFull: (card: PlacedCard, from: HTMLElement) => void;
   acts: ActsMap;
+  held: boolean;
   stale?: boolean;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, stale = false }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, stale = false }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
   const dictSnap = useOptionalDictSnapshot();
@@ -259,10 +260,33 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const [whole, setWhole] = useState(false);
+  const [editFor, setEditFor] = useState<CardSend | null>(null);
+  const [, redraw] = useReducer((x: number) => x + 1, 0);
+  const failed = send?.phase === "failed" ? send : null;
+  const parked = held && !!failed && editFor !== failed;
+  useLayoutEffect(() => {
+    if (failed && !held) setEditFor(failed);
+  }, [failed, held]);
+  const earlier = store.keptDrafts().find((d) => d.id === card.id && d.key !== key);
 
   const setDraft = (value: string) => {
     setDraftText(value);
-    store.setDraft(key, value);
+    store.setDraft(key, value, `${who}, ${quote(untok(rest || lead))}`);
+  };
+
+  const useEarlier = () => {
+    if (!earlier || stale) return;
+    store.setDraft(earlier.key, "");
+    setDraft(earlier.text);
+    refocus.current = "reply";
+    setReplying(true);
+  };
+
+  const dropEarlier = () => {
+    if (!earlier || stale) return;
+    store.setDraft(earlier.key, "");
+    announce(`Discarded your earlier draft for ${who}.`);
+    redraw();
   };
 
   useLayoutEffect(() => {
@@ -305,6 +329,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const openReply = () => {
     if (!card.ticket) return;
+    if (failed) setEditFor(failed);
     if (input.current) {
       input.current.focus();
       return;
@@ -501,7 +526,24 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </span>
         </div>
       )}
-      {replying && (!waiting || dictating) ? (
+      {earlier ? (
+        <p className="nc-earlier">
+          <span className="nc-earlier-text">Your earlier draft: {quote(earlier.text)}</span>
+          {draft ? (
+            <button type="button" className="nc-btn nc-quiet" aria-disabled={stale || undefined} aria-label={`Copy your earlier draft for ${name}`} onClick={() => !stale && copyDraft(earlier.text, announce)}>
+              Copy
+            </button>
+          ) : (
+            <button type="button" className="nc-btn nc-quiet" aria-disabled={stale || undefined} aria-label={`Use your earlier draft for ${name}`} onClick={useEarlier}>
+              Use your earlier draft
+            </button>
+          )}
+          <button type="button" className="nc-btn nc-quiet" aria-disabled={stale || undefined} aria-label={`Discard your earlier draft for ${name}`} onClick={dropEarlier}>
+            Discard
+          </button>
+        </p>
+      ) : null}
+      {replying && (!waiting || dictating) && !parked ? (
         <form className="nc-reply" onSubmit={submit}>
           <input
             ref={input}
@@ -523,9 +565,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {dict ? <DictBox slot={slot} onFocusField={() => input.current?.focus()} /> : null}
         </form>
       ) : null}
-      {send?.phase === "failed" ? (
+      {failed && !parked ? (
         <p className="nc-err" role="alert">
-          {send.error}
+          {failed.error}
         </p>
       ) : null}
       <RefTab.Provider value={-1}>
@@ -535,24 +577,33 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </RefTab.Provider>
       <div className="nc-body">
         <RefTab.Provider value={-1}>
-          <p className="nc-q nc-open" title={rest ? plain(card.text) : undefined} onClick={openDetails}>
-            {rest ? <RefText text={rest} /> : null}
+          <p className="nc-q nc-open" title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
+            {parked && failed ? (
+              <>
+                {replying ? (
+                  <button type="button" className="nc-btn nc-quiet nc-edit" aria-label={`Edit your reply to ${name}`} onClick={openReply}>
+                    Edit reply
+                  </button>
+                ) : null}
+                <span className="nc-err" role="alert">
+                  {failed.error}
+                </span>
+              </>
+            ) : rest ? (
+              <RefText text={rest} />
+            ) : null}
           </p>
         </RefTab.Provider>
-        {stale ? null : (
-          <IconButton icon="message" label="Open full message" className="nc-btn nc-quiet nc-full" aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
-        )}
+        <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
         {bottleneck ? (
           <p className="nc-bn">
             <span className="nc-btag">Top bottleneck:</span>
             <span className="nc-bchain" title={bottleneck.text}>
               {bottleneck.text}
             </span>
-            {stale ? null : (
-              <button type="button" className="nc-btn nc-quiet nc-bnbtn" aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(bottleneck.target, e.currentTarget)}>
-                Inspect
-              </button>
-            )}
+            <button type="button" className={`nc-btn nc-quiet nc-bnbtn${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(bottleneck.target, e.currentTarget)}>
+              Inspect
+            </button>
           </p>
         ) : null}
       </div>
@@ -606,6 +657,55 @@ function DoneToast({ notice, onDismiss }: { notice: Notice; onDismiss: (btn: HTM
   );
 }
 
+type Box = { x: number; y: number };
+
+const itemsOf = (root: Element | null | undefined) => [...(root?.querySelectorAll<HTMLElement>(":scope > .nc-item") ?? [])];
+
+function boxesOf(ul: HTMLElement | null): Map<string, Box> {
+  const out = new Map<string, Box>();
+  if (!ul) return out;
+  for (const li of itemsOf(ul)) {
+    const r = li.getBoundingClientRect();
+    if (li.dataset.key) out.set(li.dataset.key, { x: r.left, y: r.top });
+  }
+  return out;
+}
+
+function copyDraft(text: string, announce: Announce) {
+  if (!navigator.clipboard) return announce("Could not copy your draft.");
+  void navigator.clipboard.writeText(text).then(
+    () => announce("Copied your draft."),
+    () => announce("Could not copy your draft."),
+  );
+}
+
+const calm = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function KeptDraftLine({ draft, announce, onDrop }: { draft: KeptDraft; announce: Announce; onDrop: () => void }) {
+  const store = useBoardStore();
+  const about = draft.about || draft.id;
+  const drop = () => {
+    store.setDraft(draft.key, "");
+    announce(`Discarded your draft for ${about}.`);
+    onDrop();
+  };
+  return (
+    <span className="nc-kept">
+      <span className="nc-kept-text">
+        Your draft for {about}: {quote(draft.text)}
+      </span>
+      <button type="button" className="nc-btn nc-quiet" aria-label={`Copy your draft for ${about}`} onClick={() => copyDraft(draft.text, announce)}>
+        Copy
+      </button>
+      <button type="button" className="nc-btn nc-quiet" aria-label={`Discard your draft for ${about}`} onClick={drop}>
+        Discard
+      </button>
+    </span>
+  );
+}
+
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -643,95 +743,7 @@ export function NeedsYou() {
     out.forEach((x, at) => seen.current.set(cardKey(x.card), { card: x.card, at }));
     return out;
   }, [all, sorted, dictSnap]);
-  const edge = useLiveEdge<HTMLUListElement>();
-  const prior = useRef<string[] | null>(null);
-  const last = useRef(new Map<string, PlacedCard>());
-  const gone = useRef(new Map<string, { text: string; until: number }>());
-  const seenKeys = useRef<Set<string> | null>(null);
-  const arriving = useRef(new Map<string, number>());
-  const sig = useRef(filter.sig);
-  const land = useRef(false);
-  const [, bump] = useReducer((x: number) => x + 1, 0);
-  const focused = useRef<{ key: string; at: number } | null>(null);
-  if (sig.current !== filter.sig) {
-    sig.current = filter.sig;
-    prior.current = null;
-    seenKeys.current = null;
-  }
-  const focusLeft = !!focused.current && !shown.some((x) => cardKey(x.card) === focused.current?.key);
-  const at = Date.now();
-  let held: PlacedCard[] = [];
-  const slots: Slot[] = [];
-  if (edge.live || focusLeft || !prior.current) {
-    gone.current.clear();
-    for (const x of shown) slots.push({ key: cardKey(x.card), ...x });
-  } else {
-    const cur = new Map(shown.map((x) => [cardKey(x.card), x]));
-    const was = new Set(prior.current);
-    const ids = new Set(prior.current.map((k) => last.current.get(k)?.id));
-    const swaps = new Map<string, typeof shown>();
-    for (const x of shown) {
-      if (was.has(cardKey(x.card))) continue;
-      if (ids.has(x.card.id)) swaps.set(x.card.id, [...(swaps.get(x.card.id) ?? []), x]);
-      else if (!x.stale) held.push(x.card);
-    }
-    for (const k of prior.current) {
-      const x = cur.get(k);
-      const old = x?.card ?? last.current.get(k);
-      const swap = old ? (swaps.get(old.id) ?? []) : [];
-      if (old) swaps.delete(old.id);
-      if (x) {
-        gone.current.delete(k);
-        slots.push({ key: k, ...x });
-      } else if (!swap.length) {
-        let g = gone.current.get(k);
-        if (!g && old) {
-          g = { text: all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : `${old.id} resolved`, until: at + GONE_MS };
-          gone.current.set(k, g);
-        }
-        if (g && g.until > at) slots.push({ key: k, gone: g.text });
-      }
-      for (const y of swap) slots.push({ key: cardKey(y.card), ...y });
-    }
-  }
-  prior.current = slots.map((x) => x.key);
-  for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
-  const known = seenKeys.current;
-  for (const x of slots) if ("card" in x && known && !known.has(x.key)) arriving.current.set(x.key, at + flashMs());
-  if (board && tree) seenKeys.current = new Set([...(known ?? []), ...slots.map((x) => x.key)]);
-  const wake = Math.min(...[...gone.current.values()].filter((g) => g.until > at).map((g) => g.until), ...arriving.current.values());
-  useEffect(() => {
-    if (wake === Infinity) return;
-    const t = window.setTimeout(() => {
-      const now = Date.now();
-      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
-      bump();
-    }, Math.max(0, wake - Date.now()));
-    return () => window.clearTimeout(t);
-  }, [wake]);
-  const urgent = held.filter(isFail).length;
-  const heldWord = held.length ? `${held.length} new${urgent ? ` - ${urgent} ${urgent === 1 ? "blocker" : "blockers"}` : ""}` : "";
-  const showHeld = () => {
-    prior.current = null;
-    land.current = true;
-    edge.toTop();
-    bump();
-  };
-  useLayoutEffect(() => {
-    if (!land.current) return;
-    land.current = false;
-    const first = edge.el()?.querySelector<HTMLElement>("article.nc");
-    if (first) focusStop(first);
-  });
   const asks = useMemo(() => new Map(shown.map(({ card: c }) => [cardKey(c), parseAsk(c, true)])), [shown]);
-  const bn = useMemo(() => {
-    const b = cards && tree ? bottleneckOf(cards, fx, tree) : null;
-    const host = b ? cards?.find((c) => c.id === b.cardId) : undefined;
-    if (!b || !host || !tree) return null;
-    const target: InspectTarget = refKey(fx.nodeOf(host, tree)?.id) === refKey(b.issueId) ? { kind: "card", key: b.cardId } : { kind: "issue", key: b.issueId };
-    return { cardId: b.cardId, text: b.text, target };
-  }, [cards, tree, fx]);
-  const pane = useRef<HTMLDivElement>(null);
   const tileActs = useRef<ActsMap>(new Map()).current;
   const { inspect } = useInspector();
   const ticketGo = useContext(TicketGo);
@@ -769,67 +781,322 @@ export function NeedsYou() {
     };
   };
   const [menuOn, menu] = useRowMenu("article.nc", build);
+  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null;
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
+  const held = hold.held;
+  const prior = useRef<string[] | null>(null);
+  const last = useRef(new Map<string, PlacedCard>());
+  const reveal = useRef(new Set<string>());
+  const sizes = useRef(new Map<string, number>());
+  const seenKeys = useRef<Set<string> | null>(null);
+  const arriving = useRef(new Map<string, number>());
+  const sig = useRef(filter.sig);
+  const land = useRef<"card" | number | null>(null);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
+  const wasHeld = useRef(false);
+  const asked = useRef(false);
+  const firsts = useRef<Map<string, Box> | null>(null);
+  const guard = useRef(new Map<string, number>());
+  const fullIds = useRef(new Set<number>());
+  const bnKept = useRef<{ cardId: string; text: string; target: InspectTarget } | null>(null);
+  if (sig.current !== filter.sig) {
+    sig.current = filter.sig;
+    prior.current = null;
+    seenKeys.current = null;
+  }
+  if ((wasHeld.current && !held) || asked.current) firsts.current = boxesOf(hold.list.el());
+  const bn = useMemo(() => {
+    const b = cards && tree ? bottleneckOf(cards, fx, tree) : null;
+    const host = b ? cards?.find((c) => c.id === b.cardId) : undefined;
+    if (!b || !host || !tree) return null;
+    const target: InspectTarget = refKey(fx.nodeOf(host, tree)?.id) === refKey(b.issueId) ? { kind: "card", key: b.cardId } : { kind: "issue", key: b.issueId };
+    return { cardId: b.cardId, text: b.text, target };
+  }, [cards, tree, fx]);
+  const fails = notices.filter((n) => n.tone === "fail");
+  const at = Date.now();
+  const arrivals: PlacedCard[] = [];
+  let changes = 0;
+  const slots: Slot[] = [];
+  if (!held || !prior.current) {
+    reveal.current.clear();
+    bnKept.current = bn;
+    fullIds.current = new Set(fails.map((n) => n.id));
+    for (const x of shown) slots.push({ key: cardKey(x.card), ...x });
+  } else {
+    const cur = new Map(shown.map((x) => [cardKey(x.card), x]));
+    const was = new Set(prior.current);
+    const ids = new Set(prior.current.map((k) => last.current.get(k)?.id));
+    const swaps = new Map<string, typeof shown>();
+    for (const x of shown) {
+      if (was.has(cardKey(x.card))) continue;
+      if (ids.has(x.card.id)) swaps.set(x.card.id, [...(swaps.get(x.card.id) ?? []), x]);
+      else if (!x.stale) arrivals.push(x.card);
+    }
+    const lis = new Map(itemsOf(hold.list.el()).map((li) => [li.dataset.key, li]));
+    for (const k of prior.current) {
+      const x = cur.get(k);
+      const old = x?.card ?? last.current.get(k);
+      const swap = old ? (swaps.get(old.id) ?? []) : [];
+      if (old) swaps.delete(old.id);
+      if (x) {
+        slots.push({ key: k, ...x });
+        changes += swap.length;
+        continue;
+      }
+      if (!old) continue;
+      if (swap.length && reveal.current.has(k)) {
+        for (const y of swap) slots.push({ key: cardKey(y.card), ...y });
+        continue;
+      }
+      const li = lis.get(k);
+      if (li && li.dataset.gone === undefined) sizes.current.set(k, li.getBoundingClientRect().height);
+      const text = swap.length ? `${old.id} changed` : all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : `${old.id} resolved`;
+      slots.push({ key: k, gone: text, id: old.id, changed: swap.length > 0 });
+      changes += swap.length;
+    }
+    for (const n of fullIds.current) if (!fails.some((f) => f.id === n)) fullIds.current.delete(n);
+  }
+  const keyed = new Set(slots.map((x) => x.key));
+  for (const k of sizes.current.keys()) if (!keyed.has(k)) sizes.current.delete(k);
+  prior.current = slots.map((x) => x.key);
+  for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
+  const known = seenKeys.current;
+  for (const x of slots) if ("card" in x && known && !known.has(x.key)) arriving.current.set(x.key, at + flashMs());
+  if (board && tree) seenKeys.current = new Set([...(known ?? []), ...slots.map((x) => x.key)]);
+  const wake = Math.min(...arriving.current.values());
+  useEffect(() => {
+    if (wake === Infinity) return;
+    const t = window.setTimeout(() => {
+      const now = Date.now();
+      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
+      bump();
+    }, Math.max(0, wake - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [wake]);
+  const bnShown = held ? bnKept.current : bn;
+  const full = fails.filter((n) => fullIds.current.has(n.id));
+  const counted = fails.filter((n) => !fullIds.current.has(n.id));
+  const urgent = arrivals.filter(isFail).length;
+  const heldWord = arrivals.length ? `${arrivals.length} new${urgent ? ` - ${plural(urgent, "blocker", "blockers")}` : ""}` : "";
+  const heldSay = arrivals.length ? `${plural(arrivals.length, "new card", "new cards")}${urgent ? `, ${plural(urgent, "blocker", "blockers")}` : ""}` : "";
+  const order = slots.flatMap((x) => ("card" in x ? [x.key] : []));
+  const placed = new Set(order);
+  const reorder =
+    held &&
+    (changes > 0 ||
+      slots.some((x) => "gone" in x) ||
+      order.join("\n") !==
+        shown
+          .map((x) => cardKey(x.card))
+          .filter((k) => placed.has(k))
+          .join("\n"));
+  useEffect(() => {
+    if (heldSay) announce(heldSay);
+  }, [heldSay, announce]);
+  const request = (to: "card" | number) => {
+    prior.current = null;
+    asked.current = true;
+    land.current = to;
+    bump();
+  };
+  const showHeld = () => {
+    hold.list.toTop();
+    request("card");
+  };
+  const showNotices = () => {
+    const first = counted[0];
+    if (first) request(first.id);
+  };
+  const pane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const to = land.current;
+    if (to === null) return;
+    land.current = null;
+    if (to === "card") {
+      const first = hold.list.el()?.querySelector<HTMLElement>("article.nc");
+      if (first) focusStop(first);
+      return;
+    }
+    pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
+  });
+  useLayoutEffect(() => {
+    wasHeld.current = held;
+    asked.current = false;
+    const from = firsts.current;
+    firsts.current = null;
+    const ul = hold.list.el();
+    for (const li of itemsOf(ul)) {
+      const k = li.dataset.key;
+      const h = li.getBoundingClientRect().height;
+      if (k && h && li.dataset.gone === undefined) sizes.current.set(k, h);
+    }
+    if (!from || !ul) return;
+    const to = boxesOf(ul);
+    const t = Date.now();
+    const still = calm();
+    for (const li of itemsOf(ul)) {
+      const k = li.dataset.key ?? "";
+      const a = from.get(k);
+      const b = to.get(k);
+      if (!b || (a && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1)) continue;
+      guard.current.set(k, t + GUARD_MS);
+      if (a && !still && typeof li.animate === "function") {
+        li.animate([{ transform: `translate(${a.x - b.x}px, ${a.y - b.y}px)` }, { transform: "none" }], { duration: MOVE_MS, easing: "ease-out" });
+      }
+    }
+  });
+  const guardClick = (e: MouseEvent<HTMLUListElement>) => {
+    if (e.detail === 0) return;
+    const k = (e.target as Element).closest<HTMLElement>(".nc-item")?.dataset.key;
+    if (!k || (guard.current.get(k) ?? 0) <= Date.now()) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   const trackFocus = (e: FocusEvent<HTMLDivElement>) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>("[data-key]");
-    const key = el?.dataset.key;
-    if (key) focused.current = { key, at: sorted.findIndex((c) => cardKey(c) === key) };
+    const li = e.target.closest<HTMLElement>(".nc-item");
+    const key = li?.dataset.key;
+    focused.current = key && li ? { key, at: itemsOf(li.parentElement).indexOf(li), el: e.target } : null;
+  };
+
+  const untrack = (e: FocusEvent<HTMLDivElement>) => {
+    const to = e.relatedTarget;
+    const root = e.currentTarget;
+    if (to instanceof Element) {
+      if (!root.contains(to) && !to.closest('dialog, [role="dialog"], [role="menu"]')) focused.current = null;
+      return;
+    }
+    const from = e.target;
+    window.setTimeout(() => {
+      if (from.isConnected && !root.contains(document.activeElement)) focused.current = null;
+    }, 0);
   };
 
   useLayoutEffect(() => {
-    const was = focused.current;
-    if (!was || sorted.some((c) => cardKey(c) === was.key)) return;
-    focused.current = null;
+    const f = focused.current;
+    const root = pane.current;
+    if (!f || !root) return;
+    const items = itemsOf(root.querySelector(".nc-list"));
+    const i = items.findIndex((el) => el.dataset.key === f.key);
     const active = document.activeElement;
-    if (active && active !== document.body) return;
-    const items = pane.current?.querySelectorAll<HTMLElement>("article.nc");
-    const next = items?.[Math.min(Math.max(was.at, 0), items.length - 1)] ?? pane.current?.querySelector<HTMLElement>(".all-clear, .nc-none");
-    next?.focus();
+    const lost = (!active || active === document.body) && !f.el.isConnected;
+    if (i >= 0) {
+      f.at = i;
+      if (lost && items[i]?.dataset.gone !== undefined) items[i]?.querySelector<HTMLElement>(".nc-gone")?.focus();
+      return;
+    }
+    if (!lost) return;
+    focused.current = null;
+    const next = items[Math.min(Math.max(f.at, 0), items.length - 1)];
+    (next?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? root.querySelector<HTMLElement>(".all-clear, .nc-none"))?.focus();
   });
 
   const dismissNotice = (btn: HTMLButtonElement, id: number) => {
     const note = btn.closest(".nc-alert");
-    const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert"));
+    const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert:not(.sr)"));
     const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .nc-gone, .all-clear, .nc-none")) : null;
     store.dismissNotice(id);
     next?.focus();
   };
 
-  const live = (
-    <>
+  if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
+  const cardIds = new Set(all.map((c) => c.id));
+  const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
+  return (
+    <div ref={pane} className="nc-pane" onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      {heldWord ? (
-        <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
-          {heldWord}
-        </button>
-      ) : null}
-      {notices
-        .filter((n) => n.tone === "fail")
-        .map((n) => (
-          <p key={n.id} className="nc-alert is-fail" role="alert">
-            <Icon name="blocker" small />
-            <span className="nc-alert-text">{n.text}</span>
-            <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => dismissNotice(e.currentTarget, n.id)} />
-          </p>
-        ))}
-      <div className="nc-toast-dock">
-        {notices
-          .filter((n) => n.tone === "done")
-          .map((n) => (
-            <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
-          ))}
-      </div>
-    </>
-  );
-
-  if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
-  if (slots.length === 0) {
-    return (
-      <div ref={pane} className="nc-pane">
-        {live}
-        {all.length ? (
+      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown}>
+        {fails.map((n) => {
+          const shownFull = full.includes(n);
+          return (
+            <p key={n.id} className={shownFull ? "nc-alert is-fail" : "sr"} role="alert" data-notice={n.id}>
+              {shownFull ? <Icon name="blocker" small /> : null}
+              <span className="nc-alert-text">{n.text}</span>
+              {shownFull ? <IconButton icon="dismiss" small label="Dismiss this notice" className="nc-btn nc-quiet nc-ic" onClick={(e) => dismissNotice(e.currentTarget, n.id)} /> : null}
+            </p>
+          );
+        })}
+        {slots.length || heldWord ? (
+            <div className="nc-strip">
+              {heldWord ? (
+                <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
+                  {heldWord}
+                </button>
+              ) : null}
+              {counted.length ? (
+                <button type="button" className="nc-notes" aria-label={`Show ${plural(counted.length, "reply", "replies")} not sent`} onClick={showNotices}>
+                  {plural(counted.length, "reply", "replies")} not sent
+                </button>
+              ) : null}
+              {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
+            </div>
+        ) : null}
+        {slots.length ? (
+            <ul ref={hold.list.ref} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
+              {slots.map((x) => {
+                if ("gone" in x) {
+                  const h = sizes.current.get(x.key);
+                  const text = store.draft(x.key);
+                  return (
+                    <li key={x.key} className="nc-item" data-key={x.key} data-gone="">
+                      <div className="nc-gone" role="group" tabIndex={-1} aria-label={x.gone} style={h ? { blockSize: h } : undefined}>
+                        <span className="nc-gone-text">{x.gone}</span>
+                        {bnShown?.cardId === x.id ? (
+                          <p className="nc-bn">
+                            <span className="nc-btag">Top bottleneck:</span>
+                            <span className="nc-bchain" title={bnShown.text}>
+                              {bnShown.text}
+                            </span>
+                          </p>
+                        ) : null}
+                        {x.changed ? (
+                          <button
+                            type="button"
+                            className="nc-btn nc-quiet"
+                            aria-label={`Show the new card for ${x.id}`}
+                            data-reveal={x.id}
+                            onClick={() => {
+                              reveal.current.add(x.key);
+                              asked.current = true;
+                              bump();
+                            }}
+                          >
+                            Show the new card
+                          </button>
+                        ) : null}
+                        {text ? <KeptDraftLine draft={{ key: x.key, id: x.id, text, about: store.keptDrafts().find((d) => d.key === x.key)?.about ?? "" }} announce={announce} onDrop={bump} /> : null}
+                      </div>
+                    </li>
+                  );
+                }
+                const { card, stale, key } = x;
+                const inst = cardInstance(card);
+                const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
+                return (
+                  <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
+                    <NeedsTile
+                      card={card}
+                      ask={asks.get(key) ?? parseAsk(card, true)}
+                      send={send}
+                      title={ticketTitle(ticketOf(card, tree))}
+                      bottleneck={bnShown?.cardId === card.id ? bnShown : null}
+                      offline={offline}
+                      undoSecs={board.service.undoSecs || 5}
+                      now={now}
+                      announce={announce}
+                      openFull={openFull}
+                      acts={tileActs}
+                      held={held}
+                      stale={stale}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
+        ) : all.length > arrivals.length ? (
           <p className="pane-note nc-none" role="status" tabIndex={-1}>
             No cards match the filter.
           </p>
@@ -839,48 +1106,25 @@ export function NeedsYou() {
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>
         )}
-        {!all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        {menu}
       </div>
-    );
-  }
-  return (
-    <div ref={pane} className="nc-pane" onFocus={trackFocus}>
-      {live}
-      <ul ref={edge.ref} className="nc-list" aria-label="Needs you" {...menuOn} {...edge.props}>
-        {slots.map((x) => {
-          if ("gone" in x) {
-            return (
-              <li key={x.key} className="nc-item" data-key={x.key} data-gone="">
-                <p className="nc-gone" tabIndex={-1} aria-label={x.gone}>
-                  {x.gone}
-                </p>
-              </li>
-            );
-          }
-          const { card, stale, key } = x;
-          const inst = cardInstance(card);
-          const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
-          return (
-            <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
-              <NeedsTile
-                card={card}
-                ask={asks.get(key) ?? parseAsk(card, true)}
-                send={send}
-                title={ticketTitle(ticketOf(card, tree))}
-                bottleneck={bn?.cardId === card.id ? bn : null}
-                offline={offline}
-                undoSecs={board.service.undoSecs || 5}
-                now={now}
-                announce={announce}
-                openFull={openFull}
-                acts={tileActs}
-                stale={stale}
-              />
+      {kept.length ? (
+        <ul className="nc-kept-list" aria-label="Kept drafts">
+          {kept.map((d) => (
+            <li key={d.key}>
+              <KeptDraftLine draft={d} announce={announce} onDrop={bump} />
             </li>
-          );
-        })}
-      </ul>
-      {menu}
+          ))}
+        </ul>
+      ) : null}
+      <div className="nc-toast-dock">
+        {notices
+          .filter((n) => n.tone === "done")
+          .map((n) => (
+            <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
+          ))}
+      </div>
     </div>
   );
 }

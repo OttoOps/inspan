@@ -17,6 +17,7 @@ import { ticket } from "../test/tickets";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { FullProvider } from "./FullMessage";
+import { GUARD_MS, IDLE_MS } from "./liveEdge";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 import { VoiceProvider } from "../voice/Voice";
 import { Dictation, MOVED, type ContextLike, type DictEnv } from "../voice/dictation";
@@ -156,6 +157,15 @@ async function pick(user: ReturnType<typeof userEvent.setup>, name: string, item
 }
 
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+async function away(user: ReturnType<typeof userEvent.setup>) {
+  const off = screen.getByRole("button", { name: "Switch tab" });
+  await user.pointer({ target: document.querySelector<HTMLElement>(".nc-hold")! });
+  await user.pointer({ target: off });
+  act(() => off.focus());
+  await tick(IDLE_MS);
+  await tick(GUARD_MS);
+}
 
 describe("Needs you pane", () => {
   beforeEach(() => {
@@ -534,7 +544,8 @@ describe("Needs you pane", () => {
       v.speak();
       await emit(boardState({ cards: [card({ token: "tok-2", text: "Merge #82 at e5ec08d?" })] }));
       const tiles = screen.getAllByRole("article");
-      expect(tiles).toHaveLength(2);
+      expect(tiles).toHaveLength(1);
+      expect(document.querySelector(".nc-strip")).toHaveTextContent("Order updates when you move away");
       const old = tiles.find((t) => t.contains(input))!;
       expect(old).toHaveAttribute("data-stale");
       expect(old).not.toHaveAttribute("data-card");
@@ -548,8 +559,13 @@ describe("Needs you pane", () => {
       await tick(10000);
       expect(api.answerCard).not.toHaveBeenCalled();
       await user.click(within(old).getByRole("button", { name: "Close" }));
+      expect(screen.queryByRole("article")).toBeNull();
+      expect(screen.getByRole("group", { name: "c1 changed" })).toHaveTextContent("Your draft for widgets#12");
+      await away(user);
       expect(screen.getAllByRole("article")).toHaveLength(1);
       expect(screen.getByRole("article")).not.toHaveAttribute("data-stale");
+      expect(screen.getByRole("button", { name: "Use your earlier draft for c1 widgets#12" })).toBeInTheDocument();
+      expect(screen.queryByRole("textbox", { name: "Reply to c1 widgets#12" })).toBeNull();
     });
 
     it("keeps the reply field while a preset answer waits out its undo, so the transcript is not lost", async () => {
@@ -600,7 +616,9 @@ describe("Needs you pane", () => {
       expect(api.answerCard).not.toHaveBeenCalled();
       await user.click(within(tile).getByRole("button", { name: "Close" }));
       expect(screen.queryByRole("article")).toBeNull();
+      await away(user);
       expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
+      expect(screen.getByRole("list", { name: "Kept drafts" })).toHaveTextContent("“hold for now”");
     });
 
     it("keeps a held card's note when its mic is pressed, and turns off its Full message", async () => {
@@ -659,6 +677,7 @@ describe("Needs you pane", () => {
     const { api, user, emit } = await mount(boardState({ cards: [card()] }));
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await emit(boardState({ rev: 2, cards: [] }));
+    await away(user);
     expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
     await tick(5000);
     expect(api.answerCard).not.toHaveBeenCalled();
@@ -670,6 +689,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await emit(boardState({ rev: 2, cards: [card({ at: "2026-12-01T10:20:00Z", token: "tok-2", text: "Ship the docs?" })] }));
     expect(screen.getByRole("alert")).toHaveTextContent("c1 was already resolved. Nothing was sent.");
+    await away(user);
     const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
     expect(merge).not.toHaveAttribute("aria-disabled");
     await user.click(merge);
@@ -726,6 +746,7 @@ describe("Needs you pane", () => {
     await tick(5000);
     await emit(moved(2));
     await emit(boardState({ rev: 3, cards: [] }));
+    await away(user);
     await act(async () => held.refuse(new ApiError("http", MOVED_REFUSAL, 404)));
     const notice = screen.getByRole("alert");
     expect(notice).toBeVisible();
@@ -752,6 +773,7 @@ describe("Needs you pane", () => {
     await tick(5000);
     await act(async () => held.refuse(new ApiError("http", "the ticket is closed", 409)));
     await emit(next);
+    await away(user);
     await tick(5000);
     expect(screen.getByRole("button", { name: "Dismiss this notice" }).closest("p")).toHaveTextContent("c1: the ticket is closed. Your reply was \u201cmerge\u201d.");
     if (button) expect(screen.getByRole("button", { name: button })).not.toHaveAttribute("aria-disabled");
@@ -763,6 +785,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
     await emit(reused(2));
+    await away(user);
     await act(async () => held.refuse(new ApiError("http", REUSED_REFUSAL, 404)));
     expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${REUSED_REFUSAL}. Your reply was \u201cmerge\u201d.`);
     expect(within(screen.getByRole("article")).queryByText(/Your reply was/)).not.toBeInTheDocument();
@@ -782,6 +805,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
     await emit(next);
+    await away(user);
     await user.click(screen.getByRole("button", { name: button }));
     await act(async () => held.refuse(new ApiError("http", refusal, 404)));
     expect(screen.getByRole("alert")).toHaveTextContent(`c1: ${refusal}. Your reply was \u201cmerge\u201d.`);
@@ -796,6 +820,7 @@ describe("Needs you pane", () => {
     const { user, emit, store } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
     void store.answerCard(card(), "merge");
     await tick(5000);
+    await tick(IDLE_MS);
     await user.hover(screen.getByRole("list", { name: "Needs you" }));
     await emit(boardState({ rev: 2, cards: [] }));
     expect(screen.getByLabelText("c1 resolved")).toBeInTheDocument();
@@ -811,6 +836,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await user.click(screen.getByRole("button", { name: "hold, reply to c2 widgets#12" }));
     await tick(5000);
+    await away(user);
     const [first, second] = screen.getAllByRole("button", { name: "Dismiss this notice" });
     first!.focus();
     await user.keyboard("{Enter}");
@@ -920,6 +946,7 @@ describe("Needs you pane", () => {
     const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard } });
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
+    await away(user);
     await tick(120000);
     const x = screen.getByRole("button", { name: "Dismiss this notice" });
     expect(x.closest("p")).toHaveTextContent("c1: the ticket is closed.");
@@ -994,13 +1021,22 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("article")).not.toHaveFocus();
   });
 
-  it("moves focus to the next card when the focused card resolves", async () => {
+  it("moves focus from a card that resolves to its stand-in, then to the card in its slot on release", async () => {
     const { user, emit } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
     await emit(boardState({ rev: 2, cards: [card({ id: "c2", token: "t2", at: "2026-12-01T10:10:00Z" })] }));
     expect(screen.getByRole("article")).toHaveAttribute("data-card", "c2");
+    expect(screen.getByRole("group", { name: "c1 resolved" })).toHaveFocus();
+    await tick(IDLE_MS * 5);
+    expect(screen.getByRole("group", { name: "c1 resolved" })).toBeInTheDocument();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(screen.queryByRole("group", { name: "c1 resolved" })).toBeNull();
     expect(screen.getByRole("article")).toHaveFocus();
+    vi.restoreAllMocks();
   });
 
   it("opens thread links on the desktop when the board is set to", async () => {
@@ -1042,6 +1078,7 @@ describe("Needs you pane", () => {
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
     await tick(5000);
     await emit(boardState({ rev: 2, cards: [card({ token: "tok-2", at: "2026-12-01T10:20:00Z" })] }));
+    await away(user);
     await pick(user, "c1 widgets#12", "Dismiss c1 widgets#12");
     expect(screen.getByText("Dismissing c1")).toBeInTheDocument();
     await tick(5000);

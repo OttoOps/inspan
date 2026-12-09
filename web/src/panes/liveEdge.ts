@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 
 const EDGE = 2;
 
 export const GONE_MS = 4000;
+export const IDLE_MS = 1000;
+export const TOUCH_MS = 5000;
+export const GUARD_MS = 400;
+export const MOVE_MS = 200;
+
+const POPUP = 'dialog, [role="dialog"], [role="menu"]';
 
 function clipped(el: HTMLElement): boolean {
   const top = el.getBoundingClientRect().top;
@@ -58,6 +64,7 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
     setPointer(false);
     setFocus(false);
     setAtTop(true);
+    setPast(false);
   }, []);
 
   const toTop = useCallback(() => {
@@ -80,5 +87,101 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
       },
     },
     toTop,
+  };
+}
+
+export interface PaneHold<P extends HTMLElement, L extends HTMLElement> {
+  held: boolean;
+  list: Pick<LiveEdge<L>, "ref" | "el" | "toTop">;
+  body: {
+    ref: (el: P | null) => void;
+    onPointerEnter: (e: PointerEvent<P>) => void;
+    onPointerLeave: (e: PointerEvent<P>) => void;
+    onPointerDown: (e: PointerEvent<P>) => void;
+  };
+}
+
+const popup = (t: EventTarget | null) => t instanceof Element && !!t.closest(POPUP);
+
+export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean): PaneHold<P, L> {
+  const edge = useLiveEdge<L>();
+  const node = useRef<P | null>(null);
+  const [pointer, setPointer] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [touchUntil, setTouchUntil] = useState(0);
+  const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const end = useRef(-Infinity);
+
+  const inside = useCallback((t: EventTarget | null) => t instanceof Node && !!node.current?.contains(t), []);
+  const touch = useCallback(() => setTouchUntil(Date.now() + TOUCH_MS), []);
+  const recheck = useCallback(() => {
+    const a = document.activeElement;
+    setFocus((f) => inside(a) || (f && popup(a)));
+  }, [inside]);
+
+  useEffect(() => {
+    const vis = () => setHidden(document.visibilityState === "hidden");
+    const into = (e: Event) => setFocus((f) => inside(e.target) || (f && popup(e.target)));
+    const out = (e: Event) => {
+      if ((e as globalThis.FocusEvent).relatedTarget === null) window.setTimeout(recheck, 0);
+    };
+    const scroll = (e: Event) => {
+      const t = e.target;
+      const el = node.current;
+      if (el && t instanceof Node && (el.contains(t) || t.contains(el))) touch();
+    };
+    document.addEventListener("visibilitychange", vis);
+    document.addEventListener("focusin", into);
+    document.addEventListener("focusout", out);
+    document.addEventListener("scroll", scroll, true);
+    return () => {
+      document.removeEventListener("visibilitychange", vis);
+      document.removeEventListener("focusin", into);
+      document.removeEventListener("focusout", out);
+      document.removeEventListener("scroll", scroll, true);
+    };
+  }, [inside, recheck, touch]);
+
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const a = document.activeElement;
+    if (inside(a) || popup(a)) return;
+    const t = window.setTimeout(recheck, 0);
+    return () => window.clearTimeout(t);
+  });
+
+  const ref = useCallback((el: P | null) => {
+    node.current = el;
+    if (el) return;
+    setPointer(false);
+    setFocus(false);
+  }, []);
+
+  const now = Date.now();
+  if (pointer || focus || busy || !edge.live) end.current = Infinity;
+  else if (end.current === Infinity) end.current = now;
+  const until = Math.max(end.current, touchUntil) + IDLE_MS;
+  const held = !hidden && now < until;
+
+  useEffect(() => {
+    if (!held || until === Infinity) return;
+    const t = window.setTimeout(bump, Math.max(0, until - Date.now()));
+    return () => window.clearTimeout(t);
+  }, [held, until]);
+
+  return {
+    held,
+    list: { ref: edge.ref, el: edge.el, toTop: edge.toTop },
+    body: {
+      ref,
+      onPointerEnter: (e) => (e.pointerType === "touch" ? touch() : setPointer(true)),
+      onPointerLeave: (e) => {
+        if (e.pointerType !== "touch") setPointer(false);
+      },
+      onPointerDown: (e) => {
+        if (e.pointerType === "touch" || e.pointerType === "pen") touch();
+      },
+    },
   };
 }
