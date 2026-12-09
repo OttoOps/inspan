@@ -300,9 +300,10 @@ impl Wf {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
-        let Some(rows) = self.store.board_theme_delete(THEME, id)? else {
+        let (deleted, rows) = self.store.board_theme_delete(THEME, id)?;
+        if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
-        };
+        }
         let sheet = sheet(&rows);
         Ok(ThemeDeleted { deleted: id.to_string(), active: sheet.active, rev: sheet.rev })
     }
@@ -323,10 +324,8 @@ impl Wf {
             _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
         };
         let Some(pick) = pick else {
-            let sheet = match self.store.board_theme_delete(PICK, PICK_ID)? {
-                Some(rows) => sheet(&rows),
-                None => self.board_theme_sheet()?,
-            };
+            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID)?;
+            let sheet = sheet(&rows);
             return Ok(ThemePicked { pick: None, active: sheet.active, rev: sheet.rev });
         };
         let doc = ThemePickBody {
