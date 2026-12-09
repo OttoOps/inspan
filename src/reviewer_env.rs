@@ -382,14 +382,23 @@ pub fn command_refusal(state_dir: &Path, program: &str, args: &[String], host: &
     full.extend(args.iter().cloned());
     match codex::command_shell_environment(&full, &environment, host) {
         Err(why) => Some(why),
-        Ok(shell) => judge(&shell.pinned)
-            .map(|why| format!("{PINNED} {why}"))
+        Ok(shell) => pin_refusal(&shell, COMMAND_FILE_PINNED)
             .or_else(|| shell.login_refusal())
             .or_else(|| startup_change(&shell.inherited, host)),
     }
 }
 
-const PINNED: &str = "its Codex shell_environment_policy does not pin the reviewer environment with `set`, so its shell commands can lose it or get a login shell's exports instead:";
+fn pin_refusal(shell: &codex::Shell, file_pinned: &str) -> Option<String> {
+    let why = judge(&shell.pinned)?;
+    Some(match judge(&shell.file_pinned) {
+        None => file_pinned.to_string(),
+        Some(_) => format!("{PINNED} {why}"),
+    })
+}
+
+const PINNED: &str = "its Codex shell_environment_policy does not pin the reviewer environment with `set` and `include_only` in its launch arguments, so its shell commands can lose it or get a login shell's exports instead:";
+const FILE_PINNED: &str = "its Codex shell_environment_policy pins the reviewer environment, but not with both `set` and `include_only` in its launch arguments, and a trusted project's .codex/config.toml ranks above a config file, so it can undo a pin there; move the pins into the instance's launch arguments, as `inspan github-app reviewer-env --codex-args` prints them";
+const COMMAND_FILE_PINNED: &str = "the command's own arguments override the shell_environment_policy `set` or `include_only` that inspan passes ahead of them, and the pin left in a config file does not hold, since a trusted project's .codex/config.toml ranks above it; remove those arguments from the command";
 const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
 
 fn effective_config(instance: &Value, policy: &Value) -> Value {
@@ -444,8 +453,7 @@ pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<Str
     let config = effective_config(instance, policy);
     match codex::shell_environment(&config, &environment, !policy.is_null(), host) {
         Err(why) => Some(why),
-        Ok(shell) => judge(&shell.pinned)
-            .map(|why| format!("{PINNED} {why}"))
+        Ok(shell) => pin_refusal(&shell, FILE_PINNED)
             .or_else(|| shell.login_refusal())
             .or_else(|| startup_change(&shell.inherited, host)),
     }
