@@ -638,7 +638,10 @@ fn shell_command(home: &Path, shell: &Value, program: &str, args: &[&str]) -> (b
     cmd.args(args).current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().unwrap();
     use std::io::Write;
-    child.stdin.take().unwrap().write_all(b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n").unwrap();
+    let request = b"protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
+    if let Err(e) = child.stdin.take().unwrap().write_all(request) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let out = child.wait_with_output().unwrap();
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
 }
