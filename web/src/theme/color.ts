@@ -13,8 +13,9 @@ export interface Oklch {
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 const NUM = "(-?\\d+(?:\\.\\d+)?%?)";
-const RGB_SPACE = new RegExp(`^rgba?\\(\\s*${NUM}\\s+${NUM}\\s+${NUM}\\s*(?:/\\s*${NUM}\\s*)?\\)$`, "i");
-const RGB_COMMA = new RegExp(`^rgba?\\(\\s*${NUM}\\s*,\\s*${NUM}\\s*,\\s*${NUM}\\s*(?:,\\s*${NUM}\\s*)?\\)$`, "i");
+const WS = "[ \\t\\n\\r\\f]";
+const RGB_SPACE = new RegExp(`^rgba?\\(${WS}*${NUM}${WS}+${NUM}${WS}+${NUM}${WS}*(?:/${WS}*${NUM}${WS}*)?\\)$`, "i");
+const RGB_COMMA = new RegExp(`^rgba?\\(${WS}*${NUM}${WS}*,${WS}*${NUM}${WS}*,${WS}*${NUM}${WS}*(?:,${WS}*${NUM}${WS}*)?\\)$`, "i");
 
 function channel(raw: string): number {
   const n = raw.endsWith("%") ? (parseFloat(raw) / 100) * 255 : parseFloat(raw);
@@ -28,7 +29,7 @@ function alpha(raw: string | undefined): number {
 }
 
 export function parseColor(input: string): Rgba | null {
-  const text = input.trim();
+  const text = input.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
   if (HEX.test(text)) {
     let hex = text.slice(1);
     if (hex.length <= 4) hex = [...hex].map((d) => d + d).join("");

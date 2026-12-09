@@ -163,12 +163,27 @@ describe("contrast gate", () => {
     expect(!out.ok && out.refusals.some((r) => r.pair === "interrupt-text on interrupt-surface")).toBe(true);
   });
 
+  it("measures the strip over the canvas it paints on, and only for what it carries", () => {
+    const inks = { text: "#e0e0e0", "text-2": "#c8c8c8", "text-3": "#b0b0b0" };
+    const need = check(seed({ colors: { ...inks, canvas: "#0e141b", surface: "#000000", strip: "#ffffff24", "interrupt-surface": "#00000000" } }));
+    expect(!need.ok && need.refusals.some((r) => r.pair === "interrupt-text on interrupt-surface")).toBe(true);
+    const paused = check(seed({ colors: { strip: "#595959", "paused-surface": "#00000000", text: "#ffffff", "text-2": "#ffffff", "text-3": "#ffffff" } }));
+    expect(paused.ok ? [] : paused.refusals.filter((r) => r.pair === "paused-text on paused-surface")).toEqual([]);
+  });
+
+  it("holds a translucent bar hover out of the interrupt band over the bar it paints on", () => {
+    const out = check(seed({ colors: { header: "#15191e", "header-hover": "rgb(231 115 16 / 0.31)" } }));
+    expect(!out.ok && out.refusals.some((r) => r.role === "header-hover" && r.message.includes("reserved interrupt band"))).toBe(true);
+  });
+
   it("refuses a canvas override that reads as the other appearance", () => {
     const out = check(seed({ colors: { canvas: "#f1f7ff" } }));
     expect(!out.ok && out.refusals.some((r) => r.role === "canvas" && r.mode === "dark")).toBe(true);
   });
 
   it("finds a saturated bar interrupt label inside the band when the body's misses on the bar", () => {
+    const light = resolveTheme(seed({ appearance: "light", canvas: "#f7f4ee", colors: { header: "#9ba4a6" } }));
+    expect(toOklch(parseColor(light.light["header-interrupt"])!).c).toBeGreaterThanOrEqual(CHROMA_FLOOR);
     const out = check(seed({ colors: { header: "#4a4a4a" } }));
     if (!out.ok) expect(out.refusals.filter((r) => r.role === "header-interrupt")).toEqual([]);
     const theme = resolveTheme(seed({ colors: { header: "#4a4a4a" } }));
