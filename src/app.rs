@@ -9,7 +9,7 @@ use crate::board::{GitRemotes, Remotes};
 use crate::catalog::{Catalog, aliases};
 use crate::clock::{Clock, iso};
 use crate::config::{Config, MIN_TIMEOUT_MS, OpenLinks, RemoteMode};
-use crate::desktop::{Desktop, WindowsDesktop, app_link};
+use crate::desktop::{Desktop, app_link, platform_desktop};
 use crate::detach::Carded;
 use crate::github::{GhCli, GitHub};
 use crate::gitlab::{GitLab, GlabCli};
@@ -224,7 +224,7 @@ impl App {
         clock: Arc<dyn Clock>,
         remotes: Arc<dyn Remotes>,
     ) -> Arc<App> {
-        App::with_host(config, store, t3, clock, remotes, Arc::new(GhCli::default()), Arc::new(WindowsDesktop))
+        App::with_host(config, store, t3, clock, remotes, Arc::new(GhCli::default()), platform_desktop())
     }
 
     pub fn with_host(
@@ -296,7 +296,7 @@ impl App {
                 remotes,
                 github: Arc::new(GhCli::default()),
                 gitlab: Arc::new(GlabCli),
-                desktop: Arc::new(WindowsDesktop),
+                desktop: platform_desktop(),
                 tailscale: Arc::new(TailscaleCli::from_env()),
             },
         )

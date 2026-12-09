@@ -431,7 +431,7 @@ All under `board`:
 | `undoSecs` | `3` | Seconds a reply or dismiss on a card waits, with an Undo button, before it is sent. From 1 to 60. |
 | `reconcileActiveMinutes` | `2` | Minutes between pull request checks, on GitHub and on the GitLab hosts in `forges`, while any tracked pull request is queued or waiting to be queued. From 1 to `reconcileIdleMinutes`. |
 | `reconcileIdleMinutes` | `10` | Minutes between pull request checks otherwise; `0` turns the check off, page loads included. See [The board](board.md#github-reconcile). |
-| `openLinks` | `desktop` | `desktop`: thread links open in the running T3 Code desktop app, or in a new tab when it is not running. The app check needs Windows, natively or through WSL, so macOS and Linux without WSL always get a tab. `tab`: always a new tab. |
+| `openLinks` | `desktop` | `desktop`: thread links open in the running T3 Code desktop app, or in a new tab when it is not running or nothing handles its `t3code://` links. This works on Windows, WSL, Linux and macOS. `tab`: always a new tab. |
 | `layout` | `dispatch` | The board layout a browser opens in while its own Layout, under This browser in Settings, is Board default: `dispatch` or `workspace`. A browser's own pick of Dispatch or Workspace wins until it is set back to Board default. An open page takes a change when it next loads. See [This browser](board.md#this-browser). |
 | `remote` | `null` | Opt-in HTTPS remote board access behind a reverse proxy. `null` or `{"mode": "off"}` keeps the board loopback-only. See [Remote board](#remote-board). |
 
