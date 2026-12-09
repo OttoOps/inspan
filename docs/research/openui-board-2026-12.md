@@ -43,8 +43,9 @@ hand-positioned row menu, is an ordinary board issue
 
 I read the board's code at `e4ffcef7` on `main` and built it with
 `vite build` to get today's bundle size, measured as the bytes of every
-emitted chunk, with their gzip size concatenated as an estimate for a proxy
-that compresses. inspan itself serves the assets uncompressed. For each candidate I read its
+emitted chunk, with each chunk gzipped on its own (level 6) as an estimate
+for a proxy that compresses. inspan itself serves the assets uncompressed.
+For each candidate I read its
 repository, README, LICENSE and package manifests through the GitHub API,
 on December 9, 2026. For Thesys OpenUI I also read its docs source in the
 same repository, installed `@openuidev/react-lang@1.3.0` and
@@ -131,14 +132,17 @@ chips, and makes each quoted answer on an action line, or each entry in
 OpenUI would add forms, charts and interactive tables to a body. Most
 bodies are read as text somewhere too. A worker's send that wakes its
 ticket arrives as a T3 message capped at `bodyCap`
-([globals](../src/globals.md)). A send with `wake: false` waits for the
-ticket's next digest, which shows the first 120 characters of the latest
-note. A body relayed past the ticket to the board leaves a note in that
-digest with a 120-character excerpt, which the digest cuts again at 200
-characters including the note's prefix (`relay_up` and `digest_for` in
+([globals](../src/globals.md)). A send with `wake: false`, other than a
+`handoff` or `closed` that wakes the ticket anyway, waits for the ticket's
+next digest, which shows the first 120 characters of the latest note. A
+body relayed past the ticket to the board leaves a note in that digest with
+a 120-character excerpt, which the digest cuts again at 200 characters
+including the note's prefix. Each limit counts characters after runs of
+whitespace collapse to one space (`relay_up` and `digest_for` in
 [`wf.rs`](../../src/wf.rs)). A body in OpenUI Lang (`root = Card(...)`)
-reads worse in each place, and each cut can end a program mid-statement. Every agent that writes bodies
-would also need the library's generated prompt in its skills.
+reads worse in each place, and each cut can end a program mid-statement.
+Every agent that writes bodies would also need the library's generated
+prompt in its skills.
 
 **Agent proposals.** Triage DAG asks a read-only agent thread for missing
 dependency edges, parents, tracks and priorities. The server parses its
@@ -168,17 +172,18 @@ own.
 
 | Build | JS raw | JS gzip (est.) | Entry chunk gzip (est.) | CSS raw |
 |---|---:|---:|---:|---:|
-| The board today | 1,289,532 | 374,133 | 61,714 | 284,636 |
-| Plus `react-lang` and a one-component library | 1,482,737 | 433,387 | 120,866 | 284,636 |
-| Plus the stock `react-ui` library and its CSS | 3,999,273 | 1,127,452 | 614,169 | 641,863 |
+| The board today | 1,289,532 | 380,099 | 61,839 | 284,636 |
+| Plus `react-lang` and a one-component library | 1,482,676 | 439,222 | 120,973 | 284,636 |
+| Plus the stock `react-ui` library and its CSS | 3,999,212 | 1,414,974 | 614,897 | 641,863 |
 
 inspan serves these files uncompressed ([`app.rs`](../../src/web/app.rs)),
 so the raw column is what a browser loads from it; the gzip columns
-estimate the transfer behind a proxy that compresses. The renderer adds
-about 193 KB raw (59 KB gzip), 15% more JavaScript than the board serves
-today, and imported eagerly it nearly doubles the entry chunk. The stock
-component library adds about 2.7 MB raw (753 KB gzip), twice the board's
-JavaScript, and 357 KB of CSS. Vite could load either
+estimate the transfer behind a proxy that compresses each file. The
+renderer adds about 193 KB raw (59 KB gzip), 15% more JavaScript than the
+board serves today, and imported eagerly it nearly doubles the entry chunk.
+The stock component library adds about 2.7 MB raw (1.03 MB gzip), twice
+the board's JavaScript, split across 1,669 chunks against the board's 17,
+and 357 KB of CSS. Vite could load either
 lazily, as the board does for the graph, but the binary carries it either
 way.
 
