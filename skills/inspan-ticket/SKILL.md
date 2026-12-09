@@ -603,6 +603,24 @@ saying the worker still waits on it, and so does an answer that starts with
 "merge": decide what it asks of the worker, send that with `wf.reply`, then
 end the turn.
 
+**The user is discussing a card.** An `[inspan reply]` that opens "The user
+asks about <id>" is a question, not a decision, and the card stays open on
+the board. Answer it on the card with
+`await wf.cardReply({ card: "<id>", ask: "<ask id>", body: "<answer>" })`,
+with the ask id the message names, never only in this thread: the user
+reads the answer on the card and picks there. Read what you need first (the
+card's text, the worker's thread with a short `t3.thread_read` peek). Leave
+the card's gate open (no `wf.gate({ clear: true })`, no new gate), then end
+the turn. The user's pick arrives later as an ordinary `[inspan reply]` or
+goes straight to the worker.
+
+When the message says the question came "with Discuss", it is always a
+question. When it says "in a typed reply that reads as a question" and the
+text is really a decision (such as "do it"), act on it as one instead: send
+the worker its answer with
+`wf.reply({ ask: "<ask id>", body })`, as the message spells it, which goes
+to the card's worker and resolves the card, or act on your own card and clear its gate.
+
 Under an overseer thread, or with `relay` set to `false` for workers in
 inspan's roles config, the worker's blocker or gate wakes this thread
 instead.

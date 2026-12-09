@@ -7441,3 +7441,292 @@ async fn launch_ticket_and_dispatch_resolve_and_carry_a_work_profile() {
         s.h.exec("async () => wf.dispatch({ project: 'p-widgets', request: 'Cut a release.', profile: 'gone' })").await;
     assert!(err_text(&out).contains("no profile \"gone\""), "{}", out.text);
 }
+
+const BOOTLOG: &str = "**ACTION NEEDED:** decide the bootlog check: reply \"a\" to keep it or \"b\" to drop it, \
+here: https://github.com/acme/widgets/pull/7";
+const QUESTION: &str = "What's the purpose of the bootlog check?";
+const EXPLAINED: &str = "It fails the boot when the log shows a kernel panic.";
+
+fn all_cards(h: &H) -> Vec<Value> {
+    h.app.wf.cards_with(true).unwrap().into_iter().map(|c| serde_json::to_value(c).unwrap()).collect()
+}
+
+fn texts(sent: &[Value]) -> Vec<String> {
+    sent.iter().map(|s| s["message"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_question_is_told_from_an_answer_in_code() {
+    let options = vec!["a".to_string(), "fix it".to_string(), "do it".to_string()];
+    for q in [
+        QUESTION,
+        "why not b",
+        "Could you explain the risk",
+        "explain",
+        "Clarify (a) first",
+        "is it safe",
+        "what's next",
+        "ship it?",
+        "  which one  ",
+    ] {
+        assert!(inspan::board::is_question(&options, q), "{q:?} is a question");
+    }
+    for a in
+        ["a", "A", "fix it", "do it", "hold", "merge?", "Merge and deploy", "ship as is", "whatever works", "isn't"]
+    {
+        assert!(!inspan::board::is_question(&options, a), "{a:?} is an answer");
+    }
+}
+
+fn ask_of(h: &H, id: &str, n: usize) -> String {
+    let c = cards(h).into_iter().find(|c| c["id"] == id).expect("open card");
+    c["asked"][n]["id"].as_str().unwrap().to_string()
+}
+
+async fn worker_gate(h: &H) -> String {
+    join_board(h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await["card"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_question_on_a_relayed_worker_card_keeps_it_open_until_an_option_is_picked() {
+    let s = start(H::new()).await;
+    let h = &s.h;
+    let id = worker_gate(h).await;
+    let path = format!("/api/cards/{id}/answer");
+    let r = s.post(&path, json!({"text": QUESTION}), Some(&s.csrf()), Some(&s.base)).await;
+    assert_eq!(r.status(), 200);
+    let out: Value = r.json().await.unwrap();
+    assert_eq!(out["asked"], true, "{out}");
+    assert!(sent_to(h, WORKER).is_empty(), "a question must not reach the waiting worker");
+    let ask = ask_of(h, &id, 0);
+    let ticket = texts(&sent_to(h, TICKET));
+    assert_eq!(ticket.len(), 1);
+    assert!(ticket[0].contains(&format!("The user asks about {id}, which #41 PR 1/1 sent past you")), "{}", ticket[0]);
+    assert!(ticket[0].contains("in a typed reply that reads as a question"), "{}", ticket[0]);
+    assert!(ticket[0].contains(&format!("wf.cardReply({{ card: \"{id}\", ask: \"{ask}\"")), "{}", ticket[0]);
+    assert!(ticket[0].contains(&format!("wf.reply({{ ask: \"{ask}\", body }})")), "{}", ticket[0]);
+    assert!(!ticket[0].contains("The user says"), "{}", ticket[0]);
+    let open = cards(h);
+    assert_eq!(open.len(), 1, "the card stays on Needs you");
+    assert_eq!(open[0]["asked"][0]["text"], QUESTION);
+    assert!(open[0]["asked"][0]["at"].is_string());
+    assert!(open[0].get("resolution").is_none());
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate.as_deref(), Some("relay:bootlog"));
+    assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().gate.as_deref(), Some("bootlog"));
+
+    let reply = h.wf(TICKET, "cardReply", json!({"card": id, "ask": ask, "body": EXPLAINED})).await;
+    assert_eq!(reply["answered"], true);
+    assert_eq!(reply["question"], QUESTION);
+    let open = cards(h);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["asked"][0]["answer"]["text"], EXPLAINED);
+    assert_eq!(open[0]["asked"][0]["answer"]["by"], "widgets#41");
+    let state = s.get("/api/state").await;
+    let shown = state["cards"].as_array().unwrap().iter().find(|c| c["id"] == id.as_str()).expect("on the board");
+    assert_eq!(shown["asked"][0]["answer"]["text"], EXPLAINED);
+    h.tick(100).await;
+    assert_eq!(sent_to(h, TICKET).len(), 1, "an asked card still holds the ticket's relay gate");
+
+    let r = s.post(&path, json!({"text": "a"}), Some(&s.csrf()), Some(&s.base)).await;
+    assert_eq!(r.status(), 200);
+    let worker = texts(&sent_to(h, WORKER));
+    assert_eq!(worker.len(), 1);
+    assert!(worker[0].contains(&format!("The user says \"a\" about {id}")), "{}", worker[0]);
+    assert!(cards(h).is_empty());
+    let done = all_cards(h).into_iter().find(|c| c["id"] == id.as_str()).unwrap();
+    assert_eq!(done["resolution"], "answered: a");
+    assert_eq!(done["asked"][0]["answer"]["text"], EXPLAINED);
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate, None);
+}
+
+#[tokio::test]
+async fn discussing_a_ticket_card_keeps_it_open_until_an_option_is_picked() {
+    let s = start(H::new()).await;
+    let h = &s.h;
+    join_board(h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let card = cards(h)[0].clone();
+    let id = card["id"].as_str().unwrap().to_string();
+    let r = s
+        .post(
+            &format!("/api/cards/{id}/discuss"),
+            json!({"text": "do it, but tell me more first", "at": card["at"], "token": card["token"]}),
+            Some(&s.csrf()),
+            Some(&s.base),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let ticket = texts(&sent_to(h, TICKET));
+    assert_eq!(ticket.len(), 1);
+    assert!(
+        ticket[0].contains(&format!("The user asks about {id} with Discuss, so it is a question")),
+        "{}",
+        ticket[0]
+    );
+    assert!(ticket[0].contains("\"do it, but tell me more first\""), "{}", ticket[0]);
+    assert!(!ticket[0].contains("wf.reply"), "{}", ticket[0]);
+    let first = ask_of(h, &id, 0);
+
+    let r = s.post(&format!("/api/cards/{id}/answer"), json!({"text": QUESTION}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(sent_to(h, TICKET).len(), 2);
+    let second = ask_of(h, &id, 1);
+    assert_ne!(first, second);
+
+    h.wf(TICKET, "cardReply", json!({"card": id, "ask": first, "body": "Only on boot."})).await;
+    h.wf(TICKET, "cardReply", json!({"card": id, "ask": second, "body": EXPLAINED})).await;
+    let open = cards(h);
+    assert_eq!(open[0]["asked"][0]["answer"]["text"], "Only on boot.");
+    assert_eq!(open[0]["asked"][1]["answer"]["text"], EXPLAINED);
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate.as_deref(), Some("bootlog"));
+
+    let r = s.post(&format!("/api/cards/{id}/answer"), json!({"text": "b"}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let ticket = texts(&sent_to(h, TICKET));
+    assert_eq!(ticket.len(), 3);
+    assert!(ticket[2].contains(&format!("The user says \"b\" about {id}")), "{}", ticket[2]);
+    assert!(cards(h).is_empty());
+    let done = all_cards(h).into_iter().find(|c| c["id"] == id.as_str()).unwrap();
+    assert_eq!(done["resolution"], "answered: b");
+}
+
+#[tokio::test]
+async fn a_tickets_reply_naming_the_card_settles_it() {
+    let h = H::new();
+    let id = worker_gate(&h).await;
+    let blocker = h
+        .wf(WORKER, "send", json!({"kind": "blocker", "body": "**ACTION NEEDED:** sign in, then reply \"retry\""}))
+        .await["card"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let out = h.app.wf.answer(&id, QUESTION).await.unwrap();
+    assert_eq!(out["asked"], true);
+    let ask = ask_of(&h, &id, 0);
+    let out = h.wf(TICKET, "reply", json!({"to": "#41 PR 1/1", "body": "How far along is the PR?"})).await;
+    assert!(out.get("settled").is_none(), "a reply that names no question settles none: {out}");
+    assert_eq!(cards(&h).len(), 2);
+    let out = h.wf(TICKET, "reply", json!({"ask": ask, "body": "The user picks a."})).await;
+    assert_eq!(out["settled"], id.as_str());
+    assert!(
+        texts(&sent_to(&h, WORKER)).iter().any(|m| m.contains("The user picks a.")),
+        "the ask finds the card's worker"
+    );
+    let open = cards(&h);
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0]["id"], blocker.as_str(), "the worker's other card stays open");
+    let done = all_cards(&h).into_iter().find(|c| c["id"] == id.as_str()).unwrap();
+    assert_eq!(done["resolution"], "settled: widgets#41 sent the worker its answer");
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate.as_deref(), Some("relay:blocker"));
+}
+
+#[tokio::test]
+async fn a_reply_naming_a_question_on_another_card_is_refused_before_sending() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let own = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&own, QUESTION).await.unwrap();
+    let own_ask = ask_of(&h, &own, 0);
+    let err = h.wf_err(TICKET, "reply", json!({"to": WORKER, "ask": own_ask, "body": "go"})).await;
+    assert!(err.contains("that this worker sent past you"), "{err}");
+
+    let old = h.wf(WORKER, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await["card"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    h.app.wf.answer(&old, QUESTION).await.unwrap();
+    let old_ask = ask_of(&h, &old, 0);
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let err = h.wf_err(TICKET, "reply", json!({"to": WORKER, "ask": old_ask, "body": "a"})).await;
+    assert!(err.contains("no open board card with question"), "a superseded card's question settles nothing: {err}");
+    assert!(sent_to(&h, WORKER).is_empty());
+    assert_eq!(cards(&h).len(), 2);
+}
+
+#[tokio::test]
+async fn only_the_cards_own_threads_answer_on_it() {
+    let h = H::new();
+    join_board(&h, "mcp:other", "widgets#42").await;
+    let id = worker_gate(&h).await;
+    let err = h.wf_err(WORKER, "cardReply", json!({"card": id, "ask": "x", "body": EXPLAINED})).await;
+    assert!(err.contains("has no question"), "{err}");
+    h.app.wf.answer(&id, QUESTION).await.unwrap();
+    let ask = ask_of(&h, &id, 0);
+    let err = h.wf_err("mcp:other", "cardReply", json!({"card": id, "ask": ask, "body": EXPLAINED})).await;
+    assert!(err.contains("is not yours"), "{err}");
+    let err = h.wf_err(TICKET, "cardReply", json!({"card": id, "ask": ask, "body": "  "})).await;
+    assert!(err.contains("empty body"), "{err}");
+    let out = h.wf(WORKER, "cardReply", json!({"card": id, "ask": ask, "body": EXPLAINED})).await;
+    assert_eq!(out["answered"], true);
+    assert_eq!(cards(&h)[0]["asked"][0]["answer"]["by"], "#41 PR 1/1");
+    let err = h.wf_err(TICKET, "cardReply", json!({"card": "z9", "ask": ask, "body": EXPLAINED})).await;
+    assert!(err.contains("no open board card"), "{err}");
+}
+
+#[tokio::test]
+async fn a_card_holds_twenty_questions_and_refuses_one_more() {
+    let h = H::new();
+    let id = worker_gate(&h).await;
+    for n in 0..20 {
+        h.app.wf.answer(&id, &format!("why {n}?")).await.unwrap();
+    }
+    let ask = ask_of(&h, &id, 0);
+    h.wf(TICKET, "cardReply", json!({"card": id, "ask": ask, "body": EXPLAINED})).await;
+    let err = h.app.wf.answer(&id, "why again?").await.unwrap_err();
+    assert!(format!("{err:#}").contains("already holds 20 questions"), "{err:#}");
+    assert_eq!(sent_to(&h, TICKET).len(), 20);
+    let open = cards(&h);
+    assert_eq!(open[0]["asked"].as_array().unwrap().len(), 20);
+    assert_eq!(open[0]["asked"][0]["answer"]["text"], EXPLAINED);
+}
+
+#[tokio::test]
+async fn an_asked_ticket_blocker_holds_off_nudges() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "blocker", "body": "**ACTION NEEDED:** sign in, then reply \"retry\""})).await;
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate, None);
+    let id = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&id, QUESTION).await.unwrap();
+    assert_eq!(sent_to(&h, TICKET).len(), 1);
+    h.tick(300).await;
+    assert_eq!(sent_to(&h, TICKET).len(), 1, "a ticket whose card the user asked about is not nudged");
+}
+
+#[tokio::test]
+async fn a_newer_gate_or_a_handoff_resolves_an_asked_card() {
+    let h = H::new();
+    let id = worker_gate(&h).await;
+    h.app.wf.answer(&id, QUESTION).await.unwrap();
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let done = all_cards(&h).into_iter().find(|c| c["id"] == id.as_str()).unwrap();
+    assert_eq!(done["resolution"], "superseded by a newer gate");
+    let next = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&next, QUESTION).await.unwrap();
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_reply_by_ask_reaches_the_cards_worker_over_a_sibling_labeled_with_its_id() {
+    let h = H::new();
+    let id = worker_gate(&h).await;
+    h.wf("mcp:sibling", "join", json!({"parent": TICKET, "label": WORKER, "role": "worker"})).await;
+    h.app.wf.answer(&id, QUESTION).await.unwrap();
+    let ask = ask_of(&h, &id, 0);
+    let err = h.wf_err(TICKET, "reply", json!({"to": WORKER, "ask": ask, "body": "a"})).await;
+    assert!(err.contains("that this worker sent past you"), "a label match never settles another child's card: {err}");
+    let out = h.wf(TICKET, "reply", json!({"ask": ask, "body": "a"})).await;
+    assert_eq!(out["settled"], id.as_str());
+    assert_eq!(sent_to(&h, WORKER).len(), 1);
+    assert!(sent_to(&h, "mcp:sibling").is_empty());
+    let err = h.wf_err(TICKET, "reply", json!({"body": "a"})).await;
+    assert!(err.contains("needs to"), "{err}");
+}

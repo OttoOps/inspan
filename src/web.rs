@@ -988,6 +988,17 @@ async fn answer(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> R
     }
 }
 
+async fn discuss(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let b: TextBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.discuss_at(&id, &b.text, &CardRef { at: b.at.as_deref(), token: b.token.as_deref() }).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn card_context(
     State(web): State<Web>,
     Extension(kind): Extension<RequestKind>,
@@ -1847,6 +1858,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/msg/{handle}", get(message))
         .route("/api/cards/{id}/context", get(card_context))
         .route("/api/cards/{id}/answer", post(answer))
+        .route("/api/cards/{id}/discuss", post(discuss))
         .route("/api/cards/{id}/dismiss", post(dismiss))
         .route("/api/launch", post(launch))
         .route("/api/launch/{id}", get(launch_status))
