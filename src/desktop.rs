@@ -159,12 +159,13 @@ impl LinuxDesktop {
             return false;
         }
         let (applications, wanted) = (self.applications.clone(), id.to_string());
-        let Some(entry) = self.lookups.run(move || desktop_entry(&applications, &wanted)).await else {
+        let lookup = move || desktop_entry(&applications, &wanted).map(|e| (entry_hidden(&e), e));
+        let Some(entry) = self.lookups.run(lookup).await else {
             return false;
         };
         match (gio, entry, gtk_launch) {
-            (_, Some(entry), _) if entry_hidden(&entry) => false,
-            (Some(gio), Some(entry), _) => {
+            (_, Some((true, _)), _) => false,
+            (Some(gio), Some((false, entry)), _) => {
                 launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
             }
             (_, _, Some(gtk_launch)) => launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await,
