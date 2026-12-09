@@ -557,7 +557,11 @@ It sets:
 - `ZDOTDIR` to an empty folder, `reviewer/zdotdir`, so zsh reads none of
   your own startup files, such as `~/.zshenv` and `~/.zshrc`;
 - `BASH_ENV` and `ENV` to empty, so a non-login bash or `sh` reads no
-  startup file either;
+  startup file either, and `CLAUDE_ENV_FILE` to empty, so Claude Code runs
+  no script before each command;
+- `SHLVL=1`, so bash does not read `~/.bashrc` for a command when it
+  thinks sshd started it, which it does when `SSH_CLIENT` is set at the
+  first shell level;
 - `INSPAN_REVIEWER=1`, which marks the process as a review thread.
 
 With a command after `--`, it runs that command in the environment instead
@@ -593,8 +597,9 @@ matches: every variable above set to its value, empty ones included, no
 variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, an
 absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
 no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
-file.
-It then starts each `zsh` and `bash` it finds on the machine as
+file, compiled (`.zwc`) or not.
+It then starts each `zsh` and `bash` it finds on `PATH`, in the usual
+system folders, as your account's login shell or as `SHELL`, as
 `<shell> -c` with that environment, the way Codex and Claude Code run a
 command. It refuses the instance when the shell comes up with any of those
 variables changed. That catches a startup file the environment cannot turn
@@ -610,10 +615,12 @@ CODEX_HOME path, shadow home, `CODEX_HOME` variable, the T3 server's
 overrides, skipping the home's files when `--ignore-user-config` tells
 Codex to, taking `T3CODE_CODEX_LAUNCH_ARGS` from the instance's
 environment or the T3 server as T3 does. It accepts the instance only when
-the policy's `set` pins every variable above to its value and the config
-sets `allow_login_shell = false`. A Codex home T3
+the policy's `set` pins every variable above to its value and its launch
+arguments set `allow_login_shell=false`. A config file is not enough for
+that one, since a trusted project's `.codex/config.toml` ranks above it. A
+Codex home T3
 manages, a `/etc/codex/requirements.toml` or `managed_config.toml` that
-sets the policy, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
+sets the policy or `allow_login_shell`, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
 `CODEX_HOME` or `HOME` that is not an absolute path, no `CODEX_HOME` and no
 `HOME` (on Windows, no `CODEX_HOME`),
 or a T3 server environment inspan cannot read when one of those comes from
@@ -672,3 +679,13 @@ function or alias there that runs `gh` or git with your token, such as
 `alias gh='GH_TOKEN=... gh'`, still reaches the reviewer. inspan checks
 only the shells it finds named `zsh` and `bash`, so it does not check
 another login shell such as fish.
+
+The shell check runs each shell with the reviewer environment, `PATH` and
+`HOME` only. A system startup file that changes a reviewer variable only
+when some other variable from the agent's environment is set gets past it.
+Claude Code's own settings are not read either: an `env` entry in a
+Claude Code settings file, or a `SessionStart` hook that writes the file
+Claude Code runs before each command, can still put a variable back. And
+none of this stops a command that reads your startup files on purpose,
+such as `bash -l`, `zsh -i` or `source ~/.zshenv`, including a command you
+hand to `reviewer-env --` itself: the files stay readable.

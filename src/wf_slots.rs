@@ -605,7 +605,7 @@ impl Wf {
                     None
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
-                let screen = if a.name == "review" { self.reviewer_screen() } else { None };
+                let screen = if a.name == "review" { self.reviewer_screen().await } else { None };
                 let refused = screen.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
                 let free = screen.map(|(f, _)| f);
                 let caps = match a.name.as_str() {

@@ -29,6 +29,7 @@ pub const BLANKED: &[&str] = &[
     "GIT_CONFIG_VALUE_1",
     "BASH_ENV",
     "ENV",
+    "CLAUDE_ENV_FILE",
 ];
 const FIXED: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -37,7 +38,9 @@ const FIXED: &[(&str, &str)] = &[
     ("GIT_CONFIG_KEY_0", "credential.helper"),
     ("GIT_CONFIG_KEY_1", "core.askPass"),
     (REVIEWER_ENV, "1"),
+    (SHLVL, "1"),
 ];
+const SHLVL: &str = "SHLVL";
 const GH_CONFIG_DIR: &str = "GH_CONFIG_DIR";
 const GIT_CONFIG_GLOBAL: &str = "GIT_CONFIG_GLOBAL";
 const ZDOTDIR: &str = "ZDOTDIR";
@@ -131,8 +134,11 @@ fn holds_gh_login(dir: &Path) -> bool {
     dir.join("hosts.yml").exists()
 }
 
-fn zsh_startup_in(dir: &Path) -> Option<&'static str> {
-    ZSH_STARTUP.iter().copied().find(|f| std::fs::symlink_metadata(dir.join(f)).is_ok())
+fn zsh_startup_in(dir: &Path) -> Option<String> {
+    ZSH_STARTUP
+        .iter()
+        .flat_map(|f| [f.to_string(), format!("{f}.zwc")])
+        .find(|f| std::fs::symlink_metadata(dir.join(f)).is_ok())
 }
 
 fn git_helpers(config: &Path) -> Option<Vec<String>> {
@@ -436,15 +442,18 @@ pub fn refusal(instance: &Value, policy: &Value, host: &CodexHost) -> Option<Str
     }
 }
 
-const PROBE: &str = r#"e=$1; shift; for f in "$@"; do . "$f"; done; exec "$e" -0"#;
+const PROBE_MARK: &[u8] = b"\0inspan-startup-probe\0";
+const PROBE: &str =
+    r#"e=$1; shift; for f in "$@"; do . "$f"; done; printf '\0%s\0' inspan-startup-probe; exec "$e" -0"#;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_LIMIT: u64 = 1 << 20;
 
 fn reviewer_names() -> impl Iterator<Item = &'static str> {
     BLANKED
         .iter()
         .copied()
         .chain([GH_CONFIG_DIR, GIT_CONFIG_GLOBAL, ZDOTDIR])
-        .chain(FIXED.iter().map(|(name, _)| *name))
+        .chain(FIXED.iter().map(|(name, _)| *name).filter(|name| *name != SHLVL))
 }
 
 pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
@@ -499,14 +508,23 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
 
 fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
     use std::io::Read;
+    crate::platform::ProcessTree::prepare_std(&mut cmd);
     let mut child =
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-    let mut stdout = child.stdout.take();
+    let tree = match crate::platform::ProcessTree::start_std(&child) {
+        Ok(tree) => tree,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e.to_string());
+        }
+    };
+    let stdout = child.stdout.take();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
-        if let Some(out) = stdout.as_mut() {
-            let _ = out.read_to_end(&mut buf);
+        if let Some(out) = stdout {
+            let _ = out.take(PROBE_LIMIT).read_to_end(&mut buf);
         }
         let _ = tx.send(buf);
     });
@@ -516,6 +534,7 @@ fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             outcome => {
+                tree.kill();
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(match outcome {
@@ -525,13 +544,17 @@ fn run_probe(mut cmd: Command) -> Result<BTreeMap<String, String>, String> {
             }
         }
     };
-    let out = rx
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .map_err(|_| "a startup file left its output open".to_string())?;
+    let out = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|_| {
+        tree.kill();
+        "a startup file left its output open".to_string()
+    })?;
     if !status.success() {
         return Err(format!("it exited with {status}"));
     }
-    Ok(out
+    let Some(at) = out.windows(PROBE_MARK.len()).position(|w| w == PROBE_MARK) else {
+        return Err("it printed no environment".into());
+    };
+    Ok(out[at + PROBE_MARK.len()..]
         .split(|b| *b == 0)
         .filter_map(|line| {
             let line = String::from_utf8_lossy(line);

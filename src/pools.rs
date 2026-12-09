@@ -706,27 +706,13 @@ impl Wf {
         source.map_or(Value::Null, |s| s.instance_settings())
     }
 
-    pub(crate) fn reviewer_instances(&self) -> Option<Vec<String>> {
-        self.reviewer_screen().map(|(free, _)| free)
+    pub(crate) async fn reviewer_instances(&self) -> Option<Vec<String>> {
+        self.reviewer_screen().await.map(|(free, _)| free)
     }
 
-    pub(crate) fn reviewer_screen(&self) -> Option<(Vec<String>, BTreeMap<String, String>)> {
+    pub(crate) async fn reviewer_screen(&self) -> Option<(Vec<String>, BTreeMap<String, String>)> {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-        if !source.settings_are_the_servers() {
-            tracing::warn!(
-                "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
-                 inspan reads under T3CODE_HOME"
-            );
-            return Some((Vec::new(), BTreeMap::new()));
-        }
-        let policy = crate::reviewer_env::managed_policy();
-        if let crate::reviewer_env::Policy::Unreadable(at) = &policy {
-            tracing::warn!(
-                "no review thread can run: T3 runs under a managed policy at {at}, which can change a provider \
-                 instance's environment, and inspan cannot read it"
-            );
-        }
-        Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &source.codex_host()))
+        tokio::task::spawn_blocking(move || screen_reviewers(source.as_ref())).await.ok()?
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
@@ -840,15 +826,15 @@ impl Wf {
     ) -> Result<Picked> {
         let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
         let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        let only = self.reviewer_only(name, reviewer)?;
+        let only = self.reviewer_only(name, reviewer).await?;
         self.pick_from(name, None, driver, family.as_deref(), only.as_deref()).await
     }
 
-    fn reviewer_only(&self, name: &str, reviewer: bool) -> Result<Option<Vec<String>>> {
+    async fn reviewer_only(&self, name: &str, reviewer: bool) -> Result<Option<Vec<String>>> {
         if !reviewer {
             return Ok(None);
         }
-        let free = self.reviewer_instances().ok_or_else(|| {
+        let free = self.reviewer_instances().await.ok_or_else(|| {
             anyhow!(
                 "cannot pick a reviewer from pool {name}: inspan cannot read T3's provider instance settings \
                  to check which run without GitHub credentials"
@@ -1271,6 +1257,24 @@ impl Wf {
             "members": members,
         }))
     }
+}
+
+fn screen_reviewers(source: &dyn UsageSource) -> Option<(Vec<String>, BTreeMap<String, String>)> {
+    if !source.settings_are_the_servers() {
+        tracing::warn!(
+            "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
+                     inspan reads under T3CODE_HOME"
+        );
+        return Some((Vec::new(), BTreeMap::new()));
+    }
+    let policy = crate::reviewer_env::managed_policy();
+    if let crate::reviewer_env::Policy::Unreadable(at) = &policy {
+        tracing::warn!(
+            "no review thread can run: T3 runs under a managed policy at {at}, which can change a provider \
+                     instance's environment, and inspan cannot read it"
+        );
+    }
+    Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &source.codex_host()))
 }
 
 #[cfg(test)]
