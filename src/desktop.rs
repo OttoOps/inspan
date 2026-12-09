@@ -116,6 +116,7 @@ pub struct LinuxDesktop {
     proc: PathBuf,
     path: Option<OsString>,
     applications: Vec<PathBuf>,
+    lookups: &'static Lookups,
 }
 
 impl Default for LinuxDesktop {
@@ -127,22 +128,25 @@ impl Default for LinuxDesktop {
         let data_dirs = env_dir("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let applications =
             data_home.into_iter().chain(std::env::split_paths(&data_dirs)).map(|d| d.join("applications")).collect();
-        LinuxDesktop { proc: PathBuf::from("/proc"), path: std::env::var_os("PATH"), applications }
+        LinuxDesktop { proc: PathBuf::from("/proc"), path: std::env::var_os("PATH"), applications, lookups: &LOOKUPS }
     }
 }
 
 impl LinuxDesktop {
     pub fn new(proc: impl Into<PathBuf>, path: impl Into<OsString>, applications: Vec<PathBuf>) -> Self {
-        LinuxDesktop { proc: proc.into(), path: Some(path.into()), applications }
+        LinuxDesktop { proc: proc.into(), path: Some(path.into()), applications, lookups: &LOOKUPS }
     }
 
     async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
         let (proc, path) = (self.proc.clone(), self.path.clone());
-        let found = blocking(move || {
-            let tool = |name| on_path(path.as_deref(), name);
-            linux_app_running(&proc).then(|| (tool("xdg-mime"), tool("gtk-launch"), tool("gio")))
-        })
-        .await;
+        let found = self
+            .lookups
+            .run(move || {
+                let tool = |name| on_path(path.as_deref(), name);
+                linux_app_running(&proc).then(|| (tool("xdg-mime"), tool("gtk-launch"), tool("gio")))
+            })
+            .await
+            .flatten();
         let Some((Some(mime), gtk_launch, gio)) = found else {
             return false;
         };
@@ -155,8 +159,11 @@ impl LinuxDesktop {
             return false;
         }
         let (applications, wanted) = (self.applications.clone(), id.to_string());
-        let entry = blocking(move || desktop_entry(&applications, &wanted)).await;
+        let Some(entry) = self.lookups.run(move || desktop_entry(&applications, &wanted)).await else {
+            return false;
+        };
         match (gio, entry, gtk_launch) {
+            (_, Some(entry), _) if entry_hidden(&entry) => false,
             (Some(gio), Some(entry), _) => {
                 launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
             }
@@ -177,6 +184,23 @@ fn linux_app_running(proc: &Path) -> bool {
 
 fn desktop_entry(applications: &[PathBuf], id: &str) -> Option<PathBuf> {
     applications.iter().find_map(|dir| find_desktop_id(dir, "", id))
+}
+
+fn entry_hidden(entry: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(entry) else {
+        return false;
+    };
+    let mut in_main = false;
+    text.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            in_main = line == "[Desktop Entry]";
+            return false;
+        }
+        in_main
+            && line
+                .split_once('=')
+                .is_some_and(|(key, value)| key.trim() == "Hidden" && matches!(value.trim(), "true" | "1"))
+    })
 }
 
 fn find_desktop_id(dir: &Path, prefix: &str, id: &str) -> Option<PathBuf> {
@@ -215,10 +239,10 @@ impl Lookups {
         Lookups { busy: AtomicUsize::new(0), max }
     }
 
-    async fn run<T: Default + Send + 'static>(&'static self, f: impl FnOnce() -> T + Send + 'static) -> T {
+    async fn run<T: Send + 'static>(&'static self, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
         let slot = LookupSlot(self);
         if self.busy.fetch_add(1, Ordering::AcqRel) >= self.max {
-            return T::default();
+            return None;
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("desktop-lookup".into()).spawn(move || {
@@ -226,15 +250,9 @@ impl Lookups {
             drop(slot);
             let _ = tx.send(value);
         });
-        match spawned {
-            Ok(_) => rx.await.unwrap_or_default(),
-            Err(_) => T::default(),
-        }
+        spawned.ok()?;
+        rx.await.ok()
     }
-}
-
-async fn blocking<T: Default + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    LOOKUPS.run(f).await
 }
 
 fn linux_app_process(pid: &Path) -> bool {
@@ -261,22 +279,27 @@ impl Desktop for LinuxDesktop {
 
 pub struct MacDesktop {
     path: Option<OsString>,
+    lookups: &'static Lookups,
 }
 
 impl Default for MacDesktop {
     fn default() -> Self {
-        MacDesktop { path: std::env::var_os("PATH") }
+        MacDesktop { path: std::env::var_os("PATH"), lookups: &LOOKUPS }
     }
 }
 
 impl MacDesktop {
     pub fn new(path: impl Into<OsString>) -> Self {
-        MacDesktop { path: Some(path.into()) }
+        MacDesktop { path: Some(path.into()), lookups: &LOOKUPS }
     }
 
     async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
         let path = self.path.clone();
-        let found = blocking(move || on_path(path.as_deref(), "ps").zip(on_path(path.as_deref(), "open"))).await;
+        let found = self
+            .lookups
+            .run(move || on_path(path.as_deref(), "ps").zip(on_path(path.as_deref(), "open")))
+            .await
+            .flatten();
         let Some((ps, open)) = found else {
             return false;
         };
@@ -440,12 +463,20 @@ mod tests {
         }
 
         fn linux(&self) -> LinuxDesktop {
-            LinuxDesktop::new(self.proc(), self.bin(), vec![self.dir.path().join("missing"), self.apps()])
+            own_pool(LinuxDesktop::new(self.proc(), self.bin(), vec![self.dir.path().join("missing"), self.apps()]))
         }
 
         fn mac(&self) -> MacDesktop {
-            MacDesktop::new(self.bin())
+            MacDesktop { lookups: pool(), ..MacDesktop::new(self.bin()) }
         }
+    }
+
+    fn pool() -> &'static Lookups {
+        Box::leak(Box::new(Lookups::new(MAX_LOOKUPS)))
+    }
+
+    fn own_pool(desktop: LinuxDesktop) -> LinuxDesktop {
+        LinuxDesktop { lookups: pool(), ..desktop }
     }
 
     fn linux_host() -> Host {
@@ -499,7 +530,7 @@ mod tests {
         let user_entry = host.apps().join("vendor").join("T3Code.desktop");
         std::fs::write(&user_entry, "[Desktop Entry]\n").unwrap();
         host.tool("xdg-mime", &format!("echo {id}"));
-        let desktop = LinuxDesktop::new(host.proc(), host.bin(), vec![host.apps(), system.clone()]);
+        let desktop = own_pool(LinuxDesktop::new(host.proc(), host.bin(), vec![host.apps(), system.clone()]));
         assert!(desktop.open(LINK).await);
         assert_eq!(host.launched(), format!("launch {} {LINK}\n", user_entry.display()));
         assert_eq!(desktop_entry(&[system.clone(), host.apps()], id), Some(system.join(id)));
@@ -583,6 +614,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn linux_falls_back_to_a_tab_when_the_handler_entry_is_hidden() {
+        let host = linux_host();
+        host.recorder("gtk-launch");
+        let system = host.dir.path().join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join(HANDLER), "[Desktop Entry]\n").unwrap();
+        std::fs::write(host.apps().join(HANDLER), "[Desktop Entry]\nName=T3 Code\nHidden = true\n").unwrap();
+        let desktop = own_pool(LinuxDesktop::new(host.proc(), host.bin(), vec![host.apps(), system]));
+        assert!(!desktop.open(LINK).await);
+        std::fs::write(host.apps().join(HANDLER), "[Desktop Entry]\nHidden=false\n[Desktop Action x]\nHidden=true\n")
+            .unwrap();
+        assert!(desktop.open(LINK).await);
+        assert_eq!(host.launched(), format!("launch {} {LINK}\n", host.apps().join(HANDLER).display()));
+    }
+
+    #[tokio::test]
+    async fn a_full_lookup_pool_opens_a_tab_without_launching() {
+        static FULL: Lookups = Lookups::new(0);
+        let host = linux_host();
+        host.recorder("gtk-launch");
+        let desktop = LinuxDesktop { lookups: &FULL, ..host.linux() };
+        assert!(!desktop.open(LINK).await);
+        let mac = MacDesktop { lookups: &FULL, ..host.mac() };
+        assert!(!mac.open(LINK).await);
+        assert_eq!(host.launched(), "");
+    }
+
+    #[tokio::test]
     async fn stalled_lookups_are_capped() {
         static CAPPED: Lookups = Lookups::new(2);
         let gate = Arc::new(std::sync::Barrier::new(3));
@@ -597,12 +656,12 @@ mod tests {
         while CAPPED.busy.load(Ordering::Acquire) < 2 {
             tokio::task::yield_now().await;
         }
-        assert!(!CAPPED.run(|| true).await);
+        assert_eq!(CAPPED.run(|| true).await, None);
         gate.wait();
         for task in stalled {
-            assert!(task.await.unwrap());
+            assert_eq!(task.await.unwrap(), Some(true));
         }
-        assert!(CAPPED.run(|| true).await);
+        assert_eq!(CAPPED.run(|| true).await, Some(true));
         assert_eq!(CAPPED.busy.load(Ordering::Acquire), 0);
     }
 
