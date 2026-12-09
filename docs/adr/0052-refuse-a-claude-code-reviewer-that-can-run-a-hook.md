@@ -74,7 +74,8 @@ instance when:
   all see, such as server-managed settings fetched at startup;
 - a managed file names a `policyHelper`;
 - a skill, agent or command file in the home, or under `.claude` in the
-  managed folder, declares `hooks` in its YAML frontmatter;
+  managed folder, declares `hooks` in its YAML frontmatter, or has
+  frontmatter that does not parse or a top-level `<<` merge key;
 - a file cannot be read, is not a regular file, or is not a JSON object;
 - the `CLAUDE_CODE_PLUGIN_DIRS` the instance gets, its own or else the T3
   server's, is not empty, or comes from a server environment inspan

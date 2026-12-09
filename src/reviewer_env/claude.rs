@@ -411,7 +411,7 @@ fn files_refusal(home: &Path, host: &CodexHost) -> Result<(), String> {
     }
     if let Some(file) = frontmatter_hooks(&roots, host)? {
         return Err(format!(
-            "{} declares hooks in its frontmatter, which run commands that can change the reviewer environment",
+            "{} declares hooks in its frontmatter, or has frontmatter or a `<<` merge key inspan cannot read, and hooks run commands that can change the reviewer environment",
             file.display()
         ));
     }
@@ -472,14 +472,10 @@ fn frontmatter(text: &str) -> Option<String> {
 fn declares_hooks(text: &str) -> bool {
     use saphyr_parser::{Event, Parser};
     let Some(front) = frontmatter(text) else { return false };
-    let mentions = front.contains("hooks");
-    if front.contains("<<") {
-        return mentions;
-    }
     let mut depth = 0usize;
     let mut key = true;
     for event in Parser::new_from_str(&front) {
-        let Ok((event, _)) = event else { return mentions };
+        let Ok((event, _)) = event else { return true };
         match event {
             Event::MappingStart(..) | Event::SequenceStart(..) => {
                 if depth == 1 {
@@ -489,7 +485,7 @@ fn declares_hooks(text: &str) -> bool {
             }
             Event::MappingEnd | Event::SequenceEnd => depth = depth.saturating_sub(1),
             Event::Scalar(value, ..) if depth == 1 => {
-                if key && value == "hooks" {
+                if key && (value == "hooks" || value == "<<") {
                     return true;
                 }
                 key = !key;
@@ -554,5 +550,9 @@ mod tests {
         assert!(!declares_hooks("---\nhooksy: 1\nmeta:\n  hooks: nested\n---\n"));
         assert!(!declares_hooks("---\ndescription: hooks\n---\n"));
         assert!(declares_hooks("---\nbase: &b {hooks: {}}\n<<: *b\n---\n"));
+        assert!(declares_hooks("---\ndescription: 'a << b'\n\"\\u0068ooks\": {}\n---\n"));
+        assert!(!declares_hooks("---\ndescription: 'hooks << b'\n---\n"));
+        assert!(declares_hooks("---\nbase: &b {name: x}\n<<: *b\n---\n"));
+        assert!(declares_hooks("---\nname: [x\n---\n"));
     }
 }
