@@ -135,12 +135,13 @@ impl LinuxDesktop {
     }
 
     async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
-        let proc = self.proc.clone();
-        if !blocking(move || linux_app_running(&proc)).await {
-            return false;
-        }
-        let path = self.path.as_deref();
-        let Some(mime) = on_path(path, "xdg-mime") else {
+        let (proc, path) = (self.proc.clone(), self.path.clone());
+        let found = blocking(move || {
+            let tool = |name| on_path(path.as_deref(), name);
+            linux_app_running(&proc).then(|| (tool("xdg-mime"), tool("gtk-launch"), tool("gio")))
+        })
+        .await;
+        let Some((Some(mime), gtk_launch, gio)) = found else {
             return false;
         };
         let scheme = format!("x-scheme-handler/{APP_SCHEME}");
@@ -151,14 +152,16 @@ impl LinuxDesktop {
         if !id.ends_with(".desktop") || id.contains(['/', '\n']) || id.starts_with('.') {
             return false;
         }
+        if let Some(gtk_launch) = gtk_launch {
+            return launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await;
+        }
         let (applications, wanted) = (self.applications.clone(), id.to_string());
         let entry = blocking(move || desktop_entry(&applications, &wanted)).await;
-        if let (Some(entry), Some(gio)) = (entry, on_path(path, "gio")) {
-            launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
-        } else if let Some(gtk_launch) = on_path(path, "gtk-launch") {
-            launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await
-        } else {
-            false
+        match (gio, entry) {
+            (Some(gio), Some(entry)) => {
+                launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
+            }
+            _ => false,
         }
     }
 }
@@ -173,7 +176,7 @@ fn linux_app_running(proc: &Path) -> bool {
 }
 
 fn desktop_entry(applications: &[PathBuf], id: &str) -> Option<PathBuf> {
-    applications.iter().find_map(|dir| find_desktop_id(dir, "", id, 4))
+    applications.iter().find_map(|dir| find_desktop_id(dir, "", id, 16))
 }
 
 fn find_desktop_id(dir: &Path, prefix: &str, id: &str, depth: usize) -> Option<PathBuf> {
@@ -187,8 +190,8 @@ fn find_desktop_id(dir: &Path, prefix: &str, id: &str, depth: usize) -> Option<P
     let mut subdirs: Vec<_> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
+        .filter(|(_, path)| path.is_dir())
         .collect();
     subdirs.sort();
     subdirs.into_iter().find_map(|(name, path)| {
@@ -198,7 +201,14 @@ fn find_desktop_id(dir: &Path, prefix: &str, id: &str, depth: usize) -> Option<P
 }
 
 async fn blocking<T: Default + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    tokio::task::spawn_blocking(f).await.unwrap_or_default()
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let spawned = std::thread::Builder::new().name("desktop-lookup".into()).spawn(move || {
+        let _ = tx.send(f());
+    });
+    match spawned {
+        Ok(_) => rx.await.unwrap_or_default(),
+        Err(_) => T::default(),
+    }
 }
 
 fn linux_app_process(pid: &Path) -> bool {
@@ -239,8 +249,9 @@ impl MacDesktop {
     }
 
     async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
-        let path = self.path.as_deref();
-        let (Some(ps), Some(open)) = (on_path(path, "ps"), on_path(path, "open")) else {
+        let path = self.path.clone();
+        let found = blocking(move || on_path(path.as_deref(), "ps").zip(on_path(path.as_deref(), "open"))).await;
+        let Some((ps, open)) = found else {
             return false;
         };
         let Some(listed) = run(&ps, &["-axo", "comm="]).await else {
@@ -467,6 +478,24 @@ mod tests {
         assert_eq!(host.launched(), format!("launch {} {LINK}\n", user_entry.display()));
         assert_eq!(desktop_entry(&[system.clone(), host.apps()], id), Some(system.join(id)));
         assert_eq!(desktop_entry(&[host.apps()], "vendor-Other.desktop"), None);
+
+        let deep_id = "a-b-c-d-e-T3Code.desktop";
+        let deep = host.apps().join("a/b/c/d/e");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("T3Code.desktop"), "").unwrap();
+        std::fs::write(system.join(deep_id), "").unwrap();
+        assert_eq!(desktop_entry(&[host.apps(), system.clone()], deep_id), Some(deep.join("T3Code.desktop")));
+
+        let linked_id = "linked-T3Code.desktop";
+        let target = host.dir.path().join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("T3Code.desktop"), "").unwrap();
+        std::os::unix::fs::symlink(&target, host.apps().join("linked")).unwrap();
+        std::fs::write(system.join(linked_id), "").unwrap();
+        assert_eq!(
+            desktop_entry(&[host.apps(), system.clone()], linked_id),
+            Some(host.apps().join("linked").join("T3Code.desktop"))
+        );
     }
 
     #[tokio::test]
@@ -506,12 +535,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn linux_uses_gtk_launch_without_gio_or_an_entry_file() {
+    async fn linux_prefers_gtk_launch_then_gio_with_the_entry_file() {
         let host = linux_host();
         host.recorder("gtk-launch");
-        std::fs::remove_file(host.bin().join("gio")).unwrap();
         assert!(host.linux().open(LINK).await);
+        assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n"));
         std::fs::remove_file(host.bin().join("gtk-launch")).unwrap();
+        std::fs::remove_file(host.apps().join(HANDLER)).unwrap();
+        assert!(!host.linux().open(LINK).await);
+        std::fs::remove_file(host.bin().join("gio")).unwrap();
+        std::fs::write(host.apps().join(HANDLER), "[Desktop Entry]\n").unwrap();
         assert!(!host.linux().open(LINK).await);
         assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n"));
     }
