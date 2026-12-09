@@ -20,14 +20,15 @@ in a recommendation.
   None of them is content a model writes. Where agents do write what the
   board draws, the board already handles it: message bodies become Markdown,
   tables, live chips and reply buttons, and Triage DAG proposals are parsed
-  and checked in Rust before the user confirms each one. Bodies also reach
+  and checked in Rust before the user confirms them. Bodies also reach
   T3 threads as plain text, where OpenUI Lang would not read.
 - **The cost is out of proportion to that gain.** Built with the board's
-  own Vite config, the renderer adds about 59 KB gzip to the 374 KB gzip
-  of JavaScript the board ships today, and its stock component library adds
-  about 753 KB gzip and 357 KB of CSS. The stock components load remote
-  images that the board's Content Security Policy blocks, and the core
-  package sends install telemetry from every `npm ci` unless turned off.
+  own Vite config, the renderer adds about 193 KB to the 1.29 MB of
+  JavaScript the board serves today, and its stock component library adds
+  about 2.7 MB of JavaScript and 357 KB of CSS. The stock components load
+  remote images that the board's Content Security Policy blocks, and the
+  core package tries to send install telemetry from every `npm ci` unless
+  turned off.
 - **It could be adopted one pane at a time.** `Renderer` is a plain React
   component, so a pane body or a card could mount it with no rewrite. That
   makes adoption cheap to try, but does not make it worth doing.
@@ -42,7 +43,8 @@ hand-positioned row menu, is an ordinary board issue
 
 I read the board's code at `e4ffcef7` on `main` and built it with
 `vite build` to get today's bundle size, measured as the bytes of every
-emitted chunk and their gzip size concatenated. For each candidate I read its
+emitted chunk, with their gzip size concatenated as an estimate for a proxy
+that compresses. inspan itself serves the assets uncompressed. For each candidate I read its
 repository, README, LICENSE and package manifests through the GitHub API,
 on December 9, 2026. For Thesys OpenUI I also read its docs source in the
 same repository, installed `@openuidev/react-lang@1.3.0` and
@@ -127,19 +129,23 @@ included ([`markdown.ts`](../../web/src/panes/markdown.ts)), turns
 chips, and makes each quoted answer on an action line, or each entry in
 `options`, a reply button ([Reply buttons](../src/board.md#reply-buttons)).
 OpenUI would add forms, charts and interactive tables to a body. Most
-bodies are read as text somewhere too. A worker's body reaches its ticket
-thread as a T3 message capped at `bodyCap` ([globals](../src/globals.md)),
-and a body relayed past the ticket to the board leaves a 120-character
-excerpt in the ticket's digest (`relay_up` in [`wf.rs`](../../src/wf.rs)).
-A body in OpenUI Lang (`root = Card(...)`) reads worse in either place, and
-the cap can cut a program mid-statement. Every agent that writes bodies
+bodies are read as text somewhere too. A worker's send that wakes its
+ticket arrives as a T3 message capped at `bodyCap`
+([globals](../src/globals.md)). A send with `wake: false` waits for the
+ticket's next digest, which shows the first 120 characters of the latest
+note. A body relayed past the ticket to the board leaves a note in that
+digest with a 120-character excerpt, which the digest cuts again at 200
+characters including the note's prefix (`relay_up` and `digest_for` in
+[`wf.rs`](../../src/wf.rs)). A body in OpenUI Lang (`root = Card(...)`)
+reads worse in each place, and each cut can end a program mid-statement. Every agent that writes bodies
 would also need the library's generated prompt in its skills.
 
 **Agent proposals.** Triage DAG asks a read-only agent thread for missing
 dependency edges, parents, tracks and priorities. The server parses its
 answer into typed changes (`parse_triage_proposal` in
 [`flow_triage.rs`](../../src/flow_triage.rs)), and the board shows them as
-a diff the user confirms one by one before anything reaches GitHub
+a diff the user confirms change by change or all at once before anything
+reaches GitHub
 ([board docs](../src/board.md#the-queue--graph-view)). That design keeps
 the model's output as data that Rust checks. OpenUI would hand the model
 the layout and the buttons too, which this flow has no use for.
@@ -160,16 +166,19 @@ own.
 **Bundle size.** The board's build is embedded in the `inspan` binary by
 [`build.rs`](../../build.rs). With the board's Vite config, in bytes:
 
-| Build | JS raw | JS gzip | Entry chunk gzip | CSS |
+| Build | JS raw | JS gzip (est.) | Entry chunk gzip (est.) | CSS raw |
 |---|---:|---:|---:|---:|
 | The board today | 1,289,532 | 374,133 | 61,714 | 284,636 |
 | Plus `react-lang` and a one-component library | 1,482,737 | 433,387 | 120,866 | 284,636 |
 | Plus the stock `react-ui` library and its CSS | 3,999,273 | 1,127,452 | 614,169 | 641,863 |
 
-The renderer adds about 193 KB raw and 59 KB gzip, 16% more JavaScript
-than the board ships today, and imported eagerly it doubles the entry
-chunk. The stock component library adds about 2.7 MB raw and 753 KB gzip,
-twice the board's JavaScript, and 357 KB of CSS. Vite could load either
+inspan serves these files uncompressed ([`app.rs`](../../src/web/app.rs)),
+so the raw column is what a browser loads from it; the gzip columns
+estimate the transfer behind a proxy that compresses. The renderer adds
+about 193 KB raw (59 KB gzip), 15% more JavaScript than the board serves
+today, and imported eagerly it nearly doubles the entry chunk. The stock
+component library adds about 2.7 MB raw (753 KB gzip), twice the board's
+JavaScript, and 357 KB of CSS. Vite could load either
 lazily, as the board does for the graph, but the binary carries it either
 way.
 
@@ -201,17 +210,21 @@ through the board in scope.
 own: the only URLs in the `react-lang` probe bundle are documentation links,
 and the docs say "Browser calls never send runtime telemetry"
 ([telemetry](https://github.com/thesysdev/openui/blob/main/docs/content/docs/openui-lang/telemetry.mdx)).
-Installing it does send data. `@openuidev/lang-core` has a `postinstall`
-script, and its docs say "Installation telemetry is on by default". It
-sends an installation ID, a project ID derived locally, and version, OS,
+Installing it tries to send data. `@openuidev/lang-core` has a
+`postinstall` script, and its docs say "Installation telemetry is on by
+default". It attempts to send an installation ID, a project ID derived locally, and version, OS,
 CI and Docker facts to a PostHog capture endpoint behind CloudFront, the
 `getPostHogConfig` default in the installed `lang-core` 1.3.0.
-Every `npm ci` that runs lifecycle scripts would report: the web jobs in
+A failed request does not fail the install, so a blocked network hides
+the attempt rather than stopping it. Every `npm ci` that runs lifecycle
+scripts would attempt to report: the web jobs in
 [`ci.yml`](../../.github/workflows/ci.yml) and
 [`release.yml`](../../.github/workflows/release.yml), a release build whose
 `build.rs` finds `web/dist` missing or stale and rebuilds it, and each
 contributor's install. Each of those would have to set
-`OPENUI_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`.
+`OPENUI_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`
+(`OPENUI_TELEMETRY_DEBUG=1` also skips the send and prints the payload
+instead).
 
 **Licensing.** Thesys OpenUI is MIT, "Copyright (c) 2011-2024 Thesys Inc.",
 the same license as inspan. The installed tree for the renderer and
@@ -283,9 +296,10 @@ while Firefox ships it behind a flag.
   Where agents do write what the board shows, message bodies already render
   as rich Markdown and must still read as text in a thread, and Triage DAG
   keeps agent output as typed data that Rust checks.
-- The cost is out of proportion: 16% more JavaScript for the renderer
+- The cost is out of proportion: 15% more JavaScript for the renderer
   alone, twice the board's JavaScript for the stock components, which also
-  conflict with the board's CSP, install telemetry in every `npm ci`, and a
+  conflict with the board's CSP, install telemetry attempts in every
+  `npm ci`, and a
   fast-moving 0.x component library.
 - wandb/openui is a standalone app that the board cannot import. W3C Open
   UI needs no adoption step, and a row menu built on `popover` and anchor
