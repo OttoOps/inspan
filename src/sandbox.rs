@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rquickjs::prelude::Async;
-use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Promise};
+use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, JobError, Promise};
 use serde_json::{Value, json};
 
 use crate::t3::BoxFut;
@@ -255,7 +255,11 @@ pub async fn run(job: Run) -> Outcome {
         };
         Ok((out, vars))
     });
-    let res = tokio::time::timeout(job.limits.wall, fut).await;
+    let res = match tokio::time::timeout(job.limits.wall, fut).await {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => Ok(Err(job_failure(&ctx, e).await)),
+        Err(t) => Err(t),
+    };
     drop(ctx);
     drop(rt);
     let logs = std::mem::take(&mut *logs.lock().unwrap()).finish();
@@ -283,6 +287,17 @@ pub async fn run(job: Run) -> Outcome {
         }
     };
     Outcome { result, logs, vars, cpu: meter.cpu() }
+}
+
+async fn job_failure(ctx: &AsyncContext, e: JobError) -> String {
+    ctx.with(move |ctx| match e.into_value(&ctx) {
+        Ok(v) => {
+            let thrown = ctx.throw(v);
+            caught(&ctx, CaughtError::from_error(&ctx, thrown))
+        }
+        Err(_) => e.to_string(),
+    })
+    .await
 }
 
 fn failed(msg: String, logs: Arc<Mutex<Logs>>, meter: &Meter) -> Outcome {
