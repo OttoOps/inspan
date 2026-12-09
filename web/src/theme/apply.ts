@@ -1,0 +1,18 @@
+import type { ResolvedTheme } from "./resolve";
+import { cssVar, DERIVED, ROLES, type ResolvedPalette } from "./roles";
+
+export const THEME_PROPERTIES: readonly string[] = [...ROLES, ...DERIVED].map(cssVar);
+
+export function themeProperties(palette: ResolvedPalette): [string, string][] {
+  return [...ROLES, ...DERIVED].map((slot) => [cssVar(slot), palette[slot]]);
+}
+
+export function applyTheme(root: HTMLElement, theme: ResolvedTheme, dark: boolean): void {
+  const palette = theme[dark ? "dark" : "light"];
+  for (const [name, value] of themeProperties(palette)) root.style.setProperty(name, value);
+  root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", palette.header);
+}
+
+export function clearTheme(root: HTMLElement): void {
+  for (const name of THEME_PROPERTIES) root.style.removeProperty(name);
+}
