@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ const APP_SCHEME: &str = "t3code";
 const APP_IMAGE: &str = "T3 Code";
 const LINUX_APP_PROCESS: &str = "t3code";
 const STEP_TIMEOUT: Duration = Duration::from_secs(2);
+const OPEN_BUDGET: Duration = Duration::from_millis(2500);
 
 pub trait Desktop: Send + Sync {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool>;
@@ -58,9 +59,20 @@ pub fn platform_desktop() -> Arc<dyn Desktop> {
 }
 
 fn is_wsl() -> bool {
-    cfg!(target_os = "linux")
-        && std::fs::read_to_string("/proc/sys/kernel/osrelease")
-            .is_ok_and(|s| s.to_ascii_lowercase().contains("microsoft"))
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let osrelease = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    let binfmt: Vec<String> = std::fs::read_dir("/proc/sys/fs/binfmt_misc")
+        .map(|d| d.flatten().filter_map(|e| e.file_name().into_string().ok()).collect())
+        .unwrap_or_default();
+    wsl_signs(&osrelease, std::env::var_os("WSL_DISTRO_NAME").is_some(), &binfmt)
+}
+
+fn wsl_signs(osrelease: &str, distro_name: bool, binfmt: &[String]) -> bool {
+    osrelease.to_ascii_lowercase().contains("microsoft")
+        || distro_name
+        || binfmt.iter().any(|n| n.starts_with("WSLInterop"))
 }
 
 pub struct WindowsDesktop;
@@ -99,17 +111,25 @@ impl Desktop for WindowsDesktop {
 pub struct LinuxDesktop {
     proc: PathBuf,
     path: Option<OsString>,
+    applications: Vec<PathBuf>,
 }
 
 impl Default for LinuxDesktop {
     fn default() -> Self {
-        LinuxDesktop { proc: PathBuf::from("/proc"), path: std::env::var_os("PATH") }
+        let env_dir = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+        let data_home = env_dir("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env_dir("HOME").map(|h| Path::new(&h).join(".local/share")));
+        let data_dirs = env_dir("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let applications =
+            data_home.into_iter().chain(std::env::split_paths(&data_dirs)).map(|d| d.join("applications")).collect();
+        LinuxDesktop { proc: PathBuf::from("/proc"), path: std::env::var_os("PATH"), applications }
     }
 }
 
 impl LinuxDesktop {
-    pub fn new(proc: impl Into<PathBuf>, path: impl Into<OsString>) -> Self {
-        LinuxDesktop { proc: proc.into(), path: Some(path.into()) }
+    pub fn new(proc: impl Into<PathBuf>, path: impl Into<OsString>, applications: Vec<PathBuf>) -> Self {
+        LinuxDesktop { proc: proc.into(), path: Some(path.into()), applications }
     }
 
     fn app_running(&self) -> bool {
@@ -118,37 +138,53 @@ impl LinuxDesktop {
         };
         entries.flatten().any(|e| {
             e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-                && std::fs::read_to_string(e.path().join("comm"))
-                    .is_ok_and(|c| c.trim_end_matches('\n') == LINUX_APP_PROCESS)
+                && linux_app_process(&e.path())
         })
     }
+
+    async fn dispatch(&self, app_link: &str) -> bool {
+        if !self.app_running() {
+            return false;
+        }
+        let path = self.path.as_deref();
+        let Some(mime) = on_path(path, "xdg-mime") else {
+            return false;
+        };
+        let scheme = format!("x-scheme-handler/{APP_SCHEME}");
+        let Some(handler) = run(&mime, &["query", "default", &scheme]).await else {
+            return false;
+        };
+        let id = handler.trim();
+        if !id.ends_with(".desktop") || id.contains(['/', '\n']) || id.starts_with('.') {
+            return false;
+        }
+        let entry = self.applications.iter().map(|d| d.join(id)).find(|p| p.is_file());
+        if let (Some(entry), Some(gio)) = (entry, on_path(path, "gio")) {
+            launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)]).await
+        } else if let Some(gtk_launch) = on_path(path, "gtk-launch") {
+            launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)]).await
+        } else {
+            false
+        }
+    }
+}
+
+fn linux_app_process(pid: &Path) -> bool {
+    let read = |name: &str| std::fs::read(pid.join(name)).ok();
+    let comm_matches =
+        read("comm").is_some_and(|c| c.strip_suffix(b"\n").unwrap_or(&c) == LINUX_APP_PROCESS.as_bytes());
+    let live = read("stat").is_some_and(|s| {
+        let state = s.iter().rposition(|&b| b == b')').and_then(|i| s.get(i + 2));
+        state.is_some_and(|b| !b"ZXx".contains(b))
+    });
+    let main = read("cmdline").is_some_and(|c| !c.split(|&b| b == 0 || b == b' ').any(|a| a.starts_with(b"--type=")));
+    let gui = read("environ").is_some_and(|e| !e.split(|&b| b == 0).any(|v| v.starts_with(b"ELECTRON_RUN_AS_NODE=")));
+    comm_matches && live && main && gui
 }
 
 impl Desktop for LinuxDesktop {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool> {
-        Box::pin(async move {
-            if !self.app_running() {
-                return false;
-            }
-            let path = self.path.as_deref();
-            let Some(mime) = on_path(path, "xdg-mime") else {
-                return false;
-            };
-            let scheme = format!("x-scheme-handler/{APP_SCHEME}");
-            let Some(handler) = run(&mime, &["query", "default", &scheme]).await else {
-                return false;
-            };
-            if handler.trim().is_empty() {
-                return false;
-            }
-            if let Some(xdg_open) = on_path(path, "xdg-open") {
-                launch(&xdg_open, &[app_link]).await
-            } else if let Some(gio) = on_path(path, "gio") {
-                launch(&gio, &["open", app_link]).await
-            } else {
-                false
-            }
-        })
+        Box::pin(async move { tokio::time::timeout(OPEN_BUDGET, self.dispatch(app_link)).await.unwrap_or(false) })
     }
 }
 
@@ -166,54 +202,56 @@ impl MacDesktop {
     pub fn new(path: impl Into<OsString>) -> Self {
         MacDesktop { path: Some(path.into()) }
     }
+
+    async fn dispatch(&self, app_link: &str) -> bool {
+        let path = self.path.as_deref();
+        let (Some(ps), Some(open)) = (on_path(path, "ps"), on_path(path, "open")) else {
+            return false;
+        };
+        let Some(listed) = run(&ps, &["-axo", "comm="]).await else {
+            return false;
+        };
+        if !listed.lines().any(mac_app_process) {
+            return false;
+        }
+        launch(&open, &[OsStr::new(app_link)]).await
+    }
 }
 
 impl Desktop for MacDesktop {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool> {
-        Box::pin(async move {
-            let path = self.path.as_deref();
-            let (Some(ps), Some(open)) = (on_path(path, "ps"), on_path(path, "open")) else {
-                return false;
-            };
-            let Some(listed) = run(&ps, &["-axo", "comm="]).await else {
-                return false;
-            };
-            if !listed.lines().any(mac_app_process) {
-                return false;
-            }
-            launch(&open, &[app_link]).await
-        })
+        Box::pin(async move { tokio::time::timeout(OPEN_BUDGET, self.dispatch(app_link)).await.unwrap_or(false) })
     }
 }
 
 fn mac_app_process(comm: &str) -> bool {
     let name = comm.trim().rsplit('/').next().unwrap_or_default();
-    name == APP_IMAGE || name.strip_prefix(APP_IMAGE).is_some_and(|rest| rest.starts_with(" ("))
+    match name.strip_prefix(APP_IMAGE) {
+        Some("") => true,
+        Some(rest) => rest
+            .strip_prefix(" (")
+            .and_then(|r| r.strip_suffix(')'))
+            .is_some_and(|channel| !channel.is_empty() && !channel.contains(['(', ')'])),
+        None => false,
+    }
 }
 
-async fn launch(exe: &Path, args: &[&str]) -> bool {
+async fn launch(exe: &Path, args: &[&OsStr]) -> bool {
     let spawned = tokio::process::Command::new(exe)
         .args(args)
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        .kill_on_drop(true)
         .spawn();
     let Ok(mut child) = spawned else {
         return false;
     };
-    match tokio::time::timeout(STEP_TIMEOUT, child.wait()).await {
-        Ok(status) => status.is_ok_and(|s| s.success()),
-        Err(_) => {
-            tokio::spawn(async move {
-                let _ = child.wait().await;
-            });
-            true
-        }
-    }
+    child.wait().await.is_ok_and(|s| s.success())
 }
 
-fn on_path(path: Option<&std::ffi::OsStr>, name: &str) -> Option<PathBuf> {
+fn on_path(path: Option<&OsStr>, name: &str) -> Option<PathBuf> {
     std::env::split_paths(path?).map(|d| d.join(name)).find(|p| p.is_file())
 }
 
@@ -246,8 +284,10 @@ fn windows_exe(name: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::fake::write_executable;
+    use std::time::Instant;
 
     const LINK: &str = "t3code://threads/env-1/thread-1";
+    const HANDLER: &str = "com.example.T3Code.desktop";
 
     struct Host {
         dir: tempfile::TempDir,
@@ -256,8 +296,9 @@ mod tests {
     impl Host {
         fn new() -> Host {
             let host = Host { dir: tempfile::tempdir().unwrap() };
-            std::fs::create_dir_all(host.bin()).unwrap();
-            std::fs::create_dir_all(host.proc()).unwrap();
+            for d in [host.bin(), host.proc(), host.apps()] {
+                std::fs::create_dir_all(d).unwrap();
+            }
             host
         }
 
@@ -269,22 +310,52 @@ mod tests {
             self.dir.path().join("proc")
         }
 
+        fn apps(&self) -> PathBuf {
+            self.dir.path().join("applications")
+        }
+
         fn log(&self) -> PathBuf {
             self.dir.path().join("launched")
         }
 
-        fn process(&self, pid: &str, comm: &str) {
+        fn process(&self, pid: &str, comm: &str, state: char, args: &[&str], env: &[&str]) {
             let dir = self.proc().join(pid);
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+            std::fs::write(dir.join("stat"), format!("{pid} ({comm}) {state} 1 1 1")).unwrap();
+            let nul = |v: &[&str]| v.iter().map(|a| format!("{a}\0")).collect::<String>();
+            std::fs::write(dir.join("cmdline"), nul(args)).unwrap();
+            std::fs::write(dir.join("environ"), nul(env)).unwrap();
+        }
+
+        fn gui(&self, pid: &str) {
+            self.process(pid, LINUX_APP_PROCESS, 'S', &["/opt/T3 Code/t3code"], &["HOME=/home/user"]);
+        }
+
+        fn helpers(&self) {
+            self.process("1", "systemd", 'S', &["/sbin/init"], &[]);
+            self.process("500", LINUX_APP_PROCESS, 'S', &["/opt/T3 Code/t3code", "--type=renderer"], &[]);
+            self.process("503", LINUX_APP_PROCESS, 'S', &["/opt/T3 Code/t3code --type=zygote "], &[]);
+            self.process(
+                "501",
+                LINUX_APP_PROCESS,
+                'S',
+                &["/opt/T3 Code/t3code", "server.mjs"],
+                &["ELECTRON_RUN_AS_NODE=1"],
+            );
+            self.process("502", "t3code-helper", 'S', &["/opt/t3code-helper"], &[]);
         }
 
         fn tool(&self, name: &str, body: &str) {
             write_executable(&self.bin().join(name), &format!("#!/bin/sh\n{body}\n"));
         }
 
+        fn record(&self) -> String {
+            format!("printf '%s\\n' \"$*\" >> '{}'", self.log().display())
+        }
+
         fn recorder(&self, name: &str) {
-            self.tool(name, &format!("printf '%s\\n' \"$*\" >> '{}'", self.log().display()));
+            self.tool(name, &self.record());
         }
 
         fn launched(&self) -> String {
@@ -292,7 +363,7 @@ mod tests {
         }
 
         fn linux(&self) -> LinuxDesktop {
-            LinuxDesktop::new(self.proc(), self.bin())
+            LinuxDesktop::new(self.proc(), self.bin(), vec![self.dir.path().join("missing"), self.apps()])
         }
 
         fn mac(&self) -> MacDesktop {
@@ -302,10 +373,11 @@ mod tests {
 
     fn linux_host() -> Host {
         let host = Host::new();
-        host.process("1", "systemd");
-        host.process("4242", LINUX_APP_PROCESS);
-        host.tool("xdg-mime", "echo com.example.T3Code.desktop");
-        host.recorder("xdg-open");
+        host.helpers();
+        host.gui("4242");
+        host.tool("xdg-mime", &format!("echo {HANDLER}"));
+        std::fs::write(host.apps().join(HANDLER), "[Desktop Entry]\n").unwrap();
+        host.recorder("gio");
         host
     }
 
@@ -322,18 +394,29 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn linux_opens_the_link_in_the_running_app() {
-        let host = linux_host();
-        assert!(host.linux().open(LINK).await);
-        assert_eq!(host.launched(), format!("{LINK}\n"));
+    #[test]
+    fn wsl_is_recognised_without_microsoft_in_the_kernel_name() {
+        let none: [String; 0] = [];
+        assert!(wsl_signs("5.15.167.4-microsoft-standard-WSL2", false, &none));
+        assert!(wsl_signs("6.6.0-custom", true, &none));
+        assert!(wsl_signs("6.6.0-custom", false, &["register".into(), "WSLInterop-late".into()]));
+        assert!(!wsl_signs("6.17.0-generic", false, &["register".into(), "status".into()]));
     }
 
     #[tokio::test]
-    async fn linux_falls_back_to_a_tab_when_the_app_is_not_running() {
+    async fn linux_opens_the_link_through_the_registered_desktop_entry() {
+        let host = linux_host();
+        assert!(host.linux().open(LINK).await);
+        let entry = host.apps().join(HANDLER);
+        assert_eq!(host.launched(), format!("launch {} {LINK}\n", entry.display()));
+    }
+
+    #[tokio::test]
+    async fn linux_falls_back_to_a_tab_when_only_helpers_or_a_zombie_remain() {
         let host = linux_host();
         std::fs::remove_dir_all(host.proc().join("4242")).unwrap();
-        host.process("5000", "t3code-helper");
+        assert!(!host.linux().open(LINK).await);
+        host.process("4242", LINUX_APP_PROCESS, 'Z', &[], &[]);
         assert!(!host.linux().open(LINK).await);
         assert_eq!(host.launched(), "");
     }
@@ -341,10 +424,10 @@ mod tests {
     #[tokio::test]
     async fn linux_falls_back_to_a_tab_when_no_handler_is_registered() {
         let host = linux_host();
-        host.tool("xdg-mime", "exit 0");
-        assert!(!host.linux().open(LINK).await);
-        host.tool("xdg-mime", "exit 1");
-        assert!(!host.linux().open(LINK).await);
+        for body in ["exit 0", "exit 1", "echo ../evil.desktop", "echo firefox"] {
+            host.tool("xdg-mime", body);
+            assert!(!host.linux().open(LINK).await, "{body}");
+        }
         std::fs::remove_file(host.bin().join("xdg-mime")).unwrap();
         assert!(!host.linux().open(LINK).await);
         assert_eq!(host.launched(), "");
@@ -353,18 +436,31 @@ mod tests {
     #[tokio::test]
     async fn linux_reports_a_launcher_that_fails() {
         let host = linux_host();
-        host.tool("xdg-open", "exit 4");
+        host.tool("gio", "exit 4");
         assert!(!host.linux().open(LINK).await);
     }
 
     #[tokio::test]
-    async fn linux_uses_gio_without_xdg_open() {
+    async fn linux_uses_gtk_launch_without_gio_or_an_entry_file() {
         let host = linux_host();
-        std::fs::remove_file(host.bin().join("xdg-open")).unwrap();
-        assert!(!host.linux().open(LINK).await);
-        host.recorder("gio");
+        host.recorder("gtk-launch");
+        std::fs::remove_file(host.bin().join("gio")).unwrap();
         assert!(host.linux().open(LINK).await);
-        assert_eq!(host.launched(), format!("open {LINK}\n"));
+        std::fs::remove_file(host.bin().join("gtk-launch")).unwrap();
+        assert!(!host.linux().open(LINK).await);
+        assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n"));
+    }
+
+    #[tokio::test]
+    async fn a_slow_open_gives_up_before_the_board_does_and_never_lands_late() {
+        let host = linux_host();
+        host.tool("xdg-mime", &format!("sleep 1.2; echo {HANDLER}"));
+        host.tool("gio", &format!("sleep 1.8; {}", host.record()));
+        let started = Instant::now();
+        assert!(!host.linux().open(LINK).await);
+        assert!(started.elapsed() < Duration::from_millis(2900), "{:?}", started.elapsed());
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(host.launched(), "");
     }
 
     #[tokio::test]
@@ -379,7 +475,7 @@ mod tests {
     #[tokio::test]
     async fn macos_falls_back_to_a_tab_without_the_app_or_its_scheme() {
         let host = Host::new();
-        host.tool("ps", "echo /sbin/launchd; echo '/Applications/Other.app/Contents/MacOS/T3 Code Helper'");
+        host.tool("ps", "echo '/Applications/T3 Code (Beta).app/Contents/Frameworks/T3 Code (Beta) Helper (Renderer).app/Contents/MacOS/T3 Code (Beta) Helper (Renderer)'");
         host.recorder("open");
         assert!(!host.mac().open(LINK).await);
         assert_eq!(host.launched(), "");
@@ -392,7 +488,14 @@ mod tests {
     fn only_the_app_itself_counts_as_running_on_macos() {
         assert!(mac_app_process("/Applications/T3 Code.app/Contents/MacOS/T3 Code"));
         assert!(mac_app_process("T3 Code (Nightly)"));
-        assert!(!mac_app_process("/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper"));
-        assert!(!mac_app_process("/usr/bin/grep"));
+        for helper in [
+            "/Applications/T3 Code.app/Contents/Frameworks/T3 Code Helper.app/Contents/MacOS/T3 Code Helper",
+            "T3 Code (Beta) Helper",
+            "T3 Code (Nightly) Helper (Renderer)",
+            "T3 Code ()",
+            "/usr/bin/grep",
+        ] {
+            assert!(!mac_app_process(helper), "{helper}");
+        }
     }
 }
