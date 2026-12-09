@@ -2,6 +2,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -14,6 +15,7 @@ const APP_IMAGE: &str = "T3 Code";
 const LINUX_APP_PROCESS: &str = "t3code";
 const STEP_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_BUDGET: Duration = Duration::from_millis(2500);
+const MAX_LOOKUPS: usize = 4;
 
 pub trait Desktop: Send + Sync {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool>;
@@ -152,15 +154,13 @@ impl LinuxDesktop {
         if !id.ends_with(".desktop") || id.contains(['/', '\n']) || id.starts_with('.') {
             return false;
         }
-        if let Some(gtk_launch) = gtk_launch {
-            return launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await;
-        }
         let (applications, wanted) = (self.applications.clone(), id.to_string());
         let entry = blocking(move || desktop_entry(&applications, &wanted)).await;
-        match (gio, entry) {
-            (Some(gio), Some(entry)) => {
+        match (gio, entry, gtk_launch) {
+            (Some(gio), Some(entry), _) => {
                 launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
             }
+            (_, _, Some(gtk_launch)) => launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await,
             _ => false,
         }
     }
@@ -176,39 +176,65 @@ fn linux_app_running(proc: &Path) -> bool {
 }
 
 fn desktop_entry(applications: &[PathBuf], id: &str) -> Option<PathBuf> {
-    applications.iter().find_map(|dir| find_desktop_id(dir, "", id, 16))
+    applications.iter().find_map(|dir| find_desktop_id(dir, "", id))
 }
 
-fn find_desktop_id(dir: &Path, prefix: &str, id: &str, depth: usize) -> Option<PathBuf> {
-    let direct = dir.join(id.strip_prefix(prefix)?);
+fn find_desktop_id(dir: &Path, prefix: &str, id: &str) -> Option<PathBuf> {
+    let rest = id.strip_prefix(prefix)?;
+    let direct = dir.join(rest);
     if direct.is_file() {
         return Some(direct);
-    }
-    if depth == 0 {
-        return None;
     }
     let mut subdirs: Vec<_> = std::fs::read_dir(dir)
         .ok()?
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
-        .filter(|(_, path)| path.is_dir())
+        .filter(|(name, path)| !name.is_empty() && rest.starts_with(&format!("{name}-")) && path.is_dir())
         .collect();
     subdirs.sort();
-    subdirs.into_iter().find_map(|(name, path)| {
-        let prefix = format!("{prefix}{name}-");
-        id.starts_with(&prefix).then(|| find_desktop_id(&path, &prefix, id, depth - 1)).flatten()
-    })
+    subdirs.into_iter().find_map(|(name, path)| find_desktop_id(&path, &format!("{prefix}{name}-"), id))
+}
+
+static LOOKUPS: Lookups = Lookups::new(MAX_LOOKUPS);
+
+struct Lookups {
+    busy: AtomicUsize,
+    max: usize,
+}
+
+struct LookupSlot(&'static Lookups);
+
+impl Drop for LookupSlot {
+    fn drop(&mut self) {
+        self.0.busy.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Lookups {
+    const fn new(max: usize) -> Lookups {
+        Lookups { busy: AtomicUsize::new(0), max }
+    }
+
+    async fn run<T: Default + Send + 'static>(&'static self, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let slot = LookupSlot(self);
+        if self.busy.fetch_add(1, Ordering::AcqRel) >= self.max {
+            return T::default();
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let spawned = std::thread::Builder::new().name("desktop-lookup".into()).spawn(move || {
+            let value = f();
+            drop(slot);
+            let _ = tx.send(value);
+        });
+        match spawned {
+            Ok(_) => rx.await.unwrap_or_default(),
+            Err(_) => T::default(),
+        }
+    }
 }
 
 async fn blocking<T: Default + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let spawned = std::thread::Builder::new().name("desktop-lookup".into()).spawn(move || {
-        let _ = tx.send(f());
-    });
-    match spawned {
-        Ok(_) => rx.await.unwrap_or_default(),
-        Err(_) => T::default(),
-    }
+    LOOKUPS.run(f).await
 }
 
 fn linux_app_process(pid: &Path) -> bool {
@@ -479,8 +505,8 @@ mod tests {
         assert_eq!(desktop_entry(&[system.clone(), host.apps()], id), Some(system.join(id)));
         assert_eq!(desktop_entry(&[host.apps()], "vendor-Other.desktop"), None);
 
-        let deep_id = "a-b-c-d-e-T3Code.desktop";
-        let deep = host.apps().join("a/b/c/d/e");
+        let deep_id = "a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-T3Code.desktop";
+        let deep = host.apps().join("a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("T3Code.desktop"), "").unwrap();
         std::fs::write(system.join(deep_id), "").unwrap();
@@ -535,18 +561,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn linux_prefers_gtk_launch_then_gio_with_the_entry_file() {
+    async fn linux_uses_gtk_launch_without_gio_or_an_entry_file() {
         let host = linux_host();
         host.recorder("gtk-launch");
-        assert!(host.linux().open(LINK).await);
-        assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n"));
-        std::fs::remove_file(host.bin().join("gtk-launch")).unwrap();
         std::fs::remove_file(host.apps().join(HANDLER)).unwrap();
-        assert!(!host.linux().open(LINK).await);
-        std::fs::remove_file(host.bin().join("gio")).unwrap();
+        assert!(host.linux().open(LINK).await);
         std::fs::write(host.apps().join(HANDLER), "[Desktop Entry]\n").unwrap();
+        std::fs::remove_file(host.bin().join("gio")).unwrap();
+        assert!(host.linux().open(LINK).await);
+        std::fs::remove_file(host.bin().join("gtk-launch")).unwrap();
         assert!(!host.linux().open(LINK).await);
-        assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n"));
+        assert_eq!(host.launched(), format!("{HANDLER} {LINK}\n{HANDLER} {LINK}\n"));
+    }
+
+    #[tokio::test]
+    async fn linux_prefers_gio_with_the_entry_over_gtk_launch() {
+        let host = linux_host();
+        host.tool("gtk-launch", "exit 1");
+        assert!(host.linux().open(LINK).await);
+        assert_eq!(host.launched(), format!("launch {} {LINK}\n", host.apps().join(HANDLER).display()));
+    }
+
+    #[tokio::test]
+    async fn stalled_lookups_are_capped() {
+        static CAPPED: Lookups = Lookups::new(2);
+        let gate = Arc::new(std::sync::Barrier::new(3));
+        let mut stalled = Vec::new();
+        for _ in 0..2 {
+            let gate = gate.clone();
+            stalled.push(tokio::spawn(CAPPED.run(move || {
+                gate.wait();
+                true
+            })));
+        }
+        while CAPPED.busy.load(Ordering::Acquire) < 2 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!CAPPED.run(|| true).await);
+        gate.wait();
+        for task in stalled {
+            assert!(task.await.unwrap());
+        }
+        assert!(CAPPED.run(|| true).await);
+        assert_eq!(CAPPED.busy.load(Ordering::Acquire), 0);
     }
 
     #[tokio::test]
