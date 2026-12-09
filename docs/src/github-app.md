@@ -578,6 +578,12 @@ In T3 Code's settings, add a provider instance for each driver a reviewer
 runs on, such as a `codex-review` instance of the Codex driver, and give it
 these variables. `--json` prints them as the list T3 keeps in an instance's
 `environment`.
+On Windows, an instance that is not Codex also needs three more:
+`CLAUDE_CODE_GIT_BASH_PATH`, set to the absolute path of the Git Bash
+`bash.exe` Claude Code should run, such as
+`C:\Program Files\Git\bin\bash.exe`; `CLAUDE_CODE_SHELL`, set to empty
+(or to the absolute path of a bash or zsh); and `HOME`, set to the absolute
+path of your home folder, such as `C:\Users\you` (see below).
 
 A Codex instance needs one more setting. Codex does not hand its own
 environment to the shell commands its model runs: it builds theirs with
@@ -592,8 +598,8 @@ run after Codex sets the environment, unless a managed requirement inspan
 cannot read forces one (see below). Add them to the instance's **Launch
 arguments**
 in T3's settings (ADR 0047, ADR 0049). On Windows, inspan accepts no Codex
-reviewer, so give a Windows reviewer a Claude Code instance (ADR 0050, see
-below).
+reviewer, so give a Windows reviewer a Claude Code instance (ADR 0050,
+ADR 0051, see below).
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
@@ -612,6 +618,29 @@ variables changed. That catches a startup file the environment cannot turn
 off, such as `/etc/zshenv` or `/etc/zsh/zshenv`, which zsh reads for every
 command whatever `ZDOTDIR` says. inspan also refuses the instance when a
 shell fails or takes more than 10 seconds to start.
+For an instance that is not Codex, it starts each shell a second time as a
+login shell, `<shell> -l -c`, because Claude Code runs every command that
+way when it has no shell snapshot. That catches `~/.bash_profile`,
+`~/.profile` and `/etc/profile`, which no variable turns off.
+On Windows, Claude Code runs commands in Git Bash, so inspan starts the Git
+Bash that Claude Code would find: the one `CLAUDE_CODE_GIT_BASH_PATH` names
+in the instance's environment (else the T3 server's),
+`C:\Program Files\Git\bin\bash.exe`,
+`C:\Program Files (x86)\Git\bin\bash.exe`, and the `bin\bash.exe` two
+folders above each `git.exe` on its own `PATH` or the instance's. inspan
+cannot read the T3 server's environment on Windows, which could pick
+another shell or another home folder for the startup files, so it refuses
+a Claude Code instance unless the instance's own environment sets
+`CLAUDE_CODE_GIT_BASH_PATH` to the absolute path of a Git Bash `bash.exe`,
+`CLAUDE_CODE_SHELL` to empty or the absolute path of a bash or zsh (Claude
+Code tries that shell before Git Bash), and `HOME` to an absolute path.
+A Git Bash login shell sets `SSH_ASKPASS` to Git's own `git-askpass.exe`
+in `/etc/profile.d/env.sh`, a dialog that asks the person at the desktop
+and stores nothing, so inspan lets that one change through.
+It also starts `cmd.exe /c` and refuses the instance when its `AutoRun`
+commands, under `Software\Microsoft\Command Processor` in the registry,
+change a reviewer variable, since any command can start `cmd.exe`
+(ADR 0051).
 For a Codex instance it also checks that the agent's shell commands keep
 those variables. It reads the `shell_environment_policy` from
 `/etc/codex/config.toml`, the instance's CODEX_HOME `config.toml` (its
@@ -698,11 +727,18 @@ snapshot sources `~/.bashrc`, and Claude Code's snapshot sources
 function or alias there that runs `gh` or git with your token, such as
 `alias gh='GH_TOKEN=... gh'`, still reaches the reviewer. inspan checks
 only the shells it finds named `zsh` and `bash`, so it does not check
-another login shell such as fish. On Windows it checks no shell at all, so
-the Git Bash that Claude Code runs there goes unchecked.
+another login shell such as fish.
+
+On Windows, inspan checks Git Bash and the `cmd.exe` in `System32`. Claude
+Code's PowerShell tool always passes `-NoProfile`, so it runs no
+PowerShell profile, and inspan does not start PowerShell to check one. None
+of the reviewer variables crosses into WSL, so `wsl gh`, or the `bash.exe`
+in `System32` that starts WSL, runs with the gh login and git config inside
+WSL.
 
 The shell check runs each shell with the reviewer environment, `PATH` and
-`HOME` only. A system startup file that changes a reviewer variable only
+`HOME` only, and on Windows the system variables such as `SYSTEMROOT` and
+`USERPROFILE`. A system startup file that changes a reviewer variable only
 when some other variable from the agent's environment is set gets past it.
 Claude Code's own settings are not read either: an `env` entry in a
 Claude Code settings file, or a `SessionStart` hook that writes the file
