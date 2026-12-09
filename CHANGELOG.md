@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.0](https://github.com/OttoOps/inspan/compare/v0.59.0...v0.60.0) - 2026-12-09
+
+### Added
+
+- *(web)* add role-based theme model and presets
+- *(github-app)* check reviewer Git Bash on Windows
+
+### Fixed
+
+- *(web)* fit strip and bar grounds to the board
+- *(web)* gate the workspace bar hover and strip
+- *(web)* keep workspace drift and header inks
+- *(web)* gate theme states and backdrops
+- *(board)* read hidden flag in the lookup pool
+- *(board)* skip hidden handler entries
+- *(board)* cap lookups and prefer gio entry
+- *(board)* prefer gtk-launch for desktop IDs
+- *(board)* resolve desktop IDs as XDG does
+- *(board)* address review of desktop open
+- *(board)* open thread links in app on Linux/macOS
+- *(github-app)* refuse Codex reviewers on Windows
+- *(board)* lift done toast out of Needs you pane
+- *(flow)* swap a retried launch's row atomically
+
+### Other
+
+- restore the Triple-Encoded Status Rule
+- describe theme roles in DESIGN.md
+- *(web)* apply each built-in theme in e2e
+- *(web)* paint the board from theme roles
+- relay fork reviews from a separate workflow
+- relay fork PR reviews to the ai-review gate
+- keep the mutants label dispatcher
+- gate merges on a configurable ai-review
+- *(adr)* make the PR reviewer a free choice
+- review PRs with CodeRabbit again
+- *(github-app)* record the Windows shell check
+- *(adr)* refuse Codex reviewers on Windows
+- tolerate broken pipe on credential stdin
+
 ## [0.59.0](https://github.com/OttoOps/inspan/compare/v0.58.2...v0.59.0) - 2026-12-09
 
 ### Added
