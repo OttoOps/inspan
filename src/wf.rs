@@ -106,6 +106,15 @@ struct CardReplyArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReviveCardArgs {
+    card: String,
+    answer: String,
+    #[serde(default)]
+    msg: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ReplyArgs {
     #[serde(default)]
     to: Option<String>,
@@ -860,6 +869,10 @@ impl Wf {
                 let a: CardReplyArgs = parse(method, args)?;
                 self.card_reply(me, &a.card, &a.ask, &a.body).await
             }
+            "reviveCard" => {
+                let a: ReviveCardArgs = parse(method, args)?;
+                self.revive_card(me, &a.card, a.msg.as_deref(), &a.answer).await
+            }
             "gate" => self.gate(me, parse(method, args)?).await,
             "pause" => self.pause(me, parse(method, args)?).await,
             "close" => self.close(me, &parse::<ChildArgs>(method, args)?.child).await,
@@ -1203,6 +1216,7 @@ impl Wf {
             };
             ln.gate = Some(name);
             ln.gate_since = Some(now.clone());
+            self.store.waiting_unrevive(BOARD, me)?;
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &a.body, &now)?;
         ln.last_up = now.clone();
@@ -1386,6 +1400,34 @@ impl Wf {
         self.sync_relay_gate(ticket)
     }
 
+    pub(crate) fn rearm_revived(&self, card: &crate::board::Card) -> Result<()> {
+        let Some(ticket) = card.ticket.as_deref() else { return Ok(()) };
+        match &card.worker {
+            Some(w) => {
+                if card.kind == "blocker"
+                    && let Some(mut wl) = self.store.link_get(&w.thread)?.filter(|l| !l.closed && l.gate.is_none())
+                {
+                    wl.gate = Some(BLOCKER_GATE.into());
+                    wl.gate_since = Some(self.now());
+                    self.store.link_save(&wl)?;
+                }
+                self.sync_relay_gate(ticket)
+            }
+            None => {
+                let Some(p) = card.pr.as_ref().filter(|p| p.ready && card.kind == "gate") else { return Ok(()) };
+                if let Some(mut t) = self
+                    .store
+                    .link_get(ticket)?
+                    .filter(|t| !t.closed && t.gate.as_deref() == Some("merge") && t.gate_pr.is_none())
+                {
+                    t.gate_pr = Some((p.repo.clone(), p.number));
+                    self.store.link_save(&t)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub(crate) fn release_worker_holds(&self, ticket: &str) -> Result<()> {
         for mut w in self.store.children(ticket, true)? {
             if w.gate.as_deref() == Some(BLOCKER_GATE) {
@@ -1450,6 +1492,7 @@ impl Wf {
             .ok_or_else(|| anyhow!("this thread has no open parent link to hold a gate on"))?;
         let was_merge = ln.gate.as_deref() == Some("merge");
         let prev_pr = ln.gate_pr.clone();
+        self.store.waiting_unrevive(BOARD, me)?;
         ln.gate = a.open.as_deref().map(gate_name);
         ln.gate_since = ln.gate.as_ref().map(|_| self.now());
         ln.gate_pr = None;

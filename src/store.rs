@@ -2374,6 +2374,85 @@ impl Store {
         self.with(|c| Self::resolve_seq(c, owner, seq, note, at)).map(|n| n > 0)
     }
 
+    pub fn waiting_resolve_replied(&self, owner: &str, seq: i64, note: &str, at: &str, reply: &str) -> Result<bool> {
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE waiting SET resolved_at = ?3, note = ?4, data = json_set(COALESCE(data, '{}'), '$.reply', ?5) \
+                 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq, at, note, reply],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
+    pub fn waiting_resolved_by_id(&self, owner: &str, id: &str) -> Result<Vec<WaitingRow>> {
+        type Row = (WaitingItem, Option<String>, String, Option<String>, i64);
+        let rows: Vec<Row> = self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, text, from_label, link, opened_at, data, resolved_at, note, seq FROM waiting
+                 WHERE owner = ?1 AND id = ?2 AND resolved_at IS NOT NULL ORDER BY seq DESC LIMIT 50",
+            )?;
+            st.query_map(params![owner, id], |r| {
+                Ok((
+                    WaitingItem { id: r.get(0)?, text: r.get(1)?, from: r.get(2)?, link: r.get(3)?, at: r.get(4)? },
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })?
+            .collect()
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|(w, d, at, note, seq)| (w, d.and_then(|s| serde_json::from_str(&s).ok()), Some((at, note)), seq))
+            .collect())
+    }
+
+    pub fn waiting_unrevive(&self, owner: &str, thread: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE waiting SET data = json_set(data, '$.gateMoved', json('true')) \
+                 WHERE owner = ?1 AND resolved_at IS NOT NULL AND json_extract(data, '$.reply') IS NOT NULL \
+                 AND json_extract(data, '$.kind') = 'gate' AND (json_extract(data, '$.worker.thread') = ?2 \
+                 OR (json_extract(data, '$.ticket') = ?2 AND json_extract(data, '$.worker.thread') IS NULL))",
+                params![owner, thread],
+            )
+        })?;
+        Ok(())
+    }
+
+    pub fn waiting_revive(
+        &self,
+        owner: &str,
+        seq: i64,
+        (was, note): (&str, &str),
+        item: &WaitingItem,
+        data: &Value,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let marked = tx.execute(
+            "UPDATE waiting SET note = ?4 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NOT NULL AND note = ?3",
+            params![owner, seq, was, note],
+        )?;
+        let open: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM waiting WHERE owner = ?1 AND id = ?2 AND resolved_at IS NULL)",
+            params![owner, item.id],
+            |r| r.get(0),
+        )?;
+        if marked == 0 || open {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO waiting (owner, id, text, from_label, link, opened_at, data)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![owner, item.id, item.text, item.from, item.link, item.at, data.to_string()],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
     fn resolve_seq(c: &Connection, owner: &str, seq: i64, note: Option<&str>, at: &str) -> rusqlite::Result<usize> {
         c.execute(
             "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",

@@ -476,6 +476,17 @@ Each arrives as a `reply` on the link; act on its body:
 An `[inspan reply from=board]` is the user's answer to your blocker or gate,
 which inspan took to the board past the orchestrator. Act on
 it as a user decision.
+If an `[inspan reply]` about a card is a question, not a decision, answer it
+with `wf.reviveCard`, never only in this thread. Such a reply comes from the
+board or from the orchestrator passing on the user's words about your card.
+By then the card has closed while your gate still waits. Send
+`await wf.reviveCard("<id>", { answer: "<your answer>" })` before you clear,
+reopen or replace that gate, since after that the card cannot come back. It
+returns to the board with the same buttons and your answer under the user's
+question. Keep your gate open and end the turn, and the user's pick arrives
+as a new `[inspan reply]`. Only a card you sent, answered within 24 hours,
+can be revived. A question on a card still open goes to the orchestrator,
+which answers it there with `wf.cardReply`.
 
 ## 5. PR delivery stage failed: follow-up PR
 

@@ -599,6 +599,11 @@ const QUESTION_WORDS: &[&str] = &[
     "do", "will", "explain", "clarify",
 ];
 const MAX_ASKS: usize = 20;
+const REVIVE_WINDOW_MINS: f64 = 24.0 * 60.0;
+
+fn d_str<'a>(d: &'a Option<Value>, key: &str) -> Option<&'a str> {
+    d.as_ref().and_then(|d| d[key].as_str())
+}
 
 #[derive(Clone, Copy)]
 enum Asked {
@@ -2291,19 +2296,24 @@ impl Wf {
         link: Option<String>,
         data: Option<&Value>,
     ) -> Result<String> {
+        let (idx, id) = self.next_waiting_id(owner)?;
+        let item = crate::store::WaitingItem { id, text: text.into(), from, link, at: self.now() };
+        self.store.waiting_insert(owner, &item, data)?;
+        self.store.meta_set(&format!("waiting_cursor:{owner}"), &idx.to_string())?;
+        Ok(item.id)
+    }
+
+    fn next_waiting_id(&self, owner: &str) -> Result<(usize, String)> {
         let ids = crate::wf::waiting_ids();
         let open: Vec<String> = self.store.waiting_open(owner)?.into_iter().map(|w| w.id).collect();
-        let key = format!("waiting_cursor:{owner}");
-        let cursor: Option<usize> = self.store.meta_get(&key)?.and_then(|s| s.parse().ok());
+        let cursor: Option<usize> =
+            self.store.meta_get(&format!("waiting_cursor:{owner}"))?.and_then(|s| s.parse().ok());
         let start = cursor.map(|c| c + 1).unwrap_or(0);
         let idx = (0..ids.len())
             .map(|step| (start + step) % ids.len())
             .find(|i| !open.contains(&ids[*i]))
             .ok_or_else(|| anyhow!("the waiting list is full ({} open items); resolve some first", ids.len()))?;
-        let item = crate::store::WaitingItem { id: ids[idx].clone(), text: text.into(), from, link, at: self.now() };
-        self.store.waiting_insert(owner, &item, data)?;
-        self.store.meta_set(&key, &idx.to_string())?;
-        Ok(item.id)
+        Ok((idx, ids[idx].clone()))
     }
 
     pub fn cards(&self) -> Result<Vec<Card>> {
@@ -2558,7 +2568,7 @@ impl Wf {
         if out["delivery"] == "noted" {
             bail!("card {id}'s ticket is closed; dismiss it instead");
         }
-        self.store.waiting_resolve_seq(BOARD, card.seq, Some(&format!("answered: {text}")), &self.now())?;
+        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {text}"), &self.now(), &handle)?;
         if card.kind == "gate"
             && card.worker.is_none()
             && let Some(mut tl) = self
@@ -2710,6 +2720,132 @@ impl Wf {
         Ok(json!({"card": c.id, "question": question, "answered": true}))
     }
 
+    pub(crate) async fn revive_card(&self, me: &str, card: &str, msg: Option<&str>, answer: &str) -> Result<Value> {
+        let answer = answer.trim();
+        if answer.is_empty() {
+            bail!("wf.reviveCard: empty answer");
+        }
+        if answer.chars().count() > MAX_CARD_REPLY {
+            bail!("wf.reviveCard: the answer is over {MAX_CARD_REPLY} chars");
+        }
+        let _g = self.lock.lock().await;
+        let rows = self.store.waiting_resolved_by_id(BOARD, card)?;
+        let rows: Vec<_> =
+            rows.into_iter().filter(|(_, d, _, _)| msg.is_none_or(|m| d_str(d, "reply") == Some(m))).collect();
+        if rows.is_empty() {
+            match msg {
+                Some(m) => bail!("no resolved board card {card:?} was answered by the [inspan reply] {m}"),
+                None => bail!("no resolved board card {card:?}; wf.cards({{ all: true }}) lists them"),
+            }
+        }
+        let mine = |d: &Option<Value>| {
+            d_str(d, "ticket") == Some(me) || d.as_ref().is_some_and(|d| d["worker"]["thread"].as_str() == Some(me))
+        };
+        let rows: Vec<_> = rows.into_iter().filter(|(_, d, _, _)| mine(d)).collect();
+        if rows.is_empty() {
+            bail!("card {card} is not yours: only its ticket, or the worker it relays, can revive it");
+        }
+        let recent = |done: &Option<(String, Option<String>)>| {
+            done.as_ref().and_then(|(at, _)| self.mins(Some(at))).is_some_and(|m| m <= REVIVE_WINDOW_MINS)
+        };
+        let rows: Vec<_> = rows.into_iter().filter(|(_, _, done, _)| recent(done)).collect();
+        if rows.is_empty() {
+            bail!(
+                "card {card} was resolved over 24 hours ago, and only a card resolved within 24 hours can be revived"
+            );
+        }
+        let answered = |r: &&crate::store::WaitingRow| {
+            d_str(&r.1, "reply").is_some()
+                && r.2.as_ref().and_then(|(_, n)| n.as_deref()).is_some_and(|n| n.starts_with("answered: "))
+        };
+        let answered: Vec<_> = rows.iter().filter(answered).collect();
+        let moved = |r: &&&crate::store::WaitingRow| r.1.as_ref().is_some_and(|d| d["gateMoved"] == true);
+        let picked: Vec<_> = answered.iter().filter(|r| !moved(r)).copied().collect();
+        if picked.is_empty() && !answered.is_empty() {
+            bail!(
+                "card {card}'s gate is no longer open: its thread cleared, reopened or replaced that gate since the \
+                 answer, so it cannot be revived"
+            );
+        }
+        let (item, data, done, seq) = match picked.as_slice() {
+            [one] => (*one).clone(),
+            [] => {
+                let how = rows[0].2.as_ref().and_then(|(_, n)| n.clone()).unwrap_or_else(|| "resolved".into());
+                bail!(
+                    "card {card} was {how:?}, not answered by a reply sent to you; only a card the user answered \
+                     with a reply can be revived"
+                )
+            }
+            _ => bail!(
+                "{} cards with id {card} were answered in the last 24 hours; pass msg: the handle in the header of \
+                 the [inspan reply] about the one to revive (msg=...)",
+                picked.len()
+            ),
+        };
+        let (resolved_at, was) = done.map(|(at, n)| (at, n.unwrap_or_default())).unwrap_or_default();
+        let ticket = d_str(&data, "ticket").unwrap_or_default().to_string();
+        let tl = self.store.link_get(&ticket)?;
+        if tl.as_ref().is_some_and(|l| l.closed) {
+            bail!("card {card}'s ticket is closed, so it cannot be revived");
+        }
+        let kind = d_str(&data, "kind");
+        let worker: Option<CardWorker> = data.as_ref().and_then(|d| serde_json::from_value(d["worker"].clone()).ok());
+        let holder = match &worker {
+            Some(w) => self.store.link_get(&w.thread)?.filter(|l| l.gate.as_deref() == Some(w.gate.as_str())),
+            None => tl.filter(|l| l.gate.is_some()),
+        };
+        let waits = match kind {
+            Some("gate") => holder.is_some_and(|l| !l.closed),
+            _ => match &worker {
+                Some(w) => self.store.link_get(&w.thread)?.is_some_and(|l| !l.closed),
+                None => true,
+            },
+        };
+        if !waits {
+            bail!(
+                "card {card}'s gate is no longer open: it was cleared, or its thread handed off, so it cannot be \
+                 revived"
+            );
+        }
+        let question = was.trim_start_matches("answered: ").to_string();
+        let mut data = data.unwrap_or_else(|| json!({}));
+        if let Some(o) = data.as_object_mut() {
+            o.remove("reply");
+            o.remove("moves");
+        }
+        let mut asked = data["asked"].as_array().cloned().unwrap_or_default();
+        if asked.len() >= MAX_ASKS {
+            bail!("card {card} already holds {MAX_ASKS} questions, so it cannot be revived with one more");
+        }
+        let by = self.store.link_get(me)?.map(|l| l.label).unwrap_or_else(|| me.to_string());
+        asked.push(json!({"id": self.new_id(), "text": question, "at": resolved_at,
+            "answer": {"text": answer, "by": by, "at": self.now()}}));
+        data["asked"] = Value::Array(asked);
+        let open: Vec<String> = self.store.waiting_open(BOARD)?.into_iter().map(|w| w.id).collect();
+        let (cursor, id) = if open.iter().any(|o| o == card) {
+            let (idx, id) = self.next_waiting_id(BOARD)?;
+            (Some(idx), id)
+        } else {
+            (None, card.to_string())
+        };
+        let new = crate::store::WaitingItem { id, text: item.text, from: item.from, link: item.link, at: self.now() };
+        let note = format!("revived: {question}");
+        if !self.store.waiting_revive(BOARD, seq, (&was, &note), &new, &data)? {
+            bail!("card {card} changed while reviving it; read it again with wf.cards({{ all: true }})");
+        }
+        if let Some(idx) = cursor {
+            self.store.meta_set(&format!("waiting_cursor:{BOARD}"), &idx.to_string())?;
+        }
+        let revived = self
+            .cards()?
+            .into_iter()
+            .find(|c| c.id == new.id)
+            .ok_or_else(|| anyhow!("card {} vanished after its revival", new.id))?;
+        self.rearm_revived(&revived)?;
+        self.changed();
+        Ok(json!({"card": revived.id, "revived": card, "question": question, "options": revived.options}))
+    }
+
     pub(crate) fn asked_worker(&self, ticket: &str, ask: &str) -> Result<String> {
         self.cards()?
             .into_iter()
@@ -2758,7 +2894,7 @@ impl Wf {
         if out["delivery"] == "noted" {
             return Ok(None);
         }
-        self.store.waiting_resolve_seq(BOARD, card.seq, Some(&format!("answered: {text}")), &self.now())?;
+        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {text}"), &self.now(), &handle)?;
         self.reach.hit(crate::reach::ReachPoint::RelayedGateAnswered);
         let note =
             format!("the board's answer {} on card {} went straight to {} ({handle})", json!(text), card.id, w.label);

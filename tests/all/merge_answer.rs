@@ -851,3 +851,20 @@ async fn a_worker_handoff_leaves_a_closed_issue_to_its_ticket() {
     assert!(r.get("issueStatus").is_none(), "{r}");
     assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("In progress"));
 }
+
+#[tokio::test]
+async fn a_ready_pr_card_leaves_an_answered_ticket_card_revivable() {
+    let h = setup(merge_only());
+    ticket_and_worker(&h, "1/1", Some("rebase")).await;
+    let body = "**ACTION NEEDED:** decide the bootlog check: reply \"a\" or \"b\"";
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": body})).await;
+    let id = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&id, "Tell me what the bootlog check guards first").await.unwrap();
+    open_pr(&h, false);
+    let merge = ready_card(&h).await;
+    assert_eq!(gate_of(&h, TICKET).as_deref(), Some("bootlog"));
+    let out = h.wf(TICKET, "reviveCard", json!({"card": id, "answer": "It catches kernel panics."})).await;
+    assert_eq!(out["card"], id.as_str(), "{out}");
+    let open: Vec<Value> = cards(&h).into_iter().map(|c| c["id"].clone()).collect();
+    assert_eq!(open, vec![json!(merge), json!(id)], "the PR's merge card and the revived card are both open");
+}

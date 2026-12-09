@@ -76,6 +76,7 @@ const EXEC_PRELUDE: &str = r#"
   const m = (name) => (x) => call("wf." + name, input(x));
   const wf = Object.freeze({
     init: m("init"), openChild: m("openChild"), join: m("join"), send: m("send"), reply: m("reply"), cardReply: m("cardReply"),
+    reviveCard: (card, x) => call("wf.reviveCard", Object.assign({}, input(x) || {}, { card })),
     gate: m("gate"), close: m("close"), inbox: m("inbox"), board: m("board"), adopt: m("adopt"), sweep: m("sweep"),
     show: (handle) => call("wf.show", { handle }),
     launchTicket: m("launchTicket"), dispatch: m("dispatch"), cards: m("cards"), feed: m("feed"), merge: m("merge"), pr: m("pr"),
