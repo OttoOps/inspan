@@ -791,7 +791,7 @@ fn the_shell_an_instance_names_is_checked_too() {
     reviewer_env::prepare(&state).unwrap();
     let system = dir.path().join("zshenv");
     std::fs::write(&system, format!("[ -n \"$ZSH_VERSION\" ] && export GH_TOKEN={PERSONAL}\n")).unwrap();
-    let with_bash = CodexHost { shells: vec![bash], startup: vec![system.clone()], ..host_at(dir.path(), &[]) };
+    let with_bash = CodexHost { shells: vec![bash.clone()], startup: vec![system.clone()], ..host_at(dir.path(), &[]) };
     let no_shell = CodexHost { startup: vec![system], ..host_at(dir.path(), &[]) };
     let claude = |host: &CodexHost, extra: Option<(&str, &Path)>| {
         let mut env = reviewer_env::t3_environment(&state);
@@ -809,14 +809,45 @@ fn the_shell_an_instance_names_is_checked_too() {
         }
     }
 
+    let server_zsh = CodexHost {
+        startup: no_shell.startup.clone(),
+        ..host_at(dir.path(), &[("CLAUDE_CODE_SHELL", zsh.to_str().unwrap())])
+    };
+    assert!(claude(&server_zsh, None).unwrap_or_default().contains("GH_TOKEN"), "the server's CLAUDE_CODE_SHELL");
+    assert_eq!(claude(&server_zsh, Some(("CLAUDE_CODE_SHELL", &bash))), None, "the instance's own value replaces it");
+
     let command = |program: &Path| reviewer_env::command_refusal(&state, program.to_str().unwrap(), &[], &no_shell);
     assert_eq!(command(Path::new("true")), None);
     assert!(command(&zsh).unwrap_or_default().contains("GH_TOKEN"), "reviewer-env -- <zsh> checks that zsh");
+    let tools = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let bashbug = tools.path().join("bashbug");
+    std::fs::write(&bashbug, "#!/bin/sh\nexit 2\n").unwrap();
+    std::fs::set_permissions(&bashbug, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert_eq!(command(&bashbug), None, "a tool whose name starts with bash is not a shell");
+    std::os::unix::fs::symlink(&zsh, tools.path().join("zsh-5.9")).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    if let Ok(relative) = tools.path().join("zsh-5.9").strip_prefix(&cwd) {
+        assert!(command(relative).unwrap_or_default().contains("GH_TOKEN"), "a relative path to a shell");
+    }
 
     let stopped = CodexHost { shells: vec![zsh], ..no_shell.clone() };
     stopped.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     let why = claude(&stopped, None).unwrap_or_default();
     assert!(why.contains("stopped"), "a dropped screen starts no more shells: {why}");
+
+    let lingering = dir.path().join("lingering");
+    std::fs::write(&lingering, "sleep 30 &\n").unwrap();
+    let held = CodexHost { shells: vec![bash], startup: vec![lingering], ..host_at(dir.path(), &[]) };
+    let flag = held.cancel.clone();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let started = std::time::Instant::now();
+    let why = claude(&held, None).unwrap_or_default();
+    stopper.join().unwrap();
+    assert!(why.contains("output open"), "{why}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "a stop ends a probe whose child holds stdout");
 }
 
 #[cfg(unix)]

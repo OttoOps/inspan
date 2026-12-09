@@ -672,9 +672,10 @@ by a trusted project's config, and managed requirements can still force a
 value such as `allow_login_shell`.
 
 Your own shell startup files do not reach a reviewer's commands as
-exports. Codex and Claude Code each run your login shell once when a
-session starts, to take a snapshot of your shell. They then run every
-command as a plain `<shell> -c`. `ZDOTDIR` keeps zsh from reading your
+exports, unless a Codex managed requirement forces a login shell. Codex and
+Claude Code each run your login shell once when a session starts, to take a
+snapshot of your shell. They then run every command as a plain
+`<shell> -c`. `ZDOTDIR` keeps zsh from reading your
 files there, and empty `BASH_ENV` and `ENV` do the same for bash and `sh`.
 Codex puts the `set` variables back after it loads its snapshot, and
 Claude Code's snapshot keeps no variable except `PATH`. So a variable that
