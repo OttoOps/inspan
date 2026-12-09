@@ -129,6 +129,28 @@ Each Collapse button reports its state with `aria-expanded`.
   even after its card is gone. The pane's header counts these notices as
   "N to check" with the blocker icon, so a folded pane still shows them, and
   a pane folded to a rail keeps the words as the icon's tooltip.
+  While you use the pane, its cards hold still, so the card under your
+  pointer or your focus stays where you aimed. The pane is in use while a
+  mouse or pen is over it, while focus is in it or in a menu or dialog it
+  opened, while an answer waits out its Undo, while a reply is being
+  dictated, for 5 seconds after a touch or a scroll in it, and while its list
+  is scrolled away from the top. A new card waits behind an "N new" button on
+  a line of its own above the cards, which also counts a held blocker. A card
+  that resolves or changes leaves a dashed line of its own height in its
+  place, and a card whose rank changes keeps its slot. The top bottleneck line
+  stays on the card that had it. A refused answer shows on the same line as a
+  count, such as "1 reply not sent", which opens the full notices, and when
+  only a rerank waits the line says "Order updates when you move away". One
+  second after the pane stops being in use, or at once when the browser tab
+  is hidden, every held change lands together: cards slide to their new
+  places over at most 200 ms, or jump there when the system asks for reduced
+  motion, and a click on a card that moved or arrived is ignored for 400 ms
+  so that it cannot land on a card you did not aim at. "N new" applies the
+  held changes at once and focuses the first card. A changed card's dashed
+  line has "Show the new card". A reply draft stays with the card it was
+  written for, so the new version of that card offers "Use your earlier
+  draft" in place of filling it in, and a draft whose card is gone stays
+  under the cards with Copy and Discard.
   Answering a card sends the ticket one reply and resolves the card. A ticket
   that clears its gate, or sends a newer `gate` message, resolves its older
   gate cards, and its handoff resolves all of its open cards.
