@@ -65,7 +65,7 @@ impl Default for CodexHost {
     }
 }
 
-const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME"];
+const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL"];
 
 impl CodexHost {
     pub fn production() -> CodexHost {
@@ -79,18 +79,18 @@ impl CodexHost {
                 .collect::<anyhow::Result<_>>()
                 .map_err(|e| format!("{e:#}")),
         };
-        CodexHost { system_dir: Some(system_dir()), server_env, shells: installed_shells(), startup: Vec::new() }
+        let shells = with_shell(
+            installed_shells(),
+            server_env.as_ref().ok().and_then(|e: &BTreeMap<String, String>| e.get("SHELL")),
+        );
+        CodexHost { system_dir: Some(system_dir()), server_env, shells, startup: Vec::new() }
     }
 
     pub fn local() -> CodexHost {
         let server_env =
             SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
-        CodexHost {
-            system_dir: Some(system_dir()),
-            server_env: Ok(server_env),
-            shells: installed_shells(),
-            startup: Vec::new(),
-        }
+        let shells = with_shell(installed_shells(), std::env::var("SHELL").ok().as_ref());
+        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env), shells, startup: Vec::new() }
     }
 }
 
@@ -114,12 +114,40 @@ pub fn installed_shells() -> Vec<PathBuf> {
     if cfg!(windows) {
         return Vec::new();
     }
+    let found = ["zsh", "bash"].into_iter().flat_map(candidates).collect();
+    with_shell(found, account_shell().as_ref())
+}
+
+fn with_shell(shells: Vec<PathBuf>, extra: Option<&String>) -> Vec<PathBuf> {
+    let named = extra.map(PathBuf::from).filter(|p| {
+        p.is_absolute()
+            && p.is_file()
+            && p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with("zsh") || f.starts_with("bash"))
+    });
     let mut seen = std::collections::BTreeSet::new();
-    ["zsh", "bash"]
+    shells
         .into_iter()
-        .flat_map(candidates)
+        .chain(named)
         .filter(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
         .collect()
+}
+
+#[cfg(unix)]
+fn account_shell() -> Option<String> {
+    let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let rc = unsafe { libc::getpwuid_r(libc::getuid(), &mut pwd, buf.as_mut_ptr(), buf.len(), &mut found) };
+    if rc != 0 || found.is_null() || pwd.pw_shell.is_null() {
+        return None;
+    }
+    let shell = unsafe { std::ffi::CStr::from_ptr(pwd.pw_shell) };
+    shell.to_str().ok().map(String::from)
+}
+
+#[cfg(not(unix))]
+fn account_shell() -> Option<String> {
+    None
 }
 
 #[cfg(windows)]
@@ -256,7 +284,7 @@ pub struct Shell {
 impl Shell {
     pub fn login_refusal(&self) -> Option<String> {
         self.login.then(|| format!(
-            "its Codex config does not set {LOGIN_SHELL} = false, so a command can run in a login shell, whose startup files run after Codex sets the environment"
+            "its Codex launch arguments do not set `-c {LOGIN_SHELL}=false`, so a command can run in a login shell, whose startup files run after Codex sets the environment; a config file is not enough, since a trusted project's config overrides it"
         ))
     }
 }
@@ -285,8 +313,9 @@ fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host:
     if let Some(dir) = &host.system_dir {
         for name in ["requirements.toml", "managed_config.toml"] {
             let path = dir.join(name);
-            if read(&path)?.is_some_and(|t| t.contains_key(POLICY)) {
-                return Err(format!("{} sets {POLICY}, which inspan does not judge", path.display()));
+            if let Some(key) = read(&path)?.and_then(|t| [POLICY, LOGIN_SHELL].into_iter().find(|k| t.contains_key(*k)))
+            {
+                return Err(format!("{} sets {key}, which inspan does not judge", path.display()));
             }
         }
     }
@@ -301,8 +330,8 @@ fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host:
             merge(&mut merged, Toml::Table(table), &mut Vec::new());
         }
     }
+    let login = overrides.get(LOGIN_SHELL).and_then(Toml::as_bool) != Some(false);
     merge(&mut merged, overrides, &mut Vec::new());
-    let login = merged.get(LOGIN_SHELL).and_then(Toml::as_bool) != Some(false);
     let policy = ShellPolicy::parse(merged.get(POLICY))?;
     Ok(Shell { inherited: policy.apply(environment), pinned: policy.apply(&json!([])), login })
 }

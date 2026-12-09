@@ -53,16 +53,22 @@ file zsh reads for every command, `/etc/zshenv` or `/etc/zsh/zshenv` on
 Debian, so inspan checks that file by running it.
 
 - The reviewer environment gains `ZDOTDIR`, set to `reviewer/zdotdir` in
-  the state directory, which inspan creates empty and keeps empty. It also
-  gains `BASH_ENV` and `ENV`, set to empty.
+  the state directory, which inspan creates empty and keeps empty, with no
+  `.zwc` file either. It also gains `BASH_ENV`, `ENV` and
+  `CLAUDE_ENV_FILE`, set to empty, and `SHLVL=1`, which keeps bash from
+  reading `~/.bashrc` when it sees `SSH_CLIENT` at the first shell level.
 - `--codex-args` gains `-c allow_login_shell=false`, and inspan refuses a
-  Codex instance whose merged config does not set it.
-- For every instance, inspan starts each `zsh` and `bash` it finds as
+  Codex instance whose launch arguments do not set it. A config file does
+  not count, since a trusted project's config ranks above it.
+- For every instance, inspan starts each `zsh` and `bash` it finds on
+  `PATH`, in the usual system folders, as the account's login shell or as
+  `SHELL`, as
   `<shell> -c` with the instance's command environment, and reads the
   environment back with `env -0`. It refuses the instance when a reviewer
   variable comes back changed, or when the shell fails or takes more than
-  10 seconds. `reviewer-env -- <command>` runs the same check and starts
-  nothing when it fails.
+  10 seconds. The shell prints a marker before the environment, so a
+  startup file's own output is not read as a variable. `reviewer-env --
+  <command>` runs the same check and starts nothing when it fails.
 
 inspan runs the startup files and reads the environment they leave,
 because a file can source others or compute a value, and only running it
@@ -83,4 +89,10 @@ shows what a command would get.
 - Bad: inspan checks only the `zsh` and `bash` it finds, so it does not
   check a login shell such as fish.
 - Bad: judging a reviewer now starts a shell per instance, and each start
-  runs the system startup files.
+  runs the system startup files. inspan runs the check off the async
+  runtime, so a slow start does not hold up other requests.
+- Bad: the check runs each shell with the reviewer environment, `PATH`
+  and `HOME` only, so a system file that changes a reviewer variable only
+  when another variable is set gets past it. Claude Code's own settings
+  and hooks are not read, and a command that sources a startup file on
+  purpose, such as `bash -l`, still reads it.
