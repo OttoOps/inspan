@@ -269,8 +269,18 @@ before they merged. When the reviewer is unavailable, a maintainer adds the
 comments `/ai-review skip`.
 
 The repository variable `AI_REVIEWER` picks the reviewer, `coderabbit` when it
-is unset:
+is unset. It is set to `heydeer`.
 
+- `heydeer`: [HeyDeer](https://heydeer.ai/) reviews pull requests that are
+  ready for review, and again after each push, up to five automatic reviews per
+  pull request; `@heydeer review` reviews the latest commit and
+  `@heydeer full review` the whole pull request. It skips pull requests from
+  forks unless a maintainer asks it to review. It posts findings as a review
+  with inline comments and reports on its `HeyDeer Review` check run. The
+  status passes when that check succeeds on the head commit and fails when it
+  fails; a skipped or cancelled review leaves it pending. It reads `AGENTS.md`
+  and `CLAUDE.md` from the pull request and `REVIEW.md` from `main`; its other
+  settings are in the HeyDeer app.
 - `coderabbit`: [CodeRabbit](https://www.coderabbit.ai/) reviews pull requests
   that are ready for review, and again after each push until it has reviewed
   two commits, when it pauses; `@coderabbitai review` reviews the latest
@@ -286,8 +296,9 @@ is unset:
   commit has finished; comment `@codex review` to ask again.
 
 Switching reviewers also means turning automatic reviews on for the new one
-(`reviews.auto_review.enabled` in `.coderabbit.yaml`, or Codex code review in
-the Codex settings) and off for the old one. Either reviewer's inline comments
+(`reviews.auto_review.enabled` in `.coderabbit.yaml`, Codex code review in the
+Codex settings, or the review schedule in HeyDeer) and off for the old one.
+Every reviewer's inline comments
 are review conversations, so resolve each one, with a fix or a reply, before
 merge.
 

@@ -3,7 +3,7 @@
 ## Review guidelines
 
 These rules apply to every AI review of a pull request in this repository,
-CodeRabbit included.
+whichever reviewer gives it.
 
 - Read beyond the diff: callers and callees of the changed code, the other
   side of every boundary it crosses (board page and Rust server, sandbox and
