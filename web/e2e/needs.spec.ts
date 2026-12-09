@@ -309,6 +309,128 @@ test("Escape in an open card menu closes the menu even over a hovered tooltip", 
   await expect(tipOf(page, "c1")).toBeHidden();
 });
 
+function menuCards(count: number) {
+  return gateCards(count).map((c, i) => ({
+    ...c,
+    link: `https://app.t3.codes/threads/p/thread-${i}`,
+    text: `**ACTION NEEDED:** reply "merge" to merge #${i + 80} at d4db97c, here: https://github.com/acme/widgets/pull/${i + 80}`,
+  }));
+}
+
+async function hitsItself(item: Locator): Promise<boolean> {
+  return item.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && (hit === el || el.contains(hit));
+  });
+}
+
+test("draws a card's More menu over the pane, upward near its bottom, with every item clickable", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses the desktop layout");
+  const posts = await serveCards(page, menuCards(6));
+  const scroller = page.locator('[data-pane="needs"] .pane-body');
+  const last = card(page, "c5");
+  const more = last.getByRole("button", { name: "More for c5 widgets#15" });
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await more.scrollIntoViewIfNeeded();
+  const top = await scroller.evaluate((el) => el.scrollTop);
+  await more.click();
+  const menu = page.getByRole("menu", { name: "More for c5 widgets#15" });
+  await expect(menu).toBeVisible();
+  const [btn, area] = await Promise.all([more.boundingBox(), scroller.boundingBox()]);
+  expect(area!.y + area!.height - (btn!.y + btn!.height)).toBeLessThan(60);
+  expect(await menu.evaluate((el) => el.parentElement === document.body)).toBe(true);
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(btn!.y);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  const items = menu.getByRole("menuitem");
+  await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Dismiss"].map((t) => new RegExp(t)));
+  for (const item of await items.all()) expect(await hitsItself(item)).toBe(true);
+  await page.getByRole("menuitem", { name: "Dismiss c5 widgets#15" }).click();
+  await expect(last.getByRole("button", { name: "Undo dismiss of c5" })).toBeVisible();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(top);
+  await last.getByRole("button", { name: "Undo dismiss of c5" }).click();
+  expect(posts).toEqual([]);
+});
+
+test("opens a card's More menu downward when the room below holds it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses the desktop layout");
+  await serveCards(page, menuCards(6));
+  await page.locator('[data-pane="needs"]').evaluate((p) => {
+    (p as HTMLElement).style.height = "600px";
+  });
+  const more = card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" });
+  await more.click();
+  const box = (await page.getByRole("menu", { name: "More for c0 widgets#10" }).boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual((await more.boundingBox())!.y);
+});
+
+test("closes a card's More menu once a shrinking pane hides its button", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses the desktop layout");
+  await serveCards(page, menuCards(6));
+  const scroller = page.locator('[data-pane="needs"] .pane-body');
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  const more = card(page, "c5").getByRole("button", { name: "More for c5 widgets#15" });
+  await more.scrollIntoViewIfNeeded();
+  await more.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "More for c5 widgets#15" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  const top = await scroller.evaluate((el) => el.scrollTop);
+  await scroller.evaluate((el) => {
+    (el as HTMLElement).style.maxHeight = "20px";
+  });
+  await expect(menu).toBeHidden();
+  await expect(more).toBeFocused();
+  expect(await scroller.evaluate((el) => el.scrollTop)).toBe(top);
+});
+
+test("brings a scrolled-away More button back into view when the keyboard opens its menu", async ({ page, isMobile }) => {
+  test.skip(isMobile, "uses a desktop keyboard");
+  await serveCards(page, menuCards(6));
+  const scroller = page.locator('[data-pane="needs"] .pane-body');
+  const more = card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" });
+  await more.focus();
+  await scroller.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.keyboard.press("ArrowDown");
+  const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
+  const [m, b, area] = await Promise.all([menu.boundingBox(), more.boundingBox(), scroller.boundingBox()]);
+  expect(b!.y + b!.height).toBeGreaterThan(area!.y);
+  expect(b!.y).toBeLessThan(area!.y + area!.height);
+  expect(m!.y).toBeGreaterThan(0);
+});
+
+test("keeps the labelled quick actions inside a narrow card", async ({ page }) => {
+  await serveCards(page, gateCards(1));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole("button", { name: "Show text labels" }).click();
+  const c0 = card(page, "c0");
+  await expect(c0.getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
+  const [quick, tile] = await Promise.all([c0.locator(".nc-quick").boundingBox(), c0.boundingBox()]);
+  expect(quick!.x + quick!.width).toBeLessThanOrEqual(tile!.x + tile!.width);
+  const scroller = page.locator('[data-pane="needs"] .pane-body');
+  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("opens the reply box from the card's reply icon", async ({ page }) => {
+  await serveCards(page, gateCards(1));
+  const c0 = card(page, "c0");
+  const reply = c0.getByRole("button", { name: "Reply in your own words to c0 widgets#10" });
+  const full = c0.getByRole("button", { name: "Open full message" });
+  const [r, f] = await Promise.all([reply.boundingBox(), full.boundingBox()]);
+  expect(Math.abs(r!.y - f!.y)).toBeLessThan(2);
+  expect(r!.x).toBeGreaterThan(f!.x);
+  await reply.click();
+  await expect(c0.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toBeFocused();
+});
+
 test("shows the Full message label once text labels are on, after a reload too", async ({ page }) => {
   await serveCards(page, gateCards(1));
   const full = card(page, "c0").getByRole("button", { name: "Open full message" });

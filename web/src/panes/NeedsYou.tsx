@@ -7,7 +7,7 @@ import { IconButton } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
-import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
+import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, KeptDraft, Notice } from "../store/store";
 import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
@@ -109,7 +109,7 @@ function UndoBar({ until, ms }: { until: number; ms: number }) {
 
 type MenuItem = { key: string; label: string; icon: IconName; aria?: string; href?: string; disabled?: boolean; onSelect?: (from: HTMLElement) => void };
 
-function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
+function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; onOpen: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -121,19 +121,53 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
     if (back) btn.current?.focus();
   };
 
+  const place = (): boolean => {
+    const el = menu.current;
+    const b = btn.current?.getBoundingClientRect();
+    if (!el || !b) return false;
+    const body = btn.current?.closest(".pane-body")?.getBoundingClientRect();
+    if (body && (b.bottom <= body.top || b.top >= body.bottom)) return false;
+    placeMenu(el, { x: b.right - el.getBoundingClientRect().width, y: b.bottom + 4, above: b.top - 4 }, body?.bottom);
+    return true;
+  };
+
   useLayoutEffect(() => {
-    if (open) entries()[0]?.focus();
+    if (!open) return;
+    if (!place()) {
+      btn.current?.scrollIntoView?.({ block: "nearest" });
+      if (!place()) return setOpen(false);
+    }
+    entries()[0]?.focus();
   }, [open]);
 
+  const lose = () => {
+    const had = !!menu.current?.contains(document.activeElement);
+    setOpen(false);
+    if (had) btn.current?.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    const body = btn.current?.closest(".pane-body");
+    if (!open || !body || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => place() || lose());
+    watch.observe(body);
+    return () => watch.disconnect();
+  }, [open]);
+
+  const told = useRef(onOpen);
+  told.current = onOpen;
   useEffect(() => {
     if (!open) return;
-    const away = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!menu.current?.contains(t) && !btn.current?.contains(t)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    told.current(true);
+    return () => told.current(false);
   }, [open]);
+
+  useMenuDismiss(
+    open,
+    (t) => t instanceof Node && (!!menu.current?.contains(t) || !!btn.current?.contains(t)),
+    close,
+    () => place() || lose(),
+  );
 
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const all = entries();
@@ -150,12 +184,13 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
       e.preventDefault();
       e.stopPropagation();
       close(true);
-    } else if (e.key === "Tab") setOpen(false);
+    } else if (e.key === "Tab") close(true);
   };
 
   const pick = (item: MenuItem) => {
     if (item.disabled) return;
     const from = btn.current;
+    from?.focus();
     setOpen(false);
     if (from) item.onSelect?.(from);
   };
@@ -179,31 +214,34 @@ function MoreMenu({ name, items }: { name: string; items: MenuItem[] }) {
           }
         }}
       />
-      {open ? (
-        <div ref={menu} id={mid} role="menu" aria-label={`More for ${name}`} className="nc-menu" onKeyDown={keys}>
-          {items.map((it) =>
-            it.href ? (
-              <ThreadLink key={it.key} href={it.href} label={it.aria ?? it.label} role="menuitem" tabIndex={-1} onPicked={() => close(false)}>
-                <Icon name={it.icon} small />
-                {it.label}
-              </ThreadLink>
-            ) : (
-              <button
-                key={it.key}
-                type="button"
-                role="menuitem"
-                tabIndex={-1}
-                aria-label={it.aria}
-                aria-disabled={it.disabled ? "true" : undefined}
-                onClick={() => pick(it)}
-              >
-                <Icon name={it.icon} small />
-                {it.label}
-              </button>
-            ),
-          )}
-        </div>
-      ) : null}
+      {open
+        ? createPortal(
+            <div ref={menu} id={mid} role="menu" aria-label={`More for ${name}`} className="nc-menu" onKeyDown={keys}>
+              {items.map((it) =>
+                it.href ? (
+                  <ThreadLink key={it.key} href={it.href} label={it.aria ?? it.label} role="menuitem" tabIndex={-1} onPicked={() => close(false)}>
+                    <Icon name={it.icon} small />
+                    {it.label}
+                  </ThreadLink>
+                ) : (
+                  <button
+                    key={it.key}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    aria-label={it.aria}
+                    aria-disabled={it.disabled ? "true" : undefined}
+                    onClick={() => pick(it)}
+                  >
+                    <Icon name={it.icon} small />
+                    {it.label}
+                  </button>
+                ),
+              )}
+            </div>,
+            document.body,
+          )
+        : null}
     </span>
   );
 }
@@ -221,10 +259,11 @@ interface TileProps {
   openFull: (card: PlacedCard, from: HTMLElement) => void;
   acts: ActsMap;
   held: boolean;
+  onMenu: (open: boolean) => void;
   stale?: boolean;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, stale = false }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
   const dictSnap = useOptionalDictSnapshot();
@@ -523,7 +562,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-age num" title={card.atLocal || undefined}>
               {ageText}
             </span>
-            <MoreMenu name={name} items={items} />
+            <MoreMenu name={name} items={items} onOpen={onMenu} />
           </span>
         </div>
       )}
@@ -595,7 +634,20 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             ) : null}
           </p>
         </RefTab.Provider>
-        <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+        <span className="nc-quick">
+          <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+          {card.ticket ? (
+            <IconButton
+              icon="reply"
+              label="Reply in your own words"
+              name={`Reply in your own words to ${name}`}
+              className={`nc-btn nc-quiet nc-rep${stale || waiting ? " nc-void" : ""}`}
+              disabled={stale || waiting}
+              aria-hidden={stale || waiting || undefined}
+              onClick={openReply}
+            />
+          ) : null}
+        </span>
         {bottleneck ? (
           <p className="nc-bn">
             <span className="nc-btag">Top bottleneck:</span>
@@ -782,7 +834,9 @@ export function NeedsYou() {
     };
   };
   const [menuOn, menu] = useRowMenu("article.nc", build);
-  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null;
+  const [cardMenus, setCardMenus] = useState(0);
+  const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
+  const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
   const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
   const held = hold.held;
   const prior = useRef<string[] | null>(null);
@@ -1004,7 +1058,9 @@ export function NeedsYou() {
   };
 
   const trackFocus = (e: FocusEvent<HTMLDivElement>) => {
-    const li = e.target.closest<HTMLElement>(".nc-item");
+    const id = e.target.closest(".nc-menu")?.id;
+    const opener = id ? [...(pane.current?.querySelectorAll("[aria-controls]") ?? [])].find((b) => b.getAttribute("aria-controls") === id) : null;
+    const li = (opener ?? e.target).closest<HTMLElement>(".nc-item");
     const key = li?.dataset.key;
     focused.current = key && li ? { key, at: itemsOf(li.parentElement).indexOf(li), el: e.target } : null;
   };
@@ -1032,7 +1088,7 @@ export function NeedsYou() {
     const lost = (!active || active === document.body) && !f.el.isConnected;
     if (i >= 0) {
       f.at = i;
-      if (lost && items[i]?.dataset.gone !== undefined) items[i]?.querySelector<HTMLElement>(".nc-gone")?.focus();
+      if (lost && items[i]?.dataset.gone !== undefined) items[i]?.querySelector<HTMLElement>(".nc-gone")?.focus({ preventScroll: true });
       return;
     }
     if (!lost) return;
@@ -1149,6 +1205,7 @@ export function NeedsYou() {
                       openFull={openFull}
                       acts={tileActs}
                       held={held}
+                      onMenu={onCardMenu}
                       stale={stale}
                     />
                   </li>
