@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
+import { PRESS_MS } from "../shell/RowMenu";
 import { GONE_MS, GUARD_MS, IDLE_MS, TOUCH_MS } from "./liveEdge";
 import { NeedsYou } from "./NeedsYou";
 
@@ -271,6 +272,27 @@ describe("Needs you live updates", () => {
     await wait(TOUCH_MS + IDLE_MS);
     await emit(boardState({ rev: 2, cards: [c3, c1, c2] }));
     expect(keys()).toEqual(["c1", "c2"]);
+  });
+
+  it("swallows the click after a long press opens a card's menu, so the press answers nothing", async () => {
+    await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    const merge = screen.getByRole("button", { name: "merge, reply to c1 widgets#12" });
+    fireEvent.pointerDown(merge, { pointerType: "touch", clientX: 40, clientY: 50 });
+    await wait(PRESS_MS + 50);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.pointerUp(merge, { pointerType: "touch" });
+    fireEvent.click(merge, { detail: 1 });
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  });
+
+  it("holds while focus is on a kept draft's controls", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    act(() => screen.getByRole("button", { name: "Copy your draft for widgets#12, “Merge #81 at d4db97c?”" }).focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 3, cards: [c3, c2] }));
+    expect(keys()).toEqual(["c2"]);
   });
 
   it("keeps a draft whose card resolved below the list until it is discarded", async () => {
