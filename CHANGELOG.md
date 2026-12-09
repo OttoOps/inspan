@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.1](https://github.com/OttoOps/inspan/compare/v0.58.0...v0.58.1) - 2026-12-09
+
+### Fixed
+
+- *(board)* dock the done toast at the screen foot
+- *(board)* keep chips inside card slots
+- *(board)* give Needs you cards equal height
+- *(pr)* hold ready on unresolved review threads
+- *(board)* resend a scratch brief after a restart
+- *(flow)* node-match replacement launches
+
+### Other
+
+- *(flow)* read flow repos concurrently
+
 ## [0.58.0](https://github.com/OttoOps/inspan/compare/v0.57.0...v0.58.0) - 2026-12-08
 
 ### Added
