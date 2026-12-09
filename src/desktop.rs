@@ -4,6 +4,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use crate::t3::BoxFut;
 
 const HOSTED_THREADS: &str = "https://app.t3.codes/threads/";
@@ -132,18 +134,9 @@ impl LinuxDesktop {
         LinuxDesktop { proc: proc.into(), path: Some(path.into()), applications }
     }
 
-    fn app_running(&self) -> bool {
-        let Ok(entries) = std::fs::read_dir(&self.proc) else {
-            return false;
-        };
-        entries.flatten().any(|e| {
-            e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
-                && linux_app_process(&e.path())
-        })
-    }
-
-    async fn dispatch(&self, app_link: &str) -> bool {
-        if !self.app_running() {
+    async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
+        let proc = self.proc.clone();
+        if !blocking(move || linux_app_running(&proc)).await {
             return false;
         }
         let path = self.path.as_deref();
@@ -158,15 +151,54 @@ impl LinuxDesktop {
         if !id.ends_with(".desktop") || id.contains(['/', '\n']) || id.starts_with('.') {
             return false;
         }
-        let entry = self.applications.iter().map(|d| d.join(id)).find(|p| p.is_file());
+        let (applications, wanted) = (self.applications.clone(), id.to_string());
+        let entry = blocking(move || desktop_entry(&applications, &wanted)).await;
         if let (Some(entry), Some(gio)) = (entry, on_path(path, "gio")) {
-            launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)]).await
+            launch(&gio, &[OsStr::new("launch"), entry.as_os_str(), OsStr::new(app_link)], deadline).await
         } else if let Some(gtk_launch) = on_path(path, "gtk-launch") {
-            launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)]).await
+            launch(&gtk_launch, &[OsStr::new(id), OsStr::new(app_link)], deadline).await
         } else {
             false
         }
     }
+}
+
+fn linux_app_running(proc: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(proc) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) && linux_app_process(&e.path())
+    })
+}
+
+fn desktop_entry(applications: &[PathBuf], id: &str) -> Option<PathBuf> {
+    applications.iter().find_map(|dir| find_desktop_id(dir, "", id, 4))
+}
+
+fn find_desktop_id(dir: &Path, prefix: &str, id: &str, depth: usize) -> Option<PathBuf> {
+    let direct = dir.join(id.strip_prefix(prefix)?);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let mut subdirs: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| e.file_name().into_string().ok().map(|n| (n, e.path())))
+        .collect();
+    subdirs.sort();
+    subdirs.into_iter().find_map(|(name, path)| {
+        let prefix = format!("{prefix}{name}-");
+        id.starts_with(&prefix).then(|| find_desktop_id(&path, &prefix, id, depth - 1)).flatten()
+    })
+}
+
+async fn blocking<T: Default + Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(f).await.unwrap_or_default()
 }
 
 fn linux_app_process(pid: &Path) -> bool {
@@ -184,7 +216,10 @@ fn linux_app_process(pid: &Path) -> bool {
 
 impl Desktop for LinuxDesktop {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool> {
-        Box::pin(async move { tokio::time::timeout(OPEN_BUDGET, self.dispatch(app_link)).await.unwrap_or(false) })
+        Box::pin(async move {
+            let deadline = Instant::now() + OPEN_BUDGET;
+            tokio::time::timeout_at(deadline, self.dispatch(app_link, deadline)).await.unwrap_or(false)
+        })
     }
 }
 
@@ -203,7 +238,7 @@ impl MacDesktop {
         MacDesktop { path: Some(path.into()) }
     }
 
-    async fn dispatch(&self, app_link: &str) -> bool {
+    async fn dispatch(&self, app_link: &str, deadline: Instant) -> bool {
         let path = self.path.as_deref();
         let (Some(ps), Some(open)) = (on_path(path, "ps"), on_path(path, "open")) else {
             return false;
@@ -214,13 +249,16 @@ impl MacDesktop {
         if !listed.lines().any(mac_app_process) {
             return false;
         }
-        launch(&open, &[OsStr::new(app_link)]).await
+        launch(&open, &[OsStr::new(app_link)], deadline).await
     }
 }
 
 impl Desktop for MacDesktop {
     fn open<'a>(&'a self, app_link: &'a str) -> BoxFut<'a, bool> {
-        Box::pin(async move { tokio::time::timeout(OPEN_BUDGET, self.dispatch(app_link)).await.unwrap_or(false) })
+        Box::pin(async move {
+            let deadline = Instant::now() + OPEN_BUDGET;
+            tokio::time::timeout_at(deadline, self.dispatch(app_link, deadline)).await.unwrap_or(false)
+        })
     }
 }
 
@@ -236,7 +274,10 @@ fn mac_app_process(comm: &str) -> bool {
     }
 }
 
-async fn launch(exe: &Path, args: &[&OsStr]) -> bool {
+async fn launch(exe: &Path, args: &[&OsStr], deadline: Instant) -> bool {
+    if Instant::now() >= deadline {
+        return false;
+    }
     let spawned = tokio::process::Command::new(exe)
         .args(args)
         .current_dir("/")
@@ -248,7 +289,7 @@ async fn launch(exe: &Path, args: &[&OsStr]) -> bool {
     let Ok(mut child) = spawned else {
         return false;
     };
-    child.wait().await.is_ok_and(|s| s.success())
+    matches!(tokio::time::timeout_at(deadline, child.wait()).await, Ok(Ok(status)) if status.success())
 }
 
 fn on_path(path: Option<&OsStr>, name: &str) -> Option<PathBuf> {
@@ -284,7 +325,6 @@ fn windows_exe(name: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::fake::write_executable;
-    use std::time::Instant;
 
     const LINK: &str = "t3code://threads/env-1/thread-1";
     const HANDLER: &str = "com.example.T3Code.desktop";
@@ -409,6 +449,31 @@ mod tests {
         assert!(host.linux().open(LINK).await);
         let entry = host.apps().join(HANDLER);
         assert_eq!(host.launched(), format!("launch {} {LINK}\n", entry.display()));
+    }
+
+    #[tokio::test]
+    async fn linux_resolves_the_desktop_id_as_xdg_does() {
+        let host = linux_host();
+        let id = "vendor-T3Code.desktop";
+        let system = host.dir.path().join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join(id), "[Desktop Entry]\n").unwrap();
+        std::fs::create_dir_all(host.apps().join("vendor")).unwrap();
+        let user_entry = host.apps().join("vendor").join("T3Code.desktop");
+        std::fs::write(&user_entry, "[Desktop Entry]\n").unwrap();
+        host.tool("xdg-mime", &format!("echo {id}"));
+        let desktop = LinuxDesktop::new(host.proc(), host.bin(), vec![host.apps(), system.clone()]);
+        assert!(desktop.open(LINK).await);
+        assert_eq!(host.launched(), format!("launch {} {LINK}\n", user_entry.display()));
+        assert_eq!(desktop_entry(&[system.clone(), host.apps()], id), Some(system.join(id)));
+        assert_eq!(desktop_entry(&[host.apps()], "vendor-Other.desktop"), None);
+    }
+
+    #[tokio::test]
+    async fn nothing_launches_once_the_deadline_has_passed() {
+        let host = linux_host();
+        assert!(!launch(&host.bin().join("gio"), &[OsStr::new(LINK)], Instant::now()).await);
+        assert_eq!(host.launched(), "");
     }
 
     #[tokio::test]
