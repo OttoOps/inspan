@@ -468,6 +468,8 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .filter(|(n, v)| !n.is_empty() && !n.contains(['=', '\0']) && !v.contains('\0'))
         .collect();
     let given = |name: &str| entries.iter().rev().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let named: Vec<String> = codex::SHELL_VARIABLES.iter().filter_map(|n| given(n)).map(String::from).collect();
+    let shells = codex::with_shells(host.shells.clone(), named.iter().collect());
     let Some(env_program) = codex::find_program("env") else {
         return Some("inspan cannot find `env`, so it cannot check what the shell's startup files change".into());
     };
@@ -475,7 +477,7 @@ pub fn startup_change(shell_env: &Value, host: &CodexHost) -> Option<String> {
         .map(String::from)
         .or_else(|| host.server_env.as_ref().ok().and_then(|e| e.get("HOME").cloned()))
         .or_else(|| std::env::var("HOME").ok());
-    for shell in &host.shells {
+    for shell in &shells {
         let mut cmd = Command::new(shell);
         cmd.env_clear();
         if let Some(path) = std::env::var_os("PATH") {

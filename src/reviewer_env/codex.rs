@@ -65,7 +65,8 @@ impl Default for CodexHost {
     }
 }
 
-const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL"];
+const SERVER_VARIABLES: &[&str] = &[CODEX_HOME, LAUNCH_ARGS_ENV, "HOME", "SHELL", "CLAUDE_CODE_SHELL"];
+pub const SHELL_VARIABLES: &[&str] = &["SHELL", "CLAUDE_CODE_SHELL"];
 
 impl CodexHost {
     pub fn production() -> CodexHost {
@@ -79,17 +80,18 @@ impl CodexHost {
                 .collect::<anyhow::Result<_>>()
                 .map_err(|e| format!("{e:#}")),
         };
-        let shells = with_shell(
-            installed_shells(),
-            server_env.as_ref().ok().and_then(|e: &BTreeMap<String, String>| e.get("SHELL")),
-        );
+        let named = server_env
+            .as_ref()
+            .map(|e: &BTreeMap<String, String>| SHELL_VARIABLES.iter().filter_map(|n| e.get(*n)).collect::<Vec<_>>());
+        let shells = with_shells(installed_shells(), named.unwrap_or_default());
         CodexHost { system_dir: Some(system_dir()), server_env, shells, startup: Vec::new() }
     }
 
     pub fn local() -> CodexHost {
         let server_env =
             SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
-        let shells = with_shell(installed_shells(), std::env::var("SHELL").ok().as_ref());
+        let named: Vec<String> = SHELL_VARIABLES.iter().filter_map(|n| std::env::var(n).ok()).collect();
+        let shells = with_shells(installed_shells(), named.iter().collect());
         CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env), shells, startup: Vec::new() }
     }
 }
@@ -115,11 +117,11 @@ pub fn installed_shells() -> Vec<PathBuf> {
         return Vec::new();
     }
     let found = ["zsh", "bash"].into_iter().flat_map(candidates).collect();
-    with_shell(found, account_shell().as_ref())
+    with_shells(found, account_shell().as_ref().into_iter().collect())
 }
 
-fn with_shell(shells: Vec<PathBuf>, extra: Option<&String>) -> Vec<PathBuf> {
-    let named = extra.map(PathBuf::from).filter(|p| {
+pub fn with_shells(shells: Vec<PathBuf>, extra: Vec<&String>) -> Vec<PathBuf> {
+    let named = extra.into_iter().map(PathBuf::from).filter(|p| {
         p.is_absolute()
             && p.is_file()
             && p.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.starts_with("zsh") || f.starts_with("bash"))
