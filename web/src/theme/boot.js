@@ -22,7 +22,7 @@
   root.setAttribute("data-layout", skin);
   if (density === "compact") root.setAttribute("data-density", "compact");
   if (labels === "on") root.setAttribute("data-labels", "on");
-  const color = skin === "workspace" ? (dark ? "#0d1117" : "#ffffff") : dark ? "#131c2b" : "#182232";
+  const color = getComputedStyle(root).getPropertyValue("--theme-header").trim();
   const tag = document.querySelector('meta[name="theme-color"]');
-  if (tag) tag.setAttribute("content", color);
+  if (tag && color) tag.setAttribute("content", color);
 })();

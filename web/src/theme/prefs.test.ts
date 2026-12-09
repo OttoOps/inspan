@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, serverSkin, themeColor, withPatch, type PrefStorage } from "./prefs";
+import { themeCss } from "./apply";
+import { builtinTheme } from "./builtins";
+import { activeThemeId, applyPrefs, loadPrefs, PREF_KEYS, resolveDark, savePrefs, serverSkin, serverTheme, themeColor, withPatch, type PrefStorage } from "./prefs";
 
 function memory(seed: Record<string, string> = {}): PrefStorage & { data: Record<string, string> } {
   const data = { ...seed };
@@ -107,16 +109,50 @@ describe("prefs", () => {
     expect(themeColor(false, "dispatch")).toBe("#182232");
     expect(themeColor(true, "workspace")).toBe("#0d1117");
   });
+
+  it("reads the server's theme pick from the stylesheet link, and pairs it with this browser's mode", () => {
+    const doc = document.implementation.createHTMLDocument();
+    doc.head.innerHTML = '<meta name="inspan-theme" content="{{THEME}}">';
+    expect(serverTheme(doc)).toEqual({ light: null, dark: null });
+    doc.head.innerHTML = '<link rel="stylesheet" id="inspan-theme" href="/api/board/theme.css?rev=ab" data-light="linen">';
+    const server = serverTheme(doc);
+    expect(server).toEqual({ light: "linen", dark: null });
+    expect(activeThemeId(server, false, "workspace")).toBe("linen");
+    expect(activeThemeId(server, true, "workspace")).toBe("workspace");
+    expect(themeColor(false, "dispatch", server)).toBe(builtinTheme("linen")!.theme.light.header);
+    expect(themeColor(true, "dispatch", { light: null, dark: "mine" })).toBe("#131c2b");
+  });
+
+  it("takes the browser theme color from the painted header, so a picked library theme sets it too", () => {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    const sheet = document.createElement("style");
+    sheet.textContent = 'html:root[data-layout][data-theme="dark"] { --theme-header: #102030; }';
+    document.head.append(meta, sheet);
+    try {
+      applyPrefs(document.documentElement, { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false }, true, { light: null, dark: "mine" });
+      expect(meta.content).toBe("#102030");
+    } finally {
+      meta.remove();
+      sheet.remove();
+    }
+  });
 });
 
 describe("the boot script", () => {
   const boot = readFileSync(`${process.cwd()}/src/theme/boot.js`, "utf8");
-  const run = (stored: Record<string, string>, layout: string) => {
+  const tokens = readFileSync(`${process.cwd()}/src/theme/tokens.css`, "utf8");
+  const run = (stored: Record<string, string>, layout: string, picked = "") => {
     localStorage.clear();
     for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v);
     const root = document.documentElement;
     for (const a of ["data-theme", "data-layout", "data-density", "data-labels"]) root.removeAttribute(a);
     document.head.innerHTML = `<meta name="theme-color" content="#000000"><meta name="inspan-layout" content="${layout}">`;
+    for (const css of [picked, tokens]) {
+      const sheet = document.createElement("style");
+      sheet.textContent = css;
+      document.head.append(sheet);
+    }
     new Function(boot)();
     const color = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
     return { theme: root.dataset.theme, layout: root.dataset.layout, density: root.dataset.density, labels: root.dataset.labels, color };
@@ -136,5 +172,14 @@ describe("the boot script", () => {
     expect(plain.density).toBeUndefined();
     expect(plain.labels).toBeUndefined();
     expect(run({ [PREF_KEYS.labels]: "off" }, "dispatch").labels).toBeUndefined();
+  });
+
+  it("paints the server's picked theme over either skin, in this browser's mode", () => {
+    const linen = builtinTheme("linen")!.theme;
+    const harbor = builtinTheme("harbor")!.theme;
+    const picked = themeCss(linen.light, harbor.dark);
+    expect(run({ [PREF_KEYS.theme]: "light" }, "workspace", picked)).toMatchObject({ theme: "light", layout: "workspace", color: linen.light.header });
+    expect(run({ [PREF_KEYS.theme]: "dark" }, "dispatch", picked)).toMatchObject({ theme: "dark", color: harbor.dark.header });
+    expect(getComputedStyle(document.documentElement).getPropertyValue("--theme-canvas").trim()).toBe(harbor.dark.canvas);
   });
 });

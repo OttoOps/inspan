@@ -1,4 +1,5 @@
-import { skinTheme } from "./builtins";
+import { builtinTheme, skinTheme } from "./builtins";
+import { cssVar } from "./roles";
 
 export type ThemePref = "system" | "dark" | "light";
 export type Density = "comfortable" | "compact";
@@ -45,6 +46,22 @@ export function serverSkin(doc: Document = document): Skin {
   return doc.querySelector<HTMLMetaElement>('meta[name="inspan-layout"]')?.content === "workspace" ? "workspace" : "dispatch";
 }
 
+export interface ServerTheme {
+  light: string | null;
+  dark: string | null;
+}
+
+export const NO_SERVER_THEME: ServerTheme = { light: null, dark: null };
+
+export function serverTheme(doc: Document = document): ServerTheme {
+  const link = doc.querySelector<HTMLLinkElement>('link#inspan-theme[rel="stylesheet"]');
+  return { light: link?.dataset.light || null, dark: link?.dataset.dark || null };
+}
+
+export function activeThemeId(server: ServerTheme, dark: boolean, skin: Skin): string {
+  return server[dark ? "dark" : "light"] ?? skin;
+}
+
 export function loadPrefs(storage: PrefStorage | null, fallbackSkin: Skin = "dispatch"): Prefs {
   const theme = read(storage, PREF_KEYS.theme);
   const stored = read(storage, PREF_KEYS.skin);
@@ -79,23 +96,30 @@ export function withPatch(prefs: Prefs, patch: PrefsPatch, fallbackSkin: Skin): 
   return patch.layout === undefined ? next : { ...next, skin: patch.layout ?? fallbackSkin };
 }
 
-export function themeColor(dark: boolean, skin: Skin): string {
-  return skinTheme(skin).theme[dark ? "dark" : "light"].header;
+export function themeColor(dark: boolean, skin: Skin, server: ServerTheme = NO_SERVER_THEME): string {
+  const theme = builtinTheme(activeThemeId(server, dark, skin)) ?? skinTheme(skin);
+  return theme.theme[dark ? "dark" : "light"].header;
+}
+
+function paintedHeader(root: HTMLElement): string {
+  const view = root.ownerDocument.defaultView;
+  return view ? view.getComputedStyle(root).getPropertyValue(cssVar("header")).trim() : "";
 }
 
 export function resolveDark(theme: ThemePref, systemDark: boolean): boolean {
   return theme === "dark" || (theme === "system" && systemDark);
 }
 
-export function applyPrefs(root: HTMLElement, prefs: Prefs, systemDark: boolean): void {
+export function applyPrefs(root: HTMLElement, prefs: Prefs, systemDark: boolean, server: ServerTheme = serverTheme(root.ownerDocument)): void {
   const dark = resolveDark(prefs.theme, systemDark);
-  root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeColor(dark, prefs.skin));
   root.setAttribute("data-theme", dark ? "dark" : "light");
   root.setAttribute("data-layout", prefs.skin);
   if (prefs.density === "compact") root.setAttribute("data-density", "compact");
   else root.removeAttribute("data-density");
   if (prefs.labels) root.setAttribute("data-labels", "on");
   else root.removeAttribute("data-labels");
+  const color = paintedHeader(root) || themeColor(dark, prefs.skin, server);
+  root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
 }
 
 export function safeStorage(): PrefStorage | null {

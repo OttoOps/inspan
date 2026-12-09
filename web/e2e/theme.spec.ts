@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { themeProperties } from "../src/theme/apply";
+import { themeCss, themeProperties } from "../src/theme/apply";
 import { BUILTIN_THEMES, builtinTheme } from "../src/theme/builtins";
 import { parseColor } from "../src/theme/color";
+import { checkTheme, type ResolvedTheme } from "../src/theme/resolve";
 import { boardState, pane, serveBoard, watchCsp } from "./board";
 import { contrastMisses, serveParity, setPrefs } from "./parity";
 
@@ -81,5 +82,65 @@ for (const mode of ["dark", "light"] as const) {
     const palette = builtinTheme("workspace")!.theme[mode];
     await expect(drift).toHaveCSS("color", computed(palette["header-interrupt"])!);
     await expect(drift).toHaveCSS("border-top-color", computed(palette["interrupt-fill"])!);
+  });
+}
+
+const NIGHT_FILE = { version: 1, name: "Harbor Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8", colors: { surface: "#151f29" } };
+
+function libraryTheme(): ResolvedTheme {
+  const check = checkTheme("harbor-night", NIGHT_FILE, BUILTIN_THEMES.map((t) => t.id));
+  if (!check.ok) throw new Error(JSON.stringify(check));
+  return check.theme;
+}
+
+async function serveThemePick(page: Page, light: { id: string; theme: ResolvedTheme }, dark: { id: string; theme: ResolvedTheme }): Promise<void> {
+  const css = themeCss(light.theme.light, dark.theme.dark);
+  await page.route(/\/api\/board\/theme\.css/, (route) => route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: css }));
+  await page.route((url) => url.pathname === "/", async (route) => {
+    const response = await route.fetch();
+    const link = `<link rel="stylesheet" id="inspan-theme" href="/api/board/theme.css?rev=0a1b2c3d" data-light="${light.id}" data-dark="${dark.id}">`;
+    const html = (await response.text()).replace('<meta name="inspan-theme" content="{{THEME}}">', link);
+    await route.fulfill({ response, body: html });
+  });
+  await page.addInitScript(() => {
+    requestAnimationFrame(() => {
+      const root = document.documentElement;
+      Object.assign(window, {
+        __firstFrame: {
+          theme: root.dataset.theme,
+          canvas: getComputedStyle(root).getPropertyValue("--theme-canvas").trim(),
+          color: document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+        },
+      });
+    });
+  });
+}
+
+for (const [pref, skin, system, mode] of [
+  ["light", "workspace", "dark", "light"],
+  ["dark", "dispatch", "light", "dark"],
+  ["system", "dispatch", "light", "light"],
+  ["system", "workspace", "dark", "dark"],
+] as const) {
+  test(`a stored pick paints the first frame in ${pref} mode (${system} system) under the ${skin} skin`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "the first frame is checked at desktop size");
+    const csp = await watchCsp(page);
+    await page.emulateMedia({ colorScheme: system });
+    await setPrefs(page, pref, skin);
+    await serveParity(page);
+    const linen = { id: "linen", theme: builtinTheme("linen")!.theme };
+    const night = { id: "harbor-night", theme: libraryTheme() };
+    await serveThemePick(page, linen, night);
+    await page.goto("./");
+    const palette = (mode === "light" ? linen : night).theme[mode];
+
+    const first = await page.waitForFunction(() => (window as unknown as { __firstFrame?: unknown }).__firstFrame).then((h) => h.jsonValue());
+    expect(first).toEqual({ theme: mode, canvas: palette.canvas, color: palette.header });
+    await expect(page.locator("body")).toHaveCSS("background-color", computed(palette.canvas)!);
+    await expect(page.locator(".top")).toHaveCSS("background-color", computed(palette.header)!);
+    await expect(pane(page, "needs")).toBeVisible();
+    expect(await page.evaluate(() => document.querySelector('meta[name="theme-color"]')?.getAttribute("content"))).toBe(palette.header);
+    expect.soft(await contrastMisses(page, ".app"), "contrast").toEqual([]);
+    expect(await csp()).toEqual([]);
   });
 }

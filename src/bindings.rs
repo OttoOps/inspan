@@ -5,6 +5,7 @@ use ts_rs::{Config, ExportError, TS};
 
 use crate::board::BoardState;
 use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
+use crate::board_themes::{BoardThemes, ThemeDeleted, ThemePickBody, ThemePicked, ThemeRefused, ThemeSaved};
 use crate::contexts::{ContextBody, ContextDeleted, ContextList, ContextSaved};
 use crate::flow::FlowView;
 use crate::flow_bulk::{BulkFlowArgs, BulkFlowResponse};
@@ -38,6 +39,12 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     LayoutDeleted::export_all(&cfg)?;
     PresetBody::export_all(&cfg)?;
     BucketBody::export_all(&cfg)?;
+    BoardThemes::export_all(&cfg)?;
+    ThemeSaved::export_all(&cfg)?;
+    ThemeDeleted::export_all(&cfg)?;
+    ThemePicked::export_all(&cfg)?;
+    ThemeRefused::export_all(&cfg)?;
+    ThemePickBody::export_all(&cfg)?;
     Ok(())
 }
 
