@@ -176,6 +176,20 @@ fn error_output(msg: &str, logs: Vec<String>, globals: &str) -> ToolOutput {
         text.push_str("\nLogs:\n");
         text.push_str(&logs.join("\n"));
     }
+    if text.len() > truncate::MAX_CHARS {
+        let note = format!(
+            "\n{} The error output was {} chars, over the {} cap; the rest was cut.",
+            truncate::MARKER,
+            text.len(),
+            truncate::MAX_CHARS
+        );
+        let mut end = truncate::MAX_CHARS - note.len();
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str(&note);
+    }
     ToolOutput { is_error: true, text }
 }
 

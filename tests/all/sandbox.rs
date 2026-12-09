@@ -57,6 +57,44 @@ async fn interrupts_an_infinite_loop_within_the_cpu_budget() {
 }
 
 #[tokio::test]
+async fn interrupts_a_loop_in_a_resumed_job_within_the_cpu_budget() {
+    let h = H::new();
+    let out = h.run(None, "async () => { await t3.call('sleep', { ms: 10 }); while (true) {} }", Some(10_000)).await;
+    assert!(err_text(&out).contains("CPU budget exceeded"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn a_queued_job_that_throws_fails_the_run() {
+    let h = H::new();
+    let t = Instant::now();
+    let code = "async () => { queueMicrotask(() => { throw new TypeError('from job') }); await new Promise(() => {}) }";
+    let out = h.run(None, code, Some(5_000)).await;
+    assert_eq!(out.text, "Error: TypeError: from job");
+    assert!(t.elapsed().as_millis() < 2000, "took {:?}", t.elapsed());
+    let code = "async () => { queueMicrotask(() => { throw { code: 7 } }); await new Promise(() => {}) }";
+    assert_eq!(h.run(None, code, Some(5_000)).await.text, r#"Error: thrown value: {"code":7}"#);
+    let code = "async () => { queueMicrotask(() => { throw Symbol('s') }); await new Promise(() => {}) }";
+    assert_eq!(h.run(None, code, Some(5_000)).await.text, "Error: thrown value: symbol");
+    for (thrown, want) in [("10n", "bigint"), ("class {}", "function"), ("undefined", "undefined")] {
+        let code =
+            format!("async () => {{ queueMicrotask(() => {{ throw {thrown} }}); await new Promise(() => {{}}) }}");
+        assert_eq!(h.run(None, &code, Some(5_000)).await.text, format!("Error: thrown value: {want}"), "{thrown}");
+        let code = format!("async () => {{ throw {thrown} }}");
+        assert_eq!(h.exec(&code).await.text, format!("Error: thrown value: {want}"), "{thrown}");
+    }
+    let code =
+        "async () => { queueMicrotask(() => { throw new Error('é'.repeat(15000)) }); await new Promise(() => {}) }";
+    let out = h.run(None, code, Some(5_000)).await;
+    assert!(out.text.len() <= MAX_CHARS, "{}", out.text.len());
+    assert!(
+        out.text.ends_with("chars, over the 24000 cap; the rest was cut."),
+        "{}",
+        &out.text[out.text.len() - 100..]
+    );
+    assert_eq!(result(&h.exec("async () => 3").await), json!(3));
+}
+
+#[tokio::test]
 async fn time_awaiting_host_calls_does_not_count_against_the_cpu_budget() {
     let h = H::new();
     let out = h.run(None, "async () => { await t3.call('sleep', { ms: 2600 }); return 'awake' }", Some(10_000)).await;
@@ -128,6 +166,7 @@ async fn errors_keep_logs_and_never_echo_code() {
     assert_eq!(out.text, "Error: boom\nLogs:\nbefore");
     let out = h.exec("async () => { const secretMarker = 1; throw 42 }").await;
     assert_eq!(out.text, "Error: thrown value: 42");
+    assert_eq!(h.exec("async () => { throw Symbol('s') }").await.text, "Error: thrown value: symbol");
     let out = h.exec("async () => 10n").await;
     assert!(err_text(&out).contains("not JSON-serializable"), "{}", out.text);
 }

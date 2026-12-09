@@ -470,6 +470,10 @@ enum HandshakeFailure {
     Other(String),
 }
 
+#[expect(
+    deprecated,
+    reason = "ring stays the one rustls provider: reqwest's rustls-tls and the GitHub App JWT signer already use it, so aws-lc-rs would add a second crypto library to the binary"
+)]
 fn tls_client_config() -> Result<rustls::ClientConfig, rustls::Error> {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     Ok(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
