@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
@@ -909,6 +910,53 @@ export function NeedsYou() {
     if (first) request(first.id);
   };
   const pane = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const at = pane.current?.closest<HTMLElement>(".pane") ?? null;
+    if (at !== frame) setFrame(at);
+  });
+  const toasting = notices.some((n) => n.tone === "done");
+  const spacer = useRef<HTMLDivElement>(null);
+  const keep = useRef({ top: 0, dock: 0, skip: false });
+  const settle = (body: HTMLElement) => {
+    const k = keep.current;
+    const dock = body.parentElement?.querySelector<HTMLElement>(":scope > .nc-toast-dock")?.offsetHeight ?? 0;
+    const drop = Math.min(k.dock - dock, k.top - body.scrollTop);
+    k.dock = dock;
+    if (!body.clientHeight) return;
+    const tail = spacer.current;
+    if (!k.skip && tail && drop > 0 && body.scrollTop >= body.scrollHeight - body.clientHeight - 1) {
+      tail.style.height = `${tail.offsetHeight + drop}px`;
+      body.scrollTop += drop;
+    }
+    k.skip = false;
+    k.top = body.scrollTop;
+  };
+  useLayoutEffect(() => {
+    const body = pane.current?.closest<HTMLElement>(".pane-body");
+    if (body) settle(body);
+  });
+  useLayoutEffect(() => {
+    const body = pane.current?.closest<HTMLElement>(".pane-body");
+    const dock = body?.parentElement?.querySelector<HTMLElement>(":scope > .nc-toast-dock");
+    if (!body || !dock) return;
+    const watch = new ResizeObserver(() => settle(body));
+    watch.observe(dock);
+    return () => watch.disconnect();
+  }, [toasting, frame]);
+  useLayoutEffect(() => {
+    const body = pane.current?.closest<HTMLElement>(".pane-body");
+    if (!body) return;
+    const track = () => {
+      settle(body);
+      const t = spacer.current;
+      if (!t?.offsetHeight) return;
+      const below = t.getBoundingClientRect().bottom - (body.getBoundingClientRect().top + body.clientHeight);
+      if (below > 0) t.style.height = `${Math.max(0, t.offsetHeight - below)}px`;
+    };
+    body.addEventListener("scroll", track, { passive: true });
+    return () => body.removeEventListener("scroll", track);
+  }, [frame]);
   useLayoutEffect(() => {
     const to = land.current;
     if (to === null) return;
@@ -997,6 +1045,7 @@ export function NeedsYou() {
     const note = btn.closest(".nc-alert");
     const near = [note?.nextElementSibling, note?.previousElementSibling].find((el) => el?.matches(".nc-alert:not(.sr)"));
     const next = btn === document.activeElement ? (near?.querySelector<HTMLElement>("button") ?? pane.current?.querySelector<HTMLElement>(".nc, .nc-gone, .all-clear, .nc-none")) : null;
+    if (next) keep.current.skip = true;
     store.dismissNotice(id);
     next?.focus();
   };
@@ -1004,6 +1053,15 @@ export function NeedsYou() {
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(all.map((c) => c.id));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
+  const dock = (
+    <div className="nc-toast-dock">
+      {notices
+        .filter((n) => n.tone === "done")
+        .map((n) => (
+          <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
+        ))}
+    </div>
+  );
   return (
     <div ref={pane} className="nc-pane" onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
@@ -1119,13 +1177,8 @@ export function NeedsYou() {
         ) : null}
         {menu}
       </div>
-      <div className="nc-toast-dock">
-        {notices
-          .filter((n) => n.tone === "done")
-          .map((n) => (
-            <DoneToast key={n.id} notice={n} onDismiss={dismissNotice} />
-          ))}
-      </div>
+      <div ref={spacer} className="nc-spacer" aria-hidden="true" />
+      {toasting ? (frame ? createPortal(dock, frame) : dock) : null}
     </div>
   );
 }
