@@ -1,7 +1,7 @@
-import { BLACK, composite, contrast, parseColor, toHex, WHITE, type Rgba } from "./color";
+import { BLACK, composite, contrast, parseColor, toHex, toOklch, WHITE, type Rgba } from "./color";
 import { bandMisses, contrastMisses } from "./gate";
 import { FAMILY_HUE, generate, isDarkCanvas, mirrorCanvas, readable, TEXT_MIN, VEIL_MAX, type Appearance } from "./generate";
-import type { Palette, ResolvedPalette, Role } from "./roles";
+import { CHROMA_FLOOR, HUE_BANDS, inBand, type Palette, type ResolvedPalette, type Role } from "./roles";
 import { validateThemeFile, validateThemeId, type Problem, type RoleColors, type ThemeFile } from "./schema";
 
 export type ResolvedTheme = Record<Appearance, ResolvedPalette>;
@@ -54,7 +54,15 @@ function headerInterrupt(text: string, header: Rgba | null, darkHeader: boolean)
   if (!header || !ink) return text;
   const grounds = [header, composite({ ...(darkHeader ? WHITE : BLACK), a: VEIL_MAX }, header)];
   if (grounds.every((g) => contrast(ink, g) >= TEXT_MIN)) return text;
-  return toHex(readable(grounds, 4.8, FAMILY_HUE.interrupt, 0.13, darkHeader));
+  const band = HUE_BANDS.interrupt;
+  const hues = [FAMILY_HUE.interrupt];
+  for (let h = band.from; h <= band.to; h += 2) hues.push(h);
+  const tries = hues.map((h) => readable(grounds, 4.8, h, 0.13, darkHeader));
+  const vivid = tries.find((c) => {
+    const o = toOklch(c);
+    return o.c >= CHROMA_FLOOR && inBand(o.h, band) && grounds.every((g) => contrast(c, g) >= TEXT_MIN);
+  });
+  return toHex(vivid ?? tries[0]!);
 }
 
 export function resolveTheme(file: ThemeFile): ResolvedTheme {
@@ -64,6 +72,10 @@ export function resolveTheme(file: ThemeFile): ResolvedTheme {
 export function refusals(theme: ResolvedTheme): Refusal[] {
   const out: Refusal[] = [];
   for (const mode of ["dark", "light"] as const) {
+    const canvas = parseColor(theme[mode].canvas);
+    if (canvas && isDarkCanvas(canvas) !== (mode === "dark")) {
+      out.push({ mode, role: "canvas", message: `${mode}: canvas ${theme[mode].canvas} reads as ${mode === "dark" ? "light" : "dark"}` });
+    }
     for (const m of bandMisses(theme[mode])) out.push({ mode, role: m.role, message: `${mode}: ${m.message}` });
     for (const m of contrastMisses(theme[mode])) {
       out.push({
