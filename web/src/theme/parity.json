@@ -3533,6 +3533,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -3641,6 +3657,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -3759,6 +3791,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -3877,6 +3925,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -3995,6 +4059,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -4103,6 +4183,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -4221,6 +4317,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -4329,6 +4441,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -4447,6 +4575,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -4565,6 +4709,22 @@
       "ratio": 4.05,
       "min": 4.5,
       "message": "light: header-interrupt reaches 4.05:1 as header-interrupt on header, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text reaches 3.88:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "light",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 3.88,
+      "min": 4.5,
+      "message": "light: text-2 reaches 3.88:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }
@@ -9053,6 +9213,113 @@
    "kind": "seeded",
    "raw": {
     "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "rgb(0.49999999999999994 0 0)",
+    "accent": "#4ea1e8",
+    "colors": {
+     "text": "rgb(116.15 116.15 116.15)"
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [],
+    "refusals": [
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on strip",
+      "ratio": 4.49,
+      "min": 4.5,
+      "message": "dark: text reaches 4.49:1 as text on strip, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on surface",
+      "ratio": 4.49,
+      "min": 4.5,
+      "message": "dark: text reaches 4.49:1 as text on surface, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on surface-raised",
+      "ratio": 4.43,
+      "min": 4.5,
+      "message": "dark: text reaches 4.43:1 as text on surface-raised, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on surface-hover",
+      "ratio": 4.36,
+      "min": 4.5,
+      "message": "dark: text reaches 4.36:1 as text on surface-hover, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on surface-receded",
+      "ratio": 4.49,
+      "min": 4.5,
+      "message": "dark: text reaches 4.49:1 as text on surface-receded, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 4.25,
+      "min": 4.5,
+      "message": "dark: text reaches 4.25:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on interrupt-surface",
+      "ratio": 4.46,
+      "min": 4.5,
+      "message": "dark: text reaches 4.46:1 as text on interrupt-surface, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on done-surface",
+      "ratio": 4.46,
+      "min": 4.5,
+      "message": "dark: text reaches 4.46:1 as text on done-surface, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on active-surface",
+      "ratio": 4.47,
+      "min": 4.5,
+      "message": "dark: text reaches 4.47:1 as text on active-surface, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on blocker-surface",
+      "ratio": 4.47,
+      "min": 4.5,
+      "message": "dark: text reaches 4.47:1 as text on blocker-surface, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on paused-surface",
+      "ratio": 4.47,
+      "min": 4.5,
+      "message": "dark: text reaches 4.47:1 as text on paused-surface, needs 4.5:1"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "seeded",
+   "raw": {
+    "version": 1,
     "name": "﻿  Harbor copy  ",
     "appearance": "dark",
     "canvas": "#0e141b",
@@ -9145,6 +9412,14 @@
      {
       "mode": "dark",
       "role": "text",
+      "pair": "text on code",
+      "ratio": 1.08,
+      "min": 4.5,
+      "message": "dark: text reaches 1.08:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text",
       "pair": "text on interrupt-surface",
       "ratio": 1.34,
       "min": 4.5,
@@ -9225,6 +9500,42 @@
       "ratio": 1.09,
       "min": 3,
       "message": "light: border-strong reaches 1.09:1 as border-strong on surface-raised, needs 3:1"
+     }
+    ]
+   }
+  },
+  {
+   "kind": "contrast",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "colors": {
+     "code": "#9da3a8",
+     "code-text": "#000000"
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [],
+    "refusals": [
+     {
+      "mode": "dark",
+      "role": "text",
+      "pair": "text on code",
+      "ratio": 1.2,
+      "min": 4.5,
+      "message": "dark: text reaches 1.2:1 as text on code, needs 4.5:1"
+     },
+     {
+      "mode": "dark",
+      "role": "text-2",
+      "pair": "text-2 on code",
+      "ratio": 1.06,
+      "min": 4.5,
+      "message": "dark: text-2 reaches 1.06:1 as text-2 on code, needs 4.5:1"
      }
     ]
    }

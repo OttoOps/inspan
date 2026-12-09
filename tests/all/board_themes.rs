@@ -240,6 +240,8 @@ async fn theme_routes_refuse_built_ins_and_failing_overrides() {
     let picks = [
         (json!({"version": 1, "theme": "nope"}), "no theme \"nope\""),
         (json!({"version": 1, "light": "linen"}), "pick one theme"),
+        (json!({"version": 1}), "pick one theme"),
+        (json!({"version": 1, "theme": null, "light": "linen", "dark": "harbor"}), "pick one theme"),
         (json!({"version": 1, "theme": "linen", "dark": "harbor"}), "pick one theme"),
         (json!({"version": 2, "theme": "linen"}), "unsupported theme pick version 2"),
         (json!({"version": 1, "theme": "linen", "mode": "dark"}), "unknown field `mode`"),
