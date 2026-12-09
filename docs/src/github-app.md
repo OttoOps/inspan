@@ -567,7 +567,8 @@ It sets:
 With a command after `--`, it runs that command in the environment instead
 of printing it, and runs nothing when it cannot prepare the folders, or
 when a shell startup file it cannot turn off changes one of these
-variables (see below). When
+variables (see below), checking the command itself too when it is a zsh or
+bash. When
 the command is `codex`, inspan also passes the `--codex-args` overrides
 ahead of the command's own arguments, so Codex's `shell_environment_policy`
 cannot drop the variables from the commands the reviewer runs, and starts
@@ -586,8 +587,9 @@ git fall back to your own login. It also replays your login shell's
 exports over them. Only the policy's `set` entries survive both.
 `--codex-args` prints three `-c` arguments. Two pin the variables with
 `set` and clear `include_only`. The third sets `allow_login_shell=false`,
-so Codex never runs a command in a login shell, whose startup files would
-run after Codex sets the environment. Add them to the instance's **Launch
+so Codex does not run a command in a login shell, whose startup files would
+run after Codex sets the environment, unless a managed requirement inspan
+cannot read forces one (see below). Add them to the instance's **Launch
 arguments**
 in T3's settings (ADR 0047).
 

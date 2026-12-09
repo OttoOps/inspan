@@ -52,6 +52,7 @@ pub struct CodexHost {
     pub server_env: Result<BTreeMap<String, String>, String>,
     pub shells: Vec<PathBuf>,
     pub startup: Vec<PathBuf>,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for CodexHost {
@@ -61,6 +62,7 @@ impl Default for CodexHost {
             server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])),
             shells: Vec::new(),
             startup: Vec::new(),
+            cancel: Default::default(),
         }
     }
 }
@@ -84,7 +86,7 @@ impl CodexHost {
             .as_ref()
             .map(|e: &BTreeMap<String, String>| SHELL_VARIABLES.iter().filter_map(|n| e.get(*n)).collect::<Vec<_>>());
         let shells = with_shells(installed_shells(), named.unwrap_or_default());
-        CodexHost { system_dir: Some(system_dir()), server_env, shells, startup: Vec::new() }
+        CodexHost { system_dir: Some(system_dir()), server_env, shells, ..CodexHost::default() }
     }
 
     pub fn local() -> CodexHost {
@@ -92,7 +94,7 @@ impl CodexHost {
             SERVER_VARIABLES.iter().filter_map(|n| std::env::var(n).ok().map(|v| (n.to_string(), v))).collect();
         let named: Vec<String> = SHELL_VARIABLES.iter().filter_map(|n| std::env::var(n).ok()).collect();
         let shells = with_shells(installed_shells(), named.iter().collect());
-        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env), shells, startup: Vec::new() }
+        CodexHost { system_dir: Some(system_dir()), server_env: Ok(server_env), shells, ..CodexHost::default() }
     }
 }
 

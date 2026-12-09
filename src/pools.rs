@@ -712,7 +712,13 @@ impl Wf {
 
     pub(crate) async fn reviewer_screen(&self) -> Option<(Vec<String>, BTreeMap<String, String>)> {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-        tokio::task::spawn_blocking(move || screen_reviewers(source.as_ref())).await.ok()?
+        let cancel = StopOnDrop(Default::default());
+        let flag = cancel.0.clone();
+        let screened = tokio::task::spawn_blocking(move || screen_reviewers(source.as_ref(), flag)).await;
+        screened.unwrap_or_else(|e| {
+            tracing::warn!("no review thread can run: screening reviewer instances failed: {e}");
+            Some((Vec::new(), BTreeMap::new()))
+        })
     }
 
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
@@ -1259,7 +1265,18 @@ impl Wf {
     }
 }
 
-fn screen_reviewers(source: &dyn UsageSource) -> Option<(Vec<String>, BTreeMap<String, String>)> {
+struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn screen_reviewers(
+    source: &dyn UsageSource,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<(Vec<String>, BTreeMap<String, String>)> {
     if !source.settings_are_the_servers() {
         tracing::warn!(
             "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
@@ -1274,7 +1291,8 @@ fn screen_reviewers(source: &dyn UsageSource) -> Option<(Vec<String>, BTreeMap<S
                      instance's environment, and inspan cannot read it"
         );
     }
-    Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &source.codex_host()))
+    let host = crate::reviewer_env::CodexHost { cancel, ..source.codex_host() };
+    Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &host))
 }
 
 #[cfg(test)]
