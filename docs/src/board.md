@@ -2400,13 +2400,16 @@ inspector is the one its node opens in the [queue graph](#the-queue--graph-view)
 | Stuck, a dispatch with no issue | - | yes |
 
 **Drop** frees the slot and resolves the launch's never-joined card. **Retry**
-drops it, then launches its issue again with the same parent issue, part and
-project. Each sends the row's `launchId` to
+launches its issue again with the same parent issue, part and project, and
+swaps the stuck launch for the new one when the new one takes its label. Until
+then the stuck launch keeps its row, its slot and its card, so a retry that
+stops first, a crash or restart included, leaves it to retry again. Drop and
+Retry each send the row's `launchId` to
 [`POST /api/pending/{label}/drop` or `/retry`](#http-routes). When the service
 refuses, for example while T3 has not answered the launch request yet, the
-board shows its reason and keeps the row. When a retry drops the launch but
-the new launch fails, the board says so. The never-joined report card names
-the controls its launch has.
+board shows its reason and keeps the row. When the new launch fails, the board
+says whether the retry had already dropped the stuck launch. The never-joined
+report card names the controls its launch has.
 
 ## Pausing
 
@@ -2929,7 +2932,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |
-| `POST /api/pending/{label}/retry` `{launchId}` | Drop that launch, then launch its issue again through the same path as `POST /api/launch`, with its parent issue, part and project. Answers `{ok, dropped, launch}`. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
+| `POST /api/pending/{label}/retry` `{launchId}` | Launch that launch's issue again through the same path as `POST /api/launch`, with its parent issue, part and project, and swap the stuck launch for the new one when the new one takes its label. Answers `{ok, dropped, launch}`; `dropped` is `null` when the new launch stopped before then, so the retry dropped nothing. Returns 404 when no such launch is waiting and 400 for a launch with no issue, such as a dispatch, which can only be dropped |
 | `POST /api/tickets/{thread}/close` `{notify?}` | Close an idle, paused or failed open ticket's link, resolve its open cards, and move it to Done; with `notify: true`, also message the thread (404 if not a board ticket, 400 if running, waiting or already done, 503 if T3 cannot verify the thread) |
 | `POST /api/tickets/{thread}/settle`, `/restore` | Settle a done ticket, or bring a settled one back (400 if open, or not settled; settle answers 502 when T3 refuses it) |
 | `POST /api/links/{thread}/pause`, `/resume` | [Pause](#pausing) an open ticket or worker link, or resume it; returns `{thread, paused}` (404 for a thread that is neither, 400 for a done one) |

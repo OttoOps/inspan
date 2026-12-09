@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { cardKey, type IssueStep } from "../api/board";
+import { cardKey, launchAgainFailed, type IssueStep } from "../api/board";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -1120,7 +1120,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
         .ticketAction(action)
         .then((r) => {
           if (action.kind !== "retry" && action.kind !== "drop") return;
-          if (r?.launch && r.launch.ok === false) throw new Error(`Dropped ${action.label}, but launching it again failed: ${r.launch.error || "no reason given"}`);
+          const failed = launchAgainFailed(action.label, r);
+          if (failed) throw new Error(failed);
           setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
         })
         .catch((e: unknown) => {

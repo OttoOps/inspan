@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { launchAgainFailed } from "../api/board";
 import { changeNum, changeRef, forgeTag } from "../forge";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
@@ -693,9 +694,8 @@ export function IssuesInProgress() {
         .ticketAction(action)
         .then((r) => {
           if (action.kind !== "retry" && action.kind !== "drop") return;
-          if (r?.launch && r.launch.ok === false) {
-            throw new Error(`Dropped ${action.label}, but launching it again failed: ${r.launch.error || "no reason given"}`);
-          }
+          const failed = launchAgainFailed(action.label, r);
+          if (failed) throw new Error(failed);
           setSaid(action.kind === "retry" ? `Launching ${action.label} again.` : `Dropped ${action.label}'s launch. Its slot is free.`);
         })
         .catch((e: unknown) => {

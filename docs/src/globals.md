@@ -427,8 +427,15 @@ still running gets the never-joined report once it has waited `down` minutes.
 To clear a board launch by hand, use the board's
 [pending routes](board.md#http-routes) or `inspan doctor --repair`. Dropping
 a launch frees its slot and closes its never-joined card. It also gives back
-the pool pick of a launch that never got a thread. Retrying a launch drops it,
-then launches its issue again.
+the pool pick of a launch that never got a thread. Retrying a launch launches
+its issue again. The stuck launch stays on the board until the new launch takes
+its label, and the two swap in one write, so a retry that stops before then,
+a crash or restart included, leaves the stuck launch and its Retry in place.
+While it waits, the stuck launch holds its ticket slot for every other launch
+but neither blocks nor counts twice against its own retry, and the watcher
+does not resend it. Once the swap is written, the new launch is like any
+other: a crash before its launch request is saved drops it on restart, and
+after that the watcher sends the saved request again.
 
 Each launch on the pending list, from the board or from `wf.openChild`, has a
 `launchId`, and the `wf.join` call in its brief carries it. When the thread

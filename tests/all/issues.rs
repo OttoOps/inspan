@@ -1173,6 +1173,49 @@ async fn a_launch_keeps_its_post_launch_steps_stored_until_they_finish() {
 }
 
 #[tokio::test]
+async fn a_resent_launch_frees_its_label_once_t3_confirms_its_thread() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })").await;
+    let p = h.app.store.pending_all().unwrap();
+    let (label, id) = (p[0].label.clone(), p[0].launch_id.clone().unwrap());
+    let gate = Gate::new();
+    h.github.fault(Rule::on("setIssueStatus").call(1).gate(&gate));
+
+    let scenario = async {
+        tokio::join!(h.app.wf.resume_launches(), async {
+            gate.arrived().await;
+            h.app.wf.drop_launch(&label, &id).await.unwrap();
+            let again = h.exec("async () => wf.launchTicket({ issue: 'Acme/widgets#41' })");
+            let sent = async {
+                while h.fake.launched().len() < 2 {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            tokio::pin!(again);
+            let early = tokio::select! {
+                r = &mut again => Some(r),
+                () = sent => None,
+            };
+            gate.release();
+            match early {
+                Some(r) => r,
+                None => again.await,
+            }
+        })
+    };
+    let (resumed, again) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), scenario).await.expect("the resend never finished");
+
+    resumed.unwrap();
+    assert_eq!(result(&again)["ok"], true, "{}", again.text);
+    assert_eq!(h.fake.launched().len(), 2);
+}
+
+#[tokio::test]
 async fn queued_post_launch_steps_leave_the_queue_only_once_they_finish() {
     let h = H::new();
     map_widgets(&h);

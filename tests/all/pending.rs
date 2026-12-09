@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use inspan::board::BOARD;
 use inspan::config::{Config, LinkParams};
 use inspan::doctor;
-use inspan::fake::{Gate, Rule, project};
+use inspan::fake::{Failure, Gate, Rule, project};
 use inspan::store::{
     AskLaunch, Bind, Identity, LEGACY_LAUNCH_ID, LaunchStage, Pending, PendingLaunch, PickHold, PickRecord, Store,
 };
@@ -274,6 +274,228 @@ async fn retrying_a_stuck_launch_launches_its_issue_again() {
     assert_eq!(bare.status(), 400);
     let brief = s.h.fake.launched().last().unwrap()["message"].as_str().unwrap().to_string();
     assert!(brief.contains(r#"parentIssue: "o/widgets#1", part: "2/3""#), "{brief}");
+}
+
+async fn stuck_on_one_ticket_board() -> (H, String) {
+    let h = one_ticket_board();
+    assert_eq!(launch(&h, json!({"issue": "o/widgets#9"})).await["thread"], "launch:1");
+    assert_eq!(h.tick(76).await, vec!["report never-joined widgets#9"]);
+    let id = launch_id(&h, "widgets#9");
+    (h, id)
+}
+
+fn stuck_stays(h: &H, id: &str) {
+    let p = h.app.store.pending_all().unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!((p[0].label.as_str(), p[0].launch_id.as_deref()), ("widgets#9", Some(id)), "the stuck launch stays");
+    assert_eq!(p[0].thread.as_deref(), Some("launch:1"));
+    assert!(cards(h).iter().any(|c| c["label"] == "widgets#9" && c["kind"] == "report"), "{:?}", cards(h));
+}
+
+#[tokio::test]
+async fn a_retry_keeps_its_stuck_launch_on_the_board_until_the_new_one_reserves_its_label() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+
+    let (retried, ()) = tokio::join!(h.app.wf.retry_launch("widgets#9", &id), async {
+        gate.arrived().await;
+        stuck_stays(&h, &id);
+        let other = h.exec("async () => wf.dispatch({ project: 'p-widgets', request: 'tidy the README' })").await;
+        assert!(err_text(&other).contains("at the maxTicketsTotal cap of 1"), "{}", other.text);
+        gate.release();
+    });
+
+    let r = retried.unwrap();
+    assert_eq!((r["dropped"]["thread"].clone(), r["launch"]["thread"].clone()), (json!("launch:1"), json!("launch:2")));
+    let p = h.app.store.pending_all().unwrap();
+    assert_eq!((p.len(), p[0].thread.as_deref()), (1, Some("launch:2")), "{p:?}");
+    assert_ne!(p[0].launch_id.as_deref(), Some(id.as_str()));
+}
+
+#[tokio::test]
+async fn a_retry_whose_project_lookup_fails_keeps_its_stuck_launch() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    h.fake.fault(Rule::on("t3_project_list").fail(Failure::down("T3 is restarting")));
+
+    let r = h.app.wf.retry_launch("widgets#9", &id).await;
+
+    assert!(r.as_ref().map_or(true, |v| v["ok"] == false && v["dropped"].is_null()), "{r:?}");
+    stuck_stays(&h, &id);
+    assert_eq!(h.fake.launched().len(), 1);
+    h.fake.clear_faults_on("t3_project_list");
+    assert_eq!(h.app.wf.retry_launch("widgets#9", &id).await.unwrap()["launch"]["thread"], "launch:2");
+}
+
+#[tokio::test]
+async fn a_retry_that_finds_the_board_full_when_it_reserves_keeps_its_stuck_launch() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+
+    let (retried, ()) = tokio::join!(h.app.wf.retry_launch("widgets#9", &id), async {
+        gate.arrived().await;
+        h.wf("mcp:t8", "join", json!({"parent": BOARD, "label": "widgets#8", "role": "ticket"})).await;
+        gate.release();
+    });
+
+    let r = retried.unwrap();
+    assert_eq!(r["launch"]["atCap"], true, "{r}");
+    assert!(r["dropped"].is_null(), "{r}");
+    stuck_stays(&h, &id);
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn the_watcher_leaves_a_launch_alone_while_its_retry_runs() {
+    let h = one_ticket_board();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    let held = h.app.store.pending_all().unwrap()[0].clone();
+    assert_eq!((held.thread.as_deref(), held.launch.stage), (None, Some(LaunchStage::Dispatching)), "{held:?}");
+    assert!(held.launch.request.is_some(), "{held:?}");
+    let id = held.launch_id.clone().unwrap();
+    let sends = || h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+
+    let (retried, ()) = tokio::join!(h.app.wf.retry_launch("widgets#9", &id), async {
+        gate.arrived().await;
+        let before = sends();
+        h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(sends(), before, "the watcher must not resend a launch its retry holds");
+        assert_eq!(launch_id(&h, "widgets#9"), id);
+        let e = format!("{:#}", h.app.wf.retry_launch("widgets#9", &id).await.unwrap_err());
+        assert!(e.contains("widgets#9 is launching now"), "{e}");
+        h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(sends(), before, "a refused second retry must not release the first one's hold");
+        assert_eq!(launch_id(&h, "widgets#9"), id);
+        gate.release();
+    });
+
+    let r = retried.unwrap();
+    assert_eq!(r["launch"]["ok"], true, "{r}");
+    let p = h.app.store.pending_all().unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_ne!(p[0].launch_id.as_deref(), Some(id.as_str()));
+}
+
+#[tokio::test]
+async fn a_retry_counts_its_stuck_launch_once_against_the_ticket_cap() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+
+    let r = h.app.wf.retry_launch("widgets#9", &id).await.unwrap();
+
+    assert_eq!(r["launch"]["thread"], "launch:2", "{r}");
+    assert_eq!(launch(&h, json!({"issue": "o/widgets#8"})).await["atCap"], true);
+}
+
+#[tokio::test]
+async fn a_finished_retry_leaves_a_later_launch_of_its_label_in_flight() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    let status = Gate::new();
+    h.github.fault(Rule::on("issueStatus").call(1).gate(&status));
+    let t3 = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(2).gate(&t3));
+    let wf = h.app.wf.clone();
+    let retry = tokio::spawn(async move { wf.retry_launch("widgets#9", &id).await });
+    status.arrived().await;
+    let replacement = launch_id(&h, "widgets#9");
+    h.app.wf.drop_launch("widgets#9", &replacement).await.unwrap();
+    let wf = h.app.wf.clone();
+    let fresh = tokio::spawn(async move {
+        wf.launch_ticket(serde_json::from_value(json!({"issue": "o/widgets#9"})).unwrap()).await
+    });
+    t3.arrived().await;
+
+    status.release();
+    assert_eq!(retry.await.unwrap().unwrap()["launch"]["thread"], "launch:2");
+
+    let later = launch_id(&h, "widgets#9");
+    let e = format!("{:#}", h.app.wf.drop_launch("widgets#9", &later).await.unwrap_err());
+    assert!(e.contains("widgets#9 is still launching"), "{e}");
+    t3.release();
+    assert_eq!(fresh.await.unwrap().unwrap()["thread"], "launch:3");
+}
+
+#[tokio::test]
+async fn a_restart_while_retrying_a_launch_keeps_it_stuck_on_the_board_with_its_retry() {
+    let mut h = one_ticket_board();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    launch(&h, json!({"issue": "o/widgets#9"})).await;
+    let id = launch_id(&h, "widgets#9");
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+    let wf = h.app.wf.clone();
+    let stuck = id.clone();
+    let retry = tokio::spawn(async move { wf.retry_launch("widgets#9", &stuck).await });
+    gate.arrived().await;
+    retry.abort();
+    h.reopen();
+    h.clock.advance_minutes(76);
+
+    let s = start(h).await;
+    let st = s.get("/api/state").await;
+    let row = st["tree"].as_array().unwrap().iter().find(|t| t["label"] == "widgets#9").unwrap().clone();
+    assert_eq!((&row["launch"], &row["launchId"]), (&json!("stuck"), &json!(id)), "{row}");
+    let r = s.post("/api/pending/widgets%239/retry", json!({"launchId": id}), Some(&s.csrf()), None).await;
+    assert_eq!(r.status(), 200);
+    let p = s.h.app.store.pending_all().unwrap();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_ne!(p[0].launch_id.as_deref(), Some(id.as_str()), "{p:?}");
+}
+
+#[tokio::test]
+async fn a_retry_whose_stuck_launch_was_dropped_meanwhile_launches_nothing() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_project_list").call(1).gate(&gate));
+
+    let (retried, ()) = tokio::join!(h.app.wf.retry_launch("widgets#9", &id), async {
+        gate.arrived().await;
+        h.app.wf.drop_launch("widgets#9", &id).await.unwrap();
+        gate.release();
+    });
+
+    let e = format!("{:#}", retried.unwrap_err());
+    assert!(e.contains(&format!("no pending launch \"widgets#9\" with launch id {id} on the board")), "{e}");
+    assert!(labels(&h).is_empty());
+    assert_eq!(h.fake.launched().len(), 1);
+}
+
+#[tokio::test]
+async fn a_crash_at_any_write_of_a_retry_before_its_swap_keeps_the_stuck_launch() {
+    use futures_util::FutureExt;
+    let (clean, id) = stuck_on_one_ticket_board().await;
+    let before = clean.app.store.writes();
+    clean.app.wf.retry_launch("widgets#9", &id).await.unwrap();
+    let writes = clean.app.store.writes() - before;
+    assert!(writes > 1, "a retry writes {writes} times");
+
+    let mut kept = 0;
+    for k in 1..=writes {
+        let (mut h, id) = stuck_on_one_ticket_board().await;
+        h.app.store.set_fault(Some(h.app.store.writes() + k));
+        let retry = h.app.wf.retry_launch("widgets#9", &id);
+        assert!(
+            std::panic::AssertUnwindSafe(retry).catch_unwind().await.is_err(),
+            "write {k} of {writes} did not crash"
+        );
+        h.reopen();
+        let p = h.app.store.pending_all().unwrap();
+        assert_eq!(labels(&h), vec!["widgets#9"], "a crash at retry write {k} of {writes} lost the launch: {p:?}");
+        let stuck = p[0].launch_id.as_deref() == Some(id.as_str());
+        let card = cards(&h).iter().any(|c| c["label"] == "widgets#9" && c["kind"] == "report");
+        assert_eq!(card, stuck, "write {k}: the swap drops the stuck row and resolves its card together");
+        h.app.wf.resume_launches().await.unwrap();
+        if stuck {
+            kept += 1;
+            stuck_stays(&h, &id);
+            let r = h.app.wf.retry_launch("widgets#9", &id).await.unwrap();
+            assert_eq!(r["launch"]["ok"], true, "after a crash at write {k}: {r}");
+        }
+    }
+    assert!(kept > 0 && kept < writes, "crashes fall both before and after the swap: {kept} of {writes}");
 }
 
 #[tokio::test]
