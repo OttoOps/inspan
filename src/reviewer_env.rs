@@ -398,7 +398,7 @@ fn pin_refusal(shell: &codex::Shell, file_pinned: &str) -> Option<String> {
 }
 
 const PINNED: &str = "its Codex shell_environment_policy does not pin the reviewer environment with `set` and `include_only` in its launch arguments, so its shell commands can lose it or get a login shell's exports instead:";
-const OVERRIDDEN: &str = "a Codex config file overrides a reviewer variable its launch arguments pin, as a `set` key that differs only in case does on Windows:";
+const OVERRIDDEN: &str = "a Codex config file overrides a reviewer variable its launch arguments pin, such as with a `set` key that differs only in case:";
 const FILE_PINNED: &str = "its Codex shell_environment_policy pins the reviewer environment, but not with both `set` and `include_only` in its launch arguments, and a trusted project's .codex/config.toml ranks above a config file, so it can undo a pin there; move the pins into the instance's launch arguments, as `inspan github-app reviewer-env --codex-args` prints them";
 const COMMAND_FILE_PINNED: &str = "the command's own arguments override the shell_environment_policy `set` or `include_only` that inspan passes ahead of them, and the pin left in a config file does not hold, since a trusted project's .codex/config.toml ranks above it; remove those arguments from the command";
 const LAUNCH_ARGS_OVERRIDE: &str = "T3CODE_CODEX_LAUNCH_ARGS";
@@ -657,7 +657,7 @@ pub fn screen(
     (free, refused)
 }
 
-pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, and a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints";
+pub const SETUP_HINT: &str = "run `inspan github-app reviewer-env --json` and give a T3 provider instance the environment it prints, and a Codex instance also the launch arguments `inspan github-app reviewer-env --codex-args` prints; on Windows, inspan accepts no Codex reviewer, so use a Claude Code instance there";
 
 #[cfg(test)]
 mod tests {

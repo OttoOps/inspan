@@ -45,9 +45,11 @@ const CORE: &[&str] = &[
 /// whose startup files inspan checks. `Err` says why that environment cannot
 /// be read; a variable it would supply then makes the instance unjudgeable.
 /// `startup` lists files each shell check runs first, as a system startup
-/// file would.
+/// file would. `windows` says Codex runs on Windows, where inspan accepts no
+/// Codex reviewer.
 #[derive(Clone, Debug)]
 pub struct CodexHost {
+    pub windows: bool,
     pub system_dir: Option<PathBuf>,
     pub server_env: Result<BTreeMap<String, String>, String>,
     pub shells: Vec<PathBuf>,
@@ -58,6 +60,7 @@ pub struct CodexHost {
 impl Default for CodexHost {
     fn default() -> CodexHost {
         CodexHost {
+            windows: cfg!(windows),
             system_dir: None,
             server_env: Ok(BTreeMap::from([("HOME".into(), "/nonexistent".into())])),
             shells: Vec::new(),
@@ -333,13 +336,24 @@ pub fn shell_environment(
     if config["setupMode"] == json!("managed") {
         return Err(format!("T3 manages its Codex home, so inspan cannot read the {POLICY} its shell commands get"));
     }
+    refuse_windows(host)?;
     let launch = Launch { config, environment, host, managed };
     judge_layers(&launch.homes()?, &tokenize(&launch.launch_args()?), environment, host)
 }
 
 pub fn command_shell_environment(args: &[String], environment: &Value, host: &CodexHost) -> Result<Shell, String> {
+    refuse_windows(host)?;
     let launch = Launch { config: &Value::Null, environment, host, managed: false };
     judge_layers(&launch.homes()?, args, environment, host)
+}
+
+fn refuse_windows(host: &CodexHost) -> Result<(), String> {
+    if !host.windows {
+        return Ok(());
+    }
+    Err(format!(
+        "Codex runs on Windows, where it merges {POLICY} `set` keys case-sensitively and applies them in no fixed order, so a trusted project's .codex/config.toml can undo a reviewer pin by spelling it in another case, such as gh_token; inspan accepts no Codex reviewer on Windows"
+    ))
 }
 
 fn judge_layers(homes: &[PathBuf], tokens: &[String], environment: &Value, host: &CodexHost) -> Result<Shell, String> {

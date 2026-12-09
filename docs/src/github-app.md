@@ -591,7 +591,9 @@ so Codex does not run a command in a login shell, whose startup files would
 run after Codex sets the environment, unless a managed requirement inspan
 cannot read forces one (see below). Add them to the instance's **Launch
 arguments**
-in T3's settings (ADR 0047, ADR 0049).
+in T3's settings (ADR 0047, ADR 0049). On Windows, inspan accepts no Codex
+reviewer, so give a Windows reviewer a Claude Code instance (ADR 0050, see
+below).
 
 **What inspan enforces.** `wf.slot("review")` reads T3's provider instance
 settings and returns `reviewerInstances`, the instances whose environment
@@ -631,7 +633,12 @@ sets the policy or `allow_login_shell`, a secret `CODEX_HOME` or `T3CODE_CODEX_L
 `CODEX_HOME` or `HOME` that is not an absolute path, no `CODEX_HOME` and no
 `HOME` (on Windows, no `CODEX_HOME`),
 or a T3 server environment inspan cannot read when one of those comes from
-it, leaves the instance out.
+it, leaves the instance out. On Windows, every Codex instance is left out.
+There Codex merges `set` keys case-sensitively, though variable names
+ignore case, and applies them in no fixed order, so a trusted project's `set` entry that spells a
+pinned variable in another case, such as `gh_token`, can win over the
+launch arguments. inspan cannot read that entry, so it refuses every Codex
+instance on Windows, and `reviewer-env -- codex ...` refuses to run there.
 It checks the environment T3 will start the agent with: when T3 runs
 under an administrator's managed policy (`/etc/t3code/policy.json`,
 `/Library/Application Support/T3Code/policy.json` on macOS, or
@@ -671,11 +678,10 @@ inspan does not read Codex's project config (`.codex/config.toml` in a
 trusted checkout), enterprise cloud config, cloud or macOS managed
 requirements, or macOS managed preferences. It accepts only pins in the
 instance's launch arguments, which rank above project and cloud config, so
-a trusted project's config cannot undo them, except on Windows: there a
-project's `set` entry that spells a pinned variable in another case, such
-as `gh_token`, can still win, since Codex merges `set` keys
-case-sensitively and applies them in no fixed order (issue #856). Managed
-requirements can still force a value such as `allow_login_shell`.
+a trusted project's config cannot undo them. On Windows, where a
+project's `set` entry in another case could still win, inspan accepts no
+Codex reviewer. Managed requirements can still force a value such as
+`allow_login_shell`.
 
 Your own shell startup files do not reach a reviewer's commands as
 exports, unless a Codex managed requirement forces a login shell. Codex and

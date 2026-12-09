@@ -1432,7 +1432,8 @@ async fn a_review_thread_stopped_on_a_usage_limit_is_never_offered_a_move() {
         let instances = json!({"providerInstances": {"codex-a": {"driver": "codex", "environment": env, "config": config},
             "codex-b": {"driver": "codex", "environment": env, "config": config}}});
         std::fs::write(&settings, instances.to_string()).unwrap();
-        h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings))));
+        let host = inspan::reviewer_env::CodexHost { windows: false, ..Default::default() };
+        h.app.wf.set_usage_source(Some(Arc::new(inspan::usage::T3Usage::new(settings).with_codex_host(host))));
         let launched = h
             .exec(
                 "async () => { const p = await wf.pick({ pool: 'frontier', reviewer: true });

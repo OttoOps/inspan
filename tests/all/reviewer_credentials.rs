@@ -729,6 +729,29 @@ fn a_trusted_projects_codex_config_cannot_give_a_reviewer_command_the_users_toke
     }
 }
 
+#[test]
+fn a_codex_reviewer_on_windows_is_refused_since_a_case_variant_can_undo_its_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let state = home.join("state");
+    reviewer_env::prepare(&state).unwrap();
+    let env = reviewer_env::t3_environment(&state);
+    let codex_home = home.join("codex-home");
+    std::fs::create_dir_all(&codex_home).unwrap();
+    let launch = reviewer_env::codex_launch_arg(&state);
+    let instance = codex_instance(&env, json!({"homePath": codex_home, "launchArgs": launch}));
+    let elsewhere = CodexHost { windows: false, ..host_at(home, &[]) };
+    let windows = CodexHost { windows: true, ..elsewhere.clone() };
+
+    assert_eq!(codex_refusal(&instance, &elsewhere), None);
+    assert_eq!(reviewer_env::command_refusal(&state, "codex", &["exec".into()], &elsewhere), None);
+    let why = codex_refusal(&instance, &windows).unwrap();
+    assert!(why.contains("Windows") && why.contains("case"), "{why}");
+    assert!(reviewer_env::codex_shell_environment(&instance, &env, &windows).is_err());
+    let why = reviewer_env::command_refusal(&state, "codex", &["exec".into()], &windows).unwrap();
+    assert!(why.contains("Windows") && why.contains("case"), "{why}");
+}
+
 fn shell_named(name: &str) -> Option<std::path::PathBuf> {
     let found = reviewer_env::installed_shells().into_iter().find(|p| p.file_name().is_some_and(|f| f == name));
     if found.is_none() {
