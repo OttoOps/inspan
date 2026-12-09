@@ -43,7 +43,7 @@ oxc_transformer = "=0.146.0"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 ring = "0.17"
-rquickjs = { version = "0.14", features = ["futures", "parallel"] }
+rquickjs = { version = "0.15", features = ["futures", "parallel"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 saphyr-parser = "0.4"
