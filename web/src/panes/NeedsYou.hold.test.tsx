@@ -1,7 +1,9 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cardKey } from "../api/board";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
+import { GONE_MS, GUARD_MS, IDLE_MS, TOUCH_MS } from "./liveEdge";
 import { NeedsYou } from "./NeedsYou";
 
 const c1 = card();
@@ -10,6 +12,7 @@ const c3 = card({ id: "c3", token: "t3", kind: "blocker", label: "widgets#14", t
 
 const list = () => screen.getByRole("list", { name: "Needs you" });
 const keys = () => [...document.querySelectorAll<HTMLElement>(".nc-item")].map((el) => (el.dataset.gone === undefined ? el.dataset.key?.split("\u0000")[0] : `gone:${el.textContent}`));
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const item = (id: string) => [...document.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.querySelector(`[data-card="${id}"]`))!;
 
 describe("Needs you live updates", () => {
@@ -18,6 +21,7 @@ describe("Needs you live updates", () => {
     vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -46,41 +50,175 @@ describe("Needs you live updates", () => {
     expect(screen.queryByRole("button", { name: /new .*in Needs you/ })).toBeNull();
   });
 
-  it("shows held cards once the pointer leaves", async () => {
+  it("shows held cards one idle second after the pointer leaves", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
     fireEvent.pointerEnter(list());
     await emit(boardState({ rev: 2, cards: [c1, c2] }));
     expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 new card");
     fireEvent.pointerLeave(list());
+    await wait(IDLE_MS - 1);
+    expect(screen.getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c1"]);
+    await wait(1);
     expect(screen.getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c1", "c2"]);
   });
 
-  it("keeps a stand-in where a card resolved while the list was held", async () => {
-    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
-    fireEvent.pointerEnter(list());
-    await emit(boardState({ rev: 2, cards: [c2] }));
-    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(keys()).toEqual(["c2"]);
-  });
-
-  it("lets each stand-in go after its own four seconds", async () => {
-    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2, c3] }));
-    fireEvent.pointerEnter(list());
-    await emit(boardState({ rev: 2, cards: [c2, c3] }));
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(keys()).toEqual(["c3", "c2"]);
-    await emit(boardState({ rev: 3, cards: [c3] }));
-    expect(keys()).toEqual(["c3", "gone:c2 resolved"]);
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(keys()).toEqual(["c3"]);
-  });
-
-  it("drops the stand-ins when the list goes live again", async () => {
+  it("keeps a pointer that comes back inside the idle second on the layout it left", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
     fireEvent.pointerEnter(list());
     await emit(boardState({ rev: 2, cards: [c2] }));
     fireEvent.pointerLeave(list());
+    await wait(IDLE_MS / 2);
+    fireEvent.pointerEnter(list());
+    await wait(IDLE_MS * 5);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+  });
+
+  it("keeps a stand-in where a card resolved until the pane is idle, however long that takes", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2, c3] }));
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    await wait(GONE_MS * 3);
+    await emit(boardState({ rev: 3, cards: [c3] }));
+    expect(keys()).toEqual(["c3", "gone:c1 resolved", "gone:c2 resolved"]);
+    await wait(GONE_MS * 3);
+    expect(keys()).toEqual(["c3", "gone:c1 resolved", "gone:c2 resolved"]);
+    fireEvent.pointerLeave(list());
+    await wait(IDLE_MS);
+    expect(keys()).toEqual(["c3"]);
+  });
+
+  it("says the order updates when only a rerank or a stand-in waits", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    expect(document.querySelector(".nc-strip")).toBeEmptyDOMElement();
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    expect(document.querySelector(".nc-strip")).toHaveTextContent("Order updates when you move away");
+  });
+
+  it("holds while the full message is open, though the pointer has left the pane", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerEnter(list());
+    act(() => item("c2").querySelector<HTMLElement>(".nc-full")!.focus());
+    fireEvent.click(item("c2").querySelector<HTMLElement>(".nc-full")!);
+    await wait(0);
+    expect(document.activeElement?.closest("dialog")).not.toBeNull();
+    fireEvent.pointerLeave(list());
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+  });
+
+  it("holds for five seconds after a touch, then lets go after the idle second", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerDown(item("c2"), { pointerType: "touch" });
+    fireEvent.pointerLeave(list(), { pointerType: "touch" });
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    await wait(TOUCH_MS + IDLE_MS - 1);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    await wait(1);
     expect(keys()).toEqual(["c2"]);
+  });
+
+  it("ignores a click on a card that just arrived on release for 400 ms, but not a keyboard press", async () => {
+    const { emit, api } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [c1, c2] }));
+    fireEvent.pointerLeave(list());
+    await wait(IDLE_MS);
+    const merge = () => screen.getByRole("button", { name: "merge, reply to c2 widgets#13" });
+    fireEvent.click(merge(), { detail: 1 });
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+    await wait(GUARD_MS);
+    fireEvent.click(merge(), { detail: 1 });
+    expect(screen.getByRole("button", { name: "Undo reply “merge” to c2" })).toBeInTheDocument();
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  it("moves focus from a card that leaves to its stand-in, then to the card in that slot on release", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerEnter(list());
+    act(() => item("c1").querySelector<HTMLElement>("article")!.focus());
+    await emit(boardState({ rev: 2, cards: [c2, c3] }));
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(list());
+    await wait(IDLE_MS * 3);
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(keys()).toEqual(["c3", "c2"]);
+    expect(document.activeElement).toBe(item("c3").querySelector("article"));
+  });
+
+  it("leaves focus alone once the owner moves it off a stand-in", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    fireEvent.pointerEnter(list());
+    act(() => item("c1").querySelector<HTMLElement>("article")!.focus());
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    act(() => (document.activeElement as HTMLElement).blur());
+    await emit(boardState({ rev: 3, cards: [c2, c3] }));
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("releases nothing when a card that had focus earlier resolves while the pointer holds the list", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    act(() => item("c1").querySelector<HTMLElement>("article")!.focus());
+    const away = document.body.appendChild(document.createElement("button"));
+    act(() => away.focus());
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    expect(keys()).toEqual(["gone:c1 resolved", "c2"]);
+    expect(document.activeElement).toBe(away);
+    away.remove();
+  });
+
+  it("puts a stand-in where a card changed and shows the new card in place on request, never with the old draft", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    fireEvent.pointerEnter(list());
+    const next = { ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z", text: "Merge #90 instead?" };
+    await emit(boardState({ rev: 2, cards: [next, c2] }));
+    expect(keys()).toEqual(["gone:c1 changedShow the new cardYour draft for widgets#12, “Merge #81 at d4db97c?”: “ship it Friday”CopyDiscard", "c2"]);
+    expect(document.querySelector(".nc-strip")).toHaveTextContent("Order updates when you move away");
+    fireEvent.click(screen.getByRole("button", { name: "Show the new card for c1" }));
+    expect(keys()).toEqual(["c1", "c2"]);
+    expect(store.draft(cardKey(next))).toBe("");
+    expect(store.draft(cardKey(c1))).toBe("ship it Friday");
+    fireEvent.click(screen.getByRole("button", { name: "Use your earlier draft for c1 widgets#12" }));
+    expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("ship it Friday");
+    expect(store.draft(cardKey(c1))).toBe("");
+  });
+
+  it("keeps a draft whose card resolved below the list until it is discarded", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    await emit(boardState({ rev: 2, cards: [c2] }));
+    const kept = screen.getByRole("list", { name: "Kept drafts" });
+    expect(kept).toHaveTextContent("Your draft for widgets#12, “Merge #81 at d4db97c?”: “ship it Friday”");
+    fireEvent.click(screen.getByRole("button", { name: "Discard your draft for widgets#12, “Merge #81 at d4db97c?”" }));
+    expect(screen.queryByRole("list", { name: "Kept drafts" })).toBeNull();
+    expect(store.draft(cardKey(c1))).toBe("");
+  });
+
+  it("counts a refused reply in the strip while held and shows it in full on request", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }), {
+      api: { answerCard: vi.fn(async () => Promise.reject(new Error("the ticket is closed"))) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 1 });
+    fireEvent.pointerEnter(list());
+    await wait(5000);
+    expect(store.getState().notices.filter((n) => n.tone === "fail")).toHaveLength(1);
+    expect(document.querySelector("[data-notice]")).toHaveClass("sr");
+    expect(item("c1").querySelector(".nc-q .nc-err")).toHaveTextContent("the ticket is closed");
+    await emit(boardState({ rev: 2, cards: [c1, c2] }));
+    const count = screen.getByRole("button", { name: "Show 1 reply not sent" });
+    fireEvent.click(count);
+    expect(document.querySelector(".nc-alert.is-fail")).toHaveTextContent("the ticket is closed");
+    expect(document.activeElement).toBe(document.querySelector(".nc-alert.is-fail button"));
   });
 });

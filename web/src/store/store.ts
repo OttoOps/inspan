@@ -113,6 +113,13 @@ export interface BoardStoreState {
   readonly flowEdits: number;
 }
 
+export interface KeptDraft {
+  key: string;
+  id: string;
+  text: string;
+  about: string;
+}
+
 export interface Notice {
   readonly id: number;
   readonly tone: "fail" | "done";
@@ -237,7 +244,8 @@ export interface BoardStore {
   dismissNotice(id: number): void;
   holdNotice(id: number, held: boolean): void;
   draft(key: string): string;
-  setDraft(key: string, value: string): void;
+  setDraft(key: string, value: string, about?: string): void;
+  keptDrafts(): KeptDraft[];
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
   readCardContext(id: string): Promise<CardContext | null>;
@@ -338,6 +346,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const waiting = new Map<string, { id: string; inst: string; kind: SendKind; text: string }>();
   const settled = new Map<string, CardSend>();
   const drafts = new Map<string, string>();
+  const draftAbout = new Map<string, string>();
   let noticeSeq = 0;
   const fading = new Map<number, ReturnType<typeof setTimeout>>();
   const holding = new Set<number>();
@@ -399,9 +408,6 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   function pruneSettled(board: BoardState): boolean {
     let changed = false;
-    for (const key of drafts.keys()) {
-      if (!board.cards.some((c) => cardKey(c) === key)) drafts.delete(key);
-    }
     for (const key of settled.keys()) {
       if (board.cards.some((c) => cardKey(c) === key)) continue;
       settled.delete(key);
@@ -782,7 +788,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const present = state.board?.cards.some((c) => cardKey(c) === key) ?? false;
     if (o.status === "sent") {
       if (present) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
-      if (meta.kind === "answer" && drafts.get(key)?.trim() === meta.text) drafts.delete(key);
+      if (meta.kind === "answer" && drafts.get(key)?.trim() === meta.text) {
+        drafts.delete(key);
+        draftAbout.delete(key);
+      }
       if (meta.kind === "dismiss") notify("done", `${name} dismissed.`);
       else notify("done", `${name} answered: ${meta.text}`, `${name} answered:`);
     } else if (o.status === "failed") {
@@ -935,9 +944,19 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (state.notices.some((n) => n.id === id && n.tone === "done")) fadeLater(id);
     },
     draft: (key) => drafts.get(key) ?? "",
-    setDraft(key, value) {
+    setDraft(key, value, about) {
+      if (about) draftAbout.set(key, about);
       if (value) drafts.set(key, value);
-      else drafts.delete(key);
+      else {
+        drafts.delete(key);
+        draftAbout.delete(key);
+      }
+    },
+    keptDrafts() {
+      const live = new Set(state.board?.cards.map(cardKey) ?? []);
+      return [...drafts]
+        .filter(([key]) => !live.has(key))
+        .map(([key, text]) => ({ key, id: key.split("\u0000")[0] ?? key, text, about: draftAbout.get(key) ?? "" }));
     },
     openThread(href) {
       if (!options.loopback || state.board?.service.openLinks === "tab" || !T3_THREAD.test(href)) return false;

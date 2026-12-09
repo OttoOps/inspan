@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { useLiveEdge } from "./liveEdge";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { IDLE_MS, TOUCH_MS, useLiveEdge, usePaneHold } from "./liveEdge";
 
 function Probe({ show }: { show: boolean }) {
   const edge = useLiveEdge<HTMLOListElement>();
@@ -40,5 +40,110 @@ describe("useLiveEdge", () => {
     vi.spyOn(HTMLOListElement.prototype, "getBoundingClientRect").mockReturnValue({ top: -40 } as DOMRect);
     view.rerender(<Probe show />);
     expect(screen.getByTestId("live")).toHaveTextContent("false");
+  });
+});
+
+function Pane({ busy = false, menu = false }: { busy?: boolean; menu?: boolean }) {
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
+  return (
+    <>
+      <p data-testid="held">{String(hold.held)}</p>
+      <button type="button">Elsewhere</button>
+      <div data-testid="body" ref={hold.body.ref} onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown}>
+        <button type="button">In the pane</button>
+        <ul ref={hold.list.ref} />
+      </div>
+      {menu ? (
+        <div role="menu">
+          <button type="button" role="menuitem">
+            Item
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+describe("usePaneHold", () => {
+  beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-01T10:30:00Z") }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const held = () => screen.getByTestId("held").textContent;
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("holds while a mouse is over the pane and lets go one idle second after it leaves", async () => {
+    render(<Pane />);
+    expect(held()).toBe("false");
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    expect(held()).toBe("true");
+    fireEvent.pointerLeave(screen.getByTestId("body"), { pointerType: "mouse" });
+    await wait(IDLE_MS - 1);
+    expect(held()).toBe("true");
+    await wait(1);
+    expect(held()).toBe("false");
+  });
+
+  it("keeps the hold when the pointer comes back inside the idle second", async () => {
+    render(<Pane />);
+    const body = screen.getByTestId("body");
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    fireEvent.pointerLeave(body, { pointerType: "mouse" });
+    await wait(IDLE_MS / 2);
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+    fireEvent.pointerLeave(body, { pointerType: "mouse" });
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("holds for five seconds after a touch, though touch leaves at once", async () => {
+    render(<Pane />);
+    const body = screen.getByTestId("body");
+    fireEvent.pointerDown(body, { pointerType: "touch" });
+    fireEvent.pointerLeave(body, { pointerType: "touch" });
+    await wait(TOUCH_MS + IDLE_MS - 1);
+    expect(held()).toBe("true");
+    await wait(1);
+    expect(held()).toBe("false");
+  });
+
+  it("holds while busy and lets go a second after", async () => {
+    const view = render(<Pane busy />);
+    expect(held()).toBe("true");
+    view.rerender(<Pane busy={false} />);
+    await wait(IDLE_MS - 1);
+    expect(held()).toBe("true");
+    await wait(1);
+    expect(held()).toBe("false");
+  });
+
+  it("holds while focus is in the pane or in a popup it opened, and lets go once focus leaves both", async () => {
+    render(<Pane menu />);
+    act(() => screen.getByRole("button", { name: "In the pane" }).focus());
+    expect(held()).toBe("true");
+    act(() => screen.getByRole("menuitem").focus());
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+    act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("does not hold for a popup when focus did not come from the pane", async () => {
+    render(<Pane menu />);
+    act(() => screen.getByRole("menuitem").focus());
+    expect(held()).toBe("false");
+  });
+
+  it("goes idle at once when the document is hidden", async () => {
+    render(<Pane />);
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    expect(held()).toBe("false");
   });
 });
