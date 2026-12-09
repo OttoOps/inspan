@@ -256,29 +256,15 @@ problem or suggesting a change, and allow time for maintainer review.
 
 ## AI review
 
-[Codex code review](https://learn.chatgpt.com/docs/third-party/github) reviews
-pull requests automatically. It comments with P0 and P1 findings, and keeps a
-summary comment that records which commit it reviewed and whether the review
-has finished. Its inline comments are review conversations, so resolve each
-one, with a fix or a reply, before merge. To ask for a review again, comment
-`@codex review`.
-
-Merging into `main` needs the `codex-review` status to pass. The
-`codex-review gate` workflow sets it on the head commit: pending until Codex
-has finished reviewing that commit, success once it has, and failure if the
-review failed. A push resets it to pending. The workflow passes release pull
-requests from `ottoops-release-bot`, whose changes were reviewed before they
-merged. A maintainer can add the `codex-review-skip` label to pass the check
-when Codex is unavailable. On a pull request from a fork, where label events
-cannot set the status, a maintainer comments `/codex-review skip` instead.
-
-[CodeRabbit](https://www.coderabbit.ai/) is installed but does not review on
-its own. Comment `@coderabbitai review` for a review of the latest commit. Its
-approval is no longer needed. Its settings are in `.coderabbit.yaml`.
+[CodeRabbit](https://www.coderabbit.ai/) reviews pull requests automatically
+and approves once no major finding is open. Its approval is the one `main`
+needs. Its inline comments are review conversations, so resolve each one, with
+a fix or a reply, before merge. To ask for a review again, comment
+`@coderabbitai review`. Its settings are in `.coderabbit.yaml`.
 
 Changes to the CodeRabbit configuration and to `.github/`, which holds the CI
 workflows and `CODEOWNERS`, also need approval from a code owner listed in
 `.github/CODEOWNERS`.
 
 Repository admins are bypass actors on the `main` ruleset and can merge
-without a passing `codex-review` status.
+without CodeRabbit's approval.
