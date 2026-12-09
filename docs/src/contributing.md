@@ -318,12 +318,11 @@ mutants job and shows no mutants check. To grade the same commit again, remove
 the label and add it back. The run uses the `mutants-diff.yml` on the pull
 request's branch, so a branch cut before the label existed needs `main`
 merged or rebased in first; until then the dispatch fails with a warning in
-the `codex-review gate` job's log.
+the `mutants label` job's log.
 
-The `codex-review gate` workflow starts these runs: it already runs on every
-pull request event, so a step in it can dispatch the grading without adding a
-check to unlabelled pull requests. That step dispatches only for a branch in
-this repository. A pull request from a fork is not graded by the label,
+The `mutants label` workflow starts these runs. On a pull request without the
+label its job is skipped. It dispatches only for a branch in this
+repository. A pull request from a fork is not graded by the label,
 because grading runs the pull request's code. To grade one, read its commits,
 push them to a branch here named `mutants/pr-<number>`, and dispatch with
 `-f pr=<number>`. The dispatch runs that branch's own workflow files, so
