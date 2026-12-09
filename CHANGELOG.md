@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.2](https://github.com/OttoOps/inspan/compare/v0.58.1...v0.58.2) - 2026-12-09
+
+### Fixed
+
+- *(flow)* recheck a launch's node after preview
+- *(github-app)* find shells on the provider's PATH
+- *(github-app)* resolve the shell each probe runs
+- *(github-app)* stop and fail closed on screening
+- *(github-app)* check the shell an instance names
+- *(github-app)* close reviewer startup-file gaps
+- *(github-app)* keep shell startup files off reviewers
+- *(board)* dock done toast below Needs you cards
+- *(board)* keep long press and drafts in hold
+- *(board)* hold Needs you cards still while in use
+
+### Other
+
+- Bump fancy-regex from 0.20.2 to 0.21.0
+- Bump sha2 from 0.11.1 to 0.11.3
+- Bump jiff from 1.0.3 to 1.1.0
+- *(github-app)* document reviewer shell startup
+- *(board)* rewrap the done toast at wider widths
+- *(web)* await view-switch focus before blur
+- *(board)* describe the Needs you hold
+- *(board)* check Needs you cards hold still
+
 ## [0.58.1](https://github.com/OttoOps/inspan/compare/v0.58.0...v0.58.1) - 2026-12-09
 
 ### Fixed
