@@ -125,11 +125,8 @@ the triage labels.
 runs the checks on Linux and macOS. Windows CI is paused until we have a
 code-signing certificate
 ([#123](https://github.com/OttoOps/inspan/issues/123)), so run the checks
-yourself when you change Windows code. One exception: when a change touches
-the reviewer environment, a `windows-latest` job runs its Git Bash and
-`cmd.exe` tests, which you can run on Windows with Git for Windows
-installed: `cargo test --locked --lib --test all -- git_bash reviewer_env::tests`. To change the
-installers or workflows, also install [ShellCheck](https://www.shellcheck.net/) and
+yourself when you change Windows code. To change the installers or
+workflows, also install [ShellCheck](https://www.shellcheck.net/) and
 [actionlint](https://github.com/rhysd/actionlint); `deploy/install.ps1` must
 run on Windows PowerShell 5.1.
 

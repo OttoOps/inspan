@@ -827,26 +827,15 @@ async fn the_gh_link_hands_agent_sessions_the_app_token() {
 }
 
 #[tokio::test]
-async fn a_review_thread_gets_only_read_only_tokens() {
+async fn a_read_only_token_keeps_its_own_cache_entry() {
     let cli = Cli::new().await;
-    let gh = GhLink::new();
-    let reviewer = [(THREAD, "review-thread"), ("INSPAN_REVIEWER", "1")];
-    let (ok, out, err) = gh.run(&cli, &["pr", "view", "7"], &reviewer).await;
-    assert!(ok, "{err}");
-    assert_eq!(out, format!("token={} args=pr view 7\n", Fake::token(1)));
     let read = json!({"permissions": {"actions": "read", "checks": "read", "contents": "read", "issues": "read",
         "metadata": "read", "pull_requests": "read", "statuses": "read"}});
-    assert_eq!(cli.s.fake.mint_bodies.lock().unwrap().clone(), vec![read.clone()]);
-    let (ok, out, err) = gh.run(&cli, &["pr", "view", "7"], &[("INSPAN_REVIEWER", "1")]).await;
-    assert!(ok, "{err}");
-    assert_eq!(out, format!("token={} args=pr view 7\n", Fake::token(1)), "a reviewer outside T3 reads too");
-
-    let (ok, out, err) = cli.run_env(&["github-app", "token", "--owner", "acme"], "", &reviewer).await;
-    assert!(!ok && out.is_empty() && err.contains("--read-only"), "{err}");
-    let (ok, out, err) = cli.run_env(&["github-app", "token", "--owner", "acme", "--read-only"], "", &reviewer).await;
-    assert!(ok, "{err}");
-    assert_eq!(out, format!("{}\n", Fake::token(1)), "the read-only token is reused from the cache");
-
+    for _ in 0..2 {
+        let (ok, out, err) = cli.run(&["github-app", "token", "--owner", "acme", "--read-only"], "").await;
+        assert!(ok, "{err}");
+        assert_eq!(out, format!("{}\n", Fake::token(1)), "the read-only token is reused from the cache");
+    }
     let (ok, out, _) = cli.run(&["github-app", "token", "--owner", "acme"], "").await;
     assert!(ok);
     assert_eq!(out, format!("{}\n", Fake::token(2)), "a full token never comes from the read-only entry");
@@ -855,19 +844,10 @@ async fn a_review_thread_gets_only_read_only_tokens() {
     let fake = Fake::new();
     *fake.granted.lock().unwrap() = Some(json!({"contents": "write", "metadata": "read", "pull_requests": "read"}));
     let narrow = Cli::with(Setup::with(fake).await);
-    let (ok, _, err) = narrow.run_env(&["github-app", "token", "--owner", "acme", "--read-only"], "", &reviewer).await;
+    let (ok, _, err) = narrow.run(&["github-app", "token", "--owner", "acme", "--read-only"], "").await;
     assert!(ok, "{err}");
     let asked = json!({"permissions": {"contents": "read", "metadata": "read", "pull_requests": "read"}});
     assert_eq!(narrow.s.fake.mint_bodies.lock().unwrap().clone(), vec![asked], "only what the installation grants");
-
-    let (ok, out, err) = cli
-        .run_env(
-            &["github-app", "credential", "get"],
-            "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n",
-            &reviewer,
-        )
-        .await;
-    assert!(ok && out.is_empty() && err.is_empty(), "{out}{err}");
 }
 
 #[tokio::test]
@@ -2486,13 +2466,6 @@ async fn more_commands_get_the_app_token_only_where_the_installation_grants_them
         assert!(err.is_empty(), "{command:?}: {err}");
     }
     assert_eq!(cli.s.fake.mints.load(Ordering::SeqCst), 2, "one token for acme and one for solo, both reused");
-
-    let reviewer = [(THREAD, "review-thread"), ("INSPAN_REVIEWER", "1")];
-    let (_, out, err) = gh.run(&cli, &["secret", "list"], &reviewer).await;
-    assert_eq!(out, user(&["secret", "list"]), "a read-only token grants no secrets");
-    assert!(err.contains("does not grant secrets: read") && err.contains("without GitHub credentials"), "{err}");
-    let (_, out, _) = gh.run(&cli, &["ruleset", "list"], &reviewer).await;
-    assert_eq!(out, format!("token={} args=ruleset list\n", Fake::token(3)), "metadata is among the reads");
 
     let fork = ["repo", "fork", "acme/widgets", "--org", "acme"];
     let (_, out, err) = gh.run(&cli, &fork, &env).await;

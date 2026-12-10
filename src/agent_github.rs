@@ -1926,11 +1926,7 @@ pub async fn run_gh() -> ExitCode {
             route_plan(&view, gh_repo.as_deref(), || cwd_owner(&hosts, prompts), checkout_repo)
                 .filter(|p| !p.prompts || !prompts)
     {
-        let (access, then) = if github_app::reviewer_session() {
-            (github_app::Access::Read, "gh runs without GitHub credentials")
-        } else {
-            (github_app::Access::Full, "gh uses your own GitHub login")
-        };
+        let then = "gh uses your own GitHub login";
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         match Config::load(&config::default_path()) {
             Err(e) => {
@@ -1940,7 +1936,7 @@ pub async fn run_gh() -> ExitCode {
                 let cache = GithubApp::default_cache_path();
                 let now = jiff::Timestamp::now();
                 let config = cfg.github_app.as_ref();
-                match github_app::route_needing(config, cache, &owner, &names, now, access, need.as_ref()).await {
+                match github_app::route_needing(config, cache, &owner, &names, now, need.as_ref()).await {
                     Route::App(token) => {
                         if let Some(w) = &token.warning {
                             eprintln!("inspan github-app: warning: {}", github_app::redact(w));

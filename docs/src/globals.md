@@ -202,7 +202,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool, avoidDriver?, avoidFamily?, reviewer? })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver?, avoidFamily? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -220,18 +220,13 @@ parent and a child, and the service keeps every link and message in its store.
   `same family as caller`. A model id stands for its own family. With both,
   a member whose family its model id shows is judged by family alone, so
   `avoidDriver` then skips only members of that driver whose family is
-  unknown. `reviewer: true` keeps only members whose T3 provider instance
-  runs without GitHub credentials, as
-  [review threads](github-app.md#review-threads-run-without-github-credentials)
-  must; the rest are listed in `skipped` with the reason
-  `runs with GitHub credentials`, and it throws when none is left or when
-  inspan cannot read T3's provider instance settings.
+  unknown.
 - `wf.picked({ pick, thread })` records the thread a pick launched, so
   [`inspan doctor --repair`](getting-started.md#slots) does not give the pick
   back as one that launched nothing. The board offers to move a thread to
   another member when it stops on a usage limit, as
   [Moving a limited thread](config.md#moving-a-limited-thread) describes,
-  and only for a thread with a recorded pick that is not a reviewer's. Board
+  and only for a thread with a recorded pick that is not a subagent. Board
   launches record theirs on their own. It throws when the pick is unknown or
   already launched another thread.
 - `wf.pools()` lists each pool, with `mixed` and the pool's `driver`, `model`
@@ -332,12 +327,11 @@ parent and a child, and the service keeps every link and message in its store.
   its own default. When that is a mixed pool with members of another
   driver than the caller's, and the call names no `instance`, its
   `modelSelection` is `{ pool, avoidDriver, pick }`, with the caller's
-  driver to pass to `wf.pick`. It also returns
-  `reviewerInstances`, the T3 provider instances whose environment holds
-  no GitHub credential, and chooses the reviewer only among them: the
-  selection is `null` with a `problem` when none runs the reviewer's
-  model, and a pool selection adds `reviewer: true` for `wf.pick`. See
-  [Review threads](github-app.md#review-threads-run-without-github-credentials).
+  driver to pass to `wf.pick`. When `model` is a pool that `wf.pick` could
+  not pick from (it is not configured, or no member can run), the
+  selection is `null` with a `problem` saying why. The reviewer runs on
+  the same T3 provider instances as any other thread; see
+  [Review threads](github-app.md#review-threads).
 - When `models.reviewer` is a list, `model` also carries `chain` (each
   entry's `spec` with its `problem` or `note`), `chosen` (the index taken,
   or `null` when none can run), `skipped` (`{ index, spec, reason }` for
@@ -346,11 +340,7 @@ parent and a child, and the service keeps every link and message in its store.
   `models.worker`'s when the call has no caller). `spec`, `problem` and
   `modelSelection` are the chosen entry's, and `modelSelection` is `null`
   when no entry can run. A pool entry with no member that can run (as
-  `wf.pick` judges it) is skipped. In `wf.slot("review")`, an entry that
-  names a model which runs only on instances that hold GitHub credentials
-  is skipped with that reason, and when no entry can run and at least one
-  was skipped for that reason, `problem` ends with how to set up a
-  credential-free instance. A chosen pool's `modelSelection` adds
+  `wf.pick` judges it) is skipped. A chosen pool's `modelSelection` adds
   `avoidFamily` and `avoidDriver`, the caller's. When every entry that can
   run shares the caller's family, `model.warning` says so and `warnings`
   repeats it.

@@ -129,7 +129,6 @@ async fn picks_of_a_member_no_longer_in_the_pool_still_count_toward_shares() {
             handle: None,
             thread: None,
             moved_from: None,
-            reviewer: false,
         };
         h.app.store.pick_add(&p, &Default::default()).unwrap();
     }

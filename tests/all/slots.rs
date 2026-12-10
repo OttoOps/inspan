@@ -1285,7 +1285,8 @@ async fn profiles_merge_across_layers_and_resolve_by_argument_or_route() {
     let base = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
     assert_eq!((base["skill"]["name"].as_str(), base["args"].as_str()), (Some("review-loop"), Some("rounds=3")));
     assert_eq!(base["model"]["spec"], json!({"pool": "codex-high"}));
-    assert_eq!(base["model"]["modelSelection"]["pool"], "codex-high");
+    assert_eq!(base["model"]["modelSelection"], json!(null), "{base}");
+    assert!(base["model"]["problem"].as_str().is_some_and(|p| p.contains("codex-high")), "{base}");
     assert_eq!(base["line"], "review: review-loop (Skill tool), args: rounds=3 [user]");
     assert_eq!(base["profile"], json!(null));
 

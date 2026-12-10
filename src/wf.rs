@@ -206,8 +206,6 @@ struct PickArgs {
     avoid_driver: Option<String>,
     #[serde(rename = "avoidFamily")]
     avoid_family: Option<String>,
-    #[serde(default)]
-    reviewer: bool,
 }
 
 #[derive(Deserialize)]
@@ -770,7 +768,7 @@ impl Wf {
             "pick" => {
                 let a: PickArgs = parse(method, args)?;
                 return Ok(serde_json::to_value(
-                    self.pick_for(&a.pool, a.avoid_driver.as_deref(), a.avoid_family.as_deref(), a.reviewer).await?,
+                    self.pick_unlike(&a.pool, a.avoid_driver.as_deref(), a.avoid_family.as_deref()).await?,
                 )?);
             }
             "picked" => {

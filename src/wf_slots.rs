@@ -333,7 +333,6 @@ impl Wf {
         &self,
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
-        only: Option<&[String]>,
     ) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
@@ -354,7 +353,7 @@ impl Wf {
                 .collect();
             json!({"providers": providers})
         };
-        let check = within(scoped(&base), only);
+        let check = scoped(&base);
         let search = match spec {
             None => slots::default_model_needs_search(&check).then(|| slots::DEFAULT_MODEL.to_string()),
             Some(s) if s.contains_key("pool") => None,
@@ -372,7 +371,7 @@ impl Wf {
         Caps::Got(scoped(&base))
     }
 
-    pub(crate) async fn caps_for(&self, r: &Resolved, only: Option<&[String]>) -> Caps {
+    pub(crate) async fn caps_for(&self, r: &Resolved) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
@@ -390,7 +389,7 @@ impl Wf {
                 })
             };
             for model in searches {
-                if needs_search(&within(base.clone(), only), &model)
+                if needs_search(&base, &model)
                     && let Ok(extra) = self.harness().capabilities(Some(&model)).await
                 {
                     slots::merge_caps(&mut base, &to_json(&extra));
@@ -459,14 +458,7 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn choose_reviewers(
-        &self,
-        thread: &Caller,
-        eff: &mut Value,
-        caps: &Caps,
-        worker_caps: &Caps,
-        only: Option<&[String]>,
-    ) {
+    pub(crate) async fn choose_reviewers(&self, thread: &Caller, eff: &mut Value, caps: &Caps) {
         let has_chain = |models: &Value| models[slots::REVIEWER_ROLE]["chain"].is_array();
         let mut sets: Vec<&Value> = vec![&eff["models"]];
         sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
@@ -479,10 +471,10 @@ impl Wf {
         let mut searched = Searches::new();
         for models in &sets {
             let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
-                Some(p) => self.pool_sides(p, worker_caps, &mut searched).await,
+                Some(p) => self.pool_sides(p, caps, &mut searched).await,
                 None => None,
             };
-            callers.push(Caller::worker(models, worker_caps, worker_pool.as_deref()));
+            callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
             let chain = models[slots::REVIEWER_ROLE]["chain"].as_array().into_iter().flatten();
             names.extend(chain.filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
         }
@@ -493,7 +485,7 @@ impl Wf {
                 base.insert(name.clone(), None);
                 continue;
             }
-            let can = match self.could_pick(name, None, None, only).await {
+            let can = match self.could_pick(name, None, None).await {
                 Err(e) if pools::refused(&e) => Err(format!("{e:#}")),
                 _ => Ok(()),
             };
@@ -501,7 +493,7 @@ impl Wf {
                 for c in callers.iter().chain([thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
                     let key = (name.clone(), c.family.clone(), c.driver.clone());
                     if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                        let refused = self.could_pick(name, c.driver.as_deref(), c.family.as_deref(), only).await;
+                        let refused = self.could_pick(name, c.driver.as_deref(), c.family.as_deref()).await;
                         slot.insert(!refused.is_err_and(|e| pools::refused(&e)));
                     }
                 }
@@ -534,9 +526,9 @@ impl Wf {
         }
     }
 
-    async fn pool_has_other_driver(&self, pool: &str, driver: &str, only: Option<&[String]>) -> bool {
+    async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
         let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
-        for m in pool.members.iter().filter(|m| only.is_none_or(|o| o.contains(&m.instance_id))) {
+        for m in &pool.members {
             if self.driver_of(&m.instance_id).await.is_some_and(|d| d != driver) {
                 return true;
             }
@@ -577,9 +569,9 @@ impl Wf {
                 let active = self
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
-                let caps = self.caps_for(&r, None).await;
+                let caps = self.caps_for(&r).await;
                 let mut v = r.all_with(&caps, active.as_ref());
-                self.choose_reviewers(&ctx.caller(), &mut v, &caps, &caps, None).await;
+                self.choose_reviewers(&ctx.caller(), &mut v, &caps).await;
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -608,32 +600,20 @@ impl Wf {
                     None
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
-                let screen = if a.name == "review" { self.reviewer_screen().await } else { None };
-                let refused = screen.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
-                let free = screen.map(|(f, _)| f);
                 let caps = match a.name.as_str() {
-                    "models" => self.caps_for(&view, None).await,
+                    "models" => self.caps_for(&view).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
-                        Some(m) if m.chain.is_some() => self.caps_for(&view, free.as_deref()).await,
+                        Some(m) if m.chain.is_some() => self.caps_for(&view).await,
                         Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
-                            self.caps_for_spec(m.spec.as_ref(), false, free.as_deref()).await
+                            self.caps_for_spec(m.spec.as_ref(), false).await
                         }
                         _ => Caps::Unchecked,
                     },
                     _ => Caps::Unchecked,
                 };
-                let full_caps = caps.clone();
-                let caps = match &free {
-                    Some(free) => only_providers(caps, free),
-                    None => caps,
-                };
                 let mut eff = view.base_json(&caps);
-                if free.is_some() {
-                    let mut whole = view.models_json(&full_caps);
-                    eff["models"]["worker"] = whole["worker"].take();
-                }
                 if matches!(a.name.as_str(), "review" | "models") {
-                    self.choose_reviewers(&ctx.caller(), &mut eff, &caps, &full_caps, free.as_deref()).await;
+                    self.choose_reviewers(&ctx.caller(), &mut eff, &caps).await;
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
@@ -650,7 +630,7 @@ impl Wf {
                         && out["model"]["chain"].is_null()
                         && let (Some(driver), Some(pool)) =
                             (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
-                        && self.pool_has_other_driver(pool, driver, free.as_deref()).await
+                        && self.pool_has_other_driver(pool, driver).await
                     {
                         out["model"]["modelSelection"] = json!({
                             "pool": pool,
@@ -658,19 +638,14 @@ impl Wf {
                             "pick": format!("wf.pick({{ pool: {pool:?}, avoidDriver: {driver:?} }}) gives the modelSelection"),
                         });
                     }
-                }
-                if let Some(free) = &free {
-                    hold_to_credential_free(&mut out["model"], free, &refused, &full_caps);
                     let sel = out["model"]["modelSelection"].clone();
                     if let Some(pool) = sel["pool"].as_str()
-                        && let Err(e) = self
-                            .could_pick(pool, sel["avoidDriver"].as_str(), sel["avoidFamily"].as_str(), Some(free))
-                            .await
+                        && let Err(e) =
+                            self.could_pick(pool, sel["avoidDriver"].as_str(), sel["avoidFamily"].as_str()).await
                     {
                         out["model"]["modelSelection"] = Value::Null;
                         out["model"]["problem"] = json!(format!("{e:#}"));
                     }
-                    out["reviewerInstances"] = json!(free);
                 }
                 if profiled {
                     out["profile"] = active.as_ref().map_or(Value::Null, slots::ActiveProfile::to_json);
@@ -706,144 +681,6 @@ impl Wf {
                 Ok(hit)
             }
             other => bail!("wf has no method {other}"),
-        }
-    }
-}
-
-fn within(mut caps: Value, only: Option<&[String]>) -> Value {
-    if let (Some(free), Some(providers)) = (only, caps["providers"].as_array_mut()) {
-        providers.retain(|p| p["providerInstanceId"].as_str().is_some_and(|id| free.iter().any(|f| f == id)));
-    }
-    caps
-}
-
-fn only_providers(caps: Caps, free: &[String]) -> Caps {
-    match caps {
-        Caps::Got(c) => Caps::Got(within(c, Some(free))),
-        other => other,
-    }
-}
-
-fn hold_to_credential_free(
-    model: &mut Value,
-    free: &[String],
-    refused: &std::collections::BTreeMap<String, String>,
-    full_caps: &Caps,
-) {
-    if model["chain"].is_array() {
-        name_credentialed_candidates(model, free, refused, full_caps);
-    }
-    let sel = model["modelSelection"].clone();
-    if sel["pool"].is_string() {
-        model["modelSelection"]["reviewer"] = json!(true);
-        if let Some(pick) = sel["pick"].as_str().and_then(|p| p.split_once(" })")) {
-            model["modelSelection"]["pick"] = json!(format!("{}, reviewer: true }}){}", pick.0, pick.1));
-        }
-        return;
-    }
-    if let Some(id) = sel["instanceId"].as_str() {
-        if !free.iter().any(|f| f == id) {
-            model["modelSelection"] = Value::Null;
-            model["problem"] = json!(match refused.get(id) {
-                Some(why) => format!(
-                    "{id} cannot run a review thread without GitHub credentials: {why}; {}",
-                    crate::reviewer_env::SETUP_HINT
-                ),
-                None => format!("{id} runs with GitHub credentials; {}", crate::reviewer_env::SETUP_HINT),
-            });
-        }
-        return;
-    }
-    let Some(name) = model["spec"]["model"].as_str().map(String::from) else { return };
-    let offers = full_caps.get().map(|c| slots::model_offers(c, &name, None)).unwrap_or_default();
-    if !offers.is_empty() && model["chain"].is_null() {
-        let why: Vec<String> =
-            offers.iter().filter_map(|(id, _)| refused.get(id).map(|why| format!("{id}: {why}"))).collect();
-        let why = if why.is_empty() { String::new() } else { format!(" ({})", why.join("; ")) };
-        model["modelSelection"] = Value::Null;
-        model["problem"] = json!(format!(
-            "every T3 provider instance that runs {name} has GitHub credentials{why}; {}",
-            crate::reviewer_env::SETUP_HINT
-        ));
-    }
-}
-
-fn name_credentialed_candidates(
-    model: &mut Value,
-    free: &[String],
-    refused: &std::collections::BTreeMap<String, String>,
-    full_caps: &Caps,
-) {
-    let Some(caps) = full_caps.get() else { return };
-    let free_caps = within(caps.clone(), Some(free));
-    let held = |spec: &Value| {
-        let spec = spec.as_object().filter(|s| !s.contains_key("pool"))?;
-        let name = spec.get("model").and_then(Value::as_str)?;
-        let mut what = name.to_string();
-        if let Some(e) = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) {
-            what.push_str(&format!(" at effort {e}"));
-        }
-        let runnable = slots::check_model(spec, &free_caps).is_some() && slots::check_model(spec, caps).is_none();
-        let unpinned = || {
-            let mut s = spec.clone();
-            s.remove("provider");
-            slots::check_model(&s, &free_caps).is_none()
-        };
-        let provider = spec.get("provider").and_then(Value::as_str).filter(|p| !p.is_empty());
-        let effort = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty());
-        let reasons: Vec<String> = slots::model_offers(caps, name, provider)
-            .iter()
-            .filter(|(_, entry)| effort.is_none_or(|e| slots::offers_effort(entry, e)))
-            .filter_map(|(id, _)| refused.get(id).map(|why| format!("{id}: {why}")))
-            .collect();
-        let creds = if reasons.is_empty() {
-            "has GitHub credentials".to_string()
-        } else {
-            format!("has GitHub credentials ({})", reasons.join("; "))
-        };
-        runnable.then(|| match provider {
-            Some(p) if unpinned() => format!(
-                "every T3 provider instance that matches provider {p} and runs {what} {creds}; \
-                 name a credential-free instance as its provider, or drop the provider"
-            ),
-            Some(p) => format!("every T3 provider instance that matches provider {p} and runs {what} {creds}"),
-            None => format!("every T3 provider instance that runs {what} {creds}"),
-        })
-    };
-    let mut any = false;
-    for c in model["chain"].as_array_mut().into_iter().flatten() {
-        if c["problem"].is_string()
-            && let Some(why) = held(&c["spec"])
-        {
-            c["problem"] = json!(why);
-            any = true;
-        }
-    }
-    if !any {
-        return;
-    }
-    let chain = model["chain"].clone();
-    let mut skipped = Vec::new();
-    for s in model["skipped"].as_array_mut().into_iter().flatten() {
-        let i = s["index"].as_u64().unwrap_or_default() as usize;
-        if let Some(why) = chain[i]["problem"].as_str() {
-            s["reason"] = json!(why);
-        }
-        skipped.push(format!("[{i}] {}: {}", slots::spec_label(&s["spec"]), s["reason"].as_str().unwrap_or_default()));
-    }
-    let skipped = skipped.join("; ");
-    match model["chosen"].as_u64() {
-        Some(i) => {
-            let mut reason = format!("chose [{i}] {}", slots::spec_label(&chain[i as usize]["spec"]));
-            if !skipped.is_empty() {
-                reason.push_str(&format!("; skipped {skipped}"));
-            }
-            model["reason"] = json!(reason);
-        }
-        None => {
-            model["reason"] = json!(format!("skipped {skipped}"));
-            model["problem"] =
-                json!(format!("no reviewer candidate can run: {skipped}; {}", crate::reviewer_env::SETUP_HINT));
         }
     }
 }

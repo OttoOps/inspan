@@ -746,8 +746,6 @@ pub struct PickRecord {
     pub thread: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reviewer: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

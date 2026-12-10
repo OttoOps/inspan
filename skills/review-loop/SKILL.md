@@ -95,9 +95,8 @@ Take the spec from the first source that applies:
    ```
 
    When the call fails (no `execute` tool and no `inspan` on `PATH`, the
-   service is down, or it throws), that is the blocker: report why, name
-   `inspan github-app reviewer-env` as the fix, and stop (see **No GitHub
-   credentials** below). Otherwise its `model` is the reviewer model slot:
+   service is down, or it throws), that is the blocker: report why and
+   stop. Otherwise its `model` is the reviewer model slot:
    - `null`: the built-in default.
    - a `problem` on it, or a `modelSelection` of `null`: the reviewer
      cannot run as configured. Report the `problem` as the blocker and
@@ -108,9 +107,9 @@ Take the spec from the first source that applies:
    - `modelSelection` is `{ pool, pick }`: the spec names the pool, not an
      instance. Each reviewer you launch (both round 1 reviewers of a
      larger change, and every later round) gets its own pick just before
-     its `delegate_task`: `await wf.pick({ pool, avoidDriver, avoidFamily, reviewer })`,
-     passing `avoidDriver`, `avoidFamily` and `reviewer` only when the
-     selection carries them. Launch on the
+     its `delegate_task`: `await wf.pick({ pool, avoidDriver, avoidFamily })`,
+     passing `avoidDriver` and `avoidFamily` only when the selection
+     carries them. Launch on the
      pick's `instanceId`, `model` and `effort`, and once the reviewer
      starts, report its thread with
      `await wf.picked({ pick: <the pick's pick>, thread: "<childThreadId>" })`,
@@ -139,28 +138,13 @@ To pick a reviewer per kind of work, set it in inspan, not here: the
 inspan-workflow's slots guide) choose the model and `args` by the changed
 paths.
 
-**No GitHub credentials.** A reviewer runs with none: no personal `gh`
-login, no git credential helper, no `GH_TOKEN`. In T3 that comes from the
-provider instance it launches on, whose environment
-`inspan github-app reviewer-env` prints. The `review` slot's
-`reviewerInstances` lists the instances whose environment holds no
-credential. Look the slot up (as in 2) again just before every
-`delegate_task`, each reviewer of each round, even when the arguments or
-the caller named the reviewer: an instance's environment can change
-between rounds. The reviewer's provider must be in that call's list. In T3, a provider outside
-it, an empty list, a slot result without the list, or a slot call that
-fails is the blocker, naming `inspan github-app reviewer-env` as the fix:
-do not fall back to the built-in default there. In the reviewer, `gh`
-reads a repository with a read-only App token.
-
 Bind the spec (each pick, for a pool) to the live catalog with
 `orchestrator_capabilities`:
 
 - **Provider** matches a `providerInstanceId` exactly, whether it came
   from the arguments, the slot or a pick. Only the built-in default's
-  `codex` may fall back to a `driverKind`: with no instance of that id, or
-  when that instance is not in `reviewerInstances`, take the first enabled
-  `codex`-driver instance in `reviewerInstances` that lists the model.
+  `codex` may fall back to a `driverKind`: with no instance of that id,
+  take the first enabled `codex`-driver instance that lists the model.
 - **Model** is an exact id. Pass `search: <id>` when the short list lacks
   it.
 - **Effort**, when the spec has one, goes on the model's effort option,
@@ -244,18 +228,14 @@ If T3 tools are not listed, try one direct capability call. Outside T3
 there is no catalog, so the spec's ids are used as they are. Then:
 
 - **Your own provider:** a native subagent on that model and effort. Keep
-  its ID for later rounds. A native subagent keeps your GitHub credentials;
-  say so in the report.
+  its ID for later rounds.
 - **Claude reviewer in Claude Code:** the Agent tool with the model as its
   `model` alias (`opus`, `sonnet`, `haiku`, `fable`) and the spec's
   `effort`. Keep its ID for later rounds. A model with no alias has no
-  route here. It keeps your GitHub credentials; say so in the report.
-- **Codex reviewer:** `inspan github-app reviewer-env -- codex exec -m
-  <model> -s workspace-write -c model_reasoning_effort=<effort>` from the
-  repo root, with the brief as its prompt, so it runs with no GitHub
-  credentials. `reviewer-env` also pins the variables in Codex's
-  `shell_environment_policy`, so its shell commands keep them. When `reviewer-env` fails, it starts nothing: report it as
-  the blocker. `workspace-write` lets it write probes to a temp directory;
+  route here.
+- **Codex reviewer:** `codex exec -m <model> -s workspace-write -c
+  model_reasoning_effort=<effort>` from the repo root, with the brief as
+  its prompt. `workspace-write` lets it write probes to a temp directory;
   the brief's "Review only" line keeps it out of the repo. Later rounds are
   fresh runs that carry the ledger.
 - Any other provider, or no route at all: report the blocker. Do not
