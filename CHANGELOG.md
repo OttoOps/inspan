@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.67.0](https://github.com/OttoOps/inspan/compare/v0.66.0...v0.67.0) - 2026-12-10
+
+### Added
+
+- *(board)* edit repo overrides in Settings
+- *(board)* set and clear repo overrides
+
+### Fixed
+
+- *(board)* truncate Needs-you answers before +N
+- *(board)* state the review extension's conditions
+- *(board)* refuse a write raced by an outside edit
+- *(board)* run delivery checks off async workers
+- *(board)* catch outside edits in override revs
+- *(board)* check delivery in the written snapshot
+- *(board)* refuse malformed override keys
+- *(board)* serialize delivery override checks
+- *(board)* tighten repo override conflicts
+- *(board)* harden repo override edits
+
+### Other
+
+- *(review)* explain the +2 review round extension
+
 ## [0.66.0](https://github.com/OttoOps/inspan/compare/v0.65.2...v0.66.0) - 2026-12-10
 
 ### Added
