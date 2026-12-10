@@ -151,12 +151,10 @@ test.describe("desktop", () => {
     await row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true }).click();
     await row(page, "th-gizmo-30").getByRole("button", { name: "Resume gizmo#30" }).click();
     await row(page, "pending:ledger#41").getByRole("button", { name: "Retry the launch of ledger#41" }).click();
+    await expect
+      .poll(() => posts)
+      .toEqual(["POST /api/links/th-widgets-12/pause {}", "POST /api/links/th-gizmo-30/resume {}", 'POST /api/pending/ledger%2341/retry {"launchId":"L41"}']);
     await expect(ix.getByRole("status")).toHaveText("Launching ledger#41 again.");
-    expect(posts).toEqual([
-      "POST /api/links/th-widgets-12/pause {}",
-      "POST /api/links/th-gizmo-30/resume {}",
-      'POST /api/pending/ledger%2341/retry {"launchId":"L41"}',
-    ]);
   });
 
   test("expands a collapsed Needs you and focuses the card a row jumps to", async ({ page }) => {
