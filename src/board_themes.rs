@@ -7,9 +7,12 @@ use sha2::{Digest, Sha256};
 use crate::contexts::name_order;
 use crate::store::LayoutRow;
 use crate::theme::builtins::{BUILTIN_IDS, BUILTIN_THEMES, DEFAULT_THEME_ID, EXACT_BUILTINS, builtin_theme};
+use crate::theme::lossy;
 use crate::theme::resolve::{Refusal, Rejected, ResolvedTheme, check_theme};
 use crate::theme::roles::{Appearance, Palette};
-use crate::theme::schema::{MODE_IDS, Problem, THEME_VERSION, ThemeFile, validate_theme_file, validate_theme_id};
+use crate::theme::schema::{
+    MODE_IDS, Problem, TEXT_FIELDS, THEME_VERSION, ThemeFile, validate_theme_file, validate_theme_id,
+};
 use crate::theme::theme_css;
 use crate::wf::Wf;
 
@@ -170,7 +173,7 @@ fn read_theme(row: &LayoutRow) -> Option<StoredTheme> {
         return None;
     }
     let raw: Value = serde_json::from_str(&row.data).ok()?;
-    let file = match validate_theme_file(&raw) {
+    let file = match validate_theme_file(&raw, &[]) {
         Ok(file) if validate_theme_id(&row.id, &BUILTIN_IDS).is_none() => file,
         _ => return None,
     };
@@ -190,7 +193,7 @@ fn resolved(rows: &[LayoutRow], id: &str) -> Option<ResolvedTheme> {
     }
     let row = rows.iter().find(|r| r.kind == THEME && r.id == id)?;
     let raw: Value = serde_json::from_str(&row.data).ok()?;
-    check_theme(id, &raw, &BUILTIN_IDS).ok().map(|c| c.theme)
+    check_theme(id, &raw, &[], &BUILTIN_IDS).ok().map(|c| c.theme)
 }
 
 fn exists(rows: &[LayoutRow], id: &str) -> bool {
@@ -277,8 +280,9 @@ impl Wf {
         if raw.len() > MAX_BODY_BYTES {
             return Err(invalid(format!("a theme request body is at most {MAX_BODY_BYTES} bytes")));
         }
-        let value: Value = serde_json::from_slice(raw).map_err(|e| invalid(format!("bad request body: {e}")))?;
-        let file = match check_theme(id, &value, &BUILTIN_IDS) {
+        let body = lossy::from_slice(raw, |p| TEXT_FIELDS.contains(&p))
+            .map_err(|e| invalid(format!("bad request body: {e}")))?;
+        let file = match check_theme(id, &body.value, &body.lone_surrogates, &BUILTIN_IDS) {
             Ok(checked) => checked.file,
             Err(Rejected { problems, refusals }) => return Err(refused(problems, refusals)),
         };

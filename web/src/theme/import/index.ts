@@ -149,8 +149,6 @@ export function importTheme(text: string, options: ImportOptions): ImportResult 
   if (format === "board") {
     const parsed = validateThemeFile(options.name === undefined ? raw : { ...raw, name: options.name });
     if (!parsed.ok) return refuse(format, parsed.problems);
-    const broken = ([["name", parsed.value.name], ["source.label", parsed.value.source?.label ?? ""]] as const).find(([, v]) => /\p{Cs}/u.test(v));
-    if (broken) return refuse(format, [{ path: broken[0], message: "has a broken character (an unpaired surrogate)" }]);
     file = parsed.value;
   } else {
     const mapped = map(format, raw);

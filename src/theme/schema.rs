@@ -10,6 +10,8 @@ pub const THEME_VERSION: u32 = 1;
 pub const ID_MAX: usize = 48;
 pub const NAME_MAX: usize = 48;
 pub const LABEL_MAX: usize = 120;
+pub const ILL_FORMED: &str = "has a broken character (an unpaired surrogate)";
+pub const TEXT_FIELDS: [&str; 2] = ["/name", "/source/label"];
 pub const MODE_IDS: [&str; 4] = ["system", "light", "dark", "t3-code"];
 pub const SOURCE_KINDS: [&str; 8] = ["custom", "board", "vscode", "openvsx", "base16", "base24", "t3-code", "ai"];
 
@@ -176,7 +178,8 @@ fn reads(canvas: &str) -> Appearance {
     if parse_color(canvas).is_some_and(is_dark_canvas) { Appearance::Dark } else { Appearance::Light }
 }
 
-pub fn validate_theme_file(raw: &Value) -> Result<ThemeFile, Vec<Problem>> {
+pub fn validate_theme_file(raw: &Value, lone_surrogates: &[String]) -> Result<ThemeFile, Vec<Problem>> {
+    let ill_formed = |pointer: &str| lone_surrogates.iter().any(|p| p == pointer);
     let mut problems = Vec::new();
     let Some(obj) = raw.as_object() else {
         return Err(vec![problem("", "a theme must be a JSON object")]);
@@ -193,6 +196,8 @@ pub fn validate_theme_file(raw: &Value) -> Result<ThemeFile, Vec<Problem>> {
     let name = obj.get("name").and_then(Value::as_str).map(js_trim).unwrap_or("");
     if !(1..=NAME_MAX).contains(&js_len(name)) {
         problems.push(problem("name", format!("must be 1 to {NAME_MAX} characters")));
+    } else if ill_formed("/name") {
+        problems.push(problem("name", ILL_FORMED));
     }
     let appearance = obj.get("appearance").and_then(Value::as_str).and_then(Appearance::parse);
     if appearance.is_none() {
@@ -244,6 +249,8 @@ pub fn validate_theme_file(raw: &Value) -> Result<ThemeFile, Vec<Problem>> {
                 let label = map.get("label");
                 if label.is_some_and(|l| l.as_str().is_none_or(|s| !(1..=LABEL_MAX).contains(&js_len(s)))) {
                     problems.push(problem("source.label", format!("must be 1 to {LABEL_MAX} characters")));
+                } else if ill_formed("/source/label") {
+                    problems.push(problem("source.label", ILL_FORMED));
                 }
                 source = Some(ThemeSource {
                     kind: kind.unwrap_or_default().to_string(),
