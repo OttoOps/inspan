@@ -250,9 +250,49 @@ describe("Update now", () => {
     });
     const { user, pop, emit } = await confirm({ startUpdate });
     await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
-    expect(pop).toHaveTextContent("The update did not start: The board could not reach inspan.");
+    expect(pop).toHaveTextContent("The board lost the service's reply, so it cannot tell whether the update started.");
+    expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
     await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
     expect(pop).toHaveTextContent("Downloading 0.36.0 and checking it.");
+  });
+
+  it("shows a fast failure after a lost reply, but not the record from before the click", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw new ApiError("network", "The board could not reach inspan.");
+    });
+    const user = userEvent.setup();
+    const { emit } = renderPops(memoryStorage(), { startUpdate });
+    await emit({ update: { ...offer, progress: progress({ id: "old", stage: "failed", error: "old failure" }) } });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    await user.click(screen.getByRole("button", { name: "Update now" }));
+    await user.click(screen.getByRole("button", { name: "Update and restart" }));
+    const pop = screen.getByRole("group", { name: "inspan update" });
+    expect(pop).not.toHaveTextContent("old failure");
+    await emit({ update: { ...offer, progress: progress({ id: "u9", stage: "failed", error: "checksum mismatch", at: "2026-12-10T10:05:00Z" }) } });
+    expect(pop).toHaveTextContent("The update failed: checksum mismatch.");
+  });
+
+  it("moves to a newer attempt when the one it watched was replaced", async () => {
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, progress: progress({ id: "u1", stage: "restarting" }) } });
+    await emit({ update: { ...offer, progress: progress({ id: "u2", stage: "failed", error: "checksum mismatch", at: "2026-12-10T10:05:00Z" }) } });
+    expect(screen.getByRole("button", { name: "Update to 0.36.0 failed" })).toBeInTheDocument();
+  });
+
+  it("drops the progress once the reloaded board runs the new version", async () => {
+    const { emit } = renderPops();
+    await emit({ version: "0.36.0", update: { progress: progress({ stage: "restarting" }) } });
+    expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+    await emit({ version: "0.36.0", update: { progress: progress({ stage: "done" }) } });
+    expect(screen.queryByRole("button", { name: /Update|Reload/ })).toBeNull();
+  });
+
+  it("honours a hidden version once another browser's update of it fails", async () => {
+    const { emit } = renderPops(memoryStorage({ [UPDATE_HIDDEN_KEY]: "0.36.0" }));
+    await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+    await emit({ update: { ...offer, progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
+    expect(screen.queryByRole("button", { name: /Update/ })).toBeNull();
   });
 
   it("goes back to the offer from a running terminal update", async () => {
@@ -283,6 +323,7 @@ describe("Update now", () => {
     const now = screen.getByRole("group", { name: "inspan update" });
     expect(now).toHaveTextContent("The update failed: service did not come back. Inspan 0.35.0 keeps running.");
     expect(within(now).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
+    expect(within(now).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", offer.notes);
     expect(screen.getByRole("button", { name: "Update to 0.36.0 failed" })).toBeInTheDocument();
   });
 

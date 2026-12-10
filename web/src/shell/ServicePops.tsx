@@ -35,7 +35,7 @@ type Phase =
   | { kind: "offer" }
   | { kind: "confirm" }
   | { kind: "sending" }
-  | { kind: "follow"; id: string | null; first: UpdateProgress | null }
+  | { kind: "follow"; id: string | null; first: UpdateProgress | null; before: string | null; mine: boolean; lost?: boolean }
   | { kind: "manual" }
   | { kind: "error"; message: string; reload?: boolean };
 
@@ -48,7 +48,7 @@ const STEPS: readonly [UpdateStage, string][] = [
   ["done", "Done"],
 ];
 
-function stageLine(p: UpdateProgress, to: string, from: string, offline: boolean): string {
+function stageLine(p: UpdateProgress, to: string, from: string, now: string | null, offline: boolean): string {
   switch (p.stage) {
     case "started":
       return `Starting the update to ${to}.`;
@@ -57,7 +57,7 @@ function stageLine(p: UpdateProgress, to: string, from: string, offline: boolean
     case "restarting":
       return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
     case "done":
-      return p.error ? `Inspan now runs ${to}, but the workflow skills did not sync: ${p.error}` : `Inspan now runs ${to}.`;
+      return p.error ? `Inspan now runs ${now || to}, but the workflow skills did not sync: ${p.error}` : `Inspan now runs ${now || to}.`;
     case "failed":
       return `The update failed: ${p.error ?? "no reason given"}. Inspan ${p.from || from} keeps running.`;
   }
@@ -79,14 +79,17 @@ function Steps({ stage }: { stage: UpdateStage }) {
   );
 }
 
-function refusedPhase(e: unknown): Phase {
+const newer = (a: UpdateProgress, b: UpdateProgress) => Date.parse(a.at) > Date.parse(b.at);
+
+function refusedPhase(e: unknown, before: string | null): Phase {
   if (!isApiError(e)) return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+  if (e.kind === "network") return { kind: "follow", id: null, first: null, before, mine: true, lost: true };
   if (e.kind === "csrf") return { kind: "error", message: "the service restarted since this page loaded. Reload the page, then try again.", reload: true };
   const r = updateRefusal(e.status, e.data, e.message);
   if (r.kind === "manual") return { kind: "manual" };
   if (r.kind === "error") return { kind: "error", message: r.message };
   const running = r.progress && !updateFinished(r.progress) ? r.progress : null;
-  return { kind: "follow", id: running?.id ?? null, first: running };
+  return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress?.id ?? before, mine: true };
 }
 
 export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
@@ -117,14 +120,14 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   let followed: UpdateProgress | null = null;
   if (phase.kind === "follow") {
     const cur = phase.first;
-    const free = phase.id === null || (cur !== null && updateFinished(cur));
-    const next = live && (live.id === phase.id || (free && !updateFinished(live))) ? live : null;
+    const next = live && (live.id === phase.id || (cur ? live.id !== cur.id && newer(live, cur) : live.id !== phase.before)) ? live : null;
     if (next && (next.id !== cur?.id || next.stage !== cur.stage || next.at !== cur.at || next.error !== cur.error)) {
-      setPhase({ kind: "follow", id: next.id, first: next });
+      const mine = phase.mine && (phase.id === null || next.id === phase.id);
+      setPhase({ ...phase, id: next.id, first: next, mine, lost: false });
     }
     followed = next ?? cur;
   } else if (phase.kind !== "confirm" && phase.kind !== "sending" && live && !updateFinished(live)) {
-    setPhase({ kind: "follow", id: live.id, first: live });
+    setPhase({ kind: "follow", id: live.id, first: live, before: null, mine: false });
     followed = live;
   }
   const progress = followed;
@@ -132,9 +135,22 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   const inFlight = busy || (progress !== null && !updateFinished(progress));
 
   const found = auth ? null : updateView(service?.update, running, page, hidden);
+  const lastOffer = useRef<UpdateOffer | null>(null);
+  if (found?.kind === "offer") lastOffer.current = found;
+  const keep =
+    progress !== null &&
+    phase.kind === "follow" &&
+    progress.stage !== "done" &&
+    (phase.mine || !updateFinished(progress) || !hidden || progress.to !== hidden);
   const tracked: UpdateView | null =
-    !auth && progress && phase.kind === "follow"
-      ? { kind: "offer", current: progress.from || running || "", latest: progress.to ?? "", command: "inspan update", notes: null }
+    !auth && progress && keep
+      ? {
+          kind: "offer",
+          current: progress.from || running || "",
+          latest: progress.to ?? "",
+          command: lastOffer.current?.command ?? "inspan update",
+          notes: lastOffer.current?.notes ?? null,
+        }
       : null;
   const view = found ?? tracked;
   const offer = view?.kind === "offer" ? view : null;
@@ -144,7 +160,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
 
   const failed = progress?.stage === "failed";
   const to = progress?.to || latest || "the latest release";
-  const line = progress ? stageLine(progress, to, offer?.current ?? "", offline) : "";
+  const line = progress ? stageLine(progress, to, offer?.current ?? "", running, offline) : "";
   const label = !view
     ? ""
     : view.kind === "reload"
@@ -207,12 +223,13 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   };
 
   const start = async () => {
+    const before = live?.id ?? null;
     setPhase({ kind: "sending" });
     try {
       const started = await store.settings.startUpdate();
-      setPhase({ kind: "follow", id: started.progress.id, first: started.progress });
+      setPhase({ kind: "follow", id: started.progress.id, first: started.progress, before, mine: true });
     } catch (e) {
-      setPhase(isApiError(e) && e.kind === "auth" ? { kind: "offer" } : refusedPhase(e));
+      setPhase(isApiError(e) && e.kind === "auth" ? { kind: "offer" } : refusedPhase(e, before));
     }
   };
 
@@ -301,6 +318,19 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           {progress.note ? <p className="upd-note">{progress.note}</p> : null}
           {progress.stage === "done" ? null : <p className="upd-note">The board reconnects by itself once the service restarts.</p>}
           {notes ? <div className="pop-row">{notes}</div> : null}
+        </>
+      );
+    }
+    if (busy && phase.kind === "follow" && phase.lost) {
+      return (
+        <>
+          <p className="upd-now" data-focus="" tabIndex={-1}>
+            The board lost the service&apos;s reply, so it cannot tell whether the update started. If it did, its progress shows here.
+          </p>
+          {fallback("Otherwise, run this in a terminal:")}
+          <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "offer" })}>
+            Back
+          </button>
         </>
       );
     }
