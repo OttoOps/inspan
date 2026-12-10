@@ -1749,7 +1749,7 @@ describe("Needs you pane", () => {
       expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
       noCode(c);
       await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
-      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words"]);
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card"]);
       await user.keyboard("{Escape}");
       await tick(31 * 60_000);
       expect(within(c).getByText("Idle 1h 1m · 2 nudges unanswered")).toBeInTheDocument();
