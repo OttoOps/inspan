@@ -54,23 +54,25 @@ test.afterEach(async ({}, testInfo) => {
   expect(seen).toEqual([]);
 });
 
+type Sent = { method: string; path: string; body: unknown }[];
+const record = (sent: Sent, req: Request) => sent.push({ method: req.method(), path: new URL(req.url()).pathname, body: req.postDataJSON() });
+
 async function serve(page: Page) {
-  const sent: { method: string; path: string; body: unknown }[] = [];
-  const record = (req: Request) => sent.push({ method: req.method(), path: new URL(req.url()).pathname, body: req.postDataJSON() });
+  const sent: Sent = [];
   await serveBoard(page, boardState());
   await page.route(/\/api\/models(\/\w+)?$/, (route) => {
     if (route.request().method() === "GET") return route.fulfill({ status: 200, json: MODELS });
-    record(route.request());
+    record(sent, route.request());
     return route.fulfill({ status: 200, json: { ...MODELS, ticket: { ...MODELS.ticket, effort: "low", source: "user" } } });
   });
   await page.route(/\/api\/settings$/, (route) => {
     if (route.request().method() === "GET") return route.fulfill({ status: 200, json: SETTINGS });
-    record(route.request());
+    record(sent, route.request());
     return route.fulfill({ status: 200, json: { revision: "r2", restart: ["maxConcurrentRuns"], warnings: [] } });
   });
   await page.route(/\/api\/settings\/pools$/, (route) => route.fulfill({ status: 200, json: { pools: [] } }));
   await page.route(/\/api\/settings\/workflow(\/\w+)?$/, (route) => {
-    if (route.request().method() !== "GET") record(route.request());
+    if (route.request().method() !== "GET") record(sent, route.request());
     return route.fulfill({ status: 200, json: WORKFLOW });
   });
   return sent;
@@ -144,6 +146,47 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
   await page.keyboard.press("Escape");
   await expect(dlg).toBeHidden();
   await expect(open).toBeFocused();
+});
+
+test("adds a per-repo override from Settings > Workflow", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const withRepos = {
+    ...WORKFLOW,
+    modelsRev: 4,
+    modelsSession: "s1",
+    repoOverrides: [{ slot: "passes", source: ".inspan.json", layer: "repo", title: "widgets", repo: "acme/widgets", line: "passes: sol-loop [.inspan.json]" }],
+    shadowedOverrides: [],
+    userRepos: [{ key: "acme/gizmo", value: { passes: "code-review" }, errors: [{ slot: "passes", error: 'workflow.json.repos["acme/gizmo"].passes: must be a list' }] }],
+    repoChoices: [
+      { key: "acme/widgets", title: "widgets", kind: "project" },
+      { key: "acme/gadgets", title: null, kind: "ticket" },
+    ],
+  };
+  await page.route(/\/api\/settings\/workflow$/, (route) => route.fulfill({ status: 200, json: withRepos }));
+  await page.route(/\/api\/settings\/workflow\/repos\/\w+$/, (route) => {
+    record(sent, route.request());
+    return route.fulfill({ status: 200, json: { ...withRepos, modelsRev: 5 } });
+  });
+  await page.goto("./");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await section(page, isMobile, "Workflow", "workflow");
+  const passes = dlg.getByRole("region", { name: "Passes" });
+  await passes.getByText("Per-repo overrides (2)").click();
+  await expect(passes.getByText('workflow.json.repos["acme/gizmo"].passes: must be a list')).toBeVisible();
+  await expect(passes.getByText(".inspan.json (read-only)")).toBeVisible();
+  await passes.getByRole("button", { name: "Add override" }).click();
+  const editor = passes.getByRole("group", { name: "Add a repository override" });
+  await editor.getByRole("combobox", { name: "Repository" }).selectOption("acme/gadgets");
+  await editor.getByRole("combobox", { name: "Pass to add" }).selectOption("sol-loop");
+  await editor.getByRole("button", { name: "Add pass" }).click();
+  await editor.getByRole("button", { name: "Save override" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/repos/passes")).toEqual({
+    method: "PUT",
+    path: "/api/settings/workflow/repos/passes",
+    body: { repo: "acme/gadgets", value: ["sol-loop"], rev: 4 },
+  });
+  await expect(passes.getByText("Saved the passes override for acme/gadgets.")).toBeVisible();
 });
 
 test("asks before discarding unsaved settings", async ({ page, isMobile }) => {

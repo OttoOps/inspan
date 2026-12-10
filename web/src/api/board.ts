@@ -350,6 +350,8 @@ export interface BoardApi {
   putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
   startUpdate(): Promise<UpdateStarted>;
+  putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number): Promise<JsonValue>;
+  clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number): Promise<JsonValue>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -406,5 +408,7 @@ export function createBoardApi(http: HttpClient): BoardApi {
     putWorkflowSlot: (slot, value) => http.request<JsonValue>("PUT", `/api/settings/workflow/${slot}`, { body: { value } }),
     clearWorkflowSlot: (slot) => http.request<JsonValue>("DELETE", `/api/settings/workflow/${slot}`),
     startUpdate: () => http.request<UpdateStarted>("POST", "/api/update", { body: {} }),
+    putRepoOverride: (slot, repo, value, rev) => http.request<JsonValue>("PUT", `/api/settings/workflow/repos/${slot}`, { body: { repo, value, rev } }),
+    clearRepoOverride: (slot, repo, rev) => http.request<JsonValue>("DELETE", `/api/settings/workflow/repos/${slot}`, { body: { repo, rev } }),
   };
 }

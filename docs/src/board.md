@@ -879,7 +879,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config the reviewer model `models.reviewer` and the review arguments `review.args`, each with its own Save and Clear |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config the reviewer model `models.reviewer` and the review arguments `review.args`, each with its own Save and Clear, and per-repository overrides of each under `repos` |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
@@ -937,10 +937,38 @@ The skill lists hold the skills installed for your user, under
 `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`,
 `~/.gemini/config/skills` and enabled plugins. **Clear** takes the key out of
 the file, so the slot's default applies again, as
-`printf '{}\n' | inspan setup write --unset <slot>` does. Under each section,
-the board lists each project whose `.inspan.json` or `AGENTS.md` sets
-that slot, which wins over the user setting for that project, along with any
-problem in that file's setting.
+`printf '{}\n' | inspan setup write --unset <slot>` does.
+
+**Per-repo overrides (n)**, under each section and under Reviewer model and
+Review arguments, lists the repositories that set that slot apart from the
+user setting, as a fold you open. Each row names its repository (the T3
+project's title and the key, when a project has that origin) and its layer:
+
+- **your repo override** is an entry under `repos` in `workflow.json`
+  ([per-repository overrides](config.md#the-workflow-config)), which beats
+  every other layer for its repository. It has **Edit** and **Remove**.
+  Remove takes the slot out of the entry, and an entry left empty is removed
+  whole. An entry the workflow config checks refuse shows the checker's
+  message in red in place of its value, with Edit, so you can fix it there.
+- `.inspan.json` or `AGENTS.md` is the repository's own setting, read-only
+  here, with any problem in that file's setting. When your repo override
+  hides it, the row says **Overridden by your repo override** and strikes
+  through its value.
+
+**Add override** opens an editor in the fold: a **Repository** list, a
+**Setting** list (it starts on the section's slot and can pick any of them),
+and the same controls the section uses for that slot. The repository list
+holds the T3 projects with an `origin` remote, the repositories of board
+tickets, and the repositories you already have an entry for. Picking one that
+already overrides the setting loads its value. **Save override** writes
+`repos.<key>.<slot>` (`models.reviewer` for Reviewer model, `review.args` for
+Review arguments) and keeps every other key. Review arguments need the
+entry's own review skill, so add a Review override for that repository first.
+Each save names the revision of the workflow config the page last read; when
+another save has changed the file since, nothing is written, the editor says
+so and the page reloads, so you can check the overrides and save again. A
+value the checks refuse, or a skill that is not installed for that
+repository, keeps the editor open with the checker's message.
 
 **Reviewer model**, under Review, sets `models.reviewer`, the model the review
 skill runs its reviewer on. It shows with any review skill and hides while
@@ -3263,7 +3291,10 @@ model with `PUT` and `DELETE /api/models/worker`.
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
 | `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode`. `reviewer` holds `models.reviewer` the same way, with `effective` as `wf.slots` reports `models.reviewer`, and `skillDefault`, `review-loop`'s built-in reviewer from the bundled skill, or `null`. `reviewArgs` holds `review.args`: `set`, `value` (the args string or `null`), `effective` (`{args, source}` of the resolved review), `line` (`args: <args or none> [<source>]`, with ` (review off)` before the source when the user config sets `review` to `null`), and `skill`, the review skill the user config names, or `null` when it names none or turns review off |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
-| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. A project that sets `review` also gets a `reviewArgs` entry whose `line` is `args: <args or none>`, with ` (review off)` when it sets `review` to `null`. |
+| `repoOverrides` | Each project whose `AGENTS.md`, `.inspan.json` or repo override in the user config wins for one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, layer, line}`, or with `error` in place of `line` for a setting the checks refuse. `layer` is `repo` for the repository's own files and `user` for an entry under `repos` in the user config, whose `source` is `user repo override` and which adds `key`, the entry's key, and `value`, the slot as the entry has it. `slot` is `null` for a problem with the whole `.inspan.json`. A project that sets `review` also gets a `reviewArgs` entry whose `line` is `args: <args or none>`, with ` (review off)` when it sets `review` to `null`. |
+| `shadowedOverrides` | The `repo`-layer entries, shaped as in `repoOverrides` with `shadowed: true`, that a user repo override hides for the same project and slot |
+| `userRepos` | Every entry under `repos` in the user config, project or not, as `{key, value, errors}`. `errors` lists the workflow config checks the entry fails, each as `{slot, error}`; `slot` is the board slot the problem is about, or `null` for one about the whole entry |
+| `repoChoices` | The repositories an override can be added for, sorted by key: each T3 project with an `origin` remote as `{key, title, kind: "project"}`, and each other repository a board ticket's issue names as `{key, title: null, kind: "ticket"}`. `key` is the origin path: `owner/name` on GitHub, `host/path` elsewhere |
 | `projectsError` | Why T3 could not list projects, or `null` |
 | `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |
 
@@ -3286,6 +3317,22 @@ any instance that offers the model; one entry saves as a single model or pool, a
 a list. An entry the checks refuse names it as `reviewer <n>: `. Both need the
 `X-Inspan-CSRF` token and return the updated view. Any other slot name, a body
 with another key, or a value the checks refuse is a 400 that writes nothing.
+
+`PUT /api/settings/workflow/repos/<slot>` with `{"repo", "value", "rev"}`
+sets the slot in the user config's `repos` entry for `repo`, and
+`DELETE /api/settings/workflow/repos/<slot>` with `{"repo", "rev"}` takes it
+out. `repo` is the origin path, matched to a saved key ignoring case, so a
+saved `Acme/Widgets` keeps its spelling. `<slot>` and `value` are as for
+`/api/settings/workflow/<slot>`: `reviewer` writes `models.reviewer` and
+`reviewArgs` writes `review.args` in the entry, and the installed-skill check
+also counts the skills of the T3 project with that origin. `reviewArgs` needs
+the entry's own review skill and is refused when the entry names none or
+another one; its `DELETE` drops the arguments and keeps the skill. A `DELETE`
+that empties the entry removes it, and removing the last one removes `repos`.
+`rev` is the `modelsRev` the client last read. When another write has moved
+it since, the route answers 409 and writes nothing. A repository that is not
+`owner/name` or `host/path`, an unknown slot, a body with another key, or a
+value the checks refuse is a 400 that writes nothing.
 
 ## HTTP routes
 
@@ -3318,6 +3365,8 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots, `models.reviewer` and `review.args` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
 | `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check (`reviewArgs` skips the installed-skill check); keeps every other key; returns the updated view |
 | `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view. `reviewArgs` refuses it and clears through `PUT` with `args: null` |
+| `PUT /api/settings/workflow/repos/<slot>` `{repo, value, rev}` | Loopback or the Tailscale owner: set one of those slots in the user config's `repos` entry for one repository, after the same checks; 409 when `rev` is not the current `modelsRev`; returns the updated view. See [Settings API](#settings-api) |
+| `DELETE /api/settings/workflow/repos/<slot>` `{repo, rev}` | Loopback or the Tailscale owner: take that slot out of the repository's entry, removing an emptied entry; 409 when `rev` is stale; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |
