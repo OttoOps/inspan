@@ -3,7 +3,7 @@ import type { ThemeEntry } from "./picker";
 import { Wireframe } from "./Wireframe";
 
 export interface DescribeRequest {
-  id: string;
+  id: string | null;
   thread: string | null;
   link: string | null;
   at: string;
@@ -61,7 +61,7 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
   const [text, setText] = useState("");
   const id = useId();
   const root = useRef<HTMLElement>(null);
-  const stage = request ? `${request.id}:${draft?.key ?? ""}:${answer === null ? "" : "done"}` : "idle";
+  const stage = request ? `${request.id ?? request.at}:${draft?.key ?? ""}:${answer === null ? "" : "done"}` : "idle";
   useEffect(() => {
     const at = document.activeElement;
     if (at === null || at === document.body) root.current?.focus();
@@ -98,6 +98,9 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
         <div className="tp-ai-acts" key={draft ? `${draft.key}@${draft.version ?? ""}` : "wait"}>
           {draft ? (
             <>
+              <button type="button" className="pbtn quiet" disabled={busy} onClick={onStop}>
+                Stop waiting
+              </button>
               <button type="button" className="pbtn quiet" disabled={busy} onClick={() => onDiscard(draft)}>
                 Discard
               </button>

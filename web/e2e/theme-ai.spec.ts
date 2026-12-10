@@ -103,3 +103,28 @@ test("a draft that arrives with no request open shows only a quiet notice", asyn
   await expect(page.locator("article.nc").filter({ hasText: "Harbor Warm" })).toHaveCount(0);
   expect(themes.picks).toEqual([]);
 });
+
+test("discards a draft, and keeps one another browser applied in the meantime", async ({ page }) => {
+  const { themes } = await openBoard(page);
+  themes.agent = warmer;
+  await page.keyboard.press("Shift+T");
+  const dialog = page.getByRole("dialog", { name: "Themes" });
+  const box = dialog.getByRole("region", { name: "Describe a change" });
+  await describe(page, "warmer");
+  await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
+  const first = [...themes.proposals.keys()][0]!;
+  await box.getByRole("button", { name: "Discard" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Discarded the draft Dispatch Warm." })).toBeVisible();
+  expect(themes.removes).toEqual([first]);
+  expect(themes.library.has(first)).toBe(false);
+
+  await page.keyboard.press("Shift+T");
+  await describe(page, "warmer again");
+  await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
+  const second = [...themes.proposals.keys()][0]!;
+  themes.proposals.delete(second);
+  await box.getByRole("button", { name: "Discard" }).click();
+  await expect(box.getByRole("alert")).toContainText("is no longer a draft");
+  expect(themes.removes).toEqual([first]);
+  expect(themes.library.has(second)).toBe(true);
+});

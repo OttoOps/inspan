@@ -74,6 +74,10 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
       for (const [id, v] of Object.entries(seen ?? {})) {
         if (library.find((t) => t.id === id)?.version !== v) throw new ApiError("http", `the theme "${id}" changed since it was previewed; reload the themes and try again`, 412, null);
       }
+      const named = Object.values(choice).filter((id): id is string => typeof id === "string");
+      for (const id of Object.keys(seen ?? {})) {
+        if (!named.includes(id)) throw new ApiError("http", `versions names "${id}", which the pick does not`, 400, null);
+      }
       picks.push(choice);
       versions.push(seen);
       const previous = pick;
@@ -1167,7 +1171,7 @@ describe("Describe a change", () => {
     expect(within(box).getByRole("status")).toHaveTextContent(`Asked an agent in thread th-plain for “${"x".repeat(120)}…”.`);
     expect(box).toHaveFocus();
     view.rerender(<Harness themes={themes.client} painter={paint.painter} asks={[{ id: "q7", question: "Theme: x", status: "answered", answer: "The library is full." }]} />);
-    expect(within(box).getByRole("status")).toHaveTextContent("The agent in thread th-plain finished without a draft");
+    await waitFor(() => expect(within(box).getByRole("status")).toHaveTextContent("The agent in thread th-plain finished without a draft"));
     expect(within(box).getByRole("status")).toHaveTextContent(": The library is full.");
     await user.click(within(box).getByRole("button", { name: "Dismiss" }));
     expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
@@ -1218,5 +1222,114 @@ describe("Describe a change", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "more contrast{Enter}");
     expect(asks).toEqual([{ request: "more contrast", basedOn: "linen", theme: { ...builtinTheme("linen")!.file!, name: "Linen copy", source: { kind: "custom" } } }]);
     await waitFor(() => expect(within(dialog).getByRole("region", { name: "Describe a change" })).toHaveTextContent("Asked an agent for “more contrast”."));
+  });
+  it("waits on a draft from the second the request was sent, which arrived before it", async () => {
+    const { user, button, add } = setup();
+    add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:00Z"));
+    await describeChange(user, button, "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    await waitFor(() => expect(within(box).getByRole("status")).toHaveTextContent("Asked an agent for “warmer”."));
+    expect(within(box).queryByRole("button", { name: "Discard" })).toBeNull();
+  });
+
+  it("shows the draft, not a finished-without-draft message, when the answer and the draft land together", async () => {
+    const user = userEvent.setup();
+    const themes = fakeThemes(null);
+    const paint = fakePainter();
+    const view = render(<Harness themes={themes.client} painter={paint.painter} />);
+    await describeChange(user, screen.getByRole("button", { name: "Themes" }), "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    themes.add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z"));
+    view.rerender(<Harness themes={themes.client} painter={paint.painter} asks={[{ id: "q1", question: "Theme: warmer", status: "answered", answer: "Proposed Quay Warm." }]} />);
+    expect(box).not.toHaveTextContent("finished without a draft");
+    expect(await within(box).findByRole("button", { name: "Apply" })).toBeInTheDocument();
+    expect(box).not.toHaveTextContent("finished without a draft");
+  });
+
+  it("keeps a request open when its launch is waiting on T3, and shows the draft it brings", async () => {
+    const { user, button, add, client } = setup();
+    vi.mocked(client.describe).mockResolvedValueOnce({ pending: true, since: "2026-12-10T10:00:00Z" });
+    await describeChange(user, button, "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    await waitFor(() => expect(within(box).getByRole("status")).toHaveTextContent("Asked an agent for “warmer”."));
+    add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z", null));
+    await user.keyboard("{Escape}");
+    await user.click(button);
+    expect(await within(screen.getByRole("region", { name: "Describe a change" })).findByRole("button", { name: "Apply" })).toBeInTheDocument();
+  });
+
+  it("stops waiting with a draft shown and keeps the draft in the library", async () => {
+    const { user, button, add, removes } = setup();
+    add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z"));
+    await describeChange(user, button, "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    await user.click(await within(box).findByRole("button", { name: "Stop waiting" }));
+    expect(removes).toEqual([]);
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
+    expect(screen.getByText(/An agent proposed a draft theme, Quay Warm/)).toBeInTheDocument();
+  });
+
+  it("undoes a one-mode pick with only that mode's version", async () => {
+    const { user, button, add, picks, versions } = setup({ light: "linen", dark: "quay-night" });
+    add({ ...NIGHT, id: "quay-day", name: "Quay Day", version: "v9", file: { ...NIGHT.file, name: "Quay Day", appearance: "light", canvas: "#f4f1ea" } });
+    await user.click(button);
+    await user.click(within(await screen.findByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Light" }));
+    await user.click(screen.getByRole("option", { name: "Quay Day" }));
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Restored the previous theme.")).toBeInTheDocument();
+    expect(picks.at(-1)).toEqual({ light: "linen" });
+    expect(versions.at(-1)).toBeUndefined();
+  });
+
+  it("undoes a pick that named a missing theme back to the layout's colors, never by its bare id", async () => {
+    const { user, button, picks, versions } = setup({ light: "gone", dark: "gone" });
+    await user.click(button);
+    await user.click(await screen.findByRole("option", { name: "Fjord" }));
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Restored the previous theme.")).toBeInTheDocument();
+    expect(picks.at(-1)).toEqual({ light: null, dark: null });
+    expect(versions.at(-1)).toBeUndefined();
+  });
+
+  it("retries an Undo whose file restore went through with the restored version", async () => {
+    const { user, button, client, picks, versions } = setup({ light: "quay-night", dark: "quay-night" });
+    await user.click(button);
+    await screen.findByRole("option", { name: /^Quay Night/ });
+    await user.keyboard("quay");
+    await user.click(screen.getByRole("button", { name: "Edit Quay Night…" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Quay Night" });
+    const accent = within(dialog).getByRole("textbox", { name: "Accent" });
+    await user.clear(accent);
+    await user.type(accent, "#3f8f5a");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    vi.mocked(client.pick).mockRejectedValueOnce(new ApiError("http", "offline", 0, null));
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    const failed = await screen.findByText(/Could not restore the previous theme: offline/);
+    await user.click(within(failed.closest(".tp-toast") as HTMLElement).getByRole("button", { name: "Undo" }));
+    expect(await screen.findByText("Restored the previous theme.")).toBeInTheDocument();
+    expect(picks.at(-1)).toEqual({ light: "quay-night", dark: "quay-night" });
+    expect(versions.at(-1)).toEqual({ "quay-night": "v3" });
+  });
+
+  it("keeps the editor open when its fields change while Apply is on its way", async () => {
+    const { user, button, add, client } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("linen");
+    await user.click(screen.getByRole("button", { name: "Customize Linen…" }));
+    const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
+    add(draft("linen-warm", "Linen Warm", "2026-12-10T10:00:05Z"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "warmer{Enter}");
+    let release: () => void = () => undefined;
+    const real = vi.mocked(client.pick).getMockImplementation()!;
+    vi.mocked(client.pick).mockImplementationOnce((choice, seen) => new Promise((done) => (release = () => done(real(choice, seen)))));
+    await user.click(await within(dialog).findByRole("button", { name: "Apply" }, { timeout: 5000 }));
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Mine");
+    await act(async () => release());
+    expect(await screen.findByText("Theme: Linen Warm.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Customize Linen" })).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Customize Linen" })).getByRole("textbox", { name: "Name" })).toHaveValue("Mine");
   });
 });

@@ -1,5 +1,6 @@
 use inspan::board_themes::{MAX_THEMES, ThemeExpect};
 use inspan::config::Config;
+use inspan::fake::{Failure, Rule};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -861,10 +862,10 @@ async fn discarding_a_draft_deletes_it_only_while_it_is_still_a_draft() {
     let csrf = s.csrf();
     let draft = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
     let version = draft["theme"]["version"].as_str().unwrap().to_string();
-    let discard = |s: &Srv, csrf: String, version: String| {
+    let discard = |s: &Srv, query: &str, csrf: String, version: String| {
         let req = s
             .http
-            .delete(format!("{}/api/board/themes/harbor-night?draft", s.base))
+            .delete(format!("{}/api/board/themes/harbor-night?{query}", s.base))
             .header("Origin", &s.base)
             .header("X-Inspan-CSRF", csrf)
             .header("If-Match", format!("\"{version}\""));
@@ -877,9 +878,15 @@ async fn discarding_a_draft_deletes_it_only_while_it_is_still_a_draft() {
     assert_eq!(code, 200);
     let (code, _) = pick(&s, json!({"version": 1, "theme": "linen"})).await;
     assert_eq!(code, 200);
-    let (code, r) = discard(&s, csrf.clone(), version.clone()).await;
-    assert_eq!(code, 412, "another browser applied the draft, so it is the user's theme now: {r}");
-    assert!(r["error"].as_str().unwrap().contains("no longer a draft"), "{r}");
+    for query in ["draft", "draft=", "draft=true"] {
+        let (code, r) = discard(&s, query, csrf.clone(), version.clone()).await;
+        assert_eq!(code, 412, "?{query}: another browser applied the draft, so it is the user's theme now: {r}");
+        assert!(r["error"].as_str().unwrap().contains("no longer a draft"), "{r}");
+    }
+    for query in ["draft=no", "drafts", "draft&draft", "draft&x=1"] {
+        let (code, r) = discard(&s, query, csrf.clone(), version.clone()).await;
+        assert_eq!(code, 400, "?{query} is refused, not read as a plain delete: {r}");
+    }
     assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), ["harbor-night"]);
 
     let again = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
@@ -941,4 +948,25 @@ async fn describing_a_change_launches_an_ask_with_the_theme_brief() {
         assert_eq!(code, want, "{bad}: {r}");
     }
     assert_eq!(s.h.fake.launched().len(), 2);
+}
+
+#[tokio::test]
+async fn a_theme_request_whose_launch_reply_was_lost_stays_open_and_is_resent() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let (code, r) = call(&s, Method::POST, "/api/board/theme/describe", Some(body), Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{r}");
+    let stored = s.h.app.store.ask_launches().unwrap();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(
+        (&r["pending"], &r["request"], &r["since"]),
+        (&json!(true), &json!(stored[0].client_request_id), &json!(T0))
+    );
+    assert_eq!(r["question"], "Theme: warmer");
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    let launched = s.h.fake.launched();
+    assert_eq!(launched.len(), 1, "the resend reuses the stored id: {launched:?}");
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty());
 }

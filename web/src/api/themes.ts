@@ -22,7 +22,8 @@ export type ThemeGuard = { create: true } | { version: string };
 export type ThemeVersions = Readonly<Record<string, string>>;
 
 export interface ThemeAsk {
-  id: string;
+  id?: string;
+  pending?: boolean;
   thread?: string | null;
   link?: string | null;
   at?: string | null;

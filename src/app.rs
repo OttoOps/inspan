@@ -611,7 +611,9 @@ impl App {
         self.wf
             .detached("theme ask", move |_| async move {
                 let v = app.wf.theme_ask_inline(&request, based_on.as_deref(), &file).await?;
-                app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
+                if let Some(seq) = v["seq"].as_i64() {
+                    app.spawn_ask_poll(seq);
+                }
                 Ok(v)
             })
             .await

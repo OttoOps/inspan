@@ -905,6 +905,20 @@ fn stored_launch(request: &Value) -> std::result::Result<Launch, String> {
     serde_json::from_value(request.clone()).map_err(|e| format!("its stored launch request is malformed: {e}"))
 }
 
+#[derive(Debug)]
+struct Unconfirmed {
+    request: String,
+    text: String,
+}
+
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for Unconfirmed {}
+
 fn unconfirmed_text(what: &str, why: &str) -> String {
     format!(
         "T3 did not confirm launching {what} ({why}); inspan keeps it and resends the same launch request until T3 answers, so it launches at most once"
@@ -4791,7 +4805,14 @@ impl Wf {
         tracing::info!("board theme request starting");
         let q = asked_text(request, "request")?;
         let since = self.now();
-        let mut out = self.launch_ask(&format!("Theme: {q}"), theme_ask_brief(q, based_on, file)?, started).await?;
+        let question = format!("Theme: {q}");
+        let mut out = match self.launch_ask(&question, theme_ask_brief(q, based_on, file)?, started).await {
+            Err(e) => match e.downcast_ref::<Unconfirmed>() {
+                Some(u) => json!({"pending": true, "request": u.request, "question": question, "note": u.text}),
+                None => return Err(e),
+            },
+            ok => ok?,
+        };
         out["since"] = json!(since);
         Ok(out)
     }
@@ -4850,7 +4871,11 @@ impl Wf {
                     t3_ms = dispatched.elapsed().as_millis() as u64,
                     "board question: T3 did not confirm the launch, keeping request {request_id} to resend: {why}"
                 );
-                bail!("{}", unconfirmed_text("the board question", &why));
+                return Err(Unconfirmed {
+                    request: request_id.clone(),
+                    text: unconfirmed_text("the board question", &why),
+                }
+                .into());
             }
             Dispatch::Refused(why) => {
                 tracing::warn!(
