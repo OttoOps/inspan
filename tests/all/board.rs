@@ -7629,6 +7629,7 @@ async fn a_question_on_a_relayed_worker_card_keeps_it_open_until_an_option_is_pi
     assert_eq!(out["asked"], true, "{out}");
     assert!(sent_to(h, WORKER).is_empty(), "a question must not reach the waiting worker");
     let ask = ask_of(h, &id, 0);
+    assert_eq!(out["ask"], ask.as_str(), "{out}");
     let ticket = texts(&sent_to(h, TICKET));
     assert_eq!(ticket.len(), 1);
     assert!(ticket[0].contains(&format!("The user asks about {id}, which #41 PR 1/1 sent past you")), "{}", ticket[0]);

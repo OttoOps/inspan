@@ -726,7 +726,7 @@ const LONG_ANSWER = 280;
 
 function heldAsks(kept: CardAsk[], now: CardAsk[], mine: ReadonlySet<string>): CardAsk[] {
   const ids = new Set(kept.map((a) => a.id));
-  const own = now.filter((a) => !ids.has(a.id) && mine.has(a.text.trim()));
+  const own = now.filter((a) => !ids.has(a.id) && mine.has(a.id));
   return [...kept, ...own.map((a) => (a.answer ? { ...a, answer: null } : a))];
 }
 

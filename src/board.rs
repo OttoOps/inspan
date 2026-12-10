@@ -2718,6 +2718,7 @@ impl Wf {
         self.changed();
         out["card"] = json!(id);
         out["asked"] = json!(true);
+        out["ask"] = json!(ask);
         Ok(out)
     }
 
