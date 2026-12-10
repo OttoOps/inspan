@@ -14,7 +14,7 @@ use crate::family::{family_name, model_family};
 use crate::field::{self, invalid, within};
 use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
 use crate::store::{Limit, LimitStop, PickHold, PickRecord, Store};
-use crate::usage::{Usage, UsageSource};
+use crate::usage::{Readings, Usage, UsageSource, next_read};
 use crate::wf::{ACTIVE, Wf};
 
 pub const STRATEGIES: &[&str] = &["weighted", "priority", "cheapest", "headroom"];
@@ -689,13 +689,79 @@ impl Wf {
     }
 
     pub(crate) async fn usage_of(&self, instances: &[String]) -> BTreeMap<String, Usage> {
+        let readings = self.readings_of(instances).await;
+        self.note_unread(instances, &readings, self.clock.now());
+        readings.usage
+    }
+
+    async fn readings_of(&self, instances: &[String]) -> Readings {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let Some(source) = source else { return BTreeMap::new() };
-        match source.usage(instances).await {
-            Ok(u) => u,
-            Err(e) => {
-                tracing::warn!("usage source did not answer, picking without it: {e:#}");
-                BTreeMap::new()
+        let readings = match source {
+            None => Readings::default(),
+            Some(source) => source.usage(instances).await.unwrap_or_else(|e| {
+                let why = format!("the usage source did not answer: {e:#}");
+                let unread = instances.iter().map(|id| (id.clone(), why.clone())).collect();
+                Readings { usage: BTreeMap::new(), unread, seen: BTreeMap::new() }
+            }),
+        };
+        let done = next_read();
+        Readings {
+            seen: instances.iter().map(|id| (id.clone(), readings.seen.get(id).copied().unwrap_or(done))).collect(),
+            ..readings
+        }
+    }
+
+    /// `seen` orders observations, so a pick that waited on the pool lock cannot
+    /// overwrite what a later read already logged.
+    fn note_unread(&self, instances: &[String], readings: &Readings, now: Timestamp) {
+        if self.usage.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            return;
+        }
+        let config = self.config();
+        let mut noted = self.unread_noted.lock().unwrap_or_else(|e| e.into_inner());
+        for id in instances {
+            let why = match readings.usage.get(id) {
+                Some(u) => u
+                    .resets_at
+                    .as_deref()
+                    .filter(|r| parse_ts(r).is_some_and(|r| r <= now))
+                    .map(|r| format!("its reading's window reset at {}, and no newer reading came", local_clock(r))),
+                None => Some(
+                    readings.unread.get(id).cloned().unwrap_or_else(|| "the usage source returned no reading".into()),
+                ),
+            };
+            let seq = readings.seen[id];
+            let seen = noted.entry(id.clone()).or_insert((seq, None));
+            if seen.0 > seq {
+                continue;
+            }
+            seen.0 = seq;
+            let Some(why) = why else {
+                if seen.1.take().is_some() {
+                    tracing::info!("usage of {id} read again");
+                }
+                continue;
+            };
+            let held: Vec<String> = config
+                .pools
+                .iter()
+                .flat_map(|(name, p)| p.members.iter().map(move |m| (name, m)))
+                .filter(|(_, m)| m.instance_id == *id)
+                .map(|(name, m)| (name, m.reserve_in(&config.instances).percent))
+                .filter(|(_, r)| *r > 0.0)
+                .map(|(name, r)| format!("{r}% in pool {name}"))
+                .collect();
+            let line = if held.is_empty() {
+                format!("usage of {id} not read, picking without it: {why}")
+            } else {
+                format!(
+                    "usage of {id} not read, so its reserve ({}) holds it until every other member is out: {why}",
+                    held.join(", ")
+                )
+            };
+            if seen.1.as_ref() != Some(&line) {
+                tracing::warn!("{line}");
+                seen.1 = Some(line);
             }
         }
     }
@@ -947,12 +1013,13 @@ impl Wf {
             _ => self.running_by_instance().await?,
         };
         let ids: Vec<String> = pool.members.iter().map(|m| m.instance_id.clone()).collect();
-        let usage = self.usage_of(&ids).await;
+        let readings = self.readings_of(&ids).await;
         let guard = if lock { Some(self.pool_lock.lock().await) } else { None };
         let limits = self.store.limits()?;
         let credits = self.store.pool_credits(name)?;
         let now = self.clock.now();
-        let usage = current(usage, now);
+        self.note_unread(&ids, &readings, now);
+        let usage = current(readings.usage, now);
         let config = self.config();
         let mut c = choose(&Inputs {
             name,

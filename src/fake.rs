@@ -9,7 +9,7 @@ use crate::clock::{Clock, iso, plus_minutes};
 
 use crate::t3::{BoxFut, T3Client, T3Error, VoiceSession};
 use crate::tokens::{RunTokens, TokenSource};
-use crate::usage::{Usage, UsageSource};
+use crate::usage::{Readings, Usage, UsageSource};
 
 mod fault;
 
@@ -314,6 +314,7 @@ pub fn usage_limit_item(run: &str, text: &str) -> Value {
 #[derive(Default)]
 pub struct FakeUsage {
     usage: Mutex<BTreeMap<String, Usage>>,
+    unread: Mutex<BTreeMap<String, String>>,
     fails: Mutex<bool>,
 }
 
@@ -321,6 +322,12 @@ impl FakeUsage {
     pub fn set(&self, instance: &str, left: f64, resets_at: Option<&str>) {
         let u = Usage { left, resets_at: resets_at.map(String::from) };
         self.usage.lock().unwrap().insert(instance.into(), u);
+        self.unread.lock().unwrap().remove(instance);
+    }
+
+    pub fn set_unread(&self, instance: &str, why: &str) {
+        self.usage.lock().unwrap().remove(instance);
+        self.unread.lock().unwrap().insert(instance.into(), why.into());
     }
 
     pub fn set_fails(&self, fails: bool) {
@@ -329,15 +336,22 @@ impl FakeUsage {
 }
 
 impl UsageSource for FakeUsage {
-    fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, anyhow::Result<BTreeMap<String, Usage>>> {
+    fn usage<'a>(&'a self, instances: &'a [String]) -> BoxFut<'a, anyhow::Result<Readings>> {
         Box::pin(async move {
             if *self.fails.lock().unwrap() {
                 anyhow::bail!("usage source unreachable (fake)");
             }
-            let all = self.usage.lock().unwrap();
-            Ok(instances.iter().filter_map(|i| all.get(i).map(|u| (i.clone(), u.clone()))).collect())
+            Ok(Readings {
+                usage: only(&self.usage.lock().unwrap(), instances),
+                unread: only(&self.unread.lock().unwrap(), instances),
+                seen: BTreeMap::new(),
+            })
         })
     }
+}
+
+fn only<T: Clone>(all: &BTreeMap<String, T>, ids: &[String]) -> BTreeMap<String, T> {
+    ids.iter().filter_map(|i| all.get(i).map(|v| (i.clone(), v.clone()))).collect()
 }
 
 #[derive(Default)]
