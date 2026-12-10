@@ -1,6 +1,7 @@
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
+import type { CardEscalation } from "../api/generated/CardEscalation";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeTag, GITLAB, onForge } from "../forge";
@@ -220,6 +221,34 @@ export function age(iso: string, now: number): string {
   const hrs = Math.floor(m / 60);
   if (hrs < 48) return `${hrs}h ${m % 60}m`;
   return `${Math.floor(hrs / 24)}d`;
+}
+
+export const OPEN_THREAD = "Open thread";
+const DISMISS = "Dismiss";
+
+export function cardOptions(card: Pick<PlacedCard, "options" | "escalation" | "link">): string[] {
+  const e = card.escalation;
+  if (!e) return card.options;
+  return card.options.filter((o) => (o === DISMISS ? e.recovered : o !== OPEN_THREAD || !!safeUrl(card.link)));
+}
+
+export const opensThread = (card: Pick<PlacedCard, "escalation">, option: string) => !!card.escalation && option === OPEN_THREAD;
+
+export function escalationHead(card: Pick<PlacedCard, "text">): string {
+  return untok(card.text).split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+}
+
+export function escalationFacts(e: CardEscalation, now: number): string[] {
+  const out: string[] = [];
+  if (e.reason === "failed") {
+    const n = e.failedRuns ?? 1;
+    const how = e.ended && e.ended !== "failed" ? e.ended : null;
+    out.push(n > 1 ? `Last ${n} runs failed${how ? `, the latest ${how}` : ""}` : `Last run ${how ?? "failed"}`);
+  }
+  const idle = age(e.idleSince, now);
+  if (idle) out.push(idle === "now" ? "Idle under a minute" : `Idle ${idle}`);
+  if (e.nudges > 0) out.push(`${e.nudges} ${e.nudges === 1 ? "nudge" : "nudges"} unanswered`);
+  return out;
 }
 
 interface TreeTicket {

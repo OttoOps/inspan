@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey, type BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
+import type { CardEscalation } from "../api/generated/CardEscalation";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { ContextBody } from "../api/generated/ContextBody";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
@@ -1716,5 +1718,93 @@ describe("Needs you pane", () => {
     for (const b of document.querySelectorAll<HTMLButtonElement>(".nc-act button")) {
       expect(b.getAttribute("aria-label")).toMatch(/c1 widgets#12$/);
     }
+  });
+
+  describe("escalate cards", () => {
+    const THREAD = "https://app.t3.codes/threads/p/t";
+    const BODY = "widgets#12 stopped and isn't responding.\nNo activity since 03:00 MST, and 2 nudges went unanswered.\nOpen its thread to see where it stopped.";
+    const escalate = (over: Partial<CardEscalation> = {}, extra: Partial<PlacedCard> = {}) =>
+      card({
+        kind: "escalate",
+        ticket: "mcp:launch:abc123",
+        link: THREAD,
+        text: BODY,
+        options: ["Open thread", "Nudge again", "Relaunch", "Close link"],
+        escalation: { reason: "idle", idleSince: "2026-12-01T10:00:00Z", nudges: 2, thread: "mcp:launch:abc123", recovered: false, ...over },
+        ...extra,
+      });
+    const quiet = { message: vi.fn(async () => ({ body: BODY, from: "mcp:launch:abc123" })), cardContext: vi.fn(async () => ({ thread: "mcp:launch:abc123", message: "Working on the tests." })) };
+    const noCode = (el: HTMLElement) => {
+      expect(el.outerHTML).not.toMatch(/mcp:|\b(?:wf|t3)\.\w+\(/);
+    };
+
+    it("shows the headline, a live idle age, nudges and the option buttons", async () => {
+      await mount(boardState({ cards: [escalate()] }));
+      const c = screen.getByRole("article", { name: "widgets#12, widgets#12 stopped and isn't responding." });
+      expect(within(c).getByText("Escalated")).toHaveClass("nc-kind");
+      expect(within(c).getByText("widgets#12 stopped and isn't responding.")).toHaveClass("nc-title");
+      expect(within(c).getByText("Idle 30m · 2 nudges unanswered")).toHaveClass("nc-esc");
+      expect(within(c).getByRole("link", { name: "Open thread, c1 widgets#12" })).toHaveAttribute("href", THREAD);
+      for (const o of ["Nudge again", "Relaunch", "Close link"]) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).toBeInTheDocument();
+      expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
+      noCode(c);
+      await tick(31 * 60_000);
+      expect(within(c).getByText("Idle 1h 1m · 2 nudges unanswered")).toBeInTheDocument();
+    });
+
+    it("opens the thread from Open thread without answering or resolving the card", async () => {
+      const service = { ...boardState().service, openLinks: "desktop" as const };
+      const { api, user } = await mount(boardState({ service, cards: [escalate()] }));
+      await user.click(screen.getByRole("link", { name: "Open thread, c1 widgets#12" }));
+      expect(api.openLink).toHaveBeenCalledWith(THREAD);
+      await tick(10_000);
+      expect(api.answerCard).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Sending|Sent/)).toBeNull();
+      expect(screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("sends the other options as answers", async () => {
+      const { api, user } = await mount(boardState({ cards: [escalate()] }));
+      await user.click(screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" }));
+      await tick(10_000);
+      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "Nudge again" });
+    });
+
+    it("says how a failed ticket's runs ended and offers Dismiss once it recovers", async () => {
+      const failed = { reason: "failed" as const, failedRuns: 3, ended: "interrupted", nudges: 1 };
+      const { emit } = await mount(boardState({ cards: [escalate(failed, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByText("Last 3 runs failed, the latest interrupted · Idle 30m · 1 nudge unanswered")).toBeInTheDocument();
+      expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
+      await emit(boardState({ rev: 2, cards: [escalate({ ...failed, failedRuns: 1, ended: "cancelled", recovered: true }, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
+      expect(within(c).getByText("Last run cancelled · Idle 30m · 1 nudge unanswered")).toBeInTheDocument();
+      expect(within(c).getByRole("button", { name: "Dismiss, reply to c1 widgets#12" })).toBeInTheDocument();
+    });
+
+    it("drops Open thread while T3 has no link for the thread", async () => {
+      await mount(boardState({ cards: [escalate({}, { link: null })] }));
+      expect(screen.queryByRole("link", { name: /^Open thread/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Open thread/ })).toBeNull();
+    });
+
+    it("renders the same in the full message, with the idle age still counting", async () => {
+      const { api, user } = await mount(boardState({ cards: [escalate()] }), { api: quiet });
+      await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
+      await tick(0);
+      const dialog = screen.getByRole("dialog", { name: "widgets#12" });
+      expect(within(dialog).getByText("widgets#12 stopped and isn't responding.")).toHaveClass("nc-dlg-ask");
+      const facts = within(dialog).getByRole("list", { name: "What happened" });
+      expect(within(facts).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Idle 30m", "2 nudges unanswered"]);
+      const answers = within(dialog).getByRole("group", { name: "Answers" });
+      expect(within(answers).getByRole("link", { name: "Open thread, c1 widgets#12" })).toHaveAttribute("href", THREAD);
+      expect(within(answers).getAllByRole("button").map((b) => b.textContent)).toEqual(["Nudge again", "Relaunch", "Close link"]);
+      expect(within(dialog).queryByRole("link", { name: "Open the thread for c1 widgets#12" })).toBeNull();
+      noCode(dialog);
+      await tick(60_000);
+      expect(within(facts).getAllByRole("listitem")[0]).toHaveTextContent("Idle 31m");
+      await user.click(within(answers).getByRole("link", { name: "Open thread, c1 widgets#12" }));
+      await tick(10_000);
+      expect(api.answerCard).not.toHaveBeenCalled();
+    });
   });
 });

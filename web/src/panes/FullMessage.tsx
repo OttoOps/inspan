@@ -4,12 +4,13 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardWord, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
+import { cardName, cardOptions, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
 import { ThreadLink, tileText, type TileText } from "./NeedsYou";
+import { AGE_TICK_MS, useNow } from "./hooks";
 import "./needs.css";
 
 export type OpenFull = (key: string, from: HTMLElement | null) => void;
@@ -67,6 +68,7 @@ function FullMessage({
   const hid = useId();
   const [msg, setMsg] = useState<Loaded>({ state: "loading" });
   const [thread, setThread] = useState<ThreadContext>({ state: "loading" });
+  const now = useNow(AGE_TICK_MS);
   const close = useRef(onClose);
   close.current = onClose;
   const leave = useRef(onLeave);
@@ -138,7 +140,8 @@ function FullMessage({
   const link = safeUrl(card.link);
   const tone = toneOf(card);
   const named = splitLabel(card.label);
-  const options = card.ticket || card.flow ? card.options : [];
+  const options = card.ticket || card.flow ? cardOptions(card) : [];
+  const esc = card.escalation ?? null;
   const ok = !!card.handle && msg.state === "ok";
   const raw = ok && mdTooBig(msg.text);
   const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
@@ -186,14 +189,25 @@ function FullMessage({
       <div className="nc-dlg-body">
         <section className={`nc-decide k-${tone}`} aria-label={tone === "report" ? "Reported" : "Your call"}>
           <h3>{tone === "report" ? "Reported" : "Your call"}</h3>
-          {parts.ask ? (
+          {esc ? (
+            <>
+              <p className="nc-dlg-ask">
+                <RefText text={escalationHead(card)} />
+              </p>
+              <ul className="nc-dlg-esc" aria-label="What happened">
+                {escalationFacts(esc, now).map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            </>
+          ) : parts.ask ? (
             <p className="nc-dlg-ask">
               <Lines lines={parts.ask} />
             </p>
           ) : rows ? null : (
             <p className="nc-dlg-ask">{full.ask ? <RefText text={full.ask} /> : card.id}</p>
           )}
-          {tileSaid ? (
+          {tileSaid && !esc ? (
             <p className="nc-dlg-meta nc-dlg-tile">
               On the card: <RefText text={tileSaid} />
             </p>
@@ -204,6 +218,11 @@ function FullMessage({
                 const w = why[i];
                 return (
                   <div className="nc-dlg-opt" key={o}>
+                    {opensThread(card, o) && link ? (
+                      <ThreadLink href={link} label={`${o}, ${cardName(card)}`} className="nc-btn nc-answer">
+                        {o}
+                      </ThreadLink>
+                    ) : (
                     <button
                       type="button"
                       className="nc-btn nc-answer"
@@ -215,6 +234,7 @@ function FullMessage({
                     >
                       {o}
                     </button>
+                    )}
                     {w || parts.subs[i]?.length ? (
                       <div className="nc-dlg-why">
                         {w ? typeof w === "string" ? <RefText text={w} /> : <Lines lines={w} /> : null}
@@ -231,7 +251,7 @@ function FullMessage({
               {blocked === "offline" ? "The board is offline. Answers wait until it reconnects." : "A reply to this card is already being sent."}
             </p>
           ) : null}
-          {!ok && full.detail ? <p className="nc-dlg-meta">
+          {!ok && !esc && full.detail ? <p className="nc-dlg-meta">
               <RefText text={full.detail} />
             </p> : null}
           {here ? (
@@ -268,7 +288,7 @@ function FullMessage({
           {note ? <p className="nc-dlg-meta">{note}</p> : null}
         </section>
       </div>
-      {link ? (
+      {link && !options.some((o) => opensThread(card, o)) ? (
         <p className="nc-dlg-link">
           <ThreadLink href={link} label={`Open the thread for ${cardName(card)}`}>
             {card.worker ? `Open ${card.worker.label}` : "Open the thread"}
