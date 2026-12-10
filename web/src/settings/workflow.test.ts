@@ -18,6 +18,7 @@ import {
   overrideRows,
   repoOptions,
   sourceLabel,
+  userEntry,
   valueSummary,
   payload,
   reviewerModelChoice,
@@ -297,7 +298,8 @@ describe("options and lines", () => {
       {},
       {
         userRepos: [
-          { key: "ACME/Widgets", value: {}, errors: [] },
+          { key: "ACME/Widgets", value: { passes: ["a"] }, errors: [] },
+          { key: "acme/widgets", value: { passes: ["b"] }, errors: [] },
           { key: "acme/old", value: {}, errors: [] },
         ],
         repoChoices: [
@@ -309,14 +311,18 @@ describe("options and lines", () => {
     expect(repoOptions(d)).toEqual([
       { key: "acme/gadgets", label: "acme/gadgets (board tickets)" },
       { key: "acme/old", label: "acme/old (saved override)" },
+      { key: "ACME/Widgets", label: "widgets (ACME/Widgets)" },
       { key: "acme/widgets", label: "widgets (acme/widgets)" },
     ]);
+    expect(userEntry(d, "acme/widgets")).toEqual({ passes: ["b"] });
+    expect(userEntry(d, "Acme/widgets")).toEqual({ passes: ["a"] });
   });
 
   it("seeds an override draft from its saved value and checks it without Clear advice", () => {
     expect(overrideDraft("passes", ["a", "b"], "")).toEqual(["a", "b"]);
     expect(overrideDraft("review", null, "")).toBe(WF_NONE);
     expect(overrideDraft("delivery", { steps: [{ id: "merge" }] }, "").form).toBe("steps");
+    expect(overrideDraft("delivery", {}, "").form).toBe("steps");
     const skillOnly = overrideDraft("delivery", { skill: "deploy-prod" }, "");
     expect(skillOnly.form).toBe("steps");
     expect(payload("delivery", { delivery: skillOnly })).toEqual({ skill: "deploy-prod" });

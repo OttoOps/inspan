@@ -949,7 +949,7 @@ project's title and the key, when a project has that origin) and its layer:
   every other layer for its repository. It has **Edit** and **Remove**.
   Remove takes the slot out of the entry, and an entry left empty is removed
   whole. An entry the workflow config checks refuse shows the checker's
-  message in red in place of its value, with Edit, so you can fix it there.
+  message in red under its value, with Edit, so you can fix it there.
 - `.inspan.json` or `AGENTS.md` is the repository's own setting, read-only
   here, with any problem in that file's setting. When your repo override
   hides it, the row says **Overridden by your repo override** and strikes
@@ -3335,9 +3335,10 @@ also counts the skills of the T3 project with that origin. `reviewArgs` needs
 the entry's own review skill and is refused when the entry names none or
 another one; its `DELETE` drops the arguments and keeps the skill, or drops a
 `review` block that names no skill. A `DELETE` that empties the entry removes
-it, and removing the last one removes `repos`. A `DELETE` of `delivery` is
-refused when it would leave that repository's project on `tag-deploy` with no
-deploy skill. `rev` is the `modelsRev` the client read when it began the edit.
+it, and removing the last one removes `repos`. A `delivery` write is refused
+when it would leave any T3 project with that origin on `tag-deploy` with no
+deploy skill, or when T3 cannot list the projects to check. A `reviewer` write
+replaces a `models` value that is not an object, and its `DELETE` removes one. `rev` is the `modelsRev` the client read when it began the edit.
 When another write has moved it since, the route answers 409 and writes
 nothing. A repository that is not `owner/name` or `host/path`, an unknown slot,
 a body with another key, a `PUT` with no `value`, or a value the checks refuse
