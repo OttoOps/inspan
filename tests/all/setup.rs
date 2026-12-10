@@ -663,6 +663,25 @@ fn write_refuses_a_bare_name_that_matches_several_skills() {
 }
 
 #[test]
+fn write_checks_the_skills_a_repo_override_names() {
+    let s = SetupEnv::new();
+    let (cbrip, _) = s.plugin_skill("cbrip", "sol-loop");
+    let (tools, _) = s.plugin_skill("tools", "sol-loop");
+    s.install_plugins(&[("cbrip", &cbrip), ("tools", &tools)]);
+    s.write_config(&json!({"repos": {"acme/kept": {"passes": ["sol-loop"]}}}));
+    let out = s.write_err(&json!({"repos": {"acme/widgets": {"review": "sol-loop"}}}), &["--no-t3"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("repos[\"acme/widgets\"].review: sol-loop matches"), "{stderr}");
+    assert_eq!(s.saved(), json!({"repos": {"acme/kept": {"passes": ["sol-loop"]}}}));
+
+    let out =
+        s.write_ok(&json!({"repos": {"acme/widgets": {"review": "cbrip:sol-loop", "passes": ["gone"]}}}), &["--no-t3"]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("repos[\"acme/kept\"].passes[0]: sol-loop matches"), "a kept entry only warns: {text}");
+    assert!(text.contains("repos[\"acme/widgets\"].passes[0]: gone is not installed yet"), "{text}");
+}
+
+#[test]
 fn write_warns_on_a_kept_ambiguous_name_without_blocking_another_slot() {
     let s = SetupEnv::new();
     let (cbrip, _) = s.plugin_skill("cbrip", "sol-loop");
