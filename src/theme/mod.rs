@@ -3,9 +3,11 @@ pub mod color;
 pub mod gate;
 pub mod generate;
 pub mod lossy;
+pub mod openvsx;
 pub mod resolve;
 pub mod roles;
 pub mod schema;
+pub mod vsix;
 
 use roles::{Appearance, Palette, SLOTS, css_var};
 

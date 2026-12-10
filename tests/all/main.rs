@@ -36,6 +36,7 @@ mod merge;
 mod merge_answer;
 #[cfg(not(windows))]
 mod migrate;
+mod openvsx;
 mod peer;
 mod pending;
 mod pools;

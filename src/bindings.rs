@@ -11,6 +11,7 @@ use crate::flow::FlowView;
 use crate::flow_bulk::{BulkFlowArgs, BulkFlowResponse};
 use crate::routing::UsageStats;
 use crate::settings::{Saved, SettingsBody, SettingsView};
+use crate::theme::openvsx::{OpenVsxInstall, OpenVsxInstallBody, OpenVsxSearch};
 use crate::web::VoiceStatus;
 
 const WRITE: &str = "INSPAN_WRITE_BINDINGS";
@@ -45,6 +46,9 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     ThemePicked::export_all(&cfg)?;
     ThemeRefused::export_all(&cfg)?;
     ThemePickBody::export_all(&cfg)?;
+    OpenVsxSearch::export_all(&cfg)?;
+    OpenVsxInstall::export_all(&cfg)?;
+    OpenVsxInstallBody::export_all(&cfg)?;
     Ok(())
 }
 

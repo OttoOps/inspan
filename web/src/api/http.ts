@@ -15,6 +15,7 @@ export interface RequestOptions {
   body?: unknown;
   rawBody?: string;
   bytes?: Uint8Array;
+  csrf?: boolean;
 }
 
 export interface HttpClient {
@@ -32,10 +33,11 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 
   async function request<T>(method: Method, path: string, opts: RequestOptions = {}): Promise<T> {
     const mutation = method !== "GET";
+    const guarded = mutation || opts.csrf === true;
     const headers: Record<string, string> = { Accept: "application/json" };
     let body: BodyInit | undefined;
+    if (guarded) headers[CSRF_HEADER] = options.csrf;
     if (mutation) {
-      headers[CSRF_HEADER] = options.csrf;
       if (opts.bytes !== undefined) {
         headers["Content-Type"] = "application/octet-stream";
         body = opts.bytes as Uint8Array<ArrayBuffer>;
@@ -69,7 +71,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
 
     if (!res.ok) {
       const message = errorMessage(res.status, data);
-      if (isAuthRefusal(res.status, data, mutation, options.loopback)) {
+      if (isAuthRefusal(res.status, data, guarded, options.loopback)) {
         const err = new ApiError("auth", message, res.status, data);
         options.onAuthFailure?.(err);
         throw err;

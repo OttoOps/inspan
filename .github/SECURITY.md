@@ -44,6 +44,7 @@ Reports about these components belong here:
 - How the service gets, stores, refreshes and revokes its T3 session.
 - The upstream MCP clients (stdio and Streamable HTTP), and the handling of
   `${env:}` and `${file:}` secret references.
+- The Open VSX theme proxy: its outbound requests and the VSIX reader.
 - `deploy/install.sh` and the service units it installs.
 
 In scope, for example:
@@ -55,6 +56,9 @@ In scope, for example:
 - A cross-site request, a DNS-rebinding page or a non-local origin that drives
   the board or `/mcp`.
 - One upstream reading another upstream's secrets.
+- A theme search or install that makes the service connect to a host other
+  than `open-vsx.org` or `openvsx.eclipsecontent.org`, or a VSIX that gets
+  past the archive limits.
 - Resource exhaustion that gets past the configured CPU, memory, timeout and
   output limits.
 
