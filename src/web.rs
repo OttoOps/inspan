@@ -18,7 +18,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
-use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeError};
+use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeError, ThemeExpect};
 use crate::board_workflow::WorkflowSlotBody;
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
@@ -1687,6 +1687,7 @@ fn theme_failed(app: &App, e: ThemeError) -> Response {
         ThemeError::Invalid(_) | ThemeError::Refused(_) => StatusCode::BAD_REQUEST,
         ThemeError::Missing(_) => StatusCode::NOT_FOUND,
         ThemeError::Protected(_) => StatusCode::FORBIDDEN,
+        ThemeError::Conflict(_) => StatusCode::PRECONDITION_FAILED,
         ThemeError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     match e {
@@ -1702,15 +1703,26 @@ async fn get_board_themes(State(web): State<Web>) -> Response {
     }
 }
 
-async fn put_board_theme(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
-    match web.app.wf.put_board_theme(&id, &raw) {
+fn theme_expect(headers: &HeaderMap) -> ThemeExpect {
+    let value = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
+    if let Some(tag) = value(header::IF_MATCH) {
+        return ThemeExpect::Version(tag.trim_start_matches("W/").trim_matches('"').to_string());
+    }
+    match value(header::IF_NONE_MATCH) {
+        Some("*") => ThemeExpect::Absent,
+        _ => ThemeExpect::Any,
+    }
+}
+
+async fn put_board_theme(State(web): State<Web>, Path(id): Path<String>, headers: HeaderMap, raw: Bytes) -> Response {
+    match web.app.wf.put_board_theme(&id, &raw, &theme_expect(&headers)) {
         Ok((created, saved)) => json_ok(if created { StatusCode::CREATED } else { StatusCode::OK }, json!(saved)),
         Err(e) => theme_failed(&web.app, e),
     }
 }
 
-async fn delete_board_theme(State(web): State<Web>, Path(id): Path<String>) -> Response {
-    match web.app.wf.delete_board_theme(&id) {
+async fn delete_board_theme(State(web): State<Web>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+    match web.app.wf.delete_board_theme(&id, &theme_expect(&headers)) {
         Ok(gone) => json_ok(StatusCode::OK, json!(gone)),
         Err(e) => theme_failed(&web.app, e),
     }

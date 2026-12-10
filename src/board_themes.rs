@@ -76,6 +76,15 @@ pub struct StoredTheme {
     pub name: String,
     pub file: ThemeFile,
     pub updated_at: String,
+    pub version: String,
+}
+
+fn row_version(updated_at: &str, data: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(updated_at.as_bytes());
+    hash.update([0]);
+    hash.update(data.as_bytes());
+    hash.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -132,13 +141,43 @@ pub enum ThemeError {
     Refused(ThemeRefused),
     Missing(String),
     Protected(String),
+    Conflict(String),
     Store(anyhow::Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThemeExpect {
+    Any,
+    Absent,
+    Version(String),
+}
+
+impl ThemeExpect {
+    fn check(&self, id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
+        let found = rows.iter().find(|r| r.kind == THEME && r.id == id);
+        match (self, found) {
+            (ThemeExpect::Absent, Some(_)) => {
+                Err(ThemeError::Conflict(format!("a theme {id:?} already exists; reload the themes and try again")))
+            }
+            (ThemeExpect::Version(_), None) => {
+                Err(ThemeError::Conflict(format!("the theme {id:?} was deleted since it was read")))
+            }
+            (ThemeExpect::Version(v), Some(row)) if row_version(&row.updated_at, &row.data) != *v => {
+                Err(ThemeError::Conflict(format!(
+                    "the theme {id:?} changed since it was read; reload the themes and try again"
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl fmt::Display for ThemeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ThemeError::Invalid(m) | ThemeError::Missing(m) | ThemeError::Protected(m) => f.write_str(m),
+            ThemeError::Invalid(m) | ThemeError::Missing(m) | ThemeError::Protected(m) | ThemeError::Conflict(m) => {
+                f.write_str(m)
+            }
             ThemeError::Refused(r) => f.write_str(&r.error),
             ThemeError::Store(e) => write!(f, "{e:#}"),
         }
@@ -183,7 +222,13 @@ fn read_theme(row: &LayoutRow) -> Option<StoredTheme> {
         Ok(file) if validate_theme_id(&row.id, &BUILTIN_IDS).is_none() => file,
         _ => return None,
     };
-    Some(StoredTheme { id: row.id.clone(), name: file.name.clone(), file, updated_at: row.updated_at.clone() })
+    Some(StoredTheme {
+        id: row.id.clone(),
+        name: file.name.clone(),
+        file,
+        updated_at: row.updated_at.clone(),
+        version: row_version(&row.updated_at, &row.data),
+    })
 }
 
 fn read_pick(rows: &[LayoutRow]) -> Option<ThemePick> {
@@ -293,7 +338,12 @@ impl Wf {
         })
     }
 
-    pub fn put_board_theme(&self, id: &str, raw: &[u8]) -> Result<(bool, ThemeSaved), ThemeError> {
+    pub fn put_board_theme(
+        &self,
+        id: &str,
+        raw: &[u8],
+        expect: &ThemeExpect,
+    ) -> Result<(bool, ThemeSaved), ThemeError> {
         if let Some(name) = reserved(id) {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be changed")));
@@ -310,6 +360,7 @@ impl Wf {
         let data = serde_json::to_string(&file).map_err(anyhow::Error::from)?;
         let at = self.now();
         let (created, rows) = self.store.board_theme_put(THEME, id, &data, &at, |rows| {
+            expect.check(id, rows)?;
             if rows.iter().any(|r| r.kind == THEME && r.id == id) {
                 return Ok(());
             }
@@ -324,22 +375,27 @@ impl Wf {
             }
         })??;
         let sheet = sheet(&rows);
-        let theme = StoredTheme { id: id.to_string(), name: file.name.clone(), file, updated_at: at };
+        let version = row_version(&at, &data);
+        let theme = StoredTheme { id: id.to_string(), name: file.name.clone(), file, updated_at: at, version };
         Ok((created, ThemeSaved { theme, active: sheet.active, rev: sheet.rev }))
     }
 
-    pub fn delete_board_theme(&self, id: &str) -> Result<ThemeDeleted, ThemeError> {
+    pub fn delete_board_theme(&self, id: &str, expect: &ThemeExpect) -> Result<ThemeDeleted, ThemeError> {
         if let Some(name) = reserved(id) {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
-        let (deleted, rows) =
-            self.store.board_theme_delete(THEME, id, |deleted, _, rows| match read_pick(rows) {
+        let (deleted, rows) = self.store.board_theme_delete(THEME, id, |deleted, before, rows| {
+            if deleted {
+                expect.check(id, before)?;
+            }
+            match read_pick(rows) {
                 Some(pick) if deleted && pick.names(id) => {
                     Err(invalid(format!("{id:?} is the board's picked theme; pick another theme before deleting it")))
                 }
                 _ => Ok(()),
-            })??;
+            }
+        })??;
         if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
         }
