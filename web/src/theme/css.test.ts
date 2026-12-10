@@ -2,7 +2,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { themeProperties } from "./apply";
-import { builtinTheme } from "./builtins";
+import { BUILTIN_IDS, builtinTheme } from "./builtins";
+import { CONTRAST_PAIRS, contrastMisses } from "./gate";
 import { cssVar, DERIVED, ROLES } from "./roles";
 
 const SRC = join(__dirname, "..");
@@ -58,6 +59,26 @@ describe("theme stylesheet", () => {
       if (name === "theme/tokens.css" || name === "theme/aliases.css") continue;
       expect(readFileSync(file, "utf8"), name).not.toContain("--theme-");
     }
+  });
+
+  it("paints the issues watch chip with a pair the gate checks, over an opaque surface", () => {
+    const rule = read("panes/issues.css").match(/^\.ix-watch \{([^}]*)\}/m)?.[1] ?? "";
+    expect(rule).toContain("color: var(--blue-text)");
+    expect(rule).toContain("background: linear-gradient(var(--blue-bg), var(--blue-bg)), var(--surface)");
+    const aliases = read("theme/aliases.css");
+    for (const [alias, slot] of [["--blue-text", "active-text"], ["--blue-bg", "active-surface"], ["--surface", "surface"]] as const) {
+      expect(aliases).toContain(`${alias}: var(${cssVar(slot)});`);
+    }
+    const pair = CONTRAST_PAIRS.find((p) => p.fg === "active-text" && p.bg === "active-surface");
+    expect(pair?.under).toContain("surface");
+    const misses = BUILTIN_IDS.flatMap((id) =>
+      (["dark", "light"] as const).flatMap((mode) =>
+        contrastMisses(builtinTheme(id)!.theme[mode])
+          .filter((m) => m.pair === "active-text on active-surface")
+          .map((m) => `${id} ${mode} ${m.ratio}`),
+      ),
+    );
+    expect(misses).toEqual([]);
   });
 
   it("keeps literal colors out of component styles, except the scrims behind dialogs", () => {
