@@ -104,6 +104,7 @@ pub struct ThemeDeleted {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThemePicked {
     pub pick: Option<ThemePick>,
+    pub previous: Option<ThemePick>,
     pub active: ActiveTheme,
     pub rev: Option<String>,
 }
@@ -307,12 +308,13 @@ impl Wf {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
-        let (deleted, rows) = self.store.board_theme_delete(THEME, id, |deleted, rows| match read_pick(rows) {
-            Some(pick) if deleted && (pick.light == id || pick.dark == id) => {
-                Err(invalid(format!("{id:?} is the board's picked theme; pick another theme before deleting it")))
-            }
-            _ => Ok(()),
-        })??;
+        let (deleted, rows) =
+            self.store.board_theme_delete(THEME, id, |deleted, _, rows| match read_pick(rows) {
+                Some(pick) if deleted && (pick.light == id || pick.dark == id) => {
+                    Err(invalid(format!("{id:?} is the board's picked theme; pick another theme before deleting it")))
+                }
+                _ => Ok(()),
+            })??;
         if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
         }
@@ -335,10 +337,14 @@ impl Wf {
             (None, None, None) if only_theme => None,
             _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
         };
+        let mut previous = None;
         let Some(pick) = pick else {
-            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID, |_, _| Ok::<(), ThemeError>(()))??;
+            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID, |_, before, _| {
+                previous = read_pick(before);
+                Ok::<(), ThemeError>(())
+            })??;
             let sheet = sheet(&rows);
-            return Ok(ThemePicked { pick: None, active: sheet.active, rev: sheet.rev });
+            return Ok(ThemePicked { pick: None, previous, active: sheet.active, rev: sheet.rev });
         };
         let doc = ThemePickBody {
             version: THEME_VERSION,
@@ -349,6 +355,7 @@ impl Wf {
         let data = serde_json::to_string(&doc).map_err(anyhow::Error::from)?;
         let at = self.now();
         let (_, rows) = self.store.board_theme_put(PICK, PICK_ID, &data, &at, |rows| {
+            previous = read_pick(rows);
             for id in [&pick.light, &pick.dark] {
                 if !exists(rows, id) {
                     return Err(invalid(format!("no theme {id:?}")));
@@ -357,6 +364,6 @@ impl Wf {
             Ok(())
         })??;
         let sheet = sheet(&rows);
-        Ok(ThemePicked { pick: Some(pick), active: sheet.active, rev: sheet.rev })
+        Ok(ThemePicked { pick: Some(pick), previous, active: sheet.active, rev: sheet.rev })
     }
 }
