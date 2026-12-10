@@ -248,6 +248,7 @@ export interface BoardStore {
   draft(key: string): string;
   setDraft(key: string, value: string, about?: string, mode?: DraftMode): void;
   draftMode(key: string): DraftMode;
+  askedHere(key: string): ReadonlySet<string>;
   keptDrafts(): KeptDraft[];
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
@@ -353,6 +354,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const drafts = new Map<string, string>();
   const draftAbout = new Map<string, string>();
   const draftModes = new Map<string, DraftMode>();
+  const asksHere = new Map<string, Set<string>>();
   let noticeSeq = 0;
   const fading = new Map<number, ReturnType<typeof setTimeout>>();
   const holding = new Set<number>();
@@ -795,6 +797,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (o.status === "sent") {
       const asked = meta.kind === "discuss" || keptOpen(o.value);
       if (present && !asked) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
+      if (asked) asksHere.set(key, new Set(asksHere.get(key)).add(meta.text.trim()));
       if (meta.kind !== "dismiss" && drafts.get(key)?.trim() === meta.text) {
         drafts.delete(key);
         draftAbout.delete(key);
@@ -966,6 +969,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       }
     },
     draftMode: (key) => draftModes.get(key) ?? "reply",
+    askedHere: (key) => asksHere.get(key) ?? new Set(),
     keptDrafts() {
       const live = new Set(state.board?.cards.map(cardKey) ?? []);
       return [...drafts]

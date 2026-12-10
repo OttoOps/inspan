@@ -82,6 +82,25 @@ describe("Needs you live updates", () => {
     expect(document.activeElement).toBe(screen.getAllByRole("article")[0]);
   });
 
+  it("shows a question sent from this pane while the pane is held, and holds the thread's answer", async () => {
+    const { emit, user } = await mountPane(<NeedsYou />, boardState({ cards: [c1, c2] }));
+    await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+    await user.type(screen.getByRole("textbox", { name: "Ask about c1 widgets#12" }), "Why hold?{Enter}");
+    fireEvent.pointerEnter(list());
+    await wait(6000);
+    const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+    const other = { id: "a2", text: "Asked in another tab", at: "2026-12-01T10:21:00Z", atLocal: "" };
+    await emit(boardState({ rev: 2, cards: [card({ asked: [ask] }), c2] }));
+    expect(screen.getByText("Why hold?")).toBeInTheDocument();
+    expect(screen.getByText("Asked")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /card update/ })).toBeNull();
+    const answer = { text: "The canary is still booting.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" };
+    await emit(boardState({ rev: 3, cards: [card({ asked: [{ ...ask, answer }, other] }), c2] }));
+    expect(screen.queryByText("The canary is still booting.")).toBeNull();
+    expect(screen.queryByText("Asked in another tab")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show 1 card update in Needs you" })).toBeInTheDocument();
+  });
+
   it("shows held cards one idle second after the pointer leaves", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
     fireEvent.pointerEnter(list());

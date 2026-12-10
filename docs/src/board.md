@@ -143,7 +143,8 @@ Each Collapse button reports its state with `aria-expanded`.
   that resolves or changes leaves a dashed line of its own height in its
   place, a card whose rank changes keeps its slot, and a new question or
   answer on a card waits behind an "N updates" button on that line, which
-  shows it on its card and focuses that card while the rest stays held. The top bottleneck line
+  shows it on its card and focuses that card while the rest stays held. A
+  question sent from this page shows on its card at once. The top bottleneck line
   stays on the card that had it. A refused answer shows on the same line as a
   count, such as "1 reply not sent", which opens the full notices, and when
   only a rerank waits the line says "Order updates when you move away". One
