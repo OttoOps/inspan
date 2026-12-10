@@ -1,0 +1,15 @@
+{
+  "name": "Solarized Light",
+  "type": "light",
+  "colors": {
+    "editor.background": "#FDF6E3",
+    "editor.foreground": "#657B83",
+    "focusBorder": "#268BD2",
+    "editorWidget.background": "#EEE8D5",
+    "panel.border": "#DDD6C1",
+    "descriptionForeground": "#93A1A1",
+    "editorError.foreground": "#DC322F",
+    "editorWarning.foreground": "#B58900",
+    "terminal.ansiGreen": "#859900"
+  }
+}
