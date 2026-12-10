@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.65.1](https://github.com/OttoOps/inspan/compare/v0.65.0...v0.65.1) - 2026-12-10
+
+### Fixed
+
+- *(board)* release hold past clipped pane edge
+- *(board)* keep focused toast in view on arrival
+- *(board)* track toast repeats and late tab strips
+- *(board)* keep toast stack clear of holds and tabs
+- *(board)* show done toast top-right under top bar
+- *(usage)* read usage for the default Claude instance
+
+### Other
+
+- place done toasts top-right in DESIGN
+
 ## [0.65.0](https://github.com/OttoOps/inspan/compare/v0.64.0...v0.65.0) - 2026-12-10
 
 ### Added
