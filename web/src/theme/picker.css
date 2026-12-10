@@ -30,6 +30,7 @@
 .tp-current { display: inline-flex; flex: none; gap: 2px; color: var(--fg); }
 .tp-modes { display: grid; gap: var(--sp-sm); }
 
+.tp-ai:focus { outline: none; }
 .tp-ai { display: grid; gap: 6px; min-width: 0; padding-top: var(--sp-sm); border-top: 1px solid var(--border); }
 .tp-ai-form { display: flex; gap: 6px; min-width: 0; }
 .tp-ai-input { flex: 1 1 auto; }

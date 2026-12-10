@@ -1718,8 +1718,15 @@ async fn put_board_theme(State(web): State<Web>, Path(id): Path<String>, headers
     }
 }
 
-async fn delete_board_theme(State(web): State<Web>, Path(id): Path<String>, headers: HeaderMap) -> Response {
-    match web.app.wf.delete_board_theme(&id, &theme_expect(&headers)) {
+async fn delete_board_theme(
+    State(web): State<Web>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let expect = theme_expect(&headers);
+    let expect = if query.as_deref() == Some("draft") { expect.draft_only() } else { expect };
+    match web.app.wf.delete_board_theme(&id, &expect) {
         Ok(gone) => json_ok(StatusCode::OK, json!(gone)),
         Err(e) => theme_failed(&web.app, e),
     }

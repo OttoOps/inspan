@@ -4,6 +4,7 @@ import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemePicked } from "../api/generated/ThemePicked";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
+import type { Ask } from "../panes/activity";
 import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
@@ -60,6 +61,7 @@ export function useSystemDark(): boolean {
 
 interface Undo {
   choice: ThemeChoice | null;
+  versions?: ThemeVersions;
   restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
 }
 
@@ -113,6 +115,7 @@ function useToast(): [Toast | null, (t: Omit<Toast, "seq"> | null) => void, (hel
 
 export interface ThemePickerProps {
   themes: ThemeClient;
+  asks?: readonly Ask[];
   prefs: Prefs;
   setPrefs: (patch: PrefsPatch) => void;
   open: boolean;
@@ -125,7 +128,7 @@ type Settled = { saved: ThemePicked; paintError: string | null };
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
 
-export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImport, painter: given }: ThemePickerProps) {
+export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, onImport, painter: given }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [active, setActive] = useState<ActiveTheme>(() => serverTheme());
@@ -174,6 +177,8 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
     };
   }, []);
   const scrollNext = useRef(false);
+  const shownDraft = useRef<string | null>(null);
+  const draftNow = useRef<string | null>(null);
 
   const entries = useMemo(() => themeEntries(prefs.skin, library ?? []), [prefs.skin, library]);
   const shown = useMemo(() => filterEntries(entries, query), [entries, query]);
@@ -182,6 +187,9 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   const lit = shown.find((e) => e.key === highlight) ?? (query.trim() ? shown[0] : shown.find((e) => e.key === current)) ?? null;
   const draft = request ? draftSince(entries, request.at) : null;
   const notice = useMemo(() => (request ? [] : draftsOf(entries)), [request, entries]);
+  draftNow.current = draft?.key ?? null;
+  const asked = request ? (asks?.find((a) => a.id === request.id) ?? null) : null;
+  const askDone = asked !== null && asked.status !== "running" && asked.status !== "waiting";
   const optId = (key: string) => `${listId}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   const load = useCallback(() => {
@@ -220,11 +228,25 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
     [onOpenChange],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     scrollNext.current = false;
+    shownDraft.current = null;
     setQuery("");
     setHighlight(null);
+  }, [open]);
+
+  const draftKey = draft?.key ?? null;
+  useLayoutEffect(() => {
+    if (!open || !draftKey || shownDraft.current === draftKey) return;
+    shownDraft.current = draftKey;
+    scrollNext.current = true;
+    setQuery("");
+    setHighlight(draftKey);
+  }, [open, draftKey]);
+
+  useEffect(() => {
+    if (!open) return;
     load();
     const away = () => {
       if (!editingNow.current) close(false);
@@ -252,22 +274,15 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
 
   useEffect(() => () => painter.restore(), [painter]);
 
-  const draftKey = draft?.key ?? null;
-  const shownDraft = useRef<string | null>(null);
   useEffect(() => {
-    if (!open || !draftKey || shownDraft.current === draftKey) return;
-    shownDraft.current = draftKey;
-    scrollNext.current = true;
-    setQuery("");
-    setHighlight(draftKey);
-  }, [open, draftKey]);
-
-  const asking = request !== null;
-  useEffect(() => {
-    if (!open || !asking) return;
+    if (!open) return;
     const timer = window.setInterval(load, DRAFT_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [open, asking, load]);
+  }, [open, load]);
+
+  useEffect(() => {
+    if (open && askDone) load();
+  }, [open, askDone, load]);
 
   const litKey = lit?.key ?? null;
   useEffect(() => {
@@ -299,20 +314,24 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   );
 
   const apply = useCallback(
-    async (entry: ThemeEntry): Promise<boolean> => {
+    async (entry: ThemeEntry, stay = false): Promise<boolean> => {
       if (busy) return false;
       setBusy(true);
-      painter.hold(pickDark === dark && entry.key !== current ? entry.theme : null, dark);
-      close(true);
+      if (!stay) {
+        painter.hold(pickDark === dark && entry.key !== current ? entry.theme : null, dark);
+        close(true);
+      }
       const word = pickWord(target);
       try {
         const { saved, paintError } = await settle(choiceFor(entry.id, target), versionsOf(entry));
-        const undo = { choice: undoChoice(saved.previous, target) };
+        if (stay) close(true);
+        if (entry.key === draftNow.current) setRequest(null);
+        const undo = { choice: undoChoice(saved.previous, target), versions: saved.previousVersions };
         if (paintError) showToast({ text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${entry.name}.`, undo, fail: false });
         return true;
       } catch (e) {
-        painter.release();
+        if (!stay) painter.release();
         showToast({ text: `Could not switch the theme: ${errorText(e)}`, undo: null, fail: true });
         return false;
       } finally {
@@ -384,12 +403,14 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
       let restored: ThemeSaved | null = null;
       try {
         if (action.restore) restored = await restoreFile(action.restore.id, action.restore.file, action.restore.guard);
-        const paintError = action.choice ? (await settle(action.choice)).paintError : restored ? await paintSaved(restored) : null;
+        const back = restored;
+        const versions = back && action.versions?.[back.theme.id] !== undefined ? { ...action.versions, [back.theme.id]: back.theme.version } : action.versions;
+        const paintError = action.choice ? (await settle(action.choice, versions)).paintError : back ? await paintSaved(back) : null;
         if (paintError) showToast({ text: `The previous theme is saved, but ${paintError}. Reload the page to see it.`, undo: null, fail: true });
         else showToast({ text: "Restored the previous theme.", undo: null, fail: false });
       } catch (e) {
         painter.release();
-        const again = restored ? { choice: action.choice } : action;
+        const again = restored ? { choice: action.choice, ...(action.versions ? { versions: action.versions } : {}) } : action;
         showToast({ text: `Could not restore the previous theme: ${errorText(e)}`, undo: again, fail: true });
       } finally {
         setBusy(false);
@@ -404,39 +425,42 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
     setEditing({ target: editTarget(lit, mode), mode, pick: target, from: lit.id });
   };
 
-  const ask = async (text: string, basedOn: string | null, file: ThemeFile) => {
+  const ask = async (text: string, basedOn: string | null, file: ThemeFile): Promise<boolean> => {
     setSending(true);
     setAskError("");
     try {
       const r = await themes.describe({ request: text, basedOn, theme: file });
       shownDraft.current = null;
-      setRequest({ id: r.id, thread: r.thread ?? null, link: r.link ?? null, at: r.at ?? new Date().toISOString().replace(/\.\d+Z$/, "Z"), text });
+      setRequest({ id: r.id, thread: r.thread ?? null, link: r.link ?? null, at: r.since ?? r.at ?? new Date().toISOString().replace(/\.\d+Z$/, "Z"), text });
+      return true;
     } catch (e) {
       setAskError(`Could not ask for the change: ${errorText(e)}`);
+      return false;
     } finally {
       setSending(false);
     }
   };
 
-  const applyDraft = async () => {
-    if (!draft) return;
-    if (await apply(draft)) setRequest(null);
+  const applyDraft = async (shown: ThemeEntry) => {
+    if (shown.key !== draftNow.current) return;
+    await apply(shown, editingNow.current !== null);
   };
 
-  const discardDraft = async () => {
-    if (!draft?.id || busy) return;
+  const discardDraft = async (draft: ThemeEntry) => {
+    if (!draft.id || busy || draft.key !== draftNow.current) return;
     setBusy(true);
     setAskError("");
     writes.current += 1;
     inflight.current += 1;
     try {
-      await themes.remove(draft.id, draft.version ? { version: draft.version } : undefined);
+      await themes.remove(draft.id, draft.version ? { version: draft.version } : undefined, { draft: true });
       setLibrary((lib) => (lib ? lib.filter((t) => t.id !== draft.id) : lib));
       setHighlight(null);
       setRequest(null);
       showToast({ text: `Discarded the draft ${draft.name}.`, undo: null, fail: false });
     } catch (e) {
       setAskError(`Could not discard ${draft.name}: ${errorText(e)}`);
+      load();
     } finally {
       writeDone();
       setBusy(false);
@@ -452,12 +476,13 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
       busy={busy}
       error={askError}
       notice={notice}
-      onSend={(text) => {
+      answer={askDone ? (asked?.answer ?? "") : null}
+      onSend={async (text) => {
         const base = file();
-        if (base) void ask(text, basedOn, base);
+        return base ? ask(text, basedOn, base) : false;
       }}
-      onApply={() => void applyDraft()}
-      onDiscard={() => void discardDraft()}
+      onApply={(shown) => void applyDraft(shown)}
+      onDiscard={(shown) => void discardDraft(shown)}
       onStop={() => {
         setAskError("");
         setRequest(null);
@@ -485,7 +510,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
       const word = pickWord(pick);
       try {
         const { saved: picked, paintError } = await settle(choiceFor(saved.theme.id, pick), { [saved.theme.id]: saved.theme.version });
-        const undo = { choice: undoChoice(picked.previous, pick), ...(before ? { restore: before } : {}) };
+        const undo = { choice: undoChoice(picked.previous, pick), versions: picked.previousVersions, ...(before ? { restore: before } : {}) };
         if (paintError) showToast({ text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${name}, saved to your themes.`, undo, fail: false });
       } catch (e) {
@@ -618,6 +643,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
       </div>
     ) : null;
   const activeDescendant = lit ? optId(lit.key) : undefined;
+  const base = lit ?? entries.find((e) => e.key === current) ?? null;
 
   return (
     <span className="tp" ref={wrap}>
@@ -704,7 +730,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
               </div>
             ) : null}
           </div>
-          {describeBox(lit?.id ?? null, () => (lit ? (lit.file ?? seedFile(lit.baseName, lit.theme, targetMode(target, dark))) : null), targetMode(target, dark))}
+          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark))}
           <div className="tp-foot">
             {onImport ? (
               <button

@@ -184,9 +184,13 @@ pub struct ThemeDeleted {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct ThemePicked {
     pub pick: Option<ThemePick>,
     pub previous: Option<ThemePick>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<BTreeMap<String, String>>", optional))]
+    pub previous_versions: BTreeMap<String, String>,
     pub active: ActiveTheme,
     pub rev: Option<String>,
 }
@@ -213,6 +217,7 @@ pub enum ThemeError {
 pub struct ThemeExpect {
     if_match: Option<EntityTags>,
     if_none_match: Option<EntityTags>,
+    draft: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,7 +259,12 @@ impl ThemeExpect {
         Self {
             if_match: if_match.map(|v| EntityTags::parse(v, false)),
             if_none_match: if_none_match.map(|v| EntityTags::parse(v, true)),
+            draft: false,
         }
+    }
+
+    pub fn draft_only(self) -> Self {
+        Self { draft: true, ..self }
     }
 
     fn check(&self, id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
@@ -278,6 +288,11 @@ impl ThemeExpect {
                     )
                 }
             }));
+        }
+        if self.draft && current.is_some() && proposal_of(rows, id).is_none() {
+            return Err(ThemeError::Conflict(format!(
+                "the theme {id:?} is no longer a draft; it was applied or saved since it was read"
+            )));
         }
         Ok(())
     }
@@ -545,10 +560,16 @@ impl Wf {
             return Err(invalid(format!("versions names {stray:?}, which the pick does not")));
         }
         let mut previous = None;
+        let mut previous_versions = BTreeMap::new();
         let mut pick = None;
         let at = self.now();
         let rows = self.store.board_theme_batch(&at, |rows| {
             previous = read_pick(rows);
+            for id in previous.iter().flat_map(|p| p.light.iter().chain(&p.dark)) {
+                if let Some(row) = rows.iter().find(|r| r.kind == THEME && r.id == *id) {
+                    previous_versions.insert(id.clone(), theme_version(rows, row));
+                }
+            }
             let (light, dark) = match write {
                 PickWrite::Both(one) => (one.clone(), one),
                 PickWrite::Pair(light, dark) => (light, dark),
@@ -598,7 +619,7 @@ impl Wf {
             Ok(std::iter::once((PICK.to_string(), PICK_ID.to_string(), data)).chain(applied).collect())
         })??;
         let sheet = sheet(&rows);
-        Ok(ThemePicked { pick, previous, active: sheet.active, rev: sheet.rev })
+        Ok(ThemePicked { pick, previous, previous_versions, active: sheet.active, rev: sheet.rev })
     }
 }
 

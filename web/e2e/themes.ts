@@ -138,6 +138,9 @@ export class FakeThemes {
     const stale = (ifNoneMatch === "*" && this.library.has(id)) || (ifMatch !== null && ifMatch !== `"${this.versions.get(id)}"`);
     if (stale) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was read; reload the themes and try again` } });
     if (request.method() === "DELETE") {
+      if (new URL(request.url()).searchParams.has("draft") && !this.proposals.has(id)) {
+        return route.fulfill({ status: 412, json: { error: `the theme "${id}" is no longer a draft; it was applied or saved since it was read` } });
+      }
       this.removes.push(id);
       this.proposals.delete(id);
       if (this.pick?.light === id || this.pick?.dark === id) {
@@ -180,7 +183,7 @@ export class FakeThemes {
         if (file) this.propose(file, { thread, basedOn: ask.basedOn ?? null, at: at.replace(/00Z$/, "05Z") });
       }, this.agentDelay);
     }
-    await route.fulfill({ status: 200, json: { id: `q${n}`, question: `Theme: ${ask.request}`, thread, link: `https://app.t3.codes/threads/p/${thread}`, status: "running", at } });
+    await route.fulfill({ status: 200, json: { id: `q${n}`, question: `Theme: ${ask.request}`, thread, link: `https://app.t3.codes/threads/p/${thread}`, status: "running", at, since: at } });
   }
 
   private async put(route: Route): Promise<void> {
@@ -191,11 +194,14 @@ export class FakeThemes {
     this.picks.push(body);
     for (const id of [body.theme, body.light, body.dark]) if (id) this.proposals.delete(id);
     const previous = this.pick;
+    const previousVersions = Object.fromEntries(
+      [previous?.light, previous?.dark].flatMap((id) => (id && this.library.has(id) ? [[id, this.versions.get(id) ?? "v0"]] : [])),
+    );
     const next =
       "theme" in body
         ? { light: body.theme ?? null, dark: body.theme ?? null }
         : { light: "light" in body ? (body.light ?? null) : (previous?.light ?? null), dark: "dark" in body ? (body.dark ?? null) : (previous?.dark ?? null) };
     this.pick = next.light === null && next.dark === null ? null : next;
-    await route.fulfill({ status: 200, json: { pick: this.pick, previous, active: this.active(), rev: this.rev() } });
+    await route.fulfill({ status: 200, json: { pick: this.pick, previous, ...(Object.keys(previousVersions).length ? { previousVersions } : {}), active: this.active(), rev: this.rev() } });
   }
 }

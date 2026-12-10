@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
+import { asksOf } from "../panes/activity";
+import { useBoard } from "../store/react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
@@ -35,6 +37,8 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
   const launchOpen = !!composer?.open && composer.mode === "launch";
+  const rawAsks = useBoard((s) => s.board?.asks);
+  const asks = useMemo(() => asksOf(rawAsks), [rawAsks]);
   return (
     <header className="top">
       <span className="brand">
@@ -78,7 +82,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
+        {themes && onThemesOpen ? <ThemePicker themes={themes} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}
