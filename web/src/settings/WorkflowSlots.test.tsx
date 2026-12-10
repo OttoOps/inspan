@@ -396,7 +396,7 @@ describe("WorkflowSlots", () => {
       await open();
       expect(
         within(block()).getByText(
-          /rounds sets how many review rounds run: 3 unless set, plus 2 more when a security, permissions, auth, data loss, or state or concurrency finding stays open with evidence/,
+          /rounds sets how many review rounds run, 3 unless set\. The loop may add up to 2 more while a blocker or should finding about security, permissions, auth, data loss, or state or concurrency stays open with evidence/,
         ),
       ).toBeInTheDocument();
     });
@@ -698,6 +698,7 @@ describe("WorkflowSlots", () => {
       expect(within(box).getByText("Per-repo overrides (1)")).toBeInTheDocument();
       expect(within(box).getByText("unknown keys ['extra']")).toHaveClass("wf-err");
       expect(section("Review").querySelector("#wf-reviewArgs-rov")).not.toBeNull();
+      expect(within(screen.getByRole("group", { name: "Review arguments per repository" })).getByText(/The loop may add up to 2 more/)).toBeInTheDocument();
     });
   });
 });

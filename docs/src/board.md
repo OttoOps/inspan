@@ -1006,11 +1006,12 @@ under it, read-only.
 worker passes to the review skill. With `review-loop` saved as the review
 skill, it shows **Rounds** and **Focus**, and saves them as
 `rounds=<n> focus=<text>`; rounds must be a whole number of 1 or more.
-Rounds is 3 unless set, and the loop runs 2 more only while a security,
-permissions, auth, data loss, or state or concurrency finding stays open with
-evidence, or when the user asks; its report then names the extension and the
-finding behind it. Saved arguments that hold other keys, and any other review
-skill, open as one raw **Arguments** field. Save writes `review` as `{"skill": ..., "args": ...}`
+Rounds is 3 unless set. The loop may add up to 2 more, only while a blocker or
+should finding about security, permissions, auth, data loss, or state or
+concurrency stays open with evidence, or when the user asks; its report then
+names the extension and its reason, the open finding or the user's request.
+Saved arguments that hold other keys, and any other review skill, open as one
+raw **Arguments** field. Save writes `review` as `{"skill": ..., "args": ...}`
 and Clear writes it back as the bare skill name, so neither changes the
 review skill. Saving the same review skill again keeps the arguments, and
 choosing a different one removes them, since they were written for the old

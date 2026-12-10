@@ -265,6 +265,7 @@ function RepoOnlyHead({ slot }: { slot: "reviewer" | "reviewArgs" }) {
     <>
       <h4 id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
       <p className="wf-meta">Review is off in the user config, so this setting applies only where a repository turns review on.</p>
+      <p className="wf-meta">{WF_HELP[slot]}</p>
     </>
   );
 }
