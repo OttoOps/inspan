@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.66.0](https://github.com/OttoOps/inspan/compare/v0.65.2...v0.66.0) - 2026-12-10
+
+### Added
+
+- *(web)* add Update now to the update popover
+- *(board)* let agents read and propose themes
+- *(web)* add theme import with live preview
+
+### Fixed
+
+- *(web)* keep update results until dismissed
+- *(web)* retire attempts only on a new offer
+- *(web)* retire finished update attempts
+- *(web)* tell newer update attempts from stale ones
+- *(web)* follow board updates through edge cases
+- *(board)* match pill MRs by full repo and host
+- *(board)* show a PR pill on Needs-you tiles
+- keep all-repo lookups out of the miss cache
+- recheck fork sources past a cached miss
+- tighten the gh link's stop reasons
+- stop agent gh where the App cannot route
+- *(web)* drop stale import work after close
+- *(board)* show unread usage as unknown, held
+- *(pools)* report unread usage as unknown
+
+### Other
+
+- fix CI races in config_paths and voice
+- *(pools)* fake the t3code server with bash
+
 ## [0.65.2](https://github.com/OttoOps/inspan/compare/v0.65.1...v0.65.2) - 2026-12-10
 
 ### Fixed
