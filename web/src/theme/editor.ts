@@ -10,8 +10,10 @@ export type Seed = "canvas" | "accent";
 
 export interface EditTarget {
   id: string | null;
+  version: string | null;
   baseName: string;
   file: ThemeFile;
+  seeded: boolean;
 }
 
 export const otherMode = (mode: Appearance): Appearance => (mode === "light" ? "dark" : "light");
@@ -34,12 +36,14 @@ export function seedFile(name: string, theme: ResolvedTheme, mode: Appearance): 
 }
 
 export function editTarget(entry: ThemeEntry, mode: Appearance): EditTarget {
-  if (entry.group === "library" && entry.id && entry.file) return { id: entry.id, baseName: entry.name, file: entry.file };
+  if (entry.group === "library" && entry.id && entry.file) {
+    return { id: entry.id, version: entry.version ?? null, baseName: entry.name, file: entry.file, seeded: false };
+  }
   const name = copyName(entry.baseName);
   const file: ThemeFile = entry.file
     ? { ...structuredClone(entry.file), name, source: { kind: "custom" } }
     : { ...seedFile(name, entry.theme, mode), source: { kind: "custom" } };
-  return { id: null, baseName: entry.baseName, file };
+  return { id: null, version: null, baseName: entry.baseName, file, seeded: !entry.file };
 }
 
 export interface ModeValues {
@@ -115,15 +119,21 @@ export interface DraftCheck {
   theme: ResolvedTheme | null;
 }
 
+const PLACEHOLDER_NAME = "Draft";
+
 export function checkDraft(file: ThemeFile): DraftCheck {
   const parsed = validateThemeFile(file);
-  if (!parsed.ok) return { problems: parsed.problems, refusals: [], file: null, theme: null };
+  if (!parsed.ok) {
+    const colors = parsed.problems.every((p) => p.path === "name") ? validateThemeFile({ ...file, name: PLACEHOLDER_NAME }) : null;
+    const theme = colors?.ok ? resolveTheme(colors.value) : null;
+    return { problems: parsed.problems, refusals: theme ? refusals(theme) : [], file: null, theme };
+  }
   const theme = resolveTheme(parsed.value);
   return { problems: [], refusals: refusals(theme), file: parsed.value, theme };
 }
 
-export function fieldPath(file: ThemeFile, mode: Appearance, field: Seed | Role): string {
-  const name = field === "canvas" || field === "accent" ? field : `colors.${field}`;
+export function fieldPath(file: ThemeFile, mode: Appearance, field: Seed | Role, kind: "seed" | "role"): string {
+  const name = kind === "seed" ? field : `colors.${field}`;
   return mode === file.appearance ? name : `variants.${mode}.${name}`;
 }
 

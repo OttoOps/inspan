@@ -16,6 +16,7 @@ export interface RequestOptions {
   rawBody?: string;
   bytes?: Uint8Array;
   csrf?: boolean;
+  headers?: Record<string, string>;
 }
 
 export interface HttpClient {
@@ -34,7 +35,7 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
   async function request<T>(method: Method, path: string, opts: RequestOptions = {}): Promise<T> {
     const mutation = method !== "GET";
     const guarded = mutation || opts.csrf === true;
-    const headers: Record<string, string> = { Accept: "application/json" };
+    const headers: Record<string, string> = { ...opts.headers, Accept: "application/json" };
     let body: BodyInit | undefined;
     if (guarded) headers[CSRF_HEADER] = options.csrf;
     if (mutation) {

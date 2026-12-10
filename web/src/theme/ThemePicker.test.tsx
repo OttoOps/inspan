@@ -7,7 +7,7 @@ import { ApiError } from "../api/errors";
 import type { BoardThemes } from "../api/generated/BoardThemes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemePick } from "../api/generated/ThemePick";
-import type { ThemeChoice, ThemeClient } from "../api/themes";
+import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import type { ThemePainter } from "./paint";
 import type { Prefs, PrefsPatch } from "./prefs";
 import { BUILTIN_THEMES, builtinTheme } from "./builtins";
@@ -20,6 +20,7 @@ const NIGHT = {
   id: "quay-night",
   name: "Quay Night",
   updatedAt: "2026-12-01T00:00:00Z",
+  version: "v1",
   file: { version: 1, name: "Quay Night", appearance: "dark" as const, canvas: "#101820", accent: "#4ea1e8" },
 };
 
@@ -31,6 +32,7 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   const picks: ThemeChoice[] = [];
   const saves: { id: string; file: unknown }[] = [];
   const removes: string[] = [];
+  const guards: { op: "save" | "remove"; id: string; guard: ThemeGuard | undefined }[] = [];
   const list = vi.fn(
     async (): Promise<BoardThemes> => ({
       version: 1,
@@ -46,14 +48,17 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   );
   const client: ThemeClient = {
     list,
-    save: vi.fn(async (id: string, file: unknown) => {
+    save: vi.fn(async (id: string, file: unknown, guard?: ThemeGuard) => {
+      guards.push({ op: "save", id, guard });
+      if (guard && "create" in guard && library.some((t) => t.id === id)) throw new ApiError("http", `a theme "${id}" already exists; reload the themes and try again`, 412, null);
       saves.push({ id, file });
       const f = file as StoredTheme["file"];
-      const theme = { id, name: f.name, file: f, updatedAt: "2026-12-09T00:00:00Z" };
+      const theme = { id, name: f.name, file: f, updatedAt: "2026-12-09T00:00:00Z", version: `v${saves.length + 1}` };
       library = [...library.filter((t) => t.id !== id), theme];
       return { theme, active: active(), rev: pick ? `s${saves.length}` : null };
     }),
-    remove: vi.fn(async (id: string) => {
+    remove: vi.fn(async (id: string, guard?: ThemeGuard) => {
+      guards.push({ op: "remove", id, guard });
       removes.push(id);
       if (pick?.light === id || pick?.dark === id) throw new ApiError("http", `"${id}" is the board's picked theme; pick another theme before deleting it`, 400, null);
       library = library.filter((t) => t.id !== id);
@@ -67,7 +72,10 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
       return { pick, previous, active: { light: pick?.light ?? null, dark: pick?.dark ?? null }, rev: pick ? `r${picks.length}` : null };
     }),
   };
-  return { client, picks, list, saves, removes };
+  const add = (theme: StoredTheme) => {
+    library = [...library, theme];
+  };
+  return { client, picks, list, saves, removes, guards, add };
 }
 
 function fakePainter() {
@@ -457,7 +465,7 @@ describe("ThemePicker", () => {
     const toast = await screen.findByRole("status");
     expect(toast).toHaveTextContent("Light theme: Fjord.");
     await user.click(within(toast).getByRole("button", { name: "Undo" }));
-    expect(picks.at(-1)).toEqual({ light: "linen", dark: "linen" });
+    expect(picks.at(-1)).toEqual({ light: "linen" });
   });
 
   it("paints the page's own mode at once when that mode is picked alone, and Default sets that mode back to the layout", async () => {
@@ -647,5 +655,140 @@ describe("ThemeEditor", () => {
       revoke.mockRestore();
       click.mockRestore();
     }
+  });
+
+  it("writes a copy only as a new theme, and takes a fresh id when the one it chose is taken", async () => {
+    const { user, button, saves, guards, add, list } = setup();
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    add({ ...NIGHT, id: "linen-copy", name: "Linen copy" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(guards.map((g) => [g.id, g.guard])).toEqual([
+      ["linen-copy", { create: true }],
+      ["linen-copy-2", { create: true }],
+    ]);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(saves.map((x) => x.id)).toEqual(["linen-copy-2"]);
+    expect(await screen.findByRole("status")).toHaveTextContent("Theme: Linen copy, saved to your themes.");
+  });
+
+  it("guards an in-place save and its Undo by version, and a delete and its Undo", async () => {
+    const { user, button, guards } = setup();
+    let dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.clear(within(dialog).getByRole("textbox", { name: "Accent" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Accent" }), "#3f8f5a");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    await screen.findByText("Restored the previous theme.");
+    expect(guards).toEqual([
+      { op: "save", id: "quay-night", guard: { version: "v1" } },
+      { op: "save", id: "quay-night", guard: { version: "v2" } },
+    ]);
+    dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    await screen.findByText("Restored the previous theme.");
+    expect(guards.slice(2)).toEqual([
+      { op: "remove", id: "quay-night", guard: { version: "v3" } },
+      { op: "save", id: "quay-night", guard: { create: true } },
+    ]);
+  });
+
+  it("undoes a one-mode save for that mode only", async () => {
+    const { user, button, picks } = setup({ light: "linen", dark: "quay-night" });
+    await user.click(button);
+    await user.click(within(await screen.findByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Light" }));
+    await user.type(screen.getByRole("combobox", { name: "Search themes" }), "fjord");
+    await user.click(screen.getByRole("button", { name: "Customize Fjord…" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Customize Fjord" })).getByRole("button", { name: "Save" }));
+    expect(picks).toEqual([{ light: "fjord-copy" }]);
+    await user.click(within(await screen.findByRole("status")).getByRole("button", { name: "Undo" }));
+    expect(picks.at(-1)).toEqual({ light: "linen" });
+  });
+
+  it("holds the editor open while a save is in flight, and a save that ends after it closed picks nothing", async () => {
+    const { user, button, client, picks, log } = setup();
+    let finish = () => undefined as void;
+    const real = vi.mocked(client.save).getMockImplementation()!;
+    vi.mocked(client.save).mockImplementationOnce((id, file, guard) => real(id, file, guard).then((v) => new Promise((resolve) => (finish = () => resolve(v)))));
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Saving…");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+    expect(dialog).toBeInTheDocument();
+    await user.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const closed = log.length;
+    await act(async () => finish());
+    expect(picks).toEqual([]);
+    expect(log.slice(closed)).toContain("commit null null/null");
+  });
+
+  it("clears a role picked for one mode when the editing mode changes", async () => {
+    const { user, button } = setup();
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Role to override" }), "border");
+    await user.click(within(dialog).getByRole("radio", { name: "Light" }));
+    expect(within(dialog).getByRole("combobox", { name: "Role to override" })).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Add override" })).toBeDisabled();
+  });
+
+  it("blocks Save and Export while a hex field holds no color", async () => {
+    const { user, button, saves } = setup();
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    const accent = within(dialog).getByRole("textbox", { name: "Accent" });
+    await user.clear(accent);
+    await user.type(accent, "#12");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Save is blocked: 1 problem.");
+    expect(within(dialog).getByRole("list", { name: "Problems" })).toHaveTextContent("Accent: “#12” is not a color.");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Export" })).toBeDisabled();
+    await user.type(accent, "3456");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Passes the contrast and signal checks.");
+    expect(saves).toEqual([]);
+  });
+
+  it("cancels on Escape after focus has left the editor", async () => {
+    const { user, button, log } = setup();
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    await user.click(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(dialog).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(lastPreview(log)).toBe("restore");
+  });
+
+  it("repaints from the save when the pick after it fails", async () => {
+    const { user, button, client, log } = setup({ light: "quay-night", dark: "quay-night" });
+    vi.mocked(client.pick).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Quay Night is saved, but could not switch to it: the board is busy.")).toBeInTheDocument();
+    expect(log.at(-1)).toBe("commit s1 quay-night/quay-night");
+  });
+
+  it("previews only a draft that passes, and keeps previewing while only the name is refused", async () => {
+    const { user, button, log } = setup();
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    const canvas = within(dialog).getByRole("textbox", { name: "Canvas" });
+    await user.clear(canvas);
+    await user.type(canvas, "#eeeeee");
+    expect(within(dialog).getByRole("status")).toHaveTextContent(/^Save is blocked/);
+    expect(lastPreview(log)).toBe(`preview ${NIGHT.file.canvas}`);
+    await user.clear(canvas);
+    await user.type(canvas, "#14202c");
+    expect(lastPreview(log)).toBe("preview #14202c");
+    await user.clear(within(dialog).getByRole("textbox", { name: "Name" }));
+    await user.clear(canvas);
+    await user.type(canvas, "#0c1a28");
+    expect(lastPreview(log)).toBe("preview #0c1a28");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("says a copy of a skin's own colors starts from its canvas and accent", async () => {
+    const { user, button } = setup();
+    await user.click(button);
+    await user.click(await screen.findByRole("button", { name: "Customize Dispatch…" }));
+    expect(screen.getByRole("dialog", { name: "Customize Dispatch" })).toHaveTextContent("Dispatch keeps its own colors outside the checks, so the copy starts from its canvas and accent and some colors differ.");
   });
 });

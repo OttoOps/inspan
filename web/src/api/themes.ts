@@ -16,10 +16,12 @@ export const THEME_PICK_VERSION = 1;
 
 export type ThemeChoice = { theme: string | null } | { light: string | null; dark: string | null } | { light: string | null } | { dark: string | null };
 
+export type ThemeGuard = { create: true } | { version: string };
+
 export interface ThemeClient {
   list(): Promise<BoardThemes>;
-  save(id: string, file: unknown): Promise<ThemeSaved>;
-  remove(id: string): Promise<ThemeDeleted>;
+  save(id: string, file: unknown, guard?: ThemeGuard): Promise<ThemeSaved>;
+  remove(id: string, guard?: ThemeGuard): Promise<ThemeDeleted>;
   pick(choice: ThemeChoice): Promise<ThemePicked>;
 }
 
@@ -28,12 +30,17 @@ function refuseReserved(id: string, verb: "changed" | "deleted"): void {
   if ((MODE_IDS as readonly string[]).includes(id)) throw new ApiError("http", `${id} is a reserved theme id and cannot be ${verb}.`, 403, null);
 }
 
+function guardHeaders(guard: ThemeGuard | undefined): Record<string, string> | undefined {
+  if (!guard) return undefined;
+  return "create" in guard ? { "If-None-Match": "*" } : { "If-Match": `"${guard.version}"` };
+}
+
 export function createThemeClient(http: HttpClient): ThemeClient {
   const path = (id: string) => `/api/board/themes/${encodeURIComponent(id)}`;
   return {
     list: () => http.get<BoardThemes>("/api/board/themes"),
 
-    async save(id, file) {
+    async save(id, file, guard) {
       refuseReserved(id, "changed");
       const check = checkTheme(id, file, BUILTIN_IDS);
       if (!check.ok) {
@@ -41,12 +48,14 @@ export function createThemeClient(http: HttpClient): ThemeClient {
         const more = lines.length > 1 ? ` (and ${lines.length - 1} more)` : "";
         throw new ApiError("http", `${lines[0] ?? "the theme was refused"}${more}`, 400, { problems: check.problems, refusals: check.refusals });
       }
-      return http.request<ThemeSaved>("PUT", path(id), { body: check.file });
+      const headers = guardHeaders(guard);
+      return http.request<ThemeSaved>("PUT", path(id), { body: check.file, ...(headers ? { headers } : {}) });
     },
 
-    async remove(id) {
+    async remove(id, guard) {
       refuseReserved(id, "deleted");
-      return http.request<ThemeDeleted>("DELETE", path(id));
+      const headers = guardHeaders(guard);
+      return http.request<ThemeDeleted>("DELETE", path(id), headers ? { headers } : {});
     },
 
     pick(choice) {

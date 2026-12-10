@@ -7,6 +7,7 @@ const NIGHT: StoredTheme = {
   id: "quay-night",
   name: "Quay Night",
   updatedAt: "2026-12-01T00:00:00Z",
+  version: "v1",
   file: { version: 1, name: "Quay Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" },
 };
 
@@ -43,9 +44,12 @@ describe("theme picks", () => {
   });
 
   it("keeps a per-mode pick whole for Undo, and turns no pick into the default", () => {
-    expect(undoChoice({ light: "linen", dark: "quay-night" })).toEqual({ light: "linen", dark: "quay-night" });
-    expect(undoChoice({ light: null, dark: "quay-night" })).toEqual({ light: null, dark: "quay-night" });
-    expect(undoChoice(null)).toEqual({ theme: null });
+    expect(undoChoice({ light: "linen", dark: "quay-night" }, "both")).toEqual({ light: "linen", dark: "quay-night" });
+    expect(undoChoice({ light: null, dark: "quay-night" }, "both")).toEqual({ light: null, dark: "quay-night" });
+    expect(undoChoice(null, "both")).toEqual({ theme: null });
+    expect(undoChoice({ light: "linen", dark: "quay-night" }, "light")).toEqual({ light: "linen" });
+    expect(undoChoice({ light: "linen", dark: "quay-night" }, "dark")).toEqual({ dark: "quay-night" });
+    expect(undoChoice(null, "dark")).toEqual({ dark: null });
   });
 
   it("lists the modes each entry is current for", () => {

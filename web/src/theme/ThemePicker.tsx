@@ -3,7 +3,7 @@ import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemePicked } from "../api/generated/ThemePicked";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
-import type { ThemeChoice, ThemeClient } from "../api/themes";
+import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useOutside } from "../shell/popover";
@@ -94,7 +94,13 @@ function Wireframe({ palette }: { palette: ResolvedPalette }) {
 
 interface Undo {
   choice: ThemeChoice | null;
-  restore?: { id: string; file: ThemeFile };
+  restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
+}
+
+interface Editing {
+  target: EditTarget;
+  mode: Appearance;
+  pick: PickTarget;
 }
 
 interface Toast {
@@ -156,15 +162,15 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [active, setActive] = useState<ActiveTheme>(() => serverTheme());
   const [target, setTarget] = useState<PickTarget>("both");
-  const [editing, setEditing] = useState<{ target: EditTarget; mode: Appearance; pick: PickTarget } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open) setTarget("both");
     else setEditing(null);
   }
-  const editingNow = useRef(false);
-  editingNow.current = editing !== null;
+  const editingNow = useRef<Editing | null>(null);
+  editingNow.current = editing;
   const [library, setLibrary] = useState<readonly StoredTheme[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
@@ -308,7 +314,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
       const word = pickWord(target);
       try {
         const { saved, paintError } = await settle(choiceFor(entry.id, target));
-        const undo = { choice: undoChoice(saved.previous) };
+        const undo = { choice: undoChoice(saved.previous, target) };
         if (paintError) showToast({ text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${entry.name}.`, undo, fail: false });
       } catch (e) {
@@ -341,11 +347,11 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const keep = useCallback((stored: StoredTheme) => setLibrary((lib) => (lib ? [...lib.filter((t) => t.id !== stored.id), stored] : [stored])), []);
 
   const restoreFile = useCallback(
-    async (id: string, file: ThemeFile): Promise<ThemeSaved> => {
+    async (id: string, file: ThemeFile, guard: ThemeGuard): Promise<ThemeSaved> => {
       writes.current += 1;
       inflight.current += 1;
       try {
-        const saved = await themes.save(id, file);
+        const saved = await themes.save(id, file, guard);
         keep(saved.theme);
         return saved;
       } finally {
@@ -363,7 +369,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
       painter.hold(null, dark);
       let restored: ThemeSaved | null = null;
       try {
-        if (action.restore) restored = await restoreFile(action.restore.id, action.restore.file);
+        if (action.restore) restored = await restoreFile(action.restore.id, action.restore.file, action.restore.guard);
         const paintError = action.choice ? (await settle(action.choice)).paintError : restored ? await paintSaved(restored) : null;
         if (paintError) showToast({ text: `The previous theme is saved, but ${paintError}. Reload the page to see it.`, undo: null, fail: true });
         else showToast({ text: "Restored the previous theme.", undo: null, fail: false });
@@ -390,13 +396,16 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   }, [close]);
 
   const editorSaved = useCallback(
-    async (saved: ThemeSaved) => {
-      if (!editing) return;
-      const { target: edited, pick } = editing;
-      const before = edited.id ? { id: edited.id, file: edited.file } : undefined;
-      const name = saved.theme.name;
+    async (saved: ThemeSaved, session: Editing) => {
       writes.current += 1;
       keep(saved.theme);
+      if (editingNow.current !== session) {
+        await paintSaved(saved);
+        return;
+      }
+      const { target: edited, pick } = session;
+      const before = edited.id ? { id: edited.id, file: edited.file, guard: { version: saved.theme.version } } : undefined;
+      const name = saved.theme.name;
       setBusy(true);
       painter.hold(targetMode(pick, dark) === modeOf(dark) ? resolveTheme(saved.theme.file as ThemeFile) : null, dark);
       setEditing(null);
@@ -404,29 +413,34 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
       const word = pickWord(pick);
       try {
         const { saved: picked, paintError } = await settle(choiceFor(saved.theme.id, pick));
-        const undo = { choice: undoChoice(picked.previous), ...(before ? { restore: before } : {}) };
+        const undo = { choice: undoChoice(picked.previous, pick), ...(before ? { restore: before } : {}) };
         if (paintError) showToast({ text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${name}, saved to your themes.`, undo, fail: false });
       } catch (e) {
-        painter.release();
-        showToast({ text: `${name} is saved, but could not switch to it: ${errorText(e)}`, undo: before ? { choice: null, restore: before } : null, fail: true });
+        const paintError = await paintSaved(saved);
+        const tail = paintError ? ` Reload the page to see it: ${paintError}.` : "";
+        showToast({ text: `${name} is saved, but could not switch to it: ${errorText(e)}.${tail}`, undo: before ? { choice: null, restore: before } : null, fail: true });
       } finally {
         setBusy(false);
       }
     },
-    [editing, dark, painter, keep, close, settle, showToast],
+    [dark, painter, keep, close, settle, showToast, paintSaved],
   );
 
   const editorDeleted = useCallback(
-    (deleted: ThemeDeleted, file: ThemeFile) => {
+    async (deleted: ThemeDeleted, file: ThemeFile, session: Editing) => {
       writes.current += 1;
       setLibrary((lib) => (lib ? lib.filter((t) => t.id !== deleted.deleted) : lib));
-      setActive(deleted.active);
-      setEditing(null);
-      close(true);
-      showToast({ text: `Deleted ${file.name}.`, undo: { choice: null, restore: { id: deleted.deleted, file } }, fail: false });
+      if (editingNow.current === session) {
+        setEditing(null);
+        close(true);
+      }
+      const paintError = await paintSaved(deleted);
+      const undo = { choice: null, restore: { id: deleted.deleted, file, guard: { create: true as const } } };
+      if (paintError) showToast({ text: `Deleted ${file.name}, but ${paintError}. Reload the page to see the board's theme.`, undo, fail: true });
+      else showToast({ text: `Deleted ${file.name}.`, undo, fail: false });
     },
-    [close, showToast],
+    [close, showToast, paintSaved],
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -557,8 +571,8 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
           themes={themes}
           painter={painter}
           onCancel={cancelEdit}
-          onSaved={(saved) => void editorSaved(saved)}
-          onDeleted={editorDeleted}
+          onSaved={(saved) => void editorSaved(saved, editing)}
+          onDeleted={(deleted, file) => void editorDeleted(deleted, file, editing)}
         />
       ) : open ? (
         <div

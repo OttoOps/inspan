@@ -18,6 +18,7 @@ export interface ThemeEntry {
   theme: ResolvedTheme;
   baseName: string;
   file?: ThemeFile;
+  version?: string;
 }
 
 export const DEFAULT_KEY = "default";
@@ -29,7 +30,7 @@ export function entryKey(id: string | null): string {
 function libraryEntry(stored: StoredTheme): ThemeEntry | null {
   try {
     const file = stored.file as ThemeFile;
-    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(file), baseName: stored.name, file };
+    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(file), baseName: stored.name, file, version: stored.version };
   } catch {
     return null;
   }
@@ -81,7 +82,9 @@ export function pickWord(target: PickTarget): string {
   return target === "both" ? "Theme" : target === "light" ? "Light theme" : "Dark theme";
 }
 
-export function undoChoice(previous: ThemePick | null): ThemeChoice {
+export function undoChoice(previous: ThemePick | null, target: PickTarget): ThemeChoice {
+  if (target === "light") return { light: previous?.light ?? null };
+  if (target === "dark") return { dark: previous?.dark ?? null };
   return previous ? { light: previous.light, dark: previous.dark } : { theme: null };
 }
 
