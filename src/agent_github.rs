@@ -2007,11 +2007,44 @@ fn can_prompt(gh: &GhConfig) -> bool {
         && !gh.prompt_disabled
 }
 
-fn read_gh_config() -> Option<GhConfig> {
+fn gh_config_dir() -> Option<PathBuf> {
     let nonempty = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = nonempty("GH_CONFIG_DIR")
+    nonempty("GH_CONFIG_DIR")
         .or_else(|| nonempty("XDG_CONFIG_HOME").map(|d| d.join("gh")))
-        .or_else(|| nonempty("HOME").map(|d| d.join(".config").join("gh")))?;
+        .or_else(|| nonempty("AppData").filter(|_| cfg!(windows)).map(|d| d.join("GitHub CLI")))
+        .or_else(|| nonempty(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|d| d.join(".config").join("gh")))
+}
+
+pub fn plaintext_token_hosts(hosts_yml: &str) -> Option<Vec<String>> {
+    let holds = |m: &Yaml| ["oauth_token", "refreshable_oauth_token"].iter().any(|k| m.get(k).is_some_and(Yaml::set));
+    let users = |host: &Yaml| host.get("users").is_some_and(|u| u.entries().iter().any(|(_, user)| holds(user)));
+    Some(
+        yaml_tree(hosts_yml)?
+            .entries()
+            .iter()
+            .filter(|(_, host)| holds(host) || users(host))
+            .map(|(name, _)| name.clone())
+            .collect(),
+    )
+}
+
+pub fn plaintext_token_warning() -> Option<String> {
+    let path = gh_config_dir()?.join("hosts.yml");
+    let text = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+    let hosts = match plaintext_token_hosts(&text) {
+        Some(hosts) if hosts.is_empty() => return None,
+        Some(hosts) => hosts.join(", "),
+        None if text.contains("oauth_token") => "a host it lists".to_string(),
+        None => return None,
+    };
+    Some(format!(
+        "warning: {} holds your gh token in plain text for {hosts}, so anything that reads the file can print it; move the login to the system keyring by running `gh auth login` from your own shell (see \"Keep your gh login in the keyring\" in the GitHub App guide)",
+        path.display()
+    ))
+}
+
+fn read_gh_config() -> Option<GhConfig> {
+    let dir = gh_config_dir()?;
     let read = |name: &str| match std::fs::read(dir.join(name)) {
         Ok(bytes) => String::from_utf8(bytes).ok(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
