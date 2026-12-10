@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "harbor-dusk",
+  "name": "Harbor Dusk",
+  "appearance": "dark",
+  "colors": {
+    "canvas": "oklch(0.2 0.02 240)",
+    "accent": "#4ea1e8",
+    "toolbar": "oklch(0.24 0.02 240)",
+    "toolbarForeground": "oklch(0.95 0.01 240)",
+    "surface": "#1b2733",
+    "text": "#e8eef4",
+    "textMuted": "rgb(160 176 192)",
+    "border": "#2c3a48",
+    "codeBackground": "#14202b",
+    "codeForeground": "#d8e2ec",
+    "error": "#e5484d",
+    "errorForeground": "#ff8a8a",
+    "warning": "oklch(0.8 0.15 75)",
+    "warningForeground": "#f5c26b",
+    "searchMatchBackground": "#3a4a5a"
+  },
+  "variants": {
+    "light": {
+      "canvas": "#f4f7fa",
+      "text": "#1b2733",
+      "error": "#c62828",
+      "textMuted": "oklch(0.45 0.02 240)"
+    }
+  },
+  "css": "[data-slot=\"sidebar\"] { background: url(https://example.invalid/x.png); }",
+  "syntax": {
+    "dark": {
+      "keyword": "#c792ea"
+    }
+  }
+}

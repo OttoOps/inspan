@@ -1,0 +1,29 @@
+// Trimmed from the Dracula theme for Visual Studio Code (MIT), see README.md.
+{
+  "name": "Dracula",
+  "type": "dark",
+  /* Workbench colors the board reads, plus a few it ignores. */
+  "colors": {
+    "editor.background": "#282A36",
+    "editor.foreground": "#F8F8F2",
+    "focusBorder": "#6272A4",
+    "button.background": "#44475A",
+    "editorWidget.background": "#21222C",
+    "dropdown.background": "#343746",
+    "panel.border": "#BD93F9",
+    "contrastBorder": "#191A21",
+    "descriptionForeground": "#6272A4",
+    "editorError.foreground": "#FF5555",
+    "editorWarning.foreground": "#FFB86C",
+    "terminal.ansiRed": "#FF5555",
+    "terminal.ansiYellow": "#F1FA8C",
+    "terminal.ansiGreen": "#50FA7B",
+    "terminal.ansiBlue": "#BD93F9",
+    "terminal.ansiMagenta": "#FF79C6",
+    "editor.selectionBackground": "#44475A",
+    "editor.lineHighlightBorder": "#44475A75",
+  },
+  "tokenColors": [
+    { "scope": ["comment"], "settings": { "foreground": "#6272A4" } },
+  ],
+}
