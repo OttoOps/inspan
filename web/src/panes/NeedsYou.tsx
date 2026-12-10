@@ -11,7 +11,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -68,6 +68,7 @@ export function ThreadLink({
   role,
   tabIndex,
   className,
+  opt,
   onPicked,
 }: {
   href: string;
@@ -76,6 +77,7 @@ export function ThreadLink({
   role?: "menuitem";
   tabIndex?: number;
   className?: string;
+  opt?: number;
   onPicked?: () => void;
 }) {
   const store = useBoardStore();
@@ -85,7 +87,7 @@ export function ThreadLink({
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} className={className} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} className={className} data-opt={opt} onClick={click}>
       {children}
     </a>
   );
@@ -498,7 +500,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
     ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
     ...(canDiscuss ? [{ key: "discuss", label: "Discuss this card", icon: "discuss" as const, aria: `Discuss ${name}`, disabled: stale, onSelect: openDiscuss }] : []),
-    { key: "dismiss", label: "Dismiss", icon: "dismiss", aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") },
+    ...(dismissable(card) ? [{ key: "dismiss", label: "Dismiss", icon: "dismiss" as const, aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") }] : []),
   ];
 
   const ageText = age(card.at, now) || card.atLocal;
@@ -569,16 +571,16 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         <div className="nc-act">
           {options.length || primary ? (
             <span className="nc-opts">
-              {options.map((o, i) =>
+              {options.map((o) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="nc-btn nc-answer">
+                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="nc-btn nc-answer" opt={optNo(card, o)}>
                     {o}
                   </ThreadLink>
                 ) : (
                 <button
                   key={o}
                   type="button"
-                  data-opt={i + 1}
+                  data-opt={optNo(card, o)}
                   className="nc-btn nc-answer"
                   aria-label={`${o}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
@@ -913,7 +915,7 @@ export function NeedsYou() {
         ...opts,
         card.ticket && acts ? { id: "reply", label: "Reply…", name: `Reply in your own words to ${name}`, run: () => acts.reply() } : null,
         discussable(card) && acts ? { id: "discuss", label: "Discuss this card…", name: `Discuss ${name}`, run: () => acts.discuss() } : null,
-        acts ? { id: "dismiss", label: "Dismiss", name: `Dismiss ${name}`, disabled: offline, run: () => acts.dismiss() } : null,
+        acts && dismissable(card) ? { id: "dismiss", label: "Dismiss", name: `Dismiss ${name}`, disabled: offline, run: () => acts.dismiss() } : null,
         "sep",
         inspectItem,
         thread && ticketGo && t && !t.done ? { id: "tickets", label: "Show in Tickets", name: `Show ${who} in Tickets, card ${card.id}`, run: () => ticketGo(thread, who, "issues") } : null,

@@ -1739,7 +1739,7 @@ describe("Needs you pane", () => {
     };
 
     it("shows the headline, a live idle age, nudges and the option buttons", async () => {
-      await mount(boardState({ cards: [escalate()] }));
+      const { user } = await mount(boardState({ cards: [escalate()] }));
       const c = screen.getByRole("article", { name: "widgets#12, widgets#12 stopped and isn't responding." });
       expect(within(c).getByText("Escalated")).toHaveClass("nc-kind");
       expect(within(c).getByText("widgets#12 stopped and isn't responding.")).toHaveClass("nc-title");
@@ -1748,6 +1748,9 @@ describe("Needs you pane", () => {
       for (const o of ["Nudge again", "Relaunch", "Close link"]) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).toBeInTheDocument();
       expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
       noCode(c);
+      await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words"]);
+      await user.keyboard("{Escape}");
       await tick(31 * 60_000);
       expect(within(c).getByText("Idle 1h 1m · 2 nudges unanswered")).toBeInTheDocument();
     });
@@ -1772,19 +1775,31 @@ describe("Needs you pane", () => {
 
     it("says how a failed ticket's runs ended and offers Dismiss once it recovers", async () => {
       const failed = { reason: "failed" as const, failedRuns: 3, ended: "interrupted", nudges: 1 };
-      const { emit } = await mount(boardState({ cards: [escalate(failed, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
+      const { emit, user } = await mount(boardState({ cards: [escalate(failed, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
       const c = screen.getByRole("article");
       expect(within(c).getByText("Last 3 runs failed, the latest interrupted · Idle 30m · 1 nudge unanswered")).toBeInTheDocument();
       expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
       await emit(boardState({ rev: 2, cards: [escalate({ ...failed, failedRuns: 1, ended: "cancelled", recovered: true }, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
       expect(within(c).getByText("Last run cancelled · Idle 30m · 1 nudge unanswered")).toBeInTheDocument();
       expect(within(c).getByRole("button", { name: "Dismiss, reply to c1 widgets#12" })).toBeInTheDocument();
+      await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
+      expect(screen.getByRole("menuitem", { name: "Dismiss c1 widgets#12" })).toBeInTheDocument();
     });
 
-    it("drops Open thread while T3 has no link for the thread", async () => {
-      await mount(boardState({ cards: [escalate({}, { link: null })] }));
+    it("drops Open thread while T3 has no link for the thread, keeping each answer's number", async () => {
+      const { api, user, emit } = await mount(boardState({ cards: [escalate({}, { link: null })] }), { api: quiet });
       expect(screen.queryByRole("link", { name: /^Open thread/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /^Open thread/ })).toBeNull();
+      expect(screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" })).toHaveAttribute("data-opt", "2");
+      await emit(boardState({ rev: 2, cards: [escalate()] }));
+      expect(screen.getByRole("link", { name: "Open thread, c1 widgets#12" })).toHaveAttribute("data-opt", "1");
+      expect(screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" })).toHaveAttribute("data-opt", "2");
+      await emit(boardState({ rev: 3, cards: [escalate({}, { link: null })] }));
+      await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
+      await tick(0);
+      await user.click(within(screen.getByRole("dialog", { name: "widgets#12" })).getByRole("button", { name: "Close link, reply to c1 widgets#12" }));
+      await tick(10_000);
+      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "Close link" });
     });
 
     it("renders the same in the full message, with the idle age still counting", async () => {

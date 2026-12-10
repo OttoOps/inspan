@@ -4,7 +4,7 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardOptions, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
+import { cardName, cardOptions, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
 import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
@@ -60,7 +60,7 @@ function FullMessage({
   blocked: "offline" | "sending" | null;
   onClose: () => void;
   onLeave: () => void;
-  onAnswer: (n: number) => void;
+  onAnswer: (n: number, option: string) => void;
 }) {
   const store = useBoardStore();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -229,7 +229,7 @@ function FullMessage({
                       aria-label={`${o}, reply to ${cardName(card)}`}
                       aria-disabled={blocked ? "true" : undefined}
                       onClick={() => {
-                        if (!blocked) onAnswer(i + 1);
+                        if (!blocked) onAnswer(optNo(card, o), o);
                       }}
                     >
                       {o}
@@ -307,14 +307,14 @@ interface Want {
   gen: number;
 }
 
-type After = { kind: "back"; id: string; from: HTMLElement | null } | { kind: "answer"; id: string; key: string; n: number; from: HTMLElement | null };
+type After = { kind: "back"; id: string; from: HTMLElement | null } | { kind: "answer"; id: string; key: string; n: number; option: string; from: HTMLElement | null };
 
 const usable = (el: HTMLElement | null): el is HTMLElement => !!el?.isConnected && !el.closest("[hidden]");
 
-function press(tile: HTMLElement, key: string, n: number): boolean {
+function press(tile: HTMLElement, key: string, n: number, option: string): boolean {
   if (tile.closest<HTMLElement>(".nc-item")?.dataset.key !== key) return false;
   const btn = tile.querySelector<HTMLButtonElement>(`button[data-opt="${n}"]`);
-  if (!btn) return false;
+  if (!btn || btn.title !== option) return false;
   btn.focus();
   btn.click();
   return true;
@@ -377,9 +377,9 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
     };
   });
 
-  const answer = (n: number) => {
+  const answer = (n: number, option: string) => {
     if (!want || !card) return;
-    after.current = { kind: "answer", id: card.id, key: want.key, n, from: want.from };
+    after.current = { kind: "answer", id: card.id, key: want.key, n, option, from: want.from };
     setWant(null);
     closeInspector(false);
   };
@@ -393,10 +393,10 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
       else cardGo?.(a.id);
       return;
     }
-    if (cardGo) return cardGo(a.id, (tile) => void press(tile, a.key, a.n));
+    if (cardGo) return cardGo(a.id, (tile) => void press(tile, a.key, a.n, a.option));
     const item = [...document.querySelectorAll<HTMLElement>(".nc-item")].find((el) => el.dataset.key === a.key);
     const tile = item?.querySelector<HTMLElement>("article.nc:not([data-stale])");
-    if (!(tile && press(tile, a.key, a.n)) && usable(a.from)) a.from.focus();
+    if (!(tile && press(tile, a.key, a.n, a.option)) && usable(a.from)) a.from.focus();
   });
 
   const ask = card ? parseAsk(card, true) : null;

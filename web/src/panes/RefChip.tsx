@@ -7,7 +7,7 @@ import { useBoard } from "../store/react";
 import { useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import type { Inline } from "./markdown";
-import { FAIL_KINDS } from "./needs";
+import { cardOptions, FAIL_KINDS, optNo } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { refIndex, resolveTok, tokSplit, type Ref } from "./refs";
 import "./refs.css";
@@ -99,7 +99,7 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
   const answerable = !!(c.ticket || c.flow);
   return (
     <>
-      {(answerable ? c.options : []).map((o, i) => (
+      {(answerable ? cardOptions(c) : []).map((o) => (
         <button
           key={o}
           type="button"
@@ -109,7 +109,7 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
           title={`Show the ${o} answer on ${name}`}
           onClick={(e) => {
             e.stopPropagation();
-            go(c, (tile) => tile.querySelector<HTMLButtonElement>(`button[data-opt="${i + 1}"]`)?.focus());
+            go(c, (tile) => tile.querySelector<HTMLElement>(`[data-opt="${optNo(c, o)}"]`)?.focus());
           }}
         >
           {o}
