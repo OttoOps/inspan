@@ -22,7 +22,7 @@ export const WF_HELP: Record<WorkflowSlot, string> = {
   reviewer:
     "The model the review skill runs its reviewer on: one model, a pool, or an ordered list to fall back through. With a list, Inspan takes the first entry that can run and is of another model family than the worker. When every entry that can run shares the worker's family, it takes the first of them and warns that the review is not independent.",
   reviewArgs:
-    "The arguments a worker passes to the review skill, saved as review.args beside the skill. With review-loop, rounds sets how many review rounds run (3 unless set) and focus adds a line to each reviewer's brief. Saving or clearing them leaves the review skill as it is; choosing a different review skill removes them.",
+    "The arguments a worker passes to the review skill, saved as review.args beside the skill. With review-loop, rounds sets how many review rounds run: 3 unless set, plus 2 more when a security, permissions, auth, data loss, or state or concurrency finding stays open with evidence, or when you ask for them. Focus adds a line to each reviewer's brief. Saving or clearing the arguments leaves the review skill as it is; choosing a different review skill removes them.",
   passes: "Skills a worker runs, in this order, on its finished work and on text it publishes.",
   credentials: "When a command fails with output that matches a pattern, the worker runs that skill to renew the credential. Patterns use Rust regex syntax.",
   delivery: "How a merged PR is delivered. Mode covers merge and tag-deploy. A config with steps or closeAfter is edited as JSON.",

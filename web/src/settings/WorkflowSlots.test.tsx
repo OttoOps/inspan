@@ -392,6 +392,15 @@ describe("WorkflowSlots", () => {
     const block = () => screen.getByRole("group", { name: "Review arguments" });
     const field = (name: string) => within(block()).getByRole("textbox", { name });
 
+    it("explains the default rounds and the review loop's extension", async () => {
+      await open();
+      expect(
+        within(block()).getByText(
+          /rounds sets how many review rounds run: 3 unless set, plus 2 more when a security, permissions, auth, data loss, or state or concurrency finding stays open with evidence/,
+        ),
+      ).toBeInTheDocument();
+    });
+
     it("saves rounds and focus for review-loop and leaves the skill selection alone", async () => {
       const args = "rounds=5 focus=auth";
       const put = vi.fn(async () => argsView({ ...ARGS, set: true, value: args, line: "args: " + args + " [user]" }, { skill: "review-loop", args }));
