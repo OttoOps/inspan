@@ -77,15 +77,29 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     el.style.setProperty("--done-dock-top", `${top}px`);
     el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);
   };
-  useLayoutEffect(place, [stack]);
+  const newest = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    place();
+    if (dock.current && newest.current !== done[0]?.seq) dock.current.scrollTop = 0;
+    newest.current = done[0]?.seq;
+  }, [stack]);
   useLayoutEffect(() => {
     if (!showing) return;
     const watch = new ResizeObserver(() => place());
-    for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
-    for (const t of dock.current?.children ?? []) watch.observe(t);
+    const bind = () => {
+      watch.disconnect();
+      for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
+      for (const t of dock.current?.children ?? []) watch.observe(t);
+      place();
+    };
+    bind();
+    const mounts = new MutationObserver(bind);
+    const app = dock.current?.closest(".app");
+    if (app) mounts.observe(app, { childList: true, subtree: true });
     window.addEventListener("resize", place);
     return () => {
       watch.disconnect();
+      mounts.disconnect();
       window.removeEventListener("resize", place);
     };
   }, [showing, stack]);

@@ -128,6 +128,8 @@ export interface Notice {
   readonly text: string;
   readonly lead?: string;
   readonly seq?: number;
+  readonly said?: string;
+  readonly times?: number;
 }
 
 const empty = <T>(): Snapshot<T> => ({ data: null, at: null, error: null, loading: false });
@@ -363,7 +365,6 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let noticeSeq = 0;
   const fading = new Map<number, ReturnType<typeof setTimeout>>();
   const holding = new Set<number>();
-  let lastDone = { id: 0, text: "", times: 0 };
 
   function sendsNow(): CardSend[] {
     const live = undo.entries().flatMap((entry): CardSend[] => {
@@ -381,11 +382,11 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return;
     }
     const newest = state.notices.find((n) => n.tone === "done");
-    const again = newest !== undefined && newest.id === lastDone.id && lastDone.text === text;
+    const again = newest !== undefined && newest.said === text;
     const id = again ? newest.id : ++noticeSeq;
-    lastDone = { id, text, times: again ? lastDone.times + 1 : 1 };
-    const said = lastDone.times > 1 ? `${text} (${lastDone.times})` : text;
-    const done = [{ id, tone, text: said, lead, seq: ++noticeSeq }, ...state.notices.filter((n) => n.tone === "done" && n.id !== id)];
+    const times = again ? (newest.times ?? 1) + 1 : 1;
+    const shown = times > 1 ? `${text} (${times})` : text;
+    const done = [{ id, tone, text: shown, lead, seq: ++noticeSeq, said: text, times }, ...state.notices.filter((n) => n.tone === "done" && n.id !== id)];
     while (done.length > DONE_NOTICES_SHOWN) {
       const free = done.findLastIndex((n) => !holding.has(n.id));
       const [old] = done.splice(free < 0 ? -1 : free, 1);
