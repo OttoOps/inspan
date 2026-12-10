@@ -12,6 +12,7 @@ import type { ThemePainter } from "./paint";
 import type { Prefs, PrefsPatch } from "./prefs";
 import { BUILTIN_THEMES, builtinTheme } from "./builtins";
 import { checkDraft, setSeed } from "./editor";
+import { WRITE_STALL_MS } from "./ThemeEditor";
 import { ThemePicker, TOAST_MS } from "./ThemePicker";
 
 const PREFS: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false };
@@ -99,13 +100,19 @@ function fakePainter() {
 function Harness({ themes, painter, start = PREFS }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs }) {
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState(start);
+  const [shown, setShown] = useState(true);
   return (
     <>
-      <ThemePicker themes={themes} prefs={prefs} setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))} open={open} onOpenChange={setOpen} painter={painter} />
+      {shown ? (
+        <ThemePicker themes={themes} prefs={prefs} setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))} open={open} onOpenChange={setOpen} painter={painter} />
+      ) : null}
       <span data-testid="mode">{prefs.theme}</span>
       <button type="button">Elsewhere</button>
       <button type="button" onClick={() => setOpen(false)}>
         Force close
+      </button>
+      <button type="button" onClick={() => setShown(false)}>
+        Sign out
       </button>
     </>
   );
@@ -855,5 +862,59 @@ describe("ThemeEditor", () => {
     await user.click(within(toast).getByRole("button", { name: "Undo" }));
     await screen.findByText("Restored the previous theme.");
     expect(guards.at(-1)).toEqual({ op: "save", id: "quay-night", guard: { create: true } });
+  });
+
+  function holdSave(client: ThemeClient) {
+    const gate = { finish: () => undefined as void };
+    const real = vi.mocked(client.save).getMockImplementation()!;
+    vi.mocked(client.save).mockImplementationOnce((id, file, guard) => real(id, file, guard).then((v) => new Promise((resolve) => (gate.finish = () => resolve(v)))));
+    return gate;
+  }
+
+  it("applies nothing from a save that lands after the picker went away", async () => {
+    const { user, button, client, picks } = setup();
+    const gate = holdSave(client);
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await act(async () => gate.finish());
+    expect(picks).toEqual([]);
+  });
+
+  it("lets the editor close when a write stalls, and the late save still lands", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button, client, picks, saves } = setup();
+      const gate = holdSave(client);
+      const dialog = await customize(user, button, "linen", "Customize Linen…");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+      act(() => void vi.advanceTimersByTime(WRITE_STALL_MS));
+      expect(within(dialog).getByRole("status")).toHaveTextContent("Still waiting for the board. Cancel closes the editor, and the save still finishes.");
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(async () => gate.finish());
+      expect(saves.map((x) => x.id)).toEqual(["linen-copy"]);
+      expect(picks).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("repaints from the board once a pick in flight settles, even when that pick fails", async () => {
+    const { user, button, client, log } = setup({ light: "quay-night", dark: "quay-night" });
+    const gate = holdSave(client);
+    let fail = () => undefined as void;
+    vi.mocked(client.pick).mockImplementationOnce(() => new Promise((_, reject) => (fail = () => reject(new ApiError("http", "the board is busy", 503, null)))));
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Force close" }));
+    await user.click(button);
+    await user.click(await screen.findByRole("option", { name: "Fjord" }));
+    await act(async () => gate.finish());
+    const before = log.length;
+    await act(async () => fail());
+    await screen.findByText(/Could not switch the theme/);
+    expect(log.slice(before)).toContain("commit r0 quay-night/quay-night");
   });
 });
