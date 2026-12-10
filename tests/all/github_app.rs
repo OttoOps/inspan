@@ -1331,6 +1331,70 @@ async fn setup_leaves_another_gh_alone_and_needs_the_config() {
 }
 
 #[tokio::test]
+async fn setup_warns_when_gh_keeps_a_token_in_hosts_yml() {
+    let cli = Cli::new().await;
+    let home = cli.s.dir.path();
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bin_arg = bin.to_str().unwrap();
+    let default_dir = home.join(".config").join("gh");
+    let other_dir = home.join("gh-elsewhere");
+    let token = "gho_0123456789plaintextsecret";
+    let warns = "holds your gh token in plain text for github.com";
+    let keyring = "github.com:\n    git_protocol: https\n    users:\n        me:\n    user: me\n";
+    for (dir, env) in [(&default_dir, None), (&other_dir, Some(("GH_CONFIG_DIR", other_dir.to_str().unwrap())))] {
+        std::fs::create_dir_all(dir).unwrap();
+        let env: Vec<(&str, &str)> = env.into_iter().collect();
+        for hosts in [
+            format!("github.com:\n    users:\n        me:\n            oauth_token: {token}\n    user: me\n"),
+            format!("github.com:\n    oauth_token: {token}\n    user: me\n"),
+            format!(
+                "github.com:\n    users:\n        me:\n            refreshable_oauth_token:\n                access_token: {token}\n                refresh_token: ghr_x\n    user: me\n"
+            ),
+        ] {
+            std::fs::write(dir.join("hosts.yml"), hosts).unwrap();
+            let (ok, out, err) = cli.run_env(&["github-app", "setup", "--bin-dir", bin_arg], "", &env).await;
+            assert!(ok, "{err}");
+            assert!(err.contains(warns) && err.contains(&dir.join("hosts.yml").display().to_string()), "{err}");
+            assert!(!err.contains(token) && !out.contains(token), "the warning never prints the token");
+            let (ok, _, err) = cli.run_env(&["github-app", "setup", "--remove", "--bin-dir", bin_arg], "", &env).await;
+            assert!(ok && !err.contains("plain text"), "{err}");
+        }
+        std::fs::write(dir.join("hosts.yml"), keyring).unwrap();
+        let (ok, _, err) = cli.run_env(&["github-app", "setup", "--bin-dir", bin_arg], "", &env).await;
+        assert!(ok && !err.contains("plain text"), "a login in the keyring needs no warning: {err}");
+    }
+    std::fs::remove_file(default_dir.join("hosts.yml")).unwrap();
+    let (ok, _, err) = cli.run_env(&["github-app", "setup", "--bin-dir", bin_arg], "", &[]).await;
+    assert!(ok && !err.contains("plain text"), "{err}");
+}
+
+#[test]
+fn gh_names_the_hosts_whose_token_sits_in_hosts_yml() {
+    use inspan::agent_github::plaintext_token_hosts;
+    let tenant = "acme.ghe.com:\n    users:\n        me:\n    user: me\n";
+    assert_eq!(plaintext_token_hosts(""), Some(vec![]));
+    assert_eq!(plaintext_token_hosts(tenant), Some(vec![]), "the keyring form names no token");
+    assert_eq!(
+        plaintext_token_hosts(&format!("github.com:\n    users:\n        me:\n            oauth_token: x\n{tenant}")),
+        Some(vec!["github.com".to_string()])
+    );
+    assert_eq!(
+        plaintext_token_hosts("github.com:\n    oauth_token: x\nacme.ghe.com:\n    oauth_token: y\n"),
+        Some(vec!["github.com".to_string(), "acme.ghe.com".to_string()])
+    );
+    assert_eq!(
+        plaintext_token_hosts(
+            "acme.ghe.com:\n    refreshable_oauth_token:\n        access_token: x\n        refresh_token: y\n"
+        ),
+        Some(vec!["acme.ghe.com".to_string()]),
+        "gh keeps a refreshable credential beside the plain one"
+    );
+    assert_eq!(plaintext_token_hosts("github.com:\n    oauth_token: \"\"\n"), Some(vec![]), "empty is unset");
+    assert_eq!(plaintext_token_hosts("github.com:\n    oauth_token: x\n    oauth_token: y\n"), None);
+}
+
+#[tokio::test]
 async fn the_credential_helper_reads_the_owner_from_the_checkout_without_a_path() {
     let cli = Cli::new().await;
     let gh = GhLink::new();

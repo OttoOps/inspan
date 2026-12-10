@@ -1896,6 +1896,9 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             for line in said {
                 println!("{line}");
             }
+            if !remove && let Some(warning) = agent_github::plaintext_token_warning() {
+                eprintln!("{warning}");
+            }
             Ok(ExitCode::SUCCESS)
         }
     }
