@@ -1152,14 +1152,34 @@ fails, Undo still puts the replaced theme back.
 ## Updates
 
 When a newer Inspan release is out, the header shows **Update to vX.Y.Z**. It
-opens a panel with the `inspan update` command, a button that copies it, and a
-link to the release notes. **Hide until the next release** hides the button
-until a later release comes out; the board remembers that per browser. After
-the service restarts on a new version, the page reconnects by itself. Once the
-service runs a newer version than the loaded page, the button reads **Reload
-for vX.Y.Z**, and a click loads the new board.
+opens a panel with an **Update now** button, the `inspan update` command, a
+button that copies it, and a link to the release notes. **Hide until the next
+release** hides the button until a later release comes out; the board
+remembers that per browser. After the service restarts on a new version, the
+page reconnects by itself. Once the service runs a newer version than the
+loaded page, the button reads **Reload for vX.Y.Z**, and a click loads the new
+board.
 
-The service can also run the update itself. `POST /api/update` answers only
+**Update now** asks first, because the update restarts the service: under
+systemd, runs in flight finish before the restart and new tool calls wait
+until the service is back, and on macOS and Windows the restart ends runs in
+flight. **Update and restart** sends `POST /api/update` (below), and the panel
+follows the update through each stage the service reports: start, download and
+check, restart, done. The header button reads **Updating to vX.Y.Z** meanwhile.
+While the service restarts, the board retries its connection every two seconds
+instead of backing off, so it sees the new version soon after it serves. Once
+it does, **Reload for vX.Y.Z** takes over. When another update is already
+running, the panel follows that update instead of starting one; when no board
+update record names it (a terminal `inspan update` holds the lock), the panel
+says another update is running. A failed update shows its error, with the
+`inspan update` command to run in a terminal and **Try again from the
+board**, and the header button reads **Update to vX.Y.Z failed**. When the
+service cannot update itself (503), or the request fails (500), the panel says
+so and shows the command to run in a terminal. Another browser's update in
+flight shows in this board too. The panel and its button stay hidden while the
+board needs a sign-in, as the rest of the update button does.
+
+Behind **Update now**, the service runs the update itself. `POST /api/update` answers only
 the requests the [settings API](#settings-api) answers: a loopback request,
 or the Tailscale owner over HTTPS, with the CSRF token. It hands
 `inspan update --progress <id>` to a process that outlives the service's own

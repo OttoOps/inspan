@@ -48,6 +48,7 @@ import type { Saved } from "../api/generated/Saved";
 import type { SettingsBody } from "../api/generated/SettingsBody";
 import type { SettingsView } from "../api/generated/SettingsView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { UpdateStarted } from "../api/generated/UpdateStarted";
 import type { UsageStats } from "../api/generated/UsageStats";
 import type { VoiceStatus } from "../api/generated/VoiceStatus";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -278,6 +279,7 @@ export interface SettingsApi {
   workflow(signal?: AbortSignal): Promise<JsonValue>;
   putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
+  startUpdate(): Promise<UpdateStarted>;
 }
 
 export interface VoiceApi {
@@ -1060,6 +1062,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       workflow: (signal) => owner(() => options.api.workflow(signalOf(signal))),
       putWorkflowSlot: (slot, value) => owner(() => options.api.putWorkflowSlot(slot, value)),
       clearWorkflowSlot: (slot) => owner(() => options.api.clearWorkflowSlot(slot)),
+      startUpdate: () => owner(() => options.api.startUpdate()),
     },
     layoutClient: options.layouts,
   };

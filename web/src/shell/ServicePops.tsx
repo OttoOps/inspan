@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { isApiError } from "../api/errors";
+import type { UpdateProgress } from "../api/generated/UpdateProgress";
+import type { UpdateStage } from "../api/generated/UpdateStage";
 import { readPageVersion } from "../api/version";
 import { Icon } from "../layout/icons";
-import { useBoard } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
-import { driftOf, UPDATE_HIDDEN_KEY, updateView } from "./service";
+import { driftOf, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer } from "./service";
 
 function readHidden(storage: PrefStorage | null): string {
   try {
@@ -28,19 +31,81 @@ function useFocusFirst(open: boolean, pop: RefObject<HTMLElement | null>): void 
   }, [open, pop]);
 }
 
+type Phase =
+  | { kind: "offer" }
+  | { kind: "confirm" }
+  | { kind: "sending" }
+  | { kind: "follow"; id: string | null; first: UpdateProgress | null }
+  | { kind: "manual" }
+  | { kind: "error"; message: string };
+
+export const UPDATE_POLL_MS = 2000;
+
+const STEPS: readonly [UpdateStage, string][] = [
+  ["started", "Start"],
+  ["downloading", "Download and check"],
+  ["restarting", "Restart"],
+  ["done", "Done"],
+];
+
+function stageLine(p: UpdateProgress, to: string, from: string, offline: boolean): string {
+  switch (p.stage) {
+    case "started":
+      return `Starting the update to ${to}.`;
+    case "downloading":
+      return `Downloading ${to} and checking its checksum and provenance.`;
+    case "restarting":
+      return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
+    case "done":
+      return p.error ? `Inspan now runs ${to}, but the workflow skills did not sync: ${p.error}` : `Inspan now runs ${to}.`;
+    case "failed":
+      return `The update failed: ${p.error ?? "no reason given"}. Inspan ${p.from || from} keeps running.`;
+  }
+}
+
+function Steps({ stage }: { stage: UpdateStage }) {
+  const at = STEPS.findIndex(([s]) => s === stage);
+  return (
+    <ol className="upd-steps">
+      {STEPS.map(([s, name], i) => {
+        const state = i < at || stage === "done" ? "done" : i === at ? "now" : "todo";
+        return (
+          <li key={s} data-state={state} aria-current={state === "now" ? "step" : undefined}>
+            {name}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function refusedPhase(e: unknown): Phase {
+  if (!isApiError(e)) return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+  const r = updateRefusal(e.status, e.data, e.message);
+  if (r.kind === "manual") return { kind: "manual" };
+  if (r.kind === "error") return { kind: "error", message: r.message };
+  const running = r.progress && !updateFinished(r.progress) ? r.progress : null;
+  return { kind: "follow", id: running?.id ?? null, first: running };
+}
+
 export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
+  const store = useBoardStore();
   const service = useBoard((s) => s.board?.service);
   const auth = useBoard((s) => s.auth);
+  const offline = useBoard((s) => s.connection !== "live");
   const running = typeof service?.version === "string" && service.version ? service.version : null;
   const [page, setPage] = useState<string | null>(() => readPageVersion());
   const [hidden, setHidden] = useState(() => readHidden(storage));
   const [open, setOpen] = useState(false);
+  const [phase, setPhase] = useState<Phase>({ kind: "offer" });
   const [said, say] = useState("");
   const wrap = useRef<HTMLSpanElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const code = useRef<HTMLElement>(null);
   const announced = useRef("");
+  const told = useRef("");
+  const lastPanel = useRef("");
   const id = useId();
 
   useEffect(() => {
@@ -52,7 +117,26 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   if (open && !offer) setOpen(false);
   const shown = open && offer !== null;
   const latest = offer?.latest ?? "";
-  const label = view ? (view.kind === "reload" ? `Reload for ${view.version}` : `Update to ${view.latest}`) : "";
+
+  const live = auth ? null : updateProgress(service?.update);
+  const ours = phase.kind === "follow" && live && (live.id === phase.id || !updateFinished(live)) ? live : null;
+  const followed = phase.kind === "follow" ? (ours ?? phase.first) : null;
+  if (phase.kind === "follow" && followed && phase.id !== followed.id) setPhase({ kind: "follow", id: followed.id, first: followed });
+  const progress = followed ?? (live && !updateFinished(live) ? live : null);
+  const busy = phase.kind === "follow" && progress === null;
+  const inFlight = busy || (progress !== null && !updateFinished(progress));
+  const failed = progress?.stage === "failed";
+  const to = progress?.to ?? latest;
+  const line = progress ? stageLine(progress, to, offer?.current ?? "", offline) : "";
+  const label = !view
+    ? ""
+    : view.kind === "reload"
+      ? `Reload for ${view.version}`
+      : inFlight
+        ? `Updating to ${to}`
+        : failed
+          ? `Update to ${view.latest} failed`
+          : `Update to ${view.latest}`;
 
   useEffect(() => {
     if (!latest || announced.current === latest) return;
@@ -60,11 +144,39 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
     say(`Inspan ${latest} is available.`);
   }, [latest]);
 
-  useOutside(shown, wrap, () => setOpen(false));
+  const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : line;
+  useEffect(() => {
+    if (!news || told.current === news) return;
+    told.current = news;
+    say(news);
+  }, [news]);
+
+  useEffect(() => {
+    if (!inFlight) return;
+    const timer = setInterval(() => {
+      const s = store.getState();
+      if (s.connection !== "live" && s.retryAt !== null) store.reconnect();
+    }, UPDATE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [inFlight, store]);
+
+  const panel = `${phase.kind}:${failed}`;
+  useEffect(() => {
+    if (lastPanel.current === panel) return;
+    lastPanel.current = panel;
+    if (shown) (pop.current?.querySelector<HTMLElement>("[data-focus]") ?? pop.current)?.focus();
+  }, [panel, shown]);
+
+  const dismiss = () => {
+    setOpen(false);
+    if (phase.kind === "confirm" || phase.kind === "manual" || phase.kind === "error" || busy) setPhase({ kind: "offer" });
+  };
+
+  useOutside(shown, wrap, dismiss);
   useFocusFirst(shown, pop);
 
   const close = (focus: boolean) => {
-    setOpen(false);
+    dismiss();
     if (focus) btn.current?.focus();
   };
 
@@ -74,6 +186,125 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
     setHidden(offer.latest);
     setOpen(false);
     say(`Hidden until a release after ${offer.latest}.`);
+  };
+
+  const start = async () => {
+    setPhase({ kind: "sending" });
+    try {
+      const started = await store.settings.startUpdate();
+      setPhase({ kind: "follow", id: started.progress.id, first: started.progress });
+    } catch (e) {
+      setPhase(isApiError(e) && e.kind === "auth" ? { kind: "offer" } : refusedPhase(e));
+    }
+  };
+
+  const fallback = (lead: string) => (
+    <>
+      <p>{lead}</p>
+      <code ref={code}>{offer?.command}</code>
+      <div className="pop-row">
+        <CopyButton text={offer?.command ?? ""} label="Copy command" source={code} />
+        {offer?.notes ? (
+          <a href={offer.notes} target="_blank" rel="noopener noreferrer">
+            Release notes
+          </a>
+        ) : null}
+      </div>
+    </>
+  );
+
+  const notes = offer?.notes ? (
+    <a href={offer.notes} target="_blank" rel="noopener noreferrer">
+      Release notes
+    </a>
+  ) : null;
+
+  const body = (o: UpdateOffer) => {
+    if (phase.kind === "confirm" || phase.kind === "sending") {
+      const sending = phase.kind === "sending";
+      return (
+        <>
+          <p>
+            Update to {o.latest} now? Inspan restarts to install it. Under systemd, runs in flight finish before the restart and new tool calls wait until the
+            service is back; on macOS and Windows the restart ends runs in flight.
+          </p>
+          <div className="pop-row upd-acts">
+            <button type="button" className="pbtn upd-go" data-focus="" aria-disabled={sending ? "true" : undefined} onClick={() => (sending ? undefined : void start())}>
+              {sending ? "Starting…" : "Update and restart"}
+            </button>
+            <button type="button" className="pbtn" disabled={sending} onClick={() => setPhase({ kind: "offer" })}>
+              Cancel
+            </button>
+          </div>
+        </>
+      );
+    }
+    if (phase.kind === "manual") {
+      return fallback(`This Inspan cannot update itself from the board. Run this in a terminal instead:`);
+    }
+    if (phase.kind === "error") {
+      return (
+        <>
+          <p className="upd-err" data-focus="" tabIndex={-1}>
+            The update did not start: {phase.message}
+          </p>
+          {fallback("Run this in a terminal instead:")}
+        </>
+      );
+    }
+    if (failed && progress) {
+      return (
+        <>
+          <p className="upd-err" data-focus="" tabIndex={-1}>
+            {line}
+          </p>
+          {fallback("Run this in a terminal instead:")}
+          <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "confirm" })}>
+            Try again from the board
+          </button>
+        </>
+      );
+    }
+    if (progress) {
+      return (
+        <>
+          <p>Updating Inspan to {to}.</p>
+          <Steps stage={progress.stage} />
+          <p className="upd-now" data-focus="" tabIndex={-1}>
+            {line}
+          </p>
+          {progress.note ? <p className="upd-note">{progress.note}</p> : null}
+          {progress.stage === "done" ? null : <p className="upd-note">The board reconnects by itself once the service restarts.</p>}
+          {notes ? <div className="pop-row">{notes}</div> : null}
+        </>
+      );
+    }
+    if (busy) {
+      return (
+        <>
+          <p className="upd-now" data-focus="" tabIndex={-1}>
+            Another Inspan update is already running, perhaps in a terminal. The board reconnects by itself once the service restarts.
+          </p>
+          {notes ? <div className="pop-row">{notes}</div> : null}
+        </>
+      );
+    }
+    return (
+      <>
+        <p>
+          Inspan {o.latest} is out; you run {o.current}.
+        </p>
+        <div className="pop-row upd-acts">
+          <button type="button" className="pbtn upd-go" data-focus="" onClick={() => setPhase({ kind: "confirm" })}>
+            Update now
+          </button>
+        </div>
+        {fallback("Or run this in a terminal. The board reconnects by itself once the service restarts.")}
+        <button type="button" className="pbtn quiet" onClick={hide}>
+          Hide until the next release
+        </button>
+      </>
+    );
   };
 
   return (
@@ -93,7 +324,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           title={
             view.kind === "reload"
               ? `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
-              : `Inspan ${view.latest} is out; you run ${view.current}.`
+              : inFlight
+                ? line || `Inspan is updating to ${to}.`
+                : `Inspan ${view.latest} is out; you run ${view.current}.`
           }
           onClick={() => (view.kind === "reload" ? window.location.reload() : shown ? close(true) : setOpen(true))}
         >
@@ -102,22 +335,17 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
         </button>
       ) : null}
       {shown && offer ? (
-        <div className="pop upd-pop" id={id} ref={pop} role="group" aria-label="inspan update" onKeyDown={escapeCloses(() => close(true))}>
-          <p>
-            Inspan {offer.latest} is out; you run {offer.current}. Run this in a terminal. The board reconnects by itself once the service restarts.
-          </p>
-          <code ref={code}>{offer.command}</code>
-          <div className="pop-row">
-            <CopyButton text={offer.command} label="Copy command" source={code} />
-            {offer.notes ? (
-              <a href={offer.notes} target="_blank" rel="noopener noreferrer">
-                Release notes
-              </a>
-            ) : null}
-          </div>
-          <button type="button" className="pbtn quiet" onClick={hide}>
-            Hide until the next release
-          </button>
+        <div
+          className="pop upd-pop"
+          id={id}
+          ref={pop}
+          role="group"
+          aria-label="inspan update"
+          aria-busy={inFlight ? "true" : undefined}
+          tabIndex={-1}
+          onKeyDown={escapeCloses(() => close(true))}
+        >
+          {body(offer)}
         </div>
       ) : null}
     </span>

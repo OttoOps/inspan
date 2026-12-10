@@ -102,6 +102,22 @@ a.hbtn { text-decoration: none; }
 .pbtn.quiet { justify-self: start; border-color: transparent; color: var(--fg-2); padding: 0 6px; }
 .pbtn.quiet:hover { color: var(--fg); }
 .upd-pop { left: auto; right: 0; width: 320px; }
+.upd-pop:focus { outline: none; }
+.upd-acts { justify-content: flex-start; }
+.pbtn.upd-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+.pbtn.upd-go:hover { background: var(--go-hover); border-color: var(--go-hover); }
+.pbtn.upd-go[aria-disabled="true"] { cursor: progress; opacity: 0.7; }
+.upd-pop .pbtn:disabled { cursor: default; opacity: 0.55; }
+.upd-steps { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; font-weight: 600; color: var(--fg-3); }
+.upd-steps li { display: inline-flex; align-items: center; gap: 6px; }
+.upd-steps li::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-pill); border: 2px solid currentColor; box-sizing: border-box; }
+.upd-steps li[data-state="done"] { color: var(--done); }
+.upd-steps li[data-state="done"]::before { background: currentColor; }
+.upd-steps li[data-state="now"] { color: var(--fg); }
+.upd-steps li[data-state="now"]::before { border-color: var(--go); background: var(--go); }
+.upd-now:focus, .upd-err:focus { outline: none; }
+.upd-err { padding: 6px 8px; border: 1px solid var(--red-bd); border-radius: var(--r-md); background: var(--red-bg); color: var(--fail); overflow-wrap: anywhere; }
+.upd-note { color: var(--fg-2); }
 .drift-pop { width: 360px; }
 .drift-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-sm); align-items: center; }
 
