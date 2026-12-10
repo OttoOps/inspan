@@ -731,6 +731,15 @@ fn write_merges_repo_overrides_by_repository_and_unsets_one() {
     );
     s.write_ok(&json!({"repos": {"acme/tools": null}}), &["--no-t3", "--unset", "repos.acme/gadgets"]);
     assert_eq!(s.saved()["repos"], json!({"Acme/Widgets": {"passes": []}}));
+    let before = s.saved();
+    let out = s.setup_raw("write", &["--no-t3"], Some(r#"{"repos": {"acme/widgets": {}, "ACME/widgets": null}}"#), &[]);
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("is given twice"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(s.saved(), before);
     s.write_ok(&json!({}), &["--no-t3", "--unset", "repos"]);
     assert!(s.saved().get("repos").is_none());
 }
