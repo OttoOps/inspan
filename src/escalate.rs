@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, CardRef, LaunchArgs, NewCard};
-use crate::clock::local_clock;
+use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::store::Link;
 use crate::wf::{WATCHER, Wf};
 
@@ -43,6 +43,33 @@ pub struct CardEscalation {
 }
 
 impl CardEscalation {
+    pub fn from_legacy(body: &str, label: &str, ln: Option<&Link>, at: &str) -> CardEscalation {
+        let body = body.strip_prefix(label).unwrap_or(body);
+        let after = |pat: &str| body.find(pat).map(|i| &body[i + pat.len()..]);
+        let num = |pat: &str| {
+            let rest = after(pat)?;
+            rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse::<i64>().ok()
+        };
+        let failed = num(" failed ").filter(|_| body.contains(" runs in a row"));
+        let ended = after(" had its last run end ").and_then(|r| r.split_whitespace().next()).map(String::from);
+        let (reason, failed_runs, ended) = match (failed, ended) {
+            (Some(n), _) => (EscalationReason::Failed, Some(n), Some("failed".to_string())),
+            (None, Some(status)) => (EscalationReason::Failed, Some(1), Some(status)),
+            (None, None) => (EscalationReason::Idle, None, None),
+        };
+        let idle = num(" has sat idle for ").and_then(|m| Some(iso(plus_minutes(parse_ts(at)?, -(m as f64)))));
+        let seen = ln.map(|l| l.last_seen.clone().unwrap_or_else(|| l.last_up.clone()));
+        CardEscalation {
+            reason,
+            idle_since: idle.or(seen).unwrap_or_else(|| at.to_string()),
+            nudges: num(" through ").or(ln.map(|l| l.nudges)).unwrap_or(0),
+            failed_runs,
+            ended,
+            thread: None,
+            recovered: false,
+        }
+    }
+
     pub fn body(&self, label: &str) -> String {
         let nudged = match self.nudges {
             1 => "1 nudge went unanswered".to_string(),
@@ -64,7 +91,11 @@ impl CardEscalation {
 }
 
 pub fn escalation_options(ln: &Link) -> Vec<String> {
-    let relaunch = ln.identity.issue.is_some().then_some(RELAUNCH);
+    escalation_options_for(ln.identity.issue.is_some())
+}
+
+pub fn escalation_options_for(has_issue: bool) -> Vec<String> {
+    let relaunch = has_issue.then_some(RELAUNCH);
     [Some(OPEN_THREAD), Some(NUDGE_AGAIN), relaunch, Some(CLOSE_LINK)].into_iter().flatten().map(String::from).collect()
 }
 
@@ -119,9 +150,6 @@ impl Wf {
         e.thread = c.ticket.clone();
         e.recovered =
             ln.as_ref().is_none_or(|l| l.closed || !l.escalated || l.busy_since.is_some() || l.gate.is_some());
-        if let Some(url) = ln.and_then(|l| l.link) {
-            c.link = Some(url);
-        }
         if e.recovered && !c.options.iter().any(|o| o == DISMISS) {
             c.options.push(DISMISS.into());
         }
@@ -208,5 +236,50 @@ impl Wf {
         self.store.waiting_resolve_seq(BOARD, card.seq, Some("answered: nudge again"), &now)?;
         self.changed();
         Ok(json!({"nudged": ln.label}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: &str = "2026-11-17T14:00:00Z";
+
+    fn legacy(how: &str) -> String {
+        format!(
+            "Retry failed checks {how} through 2 nudges, with no gate open. Look at it, then wf.reply, relaunch it, or \
+             wf.close({{child: \"mcp:t\"}}). Its thread: mcp:t"
+        )
+    }
+
+    #[test]
+    fn a_legacy_idle_body_dates_the_idle_from_the_card() {
+        let e = CardEscalation::from_legacy(&legacy("has sat idle for 90 min"), "Retry failed checks", None, AT);
+        assert_eq!((e.reason, e.nudges, e.failed_runs, e.ended), (EscalationReason::Idle, 2, None, None));
+        assert_eq!(e.idle_since, "2026-11-17T12:30:00Z");
+    }
+
+    #[test]
+    fn a_legacy_failed_body_keeps_its_run_count() {
+        let e = CardEscalation::from_legacy(&legacy("failed 3 runs in a row"), "Retry failed checks", None, AT);
+        assert_eq!((e.reason, e.failed_runs, e.ended.as_deref()), (EscalationReason::Failed, Some(3), Some("failed")));
+        assert!(e.body("Retry failed checks").contains("Its last 3 runs failed, and 2 nudges went unanswered."));
+    }
+
+    #[test]
+    fn a_legacy_bad_end_body_keeps_how_the_run_ended() {
+        let e =
+            CardEscalation::from_legacy(&legacy("had its last run end interrupted"), "Retry failed checks", None, AT);
+        assert_eq!(
+            (e.reason, e.failed_runs, e.ended.as_deref()),
+            (EscalationReason::Failed, Some(1), Some("interrupted"))
+        );
+        assert!(e.body("Retry failed checks").contains("Its last run was interrupted"));
+    }
+
+    #[test]
+    fn an_unreadable_body_falls_back_to_an_idle_card_dated_at_the_card() {
+        let e = CardEscalation::from_legacy("something else", "Retry failed checks", None, AT);
+        assert_eq!((e.reason, e.nudges, e.idle_since.as_str()), (EscalationReason::Idle, 0, AT));
     }
 }

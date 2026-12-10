@@ -1755,6 +1755,22 @@ describe("Needs you pane", () => {
       expect(within(c).getByText("Idle 1h 1m · 2 nudges unanswered")).toBeInTheDocument();
     });
 
+    it("drops the thread links from a tile kept while its ticket moves mid-dictation", async () => {
+      const v = fakeDictation("look again");
+      const { user, emit } = await mount(boardState({ cards: [escalate()] }), { dictation: v.d });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ cards: [escalate({ thread: "mcp:launch:fork" }, { ticket: "mcp:launch:fork", link: null })] }));
+      const old = screen.getAllByRole("article").find((t) => t.hasAttribute("data-stale"))!;
+      expect(old).toBeDefined();
+      expect(within(old).queryByRole("link", { name: /Open thread/ })).toBeNull();
+      expect(within(old).queryByRole("button", { name: /^Open thread/ })).toBeNull();
+      await user.click(within(old).getByRole("button", { name: "More for c1 widgets#12" }));
+      expect(screen.queryByRole("menuitem", { name: /Open thread/ })).toBeNull();
+    });
+
     it("opens the thread from Open thread without answering or resolving the card", async () => {
       const service = { ...boardState().service, openLinks: "desktop" as const };
       const { api, user } = await mount(boardState({ service, cards: [escalate()] }));

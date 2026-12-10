@@ -8347,18 +8347,14 @@ async fn free_text_on_an_escalate_card_still_reaches_the_ticket() {
     assert!(cards(&h).is_empty());
 }
 
-#[tokio::test]
-async fn an_escalate_card_follows_its_ticket_to_a_moved_thread() {
-    let h = one_ticket_board();
-    let c = escalated_ticket(&h).await;
-    let fork = "mcp:ticket-fork";
+fn move_ticket(h: &H, fork: &str, link: Option<&str>) {
     h.fake.put(inspan::fake::thread(fork, "idle", &at(225)));
     h.app
         .store
         .rebind(&inspan::store::Rebind {
             old: TICKET,
             new: fork,
-            link: None,
+            link,
             board: BOARD,
             card: None,
             pick: 0,
@@ -8366,15 +8362,99 @@ async fn an_escalate_card_follows_its_ticket_to_a_moved_thread() {
             at: &at(225),
         })
         .unwrap();
+}
+
+#[tokio::test]
+async fn an_escalate_card_follows_its_ticket_to_a_moved_thread() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let fork = "mcp:ticket-fork";
+    move_ticket(&h, fork, None);
     let moved = cards(&h).remove(0);
     assert_eq!(
         (&moved["id"], &moved["ticket"], &moved["escalation"]["thread"]),
         (&c["id"], &json!(fork), &json!(fork))
     );
+    assert_eq!(moved["link"], Value::Null, "no URL until the new thread has one: {moved}");
+    let err = h.app.wf.answer(c["id"].as_str().unwrap(), "Open thread").await.unwrap_err();
+    assert!(format!("{err:#}").contains("has not given this thread a link yet"), "{err:#}");
+    assert_eq!(h.app.store.link_get(fork).unwrap().unwrap().link, None);
     h.tick(226).await;
     let after = all_cards(&h).into_iter().find(|x| x["id"] == c["id"]).unwrap();
     assert_eq!(after["link"], format!("https://t3/{fork}"));
     assert_eq!(after["escalation"]["thread"], fork);
+}
+
+#[tokio::test]
+async fn an_escalate_card_opens_the_new_thread_as_soon_as_a_move_names_its_url() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    move_ticket(&h, "mcp:ticket-fork", Some("https://t3/fork-url"));
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "Open thread").await.unwrap();
+    assert_eq!(out["open"], "https://t3/fork-url");
+    assert_eq!(cards(&h)[0]["link"], "https://t3/fork-url");
+}
+
+#[tokio::test]
+async fn a_ticket_card_shows_no_thread_link_while_its_moved_thread_has_none() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
+    assert_eq!(cards(&h)[0]["link"], format!("https://t3/{TICKET}"));
+    let fork = "mcp:ticket-fork";
+    move_ticket(&h, fork, None);
+    assert_eq!(cards(&h)[0]["link"], Value::Null);
+    h.tick(226).await;
+    assert_eq!(cards(&h)[0]["link"], format!("https://t3/{fork}"));
+}
+
+#[tokio::test]
+async fn a_card_reads_its_tickets_current_url_over_the_one_it_stored() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
+    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    conn.execute("UPDATE waiting SET link = 'https://t3/somewhere-else'", []).unwrap();
+    drop(conn);
+    assert_eq!(cards(&h)[0]["link"], format!("https://t3/{TICKET}"));
+}
+
+#[tokio::test]
+async fn an_escalate_card_stored_with_the_agent_text_reads_as_a_human_card_after_a_restart() {
+    let mut h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let legacy = format!(
+        "widgets#41 has sat idle for 150 min through 2 nudges, with no gate open. Look at it \
+         (t3.t3_thread_read), then wf.reply, relaunch it, or wf.close({{child: \"{TICKET}\"}}). \
+         Its thread: https://t3/{TICKET}"
+    );
+    let seq = h.app.wf.cards().unwrap()[0].seq;
+    let handle: i64 = c["handle"].as_str().unwrap()[1..].parse().unwrap();
+    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    conn.execute(
+        "UPDATE waiting SET text = ?2, data = json_set(json_remove(data, '$.escalation'), '$.options', json(?3)) \
+         WHERE seq = ?1",
+        rusqlite::params![seq, card_text(&legacy), json!(reply_options(&legacy)).to_string()],
+    )
+    .unwrap();
+    conn.execute("UPDATE messages SET body = ?2 WHERE seq = ?1", rusqlite::params![handle, legacy]).unwrap();
+    drop(conn);
+    assert_eq!(cards(&h)[0]["escalation"], Value::Null, "the row reads as a card stored before escalation fields");
+    h.reopen();
+    let up = cards(&h).remove(0);
+    assert_eq!(up["id"], c["id"]);
+    assert_eq!(up["text"], "widgets#41 stopped and isn't responding.");
+    assert_eq!(up["options"], json!(ESCALATE_OPTIONS));
+    assert_eq!(
+        up["escalation"],
+        json!({"reason": "idle", "idleSince": at(75), "nudges": 2, "thread": TICKET, "recovered": false})
+    );
+    let body = escalate_body(&h, &up);
+    assert!(body.contains("No activity since ") && body.contains("2 nudges went unanswered"), "{body}");
+    agent_free(&body);
+    agent_free(up["text"].as_str().unwrap());
+    let out = h.app.wf.answer(up["id"].as_str().unwrap(), "Open thread").await.unwrap();
+    assert_eq!(out["open"], format!("https://t3/{TICKET}"));
 }
 
 #[tokio::test]

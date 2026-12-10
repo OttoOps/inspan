@@ -1322,7 +1322,7 @@ impl Wf {
             kind,
             label: Some(&ticket.label),
             ticket: Some(&ticket.child),
-            link: ln.link.as_deref().or(ticket.link.as_deref()),
+            link: ln.link.as_deref(),
             body,
             handle: Some(handle),
             options: Some(options.clone()),
@@ -1688,7 +1688,7 @@ impl Wf {
         for c in &moved {
             let label = heir.as_ref().map(|t| t.label.as_str()).or(c.label.as_deref());
             let link = match &c.worker {
-                Some(w) => w.link.as_deref().or_else(|| heir.as_ref().and_then(|t| t.link.as_deref())),
+                Some(w) => w.link.as_deref(),
                 None => heir.as_ref().and_then(|t| t.link.as_deref()),
             };
             self.store.waiting_retarget(BOARD, c.seq, label, link, me)?;

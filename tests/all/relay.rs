@@ -377,3 +377,29 @@ async fn a_worker_handoff_resolves_its_open_relayed_cards() {
     assert_eq!(gate_of(&h, TICKET), None);
     assert_eq!(to(&h, TICKET).len(), 1);
 }
+
+fn rebind(h: &H, old: &str, new: &str, link: Option<&str>) {
+    h.app
+        .store
+        .rebind(&inspan::store::Rebind { old, new, link, board: BOARD, card: None, pick: 0, summary: "moved", at: T0 })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_relayed_card_opens_only_its_worker_across_moves() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    let mut w = h.app.store.link_get(WORKER).unwrap().unwrap();
+    w.link = None;
+    h.app.store.link_save(&w).unwrap();
+    review_gate(&h).await;
+    let worker_url = format!("https://t3/{WORKER}");
+    assert_eq!(open_cards(&h)[0]["link"], worker_url, "the worker's live URL, never the ticket's");
+    rebind(&h, TICKET, "mcp:ticket-fork", Some("https://t3/ticket-fork"));
+    let card = open_cards(&h).remove(0);
+    assert_eq!((&card["ticket"], &card["link"]), (&json!("mcp:ticket-fork"), &json!(worker_url)), "{card}");
+    rebind(&h, WORKER, "mcp:worker-fork", None);
+    let card = open_cards(&h).remove(0);
+    assert_eq!(card["worker"]["thread"], "mcp:worker-fork");
+    assert_eq!(card["link"], Value::Null, "no URL under the worker's name until its fork has one: {card}");
+}
