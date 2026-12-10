@@ -919,6 +919,14 @@ impl Srv {
         req.send().await.unwrap()
     }
 
+    async fn delete_json(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
+        let mut req = self.http.delete(format!("{}{path}", self.base)).json(&body);
+        if let Some(c) = csrf {
+            req = req.header("X-Inspan-CSRF", c);
+        }
+        req.send().await.unwrap()
+    }
+
     pub(crate) fn csrf(&self) -> String {
         self.h.app.csrf.clone()
     }
@@ -6895,7 +6903,7 @@ async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value
         json!([{"key": "Acme/Widgets", "value": {
             "review": {"skill": "sol-loop", "args": "rounds=2"},
             "models": {"reviewer": {"pool": "opus"}}
-        }}])
+        }, "errors": []}])
     );
 
     std::fs::write(widgets.join(".inspan.json"), r#"{"version": 1, "review": {"skill": "pr", "args": "rounds=1"}}"#)
@@ -6914,6 +6922,174 @@ async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value
     for field in ["repoOverrides", "shadowedOverrides", "userRepos"] {
         assert_eq!(again[field], view[field], "a cached resolution keeps {field}");
     }
+}
+
+async fn put_override(s: &Srv, slot: &str, repo: &str, value: Value, rev: u64) -> (u16, Value) {
+    let body = json!({"repo": repo, "value": value, "rev": rev});
+    let r = s.put(&format!("/api/settings/workflow/repos/{slot}"), body, Some(&s.csrf())).await;
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn clear_override(s: &Srv, slot: &str, repo: &str, rev: u64) -> (u16, Value) {
+    let body = json!({"repo": repo, "rev": rev});
+    let r = s.delete_json(&format!("/api/settings/workflow/repos/{slot}"), body, Some(&s.csrf())).await;
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+fn rev_of(view: &Value) -> u64 {
+    view["modelsRev"].as_u64().unwrap_or_else(|| panic!("no modelsRev: {view}"))
+}
+
+#[tokio::test]
+async fn board_repo_override_routes_set_and_clear_each_slot_under_the_matching_key() {
+    let s = workflow_server().await;
+    write_workflow_config(
+        &s.h,
+        json!({"version": 1, "passes": ["unslop"], "repos": {"Acme/Widgets": {"passes": ["pr"]}}}),
+    );
+    let mut rev = rev_of(&s.get("/api/settings/workflow").await);
+    let lab = "gitlab.acme.example/team/widgets";
+
+    let (code, view) = put_override(&s, "passes", "acme/widgets", json!(["sol-loop", "unslop"]), rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    let (code, view) =
+        put_override(&s, "reviewer", "ACME/widgets", json!([{"mode": "pool", "pool": "opus"}]), rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    let (code, view) = put_override(&s, "review", lab, json!("sol-loop"), rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    let (code, view) = put_override(&s, "reviewArgs", lab, json!({"skill": "sol-loop", "args": "rounds=2"}), rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    let (code, view) = put_override(&s, "review", lab, json!("sol-loop"), rev).await;
+    assert_eq!(code, 200, "saving the same skill keeps its arguments: {view}");
+    rev = rev_of(&view);
+    let (code, view) =
+        put_override(&s, "delivery", lab, json!({"mode": "tag-deploy", "skill": "deploy-prod"}), rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    assert_eq!(
+        read_workflow_config(&s.h),
+        json!({"version": 1, "passes": ["unslop"], "repos": {
+            "Acme/Widgets": {"passes": ["sol-loop", "unslop"], "models": {"reviewer": {"pool": "opus"}}},
+            lab: {"review": {"skill": "sol-loop", "args": "rounds=2"}, "delivery": {"mode": "tag-deploy", "skill": "deploy-prod"}}
+        }}),
+        "a key that differs only in case edits the saved entry"
+    );
+    let keys: Vec<&str> = view["userRepos"].as_array().unwrap().iter().map(|e| e["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, ["Acme/Widgets", lab], "{view}");
+
+    let (code, view) = clear_override(&s, "reviewArgs", lab, rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    assert_eq!(
+        read_workflow_config(&s.h)["repos"][lab]["review"],
+        "sol-loop",
+        "clearing the arguments keeps the skill"
+    );
+    for (slot, repo) in [("reviewer", "acme/widgets"), ("passes", "acme/widgets"), ("review", lab)] {
+        let (code, view) = clear_override(&s, slot, repo, rev).await;
+        assert_eq!(code, 200, "{slot}: {view}");
+        rev = rev_of(&view);
+    }
+    assert_eq!(
+        read_workflow_config(&s.h),
+        json!({"version": 1, "passes": ["unslop"], "repos": {lab: {"delivery": {"mode": "tag-deploy", "skill": "deploy-prod"}}}}),
+        "an emptied entry is removed"
+    );
+    let (code, view) = clear_override(&s, "delivery", lab, rev).await;
+    assert_eq!(code, 200, "{view}");
+    rev = rev_of(&view);
+    assert_eq!(read_workflow_config(&s.h), json!({"version": 1, "passes": ["unslop"]}), "the last entry drops repos");
+    let (code, view) = clear_override(&s, "passes", "acme/widgets", rev).await;
+    assert_eq!(code, 200, "clearing an unset override succeeds: {view}");
+    assert_eq!(rev_of(&view), rev, "and writes nothing");
+}
+
+#[tokio::test]
+async fn board_repo_override_routes_refuse_a_bad_value_and_a_stale_revision() {
+    let s = workflow_server().await;
+    let saved = json!({"version": 1, "repos": {"acme/widgets": {"passes": ["pr"]}}});
+    write_workflow_config(&s.h, saved.clone());
+    let rev = rev_of(&s.get("/api/settings/workflow").await);
+
+    let refusals = [
+        ("passes", "acme/widgets", json!(["nope"]), r#"repos["acme/widgets"].passes[0]: skill nope is not installed"#),
+        (
+            "delivery",
+            "acme/widgets",
+            json!({"mode": "tag-deploy"}),
+            r#"workflow.json.repos["acme/widgets"].delivery: tag-deploy needs a deploy skill"#,
+        ),
+        (
+            "credentials",
+            "acme/widgets",
+            json!([{"match": "(", "skill": "pr"}]),
+            r#"repos["acme/widgets"].credentials[0]"#,
+        ),
+        ("reviewArgs", "acme/widgets", json!({"skill": "pr", "args": "x"}), "sets no review skill"),
+        ("passes", "widgets", json!(["pr"]), "is not a repository"),
+        ("models", "acme/widgets", json!({}), "is not a workflow slot"),
+    ];
+    for (slot, repo, value, said) in refusals {
+        let (code, body) = put_override(&s, slot, repo, value, rev).await;
+        assert_eq!(code, 400, "{slot}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(said), "{slot}: {body}");
+    }
+    assert_eq!(read_workflow_config(&s.h), saved, "a refused override writes nothing");
+
+    let (code, body) = put_override(&s, "passes", "acme/widgets", json!(["unslop"]), rev + 1).await;
+    assert_eq!(code, 409, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("changed since Settings loaded it"), "{body}");
+    let (code, body) = clear_override(&s, "passes", "acme/widgets", rev.wrapping_sub(1)).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(read_workflow_config(&s.h), saved, "a stale revision writes nothing");
+
+    write_workflow_config(&s.h, json!({"version": 1, "repos": {"acme/widgets": {"passes": "pr", "review": "pr"}}}));
+    let view = s.get("/api/settings/workflow").await;
+    let errors = &view["userRepos"][0]["errors"];
+    assert_eq!(errors.as_array().map(Vec::len), Some(1), "{view}");
+    assert_eq!(errors[0]["slot"], "passes", "{view}");
+    assert!(
+        errors[0]["error"].as_str().unwrap().starts_with(r#"workflow.json.repos["acme/widgets"].passes"#),
+        "{view}"
+    );
+    let (code, view) = put_override(&s, "passes", "acme/widgets", json!(["pr"]), rev_of(&view)).await;
+    assert_eq!(code, 200, "the broken row is fixed in place: {view}");
+    assert_eq!(view["userRepos"][0]["errors"], json!([]), "{view}");
+}
+
+#[tokio::test]
+async fn board_workflow_view_offers_project_and_ticket_repos_for_an_override() {
+    let s = workflow_server().await;
+    let widgets = s.h.dir.path().join("widgets");
+    let git = |args: &[&str]| {
+        inspan::platform::git().arg("-C").arg(&widgets).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    if !git(&["init", "-q"]) || !git(&["remote", "add", "origin", "git@github.com:acme/widgets.git"]) {
+        return;
+    }
+    for (t, issue) in [
+        ("mcp:t1", "acme/gadgets#3"),
+        ("mcp:t2", "PROJ-12"),
+        ("mcp:t3", "gitlab.acme.example/team/tools#4"),
+        ("mcp:t4", "ACME/Widgets#9"),
+    ] {
+        s.h.fake.put(thread(t, "idle", &at(0)));
+        s.h.wf(t, "join", json!({"parent": BOARD, "label": issue, "role": "ticket", "issue": issue})).await;
+    }
+    let view = s.get("/api/settings/workflow").await;
+    assert_eq!(
+        view["repoChoices"],
+        json!([
+            {"key": "acme/gadgets", "title": null, "kind": "ticket"},
+            {"key": "acme/widgets", "title": "p-widgets", "kind": "project"},
+            {"key": "gitlab.acme.example/team/tools", "title": null, "kind": "ticket"},
+        ]),
+        "{view}"
+    );
 }
 
 #[tokio::test]

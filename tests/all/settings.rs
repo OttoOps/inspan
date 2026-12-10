@@ -25,6 +25,8 @@ const ROUTES: &[(&str, &str)] = &[
     ("DELETE", "/api/settings/workflow/review"),
     ("PUT", "/api/settings/workflow/reviewer"),
     ("DELETE", "/api/settings/workflow/reviewer"),
+    ("PUT", "/api/settings/workflow/repos/passes"),
+    ("DELETE", "/api/settings/workflow/repos/passes"),
 ];
 
 struct Board {
