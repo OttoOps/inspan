@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.65.2](https://github.com/OttoOps/inspan/compare/v0.65.1...v0.65.2) - 2026-12-10
+
+### Fixed
+
+- *(board)* keep Needs-you answers on one row
+- keep agent PRs on the App despite opt-out
+- *(web)* stop panes pulling focus back mid-move
+
+### Other
+
+- *(web)* wait for the launch retry POST
+
 ## [0.65.1](https://github.com/OttoOps/inspan/compare/v0.65.0...v0.65.1) - 2026-12-10
 
 ### Fixed
