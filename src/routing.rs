@@ -65,7 +65,9 @@ pub fn skip_kind(reason: &str) -> &'static str {
     if reason.starts_with("limited until") || reason == "has no usage left" {
         "limited"
     } else if reason.starts_with("held at its") {
-        "reserve"
+        if reason.ends_with("% reserve until every other member is out") { "unread" } else { "reserve" }
+    } else if reason.starts_with("held: no usage reading") {
+        "unread"
     } else if reason == "disabled" {
         "disabled"
     } else if reason.starts_with("constrained") {
@@ -83,15 +85,29 @@ fn status(m: &Value) -> &'static str {
     match m["state"].as_str() {
         Some("ready") => {
             let reserve = m["reserve"].as_f64().unwrap_or(0.0);
-            if reserve > 0.0 && m["usageLeft"].as_f64().is_none_or(|left| left <= reserve) {
-                "reserve"
-            } else {
-                "ready"
+            match m["usageLeft"].as_f64() {
+                _ if reserve <= 0.0 => "ready",
+                None => "unread",
+                Some(left) if left <= reserve => "reserve",
+                Some(_) => "ready",
             }
         }
         Some("limited") => "limited",
         Some("unknown") | None => "unknown",
         Some(_) => "disabled",
+    }
+}
+
+fn fine_pct(n: f64) -> String {
+    if n > 0.0 && n < 0.005 { "<0.01%".into() } else { format!("{}%", (n * 100.0).round() / 100.0) }
+}
+
+fn held_why(m: &Value) -> Option<String> {
+    let reserve = m["reserve"].as_f64()?;
+    match m["status"].as_str()? {
+        "unread" => Some(format!("no usage reading, so its {reserve}% reserve keeps it for last-resort picks")),
+        "reserve" => Some(format!("held at its {reserve}% reserve with {} left", fine_pct(m["usageLeft"].as_f64()?))),
+        _ => None,
     }
 }
 
@@ -370,6 +386,9 @@ impl Wf {
                 let id = cfg.instance_id.as_str();
                 let n = counts.get(id).copied().unwrap_or(0);
                 m["status"] = json!(status(m));
+                if let Some(why) = held_why(m) {
+                    m["reason"] = json!(why);
+                }
                 m["picks"] = json!(n);
                 m["share"] = if total > 0 { share(n as f64, total as f64) } else { share(cfg.weight as f64, weights) };
                 m["weightShare"] = share(cfg.weight as f64, weights);

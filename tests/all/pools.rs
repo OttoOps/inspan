@@ -190,7 +190,7 @@ async fn a_reserved_member_is_a_last_resort_while_no_usage_source_exists() {
     let picks = launches(&h, 1, 4).await;
     assert_eq!(picks, ["claude-b"; 4]);
     let r = pick(&h).await;
-    assert!(r["reason"].as_str().unwrap().contains("claude-a held at its 30% reserve"), "{r}");
+    assert!(r["reason"].as_str().unwrap().contains("claude-a held: no usage reading, reserve 30%"), "{r}");
     limit(&h, "claude-b", "2026-11-17T21:00:00Z");
     let r = launch(&h, 5).await;
     assert_eq!(r["instanceId"], "claude-a");
@@ -723,7 +723,7 @@ async fn a_cheap_member_held_at_its_reserve_never_wins_over_a_ready_one() {
     assert_eq!(
         r["reason"],
         format!(
-            "{HIGH}cheapest: cost 1, weighted: weight 1 of 1; skipped claude-a held at its 30% reserve until every other member is out"
+            "{HIGH}cheapest: cost 1, weighted: weight 1 of 1; skipped claude-a held: no usage reading, reserve 30%"
         )
     );
     let u = usage(&h);
