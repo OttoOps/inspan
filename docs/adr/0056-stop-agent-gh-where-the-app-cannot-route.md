@@ -55,8 +55,9 @@ an owner exits 1 without running, when:
   an organization where the command needs one;
 - `gh` cannot start with the expanded command.
 
-It writes one line to standard error: the reason, then `gh stops here
-instead of using your own GitHub login`. A miss cached in the last 15
+It writes one line to standard error that gives the reason, then `gh stops
+here instead of using your own GitHub login`. When the agent set
+`INSPAN_GITHUB_APP=off`, ADR 0055's notice comes on the line before it. A miss cached in the last 15
 minutes gives its reason too, and says it comes from that lookup.
 `Route::Known` carries a cached miss's reason. The gh link and the
 credential helper print it, and the service and `inspan update` still stay

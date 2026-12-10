@@ -904,7 +904,7 @@ async fn the_gh_link_passes_through_outside_agent_sessions() {
 async fn a_failed_mint_stops_the_gh_link_without_leaking() {
     let leak = "ghs_ShouldNeverBeShown";
     let fake = Fake::new();
-    *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}\nsecond line")})));
+    *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}\nsecond\rthird")})));
     let cli = Cli::with(Setup::with(fake).await);
     let gh = GhLink::new();
     let env = [(THREAD, "thread-1")];
@@ -912,6 +912,7 @@ async fn a_failed_mint_stops_the_gh_link_without_leaking() {
         let (ok, out, err) = gh.run(&cli, command, &env).await;
         assert!(!ok && out.is_empty(), "{command:?} never runs on the user's login: {out}");
         assert_eq!(err.lines().count(), 1, "a message with a line break still prints one line: {err}");
+        assert!(!err.contains('\r'), "nor a carriage return: {err:?}");
         assert!(err.contains("500") && err.contains(GH_STOPS) && !err.contains(leak), "{err}");
     }
 }
@@ -931,7 +932,7 @@ async fn the_gh_link_stops_when_the_config_or_the_key_cannot_be_read() {
     let (ok, out, err) = gh.run(&cli, &command, &env).await;
     assert!(!ok && out.is_empty(), "an unreadable config: {out}");
     assert_eq!(err.lines().count(), 1, "{err}");
-    assert!(err.contains(GH_STOPS), "{err}");
+    assert!(err.contains("is not valid JSON") && err.contains(GH_STOPS), "{err}");
 }
 
 #[tokio::test]
@@ -2646,6 +2647,25 @@ async fn more_commands_get_the_app_token_only_where_the_installation_grants_them
     let (ok, out, err) = gh.run(&cli, &fork, &env).await;
     assert!(!ok && out.is_empty(), "a source moved since the last lookup is looked up again: {out}");
     assert!(err.contains("does not include acme/widgets"), "{err}");
+}
+
+#[tokio::test]
+async fn a_fork_source_is_looked_up_again_even_after_its_token_expires() {
+    let fake = Fake::new();
+    fake.grant(json!({"administration": "write"}));
+    *fake.issued_at.lock().unwrap() = Some(now().checked_sub(SignedDuration::from_hours(2)).unwrap());
+    fake.renamed.lock().unwrap().insert("widgets".into(), "stranger/widgets".into());
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let fork = ["repo", "fork", "acme/widgets", "--org", "acme"];
+    let (ok, _, err) = gh.run(&cli, &fork, &env).await;
+    assert!(!ok && err.contains("does not include acme/widgets"), "{err}");
+    assert!(!err.contains("installation's repositories"), "an all-repositories installation: {err}");
+    cli.s.fake.renamed.lock().unwrap().clear();
+    let (ok, out, err) = gh.run(&cli, &fork, &env).await;
+    assert!(ok, "the restored source is looked up again, not stopped by the cached miss: {err}");
+    assert!(out.starts_with("token=ghs_"), "{out}");
 }
 
 #[tokio::test]
