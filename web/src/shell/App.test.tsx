@@ -261,6 +261,7 @@ describe("App shell", () => {
       save: vi.fn(),
       remove: vi.fn(),
       pick: vi.fn(),
+      describe: vi.fn(),
     };
     renderApp(undefined, { themes });
     await user.keyboard("{Shift>}T{/Shift}");
@@ -283,6 +284,7 @@ describe("App shell", () => {
       save: vi.fn(),
       remove: vi.fn(),
       pick: vi.fn(),
+      describe: vi.fn(),
     };
     const { sources } = renderApp(undefined, { themes });
     await act(async () => sources.last().emit("state", boardState()));

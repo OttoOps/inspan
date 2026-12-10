@@ -7,6 +7,20 @@ import type { ThemeFile } from "../src/theme/schema";
 
 export type Pick = { light: string | null; dark: string | null } | null;
 
+export interface Proposal {
+  thread: string | null;
+  basedOn: string | null;
+  at: string;
+}
+
+export interface DescribeAsk {
+  request: string;
+  basedOn?: string | null;
+  theme: unknown;
+}
+
+export type FakeAgent = (ask: DescribeAsk) => ThemeFile | null;
+
 export const QUAY: ThemeFile = { version: 1, name: "Quay Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" };
 
 export function resolved(id: string, file: unknown): ResolvedTheme {
@@ -31,6 +45,10 @@ export class FakeThemes {
   library = new Map<string, ThemeFile>([["quay-night", QUAY]]);
   versions = new Map<string, string>([["quay-night", "v0"]]);
   guards: { method: string; id: string; ifMatch: string | null; ifNoneMatch: string | null }[] = [];
+  proposals = new Map<string, Proposal>();
+  asks: DescribeAsk[] = [];
+  agent: FakeAgent | null = null;
+  agentDelay = 300;
   private edits = 0;
   private writes = 0;
 
@@ -61,7 +79,23 @@ export class FakeThemes {
   }
 
   stored() {
-    return [...this.library].map(([id, file]) => ({ id, name: file.name, file, updatedAt: "2026-12-01T00:00:00Z", version: this.versions.get(id) ?? "v0" }));
+    return [...this.library].map(([id, file]) => {
+      const proposal = this.proposals.get(id);
+      return { id, name: file.name, file, updatedAt: "2026-12-01T00:00:00Z", version: this.versions.get(id) ?? "v0", ...(proposal ? { proposal } : {}) };
+    });
+  }
+
+  propose(file: ThemeFile, proposal: Proposal): string {
+    const check = checkTheme("draft", file, BUILTIN_IDS);
+    if (!check.ok) throw new Error(`the fake agent proposed a failing theme: ${JSON.stringify(check)}`);
+    const base = file.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "draft";
+    let id = base;
+    for (let n = 2; this.library.has(id) || BUILTIN_IDS.includes(id); n += 1) id = `${base}-${n}`;
+    this.library.set(id, check.file);
+    this.writes += 1;
+    this.versions.set(id, `p${this.writes}`);
+    this.proposals.set(id, proposal);
+    return id;
   }
 
   async serve(page: Page): Promise<void> {
@@ -84,6 +118,7 @@ export class FakeThemes {
     );
     await page.route(/\/api\/board\/themes\/[^/?]+$/, (route) => this.theme(route));
     await page.route(/\/api\/board\/theme$/, (route) => this.put(route));
+    await page.route(/\/api\/board\/theme\/describe$/, (route) => this.describe(route));
     await page.route((url) => url.pathname === "/", async (route) => {
       const response = await route.fetch();
       const rev = this.rev();
@@ -104,6 +139,7 @@ export class FakeThemes {
     if (stale) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was read; reload the themes and try again` } });
     if (request.method() === "DELETE") {
       this.removes.push(id);
+      this.proposals.delete(id);
       if (this.pick?.light === id || this.pick?.dark === id) {
         return route.fulfill({ status: 400, json: { error: `"${id}" is the board's picked theme; pick another theme before deleting it` } });
       }
@@ -119,6 +155,7 @@ export class FakeThemes {
       return route.fulfill({ status: 400, json: { error: lines[0], problems: check.problems, refusals: check.refusals } });
     }
     const created = !this.library.has(id);
+    this.proposals.delete(id);
     this.library.set(id, check.file);
     this.writes += 1;
     const version = `w${this.writes}`;
@@ -130,9 +167,29 @@ export class FakeThemes {
     });
   }
 
+  private async describe(route: Route): Promise<void> {
+    const ask = route.request().postDataJSON() as DescribeAsk;
+    this.asks.push(ask);
+    const n = this.asks.length;
+    const at = new Date(Date.UTC(2026, 11, 10, 10, n, 0)).toISOString().replace(/\.\d+Z$/, "Z");
+    const thread = `th-ask-${n}`;
+    const agent = this.agent;
+    if (agent) {
+      setTimeout(() => {
+        const file = agent(ask);
+        if (file) this.propose(file, { thread, basedOn: ask.basedOn ?? null, at: at.replace(/00Z$/, "05Z") });
+      }, this.agentDelay);
+    }
+    await route.fulfill({ status: 200, json: { id: `q${n}`, question: `Theme: ${ask.request}`, thread, link: `https://app.t3.codes/threads/p/${thread}`, status: "running", at } });
+  }
+
   private async put(route: Route): Promise<void> {
-    const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null };
+    const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null; versions?: Record<string, string> };
+    for (const [id, version] of Object.entries(body.versions ?? {})) {
+      if (this.versions.get(id) !== version) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was previewed; reload the themes and try again` } });
+    }
     this.picks.push(body);
+    for (const id of [body.theme, body.light, body.dark]) if (id) this.proposals.delete(id);
     const previous = this.pick;
     const next =
       "theme" in body

@@ -7,6 +7,7 @@ import type { OpenVsxInstall } from "./generated/OpenVsxInstall";
 import type { OpenVsxInstallBody } from "./generated/OpenVsxInstallBody";
 import type { OpenVsxSearch } from "./generated/OpenVsxSearch";
 import type { ThemeDeleted } from "./generated/ThemeDeleted";
+import type { ThemeDescribeBody } from "./generated/ThemeDescribeBody";
 import type { ThemePickBody } from "./generated/ThemePickBody";
 import type { ThemePicked } from "./generated/ThemePicked";
 import type { ThemeSaved } from "./generated/ThemeSaved";
@@ -18,11 +19,21 @@ export type ThemeChoice = { theme: string | null } | { light: string | null; dar
 
 export type ThemeGuard = { create: true } | { version: string };
 
+export type ThemeVersions = Readonly<Record<string, string>>;
+
+export interface ThemeAsk {
+  id: string;
+  thread?: string | null;
+  link?: string | null;
+  at?: string | null;
+}
+
 export interface ThemeClient {
   list(): Promise<BoardThemes>;
   save(id: string, file: unknown, guard?: ThemeGuard): Promise<ThemeSaved>;
   remove(id: string, guard?: ThemeGuard): Promise<ThemeDeleted>;
-  pick(choice: ThemeChoice): Promise<ThemePicked>;
+  pick(choice: ThemeChoice, versions?: ThemeVersions): Promise<ThemePicked>;
+  describe(body: ThemeDescribeBody): Promise<ThemeAsk>;
 }
 
 function refuseReserved(id: string, verb: "changed" | "deleted"): void {
@@ -58,9 +69,13 @@ export function createThemeClient(http: HttpClient): ThemeClient {
       return http.request<ThemeDeleted>("DELETE", path(id), headers ? { headers } : {});
     },
 
-    pick(choice) {
-      const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice };
+    pick(choice, versions) {
+      const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice, ...(versions && Object.keys(versions).length > 0 ? { versions: { ...versions } } : {}) };
       return http.request<ThemePicked>("PUT", "/api/board/theme", { body });
+    },
+
+    describe(body) {
+      return http.request<ThemeAsk>("POST", "/api/board/theme/describe", { body });
     },
   };
 }

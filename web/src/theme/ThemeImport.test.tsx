@@ -52,6 +52,7 @@ function fakeThemes(library: StoredTheme[] = [], start: ThemePick | null = null)
       pick = "theme" in choice ? { light: choice.theme, dark: choice.theme } : { light: pick?.light ?? null, dark: pick?.dark ?? null, ...choice };
       return { pick, previous, active: { light: pick.light, dark: pick.dark }, rev: `r${picks.length}` };
     }),
+    describe: vi.fn(),
   };
   const sneak = (theme: StoredTheme) => {
     stored = [...stored.filter((t) => t.id !== theme.id), theme];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { isApiError } from "../api/errors";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
@@ -120,9 +120,10 @@ export interface ThemeEditorProps {
   onSaved: (saved: ThemeSaved, mode: Appearance) => void;
   onDeleted: (deleted: ThemeDeleted, file: ThemeFile) => void;
   onBusy?: (busy: boolean) => void;
+  describe?: (file: ThemeFile, mode: Appearance) => ReactNode;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, describe }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -385,6 +386,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
             </ul>
           ) : null}
         </div>
+        {describe ? describe(check.file ?? file, mode) : null}
       </div>
       <div className="te-foot">
         <span className="te-side">

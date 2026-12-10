@@ -7,7 +7,8 @@ import { ApiError } from "../api/errors";
 import type { BoardThemes } from "../api/generated/BoardThemes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemePick } from "../api/generated/ThemePick";
-import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
+import type { ThemeDescribeBody } from "../api/generated/ThemeDescribeBody";
+import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
 import type { ThemePainter } from "./paint";
 import type { Prefs, PrefsPatch } from "./prefs";
 import { BUILTIN_THEMES, builtinTheme } from "./builtins";
@@ -32,6 +33,8 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   const known = (id: string | null | undefined) => (id && (library.some((t) => t.id === id) || BUILTIN_THEMES.some((t) => t.id === id)) ? id : null);
   const active = () => ({ light: known(pick?.light), dark: known(pick?.dark) });
   const picks: ThemeChoice[] = [];
+  const versions: (ThemeVersions | undefined)[] = [];
+  const asks: ThemeDescribeBody[] = [];
   const saves: { id: string; file: unknown }[] = [];
   const removes: string[] = [];
   const guards: { op: "save" | "remove"; id: string; guard: ThemeGuard | undefined }[] = [];
@@ -66,12 +69,20 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
       library = library.filter((t) => t.id !== id);
       return { deleted: id, active: active(), rev: pick ? "r0" : null };
     }),
-    pick: vi.fn(async (choice: ThemeChoice) => {
+    pick: vi.fn(async (choice: ThemeChoice, seen?: ThemeVersions) => {
+      for (const [id, v] of Object.entries(seen ?? {})) {
+        if (library.find((t) => t.id === id)?.version !== v) throw new ApiError("http", `the theme "${id}" changed since it was previewed; reload the themes and try again`, 412, null);
+      }
       picks.push(choice);
+      versions.push(seen);
       const previous = pick;
       const next = "theme" in choice ? { light: choice.theme, dark: choice.theme } : { light: pick?.light ?? null, dark: pick?.dark ?? null, ...choice };
       pick = next.light === null && next.dark === null ? null : next;
       return { pick, previous, active: { light: pick?.light ?? null, dark: pick?.dark ?? null }, rev: pick ? `r${picks.length}` : null };
+    }),
+    describe: vi.fn(async (body: ThemeDescribeBody) => {
+      asks.push(body);
+      return { id: `q${asks.length}`, thread: "th-ask", link: "https://app.t3.codes/threads/p/th-ask", at: "2026-12-10T10:00:00Z" };
     }),
   };
   const add = (theme: StoredTheme) => {
@@ -80,7 +91,7 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   const discard = (theme: StoredTheme) => {
     hidden = [...hidden, theme];
   };
-  return { client, picks, list, saves, removes, guards, add, discard };
+  return { client, picks, versions, asks, list, saves, removes, guards, add, discard };
 }
 
 function fakePainter() {
@@ -405,6 +416,8 @@ describe("ThemePicker", () => {
     expect(screen.getByRole("radio", { name: "Both modes" })).toHaveFocus();
     expect(screen.getByRole("dialog", { name: "Themes" })).toBeInTheDocument();
     await user.tab();
+    await user.tab();
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "Edit Quay Night…" })).toHaveFocus();
     await user.tab();
@@ -969,5 +982,134 @@ describe("ThemeEditor", () => {
     await screen.findByText(/Could not switch the theme/);
     await waitFor(() => expect(vi.mocked(client.list).mock.calls.length).toBe(before + 1));
     expect(log.slice(logged)).toEqual(["release"]);
+  });
+});
+
+describe("Describe a change", () => {
+  const draft = (id: string, name: string, at: string, thread: string | null = "th-ask"): StoredTheme => ({
+    id,
+    name,
+    updatedAt: at,
+    version: `d-${id}`,
+    file: { version: 1, name, appearance: "dark", canvas: "#1a1410", accent: "#e29524", source: { kind: "ai" } },
+    proposal: { thread, basedOn: "quay-night", at },
+  });
+
+  async function describeChange(user: ReturnType<typeof userEvent.setup>, button: HTMLElement, text: string) {
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("quay");
+    await user.type(screen.getByRole("textbox", { name: "Describe a change" }), `${text}{Enter}`);
+  }
+
+  it("asks with the highlighted theme, previews the draft the request brings, and applies it with Undo", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button, log, picks, versions, asks, list, add } = setup();
+      await describeChange(user, button, "warmer");
+      expect(asks).toEqual([{ request: "warmer", basedOn: "quay-night", theme: NIGHT.file }]);
+      const box = screen.getByRole("region", { name: "Describe a change" });
+      expect(within(box).getByRole("status")).toHaveTextContent("Asked an agent for “warmer”. Its draft shows here.");
+      expect(within(box).getByRole("link", { name: "an agent" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-ask");
+      add(draft("old-draft", "Old Draft", "2026-12-10T09:00:00Z", "th-other"));
+      add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z"));
+      const calls = list.mock.calls.length;
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(list.mock.calls.length).toBeGreaterThan(calls);
+      expect(await within(box).findByText("Quay Warm")).toBeInTheDocument();
+      expect(within(box).getByText(/Proposed by/)).toHaveTextContent("Proposed by the agent working on this request.");
+      expect(screen.getByRole("option", { name: /Quay Warm/ })).toHaveAttribute("aria-selected", "true");
+      expect(lastPreview(log)).toBe("preview #1a1410");
+      await user.click(within(box).getByRole("button", { name: "Apply" }));
+      expect(picks).toEqual([{ theme: "quay-warm" }]);
+      expect(versions).toEqual([{ "quay-warm": "d-quay-warm" }]);
+      const toast = await screen.findByRole("status");
+      expect(toast).toHaveTextContent("Theme: Quay Warm.");
+      expect(within(toast).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+      await user.click(button);
+      await screen.findByRole("option", { name: "Quay Night" });
+      expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names another thread that proposed the newest draft", async () => {
+    const { user, button, add } = setup();
+    add(draft("other", "Other Draft", "2026-12-10T10:01:00Z", "mcp:someone"));
+    await describeChange(user, button, "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    expect(await within(box).findByText("Other Draft")).toBeInTheDocument();
+    expect(within(box).getByText(/Proposed by/)).toHaveTextContent("Proposed by thread mcp:someone.");
+  });
+
+  it("shows a draft with no request open only as a quiet notice", async () => {
+    const { user, button, add } = setup();
+    add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z"));
+    await user.click(button);
+    await screen.findByRole("option", { name: /Quay Warm/ });
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    expect(within(box).getByText("An agent proposed a draft theme, Quay Warm. Pick a draft in Your themes to apply it.")).toBeInTheDocument();
+    expect(within(box).queryByRole("button", { name: "Apply" })).toBeNull();
+    expect(within(box).queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("option", { name: /Quay Warm/ })).toHaveTextContent("Draft");
+    expect(screen.getByRole("option", { name: /Quay Warm/ })).not.toHaveAttribute("aria-selected", "true");
+  });
+
+  it("discards the draft by its version and ends the request", async () => {
+    const { user, button, add, guards, picks } = setup();
+    add(draft("quay-warm", "Quay Warm", "2026-12-10T10:00:05Z"));
+    await describeChange(user, button, "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    await user.click(await within(box).findByRole("button", { name: "Discard" }));
+    expect(guards).toEqual([{ op: "remove", id: "quay-warm", guard: { version: "d-quay-warm" } }]);
+    expect(picks).toEqual([]);
+    expect(await screen.findByText("Discarded the draft Quay Warm.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Quay Warm/ })).toBeNull();
+  });
+
+  it("stops waiting without touching the library", async () => {
+    const { user, button, removes } = setup();
+    await describeChange(user, button, "warmer");
+    await user.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
+    expect(removes).toEqual([]);
+  });
+
+  it("says so when the ask fails", async () => {
+    const { user, button, client } = setup();
+    vi.mocked(client.describe).mockRejectedValueOnce(new ApiError("http", "no ask model is set", 400, null));
+    await describeChange(user, button, "warmer");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not ask for the change: no ask model is set");
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
+  });
+
+  it("sends the version it previewed with a pick, and a stale one switches nothing", async () => {
+    const { user, button, picks, versions, client } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("quay{Enter}");
+    expect(versions).toEqual([{ "quay-night": "v1" }]);
+    vi.mocked(client.pick).mockRejectedValueOnce(new ApiError("http", 'the theme "quay-night" changed since it was previewed; reload the themes and try again', 412, null));
+    await user.click(screen.getByRole("button", { name: "Dismiss this notice" }));
+    await user.click(button);
+    await screen.findByRole("option", { name: /^Quay Night/ });
+    await user.keyboard("{ArrowDown}{ArrowUp}");
+    await user.keyboard("quay{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not switch the theme: the theme \"quay-night\" changed since it was previewed");
+    expect(picks).toHaveLength(1);
+  });
+
+  it("asks from the editor with the file being edited", async () => {
+    const { user, button, asks } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("linen");
+    await user.click(screen.getByRole("button", { name: "Customize Linen…" }));
+    const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "more contrast{Enter}");
+    expect(asks).toEqual([{ request: "more contrast", basedOn: "linen", theme: { ...builtinTheme("linen")!.file!, name: "Linen copy", source: { kind: "custom" } } }]);
+    await waitFor(() => expect(within(dialog).getByRole("region", { name: "Describe a change" })).toHaveTextContent("Asked an agent for “more contrast”."));
   });
 });

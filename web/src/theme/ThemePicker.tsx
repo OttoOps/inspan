@@ -1,31 +1,33 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { BoardThemes } from "../api/generated/BoardThemes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemePicked } from "../api/generated/ThemePicked";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
-import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
+import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useOutside } from "../shell/popover";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
 import { holdKeys } from "../shell/keys";
-import { editTarget, type EditTarget } from "./editor";
+import { DescribeBox, type DescribeRequest } from "./DescribeBox";
+import { editTarget, seedFile, type EditTarget } from "./editor";
 import type { Appearance } from "./generate";
 import { createPainter, paintedRev, swapSheet, type ThemePainter } from "./paint";
-import { choiceFor, currentKey, currentModes, DEFAULT_KEY, filterEntries, modeOf, moveHighlight, pickWord, targetMode, themeEntries, undoChoice, type PickTarget, type ThemeEntry } from "./picker";
+import { choiceFor, currentKey, currentModes, DEFAULT_KEY, draftsOf, draftSince, filterEntries, modeOf, moveHighlight, pickWord, targetMode, themeEntries, undoChoice, versionsOf, type PickTarget, type ThemeEntry } from "./picker";
 import { resolveDark, serverTheme, type Prefs, type PrefsPatch } from "./prefs";
 import { resolveTheme } from "./resolve";
-import type { ResolvedPalette } from "./roles";
 import type { ThemeFile } from "./schema";
 import { MODE_OPTIONS, Segmented, type SegmentOption } from "./Segmented";
 import { ThemeEditor } from "./ThemeEditor";
+import { Wireframe } from "./Wireframe";
 import "../panes/needs.css";
 import "../shell/toast.css";
 import "./picker.css";
 import "./import.css";
 
 export const TOAST_MS = 8000;
+export const DRAFT_POLL_MS = 3000;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 const TARGET_OPTIONS: readonly SegmentOption<PickTarget>[] = [
@@ -56,44 +58,6 @@ export function useSystemDark(): boolean {
   return dark;
 }
 
-function wireStyle(p: ResolvedPalette): CSSProperties {
-  return {
-    "--tw-canvas": p.canvas,
-    "--tw-header": p.header,
-    "--tw-surface": p.surface,
-    "--tw-border": p.border,
-    "--tw-text": p.text,
-    "--tw-text-2": p["text-3"],
-    "--tw-interrupt": p["interrupt-fill"],
-    "--tw-active": p["active-fill"],
-    "--tw-done": p["done-fill"],
-    "--tw-blocker": p["blocker-fill"],
-    "--tw-go": p.go,
-  } as CSSProperties;
-}
-
-export function Wireframe({ palette }: { palette: ResolvedPalette }) {
-  return (
-    <span className="tp-wire" style={wireStyle(palette)} aria-hidden="true">
-      <span className="tp-wire-head">
-        <span className="tp-wire-go" />
-      </span>
-      <span className="tp-wire-body">
-        <span className="tp-wire-card">
-          <span className="tp-wire-line" />
-          <span className="tp-wire-line is-short" />
-        </span>
-        <span className="tp-wire-marks">
-          <span className="tp-wire-dot is-interrupt" />
-          <span className="tp-wire-dot is-active" />
-          <span className="tp-wire-dot is-done" />
-          <span className="tp-wire-dot is-blocker" />
-        </span>
-      </span>
-    </span>
-  );
-}
-
 interface Undo {
   choice: ThemeChoice | null;
   restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
@@ -103,6 +67,7 @@ interface Editing {
   target: EditTarget;
   mode: Appearance;
   pick: PickTarget;
+  from: string | null;
 }
 
 interface Toast {
@@ -181,6 +146,9 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   const [highlight, setHighlight] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, showToast, holdToast] = useToast();
+  const [request, setRequest] = useState<DescribeRequest | null>(null);
+  const [sending, setSending] = useState(false);
+  const [askError, setAskError] = useState("");
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
@@ -212,6 +180,8 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   const pickDark = targetMode(target, dark) === "dark";
   const current = currentKey(active, pickDark);
   const lit = shown.find((e) => e.key === highlight) ?? (query.trim() ? shown[0] : shown.find((e) => e.key === current)) ?? null;
+  const draft = request ? draftSince(entries, request.at) : null;
+  const notice = useMemo(() => (request ? [] : draftsOf(entries)), [request, entries]);
   const optId = (key: string) => `${listId}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   const load = useCallback(() => {
@@ -282,6 +252,23 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
 
   useEffect(() => () => painter.restore(), [painter]);
 
+  const draftKey = draft?.key ?? null;
+  const shownDraft = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open || !draftKey || shownDraft.current === draftKey) return;
+    shownDraft.current = draftKey;
+    scrollNext.current = true;
+    setQuery("");
+    setHighlight(draftKey);
+  }, [open, draftKey]);
+
+  const asking = request !== null;
+  useEffect(() => {
+    if (!open || !asking) return;
+    const timer = window.setInterval(load, DRAFT_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [open, asking, load]);
+
   const litKey = lit?.key ?? null;
   useEffect(() => {
     if (!open || !litKey || !scrollNext.current) return;
@@ -292,11 +279,11 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   useOutside(open && !isEditing, wrap, () => close(false));
 
   const settle = useCallback(
-    async (choice: ThemeChoice): Promise<Settled> => {
+    async (choice: ThemeChoice, versions?: ThemeVersions): Promise<Settled> => {
       writes.current += 1;
       inflight.current += 1;
       try {
-        const saved = await themes.pick(choice);
+        const saved = await themes.pick(choice, versions);
         setActive(saved.active);
         try {
           await painter.commit(saved.rev, saved.active);
@@ -312,20 +299,22 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   );
 
   const apply = useCallback(
-    async (entry: ThemeEntry) => {
-      if (busy) return;
+    async (entry: ThemeEntry): Promise<boolean> => {
+      if (busy) return false;
       setBusy(true);
       painter.hold(pickDark === dark && entry.key !== current ? entry.theme : null, dark);
       close(true);
       const word = pickWord(target);
       try {
-        const { saved, paintError } = await settle(choiceFor(entry.id, target));
+        const { saved, paintError } = await settle(choiceFor(entry.id, target), versionsOf(entry));
         const undo = { choice: undoChoice(saved.previous, target) };
         if (paintError) showToast({ text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${entry.name}.`, undo, fail: false });
+        return true;
       } catch (e) {
         painter.release();
         showToast({ text: `Could not switch the theme: ${errorText(e)}`, undo: null, fail: true });
+        return false;
       } finally {
         setBusy(false);
       }
@@ -412,8 +401,69 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
   const customize = () => {
     if (!lit) return;
     const mode = targetMode(target, dark);
-    setEditing({ target: editTarget(lit, mode), mode, pick: target });
+    setEditing({ target: editTarget(lit, mode), mode, pick: target, from: lit.id });
   };
+
+  const ask = async (text: string, basedOn: string | null, file: ThemeFile) => {
+    setSending(true);
+    setAskError("");
+    try {
+      const r = await themes.describe({ request: text, basedOn, theme: file });
+      shownDraft.current = null;
+      setRequest({ id: r.id, thread: r.thread ?? null, link: r.link ?? null, at: r.at ?? new Date().toISOString().replace(/\.\d+Z$/, "Z"), text });
+    } catch (e) {
+      setAskError(`Could not ask for the change: ${errorText(e)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const applyDraft = async () => {
+    if (!draft) return;
+    if (await apply(draft)) setRequest(null);
+  };
+
+  const discardDraft = async () => {
+    if (!draft?.id || busy) return;
+    setBusy(true);
+    setAskError("");
+    writes.current += 1;
+    inflight.current += 1;
+    try {
+      await themes.remove(draft.id, draft.version ? { version: draft.version } : undefined);
+      setLibrary((lib) => (lib ? lib.filter((t) => t.id !== draft.id) : lib));
+      setHighlight(null);
+      setRequest(null);
+      showToast({ text: `Discarded the draft ${draft.name}.`, undo: null, fail: false });
+    } catch (e) {
+      setAskError(`Could not discard ${draft.name}: ${errorText(e)}`);
+    } finally {
+      writeDone();
+      setBusy(false);
+    }
+  };
+
+  const describeBox = (basedOn: string | null, file: () => ThemeFile | null, mode: Appearance) => (
+    <DescribeBox
+      request={request}
+      draft={draft}
+      dark={mode === "dark"}
+      sending={sending}
+      busy={busy}
+      error={askError}
+      notice={notice}
+      onSend={(text) => {
+        const base = file();
+        if (base) void ask(text, basedOn, base);
+      }}
+      onApply={() => void applyDraft()}
+      onDiscard={() => void discardDraft()}
+      onStop={() => {
+        setAskError("");
+        setRequest(null);
+      }}
+    />
+  );
 
   const cancelEdit = useCallback(() => {
     setEditing(null);
@@ -434,7 +484,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
       close(true);
       const word = pickWord(pick);
       try {
-        const { saved: picked, paintError } = await settle(choiceFor(saved.theme.id, pick));
+        const { saved: picked, paintError } = await settle(choiceFor(saved.theme.id, pick), { [saved.theme.id]: saved.theme.version });
         const undo = { choice: undoChoice(picked.previous, pick), ...(before ? { restore: before } : {}) };
         if (paintError) showToast({ text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
         else showToast({ text: `${word}: ${name}, saved to your themes.`, undo, fail: false });
@@ -599,6 +649,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
           onBusy={(b) => {
             editorBusy.current = b;
           }}
+          describe={(file, mode) => describeBox(editing.from, () => file, mode)}
         />
       ) : open ? (
         <div
@@ -653,6 +704,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImp
               </div>
             ) : null}
           </div>
+          {describeBox(lit?.id ?? null, () => (lit ? (lit.file ?? seedFile(lit.baseName, lit.theme, targetMode(target, dark))) : null), targetMode(target, dark))}
           <div className="tp-foot">
             {onImport ? (
               <button

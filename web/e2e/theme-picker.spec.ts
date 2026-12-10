@@ -175,7 +175,7 @@ test("picks a light theme alone, keeps it after a reload, and shows it in anothe
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().light.canvas));
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
-  expect(themes.picks).toEqual([{ version: 1, light: "quay-night" }]);
+  expect(themes.picks).toEqual([{ version: 1, light: "quay-night", versions: { "quay-night": "v0" } }]);
   await expect(page.getByRole("status").filter({ hasText: "Light theme: Quay Night." })).toBeVisible();
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
