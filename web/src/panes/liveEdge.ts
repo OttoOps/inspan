@@ -11,6 +11,20 @@ export const MOVE_MS = 200;
 const POPUP = 'dialog, [role="dialog"], [role="menu"]';
 const OVERLAY = ".done-dock";
 
+function shownBox(el: HTMLElement): { left: number; right: number; top: number; bottom: number } {
+  const r = el.getBoundingClientRect();
+  const box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflow === "visible") continue;
+    const c = p.getBoundingClientRect();
+    box.left = Math.max(box.left, c.left);
+    box.right = Math.min(box.right, c.right);
+    box.top = Math.max(box.top, c.top);
+    box.bottom = Math.min(box.bottom, c.bottom);
+  }
+  return box;
+}
+
 function useHover(): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElement>) => void] {
   const [pointer, setPointer] = useState(false);
   const stop = useRef<(() => void) | null>(null);
@@ -24,7 +38,7 @@ function useHover(): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElemen
       const el = e.currentTarget;
       if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest(OVERLAY))) return set(false);
       const move = (m: globalThis.PointerEvent) => {
-        const r = el.getBoundingClientRect();
+        const r = shownBox(el);
         if (m.clientX >= r.left && m.clientX < r.right && m.clientY >= r.top && m.clientY < r.bottom) return;
         set(false);
       };
