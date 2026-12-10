@@ -2663,6 +2663,9 @@ async fn a_fork_source_is_looked_up_again_even_after_its_token_expires() {
     assert!(!ok && err.contains("does not include acme/widgets"), "{err}");
     assert!(!err.contains("installation's repositories"), "an all-repositories installation: {err}");
     cli.s.fake.renamed.lock().unwrap().clear();
+    let (ok, out, err) = gh.run(&cli, &["pr", "list", "-R", "acme/widgets"], &env).await;
+    assert!(ok, "the fork's lookup left no miss for other commands: {err}");
+    assert!(out.starts_with("token=ghs_"), "{out}");
     let (ok, out, err) = gh.run(&cli, &fork, &env).await;
     assert!(ok, "the restored source is looked up again, not stopped by the cached miss: {err}");
     assert!(out.starts_with("token=ghs_"), "{out}");
