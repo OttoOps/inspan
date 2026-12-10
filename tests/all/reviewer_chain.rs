@@ -669,3 +669,35 @@ async fn a_worker_member_listed_without_its_effort_needs_no_search() {
     let by_pool = calls(json!({"pool": "neon-worker"}), 0).await;
     assert_eq!(by_pool, by_model);
 }
+
+#[tokio::test]
+async fn the_review_slot_resolves_onto_an_instance_that_holds_github_credentials() {
+    let h = harness(json!({"frontier": {"mixed": true, "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "codex-a", "model": SOL, "effort": "high"}]}}));
+    let settings = h.dir.path().join("t3-settings.json");
+    let env = json!([{"name": "GH_TOKEN", "value": "test-token"}]);
+    let instances = json!({"providerInstances": {
+        "gemini-a": {"driver": "gemini", "environment": env},
+        "codex-a": {"driver": "codex", "environment": env}}});
+    std::fs::write(&settings, instances.to_string()).unwrap();
+    h.app.wf.set_usage_source(Some(std::sync::Arc::new(inspan::usage::T3Usage::new(settings))));
+
+    let repo = configure(&h, json!({"models": {"reviewer": {"model": GEMINI, "effort": "high"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(r["model"]["modelSelection"], selection("gemini-a", GEMINI), "{r}");
+    assert!(r["model"].get("problem").is_none(), "{r}");
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert!(r["model"]["modelSelection"].get("reviewer").is_none(), "{r}");
+    let picked = h.exec_as(WORKER, "async () => wf.pick({ pool: 'frontier' })").await;
+    assert_eq!(result(&picked)["instanceId"], "gemini-a");
+    let refused = h.exec_as(WORKER, "async () => wf.pick({ pool: 'frontier', reviewer: true })").await;
+    assert!(err_text(&refused).contains("reviewer"), "{}", refused.text);
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "nowhere"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(r["model"]["modelSelection"], json!(null), "{r}");
+    assert!(r["model"]["problem"].as_str().is_some_and(|p| p.contains("nowhere")), "{r}");
+}

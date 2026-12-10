@@ -179,25 +179,18 @@ result:
    offer) means the reviewer cannot run as configured, below. Otherwise
    resolve its `modelSelection`. A
    `{ pool, pick }` selection means
-   `await wf.pick({ pool, avoidDriver, avoidFamily, reviewer })`, passing
-   `avoidDriver`, `avoidFamily` and `reviewer` only when the selection
-   carries them; use the pick's `modelSelection`. When `models.reviewer` is a list,
+   `await wf.pick({ pool, avoidDriver, avoidFamily })`, passing
+   `avoidDriver` and `avoidFamily` only when the selection carries them;
+   use the pick's `modelSelection`. When `models.reviewer` is a list,
    `model` is the entry inspan chose for this thread's model family; a
    `warning` on it (every entry that can run shares that family) goes into
    the PR description. The arguments
    open with `provider=<instanceId> model=<model>`, then
    `effort=<value>` when its `options` hold an effort (a pick also returns
    it as `effort`). A `modelSelection` of `null` means T3 does not offer the
-   reviewer's model, or no T3 provider instance runs it without GitHub
-   credentials (`problem` says why): the reviewer cannot run, below.
+   reviewer's model (`problem` says why): the reviewer cannot run, below.
 2. **`args` set:** append it, as it is, after any model arguments.
 3. **`model` and `args` both `null`:** no arguments.
-
-The reviewer runs with no GitHub credentials. The slot's
-`reviewerInstances` lists the T3 provider instances whose environment holds
-none, and inspan resolves the reviewer only onto one of them. When that
-list is empty, the reviewer cannot run, below; its fix is
-`inspan github-app reviewer-env`.
 
 Draft the PR description before the review, as step 3 will open the PR
 with it: Publishing, step 1 only, saved to a file outside the worktree. The

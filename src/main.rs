@@ -237,20 +237,6 @@ enum GithubAppCmd {
         #[command(flatten)]
         state: StateArgs,
     },
-    /// Prepare the credential-free environment for review threads and print it for a T3 provider instance
-    ReviewerEnv {
-        /// Print the environment as the JSON list T3's provider instance settings hold
-        #[arg(long, conflicts_with = "codex_args")]
-        json: bool,
-        /// Print the launch arguments a Codex provider instance needs so its shell_environment_policy keeps the environment
-        #[arg(long)]
-        codex_args: bool,
-        #[command(flatten)]
-        state: StateArgs,
-        /// Run this command in the environment instead of printing it, as in `reviewer-env -- codex exec ...`
-        #[arg(last = true)]
-        command: Vec<String>,
-    },
     /// Answer git's credential helper protocol for github.com in agent sessions (get; store and erase are ignored)
     Credential {
         operation: String,
@@ -1785,27 +1771,9 @@ fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
     Ok(Some(GithubApp::new(&app, GithubApp::cache_path(&state_dir(state)))?))
 }
 
-#[cfg(unix)]
-fn run_in_reviewer_env(mut cmd: std::process::Command, program: &str) -> Result<ExitCode> {
-    use std::os::unix::process::CommandExt;
-    Err(cmd.exec()).with_context(|| format!("running {program}"))
-}
-
-#[cfg(not(unix))]
-fn run_in_reviewer_env(mut cmd: std::process::Command, program: &str) -> Result<ExitCode> {
-    let status = cmd.status().with_context(|| format!("running {program}"))?;
-    Ok(ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)))
-}
-
 async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     match cmd {
         GithubAppCmd::Token { owner, repo, read_only, state } => {
-            if github_app::reviewer_session() && !read_only {
-                bail!(
-                    "this is a review thread ({}=1): it may mint only a read-only token; add --read-only",
-                    github_app::REVIEWER_ENV
-                );
-            }
             let access = if read_only { github_app::Access::Read } else { github_app::Access::Full };
             let (owner, name) = match (owner, repo) {
                 (Some(owner), _) => (owner, None),
@@ -1836,7 +1804,7 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
         GithubAppCmd::Credential { operation, state } => {
             let mut input = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-            if operation != "get" || !github_app::agent_session() || github_app::reviewer_session() {
+            if operation != "get" || !github_app::agent_session() {
                 return Ok(ExitCode::SUCCESS);
             }
             let request = github_app::CredentialRequest::parse(&input);
@@ -1880,35 +1848,6 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
                 }
                 Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, THEN)),
                 Route::User(None) => {}
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        GithubAppCmd::ReviewerEnv { json, codex_args, state, command } => {
-            let dir = state_dir(&state);
-            inspan::reviewer_env::prepare(&dir)?;
-            if let Some((program, args)) = command.split_first() {
-                let host = inspan::reviewer_env::CodexHost::local();
-                if let Some(why) = inspan::reviewer_env::command_refusal(&dir, program, args, &host) {
-                    anyhow::bail!("not starting {program}: {why}");
-                }
-                let mut cmd = std::process::Command::new(program);
-                if inspan::reviewer_env::runs_codex(program) {
-                    cmd.args(inspan::reviewer_env::codex_cli_args(&dir));
-                }
-                if inspan::reviewer_env::runs_claude(program) {
-                    cmd.args(inspan::reviewer_env::claude_cli_args());
-                }
-                cmd.args(args).envs(inspan::reviewer_env::variables(&dir));
-                return run_in_reviewer_env(cmd, program);
-            }
-            if codex_args {
-                println!("{}", inspan::reviewer_env::codex_launch_arg(&dir));
-            } else if json {
-                println!("{}", serde_json::to_string_pretty(&inspan::reviewer_env::t3_environment(&dir))?);
-            } else {
-                for (name, value) in inspan::reviewer_env::variables(&dir) {
-                    println!("{name}={value}");
-                }
             }
             Ok(ExitCode::SUCCESS)
         }

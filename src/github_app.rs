@@ -25,7 +25,6 @@ pub const GIT_USERNAME: &str = "x-access-token";
 pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
 pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
 pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
-pub const REVIEWER_ENV: &str = "INSPAN_REVIEWER";
 const READ_PERMISSIONS: &[&str] = &["actions", "checks", "contents", "issues", "metadata", "pull_requests", "statuses"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -768,15 +767,10 @@ pub fn credential_answer(token: &InstallationToken) -> String {
 }
 
 pub fn agent_session() -> bool {
-    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty()) || reviewer_session();
+    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty());
     let off = std::env::var(OPT_OUT_ENV)
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"));
     thread && !off
-}
-
-pub fn reviewer_session() -> bool {
-    std::env::var(REVIEWER_ENV)
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
 }
 
 pub fn token_in_env() -> bool {
@@ -796,18 +790,7 @@ pub async fn route(
     names: &[&str],
     now: Timestamp,
 ) -> Route {
-    route_with(config, cache, owner, names, now, Access::Full).await
-}
-
-pub async fn route_with(
-    config: Option<&GithubAppConfig>,
-    cache: PathBuf,
-    owner: &str,
-    names: &[&str],
-    now: Timestamp,
-    access: Access,
-) -> Route {
-    route_needing(config, cache, owner, names, now, access, None).await
+    route_needing(config, cache, owner, names, now, None).await
 }
 
 pub async fn route_needing(
@@ -816,7 +799,6 @@ pub async fn route_needing(
     owner: &str,
     names: &[&str],
     now: Timestamp,
-    access: Access,
     need: Option<&Need>,
 ) -> Route {
     let Some(config) = config else {
@@ -829,7 +811,7 @@ pub async fn route_needing(
     if app.known_missing(owner, now) || app.known_unreachable(owner, names, now) {
         return Route::User(None);
     }
-    let token = match app.token_for(owner, now, access, need.is_some()).await {
+    let token = match app.token_for(owner, now, Access::Full, need.is_some()).await {
         Ok(Some(token)) => token,
         Ok(None) => return Route::User(Some(format!("the GitHub App has no installation on {owner}"))),
         Err(e) => return Route::User(Some(format!("{e:#}"))),

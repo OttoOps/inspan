@@ -24,14 +24,6 @@ pub trait UsageSource: Send + Sync {
     fn instance_settings(&self) -> Value {
         Value::Null
     }
-
-    fn settings_are_the_servers(&self) -> bool {
-        true
-    }
-
-    fn codex_host(&self) -> crate::reviewer_env::CodexHost {
-        crate::reviewer_env::CodexHost::default()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,18 +41,11 @@ pub trait DriverUsage: Send + Sync {
 pub struct T3Usage {
     settings: PathBuf,
     drivers: BTreeMap<String, Arc<dyn DriverUsage>>,
-    local: bool,
-    codex: crate::reviewer_env::CodexHost,
 }
 
 impl T3Usage {
     pub fn new(settings: PathBuf) -> T3Usage {
-        T3Usage { settings, drivers: BTreeMap::new(), local: false, codex: Default::default() }
-    }
-
-    pub fn with_codex_host(mut self, host: crate::reviewer_env::CodexHost) -> T3Usage {
-        self.codex = host;
-        self
+        T3Usage { settings, drivers: BTreeMap::new() }
     }
 
     pub fn with(mut self, driver: &str, source: Arc<dyn DriverUsage>) -> T3Usage {
@@ -70,9 +55,8 @@ impl T3Usage {
 
     pub fn production() -> T3Usage {
         let settings = crate::t3_http::t3_home().join("userdata").join("settings.json");
-        let usage = T3Usage::new(settings)
-            .with(crate::claude_usage::DRIVER, Arc::new(crate::claude_usage::ClaudeUsage::production()));
-        T3Usage { local: true, ..usage }
+        T3Usage::new(settings)
+            .with(crate::claude_usage::DRIVER, Arc::new(crate::claude_usage::ClaudeUsage::production()))
     }
 
     fn instances(&self) -> Result<Value> {
@@ -103,14 +87,6 @@ impl UsageSource for T3Usage {
             });
             Ok(futures_util::future::join_all(reads).await.into_iter().flatten().collect())
         })
-    }
-
-    fn settings_are_the_servers(&self) -> bool {
-        !self.local || crate::t3_http::settings_are_the_servers()
-    }
-
-    fn codex_host(&self) -> crate::reviewer_env::CodexHost {
-        if self.local { crate::reviewer_env::CodexHost::production() } else { self.codex.clone() }
     }
 
     fn instance_settings(&self) -> Value {

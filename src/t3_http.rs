@@ -38,24 +38,6 @@ struct Runtime {
     pid: Option<u32>,
 }
 
-pub fn settings_are_the_servers() -> bool {
-    let explicit = std::env::var("INSPAN_T3_ORIGIN").ok();
-    let path = t3_home().join("userdata").join("server-runtime.json");
-    let local = std::fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
-    same_server(explicit.as_deref(), local.as_ref())
-}
-
-fn same_server(explicit: Option<&str>, local: Option<&Value>) -> bool {
-    let Some(explicit) = explicit.filter(|s| !s.is_empty()) else { return true };
-    let local = local.map(|v| {
-        v["origin"]
-            .as_str()
-            .map(String::from)
-            .unwrap_or_else(|| format!("http://127.0.0.1:{}", v["port"].as_u64().unwrap_or(3773)))
-    });
-    local.is_some_and(|l| l.trim_end_matches('/') == explicit.trim_end_matches('/'))
-}
-
 fn runtime() -> Result<Runtime, T3Error> {
     let path = t3_home().join("userdata").join("server-runtime.json");
     let explicit = std::env::var("INSPAN_T3_ORIGIN").ok().filter(|s| !s.is_empty());
@@ -733,17 +715,6 @@ impl T3Client for HttpT3 {
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn local_settings_belong_only_to_the_local_server() {
-        let runtime = serde_json::json!({"origin": "http://127.0.0.1:3773", "pid": 1});
-        assert!(super::same_server(None, None));
-        assert!(super::same_server(Some(""), None));
-        assert!(super::same_server(Some("http://127.0.0.1:3773/"), Some(&runtime)));
-        assert!(!super::same_server(Some("http://box.tailnet:3773"), Some(&runtime)));
-        assert!(!super::same_server(Some("http://127.0.0.1:3773"), None));
-    }
-
     use super::*;
 
     #[test]

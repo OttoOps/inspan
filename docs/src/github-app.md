@@ -105,9 +105,7 @@ added to the selection.
 
 `--read-only` mints a token that can only read: Actions, Checks, Contents,
 Issues, Metadata, Pull requests and Statuses, each only where the
-installation grants it. A
-[review thread](#review-threads-run-without-github-credentials) can mint no
-other kind, so there `token` without `--read-only` exits 1.
+installation grants it.
 
 `token` caches tokens in `github-app-tokens.json` in the
 [state directory](config.md#state), with mode `0600`, and reuses a cached token
@@ -505,8 +503,7 @@ the path is there unless you unset it.
 
 It answers nothing, and git goes on to its other helpers, when:
 
-- the process is not in an agent session, `INSPAN_GITHUB_APP` is `off`, or
-  it is a review thread (`INSPAN_REVIEWER` is `1`);
+- the process is not in an agent session, or `INSPAN_GITHUB_APP` is `off`;
 - the host is not github.com;
 - the request has no path and the repository's remotes name more than one
   owner, or none, or one of them is a local path;
@@ -523,298 +520,21 @@ The last five print one line on standard error.
 
 It ignores `store` and `erase`.
 
-## Review threads run without GitHub credentials
+## Review threads
 
-A review thread reads code and reports findings, so it needs no way to write
-to GitHub. T3 Code's `delegate_task`, which the review loop uses to start a
-reviewer, has no way to set the reviewer's environment, and the review
-role only changes its prompt. A T3 provider instance does carry an
-environment that T3 sets on every agent it starts, so reviewers run on
-provider instances of their own, whose environment holds no credential.
+A review thread runs on the same T3 provider instances as every other agent
+thread, and its `gh` and `git` go through the App like any agent's (ADR
+0053). Inspan no longer keeps separate credential-free instances for
+reviewers. Those instances cost a second copy of every provider and were no
+boundary: a reviewer still runs as you, and T3's own GitHub tools act with
+your login for any thread. Workers read the same untrusted issues, comments
+and code with write credentials, so a reviewer-only guard closed one door of
+several.
 
-Print that environment, and prepare the folders it names, with:
-
-```sh
-inspan github-app reviewer-env
-inspan github-app reviewer-env --json
-inspan github-app reviewer-env --codex-args
-inspan github-app reviewer-env -- codex exec ...
-inspan github-app reviewer-env -- claude -p ...
-```
-
-It sets:
-
-- `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
-  `GITHUB_ENTERPRISE_TOKEN`, `GIT_ASKPASS`, `SSH_ASKPASS` and
-  `GIT_CONFIG_PARAMETERS` to empty, so no inherited `git -c` helper survives;
-- `GH_CONFIG_DIR` to an empty folder, `reviewer/gh` in the
-  [state directory](config.md#state), so `gh` finds no login;
-- `GIT_CONFIG_GLOBAL` to `reviewer/gitconfig` beside it, which names no
-  credential helper, with `GIT_CONFIG_NOSYSTEM=1` and
-  `GIT_TERMINAL_PROMPT=0`;
-- `GIT_CONFIG_COUNT=2` with `credential.helper` and `core.askPass` set to
-  empty at command scope, which git reads last, so a helper a repository's
-  own config names is dropped too and `git credential fill` answers nothing;
-- `ZDOTDIR` to an empty folder, `reviewer/zdotdir`, so zsh reads none of
-  your own startup files, such as `~/.zshenv` and `~/.zshrc`;
-- `BASH_ENV` and `ENV` to empty, so a non-login bash or `sh` reads no
-  startup file either, and `CLAUDE_ENV_FILE` to empty, so Claude Code runs
-  no script before each command;
-- `SHLVL=1`, so bash does not read `~/.bashrc` for a command when it
-  thinks sshd started it, which it does when `SSH_CLIENT` is set at the
-  first shell level;
-- `CLAUDE_CODE_PLUGIN_DIRS` to empty, so a Claude Code reviewer loads no
-  plugin from a folder the T3 server's environment names. inspan does not
-  require this one of a Codex instance, and refuses a Claude Code instance
-  only when the value it gets, from its own environment or else the T3
-  server's, is not empty;
-- `INSPAN_REVIEWER=1`, which marks the process as a review thread.
-
-With a command after `--`, it runs that command in the environment instead
-of printing it, and runs nothing when it cannot prepare the folders, or
-when a shell startup file it cannot turn off changes one of these
-variables (see below), checking the command itself too when it is a zsh or
-bash. When
-the command is `codex`, inspan also passes the `--codex-args` overrides
-ahead of the command's own arguments, so Codex's `shell_environment_policy`
-cannot drop the variables from the commands the reviewer runs, and starts
-nothing when the command's own arguments would. When the command is
-`claude`, inspan passes `--setting-sources user` ahead of its arguments
-and judges its Claude Code settings as it judges a Claude Code instance's
-(below), starting nothing when they would put a variable back.
-
-In T3 Code's settings, add a provider instance for each driver a reviewer
-runs on, such as a `codex-review` instance of the Codex driver, and give it
-these variables. `--json` prints them as the list T3 keeps in an instance's
-`environment`.
-On Windows, an instance that is not Codex also needs three more:
-`CLAUDE_CODE_GIT_BASH_PATH`, set to the absolute path of the Git Bash
-`bash.exe` Claude Code should run, such as
-`C:\Program Files\Git\bin\bash.exe`; `CLAUDE_CODE_SHELL`, set to empty
-(or to the absolute path of a bash or zsh); and `HOME`, set to the absolute
-path of your home folder, such as `C:\Users\you` (see below).
-
-A Codex instance needs one more setting. Codex does not hand its own
-environment to the shell commands its model runs: it builds theirs with
-its `shell_environment_policy`, and `inherit = "core"` or `"none"`, an
-`exclude` or an `include_only` there drops the variables above, so `gh` and
-git fall back to your own login. It also replays your login shell's
-exports over them. Only the policy's `set` entries survive both.
-`--codex-args` prints three `-c` arguments. Two pin the variables with
-`set` and clear `include_only`. The third sets `allow_login_shell=false`,
-so Codex does not run a command in a login shell, whose startup files would
-run after Codex sets the environment, unless a managed requirement inspan
-cannot read forces one (see below). Add them to the instance's **Launch
-arguments**
-in T3's settings (ADR 0047, ADR 0049). On Windows, inspan accepts no Codex
-reviewer, so give a Windows reviewer a Claude Code instance (ADR 0050,
-ADR 0051, see below).
-
-A Claude Code instance needs two more. Claude Code applies the `env` block
-of each settings file it loads to its own process, over the environment T3
-gives it, and runs the hooks those files and its plugins define, which can
-write the file it sources before each command or rewrite a command. So:
-
-- Add `--setting-sources user` to the instance's **Launch arguments**, so
-  Claude Code loads no project or local settings from the review checkout.
-  inspan cannot read those before the review starts, and the checkout is
-  the branch under review. The reviewer then also skips the checkout's
-  `CLAUDE.md`. The launch arguments may hold only `--setting-sources`,
-  `--add-dir`, `--permission-mode`, `--dangerously-skip-permissions`,
-  `--append-system-prompt`, `--append-system-prompt-file`,
-  `--thinking-display`, `--verbose`, `--debug`, `--model`,
-  `--fallback-model`, `--effort` and `--max-turns`, read as T3 reads them.
-- Give the instance a Claude home of its own, its **Home path** in T3's
-  settings, with no hooks and no plugins, and sign in to Claude Code there
-  once. Your usual `~/.claude` most likely has both (ADR 0052).
-
-**What inspan enforces.** `wf.slot("review")` reads T3's provider instance
-settings and returns `reviewerInstances`, the instances whose environment
-matches: every variable above but `CLAUDE_CODE_PLUGIN_DIRS` set to its
-value, empty ones included, no
-variable set twice, an absolute `GH_CONFIG_DIR` with no `hosts.yml`, an
-absolute `GIT_CONFIG_GLOBAL` that names no credential helper and includes
-no other config, and an absolute `ZDOTDIR` folder that holds no zsh startup
-file, compiled (`.zwc`) or not.
-It then starts each `zsh` and `bash` it finds on its own `PATH`, in the
-usual system folders, as your account's login shell, or on the `PATH` or
-named by `SHELL` or `CLAUDE_CODE_SHELL` in the instance's environment
-(else the T3 server's), as
-`<shell> -c` with that environment, the way Codex and Claude Code run a
-command. It refuses the instance when the shell comes up with any of those
-variables changed. That catches a startup file the environment cannot turn
-off, such as `/etc/zshenv` or `/etc/zsh/zshenv`, which zsh reads for every
-command whatever `ZDOTDIR` says. inspan also refuses the instance when a
-shell fails or takes more than 10 seconds to start.
-For an instance that is not Codex, it starts each shell a second time as a
-login shell, `<shell> -l -c`, because Claude Code runs every command that
-way when it has no shell snapshot. That catches `~/.bash_profile`,
-`~/.profile` and `/etc/profile`, which no variable turns off.
-On Windows, Claude Code runs commands in Git Bash, so inspan starts the Git
-Bash that Claude Code would find: the one `CLAUDE_CODE_GIT_BASH_PATH` names
-in the instance's environment (else the T3 server's),
-`C:\Program Files\Git\bin\bash.exe`,
-`C:\Program Files (x86)\Git\bin\bash.exe`, and the `bin\bash.exe` two
-folders above each `git.exe` on its own `PATH` or the instance's. inspan
-cannot read the T3 server's environment on Windows, which could pick
-another shell or another home folder for the startup files, so it refuses
-a Claude Code instance unless the instance's own environment sets
-`CLAUDE_CODE_GIT_BASH_PATH` to the absolute path of a Git Bash `bash.exe`,
-`CLAUDE_CODE_SHELL` to empty or the absolute path of a bash or zsh (Claude
-Code tries that shell before Git Bash), and `HOME` to an absolute path.
-A Git Bash login shell sets an empty `SSH_ASKPASS` to Git's own
-`git-askpass.exe` or `git-gui--askpass` in `/etc/profile.d/env.sh`, a
-dialog that asks the person at the desktop and stores nothing, so inspan
-lets those values through.
-It also starts `cmd.exe /c` and refuses the instance when its `AutoRun`
-commands, under `Software\Microsoft\Command Processor` in the registry,
-change a reviewer variable, since any command can start `cmd.exe`
-(ADR 0051).
-
-For a Claude Code instance it reads the settings files Claude Code loads:
-the managed `managed-settings.json` and the `*.json` files in
-`managed-settings.d` beside it (in `/etc/claude-code`,
-`/Library/Application Support/ClaudeCode` on macOS, or
-`C:\Program Files\ClaudeCode` on Windows), and `remote-settings.json` and
-`settings.json` in the instance's Claude home (its home path, its
-`CLAUDE_CONFIG_DIR`, the T3 server's `CLAUDE_CONFIG_DIR`, or `.claude`
-under `HOME`, `USERPROFILE` on Windows). It refuses the instance when:
-
-- any of them sets one of the variables above, or
-  `CLAUDE_CODE_PLUGIN_DIRS`, in its `env`;
-- any of them defines a hook or enables a plugin, whatever
-  `disableAllHooks` says, since another layer can turn hooks back on;
-- a managed file names a `policyHelper`, whose policy inspan cannot read;
-- a skill, agent or command file under the Claude home, or under `.claude`
-  in the managed folder, declares `hooks` in its YAML frontmatter, or has
-  frontmatter that does not parse or a top-level `<<` merge key, which
-  inspan does not resolve;
-- a file is not a regular file holding a JSON object;
-- the `CLAUDE_CODE_PLUGIN_DIRS` it gets is not empty: the instance's own
-  value, or the T3 server's when the instance sets none, which refuses it
-  too when inspan cannot read the server's environment;
-- the launch arguments do not set `--setting-sources user`, or pass a flag
-  outside the list above.
-
-A macOS configuration profile or Windows registry key for Claude Code's
-managed settings, which inspan cannot read, refuses every Claude Code
-instance, and so does, on WSL, a Windows managed settings file,
-`managed-settings.d` folder or registry key that Claude Code can inherit.
-For a Codex instance it also checks that the agent's shell commands keep
-those variables. It reads the `shell_environment_policy` from
-`/etc/codex/config.toml`, the instance's CODEX_HOME `config.toml` (its
-CODEX_HOME path, shadow home, `CODEX_HOME` variable, the T3 server's
-`CODEX_HOME`, or `.codex` under the `HOME` Codex gets), the profile file a
-`--profile` launch argument selects, and the launch arguments' `-c`
-overrides, skipping the home's files when `--ignore-user-config` tells
-Codex to, taking `T3CODE_CODEX_LAUNCH_ARGS` from the instance's
-environment or the T3 server as T3 does. It accepts the instance only when
-its launch arguments pin every variable above to its value with `set`, set
-`include_only` so the pins survive it, and set `allow_login_shell=false`.
-A config file is not enough for any of these, since a trusted project's
-`.codex/config.toml` ranks above it and can undo them, so an instance
-pinned only in `config.toml` or a profile file is refused with a message
-that says to move the pins into its launch arguments. A
-Codex home T3
-manages, a `/etc/codex/requirements.toml` or `managed_config.toml` that
-sets the policy or `allow_login_shell`, a secret `CODEX_HOME` or `T3CODE_CODEX_LAUNCH_ARGS`, a
-`CODEX_HOME` or `HOME` that is not an absolute path, no `CODEX_HOME` and no
-`HOME` (on Windows, no `CODEX_HOME`),
-or a T3 server environment inspan cannot read when one of those comes from
-it, leaves the instance out. On Windows, every Codex instance is left out.
-There Codex merges `set` keys case-sensitively, though variable names
-ignore case, and applies them in no fixed order, so a trusted project's `set` entry that spells a
-pinned variable in another case, such as `gh_token`, can win over the
-launch arguments. inspan cannot read that entry, so it refuses every Codex
-instance on Windows, and `reviewer-env -- codex ...` refuses to run there.
-It checks the environment T3 will start the agent with: when T3 runs
-under an administrator's managed policy (`/etc/t3code/policy.json`,
-`/Library/Application Support/T3Code/policy.json` on macOS, or
-`C:\Program Files\T3Code\policy.json` on Windows), inspan applies
-the policy's provider pins and `maxRuntimeMode` first, as T3 does. A
-policy inspan cannot read (a macOS configuration profile, the Windows
-registry, or a file it cannot parse or that holds a field inspan does not
-know) leaves no instance in the list. T3
-reads its policy when it starts and records its fingerprint in
-`server-runtime.json`. Inspan fingerprints the file the same way. When the
-file was added, removed or changed since then, whatever its modification
-time, or T3 recorded no fingerprint, the list is empty until T3 restarts. With `INSPAN_T3_ORIGIN` naming a T3 server other than
-the one whose settings inspan reads, the list is empty too. It
-chooses the reviewer only among those instances, and gives a `problem`
-when none runs the reviewer's model, so the review loop stops rather than
-start a reviewer with your login. `wf.pick` with `reviewer: true` picks
-only such pool members, and throws when inspan cannot read T3's settings.
-The pick records that it was for a reviewer. A review thread that stops on a
-usage limit benches its member like any other, but the board never offers to
-move it, as [Moving a limited thread](config.md#moving-a-limited-thread)
-says.
-
-**Reading pull requests.** In a review thread, including one started with
-`reviewer-env -- <command>` outside T3, the `gh` link mints a
-read-only installation token for the repository, as
-[Route agents through the App](#route-agents-through-the-app) describes for
-other agents. Without an installation that reaches the repository, `gh`
-runs with no credentials, and most `gh` commands then stop and ask for a
-login; the reviewer reads the change from its checkout instead.
-
-**What it does not stop.** These are environment settings, not a sandbox.
-The reviewer runs as you, so a command that reads a credential file by its
-path, such as `~/.config/gh/hosts.yml` or the App's private key, or one that
-puts your own git config back, still reaches it. A `gh` login kept in the
-system keyring stays reachable through the keyring. For a Codex reviewer,
-inspan does not read Codex's project config (`.codex/config.toml` in a
-trusted checkout), enterprise cloud config, cloud or macOS managed
-requirements, or macOS managed preferences. It accepts only pins in the
-instance's launch arguments, which rank above project and cloud config, so
-a trusted project's config cannot undo them. On Windows, where a
-project's `set` entry in another case could still win, inspan accepts no
-Codex reviewer. Managed requirements can still force a value such as
-`allow_login_shell`.
-
-Your own shell startup files do not reach a reviewer's commands as
-exports, unless a Codex managed requirement forces a login shell. Codex and
-Claude Code each run your login shell once when a session starts, to take a
-snapshot of your shell. They then run every command as a plain
-`<shell> -c`. `ZDOTDIR` keeps zsh from reading your
-files there, and empty `BASH_ENV` and `ENV` do the same for bash and `sh`.
-Codex puts the `set` variables back after it loads its snapshot, and
-Claude Code's snapshot keeps no variable except `PATH`. So a variable that
-your `~/.profile` or `~/.bashrc` exports during the snapshot does not reach
-a command. The snapshot does keep functions and aliases. Codex's bash
-snapshot sources `~/.bashrc`, and Claude Code's snapshot sources
-`~/.bashrc` or `~/.zshrc` from your home folder whatever `ZDOTDIR` says. A
-function or alias there that runs `gh` or git with your token, such as
-`alias gh='GH_TOKEN=... gh'`, still reaches the reviewer. inspan checks
-only the shells it finds named `zsh` and `bash`, so it does not check
-another login shell such as fish.
-
-On Windows, inspan checks Git Bash and the `cmd.exe` in `System32`. Claude
-Code's PowerShell tool always passes `-NoProfile`, so it runs no
-PowerShell profile, and inspan does not start PowerShell to check one. None
-of the reviewer variables crosses into WSL, so `wsl gh`, or the `bash.exe`
-in `System32` that starts WSL, runs with the gh login and git config inside
-WSL.
-
-The shell check runs each shell with the reviewer environment, `PATH` and
-`HOME` only, and on Windows the system variables such as `SYSTEMROOT` and
-`USERPROFILE`. A system startup file that changes a reviewer variable only
-when some other variable from the agent's environment is set gets past it.
-
-For a Claude Code reviewer, inspan does not run hooks to see what they
-change. A hook runs any command, so inspan refuses an instance where one
-can run at all: a hook in a settings file, an enabled plugin, which can
-carry hooks, or a skill, agent or command that declares hooks. It does not
-read a plugin's own files, so it refuses every enabled plugin, hooks or
-not, and it does not count `disableAllHooks`. Some of what a Claude Code
-session loads is out of its reach. Claude Code fetches server-managed
-settings for a Team or Enterprise account when it starts, so a cached
-`remote-settings.json` can be older than what the session gets, and an
-account with none cached yet can still receive hooks. Plugins and skills
-synced from your claude.ai account load without an `enabledPlugins`
-entry. Skills under a directory T3 adds with `--add-dir`, such as the
-review checkout, are not checked. And inspan does not judge the settings T3
-passes Claude Code itself.
-
-And none of this stops a command that reads your startup files on purpose,
-such as `bash -l`, `zsh -i` or `source ~/.zshenv`, including a command you
-hand to `reviewer-env --` itself: the files stay readable.
+The risk this accepts: an agent that a prompt injection turns against you
+can reach what your user account reaches, such as the system keyring, the
+App's private key and T3's GitHub tools. That was already true of every
+worker. A reviewer's `gh` and `git` fall back to your own login wherever the
+App cannot route them, as
+[Route agents through the App](#route-agents-through-the-app) describes, the
+same as a worker's.

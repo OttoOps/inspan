@@ -20,8 +20,6 @@ pub struct Offer {
     pub pool: String,
     pub instance_id: String,
     pub title: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reviewer: bool,
 }
 
 fn offered_key(thread: &str, run: &str) -> String {
@@ -48,13 +46,6 @@ impl Wf {
         actions
     }
 
-    pub(crate) fn retire_reviewer_offers(&self) {
-        let reviewer = |c: &Card| c.offer.as_ref().is_some_and(|o| o.reviewer);
-        if let Err(e) = self.resolve_cards(reviewer, "review threads are not moved") {
-            tracing::warn!("review thread move cards not checked: {e:#}");
-        }
-    }
-
     fn retire_offers(&self, failed: &[Thread]) -> Result<()> {
         let still = |o: &Offer| failed.iter().any(|t| t.id == o.thread && t.latest_run_id.as_ref() == Some(&o.run));
         self.resolve_cards(|c| c.offer.as_ref().is_some_and(|o| !still(o)), "the thread ran again")?;
@@ -73,7 +64,7 @@ impl Wf {
             return Ok(None);
         }
         let Some(pick) = self.store.pick_by_thread(thread)? else { return Ok(None) };
-        if pick.reviewer || self.store.ask_thread(thread)? {
+        if self.store.ask_thread(thread)? {
             return Ok(None);
         }
         let Some(policy) = self.config().pools.get(&pick.pool).map(|p| p.move_on_limit) else { return Ok(None) };
@@ -88,14 +79,8 @@ impl Wf {
         let title = t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(thread).to_string();
         let label = link.as_ref().map_or(title.clone(), |l| l.label.clone());
         let url = t.link.clone().or_else(|| link.as_ref().and_then(|l| l.link.clone()));
-        let offer = Offer {
-            thread: thread.into(),
-            run: run.into(),
-            pool: pick.pool,
-            instance_id: instance.into(),
-            title,
-            reviewer: false,
-        };
+        let offer =
+            Offer { thread: thread.into(), run: run.into(), pool: pick.pool, instance_id: instance.into(), title };
         let mut failed = None;
         if policy == MoveOnLimit::Auto {
             let moved = {
@@ -212,9 +197,6 @@ impl Wf {
         }
         let why = "is the member the thread stopped on";
         let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
-        if o.reviewer || self.store.pick_by_thread(old)?.is_some_and(|p| p.reviewer) {
-            bail!("{} is a review thread, and review threads are not moved", o.title);
-        }
         let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {

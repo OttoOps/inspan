@@ -284,9 +284,9 @@ impl Wf {
     }
 
     async fn reviewer_view(&self, r: &Resolved) -> (Value, String) {
-        let caps = self.caps_for(r, None).await;
+        let caps = self.caps_for(r).await;
         let mut eff = json!({"models": r.models_json(&caps)});
-        self.choose_reviewers(&Caller::default(), &mut eff, &caps, &caps, None).await;
+        self.choose_reviewers(&Caller::default(), &mut eff, &caps).await;
         let mut only = Map::new();
         only.insert(REVIEWER_ROLE.to_string(), eff["models"][REVIEWER_ROLE].take());
         let line = slots::slot_line(&json!({"models": only}), "models").join("; ");

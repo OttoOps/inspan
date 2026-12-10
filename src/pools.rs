@@ -23,7 +23,6 @@ const THREAD_PAGE: u32 = 200;
 const SUBAGENT: &str = "subagent";
 pub const SAME_DRIVER: &str = "same driver as caller";
 pub const SAME_FAMILY: &str = "same family as caller";
-pub const CREDENTIALED: &str = "runs with GitHub credentials";
 
 #[derive(Debug)]
 pub struct NoMember(pub String);
@@ -706,21 +705,6 @@ impl Wf {
         source.map_or(Value::Null, |s| s.instance_settings())
     }
 
-    pub(crate) async fn reviewer_instances(&self) -> Option<Vec<String>> {
-        self.reviewer_screen().await.map(|(free, _)| free)
-    }
-
-    pub(crate) async fn reviewer_screen(&self) -> Option<(Vec<String>, BTreeMap<String, String>)> {
-        let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-        let cancel = StopOnDrop(Default::default());
-        let flag = cancel.0.clone();
-        let screened = tokio::task::spawn_blocking(move || screen_reviewers(source.as_ref(), flag)).await;
-        screened.unwrap_or_else(|e| {
-            tracing::warn!("no review thread can run: screening reviewer instances failed: {e}");
-            Some((Vec::new(), BTreeMap::new()))
-        })
-    }
-
     async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
         Ok(to_json(&self.harness().capabilities(model).await?))
     }
@@ -820,37 +804,13 @@ impl Wf {
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
     ) -> Result<Picked> {
-        self.pick_for(name, avoid_driver, avoid_family, false).await
-    }
-
-    pub async fn pick_for(
-        &self,
-        name: &str,
-        avoid_driver: Option<&str>,
-        avoid_family: Option<&str>,
-        reviewer: bool,
-    ) -> Result<Picked> {
         let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
         let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        let only = self.reviewer_only(name, reviewer).await?;
-        self.pick_from(name, None, driver, family.as_deref(), only.as_deref()).await
-    }
-
-    async fn reviewer_only(&self, name: &str, reviewer: bool) -> Result<Option<Vec<String>>> {
-        if !reviewer {
-            return Ok(None);
-        }
-        let free = self.reviewer_instances().await.ok_or_else(|| {
-            anyhow!(
-                "cannot pick a reviewer from pool {name}: inspan cannot read T3's provider instance settings \
-                 to check which run without GitHub credentials"
-            )
-        })?;
-        Ok(Some(free))
+        self.pick_from(name, None, driver, family.as_deref()).await
     }
 
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
-        self.pick_from(name, avoid, None, None, None).await
+        self.pick_from(name, avoid, None, None).await
     }
 
     pub(crate) async fn could_pick(
@@ -858,9 +818,8 @@ impl Wf {
         name: &str,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
-        only: Option<&[String]>,
     ) -> Result<()> {
-        self.plan(name, None, avoid_driver, avoid_family, only, false).await.map(|_| ())
+        self.plan(name, None, avoid_driver, avoid_family, false).await.map(|_| ())
     }
 
     async fn pick_from(
@@ -869,9 +828,8 @@ impl Wf {
         avoid: Option<Avoid<'_>>,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
-        only: Option<&[String]>,
     ) -> Result<Picked> {
-        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, only, true).await?;
+        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, true).await?;
         let pool = &pool;
         let at = self.now();
         let debit: BTreeMap<String, i64> = c
@@ -892,7 +850,6 @@ impl Wf {
                 handle: None,
                 thread: None,
                 moved_from: None,
-                reviewer: only.is_some(),
             },
             &debit,
         )?;
@@ -917,29 +874,12 @@ impl Wf {
         avoid: Option<Avoid<'_>>,
         avoid_driver: Option<&str>,
         avoid_family: Option<&str>,
-        only: Option<&[String]>,
         lock: bool,
     ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
         let mut pool = self.pool(name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         let mut avoided = Vec::new();
-        if let Some(only) = only {
-            pool.members.retain(|m| {
-                let keep = only.contains(&m.instance_id);
-                if !keep {
-                    avoided.push(Skipped { instance_id: m.instance_id.clone(), reason: CREDENTIALED.into() });
-                }
-                keep
-            });
-            if pool.members.is_empty() {
-                return Err(NoMember(format!(
-                    "pool {name} has no member that runs without GitHub credentials, as a review thread must; {}",
-                    crate::reviewer_env::SETUP_HINT
-                ))
-                .into());
-            }
-        }
         if avoid_family.is_some() || avoid_driver.is_some() {
             let config = pool.clone();
             pool.members.retain(|m| {
@@ -1134,7 +1074,6 @@ impl Wf {
     }
 
     pub async fn mark_limits(&self) -> Result<Vec<String>> {
-        self.retire_reviewer_offers();
         let config = self.config();
         if config.pools.is_empty() {
             return Ok(Vec::new());
@@ -1278,36 +1217,6 @@ impl Wf {
             "members": members,
         }))
     }
-}
-
-struct StopOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
-
-impl Drop for StopOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-fn screen_reviewers(
-    source: &dyn UsageSource,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> Option<(Vec<String>, BTreeMap<String, String>)> {
-    if !source.settings_are_the_servers() {
-        tracing::warn!(
-            "no review thread can run: INSPAN_T3_ORIGIN names a T3 server other than the one whose settings \
-                     inspan reads under T3CODE_HOME"
-        );
-        return Some((Vec::new(), BTreeMap::new()));
-    }
-    let policy = crate::reviewer_env::managed_policy();
-    if let crate::reviewer_env::Policy::Unreadable(at) = &policy {
-        tracing::warn!(
-            "no review thread can run: T3 runs under a managed policy at {at}, which can change a provider \
-                     instance's environment, and inspan cannot read it"
-        );
-    }
-    let host = crate::reviewer_env::CodexHost { cancel, ..source.codex_host() };
-    Some(crate::reviewer_env::screen(&source.instance_settings(), &policy, &host))
 }
 
 #[cfg(test)]
