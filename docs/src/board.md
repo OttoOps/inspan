@@ -1166,7 +1166,9 @@ the default.
   hours' picks, such as `claude-b 75%`. When the
   pool made no picks in that time, the share is the member's configured
   weight. A limited member also shows its reset time, as in
-  `claude-a 25% until 21:00`.
+  `claude-a 25% until 21:00`. A member whose usage left is at or below its
+  [reserve](config.md#instance-reserves) adds both, as in
+  `claude-b 75% · 12% left, 20% reserve`.
 - **Without a pool**, it names the one instance launches run on, such as
   `claudeAgent (no pool)`. When that instance's usage left is at or below
   its [reserve](config.md#instance-reserves), it adds both, as in
@@ -1176,8 +1178,12 @@ the default.
   running low.
 
 A dot before each member shows its state: filled green for ready, amber for
-held at its reserve, a red square for limited, grey for disabled or unable to
-run its model, and a grey ring when T3 did not answer. Hovering over or
+held at its reserve, a half-filled grey ring for usage unknown, a red square
+for limited, grey for disabled or unable to run its model, and a grey ring
+when T3 did not answer. Usage unknown means the member has a reserve but no
+[usage](config.md#usage) reading, so the reserve keeps it for last-resort
+picks; hovering over its dot says so. At reserve shows only for a
+real reading at or below the reserve. Hovering over or
 focusing the indicator opens a tooltip with the strategy, what the shares
 count, and each member's state, reason, running threads and limit reset time.
 Escape or a click elsewhere closes it, and clicking or tapping the indicator
@@ -1208,7 +1214,8 @@ button. This browser remembers which range it shows.
   [usage](config.md#usage). A limited member shows when its limit
   resets and why. Below that, the row counts the reasons picks chose the
   member, which are weight, priority, cheapest, headroom, last resort and moved, and the
-  reasons picks passed it over, such as limited, at reserve and disabled.
+  reasons picks passed it over, such as limited, at reserve, usage unknown
+  and disabled.
 - **Picks over time.** 24 bars across the range, each stacked by member, with
   a key.
 - **Tokens over time.** The input and output tokens of the runs that ended in

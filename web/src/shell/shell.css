@@ -161,6 +161,7 @@ a.hbtn { text-decoration: none; }
 .rdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-3); }
 .rdot[data-status="ready"] { background: var(--emerald); }
 .rdot[data-status="reserve"] { background: var(--ochre); }
+.rdot[data-status="unread"] { background: linear-gradient(90deg, var(--fg-3) 50%, transparent 50%); border: 1.5px solid var(--fg-3); }
 .rdot[data-status="limited"] { background: var(--red); border-radius: 1px; }
 .rdot[data-status="unknown"] { background: transparent; border: 2px solid var(--fg-3); }
 .route-pop { translate: calc(-1 * var(--shift, 0px)) 0; max-height: var(--room, 70vh); overflow-y: auto; overscroll-behavior: contain; }

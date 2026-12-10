@@ -1,7 +1,7 @@
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { hm } from "./time";
 
-export type MemberStatus = "ready" | "reserve" | "limited" | "disabled" | "unknown";
+export type MemberStatus = "ready" | "reserve" | "unread" | "limited" | "disabled" | "unknown";
 
 export interface RouteMember {
   instanceId: string;
@@ -90,6 +90,7 @@ export function routingOf(v: JsonValue | undefined, labels?: InstanceLabels): Ro
 export const STATUS_WORD: Readonly<Record<string, string>> = {
   ready: "ready",
   reserve: "at reserve",
+  unread: "usage unknown, held",
   limited: "limited",
   disabled: "disabled",
   unknown: "unknown",
@@ -117,10 +118,14 @@ export function routeName(r: Routing, m: RouteMember, short = false): string {
   return [m.name, routePct(m), routeReset(m)].filter(Boolean).join(" ");
 }
 
-export const routeNote = (r: Routing, m: RouteMember) => (r.mode !== "pool" ? reserveNote(m) : "");
+export function statusTip(m: Pick<RouteMember, "status" | "reserve">): string | undefined {
+  if (m.status !== "unread") return undefined;
+  const held = m.reserve !== null && m.reserve > 0 ? `its ${reservePct(m.reserve)} reserve` : "its reserve";
+  return `Usage unknown: no usage reading for this member, so ${held} keeps it for last-resort picks`;
+}
 
 function routeLabel(r: Routing, m: RouteMember, short = false): string {
-  const note = routeNote(r, m);
+  const note = reserveNote(m);
   return `${routeName(r, m, short)}${note ? ` · ${note}` : ""}`;
 }
 

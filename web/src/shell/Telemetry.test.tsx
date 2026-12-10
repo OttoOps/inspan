@@ -197,6 +197,43 @@ describe("Launch routing indicator", () => {
     expect(button()).toHaveTextContent("claudeAgent (no pool) · <0.01% left, <0.01% reserve");
   });
 
+  const held = "no usage reading, so its 20% reserve keeps it for last-resort picks";
+
+  it("shows a pool member with no usage reading as unknown and held, not at reserve", async () => {
+    const { emit } = renderStrip();
+    await emit({
+      routing: routing({
+        members: [
+          { instanceId: "claude-a", status: "unread", share: 0.6, reason: held, running: 0, reserve: 20, usageLeft: null },
+          { instanceId: "claude-b", status: "ready", share: 0.4, reason: "", running: 1 },
+        ],
+      }),
+    });
+    const dot = button().querySelector(".rdot");
+    expect(dot).toHaveAttribute("data-status", "unread");
+    expect(dot).toHaveAttribute("title", "Usage unknown: no usage reading for this member, so its 20% reserve keeps it for last-resort picks");
+    expect(button().querySelector(".route-note")).toBeNull();
+    expect(button()).toHaveAccessibleName(/claude-a 60%, usage unknown, held;/);
+    fireEvent.focus(button());
+    const pop = popover() as HTMLElement;
+    expect(pop.querySelector(".rdot")).toHaveAttribute("data-status", "unread");
+    expect(pop).toHaveTextContent("claude-a · usage unknown, held · 60% · 0 running");
+    expect(pop).toHaveTextContent(held);
+    expect(pop).not.toHaveTextContent("at reserve");
+  });
+
+  it("shows the left and reserve figures for a pool member at its reserve", async () => {
+    const { emit } = renderStrip();
+    const reason = "held at its 20% reserve with 12% left";
+    await emit({ routing: routing({ members: [{ instanceId: "claude-a", status: "reserve", share: 1, reason, running: 0, reserve: 20, usageLeft: 12 }] }) });
+    expect(button().querySelector(".route-note")).toHaveTextContent("· 12% left, 20% reserve");
+    expect(button().querySelector(".rdot")).toHaveAttribute("data-status", "reserve");
+    expect(button().querySelector(".rdot")).not.toHaveAttribute("title");
+    fireEvent.focus(button());
+    expect(popover()).toHaveTextContent("claude-a · at reserve · 100% · 0 running");
+    expect(popover()).toHaveTextContent(reason);
+  });
+
   it.each([
     ["above its reserve", { status: "ready", reason: "", reserve: 10, usageLeft: 40 }],
     ["with reserve 0", { status: "ready", reason: "", reserve: 0, usageLeft: 3 }],

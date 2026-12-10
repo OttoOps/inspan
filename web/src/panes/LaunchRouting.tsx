@@ -9,6 +9,7 @@ import type { Back } from "./focusBack";
 import { useRoutingAsk, useRoutingOpen } from "./routingReveal";
 import { routeMeta, runningLine, runningOf, USAGE_WINDOW_KEY, USAGE_WINDOWS, usageView, windowWord, type Chart } from "./usage";
 import { obj, str } from "./queue";
+import { statusTip } from "../shell/routing";
 
 function storedWindow(): UsageWindow {
   try {
@@ -152,7 +153,7 @@ export function LaunchRouting() {
                 const pct = m.share === null ? null : Math.round(m.share * 100);
                 return (
                   <li key={m.instanceId} className="rp-mem" data-status={m.status} data-member={m.instanceId}>
-                    <span className="rdot" data-status={m.status} aria-hidden="true" />
+                    <span className="rdot" data-status={m.status} title={statusTip(m)} aria-hidden="true" />
                     <span className="rp-name" title={m.name}>
                       {m.name}
                     </span>

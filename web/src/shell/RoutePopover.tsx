@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
 import { useOutside } from "./popover";
-import { memberFacts, routeHead, routeName, routeNote, routeSummary, type Routing } from "./routing";
+import { memberFacts, routeHead, reserveNote, routeName, routeSummary, statusTip, type Routing } from "./routing";
 
 export const QUEUE_HREF = "#queue";
 
@@ -48,7 +48,7 @@ export function RoutePopover({ routing, id, onGo }: { routing: Routing; id: stri
         const { line, why } = memberFacts(routing, m);
         return (
           <div className="rrow" key={m.instanceId}>
-            <span className="rdot" data-status={m.status} aria-hidden="true" />
+            <span className="rdot" data-status={m.status} title={statusTip(m)} aria-hidden="true" />
             <span>{line}</span>
             {why ? <span className="why">{why}</span> : null}
           </div>
@@ -80,7 +80,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   const quiet = useRef(false);
   const id = useId();
   const top = routing.members[0];
-  const note = top ? routeNote(routing, top) : "";
+  const note = top ? reserveNote(top) : "";
 
   const close = useCallback((focus: boolean) => {
     setPinned(false);
@@ -150,7 +150,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
       >
         {top ? (
           <span className="rm">
-            <span className="rdot" data-status={top.status} aria-hidden="true" />
+            <span className="rdot" data-status={top.status} title={statusTip(top)} aria-hidden="true" />
             <span className="route-label">{routeName(routing, top, true)}</span>
             {note ? <span className="route-note">{` · ${note}`}</span> : null}
           </span>
