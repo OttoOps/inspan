@@ -191,17 +191,19 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const writes = useRef(0);
   const inflight = useRef(0);
   const wantRepaint = useRef(false);
+  const mounted = useRef(true);
   const repaintNow = useRef<() => void>(() => undefined);
   const writeDone = useCallback(() => {
     inflight.current -= 1;
     if (inflight.current === 0 && wantRepaint.current) repaintNow.current();
   }, []);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       editingNow.current = null;
-    },
-    [],
-  );
+    };
+  }, []);
   const scrollNext = useRef(false);
 
   const entries = useMemo(() => themeEntries(prefs.skin, library ?? []), [prefs.skin, library]);
@@ -360,7 +362,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
 
   const repaintFromBoard = useCallback(async (): Promise<void> => {
     wantRepaint.current = true;
-    if (inflight.current > 0) return;
+    if (!mounted.current || inflight.current > 0) return;
     wantRepaint.current = false;
     const seen = writes.current;
     let fresh: BoardThemes;
@@ -369,9 +371,12 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     } catch {
       return;
     }
+    if (!mounted.current) return;
     if (writes.current !== seen || inflight.current > 0) return void repaintFromBoard();
-    await paintSaved(fresh);
-  }, [themes, paintSaved]);
+    setLibrary(fresh.themes);
+    const installed = await swapSheet(document, fresh.rev, fresh.active).catch(() => false);
+    if (installed && mounted.current && writes.current === seen && inflight.current === 0) setActive(fresh.active);
+  }, [themes]);
   repaintNow.current = () => void repaintFromBoard();
 
   const keep = useCallback((stored: StoredTheme) => setLibrary((lib) => (lib ? [...lib.filter((t) => t.id !== stored.id), stored] : [stored])), []);
@@ -428,8 +433,8 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const editorSaved = useCallback(
     async (saved: ThemeSaved, session: Editing) => {
       writes.current += 1;
-      keep(saved.theme);
       if (editingNow.current !== session) return void repaintFromBoard();
+      keep(saved.theme);
       const { target: edited, pick } = session;
       const before = edited.id ? { id: edited.id, file: edited.file, guard: { version: saved.theme.version } } : undefined;
       const name = saved.theme.name;

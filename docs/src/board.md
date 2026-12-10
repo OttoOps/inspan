@@ -627,7 +627,9 @@ service shows the same way. Save stores the theme and applies it to the modes
 the Theme for row names, with a notice whose Undo restores the previous pick
 and, for an edited theme, its earlier colors. Escape or Cancel puts the page
 back without saving, except while a save or delete is still on its way, when
-the Themes button does not close it either. Save never replaces a different
+the Themes button does not close it either. If the board has not answered
+after 10 seconds, all three close the editor again, and the save or delete
+may still go through after it closes. Save never replaces a different
 theme. A copy that would land on a taken id takes the next free one, and an
 edit or delete of a theme that another browser changed since the editor opened
 is refused until the themes are reloaded. Export downloads the draft as its
