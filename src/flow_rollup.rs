@@ -1329,6 +1329,7 @@ mod tests {
             run: None,
             worker: None,
             asked: Vec::new(),
+            escalation: None,
         }
     }
 

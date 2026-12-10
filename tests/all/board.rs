@@ -8045,3 +8045,194 @@ async fn a_reply_by_ask_reaches_the_cards_worker_over_a_sibling_labeled_with_its
     let err = h.wf_err(TICKET, "reply", json!({"body": "a"})).await;
     assert!(err.contains("needs to"), "{err}");
 }
+
+const ESCALATE_OPTIONS: [&str; 4] = ["Open thread", "Nudge again", "Relaunch", "Close link"];
+
+async fn escalated_ticket(h: &H) -> Value {
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket", "issue": "o/widgets#41"}))
+        .await;
+    assert_eq!(h.tick(75).await, vec!["nudge widgets#41 (1/2)"]);
+    assert_eq!(h.tick(150).await, vec!["nudge widgets#41 (2/2)"]);
+    assert_eq!(h.tick(225).await, vec!["escalate widgets#41 to board"]);
+    let c = cards(h);
+    assert_eq!(c.len(), 1, "{c:?}");
+    c[0].clone()
+}
+
+fn escalate_body(h: &H, card: &Value) -> String {
+    let m = h.app.store.msg_get(card["handle"].as_str().unwrap()).unwrap().unwrap();
+    serde_json::to_value(m).unwrap()["body"].as_str().unwrap().to_string()
+}
+
+fn agent_free(text: &str) {
+    for bad in ["wf.", "t3.", "mcp:"] {
+        assert!(!text.contains(bad), "{bad:?} in {text:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_idle_escalation_card_reads_as_a_decision_for_a_person() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    assert_eq!(c["kind"], "escalate");
+    assert_eq!(c["text"], "widgets#41 stopped and isn't responding.");
+    assert_eq!(c["options"], json!(ESCALATE_OPTIONS));
+    assert_eq!(
+        c["escalation"],
+        json!({"reason": "idle", "idleSince": T0, "nudges": 2, "thread": TICKET, "recovered": false})
+    );
+    assert_eq!(c["link"], "https://t3/mcp:ticket");
+    let body = escalate_body(&h, &c);
+    assert!(body.contains("No activity since ") && body.contains("2 nudges went unanswered"), "{body}");
+    agent_free(&body);
+    agent_free(c["text"].as_str().unwrap());
+    for o in c["options"].as_array().unwrap() {
+        agent_free(o.as_str().unwrap());
+    }
+    assert!(sent_to(&h, BOARD).is_empty());
+}
+
+#[tokio::test]
+async fn an_escalation_after_failed_runs_counts_them() {
+    let h = one_ticket_board();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    for (minute, run) in [(1, "run:2"), (2, "run:3")] {
+        h.fake.update(TICKET, json!({"status": "failed", "latestRunId": run}));
+        assert_eq!(h.tick(minute).await.len(), 1);
+    }
+    h.fake.update(TICKET, json!({"status": "failed", "latestRunId": "run:4"}));
+    assert_eq!(h.tick(3).await, vec!["escalate widgets#41 to board"]);
+    let c = cards(&h).remove(0);
+    assert_eq!(c["escalation"]["reason"], "failed");
+    assert_eq!(c["escalation"]["failedRuns"], 3);
+    assert_eq!(c["escalation"]["ended"], "failed");
+    assert_eq!(c["options"], json!(["Open thread", "Nudge again", "Close link"]));
+    let body = escalate_body(&h, &c);
+    assert!(body.contains("Its last 3 runs failed, and 2 nudges went unanswered."), "{body}");
+    agent_free(&body);
+}
+
+#[tokio::test]
+async fn open_thread_answers_with_the_link_and_keeps_the_card() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "Open thread").await.unwrap();
+    assert_eq!((out["open"].as_str(), out["resolved"].as_bool()), (Some("https://t3/mcp:ticket"), Some(false)));
+    assert_eq!(cards(&h).len(), 1);
+    assert_eq!(sent_to(&h, TICKET).len(), 2, "no reply sent");
+}
+
+#[tokio::test]
+async fn nudge_again_nudges_the_ticket_resolves_the_card_and_rearms_the_escalation() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "nudge again").await.unwrap();
+    assert_eq!(out["nudged"], "widgets#41");
+    let last = sent_to(&h, TICKET).pop().unwrap();
+    let msg = last["message"].as_str().unwrap();
+    assert!(msg.starts_with("[inspan nudge from=watcher") && msg.contains("This nudge came from the user."), "{msg}");
+    assert!(cards(&h).is_empty());
+    let ln = h.app.store.link_get(TICKET).unwrap().unwrap();
+    assert_eq!((ln.escalated, ln.nudges), (false, 2));
+    h.fake.update(TICKET, json!({"status": "idle", "updatedAt": at(225)}));
+    assert_eq!(h.tick(301).await, vec!["escalate widgets#41 to board"]);
+    assert_eq!(cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn close_link_closes_the_ticket_and_resolves_the_card() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "Close link").await.unwrap();
+    assert_eq!((out["closed"].as_bool(), out["card"].as_str()), (Some(true), c["id"].as_str()));
+    assert!(h.app.store.link_get(TICKET).unwrap().unwrap().closed);
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn relaunch_closes_the_ticket_and_launches_its_issue_again() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "Relaunch").await.unwrap();
+    assert_eq!(out["closed"]["closed"], true, "{out}");
+    assert_eq!(out["launch"]["thread"], "launch:1", "{out}");
+    assert!(h.app.store.link_get(TICKET).unwrap().unwrap().closed);
+    let pending = h.app.store.pending_all().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].identity.issue.as_deref(), Some("o/widgets#41"));
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_busy_escalated_ticket_offers_dismiss() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    h.fake.update(TICKET, json!({"status": "running", "updatedAt": at(226)}));
+    h.tick(226).await;
+    let open = cards(&h).remove(0);
+    assert_eq!(open["id"], c["id"]);
+    assert_eq!(open["escalation"]["recovered"], true);
+    assert_eq!(open["options"].as_array().unwrap().last().unwrap(), "Dismiss");
+    h.app.wf.answer(c["id"].as_str().unwrap(), "Dismiss").await.unwrap();
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn free_text_on_an_escalate_card_still_reaches_the_ticket() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let n = sent_to(&h, TICKET).len();
+    h.app.wf.answer(c["id"].as_str().unwrap(), "check the logs first").await.unwrap();
+    let sent = sent_to(&h, TICKET);
+    assert_eq!(sent.len(), n + 1);
+    assert!(sent[n]["message"].as_str().unwrap().contains("check the logs first"));
+    assert!(cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn an_escalate_card_follows_its_ticket_to_a_moved_thread() {
+    let h = one_ticket_board();
+    let c = escalated_ticket(&h).await;
+    let fork = "mcp:ticket-fork";
+    h.fake.put(inspan::fake::thread(fork, "idle", &at(225)));
+    h.app
+        .store
+        .rebind(&inspan::store::Rebind {
+            old: TICKET,
+            new: fork,
+            link: None,
+            board: BOARD,
+            card: None,
+            pick: 0,
+            summary: "moved the ticket",
+            at: &at(225),
+        })
+        .unwrap();
+    let moved = cards(&h).remove(0);
+    assert_eq!(
+        (&moved["id"], &moved["ticket"], &moved["escalation"]["thread"]),
+        (&c["id"], &json!(fork), &json!(fork))
+    );
+    h.tick(226).await;
+    let after = all_cards(&h).into_iter().find(|x| x["id"] == c["id"]).unwrap();
+    assert_eq!(after["link"], format!("https://t3/{fork}"));
+    assert_eq!(after["escalation"]["thread"], fork);
+}
+
+#[tokio::test]
+async fn nudge_again_after_a_failed_run_waits_before_escalating_that_run_again() {
+    let h = one_ticket_board();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    for (minute, run) in [(1, "run:2"), (2, "run:3"), (3, "run:4")] {
+        h.fake.update(TICKET, json!({"status": "failed", "latestRunId": run}));
+        h.tick(minute).await;
+    }
+    let c = cards(&h).remove(0);
+    h.clock.set(&at(4));
+    h.app.wf.answer(c["id"].as_str().unwrap(), "Nudge again").await.unwrap();
+    assert!(h.tick(5).await.is_empty());
+    assert!(cards(&h).is_empty());
+    h.fake.update(TICKET, json!({"status": "failed", "latestRunId": "run:5"}));
+    assert_eq!(h.tick(6).await, vec!["escalate widgets#41 to board"]);
+    assert_eq!(cards(&h).remove(0)["escalation"]["failedRuns"], 3);
+}

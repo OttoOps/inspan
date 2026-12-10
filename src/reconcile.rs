@@ -1406,6 +1406,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     approval,
                     offer: None,
                     worker: None,
+                    escalation: None,
                 })?;
                 if kind == "gate" && l.gate.as_deref().is_none_or(|g| g == "merge" || g.starts_with("relay:")) {
                     let already_merge = l.gate.as_deref() == Some("merge");
@@ -1443,6 +1444,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     approval,
                     offer: None,
                     worker: None,
+                    escalation: None,
                 })?;
                 mark(ticket.unwrap_or(BOARD))
             }

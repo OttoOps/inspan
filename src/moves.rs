@@ -135,6 +135,7 @@ impl Wf {
                             approval: None,
                             offer: None,
                             worker: None,
+                            escalation: None,
                         })?;
                         action.push_str(&format!("; {}, so reported it as {id}", warnings.join("; ")));
                     }
@@ -175,6 +176,7 @@ impl Wf {
             approval: None,
             offer: Some(&offer),
             worker: None,
+            escalation: None,
         })?;
         self.store.meta_set(&key, &id)?;
         Ok(Some(match failed {
