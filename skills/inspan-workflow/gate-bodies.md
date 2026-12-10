@@ -18,6 +18,9 @@ Write the parts in this order and leave out any part with nothing to say:
    its button.
 4. `### At a glance`: two to four `- **Label:** value` bullets with the
    counts and verdicts (rounds run, findings resolved and open, checks).
+   When a review ran past its configured rounds, its line names the
+   extension and the reason the review's report gives for it:
+   `5 rounds (3 + 2 extension: state/concurrency finding S3 open)`.
 5. `### Open (n)`: one bullet per unresolved item, `- **<id>** <title>`,
    with indented `- **Label:** value` bullets under it for its facts
    (`Reviewer`, `Fix`, `Blast radius`, `Tested`).
@@ -48,7 +51,7 @@ Write the parts in this order and leave out any part with nothing to say:
 - "review again": one more gpt-6.2-sol round on the S3 fix
 
 ### At a glance
-- **Review:** 5 rounds, gpt-6.2-sol on high, budget spent
+- **Review:** 5 rounds (3 + 2 extension: state/concurrency finding S3 open), gpt-6.2-sol on high, budget spent
 - **Findings:** 4 resolved, 1 open (fixed, not re-reviewed)
 - **Actions:** 2 runs green, all shards complete
 

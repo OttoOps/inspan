@@ -22,7 +22,8 @@ README.md) conflict with this skill, the repo wins.
   rounds check only changed code and open findings.
 - Extend by 2 only for security, permissions, auth, data loss, or
   state/concurrency, while a blocker or should stays open with evidence. Or
-  when the user asks.
+  when the user asks. Record the reason in the ledger: the open id and its
+  category, or "user asked".
 - Stop early if a round returns only nits. Declined nits and comment,
   doc, or format-only fixes need no new round.
 - One reviewer per round, except round 1 of a **larger change** (step 1):
@@ -346,14 +347,25 @@ at the end of the description when its format has no Evidence section:
 `<model>` is the bound model id. Drop `on
 <effort>` only if the effort was not verified. `<F>` counts the distinct
 files the reviewers' Coverage lines name across all rounds, and `<P>` their
-probes. Keep this line word for word. The description's other prose still
-goes through any voice or editing passes the user's rules define.
+probes.
+
+When the loop extended, add this line right after the sign-off line:
+
+`Review extended: <B> + <X> rounds, <reason>.`
+
+`<B>` is the spec's `rounds`, `<X>` the extension rounds run, and
+`<reason>` the ledger's: `<category> finding <id> open`, such as
+`security finding S2 open`, or `user asked`. `<N>` stays the total.
+
+Keep both lines word for word. The description's other prose still goes
+through any voice or editing passes the user's rules define.
 
 Report: reviewer (provider, model, effort, and where the spec came from:
 the arguments, the `review` slot with its `source`, or the built-in
-default), rounds, reviewers in round 1, coverage, what the
-reviewer changed, diff size before/after, fixed and declined findings with
-reasons, usage (not exposed by `delegate_task`), each reviewer's
+default), rounds (the spec's `rounds`, the total run, and any extension
+with its reason, as on the extension line), reviewers in round 1,
+coverage, what the reviewer changed, diff size before/after, fixed and
+declined findings with reasons, usage (not exposed by `delegate_task`), each reviewer's
 `childThreadId` (a caller that picked the reviewer from a pool reports the
 round 1 one with `wf.picked`), any review worktree left on disk, pushed or
 not.
