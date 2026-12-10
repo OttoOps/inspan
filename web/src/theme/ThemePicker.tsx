@@ -344,6 +344,16 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     [painter],
   );
 
+  const repaintFromBoard = useCallback(async () => {
+    const seen = writes.current;
+    try {
+      const fresh = await themes.list();
+      if (writes.current === seen && inflight.current === 0) await paintSaved(fresh);
+    } catch {
+      return;
+    }
+  }, [themes, paintSaved]);
+
   const keep = useCallback((stored: StoredTheme) => setLibrary((lib) => (lib ? [...lib.filter((t) => t.id !== stored.id), stored] : [stored])), []);
 
   const restoreFile = useCallback(
@@ -399,10 +409,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     async (saved: ThemeSaved, session: Editing) => {
       writes.current += 1;
       keep(saved.theme);
-      if (editingNow.current !== session) {
-        await paintSaved(saved);
-        return;
-      }
+      if (editingNow.current !== session) return void repaintFromBoard();
       const { target: edited, pick } = session;
       const before = edited.id ? { id: edited.id, file: edited.file, guard: { version: saved.theme.version } } : undefined;
       const name = saved.theme.name;
@@ -424,23 +431,22 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
         setBusy(false);
       }
     },
-    [dark, painter, keep, close, settle, showToast, paintSaved],
+    [dark, painter, keep, close, settle, showToast, paintSaved, repaintFromBoard],
   );
 
   const editorDeleted = useCallback(
     async (deleted: ThemeDeleted, file: ThemeFile, session: Editing) => {
       writes.current += 1;
       setLibrary((lib) => (lib ? lib.filter((t) => t.id !== deleted.deleted) : lib));
-      if (editingNow.current === session) {
-        setEditing(null);
-        close(true);
-      }
+      if (editingNow.current !== session) return void repaintFromBoard();
+      setEditing(null);
+      close(true);
       const paintError = await paintSaved(deleted);
       const undo = { choice: null, restore: { id: deleted.deleted, file, guard: { create: true as const } } };
       if (paintError) showToast({ text: `Deleted ${file.name}, but ${paintError}. Reload the page to see the board's theme.`, undo, fail: true });
       else showToast({ text: `Deleted ${file.name}.`, undo, fail: false });
     },
-    [close, showToast, paintSaved],
+    [close, showToast, paintSaved, repaintFromBoard],
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
