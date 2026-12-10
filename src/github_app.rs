@@ -244,7 +244,7 @@ impl GithubApp {
             return Some(format!("the GitHub App has no installation on {owner}, {found}"));
         }
         let name = self.known_outside(owner, names, now)?;
-        Some(format!("{}, {found}; {}", outside(owner, name), add_hint(owner, name)))
+        Some(format!("{}, {found}; {}", not_included(owner, name), add_hint(owner, name)))
     }
 
     pub async fn unreachable(
@@ -319,7 +319,8 @@ impl GithubApp {
         if !status.is_success() {
             bail!(github_error(&Method::GET, &path, status, &body));
         }
-        Ok(body["id"].as_u64().filter(|id| *id > 0))
+        let id = body["id"].as_u64().filter(|id| *id > 0);
+        Ok(Some(id.ok_or_else(|| anyhow!("GitHub's answer to GET {path} had no installation id"))?))
     }
 
     pub fn jwt(&self, now: Timestamp) -> Result<String> {
@@ -851,6 +852,7 @@ pub async fn route_needing(
     };
     match missing {
         Ok(None) => Route::App(token),
+        Ok(Some(name)) if token.all_repos => Route::User(not_included(owner, &name)),
         Ok(Some(name)) => Route::User(unreachable_reason(owner, &name)),
         Err(e) => Route::User(format!("{e:#}")),
     }
@@ -877,10 +879,10 @@ async fn needs_met(
 }
 
 pub fn unreachable_reason(owner: &str, name: &str) -> String {
-    format!("{}; {}", outside(owner, name), add_hint(owner, name))
+    format!("{}; {}", not_included(owner, name), add_hint(owner, name))
 }
 
-fn outside(owner: &str, name: &str) -> String {
+fn not_included(owner: &str, name: &str) -> String {
     format!("the GitHub App's installation on {owner} does not include {owner}/{name}")
 }
 
@@ -889,7 +891,7 @@ fn add_hint(owner: &str, name: &str) -> String {
 }
 
 pub fn fallback_line(reason: &str, then: &str) -> String {
-    format!("inspan github-app: {}; {then}", redact(reason))
+    format!("inspan github-app: {}; {then}", redact(reason).lines().collect::<Vec<_>>().join(" "))
 }
 
 pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
