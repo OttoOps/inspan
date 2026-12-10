@@ -24,8 +24,22 @@ pub fn names_repo_config(text: &str) -> bool {
     REPO_CONFIG_FILES.iter().any(|f| text.contains(f))
 }
 pub const SLOTS: &[&str] = &["review", "passes", "credentials", "delivery", "models"];
-const TOP_KEYS: &[&str] =
-    &["version", "review", "passes", "credentials", "delivery", "models", "profiles", "routes", "writtenBy", "steps"];
+const TOP_KEYS: &[&str] = &[
+    "version",
+    "review",
+    "passes",
+    "credentials",
+    "delivery",
+    "models",
+    "profiles",
+    "routes",
+    "writtenBy",
+    "steps",
+    USER_REPOS_KEY,
+];
+pub const USER_REPOS_KEY: &str = "repos";
+pub const USER_REPO_SOURCE: &str = "user repo override";
+pub const USER_REPO_KEYS: &[&str] = &["review", "passes", "credentials", "delivery", "models", "profiles", "routes"];
 pub const DELIVERY_MODES: &[&str] = &["merge", "tag-deploy"];
 pub const DELIVERY_KINDS: &[&str] = &["builtin", "skill", "manual"];
 pub const DELIVERY_GATES: &[&str] = &["always", "chain", "never"];
@@ -1310,7 +1324,28 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     if cfg.get("steps").is_some_and(|v| !v.as_array().is_some_and(|a| a.iter().all(Value::is_string))) {
         problems.push(format!("{at}.steps: must be a list of step ids"));
     }
-    problems.extend(validate_slots(cfg, at));
+    problems.extend(layer_problems(cfg, at));
+    if let Some(r) = cfg.get(USER_REPOS_KEY) {
+        problems.extend(repos_problems(at, r));
+    }
+    problems
+}
+
+pub fn validate_repo_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    if cfg.contains_key(USER_REPOS_KEY) {
+        problems.push(format!(
+            "{at}.{USER_REPOS_KEY}: per-repository overrides belong in the user config ({USER_CONFIG_FILE}), not in a repository's own config"
+        ));
+    }
+    let mut rest = cfg.clone();
+    rest.shift_remove(USER_REPOS_KEY);
+    problems.extend(validate_config(&rest, at));
+    problems
+}
+
+fn layer_problems(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
+    let mut problems = validate_slots(cfg, at);
     let mut more = Vec::new();
     if let Some(p) = cfg.get("profiles") {
         profiles_problems(at, p, &mut more);
@@ -1320,6 +1355,79 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     }
     problems.extend(more.into_iter().flatten());
     problems
+}
+
+pub fn repo_key_ok(key: &str) -> bool {
+    let parts: Vec<&str> = key.split('/').collect();
+    parts.len() >= 2
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && *p != "."
+                && *p != ".."
+                && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+}
+
+pub fn repo_entry_label(at: &str, key: &str) -> String {
+    format!("{at}.{USER_REPOS_KEY}[{}]", Value::String(key.to_string()))
+}
+
+fn repos_problems(at: &str, v: &Value) -> Vec<String> {
+    let Some(repos) = v.as_object() else {
+        return vec![format!("{at}.{USER_REPOS_KEY}: must be an object keyed by repository, such as \"acme/widgets\"")];
+    };
+    let mut problems = Vec::new();
+    let mut seen = HashSet::new();
+    for (key, entry) in repos {
+        let w = repo_entry_label(at, key);
+        if !repo_key_ok(key) {
+            problems.push(format!(
+                "{w}: {} is not a repository; name it owner/name, the path of its origin remote",
+                py_str(key)
+            ));
+        } else if !seen.insert(key.to_ascii_lowercase()) {
+            problems.push(format!("{w}: duplicate repository {} (names ignore case)", py_str(key)));
+        }
+        let Some(o) = entry.as_object() else {
+            problems.push(format!("{w}: must be an object of slot settings ({})", USER_REPO_KEYS.join(", ")));
+            continue;
+        };
+        let mut extra: Vec<String> = o.keys().filter(|k| !USER_REPO_KEYS.contains(&k.as_str())).cloned().collect();
+        if !extra.is_empty() {
+            extra.sort();
+            problems.push(format!("{w}: unknown keys {}; keys are {}", py_list(&extra), USER_REPO_KEYS.join(", ")));
+        }
+        problems.extend(layer_problems(o, &w));
+    }
+    problems
+}
+
+pub fn user_repo_entry<'a>(user: &'a Map<String, Value>, repo: &str) -> Option<(&'a str, &'a Map<String, Value>)> {
+    user.get(USER_REPOS_KEY)?
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(repo))
+        .and_then(|(k, v)| v.as_object().map(|o| (k.as_str(), o)))
+}
+
+fn has_user_repos(user: &Map<String, Value>) -> bool {
+    user.get(USER_REPOS_KEY).and_then(Value::as_object).is_some_and(|r| !r.is_empty())
+}
+
+pub fn origin_repo(root: &Path) -> Option<String> {
+    let out = crate::platform::git()
+        .arg("-C")
+        .arg(root)
+        .args(["remote", "get-url", "origin"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    crate::board::parse_remote(String::from_utf8_lossy(&out.stdout).trim()).map(|r| r.path)
 }
 
 pub fn parse_user_config(path: &Path, raw: &[u8]) -> std::result::Result<Map<String, Value>, String> {
@@ -1485,16 +1593,21 @@ pub fn parse_agent_workflow(text: &str) -> (Map<String, Value>, Vec<String>) {
     (cfg, problems)
 }
 
-pub fn repo_delivery_lacks_skill(root: &Path, user_delivery: Option<&Value>) -> bool {
+pub fn repo_delivery_lacks_skill(root: &Path, user_delivery: Option<&Value>, user: &Map<String, Value>) -> bool {
     let (block, _) = repo_override(root);
     let repo_path = repo_config_path(root);
     let repo_json = std::fs::read(&repo_path)
         .ok()
         .and_then(|raw| parse_user_config(&repo_path, &raw).ok())
-        .filter(|c| validate_config(c, &file_label(&repo_path)).is_empty())
+        .filter(|c| validate_repo_config(c, &file_label(&repo_path)).is_empty())
         .unwrap_or_default();
+    let own = has_user_repos(user)
+        .then(|| origin_repo(root))
+        .flatten()
+        .and_then(|key| user_repo_entry(user, &key))
+        .and_then(|(_, entry)| entry.get("delivery"));
     let mut d: Map<String, Value> = [("mode".to_string(), json!("merge"))].into_iter().collect();
-    for layer in [user_delivery, block.get("delivery"), repo_json.get("delivery")] {
+    for layer in [user_delivery, block.get("delivery"), repo_json.get("delivery"), own] {
         if let Some(next) = layer.and_then(Value::as_object).and_then(|l| merge_delivery_layer(&d, l)) {
             d = next;
         }
@@ -1962,6 +2075,8 @@ pub struct Resolved {
     pub config: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_config: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_repo: Option<String>,
     pub review: Value,
     pub passes: Value,
     pub credentials: Value,
@@ -2062,6 +2177,7 @@ struct RouteAcc {
     paths: Vec<String>,
     profile: String,
     source: String,
+    label: String,
     index: usize,
 }
 
@@ -2132,13 +2248,14 @@ fn merge_profiles(into: &mut Vec<ProfileAcc>, layer: &Map<String, Value>, src: &
     }
 }
 
-fn layer_routes(layer: &Map<String, Value>, src: &str) -> Vec<RouteAcc> {
+fn layer_routes(layer: &Map<String, Value>, src: &str, label: &str) -> Vec<RouteAcc> {
     let mut out = Vec::new();
     for (index, r) in layer.get("routes").and_then(Value::as_array).into_iter().flatten().enumerate() {
         out.push(RouteAcc {
             paths: strs(&r["paths"]),
             profile: r["profile"].as_str().unwrap_or_default().to_string(),
             source: src.to_string(),
+            label: label.to_string(),
             index,
         });
     }
@@ -2194,12 +2311,17 @@ fn file_label(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn merged(
-    user: &Map<String, Value>,
-    block: &Map<String, Value>,
-    repo_json: &Map<String, Value>,
-    repo_label: &str,
-) -> Eff {
+struct Layers<'a> {
+    user: &'a Map<String, Value>,
+    user_label: &'a str,
+    block: &'a Map<String, Value>,
+    repo_json: &'a Map<String, Value>,
+    repo_label: &'a str,
+    user_repo: &'a Map<String, Value>,
+    user_repo_label: &'a str,
+}
+
+fn merged(l: &Layers) -> Eff {
     let mut eff = Eff {
         review: (ReviewCfg::default(), "default".into()),
         passes: (Vec::new(), "default".into()),
@@ -2208,9 +2330,15 @@ fn merged(
         models: MODEL_ROLES.iter().map(|r| (r.to_string(), (Value::Null, "default".to_string()))).collect(),
         review_set: false,
         profiles: Vec::new(),
-        routes: layer_routes(repo_json, repo_label).into_iter().chain(layer_routes(user, "user")).collect(),
+        routes: layer_routes(l.user_repo, USER_REPO_SOURCE, l.user_repo_label)
+            .into_iter()
+            .chain(layer_routes(l.repo_json, l.repo_label, l.repo_label))
+            .chain(layer_routes(l.user, "user", l.user_label))
+            .collect(),
     };
-    for (src, cfg) in [("user", user), ("AGENTS.md", block), (repo_label, repo_json)] {
+    for (src, cfg) in
+        [("user", l.user), ("AGENTS.md", l.block), (l.repo_label, l.repo_json), (USER_REPO_SOURCE, l.user_repo)]
+    {
         if let Some(r) = cfg.get("review") {
             eff.review = (ReviewCfg::from_value(r), src.into());
             eff.review_set = true;
@@ -2462,6 +2590,7 @@ impl Resolved {
             repo_config_path: PathBuf::from(REPO_CONFIG_FILE),
             repo_config_exists: false,
             repo_config_raw: Ok(None),
+            repo_key: None,
             skills,
         };
         Resolved::build_from_snapshot(&snap)
@@ -2513,13 +2642,26 @@ impl Resolved {
             }
         };
         if !repo_json.is_empty() {
-            repo_json_problems.extend(validate_config(&repo_json, &repo_label));
+            repo_json_problems.extend(validate_repo_config(&repo_json, &repo_label));
         }
         if !repo_json_problems.is_empty() {
             repo_json = Map::new();
         }
         repo_problems.extend(repo_json_problems);
-        let eff = merged(&user, &block, &repo_json, &repo_label);
+        let user_label = file_label(config_file);
+        let own = s.repo_key.as_deref().and_then(|key| user_repo_entry(&user, key));
+        let user_repo = own.map(|(_, entry)| entry.clone()).unwrap_or_default();
+        let user_repo_key = own.map(|(key, _)| key.to_string());
+        let user_repo_label = repo_entry_label(&user_label, user_repo_key.as_deref().unwrap_or_default());
+        let eff = merged(&Layers {
+            user: &user,
+            user_label: &user_label,
+            block: &block,
+            repo_json: &repo_json,
+            repo_label: &repo_label,
+            user_repo: &user_repo,
+            user_repo_label: &user_repo_label,
+        });
         let resolver = Resolver::from_disk(s.skills.clone(), &s.listed);
         let review = if !eff.review_set {
             let hit = resolver.resolve(DEFAULT_REVIEW);
@@ -2539,16 +2681,15 @@ impl Resolved {
             }
         };
         let profiles: Vec<Value> = eff.profiles.iter().map(|p| resolve_profile(p, &resolver)).collect();
-        let user_label = config_file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut routes = Vec::new();
         let mut route_problems = Vec::new();
         for r in &eff.routes {
             match eff.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(&r.profile)) {
                 Some(p) => routes.push(json!({"paths": r.paths, "profile": p.name, "source": r.source})),
                 None => {
-                    let label = if r.source == "user" { user_label.as_str() } else { repo_label.as_str() };
                     route_problems.push(format!(
-                        "{label}.routes[{}].profile: {} names no profile, so the route is ignored; {}",
+                        "{}.routes[{}].profile: {} names no profile, so the route is ignored; {}",
+                        r.label,
                         r.index,
                         py_str(&r.profile),
                         known_profiles(&eff.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>())
@@ -2569,6 +2710,7 @@ impl Resolved {
             repo: text(&s.root),
             config: s.config_exists.then(|| text(config_file)),
             repo_config: s.repo_config_exists.then(|| text(repo_config_path)),
+            user_repo: user_repo_key,
             review,
             passes,
             credentials,
@@ -2755,6 +2897,9 @@ impl Resolved {
         });
         if let Some(rc) = &self.repo_config {
             out["repoConfig"] = json!(rc);
+        }
+        if let Some(key) = &self.user_repo {
+            out["userRepo"] = json!(key);
         }
         out
     }
@@ -3528,6 +3673,9 @@ pub fn report_lines(eff: &Value) -> Vec<String> {
     if let Some(rc) = eff["repoConfig"].as_str() {
         header.push_str(&format!("; repo config: {rc}"));
     }
+    if let Some(key) = eff["userRepo"].as_str() {
+        header.push_str(&format!("; {USER_REPO_SOURCE}: {USER_REPOS_KEY}[{}]", Value::String(key.to_string())));
+    }
     let mut lines = vec![header];
     lines.extend(active_line(eff));
     for slot in SLOTS {
@@ -3777,6 +3925,7 @@ pub struct Snapshot {
     repo_config_path: PathBuf,
     repo_config_exists: bool,
     repo_config_raw: std::result::Result<Option<Vec<u8>>, String>,
+    repo_key: Option<String>,
     skills: Vec<Skill>,
 }
 
@@ -3793,7 +3942,7 @@ impl Snapshot {
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:4\n");
+        h.update(b"|slots-schema:5\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");
@@ -3802,6 +3951,13 @@ impl Snapshot {
         let config_raw = read_optional(&config_path);
         let config_exists = !matches!(config_raw, Ok(None));
         stamp_bytes(&mut h, &config_path, &config_raw);
+        let repo_key = match &config_raw {
+            Ok(Some(raw)) if parse_user_config(&config_path, raw).is_ok_and(|u| has_user_repos(&u)) => {
+                origin_repo(root)
+            }
+            _ => None,
+        };
+        h.update(format!("user-repo:{}\n", repo_key.as_deref().unwrap_or("-")).as_bytes());
 
         let agents_path = root.join("AGENTS.md");
         let agents_md_raw = read_optional(&agents_path);
@@ -3891,6 +4047,7 @@ impl Snapshot {
             repo_config_path,
             repo_config_exists,
             repo_config_raw,
+            repo_key,
             skills,
         }
     }

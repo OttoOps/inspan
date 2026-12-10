@@ -194,28 +194,55 @@ fn reviewer_source(r: &Resolved) -> &str {
     r.models.iter().find(|m| m.role == REVIEWER_ROLE).map_or("default", |m| m.source.as_str())
 }
 
-fn repo_entries(r: &Resolved) -> Vec<Value> {
+fn layer_of(source: &str) -> Option<&'static str> {
+    if source == slots::USER_REPO_SOURCE {
+        Some("user")
+    } else if REPO_SOURCES.contains(&source) {
+        Some("repo")
+    } else {
+        None
+    }
+}
+
+fn user_repo_value(user: &Map<String, Value>, r: &Resolved, slot: &str) -> Value {
+    let Some((_, entry)) = r.user_repo.as_deref().and_then(|key| slots::user_repo_entry(user, key)) else {
+        return Value::Null;
+    };
+    match slot {
+        REVIEWER_SLOT => entry.get("models").and_then(|m| m.get(REVIEWER_ROLE)),
+        REVIEW_ARGS_SLOT => entry.get("review").and_then(|r| r.get("args")),
+        _ => entry.get(slot),
+    }
+    .cloned()
+    .unwrap_or(Value::Null)
+}
+
+fn override_entry(user: &Map<String, Value>, r: &Resolved, slot: &str, source: &str, line: String) -> Option<Value> {
+    let layer = layer_of(source)?;
+    let mut e = json!({"slot": slot, "source": source, "layer": layer, "line": line});
+    if layer == "user" {
+        e["key"] = json!(r.user_repo);
+        e["value"] = user_repo_value(user, r, slot);
+    }
+    Some(e)
+}
+
+fn repo_entries(user: &Map<String, Value>, r: &Resolved) -> Vec<Value> {
     let mut out = Vec::new();
     for p in &r.repo_problems {
         let slot = problem_slot(p);
         if let Some(file) = slots::REPO_CONFIG_FILES.iter().find(|f| p.contains(*f)) {
-            out.push(json!({"slot": slot, "source": file, "error": p}));
+            out.push(json!({"slot": slot, "source": file, "layer": "repo", "error": p}));
         } else if let Some(slot) = slot {
-            out.push(json!({"slot": slot, "source": "AGENTS.md", "error": p}));
+            out.push(json!({"slot": slot, "source": "AGENTS.md", "layer": "repo", "error": p}));
         }
     }
     let eff = effective(r);
     for slot in WORKFLOW_SLOTS {
         let source = eff[*slot]["source"].as_str().unwrap_or_default();
-        if REPO_SOURCES.contains(&source) {
-            out.push(json!({
-                "slot": slot,
-                "source": source,
-                "line": slots::slot_line(&eff, slot).join("; "),
-            }));
-            if *slot == "review" {
-                out.push(json!({"slot": REVIEW_ARGS_SLOT, "source": source, "line": args_line(&eff["review"])}));
-            }
+        out.extend(override_entry(user, r, slot, source, slots::slot_line(&eff, slot).join("; ")));
+        if *slot == "review" {
+            out.extend(override_entry(user, r, REVIEW_ARGS_SLOT, source, args_line(&eff["review"])));
         }
     }
     out
@@ -224,10 +251,9 @@ fn repo_entries(r: &Resolved) -> Vec<Value> {
 impl Wf {
     async fn check_repo_deploy_skills(&self, proposed: Option<&Value>) -> Result<()> {
         let folders = self.base_folders()?;
-        let current = slots::load_user_config(&folders.user_config())
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .get("delivery")
-            .cloned();
+        let user = slots::load_user_config(&folders.user_config()).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let current = user.get("delivery").cloned();
+        let user = std::sync::Arc::new(user);
         let mut broken = Vec::new();
         let projects = self.projects().await.map_err(|e| {
             anyhow::anyhow!(
@@ -238,10 +264,10 @@ impl Wf {
         for p in projects {
             let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
             let root = std::path::PathBuf::from(root);
-            let (before, after) = (current.clone(), proposed.cloned());
+            let (before, after, user) = (current.clone(), proposed.cloned(), user.clone());
             let breaks = tokio::task::spawn_blocking(move || {
-                !slots::repo_delivery_lacks_skill(&root, before.as_ref())
-                    && slots::repo_delivery_lacks_skill(&root, after.as_ref())
+                !slots::repo_delivery_lacks_skill(&root, before.as_ref(), &user)
+                    && slots::repo_delivery_lacks_skill(&root, after.as_ref(), &user)
             })
             .await?;
             if breaks {
@@ -315,11 +341,11 @@ impl Wf {
             let pid = p["id"].as_str().unwrap_or_default().to_string();
             let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
             let Ok(r) = self.resolve_project_slots(Some(root)).await else { continue };
-            let mut entries = repo_entries(&r);
-            let source = reviewer_source(&r);
-            if REPO_SOURCES.contains(&source) {
+            let mut entries = repo_entries(&raw, &r);
+            let source = reviewer_source(&r).to_string();
+            if layer_of(&source).is_some() {
                 let (_, line) = self.reviewer_view(&r).await;
-                entries.push(json!({"slot": REVIEWER_SLOT, "source": source, "line": line}));
+                entries.extend(override_entry(&raw, &r, REVIEWER_SLOT, &source, line));
             }
             if entries.is_empty() {
                 continue;

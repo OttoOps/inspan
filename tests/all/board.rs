@@ -6851,6 +6851,48 @@ async fn board_workflow_view_shows_a_repo_reviewer_override() {
 }
 
 #[tokio::test]
+async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value() {
+    let s = workflow_server().await;
+    let widgets = s.h.dir.path().join("widgets");
+    let git = |args: &[&str]| {
+        inspan::platform::git().arg("-C").arg(&widgets).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    if !git(&["init", "-q"]) || !git(&["remote", "add", "origin", "https://github.com/acme/widgets.git"]) {
+        return;
+    }
+    std::fs::write(widgets.join(".inspan.json"), r#"{"version": 1, "passes": ["unslop"]}"#).unwrap();
+    write_workflow_config(
+        &s.h,
+        json!({
+            "version": 1,
+            "review": {"skill": "pr", "args": "rounds=4"},
+            "models": {"reviewer": {"pool": "opus"}},
+            "repos": {"Acme/Widgets": {
+                "review": {"skill": "sol-loop", "args": "rounds=2"},
+                "models": {"reviewer": {"pool": "opus"}}
+            }}
+        }),
+    );
+    let view = s.get("/api/settings/workflow").await;
+    let ovr = view["repoOverrides"].as_array().unwrap();
+    let of = |slot: &str| ovr.iter().find(|o| o["slot"] == slot).cloned().unwrap_or_else(|| panic!("{slot}: {view}"));
+    let passes = of("passes");
+    assert_eq!((passes["layer"].as_str(), passes["source"].as_str()), (Some("repo"), Some(".inspan.json")));
+    assert!(passes.get("key").is_none(), "{passes}");
+    for slot in ["review", "reviewArgs", "reviewer"] {
+        let e = of(slot);
+        assert_eq!(e["title"], "p-widgets", "{e}");
+        assert_eq!((e["layer"].as_str(), e["source"].as_str()), (Some("user"), Some("user repo override")), "{e}");
+        assert_eq!(e["key"], "Acme/Widgets", "{e}");
+    }
+    assert_eq!(of("review")["value"], json!({"skill": "sol-loop", "args": "rounds=2"}));
+    assert_eq!(of("reviewArgs")["value"], "rounds=2");
+    assert_eq!(of("reviewArgs")["line"], "args: rounds=2");
+    assert_eq!(of("reviewer")["value"], json!({"pool": "opus"}));
+    assert_eq!(view["slots"]["reviewArgs"]["value"], "rounds=4", "the override stays out of the user view");
+}
+
+#[tokio::test]
 async fn state_reports_capacity_and_each_links_stall_fields() {
     let h = H::new();
     for t in ["mcp:t1", "mcp:t2", "mcp:t3", "mcp:w1"] {

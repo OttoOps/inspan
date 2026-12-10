@@ -196,7 +196,10 @@ fn check(p: &Pair, raw: &[u8]) -> std::result::Result<(), String> {
         Kind::Workflow | Kind::Repo => {
             let cfg = slots::parse_user_config(&p.legacy, raw)?;
             let name = p.legacy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let problems = slots::validate_config(&cfg, &name);
+            let problems = match p.kind {
+                Kind::Repo => slots::validate_repo_config(&cfg, &name),
+                _ => slots::validate_config(&cfg, &name),
+            };
             if problems.is_empty() { Ok(()) } else { Err(problems.join("; ")) }
         }
     }

@@ -682,8 +682,11 @@ pub fn write_config(
         );
     }
     let mut cfg = merge_config(&old, new, &opts.unset)?;
-    let label = if opts.repo_config { slots::REPO_CONFIG_FILE } else { slots::USER_CONFIG_FILE };
-    let mut problems = slots::validate_config(&cfg, label);
+    let mut problems = if opts.repo_config {
+        slots::validate_repo_config(&cfg, slots::REPO_CONFIG_FILE)
+    } else {
+        slots::validate_config(&cfg, slots::USER_CONFIG_FILE)
+    };
     if new.contains_key("delivery")
         && let Some(d) = cfg.get("delivery").and_then(Value::as_object)
         && d.get("mode").and_then(Value::as_str) == Some("tag-deploy")
