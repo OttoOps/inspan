@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.64.0](https://github.com/OttoOps/inspan/compare/v0.63.0...v0.64.0) - 2026-12-10
+
+### Added
+
+- proxy Open VSX theme search and install
+
+### Fixed
+
+- *(board)* follow moved threads on escalate cards
+- keep agent sessions off the personal login
+
+### Other
+
+- describe agents' stop at the personal login
+
 ## [0.63.0](https://github.com/OttoOps/inspan/compare/v0.62.2...v0.63.0) - 2026-12-10
 
 ### Added
