@@ -287,10 +287,12 @@ impl GithubApp {
                         reachable,
                         until: now.checked_add(MISS_TTL).map(iso).unwrap_or_default(),
                     };
-                    let _ = self.update_cache(|c| {
-                        c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
-                        c.repos.insert(key, check);
-                    });
+                    if !token.all_repos {
+                        let _ = self.update_cache(|c| {
+                            c.repos.retain(|_, r| parse_ts(&r.until).is_some_and(|u| u > now));
+                            c.repos.insert(key, check);
+                        });
+                    }
                     reachable
                 }
             };
