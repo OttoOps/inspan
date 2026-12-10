@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.62.2](https://github.com/OttoOps/inspan/compare/v0.62.1...v0.62.2) - 2026-12-10
+
+### Other
+
+- relicense from MIT to Apache-2.0
+
 ## [0.62.1](https://github.com/OttoOps/inspan/compare/v0.62.0...v0.62.1) - 2026-12-10
 
 ### Fixed
