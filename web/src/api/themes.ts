@@ -11,7 +11,7 @@ import type { HttpClient } from "./http";
 
 export const THEME_PICK_VERSION = 1;
 
-export type ThemeChoice = { theme: string | null } | { light: string; dark: string };
+export type ThemeChoice = { theme: string | null } | { light: string | null; dark: string | null } | { light: string | null } | { dark: string | null };
 
 export interface ThemeClient {
   list(): Promise<BoardThemes>;

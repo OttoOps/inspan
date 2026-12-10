@@ -3252,6 +3252,33 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
+    pub fn board_theme_write<E>(
+        &self,
+        kind: &str,
+        id: &str,
+        at: &str,
+        make: impl FnOnce(&[LayoutRow]) -> std::result::Result<Option<String>, E>,
+    ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let rows = Self::board_rows_in(&tx, BoardTable::Themes)?;
+        let data = match make(&rows) {
+            Ok(data) => data,
+            Err(e) => return Ok(Err(e)),
+        };
+        match data {
+            Some(data) => tx.execute(
+                "INSERT INTO board_themes (kind, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                params![kind, id, data, at],
+            )?,
+            None => tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])?,
+        };
+        let after = Self::board_rows_in(&tx, BoardTable::Themes)?;
+        self.commit(tx)?;
+        Ok(Ok(after))
+    }
+
     pub fn board_theme_delete<E>(
         &self,
         kind: &str,

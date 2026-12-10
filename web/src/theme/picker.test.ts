@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { BUILTIN_THEMES } from "./builtins";
-import { currentKey, DEFAULT_KEY, entryKey, filterEntries, moveHighlight, themeEntries, undoChoice } from "./picker";
+import { choiceFor, currentKey, currentModes, DEFAULT_KEY, entryKey, filterEntries, moveHighlight, pickWord, themeEntries, undoChoice } from "./picker";
 
 const NIGHT: StoredTheme = {
   id: "quay-night",
@@ -44,7 +44,31 @@ describe("theme picks", () => {
 
   it("keeps a per-mode pick whole for Undo, and turns no pick into the default", () => {
     expect(undoChoice({ light: "linen", dark: "quay-night" })).toEqual({ light: "linen", dark: "quay-night" });
+    expect(undoChoice({ light: null, dark: "quay-night" })).toEqual({ light: null, dark: "quay-night" });
     expect(undoChoice(null)).toEqual({ theme: null });
+  });
+
+  it("lists the modes each entry is current for", () => {
+    const active = { light: "linen", dark: "quay-night" };
+    expect(currentModes(active, "theme:linen")).toEqual(["light"]);
+    expect(currentModes(active, "theme:quay-night")).toEqual(["dark"]);
+    expect(currentModes({ light: null, dark: null }, DEFAULT_KEY)).toEqual(["light", "dark"]);
+    expect(currentModes(active, DEFAULT_KEY)).toEqual([]);
+  });
+
+  it("picks one theme for both modes, or names only the mode being picked", () => {
+    const [def, ...rest] = themeEntries("workspace", [NIGHT]);
+    const night = rest.at(-1)!;
+    expect(choiceFor(night, "both")).toEqual({ theme: "quay-night" });
+    expect(choiceFor(def!, "both")).toEqual({ theme: null });
+    expect(choiceFor(night, "light")).toEqual({ light: "quay-night" });
+    expect(choiceFor(def!, "dark")).toEqual({ dark: null });
+  });
+
+  it("words the toast by the modes it changed", () => {
+    expect(pickWord("both")).toBe("Theme");
+    expect(pickWord("light")).toBe("Light theme");
+    expect(pickWord("dark")).toBe("Dark theme");
   });
 
   it("moves the highlight within the list without wrapping", () => {

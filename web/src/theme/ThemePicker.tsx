@@ -8,15 +8,22 @@ import { useOutside } from "../shell/popover";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
 import { holdKeys } from "../shell/keys";
 import { createPainter, paintedRev, swapSheet, type ThemePainter } from "./paint";
-import { choiceOf, currentKey, DEFAULT_KEY, filterEntries, moveHighlight, themeEntries, undoChoice, type ThemeEntry } from "./picker";
-import { resolveDark, serverTheme, type Prefs } from "./prefs";
+import { choiceFor, currentKey, currentModes, DEFAULT_KEY, filterEntries, moveHighlight, pickWord, targetMode, themeEntries, undoChoice, type PickTarget, type ThemeEntry } from "./picker";
+import { resolveDark, serverTheme, type Prefs, type PrefsPatch } from "./prefs";
 import type { ResolvedPalette } from "./roles";
+import { MODE_OPTIONS, Segmented, type SegmentOption } from "./Segmented";
 import "../panes/needs.css";
 import "../shell/toast.css";
 import "./picker.css";
 
 export const TOAST_MS = 8000;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
+
+const TARGET_OPTIONS: readonly SegmentOption<PickTarget>[] = [
+  { value: "both", label: "Both modes" },
+  { value: "light", label: "Light", icon: "themeLight" },
+  { value: "dark", label: "Dark", icon: "themeDark" },
+];
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -122,6 +129,7 @@ function useToast(): [Toast | null, (t: Omit<Toast, "seq"> | null) => void, (hel
 export interface ThemePickerProps {
   themes: ThemeClient;
   prefs: Prefs;
+  setPrefs: (patch: PrefsPatch) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   painter?: ThemePainter;
@@ -131,10 +139,16 @@ type Settled = { saved: ThemePicked; paintError: string | null };
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
 
-export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given }: ThemePickerProps) {
+export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, painter: given }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [active, setActive] = useState<ActiveTheme>(() => serverTheme());
+  const [target, setTarget] = useState<PickTarget>("both");
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setTarget("both");
+  }
   const [library, setLibrary] = useState<readonly StoredTheme[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
@@ -156,7 +170,8 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
 
   const entries = useMemo(() => themeEntries(prefs.skin, library ?? []), [prefs.skin, library]);
   const shown = useMemo(() => filterEntries(entries, query), [entries, query]);
-  const current = currentKey(active, dark);
+  const pickDark = targetMode(target, dark) === "dark";
+  const current = currentKey(active, pickDark);
   const lit = shown.find((e) => e.key === highlight) ?? (query.trim() ? shown[0] : shown.find((e) => e.key === current)) ?? null;
   const optId = (key: string) => `${listId}-${key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
@@ -215,9 +230,9 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
   }, [open]);
 
   useEffect(() => {
-    if (open && lit && lit.key !== current) painter.preview(lit.theme, dark);
+    if (open && lit && (lit.key !== current || pickDark !== dark)) painter.preview(lit.theme, pickDark);
     else painter.restore();
-  }, [open, lit, current, dark, painter]);
+  }, [open, lit, current, pickDark, dark, painter]);
 
   useEffect(() => () => painter.restore(), [painter]);
 
@@ -250,9 +265,9 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
       inflight.current += 1;
       try {
         const saved = await themes.pick(choice);
+        setActive(saved.active);
         try {
           await painter.commit(saved.rev, saved.active);
-          setActive(saved.active);
           return { saved, paintError: null };
         } catch (e) {
           return { saved, paintError: errorText(e) };
@@ -268,13 +283,14 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
     async (entry: ThemeEntry) => {
       if (busy) return;
       setBusy(true);
-      painter.hold(entry.key === current ? null : entry.theme, dark);
+      painter.hold(pickDark === dark && entry.key !== current ? entry.theme : null, dark);
       close(true);
+      const word = pickWord(target);
       try {
-        const { saved, paintError } = await settle(choiceOf(entry));
+        const { saved, paintError } = await settle(choiceFor(entry, target));
         const undo = undoChoice(saved.previous);
-        if (paintError) showToast({ text: `Theme ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
-        else showToast({ text: `Theme: ${entry.name}.`, undo, fail: false });
+        if (paintError) showToast({ text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true });
+        else showToast({ text: `${word}: ${entry.name}.`, undo, fail: false });
       } catch (e) {
         painter.release();
         showToast({ text: `Could not switch the theme: ${errorText(e)}`, undo: null, fail: true });
@@ -282,7 +298,7 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
         setBusy(false);
       }
     },
-    [busy, current, dark, painter, close, settle, showToast],
+    [busy, target, pickDark, dark, current, painter, close, settle, showToast],
   );
 
   const refocus = useCallback(() => {
@@ -338,7 +354,7 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
   };
 
   const option = (entry: ThemeEntry) => {
-    const isCurrent = entry.key === current;
+    const modes = currentModes(active, entry.key);
     return (
       <div
         key={entry.key}
@@ -346,21 +362,27 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
         role="option"
         className="tp-opt"
         aria-selected={entry.key === lit?.key}
-        data-current={isCurrent ? "" : undefined}
+        data-current={entry.key === current ? "" : undefined}
         data-theme-key={entry.key}
         onPointerEnter={() => setHighlight(entry.key)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => void apply(entry)}
       >
-        <Wireframe palette={entry.theme[dark ? "dark" : "light"]} />
+        <Wireframe palette={entry.theme[pickDark ? "dark" : "light"]} />
         <span className="tp-name">
           {entry.name}
           {entry.detail ? <span className="tp-detail">{entry.detail}</span> : null}
         </span>
-        {isCurrent ? (
+        {modes.length === 2 ? (
           <span className="tp-current">
             <Icon name="clear" small />
             <span className="sr">, current</span>
+          </span>
+        ) : modes.length === 1 ? (
+          <span className="tp-current" title={`Current for ${modes[0]} mode`}>
+            <Icon name="clear" small />
+            <Icon name={modes[0] === "light" ? "themeLight" : "themeDark"} small />
+            <span className="sr">{`, current for ${modes[0]} mode`}</span>
           </span>
         ) : null}
       </div>
@@ -438,6 +460,18 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
             close(false);
           }}
         >
+          <div className="tp-modes">
+            <Segmented legend="Mode" options={MODE_OPTIONS} value={prefs.theme} onChange={(theme) => setPrefs({ theme })} />
+            <Segmented
+              legend="Theme for"
+              options={TARGET_OPTIONS}
+              value={target}
+              onChange={(next) => {
+                setTarget(next);
+                setHighlight(null);
+              }}
+            />
+          </div>
           <input
             ref={search}
             className="tp-search"

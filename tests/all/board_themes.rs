@@ -137,6 +137,36 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
 }
 
 #[tokio::test]
+async fn a_one_mode_pick_keeps_the_other_mode_and_null_follows_the_layout() {
+    let s = start(H::new()).await;
+    let (code, r) = pick(&s, json!({"version": 1, "light": "linen"})).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!((&r["pick"], &r["previous"]), (&json!({"light": "linen", "dark": null}), &Value::Null));
+    assert_eq!(r["active"], json!({"light": "linen", "dark": null}));
+    let css = sheet(&s, None).await.2;
+    assert!(css.contains("[data-theme=\"light\"]") && !css.contains("[data-theme=\"dark\"]"), "{css}");
+
+    let (code, r) = pick(&s, json!({"version": 1, "dark": "harbor"})).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(r["pick"], json!({"light": "linen", "dark": "harbor"}));
+    assert_eq!(r["previous"], json!({"light": "linen", "dark": null}));
+
+    let s = s.restart().await;
+    assert_eq!(s.get("/api/board/themes").await["pick"], json!({"light": "linen", "dark": "harbor"}));
+    let (_, r) = pick(&s, json!({"version": 1, "light": null})).await;
+    assert_eq!(r["pick"], json!({"light": null, "dark": "harbor"}));
+    let (_, r) = pick(&s, json!({"version": 1, "light": "linen", "dark": null})).await;
+    assert_eq!(
+        (&r["pick"], &r["previous"]),
+        (&json!({"light": "linen", "dark": null}), &json!({"light": null, "dark": "harbor"}))
+    );
+    let (code, r) = pick(&s, json!({"version": 1, "light": null})).await;
+    assert_eq!((code, &r["pick"], &r["rev"]), (200, &Value::Null, &Value::Null));
+    assert_eq!(r["previous"], json!({"light": "linen", "dark": null}));
+    assert_eq!(sheet(&s, None).await.2, "");
+}
+
+#[tokio::test]
 async fn the_page_links_the_picked_theme_before_first_paint() {
     let s = start(H::new()).await;
     if !inspan::web::WEB_EMBEDDED {
@@ -250,7 +280,7 @@ async fn theme_routes_refuse_built_ins_and_failing_overrides() {
 
     let picks = [
         (json!({"version": 1, "theme": "nope"}), "no theme \"nope\""),
-        (json!({"version": 1, "light": "linen"}), "pick one theme"),
+        (json!({"version": 1, "dark": "nope"}), "no theme \"nope\""),
         (json!({"version": 1}), "pick one theme"),
         (json!({"version": 1, "theme": null, "light": null}), "pick one theme"),
         (json!({"version": 1, "theme": null, "light": "linen", "dark": "harbor"}), "pick one theme"),
@@ -313,6 +343,9 @@ async fn a_pick_left_naming_a_deleted_theme_holds_its_id_until_a_new_pick() {
     assert!(held["error"].as_str().unwrap().contains("pick a theme again before saving it"), "{held}");
     assert_eq!(s.get("/api/board/themes").await["themes"], json!([]));
 
+    let (code, kept) = pick(&s, json!({"version": 1, "light": "harbor"})).await;
+    assert_eq!(code, 200, "{kept}");
+    assert_eq!(kept["pick"], json!({"light": "harbor", "dark": "ghost"}));
     let (code, _) = pick(&s, json!({"version": 1, "light": "linen", "dark": "workspace"})).await;
     assert_eq!(code, 200);
     let (code, saved) = theme(&s, Method::PUT, "ghost", Some(harbor_night()), Some(&s.csrf())).await;

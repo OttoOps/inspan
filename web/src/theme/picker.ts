@@ -51,8 +51,30 @@ export function currentKey(active: ActiveTheme, dark: boolean): string {
   return id ? entryKey(id) : DEFAULT_KEY;
 }
 
-export function choiceOf(entry: ThemeEntry): ThemeChoice {
-  return { theme: entry.id };
+export type Mode = "light" | "dark";
+export type PickTarget = "both" | Mode;
+
+export const MODES: readonly Mode[] = ["light", "dark"];
+
+export function modeOf(dark: boolean): Mode {
+  return dark ? "dark" : "light";
+}
+
+export function targetMode(target: PickTarget, dark: boolean): Mode {
+  return target === "both" ? modeOf(dark) : target;
+}
+
+export function currentModes(active: ActiveTheme, key: string): Mode[] {
+  return MODES.filter((mode) => currentKey(active, mode === "dark") === key);
+}
+
+export function choiceFor(entry: ThemeEntry, target: PickTarget): ThemeChoice {
+  if (target === "both") return { theme: entry.id };
+  return target === "light" ? { light: entry.id } : { dark: entry.id };
+}
+
+export function pickWord(target: PickTarget): string {
+  return target === "both" ? "Theme" : target === "light" ? "Light theme" : "Dark theme";
 }
 
 export function undoChoice(previous: ThemePick | null): ThemeChoice {

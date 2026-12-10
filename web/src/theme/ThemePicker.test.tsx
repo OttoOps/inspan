@@ -7,7 +7,7 @@ import type { BoardThemes } from "../api/generated/BoardThemes";
 import type { ThemePick } from "../api/generated/ThemePick";
 import type { ThemeChoice, ThemeClient } from "../api/themes";
 import type { ThemePainter } from "./paint";
-import type { Prefs } from "./prefs";
+import type { Prefs, PrefsPatch } from "./prefs";
 import { BUILTIN_THEMES } from "./builtins";
 import { ThemePicker, TOAST_MS } from "./ThemePicker";
 
@@ -20,7 +20,7 @@ const NIGHT = {
   file: { version: 1, name: "Quay Night", appearance: "dark" as const, canvas: "#101820", accent: "#4ea1e8" },
 };
 
-const known = (id: string | undefined) => (id && (id === NIGHT.id || BUILTIN_THEMES.some((t) => t.id === id)) ? id : null);
+const known = (id: string | null | undefined) => (id && (id === NIGHT.id || BUILTIN_THEMES.some((t) => t.id === id)) ? id : null);
 
 function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   let pick = server;
@@ -45,7 +45,8 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
     pick: vi.fn(async (choice: ThemeChoice) => {
       picks.push(choice);
       const previous = pick;
-      pick = "light" in choice ? { light: choice.light, dark: choice.dark } : choice.theme === null ? null : { light: choice.theme, dark: choice.theme };
+      const next = "theme" in choice ? { light: choice.theme, dark: choice.theme } : { light: pick?.light ?? null, dark: pick?.dark ?? null, ...choice };
+      pick = next.light === null && next.dark === null ? null : next;
       return { pick, previous, active: { light: pick?.light ?? null, dark: pick?.dark ?? null }, rev: pick ? `r${picks.length}` : null };
     }),
   };
@@ -66,17 +67,19 @@ function fakePainter() {
   return { painter, log };
 }
 
-function Harness({ themes, painter, prefs = PREFS }: { themes: ThemeClient; painter: ThemePainter; prefs?: Prefs }) {
+function Harness({ themes, painter, start = PREFS }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs }) {
   const [open, setOpen] = useState(false);
+  const [prefs, setPrefs] = useState(start);
   return (
     <>
-      <ThemePicker themes={themes} prefs={prefs} open={open} onOpenChange={setOpen} painter={painter} />
+      <ThemePicker themes={themes} prefs={prefs} setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))} open={open} onOpenChange={setOpen} painter={painter} />
+      <span data-testid="mode">{prefs.theme}</span>
       <button type="button">Elsewhere</button>
     </>
   );
 }
 
-function painted(active: { light?: string; dark?: string }, rev = "r0") {
+function painted(active: { light?: string | null; dark?: string | null }, rev = "r0") {
   const link = document.createElement("link");
   link.rel = "stylesheet";
   link.id = "inspan-theme";
@@ -184,7 +187,8 @@ describe("ThemePicker", () => {
     const { user, button, picks } = setup({ light: "linen", dark: "quay-night" });
     await user.click(button);
     expect(await screen.findByRole("option", { name: /Quay Night.*current/ })).toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: "Linen" }));
+    await user.click(screen.getByRole("radio", { name: "Both modes" }));
+    await user.click(screen.getByRole("option", { name: /^Linen/ }));
     expect(picks).toEqual([{ theme: "linen" }]);
     await user.click(await screen.findByRole("button", { name: "Undo" }));
     expect(picks.at(-1)).toEqual({ light: "linen", dark: "quay-night" });
@@ -328,12 +332,16 @@ describe("ThemePicker", () => {
   });
 
   it("closes and restores the page when Tab leaves the picker", async () => {
-    const { user, button, log } = setup();
-    await user.click(button);
+    const { user, log } = setup();
+    await user.click(screen.getByRole("button", { name: "Themes" }));
     await user.hover(await screen.findByRole("option", { name: "Quay Night" }));
     expect(lastPreview(log)).toBe("preview #101820");
     await user.tab({ shift: true });
-    expect(button).toHaveFocus();
+    expect(screen.getByRole("radio", { name: "Both modes" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Themes" })).toBeInTheDocument();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(lastPreview(log)).toBe("restore");
   });
@@ -354,5 +362,97 @@ describe("ThemePicker", () => {
     expect(key()).toBe(false);
     await user.keyboard("{Escape}");
     expect(key()).toBe(true);
+  });
+
+  it("switches the mode from the picker and stays open", async () => {
+    const { user, button } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    const mode = screen.getByRole("group", { name: "Mode" });
+    expect(within(mode).getByRole("radio", { name: "Dark" })).toBeChecked();
+    await user.click(within(mode).getByRole("radio", { name: "System" }));
+    expect(screen.getByTestId("mode")).toHaveTextContent("system");
+    expect(within(mode).getByRole("radio", { name: "System" })).toBeChecked();
+    expect(screen.getByRole("dialog", { name: "Themes" })).toBeInTheDocument();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByTestId("mode")).toHaveTextContent("light");
+  });
+
+  it("marks the current theme of each mode and starts on both modes when they differ", async () => {
+    const { user, button } = setup({ light: "linen", dark: "quay-night" });
+    await user.click(button);
+    expect(await screen.findByRole("option", { name: "Linen, current for light mode" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Quay Night, current for dark mode" })).toHaveAttribute("aria-selected", "true");
+    expect(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Both modes" })).toBeChecked();
+  });
+
+  it("shows the new mode's own theme at once when the Mode changes", async () => {
+    const { user, button, log } = setup({ light: "linen", dark: "quay-night" });
+    await user.click(button);
+    await screen.findByRole("option", { name: /^Quay Night/ });
+    await user.click(within(screen.getByRole("group", { name: "Mode" })).getByRole("radio", { name: "Light" }));
+    expect(screen.getByTestId("mode")).toHaveTextContent("light");
+    expect(lastPreview(log)).toBe("restore");
+    expect(screen.getByRole("option", { name: "Linen, current for light mode" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("reverts a split pick to the default in two steps", async () => {
+    const { user, button, picks } = setup({ light: "linen", dark: "quay-night" });
+    await user.click(button);
+    await user.click(await screen.findByRole("option", { name: /^Default/ }));
+    expect(picks).toEqual([{ theme: null }]);
+  });
+
+  it("starts on both modes again after a split pick, even when reopened before it paints", async () => {
+    const { user, button, painter, picks } = setup({ light: "linen", dark: "linen" });
+    let painted: () => void = () => undefined;
+    painter.commit = () => new Promise((r) => (painted = r));
+    await user.click(button);
+    await user.click(within(await screen.findByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Light" }));
+    await user.click(screen.getByRole("option", { name: "Fjord" }));
+    await user.click(button);
+    expect(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Both modes" })).toBeChecked();
+    expect(await screen.findByRole("option", { name: "Fjord, current for light mode" })).toBeInTheDocument();
+    await act(async () => painted());
+    await user.click(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Dark" }));
+    await user.click(screen.getByRole("option", { name: "Quay Night" }));
+    expect(picks).toEqual([{ light: "fjord" }, { dark: "quay-night" }]);
+  });
+
+  it("picks a light theme alone from a dark page, previewing it in light", async () => {
+    const { user, button, log, picks } = setup({ light: "linen", dark: "linen" });
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    const target = screen.getByRole("group", { name: "Theme for" });
+    expect(within(target).getByRole("radio", { name: "Both modes" })).toBeChecked();
+    await user.click(within(target).getByRole("radio", { name: "Light" }));
+    expect(lastPreview(log)).toBe(`preview ${canvas("linen", "light")}`);
+    const wire = screen.getByRole("option", { name: /^Linen/ }).querySelector<HTMLElement>(".tp-wire")!;
+    expect(wire.style.getPropertyValue("--tw-canvas")).toBe(canvas("linen", "light"));
+    await user.hover(screen.getByRole("option", { name: "Fjord" }));
+    expect(lastPreview(log)).toBe(`preview ${canvas("fjord", "light")}`);
+    await user.click(screen.getByRole("option", { name: "Fjord" }));
+    expect(picks).toEqual([{ light: "fjord" }]);
+    expect(log).toContain("hold");
+    expect(log).toContain("commit r1 fjord/linen");
+    const toast = await screen.findByRole("status");
+    expect(toast).toHaveTextContent("Light theme: Fjord.");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    expect(picks.at(-1)).toEqual({ light: "linen", dark: "linen" });
+  });
+
+  it("paints the page's own mode at once when that mode is picked alone, and Default sets that mode back to the layout", async () => {
+    const { user, button, log, picks } = setup({ light: "linen", dark: "quay-night" });
+    await user.click(button);
+    await user.click(within(await screen.findByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Dark" }));
+    await user.click(screen.getByRole("option", { name: "Fjord" }));
+    expect(picks).toEqual([{ dark: "fjord" }]);
+    expect(log).toContain(`hold ${canvas("fjord")}`);
+    expect(await screen.findByRole("status")).toHaveTextContent("Dark theme: Fjord.");
+    await user.click(button);
+    await user.click(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Dark" }));
+    await user.click(screen.getByRole("option", { name: /^Default/ }));
+    expect(picks.at(-1)).toEqual({ dark: null });
+    expect(await screen.findByText("Dark theme: Default.")).toBeInTheDocument();
   });
 });
