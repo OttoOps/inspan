@@ -39,11 +39,15 @@ struct Runtime {
 }
 
 fn runtime() -> Result<Runtime, T3Error> {
-    let path = t3_home().join("userdata").join("server-runtime.json");
+    runtime_in(&t3_home())
+}
+
+fn runtime_in(t3_home: &Path) -> Result<Runtime, T3Error> {
+    let path = t3_home.join("userdata").join("server-runtime.json");
     let explicit = std::env::var("INSPAN_T3_ORIGIN").ok().filter(|s| !s.is_empty());
     let parsed = std::fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
     if let Some(origin) = explicit {
-        let pid = parsed.as_ref().and_then(|v| v["pid"].as_u64()).map(|p| p as u32);
+        let pid = parsed.as_ref().and_then(|v| pid_of(&v["pid"]));
         return checked(origin, pid, "INSPAN_T3_ORIGIN");
     }
     let raw = std::fs::read_to_string(&path)
@@ -53,7 +57,11 @@ fn runtime() -> Result<Runtime, T3Error> {
         .as_str()
         .map(String::from)
         .unwrap_or_else(|| format!("http://127.0.0.1:{}", v["port"].as_u64().unwrap_or(3773)));
-    checked(origin, v["pid"].as_u64().map(|p| p as u32), &path.display().to_string())
+    checked(origin, pid_of(&v["pid"]), &path.display().to_string())
+}
+
+fn pid_of(v: &Value) -> Option<u32> {
+    v.as_u64().and_then(|p| u32::try_from(p).ok())
 }
 
 fn checked(origin: String, pid: Option<u32>, source: &str) -> Result<Runtime, T3Error> {
@@ -87,12 +95,15 @@ pub fn t3_pid() -> Option<u32> {
     process_exe(pid).filter(|real| real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|_| pid)
 }
 
-pub fn t3_server_pid() -> Option<u32> {
-    let pid = runtime().ok()?.pid?;
+pub fn server_pid_in(t3_home: &Path) -> Result<u32, String> {
+    let runtime = runtime_in(t3_home).map_err(|e| e.to_string())?;
+    let file = t3_home.join("userdata").join("server-runtime.json");
+    let pid = runtime.pid.ok_or_else(|| format!("{} names no server pid", file.display()))?;
     let names = [exe_name("t3"), exe_name("t3code")];
     process_exe(pid)
         .filter(|real| real.file_name().is_some_and(|n| names.iter().any(|m| n.eq_ignore_ascii_case(m))))
         .map(|_| pid)
+        .ok_or_else(|| format!("{} names no live t3 or t3code process", file.display()))
 }
 
 pub fn find_t3_binary() -> Option<PathBuf> {

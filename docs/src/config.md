@@ -760,8 +760,11 @@ Inspan reads how much of each Claude account's usage window is left, so a
 reserve works as a floor and `headroom` has something to compare. For every
 pool member whose driver is `claudeAgent`, it finds the instance's Claude home
 the way T3 does: the instance's `homePath` in T3's settings, else
-`CLAUDE_CONFIG_DIR` from T3's environment, else `~/.claude`. Inspan can read
-T3's environment only on Linux, and only while T3 runs, so elsewhere a Claude
+`CLAUDE_CONFIG_DIR` from T3's environment, else `~/.claude`. Inspan reads
+T3's environment from the server process that
+`$T3CODE_HOME/userdata/server-runtime.json` names, which is the `t3` server
+or the desktop app's `t3code` process. It can do that only on Linux, and only
+while T3 runs, so elsewhere a Claude
 instance without a `homePath` reports no usage, since guessing `~/.claude`
 could read the wrong account. It reads the account's OAuth token from `.credentials.json` there
 and asks `https://api.anthropic.com/api/oauth/usage` what the account has
@@ -780,7 +783,11 @@ at its window's reset. When the endpoint answers 429, Inspan waits for its
 token. When it cannot read a member's usage, because the credentials file is
 missing, the token has expired or was refused, or the endpoint answered with an
 error, that member reports no usage for the next 5 minutes, and the service
-logs a warning that says why. An expired token comes
+logs a warning that says why. It logs that warning once, and again only when
+the reason changes, so a pick or a board refresh does not repeat it. For a
+member with a reserve, the warning also says that the reserve holds the member
+until every other member is out. When a reading comes back, the service logs
+that once too. An expired token comes
 back once Claude Code runs on that account again.
 
 Members of other drivers report no usage, and neither does Claude Code on

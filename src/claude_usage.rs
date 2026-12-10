@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use crate::clock::{Clock, SystemClock, iso, local_clock, parse_ts, plus_minutes};
+use crate::clock::{Clock, SystemClock, iso, parse_ts, plus_minutes};
 use crate::platform::home;
 use crate::t3::BoxFut;
 use crate::usage::{DriverUsage, Instance, Usage};
@@ -74,7 +74,7 @@ impl UsageApi for HttpUsageApi {
 
 struct Cached {
     until: Timestamp,
-    usage: Option<Usage>,
+    usage: Result<Usage, String>,
 }
 
 type ConfigDir = Box<dyn Fn() -> Result<Option<PathBuf>> + Send + Sync>;
@@ -104,8 +104,9 @@ impl ClaudeUsage {
     }
 
     pub fn production() -> ClaudeUsage {
+        let t3_home = crate::t3_http::t3_home();
         ClaudeUsage::new(Arc::new(HttpUsageApi::new(API_URL)), Arc::new(SystemClock), home())
-            .with_config_dir(t3_config_dir)
+            .with_config_dir(move || t3_config_dir(&t3_home))
     }
 
     pub fn home_of(&self, instance: &Instance) -> Result<PathBuf> {
@@ -145,8 +146,9 @@ impl ClaudeUsage {
     }
 }
 
-fn t3_config_dir() -> Result<Option<PathBuf>> {
-    let pid = crate::t3_http::t3_pid().ok_or_else(|| anyhow!("inspan found no running T3 Code server"))?;
+pub fn t3_config_dir(t3_home: &Path) -> Result<Option<PathBuf>> {
+    let pid =
+        crate::t3_http::server_pid_in(t3_home).map_err(|e| anyhow!("inspan found no running T3 Code server: {e}"))?;
     let dir = crate::platform::process_env(pid, "CLAUDE_CONFIG_DIR")?;
     Ok(dir.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from))
 }
@@ -158,8 +160,7 @@ impl std::fmt::Display for Backoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "the usage endpoint is rate limiting inspan (HTTP 429); asking again after {}",
-            local_clock(&iso(self.0))
+            "the usage endpoint is rate limiting inspan (HTTP 429), so inspan waits for its Retry-After before asking again"
         )
     }
 }
@@ -201,7 +202,7 @@ pub fn tightest(body: &Value, now: Timestamp) -> Result<Usage> {
 }
 
 impl DriverUsage for ClaudeUsage {
-    fn usage<'a>(&'a self, instance: &'a Instance) -> BoxFut<'a, Option<Usage>> {
+    fn usage<'a>(&'a self, instance: &'a Instance) -> BoxFut<'a, Result<Usage, String>> {
         Box::pin(async move {
             let home = self.home_of(instance);
             let key = home.as_ref().map_or_else(|_| Key::Unknown(instance.id.clone()), |h| Key::Home(h.clone()));
@@ -216,11 +217,10 @@ impl DriverUsage for ClaudeUsage {
                 Err(e) => Err(e),
             };
             let (usage, until) = match read {
-                Ok((u, until)) => (Some(u), until),
+                Ok((u, until)) => (Ok(u), until),
                 Err(e) => {
-                    tracing::warn!("usage of {} not read, picking without it: {e:#}", instance.id);
                     let until = e.downcast_ref::<Backoff>().map_or(plus_minutes(now, CACHE_MINUTES), |b| b.0);
-                    (None, until)
+                    (Err(format!("{e:#}")), until)
                 }
             };
             *cached = Some(Cached { until, usage: usage.clone() });
@@ -309,7 +309,7 @@ mod tests {
         r.api.windows("tok-a", None, Some((10.0, WEEK)));
         let blind = ClaudeUsage::new(r.api.clone(), r.clock.clone(), r.dir.path().into())
             .with_config_dir(|| Err(anyhow!("unreadable")));
-        assert_eq!(blind.usage(&instance("claudeAgent", None)).await, None);
+        assert!(blind.usage(&instance("claudeAgent", None)).await.unwrap_err().contains("CLAUDE_CONFIG_DIR"));
         assert!(r.api.calls().is_empty());
     }
 
@@ -372,7 +372,7 @@ mod tests {
         creds(&r.dir.path().join(".claude"), "tok-a", Some(WEEK));
         r.api.windows("tok-a", Some((25.0, SOON)), Some((10.0, WEEK)));
         let a = instance("claudeAgent", None);
-        assert_eq!(r.source.usage(&a).await, Some(Usage { left: 75.0, resets_at: Some(SOON.into()) }));
+        assert_eq!(r.source.usage(&a).await, Ok(Usage { left: 75.0, resets_at: Some(SOON.into()) }));
         r.api.windows("tok-a", Some((50.0, SOON)), None);
         r.clock.advance_minutes(4);
         assert_eq!(r.source.usage(&a).await.unwrap().left, 75.0);
@@ -398,17 +398,17 @@ mod tests {
         let r = rig();
         let home = r.dir.path().join(".claude");
         let a = instance("claudeAgent", None);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         creds(&home, "tok-a", Some(NOW));
         r.clock.advance_minutes(5);
-        assert_eq!(r.source.usage(&a).await, None, "an expired token is not used");
+        assert!(r.source.usage(&a).await.unwrap_err().contains("has expired"), "an expired token is not used");
         assert!(r.api.calls().is_empty());
         creds(&home, "tok-a", Some(WEEK));
         r.api.reply("tok-a", 401, None, json!({}));
         r.clock.advance_minutes(5);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         r.clock.advance_minutes(4);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         assert_eq!(r.api.calls().len(), 1);
     }
 
@@ -418,15 +418,15 @@ mod tests {
         creds(&r.dir.path().join(".claude"), "tok-a", Some(WEEK));
         r.api.reply("tok-a", 429, Some(20 * 60), json!({}));
         let a = instance("claudeAgent", None);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         r.api.windows("tok-a", None, Some((10.0, WEEK)));
         r.clock.advance_minutes(19);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         r.clock.advance_minutes(1);
         assert_eq!(r.source.usage(&a).await.unwrap().left, 90.0);
         r.api.reply("tok-a", 429, None, json!({}));
         r.clock.advance_minutes(5);
-        assert_eq!(r.source.usage(&a).await, None);
+        assert!(r.source.usage(&a).await.is_err());
         r.api.windows("tok-a", None, Some((20.0, WEEK)));
         r.clock.advance_minutes(5);
         assert_eq!(r.source.usage(&a).await.unwrap().left, 80.0);

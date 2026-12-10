@@ -1694,17 +1694,184 @@ fn claude_pool() -> Claude {
     }});
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("settings.json"), settings.to_string()).unwrap();
-    for (home, token) in [(root.join(".claude"), "tok-default"), (second, "tok-b")] {
-        std::fs::create_dir_all(&home).unwrap();
-        let creds = json!({"claudeAiOauth": {"accessToken": token, "expiresAt": 4_102_444_800_000_i64}});
-        std::fs::write(home.join(".credentials.json"), creds.to_string()).unwrap();
-    }
+    claude_home(&root.join(".claude"), "tok-default");
+    claude_home(&second, "tok-b");
     let api = Arc::new(inspan::fake::FakeUsageApi::default());
     let claude = inspan::claude_usage::ClaudeUsage::new(api.clone(), h.clock.clone(), root.clone());
     let source =
         inspan::usage::T3Usage::new(root.join("settings.json")).with(inspan::claude_usage::DRIVER, Arc::new(claude));
     h.app.wf.set_usage_source(Some(Arc::new(source)));
     Claude { h, api }
+}
+
+fn claude_home(home: &std::path::Path, token: &str) {
+    std::fs::create_dir_all(home).unwrap();
+    let creds = json!({"claudeAiOauth": {"accessToken": token, "expiresAt": 4_102_444_800_000_i64}});
+    std::fs::write(home.join(".credentials.json"), creds.to_string()).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn origin_overridden() -> bool {
+    std::env::var("INSPAN_T3_ORIGIN").is_ok_and(|v| !v.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+struct FakeServer(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path::Path) -> FakeServer {
+    use std::os::unix::process::CommandExt;
+    let bin = t3_home.join("bin").join(exe);
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::copy(std::fs::canonicalize("/bin/sleep").unwrap(), &bin).unwrap();
+    let spawn = || {
+        std::process::Command::new(&bin).arg0("sleep").arg("600").env("CLAUDE_CONFIG_DIR", claude_config_dir).spawn()
+    };
+    let mut tries = 0;
+    let child = loop {
+        match spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            r => break r.unwrap(),
+        }
+    };
+    let runtime = t3_home.join("userdata").join("server-runtime.json");
+    std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+    std::fs::write(runtime, json!({"pid": child.id(), "port": 3773}).to_string()).unwrap();
+    FakeServer(child)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_config_dir_comes_from_a_t3_or_t3code_server_only() {
+    if origin_overridden() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let prime = dir.path().join("prime");
+    for exe in ["t3", "t3code"] {
+        let t3_home = dir.path().join(exe);
+        let _server = t3_server(exe, &t3_home, &prime);
+        assert_eq!(inspan::claude_usage::t3_config_dir(&t3_home).unwrap(), Some(prime.clone()), "{exe}");
+    }
+    let t3_home = dir.path().join("other");
+    let _server = t3_server("node", &t3_home, &prime);
+    let err = format!("{:#}", inspan::claude_usage::t3_config_dir(&t3_home).unwrap_err());
+    assert!(err.contains("names no live t3 or t3code process"), "{err}");
+    let t3_home = dir.path().join("refused");
+    let server = t3_server("t3code", &t3_home, &prime);
+    let runtime = json!({"pid": server.0.id(), "origin": "http://t3.acme.example:3773"});
+    std::fs::write(t3_home.join("userdata").join("server-runtime.json"), runtime.to_string()).unwrap();
+    let err = format!("{:#}", inspan::claude_usage::t3_config_dir(&t3_home).unwrap_err());
+    assert!(err.contains("inspan refuses the T3 Code origin http://t3.acme.example:3773"), "{err}");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_default_claude_instance_reads_usage_through_a_t3code_server() {
+    if origin_overridden() {
+        return;
+    }
+    let members = json!([{"instanceId": "claudeAgent", "weight": 4, "reserve": 20}, {"instanceId": "claude-b"}]);
+    let h = pooled_on(config("weighted", members, true));
+    h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &[OPUS]),
+        provider("claude-b", "claudeAgent", &[OPUS]),
+    ]);
+    let root = h.dir.path().join("usage");
+    let (prime, second, t3_home) = (root.join("prime"), root.join("claude-b-home"), root.join("t3"));
+    std::fs::create_dir_all(&root).unwrap();
+    let settings =
+        json!({"providerInstances": {"claude-b": {"driver": "claudeAgent", "config": {"homePath": second}}}});
+    std::fs::write(root.join("settings.json"), settings.to_string()).unwrap();
+    claude_home(&prime, "tok-prime");
+    claude_home(&second, "tok-b");
+    let _server = t3_server("t3code", &t3_home, &prime);
+    let api = Arc::new(inspan::fake::FakeUsageApi::default());
+    let week = "2026-11-20T12:00:00Z";
+    api.windows("tok-prime", Some((30.0, RESET)), Some((10.0, week)));
+    api.windows("tok-b", None, Some((23.0, week)));
+    let claude = inspan::claude_usage::ClaudeUsage::new(api.clone(), h.clock.clone(), root.clone())
+        .with_config_dir(move || inspan::claude_usage::t3_config_dir(&t3_home));
+    let source =
+        inspan::usage::T3Usage::new(root.join("settings.json")).with(inspan::claude_usage::DRIVER, Arc::new(claude));
+    h.app.wf.set_usage_source(Some(Arc::new(source)));
+    let stats = result(&h.exec("async () => wf.usageStats({ window: '24h' })").await);
+    let member = |id: &str| stats["members"].as_array().unwrap().iter().find(|m| m["instanceId"] == id).cloned();
+    let prime = member("claudeAgent").expect("claudeAgent is a member");
+    assert_eq!((prime["usageLeft"].as_f64(), prime["status"].as_str()), (Some(70.0), Some("ready")), "{stats}");
+    assert_eq!(member("claude-b").unwrap()["usageLeft"], 77.0);
+    let picks = launches(&h, 1, 5).await;
+    assert_eq!(tally(&picks, "claudeAgent"), 4, "{picks:?}");
+    assert!(api.calls().contains(&"tok-prime".to_string()), "{:?}", api.calls());
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Logs {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logs {
+    fn capture(&self) -> tracing::subscriber::DefaultGuard {
+        let logs = self.clone();
+        let sub = tracing_subscriber::fmt().with_ansi(false).with_writer(move || logs.clone()).finish();
+        tracing::subscriber::set_default(sub)
+    }
+
+    fn lines(&self, needle: &str) -> Vec<String> {
+        let all = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        all.lines().filter(|l| l.contains(needle)).map(String::from).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_reserved_member_without_a_reading_is_logged_once_with_the_reason() {
+    let logs = Logs::default();
+    let _g = logs.capture();
+    let h = pooled("weighted", json!([{"instanceId": "claude-a", "reserve": 30}, {"instanceId": "claude-b"}]));
+    let u = usage(&h);
+    u.set("claude-b", 80.0, None);
+    u.set_unread("claude-a", "the OAuth token has expired");
+    for _ in 0..3 {
+        assert_eq!(pick(&h).await["instanceId"], "claude-b");
+    }
+    let held = "usage of claude-a not read, so its reserve (30% in pool opus) holds it until every other member \
+                is out: the OAuth token has expired";
+    assert_eq!(logs.lines("usage of claude-a").len(), 1, "{:?}", logs.lines("usage of"));
+    assert!(logs.lines("usage of claude-a")[0].contains(held), "{:?}", logs.lines("usage of"));
+    u.set("claude-a", 50.0, None);
+    pick(&h).await;
+    pick(&h).await;
+    assert_eq!(logs.lines("usage of claude-a read again").len(), 1);
+    u.set_unread("claude-a", "the usage endpoint answered HTTP 500");
+    pick(&h).await;
+    pick(&h).await;
+    assert_eq!(logs.lines("not read, so its reserve").len(), 2, "{:?}", logs.lines("usage of"));
+    assert!(logs.lines("usage of claude-b").is_empty(), "{:?}", logs.lines("usage of"));
+    u.set_fails(true);
+    pick(&h).await;
+    pick(&h).await;
+    let down = logs.lines("the usage source did not answer");
+    assert_eq!(down.len(), 2, "one line per member, not per pick: {down:?}");
 }
 
 #[tokio::test]
