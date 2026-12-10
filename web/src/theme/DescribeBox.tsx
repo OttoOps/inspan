@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ThemeEntry } from "./picker";
 import { Wireframe } from "./Wireframe";
 
@@ -18,20 +18,29 @@ export interface DescribeBoxProps {
   busy: boolean;
   error: string;
   notice: readonly ThemeEntry[];
-  onSend: (text: string) => void;
-  onApply: () => void;
-  onDiscard: () => void;
+  answer: string | null;
+  onSend: (text: string) => Promise<boolean>;
+  onApply: (draft: ThemeEntry) => void;
+  onDiscard: (draft: ThemeEntry) => void;
   onStop: () => void;
 }
 
+export const RECAP_MAX = 120;
+
+function recap(text: string): string {
+  const chars = [...text];
+  return chars.length > RECAP_MAX ? `${chars.slice(0, RECAP_MAX).join("").trimEnd()}…` : text;
+}
+
 function threadLink(request: DescribeRequest, text: string): ReactNode {
-  return request.link ? (
-    <a href={request.link} target="_blank" rel="noreferrer">
-      {text}
-    </a>
-  ) : (
-    text
-  );
+  if (request.link) {
+    return (
+      <a href={request.link} target="_blank" rel="noreferrer">
+        {text}
+      </a>
+    );
+  }
+  return request.thread ? `${text} in thread ${request.thread}` : text;
 }
 
 function proposer(request: DescribeRequest, draft: ThemeEntry): ReactNode {
@@ -48,12 +57,18 @@ function noticeText(drafts: readonly ThemeEntry[]): string {
   return `An agent proposed ${what}. Pick a draft in Your themes to apply it.`;
 }
 
-export function DescribeBox({ request, draft, dark, sending, busy, error, notice, onSend, onApply, onDiscard, onStop }: DescribeBoxProps) {
+export function DescribeBox({ request, draft, dark, sending, busy, error, notice, answer, onSend, onApply, onDiscard, onStop }: DescribeBoxProps) {
   const [text, setText] = useState("");
   const id = useId();
+  const root = useRef<HTMLElement>(null);
+  const stage = request ? `${request.id}:${draft?.key ?? ""}:${answer === null ? "" : "done"}` : "idle";
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at === null || at === document.body) root.current?.focus();
+  }, [stage]);
   if (request) {
     return (
-      <section className="tp-ai" aria-label="Describe a change">
+      <section ref={root} tabIndex={-1} className="tp-ai" aria-label="Describe a change">
         {draft ? (
           <div className="tp-ai-draft">
             <Wireframe palette={draft.theme[dark ? "dark" : "light"]} />
@@ -64,7 +79,15 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
           </div>
         ) : (
           <p className="tp-ai-wait" role="status">
-            Asked {threadLink(request, "an agent")} for “{request.text}”. Its draft shows here.
+            {answer === null ? (
+              <>
+                Asked {threadLink(request, "an agent")} for “{recap(request.text)}”. Its draft shows here.
+              </>
+            ) : (
+              <>
+                {threadLink(request, "The agent")} finished without a draft for “{recap(request.text)}”{answer ? `: ${recap(answer)}` : "."}
+              </>
+            )}
           </p>
         )}
         {error ? (
@@ -72,19 +95,19 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
             {error}
           </p>
         ) : null}
-        <div className="tp-ai-acts">
+        <div className="tp-ai-acts" key={draft ? `${draft.key}@${draft.version ?? ""}` : "wait"}>
           {draft ? (
             <>
-              <button type="button" className="pbtn quiet" disabled={busy} onClick={onDiscard}>
+              <button type="button" className="pbtn quiet" disabled={busy} onClick={() => onDiscard(draft)}>
                 Discard
               </button>
-              <button type="button" className="pbtn tp-ai-apply" disabled={busy} onClick={onApply}>
+              <button type="button" className="pbtn tp-ai-apply" disabled={busy} onClick={() => onApply(draft)}>
                 Apply
               </button>
             </>
           ) : (
             <button type="button" className="pbtn quiet" disabled={busy} onClick={onStop}>
-              Stop waiting
+              {answer === null ? "Stop waiting" : "Dismiss"}
             </button>
           )}
         </div>
@@ -92,14 +115,16 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
     );
   }
   return (
-    <section className="tp-ai" aria-label="Describe a change">
+    <section ref={root} tabIndex={-1} className="tp-ai" aria-label="Describe a change">
       <form
         className="tp-ai-form"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!text.trim() || sending) return;
-          onSend(text.trim());
-          setText("");
+          const asked = text.trim();
+          if (!asked || sending) return;
+          void onSend(asked).then((sent) => {
+            if (sent) setText((now) => (now.trim() === asked ? "" : now));
+          });
         }}
       >
         <label className="sr" htmlFor={id}>
@@ -111,8 +136,9 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
           type="text"
           placeholder="Describe a change: warmer, more contrast…"
           autoComplete="off"
+          maxLength={2000}
           value={text}
-          disabled={sending}
+          readOnly={sending}
           onChange={(e) => setText(e.target.value)}
         />
         <button type="submit" className="pbtn" disabled={sending || !text.trim()}>

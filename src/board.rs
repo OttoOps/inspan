@@ -4790,7 +4790,10 @@ impl Wf {
         let started = std::time::Instant::now();
         tracing::info!("board theme request starting");
         let q = asked_text(request, "request")?;
-        self.launch_ask(&format!("Theme: {q}"), theme_ask_brief(q, based_on, file)?, started).await
+        let since = self.now();
+        let mut out = self.launch_ask(&format!("Theme: {q}"), theme_ask_brief(q, based_on, file)?, started).await?;
+        out["since"] = json!(since);
+        Ok(out)
     }
 
     async fn launch_ask(&self, q: &str, brief: String, started: std::time::Instant) -> Result<Value> {

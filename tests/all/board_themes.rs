@@ -848,6 +848,54 @@ async fn a_pick_with_versions_applies_only_the_previewed_theme() {
     assert_eq!(v["themes"][0]["version"], fresh, "the stored pick keeps no versions and the draft keeps its own");
     let (code, r) = pick(&s, json!({"version": 1, "light": "harbor-night", "versions": {"harbor-night": fresh}})).await;
     assert_eq!(code, 200, "an applied draft still matches the version it was previewed at: {r}");
+    assert_eq!(r["previousVersions"], json!({"harbor-night": fresh}), "Undo can name what it puts back");
+    let (_, r) = pick(&s, json!({"version": 1, "theme": "linen"})).await;
+    assert_eq!(r["previousVersions"], json!({"harbor-night": fresh}));
+    let (_, r) = pick(&s, json!({"version": 1, "theme": "fjord"})).await;
+    assert!(r.get("previousVersions").is_none(), "built-ins carry no versions: {r}");
+}
+
+#[tokio::test]
+async fn discarding_a_draft_deletes_it_only_while_it_is_still_a_draft() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let draft = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
+    let version = draft["theme"]["version"].as_str().unwrap().to_string();
+    let discard = |s: &Srv, csrf: String, version: String| {
+        let req = s
+            .http
+            .delete(format!("{}/api/board/themes/harbor-night?draft", s.base))
+            .header("Origin", &s.base)
+            .header("X-Inspan-CSRF", csrf)
+            .header("If-Match", format!("\"{version}\""));
+        async move {
+            let r = req.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let (code, _) = pick(&s, json!({"version": 1, "theme": "harbor-night"})).await;
+    assert_eq!(code, 200);
+    let (code, _) = pick(&s, json!({"version": 1, "theme": "linen"})).await;
+    assert_eq!(code, 200);
+    let (code, r) = discard(&s, csrf.clone(), version.clone()).await;
+    assert_eq!(code, 412, "another browser applied the draft, so it is the user's theme now: {r}");
+    assert!(r["error"].as_str().unwrap().contains("no longer a draft"), "{r}");
+    assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), ["harbor-night"]);
+
+    let again = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
+    let id = again["theme"]["id"].as_str().unwrap();
+    let v = again["theme"]["version"].as_str().unwrap();
+    let r = s
+        .http
+        .delete(format!("{}/api/board/themes/{id}?draft", s.base))
+        .header("Origin", &s.base)
+        .header("X-Inspan-CSRF", &csrf)
+        .header("If-Match", format!("\"{v}\""))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), ["harbor-night"]);
 }
 
 #[tokio::test]
@@ -862,6 +910,7 @@ async fn describing_a_change_launches_an_ask_with_the_theme_brief() {
     let (code, r) = call(&s, Method::POST, path, Some(body), Some(&csrf)).await;
     assert_eq!(code, 200, "{r}");
     assert_eq!((&r["question"], &r["status"]), (&json!("Theme: Harbor, but warmer"), &json!("running")));
+    assert_eq!(r["since"], T0, "the draft cutoff is taken before the launch: {r}");
     assert!(r["id"].as_str().unwrap().starts_with('q'), "{r}");
     let launched = s.h.fake.launched();
     assert_eq!(launched.len(), 1);

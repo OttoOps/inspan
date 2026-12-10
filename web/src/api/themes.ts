@@ -26,12 +26,13 @@ export interface ThemeAsk {
   thread?: string | null;
   link?: string | null;
   at?: string | null;
+  since?: string | null;
 }
 
 export interface ThemeClient {
   list(): Promise<BoardThemes>;
   save(id: string, file: unknown, guard?: ThemeGuard): Promise<ThemeSaved>;
-  remove(id: string, guard?: ThemeGuard): Promise<ThemeDeleted>;
+  remove(id: string, guard?: ThemeGuard, only?: { draft: true }): Promise<ThemeDeleted>;
   pick(choice: ThemeChoice, versions?: ThemeVersions): Promise<ThemePicked>;
   describe(body: ThemeDescribeBody): Promise<ThemeAsk>;
 }
@@ -63,10 +64,10 @@ export function createThemeClient(http: HttpClient): ThemeClient {
       return http.request<ThemeSaved>("PUT", path(id), { body: check.file, ...(headers ? { headers } : {}) });
     },
 
-    async remove(id, guard) {
+    async remove(id, guard, only) {
       refuseReserved(id, "deleted");
       const headers = guardHeaders(guard);
-      return http.request<ThemeDeleted>("DELETE", path(id), headers ? { headers } : {});
+      return http.request<ThemeDeleted>("DELETE", only?.draft ? `${path(id)}?draft` : path(id), headers ? { headers } : {});
     },
 
     pick(choice, versions) {

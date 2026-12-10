@@ -110,7 +110,7 @@ test("Undo in one step restores a per-mode pick", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   expect(themes.picks).toHaveLength(2);
-  expect(themes.picks.at(-1)).toEqual({ version: 1, light: "linen", dark: "quay-night" });
+  expect(themes.picks.at(-1)).toEqual({ version: 1, light: "linen", dark: "quay-night", versions: { "quay-night": "v0" } });
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-light", "linen");
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
   await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();

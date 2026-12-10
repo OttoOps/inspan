@@ -2,4 +2,4 @@
 import type { ActiveTheme } from "./ActiveTheme";
 import type { ThemePick } from "./ThemePick";
 
-export type ThemePicked = { pick: ThemePick | null, previous: ThemePick | null, active: ActiveTheme, rev: string | null, };
+export type ThemePicked = { pick: ThemePick | null, previous: ThemePick | null, previousVersions?: { [key in string]: string }, active: ActiveTheme, rev: string | null, };
