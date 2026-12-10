@@ -517,7 +517,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
             let m = &pool.members[i];
             skipped.push(Skipped {
                 instance_id: m.instance_id.clone(),
-                reason: format!("held at its {}% reserve until every other member is out", reserve(m)),
+                reason: format!("held: no usage reading, reserve {}%", reserve(m)),
             });
         }
     }

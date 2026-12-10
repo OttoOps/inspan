@@ -254,15 +254,18 @@ parent and a child, and the service keeps every link and message in its store.
   `strategy`, `error`, `warnings` and `members`. `since` is `null` for
   `all`, and `source` names where the ticket model came from.
   - **`mode: "pool"`.** Each member carries what `wf.pools()` reports, plus
-    `status`: `ready`, `reserve` when it is held at its reserve, `limited`,
-    `disabled` when it cannot run, or `unknown` when T3 did not answer. It
+    `status`: `ready`, `reserve` when a usage reading is at or below its
+    reserve, `unread` when it has a reserve but no usage reading, so the
+    reserve keeps it for last-resort picks, `limited`, `disabled`
+    when it cannot run, or `unknown` when T3 did not answer. A `reserve` or
+    `unread` member's `reason` says why it is held. It
     also carries `picks` in the window, `share` and `weightShare`.
     `shareBasis` says what `share` counts: `picks`, the fraction of every
     pick in the window, former members' picks included, or `weight`, the
     configured weight when the window has no picks. A member's `reasons`
     counts its picks by kind, which is `weighted`, `priority`, `cheapest`,
     `last-resort` or `moved`. Its `skips` counts the window's picks that
-    passed it over, by kind: `limited`, `reserve`, `disabled`,
+    passed it over, by kind: `limited`, `reserve`, `unread`, `disabled`,
     `constrained`, `missing-model`, `missing-effort` or `other`. At the top
     level, `picks` and `reasons` cover every pick in the window, `series`
     splits the window into 24 buckets of picks per member, `recent` lists

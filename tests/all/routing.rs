@@ -143,12 +143,75 @@ async fn picks_of_a_member_no_longer_in_the_pool_still_count_toward_shares() {
 async fn usage_stats_marks_a_reserve_member_and_a_member_that_cannot_run() {
     let h = pooled(json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b", "reserve": 20},
                           {"instanceId": "claude-off"}]));
+    let u = Arc::new(FakeUsage::default());
+    u.set("claude-b", 12.0, Some(RESET));
+    h.app.wf.set_usage_source(Some(u.clone()));
     let v = stats(&h, "").await;
     assert_eq!(member(&v, "claude-a")["status"], "ready");
     assert_eq!(member(&v, "claude-b")["status"], "reserve");
+    assert_eq!(member(&v, "claude-b")["reason"], "held at its 20% reserve with 12% left");
+    u.set("claude-b", 0.003, Some(RESET));
+    let low = stats(&h, "").await;
+    assert_eq!(member(&low, "claude-b")["reason"], "held at its 20% reserve with <0.01% left");
     assert_eq!(member(&v, "claude-off")["status"], "disabled");
     assert_eq!(member(&v, "claude-off")["reason"], "disabled");
     assert_eq!(member(&v, "claude-a")["share"], json!(0.333));
+}
+
+#[tokio::test]
+async fn usage_stats_reports_a_reserved_member_without_a_reading_as_unread() {
+    let h = pooled(json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b", "reserve": 20},
+                          {"instanceId": "claude-c", "reserve": 0}]));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[OPUS]),
+        provider("claude-b", "claudeAgent", &[OPUS]),
+        provider("claude-c", "claudeAgent", &[OPUS]),
+    ]);
+    let u = Arc::new(FakeUsage::default());
+    u.set("claude-a", 50.0, Some(RESET));
+    u.set_unread("claude-b", "the OAuth token has expired");
+    h.app.wf.set_usage_source(Some(u));
+    launch(&h, 1).await;
+    let v = stats(&h, "").await;
+    let b = member(&v, "claude-b");
+    assert_eq!(
+        (b["status"].clone(), b["state"].clone(), b["usageLeft"].clone()),
+        (json!("unread"), json!("ready"), Value::Null)
+    );
+    assert_eq!(b["reason"], "no usage reading, so its 20% reserve keeps it for last-resort picks");
+    assert_eq!(b["skips"], json!({"unread": 1}));
+    assert_eq!(
+        (member(&v, "claude-c")["status"].clone(), member(&v, "claude-c")["reason"].clone()),
+        (json!("ready"), Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn usage_stats_counts_kept_skips_from_before_the_unread_reason_as_unread() {
+    let h = pooled(json!([{"instanceId": "claude-a"}, {"instanceId": "claude-b", "reserve": 20}]));
+    let skipped = [
+        "held at its 20% reserve until every other member is out",
+        "held: no usage reading, reserve 20%",
+        "held at its 20% reserve with 12% left",
+        "constrained: the account must hold its 20% reserve until every other member is out",
+    ];
+    for why in skipped {
+        let p = PickRecord {
+            pool: "opus".into(),
+            instance_id: "claude-a".into(),
+            model: OPUS.into(),
+            strategy: "weighted".into(),
+            reason: "weighted".into(),
+            skipped: json!([{"instanceId": "claude-b", "reason": why}]),
+            at: T0.into(),
+            handle: None,
+            thread: None,
+            moved_from: None,
+        };
+        h.app.store.pick_add(&p, &Default::default()).unwrap();
+    }
+    let v = stats(&h, "").await;
+    assert_eq!(member(&v, "claude-b")["skips"], json!({"unread": 2, "reserve": 1, "constrained": 1}));
 }
 
 #[tokio::test]

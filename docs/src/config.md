@@ -786,7 +786,9 @@ error, that member reports no usage for the next 5 minutes, and the service
 logs a warning that says why. It logs that warning once, and again only when
 the reason changes, so a pick or a board refresh does not repeat it. For a
 member with a reserve, the warning also says that the reserve holds the member
-until every other member is out. When a reading comes back, the service logs
+until every other member is out, and the board's
+[Launch routing](board.md#launch-routing) shows it as usage unknown, held,
+not at reserve. When a reading comes back, the service logs
 that once too. An expired token comes
 back once Claude Code runs on that account again.
 
