@@ -577,7 +577,7 @@ describe("WorkflowSlots", () => {
 
     it("removes the user's override, and reloads after a stale revision", async () => {
       const clear = vi.fn(async () => {
-        throw new ApiError("http", "the workflow config changed since Settings loaded it, so the override was not saved; check the reloaded overrides and try again", 409);
+        throw new ApiError("http", "the workflow config changed since Settings loaded it, so nothing was saved; check the reloaded settings and try again", 409);
       });
       const read = vi.fn(async () => ovView(SAVED));
       const { user } = await setup({ workflow: read, clearRepoOverride: clear });

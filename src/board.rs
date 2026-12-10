@@ -6761,6 +6761,7 @@ impl Wf {
         let folders = self.base_folders()?;
         let source = folders.user_config();
         let path = crate::steps::real(&folders.config);
+        let read = workflow_digest(std::fs::read(&source).ok().as_deref());
         let mut merged = slots::load_user_config(&source).map_err(|e| anyhow!("{e}"))?;
         if let Some(v) = merged.get("version")
             && v.as_u64() != Some(slots::CONFIG_VERSION)
@@ -6795,6 +6796,9 @@ impl Wf {
         }
         let mut text = serde_json::to_string_pretty(&Value::Object(cfg))?;
         text.push('\n');
+        if workflow_digest(std::fs::read(&source).ok().as_deref()) != read {
+            return Err(crate::board_workflow::StaleRev.into());
+        }
         crate::skills::write_atomic(&path, text.as_bytes())?;
         self.models_rev.fetch_add(1, Ordering::AcqRel);
         *self.workflow_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(workflow_digest(Some(text.as_bytes())));

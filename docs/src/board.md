@@ -3349,7 +3349,9 @@ replaces a `models` value that is not an object, and its `DELETE` removes one. `
 and the optional `session` is the `modelsSession` it read with it. When another
 write has moved `modelsRev` since, `workflow.json` changed outside the board, or
 `session` names an earlier run of the service, the route answers 409 and writes
-nothing. A repository that is not `owner/name` or `host/path`, an unknown slot,
+nothing. Every workflow route, the global slot routes included, also answers 409
+and writes nothing when `workflow.json` changes while the route checks the
+write. A repository that is not `owner/name` or `host/path`, an unknown slot,
 a body with another key, a `PUT` with no `value`, or a value the checks refuse
 is a 400 that writes nothing. The whole-file check refuses only problems the
 write adds, so one broken entry can be fixed while another stays broken. A
