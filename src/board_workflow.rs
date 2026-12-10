@@ -204,8 +204,8 @@ fn layer_of(source: &str) -> Option<&'static str> {
     }
 }
 
-fn user_repo_value(user: &Map<String, Value>, r: &Resolved, slot: &str) -> Value {
-    let Some((_, entry)) = r.user_repo.as_deref().and_then(|key| slots::user_repo_entry(user, key)) else {
+fn user_repo_value(r: &Resolved, slot: &str) -> Value {
+    let Some(entry) = &r.user_repo_entry else {
         return Value::Null;
     };
     match slot {
@@ -217,17 +217,37 @@ fn user_repo_value(user: &Map<String, Value>, r: &Resolved, slot: &str) -> Value
     .unwrap_or(Value::Null)
 }
 
-fn override_entry(user: &Map<String, Value>, r: &Resolved, slot: &str, source: &str, line: String) -> Option<Value> {
+fn override_entry(r: &Resolved, slot: &str, source: &str, line: String) -> Option<Value> {
     let layer = layer_of(source)?;
     let mut e = json!({"slot": slot, "source": source, "layer": layer, "line": line});
     if layer == "user" {
         e["key"] = json!(r.user_repo);
-        e["value"] = user_repo_value(user, r, slot);
+        e["value"] = user_repo_value(r, slot);
     }
     Some(e)
 }
 
-fn repo_entries(user: &Map<String, Value>, r: &Resolved) -> Vec<Value> {
+fn user_repos(raw: &Map<String, Value>) -> Vec<Value> {
+    let Some(repos) = raw.get(slots::USER_REPOS_KEY).and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    repos.iter().map(|(key, value)| json!({"key": key, "value": value})).collect()
+}
+
+fn slot_entries(r: &Resolved) -> Vec<Value> {
+    let mut out = Vec::new();
+    let eff = effective(r);
+    for slot in WORKFLOW_SLOTS {
+        let source = eff[*slot]["source"].as_str().unwrap_or_default();
+        out.extend(override_entry(r, slot, source, slots::slot_line(&eff, slot).join("; ")));
+        if *slot == "review" {
+            out.extend(override_entry(r, REVIEW_ARGS_SLOT, source, args_line(&eff["review"])));
+        }
+    }
+    out
+}
+
+fn repo_entries(r: &Resolved) -> Vec<Value> {
     let mut out = Vec::new();
     for p in &r.repo_problems {
         let slot = problem_slot(p);
@@ -237,14 +257,19 @@ fn repo_entries(user: &Map<String, Value>, r: &Resolved) -> Vec<Value> {
             out.push(json!({"slot": slot, "source": "AGENTS.md", "layer": "repo", "error": p}));
         }
     }
-    let eff = effective(r);
-    for slot in WORKFLOW_SLOTS {
-        let source = eff[*slot]["source"].as_str().unwrap_or_default();
-        out.extend(override_entry(user, r, slot, source, slots::slot_line(&eff, slot).join("; ")));
-        if *slot == "review" {
-            out.extend(override_entry(user, r, REVIEW_ARGS_SLOT, source, args_line(&eff["review"])));
-        }
-    }
+    let top = slot_entries(r);
+    let shadowed = r
+        .beneath
+        .as_deref()
+        .map(slot_entries)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e["layer"] == "repo" && top.iter().any(|t| t["slot"] == e["slot"] && t["layer"] == "user"));
+    out.extend(shadowed.map(|mut e| {
+        e["shadowed"] = json!(true);
+        e
+    }));
+    out.extend(top);
     out
 }
 
@@ -341,11 +366,21 @@ impl Wf {
             let pid = p["id"].as_str().unwrap_or_default().to_string();
             let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
             let Ok(r) = self.resolve_project_slots(Some(root)).await else { continue };
-            let mut entries = repo_entries(&raw, &r);
+            let mut entries = repo_entries(&r);
             let source = reviewer_source(&r).to_string();
+            if layer_of(&source) == Some("user")
+                && let Some(below) = r.beneath.as_deref()
+                && layer_of(reviewer_source(below)) == Some("repo")
+            {
+                let (_, line) = self.reviewer_view(below).await;
+                entries.extend(override_entry(below, REVIEWER_SLOT, reviewer_source(below), line).map(|mut e| {
+                    e["shadowed"] = json!(true);
+                    e
+                }));
+            }
             if layer_of(&source).is_some() {
                 let (_, line) = self.reviewer_view(&r).await;
-                entries.extend(override_entry(&raw, &r, REVIEWER_SLOT, &source, line));
+                entries.extend(override_entry(&r, REVIEWER_SLOT, &source, line));
             }
             if entries.is_empty() {
                 continue;
@@ -366,6 +401,8 @@ impl Wf {
                 e["slot"].as_str().and_then(|s| VIEW_ORDER.iter().position(|x| *x == s)).unwrap_or(usize::MAX),
             )
         });
+        let (shadowed, overrides): (Vec<Value>, Vec<Value>) =
+            overrides.into_iter().partition(|e| e["shadowed"] == true);
 
         Ok(json!({
             "configPath": folders.config.to_string_lossy(),
@@ -374,6 +411,8 @@ impl Wf {
             "slots": slots_out,
             "skills": skill_list(&skills),
             "repoOverrides": overrides,
+            "shadowedOverrides": shadowed,
+            "userRepos": user_repos(&raw),
             "projectsError": projects_err,
             "modelsRev": rev,
             "modelsSession": self.models_session,

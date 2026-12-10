@@ -278,7 +278,7 @@ pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
         }
     };
     for (role, m) in eff["models"].as_object().into_iter().flatten() {
-        check(format!("model {role}"), m);
+        check(slots::where_set(eff, &m["source"], format!("model {role}")), m);
     }
     for p in eff["profiles"].as_array().into_iter().flatten() {
         let name = p["name"].as_str().unwrap_or_default();

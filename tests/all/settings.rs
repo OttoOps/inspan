@@ -648,6 +648,26 @@ async fn a_pool_rename_moves_its_board_and_workflow_references_in_one_save() {
 }
 
 #[tokio::test]
+async fn a_pool_rename_moves_the_references_in_repo_overrides_too() {
+    let b = Board::start(H::new()).await;
+    b.write(&json!({"pools": {"opus": opus_pool()}}).to_string());
+    let revision = b.settings().await["revision"].clone();
+    b.h.fake.set_providers(vec![provider("claude-a", "claudeAgent", &["claude-opus-5-5"])]);
+    let path = workflow_config(&b);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        json!({"version": 1, "repos": {"acme/widgets": {"models": {"ticket": {"pool": "opus"}}}}}).to_string(),
+    )
+    .unwrap();
+    let file = json!({"pools": {"fast": opus_pool()}});
+    let (status, body) = b.put(&json!({"revision": revision, "file": file, "renames": {"opus": "fast"}})).await;
+    assert_eq!(status, 200, "{body}");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["repos"]["acme/widgets"]["models"]["ticket"], json!({"pool": "fast"}));
+}
+
+#[tokio::test]
 async fn a_rename_the_file_does_not_hold_is_refused() {
     let b = Board::start(H::new()).await;
     b.h.fake.set_providers(vec![provider("claude-a", "claudeAgent", &["claude-opus-5-5"])]);

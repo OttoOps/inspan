@@ -719,6 +719,23 @@ fn write_merges_into_the_current_config_and_unsets() {
 }
 
 #[test]
+fn write_merges_repo_overrides_by_repository_and_unsets_one() {
+    let s = SetupEnv::new();
+    s.write_config(
+        &json!({"version": 1, "repos": {"acme/widgets": {"passes": ["pr"]}, "acme/gadgets": {"review": null}}}),
+    );
+    s.write_ok(&json!({"repos": {"Acme/Widgets": {"passes": []}, "acme/tools": {"review": null}}}), &["--no-t3"]);
+    assert_eq!(
+        s.saved()["repos"],
+        json!({"acme/gadgets": {"review": null}, "Acme/Widgets": {"passes": []}, "acme/tools": {"review": null}})
+    );
+    s.write_ok(&json!({"repos": {"acme/tools": null}}), &["--no-t3", "--unset", "repos.acme/gadgets"]);
+    assert_eq!(s.saved()["repos"], json!({"Acme/Widgets": {"passes": []}}));
+    s.write_ok(&json!({}), &["--no-t3", "--unset", "repos"]);
+    assert!(s.saved().get("repos").is_none());
+}
+
+#[test]
 fn write_unset_rejects_a_target_that_is_not_a_slot_or_model_role() {
     let s = SetupEnv::new();
     s.write_config(&json!({"version": 1, "passes": ["pr"]}));

@@ -1765,6 +1765,25 @@ async fn each_layer_beats_the_one_below_and_a_user_repo_override_beats_them_all(
 }
 
 #[tokio::test]
+async fn a_repo_on_another_host_needs_its_host_in_the_key() {
+    let s = S::new("claude-2");
+    if !set_origin(&s.repo, "git@gitlab.example.com:acme/widgets.git") {
+        return;
+    }
+    let mine = s.home.join(".claude-2");
+    for name in ["pr", "unslop"] {
+        skill(&mine.join("skills"), name, false);
+    }
+    s.config(json!({"repos": {"acme/widgets": {"review": "pr"}}}));
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert!(all.get("userRepo").is_none(), "a GitHub-style key does not reach a GitLab repo: {all}");
+    s.config(json!({"repos": {"gitlab.example.com/acme/widgets": {"review": "pr"}}}));
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(all["userRepo"], "gitlab.example.com/acme/widgets", "{all}");
+    assert_eq!(source_of(&all, "review"), "user repo override");
+}
+
+#[tokio::test]
 async fn a_user_repo_overrides_profiles_and_routes_come_first() {
     let s = S::new("claude-2");
     if !set_origin(&s.repo, "https://github.com/acme/widgets") {
@@ -1832,6 +1851,15 @@ fn the_cli_names_the_user_repo_override_and_doctor_checks_it_by_path() {
     let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["settings"]["review"]["source"], "user repo override", "{v}");
+
+    std::fs::write(&cfg, json!({"repos": {"acme/widgets": {"passes": ["gone"]}}}).to_string()).unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems.iter().any(|p| p.starts_with("passes[0] in repos[\"acme/widgets\"]: skill gone no longer resolves")),
+        "{problems:?}"
+    );
 
     std::fs::write(
         &cfg,

@@ -6890,6 +6890,26 @@ async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value
     assert_eq!(of("reviewArgs")["line"], "args: rounds=2");
     assert_eq!(of("reviewer")["value"], json!({"pool": "opus"}));
     assert_eq!(view["slots"]["reviewArgs"]["value"], "rounds=4", "the override stays out of the user view");
+    assert_eq!(
+        view["userRepos"],
+        json!([{"key": "Acme/Widgets", "value": {
+            "review": {"skill": "sol-loop", "args": "rounds=2"},
+            "models": {"reviewer": {"pool": "opus"}}
+        }}])
+    );
+
+    std::fs::write(widgets.join(".inspan.json"), r#"{"version": 1, "review": {"skill": "pr", "args": "rounds=1"}}"#)
+        .unwrap();
+    let view = s.get("/api/settings/workflow").await;
+    let rows: Vec<&Value> =
+        view["repoOverrides"].as_array().unwrap().iter().filter(|o| o["slot"] == "review").collect();
+    assert_eq!(rows.len(), 1, "only the winning row is an override: {view}");
+    assert_eq!(rows[0]["layer"], "user");
+    let hidden: Vec<&Value> =
+        view["shadowedOverrides"].as_array().unwrap().iter().filter(|o| o["slot"] == "review").collect();
+    assert_eq!(hidden.len(), 1, "{view}");
+    assert_eq!((hidden[0]["layer"].as_str(), hidden[0]["source"].as_str()), (Some("repo"), Some(".inspan.json")));
+    assert_eq!((hidden[0]["title"].as_str(), hidden[0]["shadowed"].as_bool()), (Some("p-widgets"), Some(true)));
 }
 
 #[tokio::test]
