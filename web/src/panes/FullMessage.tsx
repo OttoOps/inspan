@@ -367,7 +367,7 @@ const usable = (el: HTMLElement | null): el is HTMLElement => !!el?.isConnected 
 function press(tile: HTMLElement, key: string, n: number, option: string): boolean {
   if (tile.closest<HTMLElement>(".nc-item")?.dataset.key !== key) return false;
   const btn = tile.querySelector<HTMLButtonElement>(`button[data-opt="${n}"]`);
-  if (!btn || btn.title !== option) return false;
+  if (!btn || btn.dataset.answer !== option) return false;
   btn.focus();
   btn.click();
   return true;

@@ -8,7 +8,7 @@ const EDGE = 8;
 const LEAVE_MS = 150;
 const SCROLL_STEP = 40;
 
-function focusVisible(el: HTMLElement): boolean {
+export function focusVisible(el: HTMLElement): boolean {
   try {
     return el.matches(":focus-visible");
   } catch {
@@ -16,7 +16,7 @@ function focusVisible(el: HTMLElement): boolean {
   }
 }
 
-function tapped(e: MouseEvent<HTMLButtonElement>, lastDown: string | null): boolean {
+export function tapped(e: MouseEvent<HTMLElement>, lastDown: string | null): boolean {
   if (e.detail === 0) return false;
   const kind = (e.nativeEvent as Partial<globalThis.PointerEvent>).pointerType;
   return kind ? kind === "touch" : lastDown === "touch";
