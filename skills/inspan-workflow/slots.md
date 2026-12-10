@@ -172,10 +172,11 @@ passes together, so a worker and its reviewer stay on different providers.
   `delivery` steps. The first route whose globs match one of the call's
   `files` picks its profile.
 - **Layers.** `profiles` and `routes` live in the JSON files only, never in
-  the `AGENTS.md` block. Profiles merge across the user `workflow.json` and
-  the repo's `.inspan.json` by name, ignoring case, then slot by slot.
-  Routes from `.inspan.json` come before the user's, and a repo route can
-  name a profile only the user file defines. Put the portable intent, such
+  the `AGENTS.md` block. Profiles merge across the user `workflow.json`,
+  the repo's `.inspan.json` and the user's override for the repo by name,
+  ignoring case, then slot by slot. Routes from the user's override for the
+  repo come first, then those from `.inspan.json`, then the user's, and a
+  route can name a profile another layer defines. Put the portable intent, such
   as `review.args`, `passes` and `routes`, in `.inspan.json`, and the
   machine-specific models and pools in the user `workflow.json`.
 
@@ -213,6 +214,34 @@ Settings layer slot by slot, highest precedence wins:
 4. The repository's root `.inspan.json` (same JSON schema as the user
    config, without per-machine `steps` or `writtenBy`; written with
    `inspan setup write --repo-config`).
+5. A per-repository override in the user config: an entry under `repos` in
+   `workflow.json`, keyed by the path of the repository's `origin` remote
+   (`owner/name` on GitHub, the full project path on GitLab), matched
+   ignoring case. An entry takes the slot keys `review`, `passes`,
+   `credentials`, `delivery`, `models`, `profiles` and `routes`, with the
+   same schema and checks as `.inspan.json`. It lets you change a slot for
+   one repository without editing a file that repository commits.
+
+```json
+{
+  "version": 1,
+  "review": "review-loop",
+  "repos": {
+    "acme/widgets": {
+      "review": {"skill": "sol-loop", "args": "rounds=2"},
+      "models": {"worker": {"pool": "opus"}}
+    }
+  }
+}
+```
+
+A repository with no `origin` remote, or one no entry names, gets no
+override. `wf.slots` names the matched entry as `userRepo`, a value it sets
+reports `source: "user repo override"`, and `inspan doctor` reports a bad
+entry by its path, such as `workflow.json.repos["acme/widgets"].passes`.
+Like any other problem in `workflow.json`, a bad entry sets aside the whole
+user config until it is fixed. `repos` in a repository's own `.inspan.json`
+is a problem.
 
 Older installs keep the user config at `~/.config/t3-workflow/config.json`
 and a repository's settings in `.t3-workflow.json`. Each is read while its
