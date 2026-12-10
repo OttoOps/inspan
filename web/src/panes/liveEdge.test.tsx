@@ -109,6 +109,30 @@ describe("usePaneHold", () => {
     expect(held()).toBe("false");
   });
 
+  it("lets go when the pointer moves under a toast past the part of the pane its scroller clips", async () => {
+    render(
+      <>
+        <div data-testid="frame" style={{ overflow: "auto" }}>
+          <Pane />
+        </div>
+        <div className="done-dock">
+          <p data-testid="toast">Done</p>
+        </div>
+      </>,
+    );
+    const body = screen.getByTestId("body");
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 400 }));
+    vi.spyOn(screen.getByTestId("frame"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 100, height: 120 }));
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    fireEvent.pointerLeave(body, { pointerType: "mouse", relatedTarget: screen.getByTestId("toast") });
+    fireEvent.pointerMove(document, { clientX: 50, clientY: 100 });
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+    fireEvent.pointerMove(document, { clientX: 50, clientY: 200 });
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
   it("keeps the hold when the pointer comes back inside the idle second", async () => {
     render(<Pane />);
     const body = screen.getByTestId("body");
