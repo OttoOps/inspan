@@ -6,14 +6,14 @@ import { themeEntries } from "./picker";
 import { NAME_MAX, type ThemeFile } from "./schema";
 
 const NIGHT: ThemeFile = { version: 1, name: "Quay Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" };
-const STORED = { id: "quay-night", name: NIGHT.name, file: NIGHT, updatedAt: "2026-12-01T00:00:00Z" };
+const STORED = { id: "quay-night", name: NIGHT.name, file: NIGHT, updatedAt: "2026-12-01T00:00:00Z", version: "v1" };
 
 const entry = (key: string) => themeEntries("dispatch", [STORED]).find((e) => e.key === key)!;
 
 describe("theme editor drafts", () => {
   it("edits a library theme in place under its own id", () => {
     const target = editTarget(entry("theme:quay-night"), "light");
-    expect(target).toEqual({ id: "quay-night", baseName: "Quay Night", file: NIGHT });
+    expect(target).toEqual({ id: "quay-night", version: "v1", baseName: "Quay Night", file: NIGHT, seeded: false });
   });
 
   it("copies a curated built-in under a new name and never its id", () => {
@@ -82,8 +82,16 @@ describe("theme editor drafts", () => {
     const check = checkDraft(light);
     expect(check.theme).toBeNull();
     expect(check.problems).toContainEqual({ path: "variants.light.canvas", message: "reads as dark, but this is the light variant" });
-    expect(fieldPath(light, "light", "canvas")).toBe("variants.light.canvas");
-    expect(fieldPath(light, "dark", "text-3")).toBe("colors.text-3");
+    expect(fieldPath(light, "light", "canvas", "seed")).toBe("variants.light.canvas");
+    expect(fieldPath(light, "dark", "text-3", "role")).toBe("colors.text-3");
+    expect(fieldPath(light, "dark", "canvas", "role")).toBe("colors.canvas");
+  });
+
+  it("still resolves the colors to preview while only the name is refused", () => {
+    const check = checkDraft({ ...NIGHT, name: "" });
+    expect(check.file).toBeNull();
+    expect(check.problems.map((p) => p.path)).toEqual(["name"]);
+    expect(check.theme?.dark.canvas).toBe(NIGHT.canvas);
   });
 
   it("gives a new theme a free id from its name", () => {

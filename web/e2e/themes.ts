@@ -29,7 +29,10 @@ export class FakeThemes {
   saves: { id: string; file: unknown }[] = [];
   removes: string[] = [];
   library = new Map<string, ThemeFile>([["quay-night", QUAY]]);
+  versions = new Map<string, string>([["quay-night", "v0"]]);
+  guards: { method: string; id: string; ifMatch: string | null; ifNoneMatch: string | null }[] = [];
   private edits = 0;
+  private writes = 0;
 
   constructor(public pick: Pick) {}
 
@@ -58,7 +61,7 @@ export class FakeThemes {
   }
 
   stored() {
-    return [...this.library].map(([id, file]) => ({ id, name: file.name, file, updatedAt: "2026-12-01T00:00:00Z" }));
+    return [...this.library].map(([id, file]) => ({ id, name: file.name, file, updatedAt: "2026-12-01T00:00:00Z", version: this.versions.get(id) ?? "v0" }));
   }
 
   async serve(page: Page): Promise<void> {
@@ -93,12 +96,19 @@ export class FakeThemes {
   private async theme(route: Route): Promise<void> {
     const request = route.request();
     const id = decodeURIComponent(new URL(request.url()).pathname.split("/").at(-1)!);
+    const headers = request.headers();
+    const ifMatch = headers["if-match"] ?? null;
+    const ifNoneMatch = headers["if-none-match"] ?? null;
+    this.guards.push({ method: request.method(), id, ifMatch, ifNoneMatch });
+    const stale = (ifNoneMatch === "*" && this.library.has(id)) || (ifMatch !== null && ifMatch !== `"${this.versions.get(id)}"`);
+    if (stale) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was read; reload the themes and try again` } });
     if (request.method() === "DELETE") {
       this.removes.push(id);
       if (this.pick?.light === id || this.pick?.dark === id) {
         return route.fulfill({ status: 400, json: { error: `"${id}" is the board's picked theme; pick another theme before deleting it` } });
       }
       this.library.delete(id);
+      this.versions.delete(id);
       return route.fulfill({ status: 200, json: { deleted: id, active: this.active(), rev: this.rev() } });
     }
     const file = request.postDataJSON() as ThemeFile;
@@ -110,10 +120,13 @@ export class FakeThemes {
     }
     const created = !this.library.has(id);
     this.library.set(id, check.file);
+    this.writes += 1;
+    const version = `w${this.writes}`;
+    this.versions.set(id, version);
     if (this.pick?.light === id || this.pick?.dark === id) this.edits += 1;
     await route.fulfill({
       status: created ? 201 : 200,
-      json: { theme: { id, name: check.file.name, file: check.file, updatedAt: "2026-12-09T00:00:00Z" }, active: this.active(), rev: this.rev() },
+      json: { theme: { id, name: check.file.name, file: check.file, updatedAt: "2026-12-09T00:00:00Z", version }, active: this.active(), rev: this.rev() },
     });
   }
 

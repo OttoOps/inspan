@@ -1,5 +1,5 @@
-.pop.tp-pop.te { width: 380px; grid-template-rows: auto minmax(0, 1fr) auto; }
-.te-head { display: grid; gap: 2px; padding: 2px 2px 0; }
+.pop.tp-pop.te { width: 380px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
+.te-head { display: grid; gap: 2px; min-width: 0; padding: 2px 2px 0; overflow-wrap: anywhere; }
 .te-title { margin: 0; font: 700 14px/20px var(--sans); color: var(--fg); }
 .te-sub { color: var(--fg-2); font-size: 12.5px; line-height: 18px; }
 .te-body { display: grid; align-content: start; gap: var(--sp-md); min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }

@@ -169,6 +169,7 @@ test("edits the picked library theme in place and repaints it, and Undo saves th
   await page.getByRole("status").filter({ hasText: "Theme: Quay Night, saved to your themes." }).getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   expect(themes.saves.at(-1)).toEqual({ id: "quay-night", file: QUAY });
+  expect(themes.guards.map((g) => g.ifMatch)).toEqual(['"v0"', '"w1"']);
   await expect(body(page)).toHaveCSS("background-color", rgb(QUAY.canvas));
 });
 
@@ -198,6 +199,11 @@ test("shows the refusal to delete the picked theme, deletes one that is not pick
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   expect(themes.saves).toEqual([{ id: "quay-night", file: QUAY }]);
+  expect(themes.guards.map((g) => [g.method, g.ifMatch, g.ifNoneMatch])).toEqual([
+    ["DELETE", '"v0"', null],
+    ["DELETE", '"v0"', null],
+    ["PUT", null, "*"],
+  ]);
   await page.keyboard.press("Shift+T");
   await expect(page.getByRole("dialog", { name: "Themes" }).getByRole("option", { name: QUAY.name })).toBeVisible();
 });
@@ -216,4 +222,14 @@ test("exports the draft as its JSON file from the page", async ({ page }) => {
   expect(JSON.parse(text)).toEqual({ ...builtinTheme("linen")!.file, name: "Linen Harbor", source: { kind: "custom" } });
   expect(requests.filter((u) => !u.startsWith("blob:") && new URL(u).origin !== new URL(page.url()).origin)).toEqual([]);
   expect(await csp()).toEqual([]);
+});
+
+test("keeps a theme with a long unbroken name inside the screen", async ({ page }) => {
+  const { themes } = await openBoard(page, null);
+  const name = "W".repeat(48);
+  themes.library.set("wide", { ...QUAY, name });
+  const editor = await editorFor(page, "WWW", `Edit ${name}…`);
+  await fits(page, editor);
+  const box = (await editor.getByRole("heading").boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 });
