@@ -510,6 +510,11 @@ pub(crate) fn skill_refs(cfg: &Map<String, Value>) -> Vec<(String, String)> {
             refs.push(("delivery".into(), s.to_string()));
         }
     }
+    for (key, entry) in cfg.get(slots::USER_REPOS_KEY).and_then(Value::as_object).into_iter().flatten() {
+        let Some(entry) = entry.as_object() else { continue };
+        let at = format!("{}[{}]", slots::USER_REPOS_KEY, Value::String(key.clone()));
+        refs.extend(skill_refs(entry).into_iter().map(|(inner, r)| (format!("{at}.{inner}"), r)));
+    }
     refs
 }
 
@@ -739,6 +744,11 @@ pub fn write_config(
         (new.get("profiles").and_then(Value::as_object), subset.get_mut("profiles"))
     {
         profiles.retain(|name, _| edited.keys().any(|e| e.eq_ignore_ascii_case(name)));
+    }
+    if let (Some(edited), Some(Value::Object(repos))) =
+        (new.get(slots::USER_REPOS_KEY).and_then(Value::as_object), subset.get_mut(slots::USER_REPOS_KEY))
+    {
+        repos.retain(|key, _| edited.keys().any(|e| e.eq_ignore_ascii_case(key)));
     }
     let changed: HashSet<(String, String)> = skill_refs(&subset).into_iter().collect();
     let mut warnings = Vec::new();
