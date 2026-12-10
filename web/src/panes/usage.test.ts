@@ -36,6 +36,20 @@ describe("launch routing usage", () => {
     expect(v.totals).toBe("4 picks in the last 24h · 2 by former members · 2 running");
   });
 
+  it("tells a member held for want of a usage reading from one at its reserve", () => {
+    const d = pool();
+    d.members = [
+      { instanceId: "claude-a", status: "unread", share: 0, picks: 0, reserve: 20, usageLeft: null, reason: "no usage reading, so its 20% reserve keeps it for last-resort picks", reasons: {}, skips: { unread: 3 } },
+      { instanceId: "claude-b", status: "reserve", share: 1, picks: 3, reserve: 20, usageLeft: 12, reason: "held at its 20% reserve with 12% left", reasons: { weighted: 3 }, skips: { reserve: 1 } },
+    ];
+    const [b, a] = usageView(d, null, labels).members;
+    expect(a!.facts).toBe("usage unknown, held · 0 picks");
+    expect(a!.why).toBe("no usage reading, so its 20% reserve keeps it for last-resort picks. skipped: usage unknown 3");
+    expect(a!.reserve).toBe(20);
+    expect(b!.facts).toBe("at reserve · 3 picks · 12% usage left");
+    expect(b!.why).toBe("held at its 20% reserve with 12% left. picked by weight 3. skipped: at reserve 1");
+  });
+
   it("leaves out member running counts when live routing is unknown", () => {
     const v = usageView(pool(), null, labels);
     expect(v.members[1]!.facts).toBe("limited · 1 pick");

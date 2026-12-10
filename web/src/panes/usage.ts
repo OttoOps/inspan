@@ -20,6 +20,7 @@ export const RP_PICK: Readonly<Record<string, string>> = {
 export const RP_SKIP: Readonly<Record<string, string>> = {
   limited: "limited",
   reserve: "at reserve",
+  unread: "usage unknown",
   disabled: "disabled",
   constrained: "constrained",
   "missing-model": "missing model",
@@ -97,6 +98,7 @@ export interface UsageMember {
   share: number | null;
   picks: number;
   running: number | null;
+  reserve: number | null;
   usageLeft: number | null;
   usageResets: string | null;
   limitedUntil: string | null;
@@ -207,6 +209,7 @@ function memberOf(v: JsonValue, pool: boolean, live: Running[] | null | undefine
     share,
     picks,
     running: run,
+    reserve: num(m.reserve),
     usageLeft,
     usageResets,
     limitedUntil: until || untilLocal ? hm(until, untilLocal) : null,
