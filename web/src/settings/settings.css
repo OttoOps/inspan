@@ -93,6 +93,8 @@
 .conf-input input[type="number"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .conf-unit { flex: none; }
 .conf-input > .conf-choice, .conf-input > .conf-checks { flex: 1 1 auto; }
+.conf-input.pref-appearance { flex-direction: column; align-items: stretch; }
+.pref-appearance > .pbtn { justify-self: start; align-self: flex-start; }
 .conf-choice { display: grid; gap: var(--sp-xs); min-width: 0; }
 .conf-field textarea { resize: vertical; min-height: 72px; font-family: var(--mono); font-size: 12px; line-height: 18px; }
 .conf-field textarea.conf-json { min-height: 200px; }

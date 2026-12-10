@@ -232,7 +232,6 @@ function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView
     },
     [storePrefs],
   );
-  const prefsControl = useMemo(() => ({ prefs, setPrefs }), [prefs, setPrefs]);
   const auth = useBoard((s) => s.auth);
   const bucket = useViewportBucket();
   const inspector = useInspector();
@@ -246,6 +245,18 @@ function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView
   const composer = useComposer();
   const showComposer = composer.show;
   const settings = useSettings();
+  const [themesNext, setThemesNext] = useState(false);
+  const closeSettings = settings.close;
+  const openThemes = useCallback(() => {
+    closeSettings();
+    setThemesNext(true);
+  }, [closeSettings]);
+  useEffect(() => {
+    if (!themesNext || settings.open) return;
+    setThemesNext(false);
+    setThemesOpen(true);
+  }, [themesNext, settings.open]);
+  const prefsControl = useMemo(() => ({ prefs, setPrefs, openThemes: themes ? openThemes : undefined }), [prefs, setPrefs, themes, openThemes]);
   const [alarm, setAlarm] = useState("");
   const offline = useBoard((s) => s.board !== null && s.connection !== "live");
   const cardCount = useBoard((s) => s.board?.cards.length ?? 0);

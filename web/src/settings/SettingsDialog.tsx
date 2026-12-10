@@ -5,6 +5,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { collectFields } from "./sections";
 import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
 import { FieldErrors } from "./fields";
+import { useOptionalPrefs } from "../theme/PrefsContext";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
@@ -47,6 +48,7 @@ export function SettingsDialog() {
   const confirmFrom = useRef<Element | null>(null);
   const browserFocus = useRef<string | null>(null);
   const refocus = useRef<string | null>(null);
+  const themesAfter = useRef(false);
   const [m] = useState(
     () =>
       new ConfModel({
@@ -214,7 +216,22 @@ export function SettingsDialog() {
     if (!active || active === document.body) focusNav();
   }, [notesKey]);
 
+  const prefsControl = useOptionalPrefs();
+  const openThemes = prefsControl?.openThemes;
+  const toThemes = openThemes
+    ? () => {
+        if (m.busy) return;
+        if (full && m.dirty()) {
+          ask(true);
+          themesAfter.current = true;
+          return;
+        }
+        openThemes();
+      }
+    : undefined;
+
   const ask = (on: boolean) => {
+    themesAfter.current = false;
     if (on) confirmFrom.current = document.activeElement;
     m.confirming = on;
     m.emit();
@@ -289,7 +306,7 @@ export function SettingsDialog() {
             }}
           >
             <h3 id="settings-browser-h">This browser</h3>
-            <BrowserPrefs />
+            <BrowserPrefs onThemes={toThemes} />
           </section>
         </div>
       </>
@@ -385,7 +402,7 @@ export function SettingsDialog() {
                   </>
                 ) : null}
                 {sec === "workflow" ? <div ref={hostFor(flowHome)} /> : null}
-                {sec === "browser" ? <BrowserPrefs /> : null}
+                {sec === "browser" ? <BrowserPrefs onThemes={toThemes} /> : null}
                 <div
                   key={m.builds[sec]}
                   className="conf-body"
@@ -423,7 +440,11 @@ export function SettingsDialog() {
               id="settings-drop"
               onClick={() => {
                 confirmFrom.current = null;
-                if (m.dropAndClose()) settings.close();
+                const then = themesAfter.current && openThemes;
+                themesAfter.current = false;
+                if (!m.dropAndClose()) return;
+                if (then) then();
+                else settings.close();
               }}
             >
               Discard and close
