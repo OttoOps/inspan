@@ -14,6 +14,7 @@ import {
   WF_TITLES,
   applySnapshot,
   asWorkflow,
+  busyFor,
   clearBlocked,
   currentLine,
   draftFrom,
@@ -35,6 +36,7 @@ import {
   setDeliveryForm,
   withDraft,
   type Drafts,
+  type ReviewArgsDraft,
   type WfEntry,
   type WfOption,
   type WfState,
@@ -160,7 +162,6 @@ function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: 
   if (!rows || !entry) return null;
   const msg = s.msg.reviewer;
   const errs = s.rowErr.reviewer ?? {};
-  const ovr = overridesFor(s.data, "reviewer");
   return (
     <div className="wf-sub" id="wf-sec-reviewer" role="group" aria-labelledby="wf-reviewer-h">
       <h4 id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
@@ -186,18 +187,7 @@ function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: 
           </button>
         </div>
       </div>
-      {ovr.length ? (
-        <div className="wf-ovr" id="wf-reviewer-ovr">
-          <p className="wf-meta">Repo overrides take precedence over the user setting above for those projects:</p>
-          <ul id="wf-reviewer-ovr-list">
-            {ovr.map((o, i) => (
-              <li key={i} className={o.bad ? "bad" : undefined}>
-                {o.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <Overrides slot="reviewer" s={s} />
       <div className="wf-acts">
         <button className="pbtn wf-go" type="button" id="wf-reviewer-save" disabled={saveBlocked(s, "reviewer")} onClick={save}>
           Save reviewer model
@@ -206,6 +196,101 @@ function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: 
           Clear
         </button>
         <span className="wf-msg" data-tone={msg?.tone} id="wf-reviewer-msg" aria-live="polite">
+          {msg ? msg.text : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Overrides({ slot, s }: { slot: WorkflowSlot; s: WfState }) {
+  const ovr = overridesFor(s.data, slot);
+  if (!ovr.length) return null;
+  return (
+    <div className="wf-ovr" id={`wf-${slot}-ovr`}>
+      <p className="wf-meta">Repo overrides take precedence over the user setting above for those projects:</p>
+      <ul id={`wf-${slot}-ovr-list`}>
+        {ovr.map((o, i) => (
+          <li key={i} className={o.bad ? "bad" : undefined}>
+            {o.text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ReviewArgs({ s, edit, save, clear }: { s: WfState; edit: Edit; save: () => void; clear: () => void }) {
+  const a = s.draft.reviewArgs;
+  const entry = s.data?.slots.reviewArgs;
+  if (!a || !entry) return null;
+  const msg = s.msg.reviewArgs;
+  const set = (patch: Partial<ReviewArgsDraft>) => edit("reviewArgs", (x) => ({ ...x, ...patch }));
+  const noSkill = !entry.skill;
+  const loop = a.form === "loop";
+  return (
+    <div className="wf-sub" id="wf-sec-reviewArgs" role="group" aria-labelledby="wf-reviewArgs-h">
+      <h4 id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
+      <p className="wf-meta">{WF_HELP.reviewArgs}</p>
+      {noSkill ? (
+        <p className="wf-meta" id="wf-reviewArgs-noskill">
+          The arguments are saved with the review skill in the user config, and it sets none. Choose a reviewer above and save it first.
+        </p>
+      ) : null}
+      <div className="wf-fields" inert={s.busy.reviewArgs ? true : undefined}>
+        {loop ? (
+          <div className="wf-grid">
+            <div className="wf-field">
+              <label htmlFor="wf-reviewArgs-rounds">Rounds</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                id="wf-reviewArgs-rounds"
+                placeholder="3"
+                autoComplete="off"
+                disabled={noSkill}
+                value={a.rounds}
+                onChange={(e) => set({ rounds: e.target.value })}
+              />
+            </div>
+            <div className="wf-field">
+              <label htmlFor="wf-reviewArgs-focus">Focus</label>
+              <input
+                type="text"
+                id="wf-reviewArgs-focus"
+                placeholder="None"
+                autoComplete="off"
+                disabled={noSkill}
+                value={a.focus}
+                onChange={(e) => set({ focus: e.target.value })}
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="wf-field">
+            <label htmlFor="wf-reviewArgs-raw">Arguments</label>
+            <textarea
+              className="mono wf-args"
+              id="wf-reviewArgs-raw"
+              rows={2}
+              spellCheck={false}
+              autoComplete="off"
+              disabled={noSkill}
+              value={a.raw}
+              onChange={(e) => set({ raw: e.target.value })}
+            />
+          </div>
+        )}
+      </div>
+      <Overrides slot="reviewArgs" s={s} />
+      <div className="wf-acts">
+        <button className="pbtn wf-go" type="button" id="wf-reviewArgs-save" disabled={noSkill || saveBlocked(s, "reviewArgs")} onClick={save}>
+          Save review arguments
+        </button>
+        <button className="pbtn" type="button" id="wf-reviewArgs-clear" aria-label="Clear review arguments" disabled={clearBlocked(s, "reviewArgs")} onClick={clear}>
+          Clear
+        </button>
+        <span className="wf-msg" data-tone={msg?.tone} id="wf-reviewArgs-msg" aria-live="polite">
           {msg ? msg.text : ""}
         </span>
       </div>
@@ -378,7 +463,6 @@ function Fields({ slot, s, edit }: { slot: WorkflowSlot; s: WfState; edit: Edit 
 
 function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot; s: WfState; edit: Edit; save: () => void; clear: () => void; children?: ReactNode }) {
   const msg = s.msg[slot];
-  const ovr = overridesFor(s.data, slot);
   const reviewer = slot === "review" ? s.data?.slots.reviewer : undefined;
   const shown = reviewer && !s.data?.slots.review?.off;
   return (
@@ -400,18 +484,7 @@ function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot;
       <div className="wf-fields" inert={s.busy[slot] ? true : undefined}>
         <Fields slot={slot} s={s} edit={edit} />
       </div>
-      {ovr.length ? (
-        <div className="wf-ovr" id={`wf-${slot}-ovr`}>
-          <p className="wf-meta">Repo overrides take precedence over the user setting above for those projects:</p>
-          <ul id={`wf-${slot}-ovr-list`}>
-            {ovr.map((o, i) => (
-              <li key={i} className={o.bad ? "bad" : undefined}>
-                {o.text}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <Overrides slot={slot} s={s} />
       <div className="wf-acts">
         <button className="pbtn wf-go" type="button" id={`wf-${slot}-save`} disabled={saveBlocked(s, slot)} onClick={save}>
           {`Save ${WF_TITLES[slot].toLowerCase()}`}
@@ -498,7 +571,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
 
   const write = async (slot: WorkflowSlot, method: "PUT" | "DELETE") => {
     const s = st.current;
-    if (s.busy[slot]) return;
+    if (busyFor(s, slot)) return;
     let value: JsonValue = null;
     if (method === "PUT") {
       const problem = draftProblem(slot, s.draft);
@@ -513,7 +586,12 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     const verb = method === "PUT" ? "saved" : "cleared";
     commit({ ...s, busy: { ...s.busy, [slot]: true }, msg: { ...s.msg, [slot]: { text: method === "PUT" ? "Saving..." : "Clearing..." } } });
     try {
-      const reply = method === "PUT" ? await store.settings.putWorkflowSlot(slot, value) : await store.settings.clearWorkflowSlot(slot);
+      const reply =
+        method === "PUT"
+          ? await store.settings.putWorkflowSlot(slot, value)
+          : slot === "reviewArgs"
+            ? await store.settings.putWorkflowSlot(slot, { skill: s.data?.slots.reviewArgs?.skill ?? "", args: null })
+            : await store.settings.clearWorkflowSlot(slot);
       const now = st.current;
       const kept = now.draft[slot] !== sent;
       const base: WfState = {
@@ -538,6 +616,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
         msg: { ...now.msg, [slot]: { text: message, tone: "bad" } },
       });
       announce(message, true);
+      void refresh();
     }
   };
 
@@ -549,7 +628,10 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     body = WF_SECTIONS.map((slot) => (
       <Section key={slot} slot={slot} s={view} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
         {slot === "review" && view.draft.review !== WF_NONE ? (
-          <ReviewerModels s={view} models={models} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+          <>
+            <ReviewerModels s={view} models={models} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+            <ReviewArgs s={view} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
+          </>
         ) : null}
       </Section>
     ));

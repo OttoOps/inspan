@@ -35,6 +35,7 @@ const WORKFLOW = {
       line: "model reviewer: unset (the review skill's own default) [default]",
       skillDefault: "gpt-6.2-sol effort high on codex",
     },
+    reviewArgs: { set: false, value: null, line: "args: none [user]", skill: "code-review" },
   },
   skills: [{ name: "code-review" }, { name: "sol-loop" }],
   repoOverrides: [],
@@ -129,6 +130,15 @@ test("saves a ticket model, a service setting and a workflow slot from Settings"
     method: "PUT",
     path: "/api/settings/workflow/reviewer",
     body: { value: [{ mode: "model", provider: "codex-a", model: "gpt-5", effort: "low" }] },
+  });
+
+  const args = review.getByRole("group", { name: "Review arguments" });
+  await args.getByRole("textbox", { name: "Arguments" }).fill("--strict");
+  await args.getByRole("button", { name: "Save review arguments" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/reviewArgs")).toEqual({
+    method: "PUT",
+    path: "/api/settings/workflow/reviewArgs",
+    body: { value: { skill: "code-review", args: "--strict" } },
   });
 
   await page.keyboard.press("Escape");

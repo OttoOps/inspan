@@ -784,7 +784,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config and the reviewer model `models.reviewer`, each with its own Save and Clear |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config the reviewer model `models.reviewer` and the review arguments `review.args`, each with its own Save and Clear |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
@@ -832,7 +832,7 @@ include them. A section's heading shows the slot in effect and its layer:
 
 | Section | Edits |
 |---|---|
-| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off. Below it, **Reviewer model** sets `models.reviewer` (see below). |
+| Review | `review`: one installed skill, or **None**, which saves `null` and turns the review off. Below it, **Reviewer model** sets `models.reviewer` and **Review arguments** sets `review.args` (see below). Clear also removes `review.args`. |
 | Passes | `passes`: an ordered list of installed skills. **Add pass**, **Up**, **Down** and **Remove** change the list, and an empty list turns passes off. |
 | Credential renewal | `credentials`: rows of a `match` pattern and the skill that renews it. Patterns use Rust regex syntax, so a pattern the checks refuse shows its error under its row. |
 | Delivery | `delivery`. **Mode** picks `merge`, or `tag-deploy` and its deploy skill. **Steps (JSON)** edits the whole block as JSON, for `steps` and `closeAfter`. A config that already uses `steps` or `closeAfter` opens in Steps. Switching from Mode to Steps fills in the steps that mode stands for. |
@@ -866,12 +866,32 @@ read from the bundled skill. The Review heading shows the reviewer in effect as
 project whose `.inspan.json` or `AGENTS.md` sets `models.reviewer` is listed
 under it, read-only.
 
+**Review arguments**, under Review, sets `review.args`, the arguments the
+worker passes to the review skill. With `review-loop` saved as the review
+skill, it shows **Rounds** and **Focus**, and saves them as
+`rounds=<n> focus=<text>`; rounds must be a whole number of 1 or more. Saved
+arguments that hold other keys, and any other review skill, open as one raw
+**Arguments** field. Save writes `review` as `{"skill": ..., "args": ...}`
+and Clear writes it back as the bare skill name, so neither changes the
+review skill. Saving the same review skill again keeps the arguments, and
+choosing a different one removes them, since they were written for the old
+skill. Arguments that span lines keep their line breaks; the browser's text
+field turns a `\r\n` line ending into `\n`. While Review or Review arguments
+is saving, the other one waits, and Save sends the skill the block shows: when
+the file names another skill by then (a save from another tab, or a reply
+that never arrived), the save or Clear is refused and the section reloads. The arguments go
+with a review skill saved in the user config, so the block asks you to save
+one first while Review is unset, and it hides while Review is **None**. A
+project whose `.inspan.json` or `AGENTS.md` sets `review` is listed under it
+with that file's arguments, or as review off, read-only.
+
 A save writes nothing and shows the checker's message when the value fails the
 workflow config checks: a pattern that is not a regular expression, a name
 that is not a skill name, `tag-deploy` with no deploy skill, or a `delivery`
 block that mixes `mode` or `skill` with `steps` or `closeAfter`. It also
 refuses a skill that is not installed, or a bare name that matches more than
-one installed skill. A project whose `AGENTS.md` or `.inspan.json` says
+one installed skill, except that a Review arguments save does not re-check the
+saved skill. A project whose `AGENTS.md` or `.inspan.json` says
 `tag-deploy` but names no deploy skill takes the skill from the user config,
 so a `delivery` change that would leave such a project with no deploy skill is
 refused too, and names the project. That way `inspan doctor` still passes after
@@ -2928,8 +2948,8 @@ changes the ticket launch model with `PUT /api/models/ticket`, which writes
 model with `PUT` and `DELETE /api/models/worker`.
 
 `/api/settings/workflow` reads and writes the `review`, `passes`,
-`credentials` and `delivery` slots and `models.reviewer` (as the slot
-`reviewer`) of the user workflow config for the
+`credentials` and `delivery` slots, `models.reviewer` (as the slot
+`reviewer`) and `review.args` (as the slot `reviewArgs`) of the user workflow config for the
 [Workflow](#settings) section, with the same access rules as
 `/api/settings`. `GET` returns these fields:
 
@@ -2937,14 +2957,24 @@ model with `PUT` and `DELETE /api/models/worker`.
 |---|---|
 | `configPath` | The user workflow config |
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
-| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode`. `reviewer` holds `models.reviewer` the same way, with `effective` as `wf.slots` reports `models.reviewer`, and `skillDefault`, `review-loop`'s built-in reviewer from the bundled skill, or `null` |
+| `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode`. `reviewer` holds `models.reviewer` the same way, with `effective` as `wf.slots` reports `models.reviewer`, and `skillDefault`, `review-loop`'s built-in reviewer from the bundled skill, or `null`. `reviewArgs` holds `review.args`: `set`, `value` (the args string or `null`), `effective` (`{args, source}` of the resolved review), `line` (`args: <args or none> [<source>]`, with ` (review off)` before the source when the user config sets `review` to `null`), and `skill`, the review skill the user config names, or `null` when it names none or turns review off |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
-| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. |
+| `repoOverrides` | Each project whose `AGENTS.md` or `.inspan.json` sets one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, line}`, or with `error` in place of `line` for a setting the checks refuse. `slot` is `null` for a problem with the whole `.inspan.json`. A project that sets `review` also gets a `reviewArgs` entry whose `line` is `args: <args or none>`, with ` (review off)` when it sets `review` to `null`. |
 | `projectsError` | Why T3 could not list projects, or `null` |
 | `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |
 
 `PUT /api/settings/workflow/<slot>` with `{"value": ...}` sets the slot to
-`value`, and `DELETE /api/settings/workflow/<slot>` drops it. For `reviewer`,
+`value`, and `DELETE /api/settings/workflow/<slot>` drops it. A skill name
+`PUT` to `review` keeps the saved `review.args` when the name is the one the
+file already has, and drops them for another skill. For `reviewArgs`, `value`
+is a `{skill, args}` object with both keys: the review skill the arguments
+are for, and the arguments as a non-empty string, or `null` to clear them. They are saved as
+`review: {"skill", "args"}` when the file names that skill, and `null` writes
+`review` back as the bare skill name (or nothing when no args are saved); when
+the file names another skill, or leaves `review` unset or `null`, the `PUT` is
+a 400 that names what the file holds, for a clear too. It runs the workflow config checks but
+not the installed-skill check, since it leaves the saved skill as it is.
+`DELETE` on `reviewArgs` is a 400, since a clear has to name its skill too. For `reviewer`,
 `value` is a non-empty list of `{mode: "model", provider?, model, effort?}` or
 `{mode: "pool", pool}` entries, each checked as `PUT /api/models/worker`
 checks its body, except that a model entry may leave out `provider` to run on
@@ -2981,9 +3011,9 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
 | `PUT /api/models/ask` `{mode, ...}` | Persist the ask box mode to Inspan's `config.json` (`board.askInstanceId`/`askModel`/`askEffort` or `board.askPool`) and apply it live with no restart; returns the updated `/api/models` view |
 | `GET /api/settings` | Loopback or the Tailscale owner: the config file, its revision, the saved, default and running values, the keys that need a restart, and any errors. See [Settings API](#settings-api) |
-| `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots and `models.reviewer` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
-| `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check; keeps every other key; returns the updated view |
-| `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view |
+| `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots, `models.reviewer` and `review.args` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
+| `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check (`reviewArgs` skips the installed-skill check); keeps every other key; returns the updated view |
+| `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view. `reviewArgs` refuses it and clears through `PUT` with `args: null` |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
 | `POST /api/pending/{label}/drop` `{launchId}` | Drop a board launch that has not joined yet, keyed by its URL-encoded label, such as `widgets%239`. The drop frees the launch's [ticket cap](config.md#the-ticket-cap) slot, so the issue can launch again. It resolves the launch's never-joined card and gives back the pool pick the launch holds until T3 confirms it. Answers `{ok, label, issue, thread, link, picks, cards}`, or 404 when no launch with that label and `launchId` is waiting. `launchId` is the launch row's `launchId` from `/api/state`. Each launch gets its own, so a repeated or stale request never drops a launch that replaced it, even one opened in the same second. A launch with no thread yet answers 400 while its launch request to T3 is still in flight. Once that call ends, the drop also stops Inspan from resending the request |

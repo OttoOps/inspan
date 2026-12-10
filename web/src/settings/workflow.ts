@@ -4,21 +4,25 @@ import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, provi
 import { secretText } from "./stashKey";
 
 export const WF_SLOTS = WORKFLOW_SLOTS;
-export const WF_SECTIONS = WF_SLOTS.filter((slot) => slot !== "reviewer");
+const SUB_SLOTS: readonly WorkflowSlot[] = ["reviewer", "reviewArgs"];
+export const WF_SECTIONS = WF_SLOTS.filter((slot) => !SUB_SLOTS.includes(slot));
 export const WF_NONE = "\u0000none";
 
 export const WF_TITLES: Record<WorkflowSlot, string> = {
   review: "Review",
   reviewer: "Reviewer model",
+  reviewArgs: "Review arguments",
   passes: "Passes",
   credentials: "Credential renewal",
   delivery: "Delivery",
 };
 
 export const WF_HELP: Record<WorkflowSlot, string> = {
-  review: "The skill a worker runs on its branch before it opens the PR. None turns the review off; Clear returns to the default reviewer.",
+  review: "The skill a worker runs on its branch before it opens the PR. None turns the review off; Clear returns to the default reviewer and removes its arguments.",
   reviewer:
     "The model the review skill runs its reviewer on: one model, a pool, or an ordered list to fall back through. With a list, Inspan takes the first entry that can run and is of another model family than the worker. When every entry that can run shares the worker's family, it takes the first of them and warns that the review is not independent.",
+  reviewArgs:
+    "The arguments a worker passes to the review skill, saved as review.args beside the skill. With review-loop, rounds sets how many review rounds run (3 unless set) and focus adds a line to each reviewer's brief. Saving or clearing them leaves the review skill as it is; choosing a different review skill removes them.",
   passes: "Skills a worker runs, in this order, on its finished work and on text it publishes.",
   credentials: "When a command fails with output that matches a pattern, the worker runs that skill to renew the credential. Patterns use Rust regex syntax.",
   delivery: "How a merged PR is delivered. Mode covers merge and tag-deploy. A config with steps or closeAfter is edited as JSON.",
@@ -33,6 +37,7 @@ export interface WfEntry {
   form: "mode" | "steps";
   off: boolean;
   skillDefault: string;
+  skill: string;
 }
 
 export interface WfOverride {
@@ -69,9 +74,18 @@ export interface DeliveryDraft {
   jsonEdited: boolean;
 }
 
+export interface ReviewArgsDraft {
+  skill: string;
+  form: "loop" | "raw";
+  rounds: string;
+  focus: string;
+  raw: string;
+}
+
 export interface Drafts {
   review: string;
   reviewer: PickerForm[];
+  reviewArgs: ReviewArgsDraft;
   passes: string[];
   credentials: Cred[];
   delivery: DeliveryDraft;
@@ -115,6 +129,7 @@ function entryOf(v: JsonValue | undefined): WfEntry | undefined {
     form: v.form === "steps" ? "steps" : "mode",
     off: isObject(v.effective) && v.effective.skill === null,
     skillDefault: text(v.skillDefault),
+    skill: text(v.skill),
   };
 }
 
@@ -166,6 +181,7 @@ export function draftsFrom(data: WfData | null): Drafts {
   };
   const review = valueOf("review");
   const reviewer = valueOf("reviewer");
+  const args = valueOf("reviewArgs");
   const passes = valueOf("passes");
   const creds = valueOf("credentials");
   const del = valueOf("delivery");
@@ -174,12 +190,49 @@ export function draftsFrom(data: WfData | null): Drafts {
   const mode = raw.mode === "tag-deploy" ? "tag-deploy" : "merge";
   const skill = str(raw.skill);
   return {
-    review: review === undefined ? "" : review === null ? WF_NONE : String(review),
+    review: review === undefined ? "" : review === null ? WF_NONE : isObject(review) ? text(review.skill) : String(review),
     reviewer: reviewerRows(reviewer),
+    reviewArgs: reviewArgsDraft(entry("reviewArgs")?.skill ?? "", typeof args === "string" ? args : ""),
     passes: Array.isArray(passes) ? passes.map((p) => String(p)) : [],
     credentials: Array.isArray(creds) ? creds.map((c) => ({ match: isObject(c) ? text(c.match) : "", skill: isObject(c) ? text(c.skill) : "" })) : [],
     delivery: { form, mode, skill, json: JSON.stringify(form === "steps" ? raw : stepsSeed(mode, skill), null, 2), jsonEdited: form === "steps" },
   };
+}
+
+export const isReviewLoop = (skill: string): boolean => skill.split(":").pop() === "review-loop";
+
+export function parseLoopArgs(args: string): { rounds: string; focus: string } | null {
+  if (/[\r\n]/.test(args)) return null;
+  let rest = args.trim();
+  let rounds: string | null = null;
+  while (rest) {
+    const m = /^([a-z]+)=(\S*)\s*/.exec(rest);
+    if (!m) return null;
+    if (m[1] === "focus") return { rounds: rounds ?? "", focus: rest.slice("focus=".length).trim() };
+    if (m[1] !== "rounds" || rounds !== null || !m[2]) return null;
+    rounds = m[2];
+    rest = rest.slice(m[0].length);
+  }
+  return { rounds: rounds ?? "", focus: "" };
+}
+
+export function reviewArgsDraft(skill: string, args: string): ReviewArgsDraft {
+  const loop = isReviewLoop(skill) ? parseLoopArgs(args) : null;
+  return loop ? { skill, form: "loop", ...loop, raw: args } : { skill, form: "raw", rounds: "", focus: "", raw: args };
+}
+
+export function loopArgs(rounds: string, focus: string): string {
+  return [rounds.trim() && "rounds=" + rounds.trim(), focus.trim() && "focus=" + focus.trim()].filter(Boolean).join(" ");
+}
+
+export function fitArgs(d: ReviewArgsDraft, skill: string): ReviewArgsDraft {
+  const loop = isReviewLoop(skill);
+  if (loop && d.form === "raw") {
+    const parsed = parseLoopArgs(d.raw);
+    return parsed ? { skill, form: "loop", ...parsed, raw: d.raw } : { ...d, skill };
+  }
+  if (!loop && d.form === "loop") return { skill, form: "raw", rounds: "", focus: "", raw: loopArgs(d.rounds, d.focus) };
+  return { ...d, skill };
 }
 
 function reviewerRows(v: JsonValue | undefined): PickerForm[] {
@@ -263,6 +316,11 @@ export function payload(slot: WorkflowSlot, draft: SlotDrafts): JsonValue {
         if (r.effort) body.effort = r.effort;
         return body;
       });
+    case "reviewArgs": {
+      const a = draft.reviewArgs;
+      if (!a) return null;
+      return { skill: a.skill, args: a.form === "loop" ? loopArgs(a.rounds, a.focus) : a.raw };
+    }
     case "passes":
       return (draft.passes ?? []).slice();
     case "credentials":
@@ -283,6 +341,13 @@ export function draftProblem(slot: WorkflowSlot, draft: SlotDrafts): string {
     if (!rows.length) return "Add a reviewer model, or Clear to use the review skill's default.";
     const i = rows.findIndex((r) => (r.mode === "pool" ? !r.pool : !r.model));
     return i < 0 ? "" : "Give reviewer " + (i + 1) + (rows[i]?.mode === "pool" ? " a pool." : " a model.");
+  }
+  if (slot === "reviewArgs") {
+    const a = draft.reviewArgs;
+    if (!a) return "";
+    if (a.form === "raw") return a.raw.trim() ? "" : "Give the arguments, or Clear to remove them.";
+    if (a.rounds.trim() && !/^[1-9]\d*$/.test(a.rounds.trim())) return "Rounds must be a whole number of 1 or more.";
+    return a.rounds.trim() || a.focus.trim() ? "" : "Set rounds or a focus, or Clear to remove the arguments.";
   }
   if (slot === "credentials") {
     const i = (draft.credentials ?? []).findIndex((c) => !c.match || !c.skill);
@@ -326,7 +391,7 @@ export interface OverrideLine {
 
 export function overridesFor(data: WfData | null, slot: WorkflowSlot): OverrideLine[] {
   return (data?.repoOverrides ?? [])
-    .filter((o) => o.slot === slot || (o.slot === null && slot !== "reviewer"))
+    .filter((o) => o.slot === slot || (o.slot === null && !SUB_SLOTS.includes(slot)))
     .map((o) => {
       const label = o.repo ? o.title + " (" + o.repo + ")" : o.title;
       return o.error
@@ -366,6 +431,9 @@ export function applySnapshot(s: WfState, d: WfData, seq: number): WfState | nul
   const fresh = draftsFrom(d);
   let draft = s.draft;
   for (const slot of WF_SLOTS) if (!s.dirty[slot] || draft[slot] === undefined) draft = withDraft(draft, slot, fresh[slot]);
+  const skill = d.slots.reviewArgs?.skill ?? "";
+  const args = draft.reviewArgs;
+  if (args && (!s.data || skill !== (s.data.slots.reviewArgs?.skill ?? ""))) draft = withDraft(draft, "reviewArgs", fitArgs(args, skill));
   return { ...s, data: d, appliedSeq: Math.max(seq, s.appliedSeq), loadErr: "", draft };
 }
 
@@ -423,13 +491,20 @@ export function editDraft<S extends WorkflowSlot>(s: WfState, slot: S, change: (
   };
 }
 
+const PAIRED: Partial<Record<WorkflowSlot, WorkflowSlot>> = { review: "reviewArgs", reviewArgs: "review" };
+
+export function busyFor(s: WfState, slot: WorkflowSlot): boolean {
+  const pair = PAIRED[slot];
+  return !!s.busy[slot] || (pair !== undefined && !!s.busy[pair]);
+}
+
 export function saveBlocked(s: WfState, slot: WorkflowSlot): boolean {
-  return !s.data || !!s.busy[slot] || !!draftProblem(slot, s.draft);
+  return !s.data || busyFor(s, slot) || !!draftProblem(slot, s.draft);
 }
 
 export function clearBlocked(s: WfState, slot: WorkflowSlot): boolean {
   const entry = s.data?.slots[slot];
-  return !entry || !!s.busy[slot] || !entry.set;
+  return !entry || busyFor(s, slot) || !entry.set;
 }
 
 export function setDeliveryForm(d: DeliveryDraft, form: "mode" | "steps"): DeliveryDraft {
