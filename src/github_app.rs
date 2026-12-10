@@ -833,7 +833,8 @@ pub async fn route_needing(
         Ok(app) => app,
         Err(e) => return Route::User(format!("{e:#}")),
     };
-    if let Some(miss) = app.known_miss(owner, names, now) {
+    let cached_names = if need.is_some_and(|n| n.all_repos) { &[][..] } else { names };
+    if let Some(miss) = app.known_miss(owner, cached_names, now) {
         return Route::Known(miss);
     }
     let token = match app.token_for(owner, now, Access::Full, need.is_some()).await {
@@ -891,7 +892,9 @@ fn add_hint(owner: &str, name: &str) -> String {
 }
 
 pub fn fallback_line(reason: &str, then: &str) -> String {
-    format!("inspan github-app: {}; {then}", redact(reason).lines().collect::<Vec<_>>().join(" "))
+    let reason = redact(reason);
+    let lines: Vec<&str> = reason.split(['\n', '\r']).filter(|l| !l.is_empty()).collect();
+    format!("inspan github-app: {}; {then}", lines.join(" "))
 }
 
 pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret>, String> {
