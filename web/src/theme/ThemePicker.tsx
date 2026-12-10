@@ -28,6 +28,7 @@ import "./picker.css";
 import "./import.css";
 
 export const TOAST_MS = 8000;
+const READ_GIVE_UP_MS = 10_000;
 export const DRAFT_POLL_MS = 3000;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
@@ -144,6 +145,12 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   editingNow.current = editing;
   const editorBusy = useRef(false);
   const editorTouched = useRef(0);
+  const editorWritingNow = useRef(false);
+  const [editorWriting, setEditorWriting] = useState(false);
+  const editorWrites = useCallback((writing: boolean) => {
+    editorWritingNow.current = writing;
+    setEditorWriting(writing);
+  }, []);
   const [library, setLibrary] = useState<readonly StoredTheme[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
@@ -232,7 +239,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       return;
     }
     const run = (): Promise<void> =>
-      load().then(() => {
+      Promise.race([load(), new Promise<void>((done) => window.setTimeout(done, READ_GIVE_UP_MS))]).then(() => {
         if (!readAgain.current) {
           reading.current = null;
           return;
@@ -471,12 +478,12 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   };
 
   const applyDraft = async (shown: ThemeEntry) => {
-    if (shown.key !== draftNow.current) return;
+    if (shown.key !== draftNow.current || editorWritingNow.current) return;
     await apply(shown, editingNow.current !== null);
   };
 
   const discardDraft = async (draft: ThemeEntry) => {
-    if (!draft.id || busy || draft.key !== draftNow.current) return;
+    if (!draft.id || busy || editorWritingNow.current || draft.key !== draftNow.current) return;
     setBusy(true);
     setAskError("");
     writes.current += 1;
@@ -502,7 +509,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       draft={draft}
       dark={mode === "dark"}
       sending={sending}
-      busy={busy}
+      busy={busy || editorWriting}
       error={askError}
       notice={notice}
       answer={answered ? (asked?.answer ?? "") : null}
@@ -707,6 +714,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
           onTouch={() => {
             editorTouched.current += 1;
           }}
+          onWriting={editorWrites}
           describe={(file, mode) => describeBox(editing.from, () => file, mode)}
         />
       ) : open ? (

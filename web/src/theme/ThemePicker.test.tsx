@@ -1383,4 +1383,42 @@ describe("Describe a change", () => {
       vi.useRealTimers();
     }
   });
+  it("holds Apply and Discard while the editor's Save is on its way", async () => {
+    const { user, button, add, client, picks } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("linen");
+    await user.click(screen.getByRole("button", { name: "Customize Linen…" }));
+    const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
+    add(draft("linen-warm", "Linen Warm", "2026-12-10T10:00:05Z"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "warmer{Enter}");
+    const apply = await within(dialog).findByRole("button", { name: "Apply" }, { timeout: 5000 });
+    let release: () => void = () => undefined;
+    const real = vi.mocked(client.save).getMockImplementation()!;
+    vi.mocked(client.save).mockImplementationOnce((id, file, guard) => new Promise((done) => (release = () => done(real(id, file, guard)))));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(apply).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Discard" })).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(picks).toEqual([{ theme: "linen-copy" }]));
+  });
+
+  it("gives up on a library read that never answers and reads again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button, list } = setup();
+      await user.click(button);
+      await screen.findByRole("option", { name: "Quay Night" });
+      list.mockImplementationOnce(() => new Promise(() => undefined));
+      const before = list.mock.calls.length;
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(list.mock.calls.length).toBe(before + 1);
+      await act(async () => vi.advanceTimersByTime(9000));
+      expect(list.mock.calls.length).toBe(before + 1);
+      await act(async () => vi.advanceTimersByTime(4000));
+      expect(list.mock.calls.length).toBeGreaterThan(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
