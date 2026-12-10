@@ -30,6 +30,7 @@ import {
   overrideRows,
   overrideValue,
   repoOptions,
+  savedKey,
   reviewSkillOf,
   userEntry,
   WF_SLOTS,
@@ -305,7 +306,7 @@ function ReviewArgs({ off, s, models, write, edit, save, clear }: { off: boolean
   );
 }
 
-type OvFail = { text: string; reloaded: number | null };
+type OvFail = { text: string; reloaded: number | null; data: WfData | null };
 type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, rev?: number | null) => Promise<OvFail | null>;
 
 interface OvEdit {
@@ -317,6 +318,7 @@ interface OvEdit {
   rowErr: RowErrors;
   busy: boolean;
   rev: number | null;
+  target: string | null;
 }
 
 type OvStash = { ed: OvEdit } | { held: true };
@@ -338,7 +340,7 @@ function ovRestore(v: OvStash | null): { ed: OvEdit | null; said: WfMsg | null }
 function seeded(data: WfData | null, add: boolean, repo: string, slot: WorkflowSlot, value?: JsonValue): OvEdit {
   const entry = userEntry(data, repo);
   const v = value !== undefined ? value : entry ? overrideValue(entry, slot) : undefined;
-  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false, rev: data?.modelsRev ?? null };
+  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false, rev: data?.modelsRev ?? null, target: savedKey(data, repo) };
 }
 
 function OverrideFields({ ed, skills, models, reviewSkill, edit, idp }: { ed: OvEdit; skills: string[]; models: ModelsData | null; reviewSkill: string; edit: Edit; idp: string }) {
@@ -411,6 +413,11 @@ function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setE
             <div className="wf-field">
               <label htmlFor={`${idp}-repo`}>Repository</label>
               <select id={`${idp}-repo`} value={ed.repo} disabled={ed.busy} onChange={(e) => setEd((x) => x && seeded(s.data, true, e.target.value, x.slot))}>
+                {ed.repo ? null : (
+                  <option value="" disabled>
+                    Choose a repository
+                  </option>
+                )}
                 {repos.map((r) => (
                   <option key={r.key} value={r.key}>
                     {r.label}
@@ -487,7 +494,12 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
     setEd((e) => e && { ...e, busy: true, msg: { text: "Saving..." } });
     const fail = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), cur.rev);
     if (fail) {
-      setEd((e) => e && { ...e, busy: false, rev: fail.reloaded ?? e.rev, msg: { text: fail.text, tone: "bad" }, rowErr: rowErrors(e.slot, fail.text) });
+      setEd((e) => {
+        if (!e) return e;
+        if (fail.reloaded !== null && savedKey(fail.data, e.repo) !== e.target)
+          return { ...e, busy: false, add: true, repo: "", rev: fail.reloaded, target: null, msg: { text: `The saved override for ${e.repo} changed while you edited it. Choose the repository again.`, tone: "bad" }, rowErr: {} };
+        return { ...e, busy: false, rev: fail.reloaded ?? e.rev, msg: { text: fail.text, tone: "bad" }, rowErr: rowErrors(e.slot, fail.text) };
+      });
       return;
     }
     setEd(() => null);
@@ -888,7 +900,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
 
   const writeOverride: OvWrite = async (method, slot, repo, value, sent) => {
     const rev = sent ?? st.current.data?.modelsRev;
-    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null };
+    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, data: null };
     const seq = ++reqSeq.current;
     try {
       const reply = method === "PUT" ? await store.settings.putRepoOverride(slot, repo, value, rev) : await store.settings.clearRepoOverride(slot, repo, rev);
@@ -902,10 +914,10 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
       announce(message, true);
       if (err instanceof ApiError && err.status === 409) {
         await refresh();
-        return { text: message, reloaded: st.current.data?.modelsRev ?? null };
+        return { text: message, reloaded: st.current.data?.modelsRev ?? null, data: st.current.data };
       }
       void refresh();
-      return { text: message, reloaded: null };
+      return { text: message, reloaded: null, data: null };
     }
   };
 

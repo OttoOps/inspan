@@ -477,7 +477,8 @@ export function valueSummary(slot: WorkflowSlot, v: JsonValue | undefined): stri
   }
 }
 
-const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+const sameKey = (a: string, b: string) => asciiLower(a) === asciiLower(b);
 
 export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideRow[] {
   if (!data) return [];
@@ -543,9 +544,14 @@ export function repoOptions(data: WfData | null): RepoOption[] {
   return out.sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
 }
 
-export function userEntry(data: WfData | null, key: string): JsonObject | undefined {
+export function savedKey(data: WfData | null, key: string): string | null {
   const saved = data?.userRepos ?? [];
-  return (saved.find((u) => u.key === key) ?? saved.find((u) => sameKey(u.key, key)))?.value;
+  return (saved.find((u) => u.key === key) ?? saved.find((u) => sameKey(u.key, key)))?.key ?? null;
+}
+
+export function userEntry(data: WfData | null, key: string): JsonObject | undefined {
+  const k = savedKey(data, key);
+  return data?.userRepos.find((u) => u.key === k)?.value;
 }
 
 export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue | undefined, reviewSkill: string): Drafts[S] {

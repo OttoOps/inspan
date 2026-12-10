@@ -649,6 +649,28 @@ describe("WorkflowSlots", () => {
       expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 3);
     });
 
+    it("asks for the repository again when a conflict removed the saved key it was editing", async () => {
+      const twins: JsonValue[] = [
+        { key: "Acme/Widgets", value: { passes: ["deploy"] }, errors: [] },
+        { key: "acme/widgets", value: { passes: ["no-comments"] }, errors: [] },
+      ];
+      const put = vi.fn(async () => {
+        throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+      });
+      let reads = 0;
+      const read = vi.fn(async () => ((reads += 1) > 1 ? ovView([twins[0]!], { modelsRev: 3 }) : ovView(twins)));
+      const { user } = await setup({ workflow: read, putRepoOverride: put });
+      const box = expander("Passes");
+      await user.click(within(box).getByRole("button", { name: "Edit the override for acme/widgets" }));
+      const editor = within(box).getByRole("group", { name: "Edit passes for acme/widgets" });
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      const again = await within(box).findByRole("group", { name: "Add a repository override" });
+      expect(within(again).getByText(/changed while you edited it/)).toBeInTheDocument();
+      expect(within(again).getByRole("button", { name: "Save override" })).toBeDisabled();
+      expect(within(again).getByRole("combobox", { name: "Repository" })).toHaveValue("");
+      expect(put).toHaveBeenCalledTimes(1);
+    });
+
     it("keeps an open repository editor when the global review crosses None", async () => {
       const saved: JsonValue[] = [{ key: "Acme/Widgets", value: { review: "code-review", models: { reviewer: { pool: "opus" } } }, errors: [] }];
       const { user } = await setup({ workflow: vi.fn(async () => ovView(saved, {}, REVIEW_SUBS)) });

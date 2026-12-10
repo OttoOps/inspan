@@ -316,6 +316,8 @@ describe("options and lines", () => {
     ]);
     expect(userEntry(d, "acme/widgets")).toEqual({ passes: ["b"] });
     expect(userEntry(d, "Acme/widgets")).toEqual({ passes: ["a"] });
+    const kit = data({}, { userRepos: [{ key: "acme/\u212Ait", value: {}, errors: [] }], repoChoices: [{ key: "acme/kit", title: "kit", kind: "project" }] });
+    expect(repoOptions(kit).map((o) => o.key)).toEqual(["acme/\u212Ait", "acme/kit"]);
   });
 
   it("seeds an override draft from its saved value and checks it without Clear advice", () => {
