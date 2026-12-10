@@ -732,14 +732,16 @@ test.describe("container reflow", () => {
 
   test("reflows within narrow dock slots at a desktop viewport", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
-    const cards = gateCards(1);
+    const cards = gateCards(2);
     cards[0] = {
       ...cards[0]!,
       text: "Pick the deploy region, here: https://github.com/acme/widgets/pull/80",
       options: ["Deploy to us-east and keep the canary running in the East", "Deploy to us-east and keep the canary running in the West"],
     };
+    cards[1] = { ...cards[1]!, kind: "blocker", label: "widgets#916", options: [], text: "Sign in to GitLab, here: https://gitlab.acme.example/group/gizmo/-/merge_requests/48" };
     await serveCards(page, cards);
     const c0 = card(page, "c0");
+    const c1 = card(page, "c1");
     const more = c0.getByRole("button", { name: "More for c0 widgets#10" });
     await more.click();
     await expect(page.getByRole("menuitem", { name: "Review PR #80 for c0 widgets#10" })).toBeVisible();
@@ -754,8 +756,11 @@ test.describe("container reflow", () => {
     for (const width of [440, 260]) {
       await slot(page, width);
       await expect(more).toBeVisible();
-      await expect(c0.locator(".nc-kind")).toBeVisible();
+      await expect(c0.locator(".nc-pr")).toBeVisible();
       await expect(c0.locator(".nc-num")).toBeVisible();
+      await expect(c1.locator(".nc-pr")).toHaveText("MR !48 on GitLab");
+      const [tile, tags] = await Promise.all([c1.boundingBox(), c1.locator(".nc-tags").boundingBox()]);
+      expect(tile && tags && tags.x >= tile.x && tags.x + tags.width <= tile.x + tile.width + 1).toBe(true);
       const visible = await c0.locator(".nc-opts > .nc-answer:visible").count();
       const act = await c0.locator(".nc-act").boundingBox();
       for (const el of await c0.locator(".nc-opts > .nc-answer:visible, .nc-tail").all()) {

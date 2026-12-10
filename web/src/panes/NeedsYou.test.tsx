@@ -15,10 +15,11 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import type { LayoutClient } from "../api/layouts";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
-import { ticket } from "../test/tickets";
+import { pr, ticket, worker } from "../test/tickets";
 import { boardLayouts, boardState, card, flowView, usageStats } from "../test/fixtures";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { FullProvider } from "./FullMessage";
+import { InspectProvider, type InspectTarget } from "./inspect";
 import { GUARD_MS, IDLE_MS } from "./liveEdge";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
 import { OPT_EVENT } from "./RefChip";
@@ -87,7 +88,7 @@ function fakeDictation(heard: string, opts: { holdCleanup?: boolean } = {}) {
   return { d, env, speak, flushed, finishCleanup: () => finishCleanup() };
 }
 
-async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: boolean; api?: Partial<BoardApi>; dictation?: Dictation } = {}) {
+async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: boolean; api?: Partial<BoardApi>; dictation?: Dictation; onInspect?: (t: InspectTarget) => void } = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -128,25 +129,24 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: opts.loopback ?? true });
   store.start();
   const user = userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
-  render(
-    <BoardStoreProvider store={store}>
-      <FullProvider>
-        {opts.dictation ? (
-          <VoiceProvider storage={null} dictation={opts.dictation}>
-            <Summary />
-            <Host />
-            <DoneToasts />
-          </VoiceProvider>
-        ) : (
-          <>
-            <Summary />
-            <Host />
-            <DoneToasts />
-          </>
-        )}
-      </FullProvider>
-    </BoardStoreProvider>,
+  const panes = (
+    <FullProvider>
+      {opts.dictation ? (
+        <VoiceProvider storage={null} dictation={opts.dictation}>
+          <Summary />
+          <Host />
+          <DoneToasts />
+        </VoiceProvider>
+      ) : (
+        <>
+          <Summary />
+          <Host />
+          <DoneToasts />
+        </>
+      )}
+    </FullProvider>
   );
+  render(<BoardStoreProvider store={store}>{opts.onInspect ? <InspectProvider onInspect={opts.onInspect}>{panes}</InspectProvider> : panes}</BoardStoreProvider>);
   await act(async () => {
     sources.last().emit("state", state);
     await vi.advanceTimersByTimeAsync(0);
@@ -196,7 +196,7 @@ describe("Needs you pane", () => {
     const text = `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", or review it first, here: ${url}`;
     await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
     const c = screen.getByRole("article", { name: /^gizmo#7, Merge MR !48 on GitLab at head d4db97c\b/ });
-    expect(within(c).getByText("Merge MR !48 on GitLab")).toHaveClass("nc-kind");
+    expect(within(c).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
     expect(c).not.toHaveTextContent(/PR #|GitHub/);
   });
 
@@ -204,7 +204,7 @@ describe("Needs you pane", () => {
     const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
     const text = `**ACTION NEEDED:** merge #48 at head d4db97c (ported from https://github.com/acme/widgets/pull/12): reply "merge", or review it first, here: ${url}`;
     await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
-    expect(within(screen.getByRole("article", { name: /^gizmo#7, / })).getByText("Merge MR !48 on GitLab")).toHaveClass("nc-kind");
+    expect(within(screen.getByRole("article", { name: /^gizmo#7, / })).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
   });
 
   it("renders a tile with its number, repo, kind, ask, age and answers", async () => {
@@ -212,7 +212,7 @@ describe("Needs you pane", () => {
     const c = screen.getByRole("article", { name: "widgets#12, Merge PR #81 at d4db97c? Checks are green." });
     expect(within(c).getByText("#12")).toHaveClass("nc-num");
     expect(within(c).getByText("widgets")).toHaveClass("nc-repo");
-    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
     expect(within(c).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
     expect(within(c).getByText("30m")).toHaveAttribute("title", "2026-12-01 03:00");
     expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
@@ -230,7 +230,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article", { name: "widgets#12, Publish the setup skill" });
-    expect(within(c).getByText("Merge PR #63")).toBeInTheDocument();
+    expect(within(c).getByText("PR #63")).toHaveClass("nc-pr");
     expect(within(c).getByText("Publish the setup skill")).toHaveClass("nc-title");
     expect(within(c).getByText("Skills install guide in the README.")).toHaveClass("nc-q");
   });
@@ -242,8 +242,8 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
-    expect(within(c).queryByText("Merge PR #60")).not.toBeInTheDocument();
+    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+    expect(within(c).queryByText("PR #60")).not.toBeInTheDocument();
   });
 
   it("links the menu to the same PR the kind names, and ignores links inside other replies", async () => {
@@ -257,7 +257,7 @@ describe("Needs you pane", () => {
     );
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+      expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
       await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
       expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -271,7 +271,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
     await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
     expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
   });
@@ -287,6 +287,18 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
   });
 
+  it("reviews the gate's own here link over the PR its worker opened", async () => {
+    const { user } = await mount(
+      boardState({
+        cards: [card({ options: ["open the PR"], text: '**ACTION NEEDED:** reply "open the PR" to open it, here: https://github.com/acme/widgets/issues/51', prUrl: "https://github.com/acme/widgets/pull/81" })],
+      }),
+    );
+    const c = screen.getByRole("article");
+    expect(within(c).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Open issue #51 for c1 widgets#12" })).toBeInTheDocument();
+  });
+
   it("ignores here: inside code and keeps a backticked link right after here:", async () => {
     const { user } = await mount(
       boardState({
@@ -298,7 +310,7 @@ describe("Needs you pane", () => {
     );
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+      expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
       await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
       expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -314,7 +326,7 @@ describe("Needs you pane", () => {
         ],
       }),
     );
-    for (const a of screen.getAllByRole("article")) expect(within(a).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    for (const a of screen.getAllByRole("article")) expect(within(a).getByText("PR #81")).toHaveClass("nc-pr");
   });
 
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
@@ -324,7 +336,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("Merge PR #81")).toHaveClass("nc-kind");
+    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
     expect(c.textContent).toContain("#44");
   });
 
@@ -337,8 +349,168 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article", { name: "widgets#2, Release builds" });
-    expect(within(c).getByText("Question")).toBeInTheDocument();
+    expect(within(c).queryByText("Question")).not.toBeInTheDocument();
+    expect(c.querySelector(".nc-tags")).toBeNull();
     expect(within(c).getByText("Get a signing identity per the checklist, and I launch the signing PR.")).toBeInTheDocument();
+  });
+
+  it("shows the PR a choice gate is about as a pill, linked when its URL is known", async () => {
+    const text = '**ACTION NEEDED:** settle HeyDeer\'s High finding on PR #152: reply "fix it" or "ship as is"';
+    const onInspect = vi.fn();
+    const { user } = await mount(
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["fix it", "ship as is"], text }),
+          card({ id: "c2", token: "t2", options: ["fix it", "ship as is"], text: '**ACTION NEEDED:** settle the open finding: reply "fix it" or "ship as is"', prUrl: "https://github.com/acme/widgets/pull/152" }),
+        ],
+      }),
+      { onInspect },
+    );
+    const [plainTile, linked] = screen.getAllByRole("article");
+    expect(within(plainTile!).getByText("PR #152")).toHaveClass("nc-pr");
+    expect(within(plainTile!).queryByRole("link", { name: "Open PR #152" })).toBeNull();
+    for (const a of [plainTile!, linked!]) {
+      expect(within(a).queryByText("Question")).not.toBeInTheDocument();
+      expect(a.querySelector(".nc-kind")).toBeNull();
+    }
+    const pill = within(linked!).getByRole("link", { name: "Open PR #152" });
+    expect(pill).toHaveClass("nc-pr");
+    expect(pill).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(pill).toHaveAttribute("target", "_blank");
+    await user.click(pill);
+    expect(onInspect).not.toHaveBeenCalled();
+    await user.click(within(linked!).getByText("PR #152").closest("p")!);
+    expect(onInspect).toHaveBeenCalledWith({ kind: "card", key: "c2" }, linked);
+  });
+
+  it("links a GitLab merge tile's pill to its merge request", async () => {
+    const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
+    await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text: `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", here: ${url}` })] }));
+    expect(screen.getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", url);
+  });
+
+  it("shows no pill when the card names two PRs and has no PR of its own", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "c1", options: ["first", "second"], text: '**ACTION NEEDED:** pick which lands first, PR #60 or PR #61: reply "first" or "second"' }),
+          card({ id: "c2", token: "t2", options: ["60", "61"], text: 'pick which of PR #60 and PR #61 to merge first: reply "60" or "61"' }),
+          card({ id: "c3", token: "t3", kind: "report", options: [], text: "Both https://github.com/acme/widgets/pull/152 and https://github.com/acme/gizmo/pull/152 fail the same check." }),
+          card({ id: "c4", token: "t4", options: ["github", "gitlab"], text: 'pick PR #48 or MR !48 to land first: reply "github" or "gitlab"' }),
+          card({ id: "c5", token: "t5", options: ["a", "b"], text: 'land [[pr:widgets#48]] or [[pr:gizmo#48]] first: reply "a" or "b"' }),
+          card({ id: "c6", token: "t6", kind: "report", options: [], text: "Both https://github.com/acme/widgets/pull/48 and https://git.acme.example/acme/widgets/pull/48 fail." }),
+          card({ id: "c7", token: "t7", kind: "report", options: [], text: "[[pr:gizmo#48]] reverts https://github.com/acme/widgets/pull/48." }),
+        ],
+      }),
+    );
+    for (const a of screen.getAllByRole("article")) expect(a.querySelector(".nc-pr")).toBeNull();
+  });
+
+  it("names the PR a qualified token or MR names, never a different change the card carries", async () => {
+    const tree = [ticket(13, { repo: "acme/gizmo", issue: "acme/gizmo#13", label: "gizmo#13", pr: pr(48, { url: "https://github.com/acme/gizmo/pull/48" }) })];
+    const widgets48 = "https://github.com/acme/widgets/pull/48";
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "c1", options: ["a"], text: 'settle [[pr:gizmo#48]] (PR #48): reply "a"', prUrl: widgets48 }),
+          card({ id: "c2", token: "t2", options: ["a"], text: 'settle [[pr: gizmo#48 ]]: reply "a"' }),
+          card({ id: "c3", token: "t3", options: ["a"], text: 'settle MR !48: reply "a"', prUrl: widgets48 }),
+        ],
+      }),
+    );
+    for (const id of ["c1", "c2"]) {
+      const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
+      expect(within(c).getByRole("link", { name: "Open PR #48" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/48");
+    }
+    const mr = document.querySelector<HTMLElement>('article[data-card="c3"]')!;
+    expect(within(mr).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
+    expect(within(mr).queryByRole("link", { name: /^Open (PR|MR)/ })).toBeNull();
+  });
+
+  it("links a bare PR number through the board's PR in the card's repo", async () => {
+    const tree = [ticket(12, { thread: "thread-1", workers: [worker("w-12", { pr: pr(152) })] })];
+    await mount(boardState({ tree, cards: [card({ options: ["fix it", "ship as is"], text: '**ACTION NEEDED:** settle the High finding on PR #152: reply "fix it" or "ship as is"' })] }));
+    expect(screen.getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+  });
+
+  it("keeps a card's own complete link in More over the PR it carries", async () => {
+    const { user } = await mount(
+      boardState({ cards: [card({ kind: "blocker", options: [], text: "CI failed on the build job, see https://ci.acme.example/runs/9 and retry", prUrl: "https://github.com/acme/widgets/pull/81" })] }),
+    );
+    await user.click(within(screen.getByRole("article")).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Open link for c1 widgets#12" })).toHaveAttribute("href", "https://ci.acme.example/runs/9");
+  });
+
+  it("never links a pill to a PR the card's refs do not all match", async () => {
+    const gl = "https://gitlab.acme.example";
+    const tree = [
+      ticket(13, { repo: "other/widgets", issue: "other/widgets#13", label: "widgets#13", pr: pr(152, { url: "https://github.com/other/widgets/pull/152" }) }),
+      ticket(14, { repo: "acme/gizmo", issue: "acme/gizmo#14", label: "gizmo#14", pr: pr(49, { url: "https://github.com/acme/gizmo/pull/49" }) }),
+      ticket(15, { repo: "group/gizmo", issue: "group/gizmo#15", label: "gizmo#15", pr: pr(48, { url: `${gl}/group/gizmo/-/merge_requests/48` }) }),
+    ];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "c1", options: ["ok"], text: 'reply "ok", here: https://github.com/Acme/Widgets/pull/15...', prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "c2", token: "t2", options: ["ok"], text: 'reply "ok", here: https://github.com/acme/widgets/pull/15...' }),
+          card({ id: "c3", token: "t3", kind: "report", options: [], text: `Both ${gl}/team/widgets/-/merge_requests/48 and ${gl}/acme/team/widgets/-/merge_requests/48 fail.` }),
+          card({ id: "c4", token: "t4", options: ["ok"], text: 'settle [[pr:team/widgets#48]]: reply "ok"', prUrl: `${gl}/acme/team/widgets/-/merge_requests/48` }),
+          card({ id: "c5", token: "t5", options: ["ok"], text: 'settle PR #152: reply "ok"' }),
+          card({ id: "c6", token: "t6", options: ["ok"], text: 'settle [[pr:#49]] ([[pr:gizmo#49]]): reply "ok"' }),
+          card({ id: "c7", token: "t7", repo: "gitlab.acme.example/group/gizmo", options: ["ok"], text: 'settle MR !48: reply "ok"' }),
+        ],
+      }),
+    );
+    const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
+    expect(within(tile("c1")).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(tile("c2").querySelector(".nc-pr")).toBeNull();
+    expect(tile("c3").querySelector(".nc-pr")).toBeNull();
+    expect(within(tile("c4")).queryByRole("link")).toBeNull();
+    expect(within(tile("c5")).getByText("PR #152")).toHaveClass("nc-pr");
+    expect(within(tile("c5")).queryByRole("link", { name: "Open PR #152" })).toBeNull();
+    expect(within(tile("c6")).getByRole("link", { name: "Open PR #49" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/49");
+    expect(within(tile("c7")).getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", `${gl}/group/gizmo/-/merge_requests/48`);
+  });
+
+  it("opens the PR a card carries from More when the text's own PR link is cut short", async () => {
+    const { user } = await mount(
+      boardState({ cards: [card({ options: ["ok"], text: 'see https://ci.acme.example/runs/9, then reply "ok", here: https://github.com/acme/widgets/pull/15...', prUrl: "https://github.com/acme/widgets/pull/152" })] }),
+    );
+    await user.click(within(screen.getByRole("article")).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Review PR #152 for c1 widgets#12" })).toBeInTheDocument();
+  });
+
+  it("keeps a gate's own PR when it says merge next to an issue number", async () => {
+    await mount(
+      boardState({
+        cards: [card({ options: ["wait", "merge after"], text: 'reply "wait", or "merge after" once issue #51 is resolved', prUrl: "https://github.com/acme/widgets/pull/152" })],
+      }),
+    );
+    expect(screen.getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(screen.queryByText("PR #51")).not.toBeInTheDocument();
+  });
+
+  it("names a merge gate's PR from its data when the card text cut its here link short", async () => {
+    const { user } = await mount(
+      boardState({
+        cards: [card({ options: ["merge"], text: 'reply "merge" to merge #152 at head d4db97c, here: https://github.com/acme/widgets/pull/15...', prUrl: "https://github.com/acme/widgets/pull/152" })],
+      }),
+    );
+    const c = screen.getByRole("article");
+    expect(within(c).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
+    expect(screen.getByRole("menuitem", { name: "Review PR #152 for c1 widgets#12" })).toBeInTheDocument();
+  });
+
+  it("names the follow-up PR a gate's token points at over its worker's first PR, linked from the board", async () => {
+    const text = '**ACTION NEEDED:** settle the open finding on [[pr:widgets#152]]: reply "fix it" or "ship as is"';
+    const tree = [ticket(12, { thread: "thread-1", workers: [worker("w-12", { pr: pr(152) })] })];
+    await mount(boardState({ tree, cards: [card({ options: ["fix it", "ship as is"], text, prUrl: "https://github.com/acme/widgets/pull/81" })] }));
+    const c = screen.getByRole("article");
+    expect(within(c).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(within(c).queryByText("PR #81")).not.toBeInTheDocument();
   });
 
   it("shows no reply on a report with no ticket and labels its kind Report", async () => {
@@ -363,7 +535,8 @@ describe("Needs you pane", () => {
     );
     const [first, ...rest] = screen.getAllByRole("article");
     expect(within(first!).getByText("Blocker")).toHaveClass("is-fail");
-    expect(rest.map((a) => a.querySelector(".nc-kind")?.textContent)).toEqual(["Merge PR #63", "Merge PR #64"]);
+    expect(rest.map((a) => a.querySelector(".nc-kind"))).toEqual([null, null]);
+    expect(rest.map((a) => a.querySelector(".nc-pr")?.textContent)).toEqual(["PR #63", "PR #64"]);
   });
 
   it("walks the more menu with arrow keys and returns focus on Escape", async () => {

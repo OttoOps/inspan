@@ -99,13 +99,22 @@ Each Collapse button reports its state with `aria-expanded`.
   become a tile, blockers first. Tiles fill as many columns at least 340 px
   wide as the pane fits, and a narrower pane shows one column at its full
   width. Every tile sits flat in a neutral frame (ADR 0037). Its top
-  line holds the ticket number, the repository and the card's kind, and a
-  blocker's kind reads `Blocker` in red with a warning icon. The ask itself
+  line holds the ticket number and the repository, then a kind word only
+  where the buttons do not already say it: `Blocker`, `Error` or `Escalated`
+  in red with a warning icon, `Report`, or `Launch`. A card about a pull
+  request adds a pill naming it, such as `PR #916` or
+  `MR !48 on GitLab`, whatever its kind. The pill names the pull request a
+  merge gate's `here:` link points at, else the one pull request the card
+  text names, else the one the card's full message links. A card whose text
+  names two pull requests shows a pill only for the one its message links.
+  A pill whose URL the card lacks takes it from a pull request the board
+  knows in the card's repository. When its URL is known the pill
+  opens the pull request in a new tab. The ask itself
   comes next. A merge gate whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
-  commit on the line below. A gate that asks to merge a pull request carries
-  a `Merge gate` tag, the word its ticket row and pull request row use too. Then come the ticket, its issue title and how long
+  commit on the line below. Its ticket row and pull request row call a gate
+  that asks to merge a pull request a `Merge gate`. Then come the ticket, its issue title and how long
   the card has waited. When nothing waits, the pane shows one green line,
   "All clear. Nothing is waiting on you.", and when a filter hides every card
   it says so instead.
@@ -132,7 +141,7 @@ Each Collapse button reports its state with `aria-expanded`.
   [the inspector](#the-inspector), and on a touch screen the first tap
   shows the chain and the second opens the issue.
   A click on the card's top
-  line, with its ticket number, opens the card in
+  line, with its ticket number, outside the pill, opens the card in
   [the inspector](#the-inspector), and the card's [menu](#context-menus) has
   Show in Tickets, which jumps to the ticket's row.
   An answer waits `board.undoSecs` seconds in [the config](config.md), 3 by
