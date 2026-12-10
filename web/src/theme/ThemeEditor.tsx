@@ -366,7 +366,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
         <div ref={issuesRef} tabIndex={-1} className={`te-issues${issues.length > 0 ? " is-fail" : ""}`}>
           <p className="te-summary" role="status">
             {busy !== null && stalled
-              ? `Still waiting for the board. Cancel closes the editor, and the ${busy} still finishes.`
+              ? `Still waiting for the board. Cancel closes the editor, and the ${busy} may still go through.`
               : busy === "save"
                 ? "Saving…"
                 : busy === "delete"

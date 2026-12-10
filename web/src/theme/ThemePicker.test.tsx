@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -738,9 +738,11 @@ describe("ThemeEditor", () => {
     await user.click(button);
     await user.click(await screen.findByRole("option", { name: "Fjord" }));
     expect(picks).toEqual([{ theme: "fjord" }]);
+    const lists = vi.mocked(client.list).mock.calls.length;
     await act(async () => finish());
     expect(picks).toEqual([{ theme: "fjord" }]);
-    expect(log.filter((l) => l.startsWith("commit")).at(-1)).toBe("commit r0 fjord/fjord");
+    await waitFor(() => expect(vi.mocked(client.list).mock.calls.length).toBe(lists + 1));
+    expect(log.filter((l) => l.startsWith("commit")).at(-1)).toBe("commit r1 fjord/fjord");
   });
 
   it("leaves Escape to another dialog on top of the editor", async () => {
@@ -890,7 +892,7 @@ describe("ThemeEditor", () => {
       await user.click(within(dialog).getByRole("button", { name: "Save" }));
       expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
       act(() => void vi.advanceTimersByTime(WRITE_STALL_MS));
-      expect(within(dialog).getByRole("status")).toHaveTextContent("Still waiting for the board. Cancel closes the editor, and the save still finishes.");
+      expect(within(dialog).getByRole("status")).toHaveTextContent("Still waiting for the board. Cancel closes the editor, and the save may still go through.");
       await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("dialog")).toBeNull();
       await act(async () => gate.finish());
@@ -912,9 +914,11 @@ describe("ThemeEditor", () => {
     await user.click(button);
     await user.click(await screen.findByRole("option", { name: "Fjord" }));
     await act(async () => gate.finish());
-    const before = log.length;
+    const before = vi.mocked(client.list).mock.calls.length;
+    const logged = log.length;
     await act(async () => fail());
     await screen.findByText(/Could not switch the theme/);
-    expect(log.slice(before)).toContain("commit r0 quay-night/quay-night");
+    await waitFor(() => expect(vi.mocked(client.list).mock.calls.length).toBe(before + 1));
+    expect(log.slice(logged)).toEqual(["release"]);
   });
 });
