@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
@@ -331,15 +331,31 @@ interface TileProps {
 }
 
 const MIN_ANSWER = 64;
+const READABLE_ANSWER = 96;
 
-type RowFit = { answers: number; run: boolean };
-const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true };
+type RowCap = { px: number; clip: number[] };
+type RowFit = { answers: number; run: boolean; cap: RowCap | null };
+const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true, cap: null };
+
+function capFor(widths: number[], budget: number): RowCap | null {
+  let left = budget;
+  const sorted = [...widths].sort((a, b) => a - b);
+  for (let i = 0; i < sorted.length; i++) {
+    const level = left / (sorted.length - i);
+    if (sorted[i]! > level) return { px: Math.max(0, Math.floor(level * 100) / 100), clip: widths.flatMap((w, at) => (w > level ? [at] : [])) };
+    left -= sorted[i]!;
+  }
+  return null;
+}
+
+const sameCap = (a: RowCap | null, b: RowCap | null) => a === b || (!!a && !!b && a.px === b.px && a.clip.join() === b.clip.join());
 
 function fitRow(act: HTMLElement): RowFit {
   const opts = act.querySelector<HTMLElement>(":scope > .nc-opts");
   const tail = act.querySelector<HTMLElement>(":scope > .nc-tail");
-  const room = act.clientWidth;
-  if (room <= 0 || !tail) return ALL_FIT;
+  if (!tail) return ALL_FIT;
+  const room = act.getBoundingClientRect().width;
+  if (room <= 0) return ALL_FIT;
   const answers = opts ? [...opts.querySelectorAll<HTMLElement>(":scope > .nc-answer")] : [];
   const chip = opts?.querySelector<HTMLElement>(":scope > .nc-plus") ?? null;
   const run = tail.querySelector<HTMLElement>(':scope > [data-part="runbtn"]');
@@ -359,13 +375,15 @@ function fitRow(act: HTMLElement): RowFit {
   const ag = gap(act);
   const need = n > 1 ? plus + ag : n === 1 ? Math.min(widths[0]!, MIN_ANSWER) + ag : 0;
   const runFits = !run || tailW + need <= room + 0.5;
-  const space = room - (runFits ? tailW : tailW - runW - gap(tail)) - ag + 0.5;
-  if (n < 2) return { answers: n, run: runFits };
-  let end = -g;
-  const ends = widths.map((w) => (end += w + g));
-  if (end <= space) return { answers: n, run: runFits };
-  for (let k = n - 1; k > 1; k--) if (ends[k - 1]! + g + plus <= space) return { answers: k, run: runFits };
-  return { answers: Math.min(widths[0]!, MIN_ANSWER) + g + plus <= space ? 1 : 0, run: runFits };
+  const space = room - (runFits ? tailW : tailW - runW - gap(tail)) - ag;
+  if (n < 2) return { answers: n, run: runFits, cap: null };
+  const budget = (k: number, chipped: boolean) => space - (k - 1) * g - (chipped ? g + plus : 0);
+  let floor = 0;
+  const floors = widths.map((w) => (floor += Math.min(w, READABLE_ANSWER)));
+  const shown = (k: number, chipped: boolean) => ({ answers: k, run: runFits, cap: capFor(widths.slice(0, k), budget(k, chipped)) });
+  if (floors[n - 1]! <= budget(n, false) + 0.5) return shown(n, false);
+  for (let k = n - 1; k > 1; k--) if (floors[k - 1]! <= budget(k, true) + 0.5) return shown(k, true);
+  return Math.min(widths[0]!, MIN_ANSWER) <= budget(1, true) + 0.5 ? shown(1, true) : { answers: 0, run: runFits, cap: null };
 }
 
 function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit {
@@ -377,7 +395,7 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
     const measure = () => {
       if (!live) return;
       const next = fitRow(row);
-      setFit((was) => (was.answers === next.answers && was.run === next.run ? was : next));
+      setFit((was) => (was.answers === next.answers && was.run === next.run && sameCap(was.cap, next.cap) ? was : next));
     };
     measure();
     const now = () => flushSync(measure);
@@ -443,6 +461,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const [chipOpen, setChipOpen] = useState(false);
   const rowFit = useRowFit(actBox, `${waiting}\n${primary}\n${card.run?.epic ?? ""}\n${options.join("\n")}`);
   const fit = rowFit.answers;
+  const answerClass = (i: number) => `nc-btn nc-answer${i >= fit ? " nc-over" : rowFit.cap?.clip.includes(i) ? " nc-cap" : ""}`;
   const over = options.slice(fit);
   const runOver = !rowFit.run && !!card.run?.epic;
   const [whole, setWhole] = useState(false);
@@ -764,10 +783,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ) : (
         <div className="nc-act" ref={actBox}>
           {options.length || primary ? (
-            <span className="nc-opts">
+            <span className="nc-opts" style={rowFit.cap === null ? undefined : ({ "--nc-cap": `${rowFit.cap.px}px` } as CSSProperties)}>
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} title={o} className={`nc-btn nc-answer${i >= fit ? " nc-over" : ""}`} opt={optNo(card, o)}>
+                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} title={o} className={answerClass(i)} opt={optNo(card, o)}>
                     <span className="nc-opt-text">{o}</span>
                   </ThreadLink>
                 ) : (
@@ -775,7 +794,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   key={o}
                   type="button"
                   data-opt={optNo(card, o)}
-                  className={`nc-btn nc-answer${i >= fit ? " nc-over" : ""}`}
+                  className={answerClass(i)}
                   aria-label={`${o}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
                   title={o}

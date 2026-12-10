@@ -1906,13 +1906,10 @@ describe("Needs you pane", () => {
 
   describe("answers that overflow the tile", () => {
     const options = ["ship as is", "pin the directory", "refuse group-writable"];
-    const wide = () => {
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
-        return this.classList.contains("nc-act") ? 340 : 0;
-      });
+    const wide = (room = 290) => {
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
         const el = this as HTMLElement;
-        const width = el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-plus") ? 36 : el.classList.contains("nc-answer") ? 32 + 9 * (el.textContent ?? "").length : 0;
+        const width = el.classList.contains("nc-act") ? room : el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-plus") ? 36 : el.classList.contains("nc-answer") ? 32 + 9 * (el.textContent ?? "").length : 0;
         return DOMRect.fromRect({ width, height: width ? 32 : 0 });
       });
     };
@@ -1937,6 +1934,65 @@ describe("Needs you pane", () => {
       expect(screen.getByText("Sending “refuse group-writable” to widgets#12")).toBeInTheDocument();
       await tick(5100);
       expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "refuse group-writable" });
+    });
+
+    it("keeps both answers of a two-way choice on the row, truncating the long one, instead of a +1 chip", async () => {
+      wide(340);
+      await mount(boardState({ cards: [card({ options: ["approve", "make the task files an input instead"] })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-cap");
+      const long = within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" });
+      expect(long).not.toHaveClass("nc-over");
+      expect(long).toHaveClass("nc-cap");
+      expect(long).toHaveAttribute("title", "make the task files an input instead");
+      expect(c.querySelector(".nc-plus")).not.toBeVisible();
+      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("165px");
+    });
+
+    it("truncates every shown answer to a readable width before moving the rest behind +N", async () => {
+      wide(340);
+      await mount(boardState({ cards: [card({ options })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByRole("button", { name: "ship as is, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "pin the directory, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "refuse group-writable, reply to c1 widgets#12" })).toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "1 more answer for c1 widgets#12" })).toHaveTextContent("+1");
+      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("112px");
+    });
+
+    it("leaves a short answer that fits uncapped while the long one takes the cap", async () => {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const el = this as HTMLElement;
+        const text = el.textContent ?? "";
+        const width = el.classList.contains("nc-act") ? 290.9 : el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-answer") ? (text === "send now" ? 105.27 : 300) : 0;
+        return DOMRect.fromRect({ width, height: width ? 32 : 0 });
+      });
+      await mount(boardState({ cards: [card({ options: ["send now", "make the task files an input instead"] })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByRole("button", { name: "send now, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "send now, reply to c1 widgets#12" })).not.toHaveClass("nc-cap");
+      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).toHaveClass("nc-cap");
+      const cap = parseFloat(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap"));
+      expect(cap).toBeCloseTo(105.6, 1);
+    });
+
+    it("moves the second answer behind +1 when the row cannot hold it at a readable width", async () => {
+      wide(230);
+      await mount(boardState({ cards: [card({ options: ["approve", "make the task files an input instead"] })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).toHaveClass("nc-over");
+      expect(within(c).getByRole("button", { name: "1 more answer for c1 widgets#12" })).toBeVisible();
+      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("");
+    });
+
+    it("sets no width cap when every answer fits whole", async () => {
+      wide(900);
+      await mount(boardState({ cards: [card({ options })] }));
+      const c = screen.getByRole("article");
+      for (const o of options) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
+      expect(c.querySelector<HTMLElement>(".nc-opts")!.hasAttribute("style")).toBe(false);
     });
 
     it("answers an overflowed option from the More button by keyboard", async () => {

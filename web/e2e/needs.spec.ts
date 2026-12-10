@@ -526,6 +526,13 @@ test("keeps a wrapped tooltip above the button in a short pane when it just fits
   expect(t!.y + t!.height).toBeLessThanOrEqual(area!.y + area!.height);
 });
 
+const READABLE = 95;
+const narrowClipped = (tile: Locator) =>
+  tile.locator(".nc-opts > .nc-answer:visible").evaluateAll((els, min) => els.filter((el) => {
+    const text = el.querySelector(".nc-opt-text")!;
+    return text.scrollWidth > text.clientWidth + 1 && el.getBoundingClientRect().width < min;
+  }).length, READABLE);
+
 async function slot(page: Page, width: number) {
   await page.locator('[data-pane="needs"]').evaluate((el, w) => {
     (el as HTMLElement).style.width = `${w}px`;
@@ -632,10 +639,7 @@ test.describe("container reflow", () => {
 
       const shown = await c1.locator(".nc-opts > .nc-answer:visible").count();
       expect(shown).toBeGreaterThanOrEqual(1);
-      if (shown > 1) {
-        const clipped = await c1.locator(".nc-opts > .nc-answer:visible .nc-opt-text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).length);
-        expect(clipped).toBe(0);
-      }
+      if (shown > 1) expect(await narrowClipped(c1)).toBe(0);
       const plus = c1.locator(".nc-plus");
       if (shown < choice.length) {
         await expect(plus).toHaveText(`+${choice.length - shown}`);
@@ -648,6 +652,44 @@ test.describe("container reflow", () => {
         await expect(plus).toBeHidden();
       }
       for (const o of choice.slice(0, shown)) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
+    }
+  });
+
+  test("keeps both answers of a two-way choice on one row, the long one truncated, instead of a +1 chip", async ({ page }) => {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const two = ["approve", "make the task files an input instead"];
+    const cards = gateCards(4);
+    cards[1] = { ...cards[1]!, text: 'Reply "approve" or "make the task files an input instead".', options: two };
+    await serveCards(page, cards);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(4);
+    const c1 = card(page, "c1");
+
+    for (const width of [1800, 1500, 1100, 760, 520, 440]) {
+      await slot(page, width);
+      const boxes = await rows(tiles);
+      for (const b of boxes) {
+        expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
+        expect(b.act.height).toBeLessThan(48);
+        expect(b.tail.top).toBeGreaterThanOrEqual(b.act.top - 0.5);
+        expect(b.tail.bottom).toBeLessThanOrEqual(b.act.bottom + 0.5);
+        expect(b.tail.right).toBeLessThanOrEqual(b.act.right + 0.5);
+      }
+      for (const o of two) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
+      await expect(c1.locator(".nc-plus")).toBeHidden();
+      expect(await narrowClipped(c1)).toBe(0);
+      await expect(c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` })).toHaveAttribute("title", two[1]!);
+      const [first, second, tail] = await Promise.all([
+        c1.getByRole("button", { name: `${two[0]}, reply to c1 widgets#11` }).boundingBox(),
+        c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` }).boundingBox(),
+        c1.locator(".nc-tail").boundingBox(),
+      ]);
+      expect(second!.y).toBeCloseTo(first!.y, 0);
+      expect(second!.x + second!.width).toBeLessThanOrEqual(tail!.x + 0.5);
+      expect(await c1.locator(".nc-opts > .nc-answer").first().locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
+      expect(
+        await c1.locator(".nc-opts > .nc-answer").nth(1).locator(".nc-opt-text").evaluate((el) => ({ clipped: el.scrollWidth > el.clientWidth, overflow: getComputedStyle(el).textOverflow })),
+      ).toEqual({ clipped: true, overflow: "ellipsis" });
     }
   });
 
@@ -667,7 +709,9 @@ test.describe("container reflow", () => {
     const first = c0.getByRole("button", { name: `${long[0]}, reply to c0 widgets#10` });
     await expect(first).toBeVisible();
     await expect(first).toHaveAttribute("title", long[0]!);
-    await c0.getByRole("button", { name: "7 more answers for c0 widgets#10" }).click();
+    const shown = await c0.locator(".nc-opts > .nc-answer:visible").count();
+    if (shown > 1) expect(await narrowClipped(c0)).toBe(0);
+    await c0.getByRole("button", { name: `${long.length - shown} more answers for c0 widgets#10` }).click();
     await page.getByRole("menuitem", { name: `${long[7]}, reply to c0 widgets#10` }).click();
     await expect(c0.getByText(`Sending “${long[7]}” to widgets#10`)).toBeVisible();
   });
@@ -767,9 +811,14 @@ test.describe("container reflow", () => {
         const box = await el.boundingBox();
         expect(box!.x + box!.width).toBeLessThanOrEqual(act!.x + act!.width + 1);
       }
-      await c0.locator(".nc-plus").click();
-      for (const name of ["East", "West"].slice(visible)) await expect(page.getByRole("menuitem", { name: new RegExp(`running in the ${name}, reply to c0`) })).toBeVisible();
-      await page.keyboard.press("Escape");
+      if (visible < 2) {
+        await c0.locator(".nc-plus").click();
+        for (const name of ["East", "West"].slice(visible)) await expect(page.getByRole("menuitem", { name: new RegExp(`running in the ${name}, reply to c0`) })).toBeVisible();
+        await page.keyboard.press("Escape");
+      } else {
+        await expect(c0.locator(".nc-plus")).toBeHidden();
+        expect(await narrowClipped(c0)).toBe(0);
+      }
       const pane = await page.locator('[data-pane="needs"]').boundingBox();
       const box = await c0.boundingBox();
       expect(pane && box && box.x + box.width <= pane.x + pane.width + 1).toBe(true);
@@ -819,8 +868,15 @@ test.describe("answers that overflow the row", () => {
     });
     await slot(page, Math.round(650 - at.act + at.two + 10 + 8 + at.tail));
     await expect(chip(page)).toBeVisible();
-    const clipped = await c0(page).locator(".nc-opts > .nc-answer:visible .nc-opt-text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).length);
-    expect(clipped).toBe(0);
+    await expect(chip(page)).toHaveText("+1");
+    await expect(c0(page).locator(".nc-opts > .nc-answer:visible")).toHaveCount(2);
+    expect(await narrowClipped(c0(page))).toBe(0);
+    const row = await c0(page).evaluate((el) => {
+      const box = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
+      return { chip: box(".nc-plus").right, tail: box(".nc-tail").left, end: box(".nc-tail").right, act: box(".nc-act").right };
+    });
+    expect(row.chip).toBeLessThanOrEqual(row.tail + 0.5);
+    expect(row.end).toBeLessThanOrEqual(row.act + 0.5);
   });
 
   test("the +N chip says it is open and takes focus back on Escape", async ({ page }) => {
