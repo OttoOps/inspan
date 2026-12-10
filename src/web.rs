@@ -1913,14 +1913,14 @@ async fn put_workflow_slot(State(web): State<Web>, Path(slot): Path<String>, raw
     };
     match web.app.wf.set_workflow_slot(&slot, b.value).await {
         Ok(v) => json_ok(StatusCode::OK, v),
-        Err(e) => failed(&web.app, e),
+        Err(e) => override_failed(&web.app, e),
     }
 }
 
 async fn delete_workflow_slot(State(web): State<Web>, Path(slot): Path<String>) -> Response {
     match web.app.wf.clear_workflow_slot(&slot).await {
         Ok(v) => json_ok(StatusCode::OK, v),
-        Err(e) => failed(&web.app, e),
+        Err(e) => override_failed(&web.app, e),
     }
 }
 

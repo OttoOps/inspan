@@ -54,7 +54,7 @@ pub struct StaleRev;
 impl std::fmt::Display for StaleRev {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(
-            "the workflow config changed since Settings loaded it, so the override was not saved; check the reloaded overrides and try again",
+            "the workflow config changed since Settings loaded it, so nothing was saved; check the reloaded settings and try again",
         )
     }
 }
