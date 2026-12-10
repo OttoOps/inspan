@@ -5,7 +5,7 @@ import type { CardEscalation } from "../api/generated/CardEscalation";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeTag, GITLAB, onForge } from "../forge";
-import { type Inline, mdInline } from "./markdown";
+import { askAt, gateBody, type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
 const KIND_RANK: Readonly<Record<string, number>> = { blocker: 0, error: 0, escalate: 0, gate: 1, report: 2 };
@@ -29,8 +29,10 @@ export function untok(text: string): string {
   return text.replace(REF_TOK, (_, _kind: string, id: string) => id.trim()).replace(REF_TOK_CUT, (_, id: string | undefined, cut: string) => (id ?? "").trim() + cut);
 }
 
+const MARK_ANY = /(?:\*\*ACTION NEEDED(?::\*\*|\*\*:)|__ACTION NEEDED:__|\bACTION NEEDED:)\s*/g;
+
 function unmark(text: string): string {
-  return text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "");
+  return text.replace(MARK_ANY, "").replace(/\*\*|__|`/g, "");
 }
 
 export function plain(text: string): string {
@@ -82,9 +84,20 @@ export function tidy(raw: string): string {
   return t.replace(/(\d+)/g, (_, i: string) => toks[Number(i)] ?? "");
 }
 
-function actionOf(text: string): { pre: string; line: string } {
-  const i = text.indexOf("**ACTION NEEDED:**");
-  return i < 0 ? { pre: "", line: text } : { pre: text.slice(0, i), line: text.slice(i) };
+function actionOf(text: string, find = true): { pre: string; line: string; links: string[] } {
+  if (!find) {
+    const i = text.indexOf("**ACTION NEEDED:**");
+    return i < 0 ? { pre: "", line: text, links: [text] } : { pre: text.slice(0, i), line: text.slice(i), links: [text.slice(i)] };
+  }
+  const found = askAt(text);
+  if (!found) return { pre: "", line: text, links: [text] };
+  const t = text.replace(/\r\n?/g, "\n");
+  if (found.how === "action") {
+    const line = t.slice(found.start);
+    return { pre: t.slice(0, found.start), line, links: line.startsWith("**") ? [line] : [t.slice(found.start, found.end), t] };
+  }
+  if (found.how === "question" && found.start === 0) return { pre: "", line: text, links: [text] };
+  return { pre: gateBody(text, found), line: found.text, links: [t.slice(found.start, found.end), t] };
 }
 
 export interface AskLink {
@@ -108,9 +121,23 @@ function unquoted(t: string): string {
   return t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
 }
 
+function linksIn(part: string): (AskLink | null)[] {
+  const at = hereIn(part);
+  return [at ? linkOf(at) : null, linkOf(unquoted(part))];
+}
+
 function hereUrl(text: string): string | null {
+  for (const part of actionOf(text).links) {
+    const at = hereIn(part);
+    if (at) return at;
+    if (/https?:\/\//.test(unquoted(part))) return null;
+  }
+  return null;
+}
+
+function hereIn(part: string): string | null {
   const flat = (line: Inline[]): Inline[] => line.flatMap((t) => (t.t === "b" ? flat(t.kids) : [t]));
-  const toks = flat(mdInline(unquoted(actionOf(text).line).replace(/\n/g, " "))).reduce<Inline[]>((out, t) => {
+  const toks = flat(mdInline(unquoted(part).replace(/\n/g, " "))).reduce<Inline[]>((out, t) => {
     const last = out[out.length - 1];
     if (t.t === "text" && last?.t === "text") out[out.length - 1] = { t: "text", s: last.s + t.s };
     else out.push(t);
@@ -163,8 +190,8 @@ export interface Ask {
   link: AskLink | null;
 }
 
-export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, keepToks = false): Ask {
-  const { pre, line } = actionOf(card.text);
+export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, keepToks = false, find = true): Ask {
+  const { pre, line, links } = actionOf(card.text, find);
   const code: string[] = [];
   const keep = (t: string) =>
     t.replace(/`([^`]+)`|\[\[[a-z]+:[^[\]\n]+\]\]/g, (tok, x: string | undefined) => "" + (code.push(x === undefined ? tok : x) - 1) + "");
@@ -202,14 +229,13 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, kee
     .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
     .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n)
     .replace(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => (k === "issues" ? `issue #${n}` : changeRef({ url: u, number: n })));
-  const bare = unquoted(line);
-  const at = hereUrl(card.text);
-  const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
+  const pr = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
   const whole = (l: AskLink | null) => (l && !cutAt(card.text, l.href) ? l : null);
+  const cands = links.flatMap(linksIn);
   return {
     ask: done(back(namePrs(tidy(typed), prs, issues, mrs))),
     detail: done(back(detail)),
-    link: whole(at ? linkOf(at) : null) ?? whole(linkOf(bare)) ?? linkOf(full ?? at ?? bare),
+    link: cands.map(whole).find((l) => l) ?? (pr ? linkOf(pr) : null) ?? cands.find((l) => l) ?? null,
   };
 }
 
@@ -473,9 +499,12 @@ const CHANGE_URL = /https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?(?:pull|merge_requests)
 
 function mergeTarget(card: Pick<PlacedCard, "kind" | "text">): { number: number; url: string | null } | null {
   if (!isMergeGate(card)) return null;
-  const at = hereUrl(card.text) ?? "";
-  const here = prRefs(at)[0];
-  if (here) return { number: here[1], url: CHANGE_URL.exec(at)?.[0] ?? null };
+  for (const part of actionOf(card.text).links) {
+    const at = hereIn(part) ?? CHANGE_URL.exec(unquoted(part))?.[0] ?? "";
+    const here = prRefs(at)[0];
+    if (here) return { number: here[1], url: CHANGE_URL.exec(at)?.[0] ?? null };
+    if (hereIn(part)) break;
+  }
   const said = unquoted(plain(card.text));
   const url = prRefs(said)[0];
   if (url) return { number: url[1], url: CHANGE_URL.exec(said)?.[0] ?? null };

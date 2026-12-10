@@ -219,15 +219,134 @@ export const ACT_MAX = 2000;
 const QUOTED = String.raw`"[^"]*"|“[^”]*”`;
 const HERE_AT = /,? here:\s*`?https?:\/\//;
 const unquoted = (t: string) => t.replace(new RegExp("`[^`]*`|" + QUOTED, "gu"), (q) => (q[0] === "`" ? q : " ".repeat(q.length)));
+const unmarked = (t: string) =>
+  t
+    .replace(/\*\*ACTION NEEDED(?::\*\*|\*\*:)\s*|__ACTION NEEDED:__\s*|\bACTION NEEDED:\s*/g, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ");
 const cap = (s: string) => (s ? (s[0] ?? "").toUpperCase() + s.slice(1) : s);
 
-export function gateBody(text: string): string {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  const i = lines.findIndex((l) => l.includes(MARK));
-  if (i < 0) return lines.join("\n");
+const MARKS = [MARK, "**ACTION NEEDED**:", "__ACTION NEEDED:__"];
+const PLAIN_MARK = /\bACTION NEEDED:/;
+const masked = (l: string) => l.replace(/`[^`\n]*`|https?:\/\/\S*[^\s.,;:!?)\]*_]/g, (m) => "x".repeat(m.length));
+
+function markAt(lines: readonly string[]): { i: number; at: number; len: number } | null {
+  for (const [i, l] of lines.entries()) {
+    for (const m of MARKS) {
+      const at = l.indexOf(m);
+      if (at >= 0) return { i, at, len: m.length };
+    }
+  }
+  for (const [i, l] of lines.entries()) {
+    const m = PLAIN_MARK.exec(masked(l));
+    if (m) return { i, at: m.index, len: m[0].length };
+  }
+  return null;
+}
+
+export interface AskAt {
+  how: "action" | "call" | "question";
+  i: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+const CALL = /(?:\*\*|__)?\byour call(?::(?:\*\*|__)?|(?:\*\*|__):)[ \t]*/i;
+const DECIDE = /^\s*(?:\*\*|__)decide:?(?:\*\*|__)/im;
+const SENT_END = String.raw`(?<!\b(?:e\.g|i\.e|vs|cf))[.?!](?=[*_)\]"”'’]*(?:\s|$))`;
+const ITEM = /^\s*(?:[-*+]\s+|\d+[.)]\s+)/;
+const ends = (m: string) => [...m.matchAll(new RegExp(SENT_END, "g"))];
+
+function paragraphs(text: string): { from: number; to: number; item: boolean }[] {
+  const out: { from: number; to: number; item: boolean }[] = [];
+  let fence = false;
+  let at = 0;
+  let cur: { from: number; to: number; item: boolean } | null = null;
+  for (const l of text.split("\n")) {
+    const from = at;
+    at += l.length + 1;
+    if (/^\s*(?:```|~~~)/.test(l)) fence = !fence;
+    const prose = !fence && !/^\s*(?:```|~~~)/.test(l) && /\S/.test(l) && !/^\s*(?:\||#{1,6}\s|>)/.test(l);
+    if (!prose) {
+      cur = null;
+      continue;
+    }
+    if (cur && !ITEM.test(l) && (!cur.item || /^\s/.test(l))) cur.to = from + l.length;
+    else out.push((cur = { from, to: from + l.length, item: ITEM.test(l) }));
+  }
+  return out;
+}
+
+function sentenceEnd(m: string, from: number): number {
+  const e = ends(m).find((x) => x.index >= from);
+  return e ? e.index + 1 : m.length;
+}
+
+function sentenceStart(m: string, to: number): number {
+  const start = (ends(m).filter((x) => x.index < to).pop()?.index ?? -1) + 1;
+  const lead = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\*\*|__)?/.exec(m.slice(start))?.[0].length ?? 0;
+  return start + lead;
+}
+
+const flat = (t: string) => t.replace(/(?:\*\*|__)/g, "").replace(/\s+/g, " ").trim();
+
+function closer(t: string): string {
+  const s = flat(t);
+  return s.replace(/^\w/, (c) => c.toUpperCase()).replace(/\.$/, /\bor\b/i.test(s) ? "?" : ".");
+}
+
+const lineOf = (text: string, at: number) => text.slice(0, at).split("\n").length - 1;
+
+export function askAt(body: string): AskAt | null {
+  const text = body.replace(/\r\n?/g, "\n");
+  const lines = text.split("\n");
+  const mk = markAt(lines);
+  if (mk) {
+    const l = lines[mk.i] ?? "";
+    const t = l.slice(mk.at + mk.len).trim();
+    const off = lines.slice(0, mk.i).reduce((n, x) => n + x.length + 1, 0);
+    return l.length > ACT_MAX || !t ? null : { how: "action", i: mk.i, start: off + mk.at, end: off + l.length, text: t };
+  }
+  if (DECIDE.test(text)) return null;
+  const paras = paragraphs(text);
+  for (const p of paras) {
+    const m = masked(text.slice(p.from, p.to));
+    const c = CALL.exec(m);
+    if (!c) continue;
+    const from = c.index + c[0].length;
+    const end = sentenceEnd(m, from);
+    const t = text.slice(p.from + from, p.from + end);
+    if (flat(t)) return { how: "call", i: lineOf(text, p.from + c.index), start: p.from + c.index, end: p.from + end, text: closer(t) };
+  }
+  for (const p of [...paras].reverse()) {
+    const m = masked(text.slice(p.from, p.to));
+    const q = ends(m).filter((e) => e[0] === "?").pop();
+    if (!q) continue;
+    const start = sentenceStart(m, q.index);
+    const t = flat(text.slice(p.from + start, p.from + q.index + 1));
+    if (/\p{L}{2}/u.test(t)) return { how: "question", i: lineOf(text, p.from + start), start: p.from + start, end: p.from + q.index + 1, text: t };
+  }
+  return null;
+}
+
+export function gateBody(text: string, found: AskAt | null = null): string {
+  const t0 = text.replace(/\r\n?/g, "\n");
+  if (found && found.how !== "action") {
+    const p = paragraphs(t0).find((x) => x.from <= found.start && found.end <= x.to);
+    const before = t0.slice(0, found.start).replace(/[ \t]+$/, "");
+    const after = t0.slice(found.end).replace(/^[*_]*[ \t]*/, "");
+    const rest = p ? t0.slice(p.from, found.start) + t0.slice(found.end, p.to) : "x";
+    const out = !p || /[\p{L}\p{N}]/u.test(rest.replace(/(?:\*\*|__)/g, "")) ? before + (before && !before.endsWith("\n") && after && !after.startsWith("\n") ? " " : "") + after : t0.slice(0, p.from) + t0.slice(p.to + 1);
+    return out.replace(/\n[ \t]+\n/g, "\n\n").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n/, "").replace(/\s+$/, "");
+  }
+  const lines = t0.split("\n");
+  const mk = markAt(lines);
+  if (!mk) return lines.join("\n");
+  const i = mk.i;
   const l = lines[i] ?? "";
   if (l.length > ACT_MAX) return lines.join("\n");
-  const at = l.indexOf(MARK);
+  const at = mk.at;
   const act = l.slice(at);
   const hi = unquoted(act).search(HERE_AT);
   const rest = hi < 0 ? "" : (/^,? here:\s*`?https?:\/\/[^\s`]+?`?(?:\s*\.)?(?:\s+(.*))?$/s.exec(act.slice(hi))?.[1] ?? "");
@@ -320,16 +439,13 @@ export function gateParts(options: readonly string[], body: string): GateParts {
 }
 
 export function actionText(body: string): string | null {
-  for (const l of body.replace(/\r\n?/g, "\n").split("\n")) {
-    const i = l.indexOf(MARK);
-    if (i >= 0) return l.length > ACT_MAX ? null : l.slice(i + MARK.length).trim() || null;
-  }
-  return null;
+  const a = askAt(body);
+  return a?.how === "action" ? a.text : null;
 }
 
 export function askCovered(text: string, options: readonly string[]): boolean {
   if (text.length > ACT_MAX) return false;
-  let s = text.replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
+  let s = unmarked(text);
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
   const first = s.search(new RegExp(QUOTED, "u"));
@@ -340,7 +456,7 @@ export function askCovered(text: string, options: readonly string[]): boolean {
 export function optWhy(text: string, options: readonly string[]): (string | null)[] {
   if (text.length > ACT_MAX) return options.map(() => null);
   const i = text.indexOf(MARK);
-  let s = (i < 0 ? text : text.slice(i)).replace(/\*\*ACTION NEEDED:\*\*\s*/g, "").replace(/\*\*|__|`/g, "").replace(/\s+/g, " ");
+  let s = unmarked(i < 0 ? text : text.slice(i));
   const hi = unquoted(s).search(HERE_AT);
   if (hi >= 0) s = s.slice(0, hi);
   const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

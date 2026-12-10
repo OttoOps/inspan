@@ -5,7 +5,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import { cardName, cardOptions, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
-import { actionText, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { askAt, askCovered, type Block, gateBody, type Line, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
@@ -28,6 +28,60 @@ export function canShowModal(): boolean {
 const TONE_ICON: Record<Tone, IconName> = { gate: "gate", fail: "blocker", report: "report" };
 
 const askNorm = (t: string) => untok(t).trim().replace(/[.!?]+$/, "").toLowerCase();
+
+const loose = (t: string) =>
+  untok(t)
+    .toLowerCase()
+    .replace(/\.\.\.$|…$/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+function within(part: string, whole: string): boolean {
+  const p = loose(part);
+  if (!p) return false;
+  return whole.split("\n").some((l) => loose(l) === p) || (p.length >= 24 && loose(whole).includes(p));
+}
+
+function hrefs(line: Line): string[] {
+  return line.flatMap((n) => (n.t === "a" ? [n.href, ...hrefs(n.kids)] : n.t === "b" ? hrefs(n.kids) : []));
+}
+
+function linesOf(b: Block): Line[][] {
+  if (b.t === "table") return [b.head, ...b.rows];
+  if ("items" in b) return b.items;
+  return [b.lines];
+}
+
+function repeats(said: string, body: string): boolean {
+  if (mdTooBig(said) || mdTooBig(body)) return false;
+  const known = mdBlocks(body).flatMap(linesOf);
+  const text = loose(known.map((ls) => ls.map(mdPlain).join(" ")).join(" "));
+  const links = new Set(known.flat().flatMap(hrefs));
+  const parts = mdBlocks(said)
+    .filter((x) => x.t !== "table")
+    .flatMap(linesOf)
+    .filter((ls) => loose(ls.map(mdPlain).join(" ")));
+  const words = parts.map((ls) => loose(ls.map(mdPlain).join(" ")));
+  return (
+    words.join(" ").length >= 40 &&
+    words.every((w) => text.includes(w)) &&
+    parts.every((ls) => ls.flatMap(hrefs).every((h) => links.has(h)))
+  );
+}
+
+const STOP = new Set(["about", "after", "again", "before", "being", "could", "every", "first", "other", "should", "since", "still", "their", "there", "these", "thing", "those", "through", "under", "until", "where", "which", "while", "would"]);
+
+function words(t: string): Set<string> {
+  return new Set(loose(t).split(" ").filter((w) => /^\p{L}{5,}$/u.test(w) && !STOP.has(w)));
+}
+
+function elsewhere(said: string, body: string, cardText: string): boolean {
+  const w = words(said);
+  if (w.size < 3) return false;
+  const known = words(body + " " + cardText);
+  const shared = [...w].filter((x) => known.has(x)).length;
+  return shared / w.size < 0.34;
+}
 
 function errorText(e: unknown): string {
   return isApiError(e) || e instanceof Error ? e.message : String(e);
@@ -121,6 +175,8 @@ function FullMessage({
   const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
   const said0 = vouched ? thread.text.trim() : "";
   const same = said0 !== "" && msg.state === "ok" && said0 === untok(msg.text).trim();
+  const echo = !same && said0 !== "" && msg.state === "ok" && repeats(said0, msg.text);
+  const apart = said0 !== "" && !same && !echo && msg.state === "ok" && elsewhere(said0, msg.text, card.text);
   const note =
     thread.state === "loading" || (card.handle && msg.state === "loading")
       ? "Loading the thread's last message."
@@ -136,7 +192,9 @@ function FullMessage({
             ? "The thread has no message to show."
             : same
               ? "The thread's last message is the message above."
-              : "";
+              : echo
+                ? "The thread's last message repeats the message above."
+                : "";
   const link = safeUrl(card.link);
   const tone = toneOf(card);
   const named = splitLabel(card.label);
@@ -144,15 +202,18 @@ function FullMessage({
   const esc = card.escalation ?? null;
   const ok = !!card.handle && msg.state === "ok";
   const raw = ok && mdTooBig(msg.text);
-  const parts = ok && !raw ? gateParts(options, gateBody(msg.text)) : { ask: null, why: [], subs: [], blocks: [] };
-  const act = (ok ? actionText(msg.text) : null) ?? card.text;
-  const full = ok && untok(act) !== untok(card.text) ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }, true) : ask;
+  const found = ok && !esc ? askAt(msg.text) : null;
+  const sought = found && (found.how === "action" || tone !== "report") ? found : null;
+  const shown = ok ? gateBody(msg.text, sought) : "";
+  const parts = ok && !raw ? gateParts(options, shown) : { ask: null, why: [], subs: [], blocks: [] };
+  const act = sought?.text ?? card.text;
+  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }, true, false) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
   const here = full.link && safeUrl(full.link.href) ? full.link : null;
   const shownAsk = parts.ask ? askNorm(parts.ask.map(mdPlain).join(" ")) : rows ? "" : askNorm(full.ask || "");
-  const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) ? tile.said : "";
+  const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) && !(ok && within(card.text, shown)) ? tile.said : "";
   const ref = named?.ref ?? (tile.heading && tileKey(card.label) ? card.label : null);
 
   return (
@@ -278,7 +339,8 @@ function FullMessage({
         ) : null}
         <section>
           <h3>Thread&apos;s last message</h3>
-          {said0 && !same ? (
+          {apart ? <p className="nc-dlg-meta nc-dlg-apart">About something else: the thread moved on after this card.</p> : null}
+          {said0 && !same && !echo ? (
             mdTooBig(said0) ? (
               <pre className="nc-raw nc-quote">{said0}</pre>
             ) : (

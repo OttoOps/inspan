@@ -110,7 +110,10 @@ Each Collapse button reports its state with `aria-expanded`.
   A pill whose URL the card lacks takes it from a pull request the board
   knows in the card's repository. When its URL is known the pill
   opens the pull request in a new tab. The ask itself
-  comes next. A merge gate whose
+  comes next: when the card's text holds an `ACTION NEEDED:` line, a
+  `Your call:` sentence, or a question after other sentences, the tile shows
+  that ask, and the rest of the text stays in the full message. A merge gate
+  whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
   commit on the line below. Its ticket row and pull request row call a gate
@@ -1456,16 +1459,27 @@ out for a quick read:
   then one row per answer: the answer's button and what that answer does.
   A button there sends the same reply as the card's, through the card's undo
   window. The question is the body's `**Decide:**` line when it has one.
-  Otherwise it is the card's ask, which the rows replace when every answer
-  has a consequence.
+  Otherwise it is the body's ask, wherever it sits: the text after
+  `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
+  question when it names choices with "or", else the body's last question.
+  Only a body with none of these falls back to the card's text. The rows
+  replace the ask when every answer has a consequence.
 - An answer's consequence is a body bullet that starts with the quoted
   answer, as in `- "merge": ships #81 now`. Without one, the board takes the
   words after that answer on the action line.
 - **Details** shows the rest of the body as markdown: `###` headings, lists
   nested one level, `- [x]` and `- [ ]` items as done and to-do, lists of
   `- **Label:** value` bullets as a two-column grid, inline code, and pipe
-  tables with numbers aligned right. The action line, the `**Decide:**` line
-  and the answer bullets leave the details, since **Your call** shows them.
+  tables with numbers aligned right. The action line, the `**Decide:**` line,
+  the `Your call:` sentence or question shown as the ask, and the answer
+  bullets leave the details, since **Your call** shows them. When the card's
+  text is already in the details, **Your call** does not repeat it.
+- **Thread's last message** shows what the thread said last. It is hidden,
+  with a note, when it repeats the message: every paragraph and list item in
+  it, with its links, is already in the message, they add up to at least 40
+  characters, and only tables may be new. When it
+  shares few words with the message, a note says it is about something else,
+  since the thread moved on after the card.
 - The title is the ticket's name, with its `owner#N` reference beside it.
 
 The `inspan-workflow` skill's `gate-bodies.md` gives the body shape that
