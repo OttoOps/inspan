@@ -32,6 +32,7 @@ use crate::store::{
     PendingLaunch, PickHold, ScratchLaunch, UnsentBrief,
 };
 use crate::t3::{BoxFut, truncate_chars};
+use crate::theme::schema::ThemeFile;
 use crate::wf::{ACTIVE, ENDED_BADLY, HANDLED, LEGACY_WATCHER, WATCHER, Wf, capped, count, header};
 
 #[derive(Debug)]
@@ -1283,6 +1284,44 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
          fit and ask which one.\n\n\
          Do not message, answer, change or launch anything else."
     )
+}
+
+fn asked_text<'a>(text: &'a str, what: &str) -> Result<&'a str> {
+    let q = text.trim();
+    if q.is_empty() {
+        bail!("empty {what}");
+    }
+    if q.chars().count() > MAX_TEXT {
+        bail!("the {what} is over {MAX_TEXT} chars");
+    }
+    Ok(q)
+}
+
+pub fn theme_ask_brief(request: &str, based_on: Option<&str>, file: &ThemeFile) -> Result<String> {
+    let json = serde_json::to_string_pretty(file)?;
+    let base = match based_on {
+        Some(id) => format!("the theme {id:?}"),
+        None => "the board's default colors".to_string(),
+    };
+    let propose = match based_on {
+        Some(id) => format!("wf.theme.propose({{ theme: <the file>, basedOn: {id:?} }})"),
+        None => "wf.theme.propose({ theme: <the file> })".to_string(),
+    };
+    Ok(format!(
+        "You are the board's theme agent. The user asked for this change to the board's color theme:\n\n\
+         {request}\n\n\
+         It starts from {base}, whose theme file is:\n\n{json}\n\n\
+         Use only the mcp__inspan__execute tool:\n\
+         1. Read the rules with async () => wf.theme.read(). Its roles, bands, contrast and rules say what a theme file \
+         may set and what it must pass.\n\
+         2. Write a whole theme file that makes the change, starting from the file above. Give it a short new name of \
+         at most 48 characters that says what changed.\n\
+         3. Propose it with async () => {propose}. A refusal names each failing role and ratio: fix the file and \
+         propose again, at most 5 times.\n\
+         4. Answer in one line, with no URLs, naming the theme you proposed, or why you could not propose one.\n\n\
+         The user applies the draft on the board. Do not pick, save or delete a theme, and do not message, answer, \
+         change or launch anything else."
+    ))
 }
 
 pub fn triage_dag_brief(context: &str, projects: Option<&[Value]>) -> String {
@@ -4737,14 +4776,24 @@ impl Wf {
     pub(crate) async fn ask_inline(&self, question: &str) -> Result<Value> {
         let started = std::time::Instant::now();
         tracing::info!("board question starting");
-        let q = question.trim();
-        if q.is_empty() {
-            bail!("empty question");
-        }
-        if q.chars().count() > MAX_TEXT {
-            bail!("the question is over {MAX_TEXT} chars");
-        }
+        let q = asked_text(question, "question")?;
         let projects = self.ask_projects().await;
+        self.launch_ask(q, ask_brief(q, projects.as_deref()), started).await
+    }
+
+    pub(crate) async fn theme_ask_inline(
+        &self,
+        request: &str,
+        based_on: Option<&str>,
+        file: &ThemeFile,
+    ) -> Result<Value> {
+        let started = std::time::Instant::now();
+        tracing::info!("board theme request starting");
+        let q = asked_text(request, "request")?;
+        self.launch_ask(&format!("Theme: {q}"), theme_ask_brief(q, based_on, file)?, started).await
+    }
+
+    async fn launch_ask(&self, q: &str, brief: String, started: std::time::Instant) -> Result<Value> {
         let resolved = match self.resolve_ask_model().await {
             Ok(r) => r,
             Err(e) => {
@@ -4761,7 +4810,7 @@ impl Wf {
                 truncate_chars(&q.split_whitespace().collect::<Vec<_>>().join(" "), 50)
             ),
             model,
-            message: Some(ask_brief(q, projects.as_deref())),
+            message: Some(brief),
             runtime_mode: self.config().board.runtime_mode.clone(),
             interaction_mode: None,
             client_request_id: Some(request_id.clone()),

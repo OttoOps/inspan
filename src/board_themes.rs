@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,9 @@ pub struct ThemePickBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional = nullable))]
     pub dark: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg_attr(test, ts(as = "Option<BTreeMap<String, String>>", optional))]
+    pub versions: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -531,11 +535,15 @@ impl Wf {
                 body.version
             )));
         }
+        let versions = body.versions.clone();
         let write = pick_write(raw, body)?;
         let asked: Vec<String> = match &write {
             PickWrite::Both(one) | PickWrite::Light(one) | PickWrite::Dark(one) => one.iter().cloned().collect(),
             PickWrite::Pair(light, dark) => light.iter().chain(dark).cloned().collect(),
         };
+        if let Some(stray) = versions.keys().find(|id| !asked.contains(id)) {
+            return Err(invalid(format!("versions names {stray:?}, which the pick does not")));
+        }
         let mut previous = None;
         let mut pick = None;
         let at = self.now();
@@ -547,6 +555,17 @@ impl Wf {
                 PickWrite::Light(light) => (light, previous.as_ref().and_then(|p| p.dark.clone())),
                 PickWrite::Dark(dark) => (previous.as_ref().and_then(|p| p.light.clone()), dark),
             };
+            for (id, version) in &versions {
+                let current = rows.iter().find(|r| r.kind == THEME && r.id == *id).map(|row| theme_version(rows, row));
+                if current.as_deref() != Some(version.as_str()) {
+                    return Err(ThemeError::Conflict(match current {
+                        None => format!("the theme {id:?} was deleted since it was previewed"),
+                        Some(_) => {
+                            format!("the theme {id:?} changed since it was previewed; reload the themes and try again")
+                        }
+                    }));
+                }
+            }
             for id in &asked {
                 if !exists(rows, id) {
                     return Err(invalid(format!("no theme {id:?}")));
@@ -566,8 +585,13 @@ impl Wf {
             let data = if light.is_none() && dark.is_none() {
                 None
             } else {
-                let doc =
-                    ThemePickBody { version: THEME_VERSION, theme: None, light: light.clone(), dark: dark.clone() };
+                let doc = ThemePickBody {
+                    version: THEME_VERSION,
+                    theme: None,
+                    light: light.clone(),
+                    dark: dark.clone(),
+                    versions: BTreeMap::new(),
+                };
                 pick = Some(ThemePick { light, dark });
                 Some(serde_json::to_string(&doc).map_err(anyhow::Error::from)?)
             };
@@ -711,7 +735,33 @@ fn free_id(rows: &[LayoutRow], name: &str) -> String {
     (2..).map(|n| format!("{base}-{n}")).find(|id| !taken(id)).expect("an unbounded range finds a free id")
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThemeDescribeBody {
+    pub request: String,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub based_on: Option<String>,
+    #[cfg_attr(test, ts(type = "unknown"))]
+    pub theme: Value,
+}
+
 impl Wf {
+    pub fn describe_base(&self, body: &ThemeDescribeBody) -> Result<ThemeFile, ThemeError> {
+        let size = serde_json::to_vec(&body.theme).map_err(anyhow::Error::from)?.len();
+        if size > MAX_BODY_BYTES {
+            return Err(invalid(format!("a theme file is at most {MAX_BODY_BYTES} bytes")));
+        }
+        if let Some(base) = body.based_on.as_deref()
+            && builtin_theme(base).is_none()
+            && !self.store.board_themes_all()?.iter().any(|r| r.kind == THEME && r.id == base)
+        {
+            return Err(ThemeError::Missing(format!("no theme {base:?}")));
+        }
+        validate_theme_file(&body.theme, &[]).map_err(|problems| refused(problems, Vec::new()))
+    }
+
     pub fn read_board_theme(&self) -> anyhow::Result<ThemeRead> {
         let rows = self.store.board_themes_all()?;
         let library = library(&rows);
