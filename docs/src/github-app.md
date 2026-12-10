@@ -58,8 +58,8 @@ These steps need an owner of the OttoOps organization. Each one is done once.
    `https://github.com/apps/<slug>/installations/new`, pick OttoOps, and
    choose the repositories that agents work in. With **All repositories**,
    every repository the account owns goes through the App. With **Only
-   select repositories**, agents' `gh` uses your own login for the others,
-   after one warning line, and their git stops there (see
+   select repositories**, agents' `gh` and git stop on the others, after
+   one line that says to add the repository (see
    [Where the App cannot route](#route-agents-through-the-app)).
 
 4. **Set the config**, with the client ID that step 2 printed:
@@ -329,8 +329,8 @@ rule above, so `gh pv https://github.com/OWNER/NAME/pull/3` checks
 `gh pr view 3` for `gh pv 3`. If the system cannot start `gh` with the
 expanded command, for example because an alias repeats a long argument
 past the system's limit, the link prints one line on standard error and
-runs the command as you gave it, with your own login. These keep your own
-login:
+stops, as [Where the App cannot route](#route-agents-through-the-app)
+describes. These keep your own login:
 
 - a shell alias, one whose expansion starts with `!`, because it runs
   another program;
@@ -397,8 +397,8 @@ belongs to that organization's installation, and another owner's private
 repository is out of its reach even when the App is installed there too.
 inspan asks GitHub which installation holds each of these repositories on
 every such command, without its cache, even when the installation covers all
-of the owner's repositories, so one that was deleted or moved to another
-owner keeps your own login.
+of the owner's repositories, so the command stops when one was deleted or
+moved to another owner.
 
 `gh secret` and `gh variable` do not use the repository `gh repo
 set-default` chose: `gh variable` takes the first remote in `gh`'s order, and
@@ -478,27 +478,39 @@ it is already set to true, so the command never refreshes or drops a stored
 credential. `gh auth git-credential store` and
 `erase`, which git calls after a push, still run.
 
-**Where the App cannot route.** In an agent session, `gh` uses your own
-login, after one line on standard error, and git stops, as
-[Git credential helper](#git-credential-helper) describes, when:
+**Where the App cannot route.** In an agent session, a `gh` command the
+link routes to an owner stops instead of running with your own login, as
+git does ([ADR 0056](https://github.com/OttoOps/inspan/blob/main/docs/adr/0056-stop-agent-gh-where-the-app-cannot-route.md)).
+It exits 1 without running, after one line on standard error that gives the
+reason and ends `gh stops here instead of using your own GitHub login`,
+when:
 
-- `githubApp` is not set;
+- `githubApp` is not set, or the config cannot be read;
 - the owner has no installation of the App;
 - the owner's installation is set to selected repositories, and the
-  repository is not one of them;
+  repository is not one of them. The line says to add it to the
+  installation;
 - the installation does not grant a permission the command needs, as
   [Commands that need more permissions](#commands-that-need-more-permissions)
-  lists;
-- minting fails, or GitHub fails to say whether the installation reaches
-  the repository.
+  lists, or covers selected repositories where the command needs all of
+  them, or the owner is not an organization where the command needs one;
+- the App's key cannot be read, minting fails, or GitHub fails to say
+  whether the installation reaches the repository;
+- `gh` cannot start with the expanded command.
+
+That covers reads as well as writes, so an agent cannot use `gh` on a
+repository the App does not reach. Run such a command from a terminal
+outside T3 Code, or add the repository to the installation. The commands
+the link does not route, listed above, still run with your own login, and
+so does a command run with `GH_TOKEN` or `GITHUB_TOKEN` already set.
 
 An installation set to all repositories reaches every repository its account
 owns, so it costs no lookup beyond minting. For one set to selected
 repositories, inspan asks GitHub (`GET /repos/OWNER/NAME/installation`)
 whether it reaches the repository, and keeps the answer for 15 minutes. An
 owner without an installation, and a repository outside the selection, are
-looked up again after 15 minutes, and `gh` warns about each only on a fresh
-lookup. To
+looked up again after 15 minutes. Until then, `gh` stops on them without
+asking GitHub, and its line says the reason comes from that earlier lookup. To
 use a new installation sooner, run `inspan github-app token --owner <owner>`,
 and for a repository just added to the selection, `inspan github-app token
 --repo <owner>/<name>`; both always look again. A change between all and
@@ -705,8 +717,8 @@ several.
 The risk this accepts: an agent that a prompt injection turns against you
 can reach what your user account reaches, such as the system keyring, the
 App's private key and T3's GitHub tools. That was already true of every
-worker. A reviewer's git stops wherever the App cannot route it, its `gh`
-refuses the commands that would print your token, and its other `gh`
-commands fall back to your own login where the App cannot route them, as
+worker. A reviewer's git and `gh` stop wherever the App cannot route them,
+its `gh` refuses the commands that would print your token, and the commands
+the link does not route run with your own login, as
 [Route agents through the App](#route-agents-through-the-app) describes, the
 same as a worker's.
