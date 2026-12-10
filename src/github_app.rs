@@ -27,7 +27,7 @@ pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
 pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
 pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
 pub const IGNORED_OPT_OUT: &str =
-    "inspan github-app: INSPAN_GITHUB_APP=off has no effect in an agent session; gh and git still use the GitHub App";
+    "inspan github-app: INSPAN_GITHUB_APP=off has no effect in an agent session; gh and git route as usual";
 const READ_PERMISSIONS: &[&str] = &["actions", "checks", "contents", "issues", "metadata", "pull_requests", "statuses"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,19 +220,31 @@ impl GithubApp {
     }
 
     pub fn known_unreachable(&self, owner: &str, names: &[&str], now: Timestamp) -> bool {
+        self.known_outside(owner, names, now).is_some()
+    }
+
+    fn known_outside<'a>(&self, owner: &str, names: &[&'a str], now: Timestamp) -> Option<&'a str> {
         let owner = owner.to_ascii_lowercase();
         let cache = self.load_cache();
-        let Some(installation) = self.installations.get(&owner).or_else(|| cache.installations.get(&owner)).copied()
-        else {
-            return false;
-        };
+        let installation = self.installations.get(&owner).or_else(|| cache.installations.get(&owner)).copied()?;
         let all_repos = cache.tokens.get(&installation.to_string()).is_some_and(|t| {
             t.selection.as_deref() == Some(ALL_REPOS) && parse_ts(&t.expires_at).is_some_and(|e| e > now)
         });
-        !all_repos
-            && names.iter().any(|name| {
-                cache.repos.get(&repo_key(&owner, name)).and_then(|c| c.holds(installation, now)) == Some(false)
-            })
+        if all_repos {
+            return None;
+        }
+        names.iter().copied().find(|name| {
+            cache.repos.get(&repo_key(&owner, name)).and_then(|c| c.holds(installation, now)) == Some(false)
+        })
+    }
+
+    pub fn known_miss(&self, owner: &str, names: &[&str], now: Timestamp) -> Option<String> {
+        let found = format!("as a lookup in the last {} minutes found", MISS_TTL.as_mins());
+        if self.known_missing(owner, now) {
+            return Some(format!("the GitHub App has no installation on {owner}, {found}"));
+        }
+        let name = self.known_outside(owner, names, now)?;
+        Some(format!("{}, {found}; {}", outside(owner, name), add_hint(owner, name)))
     }
 
     pub async fn unreachable(
@@ -791,7 +803,8 @@ pub fn token_in_env() -> bool {
 #[derive(Debug)]
 pub enum Route {
     App(InstallationToken),
-    User(Option<String>),
+    User(String),
+    Known(String),
 }
 
 pub async fn route(
@@ -813,24 +826,24 @@ pub async fn route_needing(
     need: Option<&Need>,
 ) -> Route {
     let Some(config) = config else {
-        return Route::User(Some("githubApp is not set in the config".into()));
+        return Route::User("githubApp is not set in the config".into());
     };
     let app = match GithubApp::new(config, cache) {
         Ok(app) => app,
-        Err(e) => return Route::User(Some(format!("{e:#}"))),
+        Err(e) => return Route::User(format!("{e:#}")),
     };
-    if app.known_missing(owner, now) || app.known_unreachable(owner, names, now) {
-        return Route::User(None);
+    if let Some(miss) = app.known_miss(owner, names, now) {
+        return Route::Known(miss);
     }
     let token = match app.token_for(owner, now, Access::Full, need.is_some()).await {
         Ok(Some(token)) => token,
-        Ok(None) => return Route::User(Some(format!("the GitHub App has no installation on {owner}"))),
-        Err(e) => return Route::User(Some(format!("{e:#}"))),
+        Ok(None) => return Route::User(format!("the GitHub App has no installation on {owner}")),
+        Err(e) => return Route::User(format!("{e:#}")),
     };
     if let Some(need) = need
         && let Err(why) = needs_met(&app, &token, owner, need, now).await
     {
-        return Route::User(Some(why));
+        return Route::User(why);
     }
     let missing = match need {
         Some(need) if need.all_repos => app.outside(&token, owner, names, true, now).await,
@@ -838,8 +851,8 @@ pub async fn route_needing(
     };
     match missing {
         Ok(None) => Route::App(token),
-        Ok(Some(name)) => Route::User(Some(unreachable_reason(owner, &name))),
-        Err(e) => Route::User(Some(format!("{e:#}"))),
+        Ok(Some(name)) => Route::User(unreachable_reason(owner, &name)),
+        Err(e) => Route::User(format!("{e:#}")),
     }
 }
 
@@ -864,7 +877,15 @@ async fn needs_met(
 }
 
 pub fn unreachable_reason(owner: &str, name: &str) -> String {
+    format!("{}; {}", outside(owner, name), add_hint(owner, name))
+}
+
+fn outside(owner: &str, name: &str) -> String {
     format!("the GitHub App's installation on {owner} does not include {owner}/{name}")
+}
+
+fn add_hint(owner: &str, name: &str) -> String {
+    format!("add {owner}/{name} to the installation's repositories")
 }
 
 pub fn fallback_line(reason: &str, then: &str) -> String {
@@ -881,7 +902,7 @@ pub async fn own_call_token(owner: &str, names: &[&str]) -> Result<Option<Secret
     }
     match route(config.github_app.as_ref(), GithubApp::default_cache_path(), owner, names, Timestamp::now()).await {
         Route::App(token) => Ok(Some(token.token)),
-        Route::User(None) => Ok(None),
-        Route::User(Some(reason)) => Err(reason),
+        Route::Known(_) => Ok(None),
+        Route::User(reason) => Err(reason),
     }
 }

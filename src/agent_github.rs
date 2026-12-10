@@ -2183,7 +2183,6 @@ pub async fn run_gh() -> ExitCode {
     };
     let mut cmd = Command::new(&real);
     cmd.args(&args);
-    let mut app = None;
     let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_string)).collect();
     let gh_config = read_gh_config();
     let gh_host = std::env::var("GH_HOST").ok();
@@ -2254,47 +2253,34 @@ pub async fn run_gh() -> ExitCode {
             route_plan(&view, gh_repo.as_deref(), || cwd_owner(&hosts, prompts), checkout_repo)
                 .filter(|p| !p.prompts || !prompts)
     {
-        let then = "gh uses your own GitHub login";
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        match Config::load(&config::default_path()) {
-            Err(e) => {
-                eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), then))
-            }
-            Ok(cfg) => {
-                let cache = GithubApp::default_cache_path();
-                let now = jiff::Timestamp::now();
-                let config = cfg.github_app.as_ref();
-                match github_app::route_needing(config, cache, &owner, &names, now, need.as_ref()).await {
-                    Route::App(token) => {
-                        if let Some(w) = &token.warning {
-                            eprintln!("inspan github-app: warning: {}", github_app::redact(w));
-                        }
-                        let mut resolved = Command::new(&real);
-                        resolved.args(&run).env("GH_TOKEN", token.token.expose());
-                        app = Some(resolved);
-                    }
-                    Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, then)),
-                    Route::User(None) => {}
-                }
-            }
+        let cfg = match Config::load(&config::default_path()) {
+            Ok(cfg) => cfg,
+            Err(e) => return stop(&format!("{e:#}")),
+        };
+        let cache = GithubApp::default_cache_path();
+        let now = jiff::Timestamp::now();
+        let config = cfg.github_app.as_ref();
+        let token = match github_app::route_needing(config, cache, &owner, &names, now, need.as_ref()).await {
+            Route::App(token) => token,
+            Route::User(reason) | Route::Known(reason) => return stop(&reason),
+        };
+        if let Some(w) = &token.warning {
+            eprintln!("inspan github-app: warning: {}", github_app::redact(w));
         }
-    }
-    if let Some(app) = app {
-        match exec(app) {
-            Ok(code) => return code,
-            Err(e) => eprintln!(
-                "{}",
-                github_app::fallback_line(
-                    &format!("gh could not start with the expanded command: {e}"),
-                    "gh runs the command as given with your own GitHub login"
-                )
-            ),
-        }
+        let mut app = Command::new(&real);
+        app.args(&run).env("GH_TOKEN", token.token.expose());
+        return exec(app).unwrap_or_else(|e| stop(&format!("gh could not start with the expanded command: {e}")));
     }
     exec(cmd).unwrap_or_else(|e| {
         eprintln!("inspan: cannot run {}: {e}", real.display());
         ExitCode::from(126)
     })
+}
+
+fn stop(reason: &str) -> ExitCode {
+    eprintln!("{}", github_app::fallback_line(reason, "gh stops here instead of using your own GitHub login"));
+    ExitCode::FAILURE
 }
 
 fn refuse(command: &str) -> ExitCode {

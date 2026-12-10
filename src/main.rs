@@ -1817,14 +1817,7 @@ async fn credential_token(
             "git named no repository, and the GitHub App's installation on {owner} covers selected repositories only"
         )),
         Route::App(token) => Ok(token),
-        Route::User(Some(reason)) => Err(reason),
-        Route::User(None) => {
-            let target = name.map_or_else(|| owner.clone(), |name| format!("{owner}/{name}"));
-            Err(format!(
-                "the GitHub App does not reach {target}, as a lookup in the last {} minutes found",
-                github_app::MISS_TTL.as_mins()
-            ))
-        }
+        Route::User(reason) | Route::Known(reason) => Err(reason),
     }
 }
 

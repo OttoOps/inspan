@@ -570,6 +570,7 @@ const QUIT: &str = "quit=true\n";
 const STOPS: &str = "git stops here instead of using your own GitHub login";
 const NO_OWNER: &str = "remotes name no one github.com owner";
 const REFUSES: &str = "the gh link refuses";
+const GH_STOPS: &str = "gh stops here instead of using your own GitHub login";
 
 fn command(program: &Path, config: &Path, home: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
@@ -737,7 +738,7 @@ async fn an_owner_without_an_installation_stops_git_from_a_cached_miss() {
     assert!(err.contains("no installation on stranger") && err.contains(STOPS), "{err}");
     let (ok, out, err) = cli.run(&["github-app", "credential", "get"], input).await;
     assert!(ok && out == QUIT, "{out}");
-    assert!(err.contains("does not reach stranger/w") && err.contains(STOPS), "{err}");
+    assert!(err.contains("no installation on stranger, as a lookup") && err.contains(STOPS), "{err}");
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 2, "the miss is cached");
     cli.s.fake.orgs.lock().unwrap().insert("stranger".into(), 44);
     let (ok, printed, err) = cli.run(&["github-app", "token", "--owner", "stranger"], "").await;
@@ -896,20 +897,49 @@ async fn the_gh_link_passes_through_outside_agent_sessions() {
 }
 
 #[tokio::test]
-async fn the_gh_link_falls_back_with_one_warning() {
+async fn a_failed_mint_stops_the_gh_link_without_leaking() {
     let leak = "ghs_ShouldNeverBeShown";
     let fake = Fake::new();
     *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}")})));
     let cli = Cli::with(Setup::with(fake).await);
     let gh = GhLink::new();
-    let (ok, out, err) = gh.run(&cli, &["api", "rate_limit"], &[(THREAD, "thread-1")]).await;
-    assert!(ok, "{err}");
-    assert_eq!(out, "token=none args=api rate_limit\n");
+    let env = [(THREAD, "thread-1")];
+    for command in [&["pr", "create", "--title", "t", "--body", "b"][..], &["api", "rate_limit"]] {
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(!ok && out.is_empty(), "{command:?} never runs on the user's login: {out}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(err.contains("500") && err.contains(GH_STOPS) && !err.contains(leak), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn an_owner_without_an_installation_stops_the_gh_link_from_a_cached_miss() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let command = ["pr", "create", "-R", "stranger/x", "--title", "t", "--body", "b"];
+    let (ok, out, err) = gh.run(&cli, &command, &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
     assert_eq!(err.lines().count(), 1, "{err}");
-    assert!(err.contains("500") && err.contains("your own GitHub login") && !err.contains(leak), "{err}");
-    let (_, out, err) = gh.run(&cli, &["api", "repos/stranger/x"], &[(THREAD, "thread-1")]).await;
-    assert_eq!(out, "token=none args=api repos/stranger/x\n");
-    assert!(err.contains("no installation on stranger"), "{err}");
+    assert!(err.contains("no installation on stranger") && err.contains(GH_STOPS), "{err}");
+    let (ok, out, err) = gh.run(&cli, &["api", "repos/stranger/x"], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "the cached miss says why too: {err}");
+    assert!(err.contains("no installation on stranger, as a lookup") && err.contains(GH_STOPS), "{err}");
+    assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 2, "the miss is cached");
+}
+
+#[tokio::test]
+async fn the_gh_link_stops_when_github_app_is_unset() {
+    let cli = Cli::new().await;
+    std::fs::write(&cli.config, "{}").unwrap();
+    let gh = GhLink::new();
+    let (ok, out, err) = gh.run(&cli, &["pr", "create", "--title", "t", "--body", "b"], &[(THREAD, "thread-1")]).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("githubApp is not set") && err.contains(GH_STOPS), "{err}");
+    let (ok, out, _) = gh.run(&cli, &["pr", "create", "--title", "t", "--body", "b"], &[]).await;
+    assert!(ok && out == "token=none args=pr create --title t --body b\n", "your own shell is unchanged: {out}");
 }
 
 #[test]
@@ -1997,13 +2027,16 @@ async fn the_service_route_falls_back_for_a_repository_outside_the_selection() {
     let config = s.config();
     let route = |names: &'static [&'static str]| github_app::route(Some(&config), s.cache(), "acme", names, now());
     match route(&["gadgets"]).await {
-        Route::User(Some(reason)) => assert!(reason.contains("does not include acme/gadgets"), "{reason}"),
+        Route::User(reason) => assert!(reason.contains("does not include acme/gadgets"), "{reason}"),
         other => panic!("{other:?}"),
     }
-    assert!(matches!(route(&["gadgets"]).await, Route::User(None)), "a known miss stays quiet");
+    match route(&["gadgets"]).await {
+        Route::Known(reason) => assert!(reason.contains("does not include acme/gadgets"), "{reason}"),
+        other => panic!("a known miss is told apart from a fresh one: {other:?}"),
+    }
     assert!(matches!(route(&["widgets"]).await, Route::App(_)));
     assert!(
-        matches!(route(&["widgets", "gadgets"]).await, Route::User(None)),
+        matches!(route(&["widgets", "gadgets"]).await, Route::Known(_)),
         "every named repository must be reachable"
     );
     assert!(matches!(route(&[]).await, Route::App(_)), "an unnamed repository routes by owner");
@@ -2021,7 +2054,7 @@ async fn the_credential_helper_stops_git_for_a_repository_outside_the_selection(
     assert_eq!(err.lines().count(), 1, "{err}");
     assert!(err.contains("does not include acme/gadgets") && err.contains(STOPS), "{err}");
     let (ok, out, err) = cli.run(&["github-app", "credential", "get"], outside).await;
-    assert!(ok && out == QUIT && err.contains("does not reach acme/gadgets"), "{out} {err}");
+    assert!(ok && out == QUIT && err.contains("does not include acme/gadgets, as a lookup"), "{out} {err}");
     let inside = "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
     let (ok, out, err) = cli.run(&["github-app", "credential", "get"], inside).await;
     assert!(ok && out.starts_with("username=x-access-token\npassword=ghs_"), "{out} {err}");
@@ -2030,27 +2063,28 @@ async fn the_credential_helper_stops_git_for_a_repository_outside_the_selection(
 }
 
 #[tokio::test]
-async fn the_gh_link_falls_back_for_a_repository_outside_the_selection() {
+async fn the_gh_link_stops_for_a_repository_outside_the_selection() {
     let fake = Fake::new();
     fake.select(11, &["widgets"]);
     let cli = Cli::with(Setup::with(fake).await);
     let gh = GhLink::new();
     let env = [(THREAD, "thread-1")];
-    let (ok, out, err) = gh.run(&cli, &["pr", "list", "-R", "acme/gadgets"], &env).await;
-    assert!(ok, "{err}");
-    assert_eq!(out, "token=none args=pr list -R acme/gadgets\n");
+    let (ok, out, err) =
+        gh.run(&cli, &["pr", "create", "-R", "acme/gadgets", "--title", "t", "--body", "b"], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
     assert_eq!(err.lines().count(), 1, "{err}");
-    assert!(err.contains("does not include acme/gadgets") && err.contains("your own GitHub login"), "{err}");
-    let (_, out, err) = gh.run(&cli, &["api", "repos/acme/gadgets"], &env).await;
-    assert_eq!(out, "token=none args=api repos/acme/gadgets\n");
-    assert!(err.is_empty(), "the warning comes once: {err}");
+    let hint = "add acme/gadgets to the installation's repositories";
+    assert!(err.contains("does not include acme/gadgets") && err.contains(hint) && err.contains(GH_STOPS), "{err}");
+    let (ok, out, err) = gh.run(&cli, &["api", "repos/acme/gadgets"], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("does not include acme/gadgets, as a lookup") && err.contains(hint), "{err}");
     let (_, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)), "the checkout's acme/widgets: {err}");
     let url = "https://github.com/acme/gadgets/pull/3";
-    let (_, out, _) = gh.run(&cli, &["pr", "view", url], &env).await;
-    assert_eq!(out, format!("token=none args=pr view {url}\n"));
-    let (_, out, _) = gh.run(&cli, &["pr", "diff", "-R", "acme/widgets", url], &env).await;
-    assert_eq!(out, format!("token=none args=pr diff -R acme/widgets {url}\n"), "a second named repository counts");
+    let (ok, out, _) = gh.run(&cli, &["pr", "view", url], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    let (ok, out, _) = gh.run(&cli, &["pr", "diff", "-R", "acme/widgets", url], &env).await;
+    assert!(!ok && out.is_empty(), "a second named repository counts: {out}");
 }
 
 #[tokio::test]
@@ -2076,9 +2110,9 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     let cli = Cli::with(Setup::with(fake).await);
     let gh = GhLink::new();
     let env = [(THREAD, "thread-1")];
-    let (_, out, err) = gh.run(&cli, &["repo", "view", "acme/gadgets"], &env).await;
-    assert_eq!(out, "token=none args=repo view acme/gadgets\n");
-    assert!(err.contains("does not include acme/gadgets"), "{err}");
+    let (ok, out, err) = gh.run(&cli, &["repo", "view", "acme/gadgets"], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(err.contains("does not include acme/gadgets") && err.contains(GH_STOPS), "{err}");
     let (ok, out, err) = gh.run(&cli, &["auth", "git-credential", "get"], &env).await;
     assert!(!ok && out.is_empty() && err.contains(REFUSES), "gh's git helper never answers an agent: {out} {err}");
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
@@ -2089,8 +2123,8 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
         .status()
         .unwrap();
     assert!(status.success());
-    let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "gh ranks upstream ahead of origin");
+    let (ok, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert!(!ok && out.is_empty(), "gh ranks upstream ahead of origin: {out}");
     let git = |a: &[&str]| {
         assert!(std::process::Command::new("git").args(a).current_dir(&gh.repo).status().unwrap().success())
     };
@@ -2099,12 +2133,12 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
     git(&["config", "remote.origin.gh-resolved", "acme/gadgets"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "a default set to a repository with no remote");
+    assert!(out.is_empty(), "a default set to a repository with no remote");
     git(&["config", "remote.origin.gh-resolved", "base"]);
     git(&["remote", "add", "upstream", "https://github.com/acme/gadgets.git"]);
     git(&["config", "remote.upstream.gh-resolved", "base"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "gh ranks marked remotes too, upstream first");
+    assert!(out.is_empty(), "gh ranks marked remotes too, upstream first");
     git(&["config", "--unset", "remote.upstream.gh-resolved"]);
     git(&["remote", "remove", "upstream"]);
     git(&["config", "--unset", "remote.origin.gh-resolved"]);
@@ -2113,7 +2147,7 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     git(&["remote", "add", "alpha", "https://github.com/acme/gadgets.git"]);
     git(&["config", "remote.alpha.gh-resolved", "base"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "gh breaks a tie between other marked remotes by name");
+    assert!(out.is_empty(), "gh breaks a tie between other marked remotes by name");
     git(&["remote", "remove", "alpha"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
     assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
@@ -2146,10 +2180,7 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/widgets/pull/3"], &with_config).await;
     assert_eq!(out, format!("token={} args=pr view https://github.com/acme/widgets/pull/3\n", Fake::token(1)));
     let (_, out, _) = gh.run(&cli, &["pv", "https://github.com/acme/gadgets/pull/3"], &with_config).await;
-    assert_eq!(
-        out, "token=none args=pv https://github.com/acme/gadgets/pull/3\n",
-        "the alias checks the repository its URL names"
-    );
+    assert!(out.is_empty(), "the alias checks the repository its URL names: {out}");
     let (_, out, _) = gh.run(&cli, &["issue", "list"], &with_config).await;
     assert_eq!(out, format!("token={} args=issue list\n", Fake::token(1)));
     if cfg!(target_os = "linux") {
@@ -2157,22 +2188,22 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
         let doubles_env = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", doubles.path().to_str().unwrap())];
         let branch = "a".repeat(100_000);
         let (_, out, err) = gh.run(&cli, &["big", &branch], &doubles_env).await;
-        assert_eq!(out, format!("token=none args=big {branch}\n"), "an expansion the system cannot launch");
-        assert!(err.contains("could not start with the expanded command"), "{err}");
+        assert!(out.is_empty(), "an expansion the system cannot launch never runs as given: {out}");
+        assert!(err.contains("could not start with the expanded command") && err.contains(GH_STOPS), "{err}");
     }
     git(&["remote", "add", "upstream", "ssh://git@github.com:22/acme/gadgets.git"]);
     git(&["config", "remote.upstream.gh-resolved", "base"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "a remote URL with a port still ranks");
+    assert!(out.is_empty(), "a remote URL with a port still ranks");
     git(&["remote", "remove", "upstream"]);
     git(&["remote", "add", "upstream", "deploy@github.com:acme/gadgets.git"]);
     git(&["config", "remote.upstream.gh-resolved", "base"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "an SCP remote with any user still ranks");
+    assert!(out.is_empty(), "an SCP remote with any user still ranks");
     git(&["remote", "remove", "upstream"]);
     git(&["config", "--add", "remote.origin.gh-resolved", "acme/gadgets"]);
     let (_, out, _) = gh.run(&cli, &["pr", "list"], &env).await;
-    assert_eq!(out, "token=none args=pr list\n", "the last gh-resolved value wins");
+    assert!(out.is_empty(), "the last gh-resolved value wins");
     git(&["config", "--unset-all", "remote.origin.gh-resolved"]);
     git(&["config", "remote.origin.gh-resolved", "base"]);
     git(&["config", "--unset-all", "remote.origin.gh-resolved"]);
@@ -2190,7 +2221,7 @@ async fn the_gh_link_checks_the_repository_gh_will_use() {
     }
     let (_, out, _) =
         gh.run(&cli, &["api", "repos/acme/gadgets"], &[(THREAD, "thread-1"), ("GH_REPO", "acme/widgets")]).await;
-    assert_eq!(out, "token=none args=api repos/acme/gadgets\n", "gh api's endpoint beats GH_REPO");
+    assert!(out.is_empty(), "gh api's endpoint beats GH_REPO: {out}");
     let lookups = cli.s.fake.repo_lookups.load(Ordering::SeqCst);
     let (_, out, err) = gh.run(&cli, &["api", "--hostname", "ghe.example.com", "repos/acme/widgets"], &env).await;
     assert_eq!(out, "token=none args=api --hostname ghe.example.com repos/acme/widgets\n", "{err}");
@@ -2269,8 +2300,8 @@ impl inspan::github::CallIdentity for FlipMint {
             };
             match route {
                 github_app::Route::App(token) => Ok(Some(token.token)),
-                github_app::Route::User(None) => Ok(None),
-                github_app::Route::User(Some(reason)) => Err(reason),
+                github_app::Route::Known(_) => Ok(None),
+                github_app::Route::User(reason) => Err(reason),
             }
         })
     }
@@ -2547,10 +2578,9 @@ async fn more_commands_get_the_app_token_only_where_the_installation_grants_them
     ];
     for (command, why) in cases {
         let (ok, out, err) = gh.run(&cli, command, &env).await;
-        assert!(ok, "{command:?}: {err}");
-        assert_eq!(out, user(command), "{command:?}");
+        assert!(!ok && out.is_empty(), "{command:?}: {out}");
         assert_eq!(err.lines().count(), 1, "{command:?}: {err}");
-        assert!(err.contains(why) && err.contains("your own GitHub login"), "{command:?}: {err}");
+        assert!(err.contains(why) && err.contains(GH_STOPS), "{command:?}: {err}");
     }
     let (ok, out, err) = gh.run(&cli, &["secret", "list", "--user"], &env).await;
     assert!(!ok && out.is_empty() && err.contains(REFUSES), "a user secret is refused: {out} {err}");
@@ -2569,8 +2599,8 @@ async fn more_commands_get_the_app_token_only_where_the_installation_grants_them
     let (_, out, err) = gh.run(&cli, &fork, &env).await;
     assert_eq!(out, app(&fork), "{err}");
     cli.s.fake.renamed.lock().unwrap().insert("widgets".into(), "stranger/widgets".into());
-    let (_, out, err) = gh.run(&cli, &fork, &env).await;
-    assert_eq!(out, user(&fork), "a source moved since the last lookup is looked up again");
+    let (ok, out, err) = gh.run(&cli, &fork, &env).await;
+    assert!(!ok && out.is_empty(), "a source moved since the last lookup is looked up again: {out}");
     assert!(err.contains("does not include acme/widgets"), "{err}");
 }
 
@@ -2584,13 +2614,13 @@ async fn owner_wide_commands_need_an_installation_on_every_repository() {
     let env = [(THREAD, "thread-1")];
     let (_, out, err) = gh.run(&cli, &["secret", "list"], &env).await;
     assert_eq!(out, format!("token={} args=secret list\n", Fake::token(1)), "{err}");
-    let (_, out, err) = gh.run(&cli, &["secret", "list", "-R", "acme/gadgets"], &env).await;
-    assert_eq!(out, "token=none args=secret list -R acme/gadgets\n");
+    let (ok, out, err) = gh.run(&cli, &["secret", "list", "-R", "acme/gadgets"], &env).await;
+    assert!(!ok && out.is_empty(), "{out}");
     assert!(err.contains("does not include acme/gadgets"), "{err}");
     for command in [&["secret", "list", "--org", "acme"][..], &["repo", "create", "acme/new", "--public"]] {
-        let (_, out, err) = gh.run(&cli, command, &env).await;
-        assert_eq!(out, format!("token=none args={}\n", command.join(" ")), "{command:?}");
-        assert!(err.contains("covers selected repositories only"), "{command:?}: {err}");
+        let (ok, out, err) = gh.run(&cli, command, &env).await;
+        assert!(!ok && out.is_empty(), "{command:?}: {out}");
+        assert!(err.contains("covers selected repositories only") && err.contains(GH_STOPS), "{command:?}: {err}");
     }
 }
 
