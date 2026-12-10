@@ -1222,11 +1222,16 @@ unanswered." or "Its last 3 runs failed, and 2 nudges went unanswered." A
 worker's escalation still goes to its ticket thread, with the steps an agent
 follows.
 
+The page shows that first line as the card's headline, and under it a line it
+keeps up to date while the card is open: how long the ticket has been idle,
+how many nudges went unanswered, and for a failed ticket how many runs failed
+and how the latest one ended. The full message lists the same facts.
+
 Each button runs on the service:
 
 | Button | What it does |
 |---|---|
-| **Open thread** | Answers with the ticket's thread link and leaves the card open |
+| **Open thread** | Opens the ticket's thread from the page and sends no answer, so the card stays open. A client that sends it as an answer gets the thread link back, and the card stays open |
 | **Nudge again** | Sends the ticket one more nudge and resolves the card. If the ticket stays idle for another `down` minutes, the watcher escalates it again on a new card |
 | **Relaunch** | Closes the ticket and launches its issue again as a new ticket. Only a ticket with an issue gets this button |
 | **Close link** | Closes the ticket, as its row's **Close** does |

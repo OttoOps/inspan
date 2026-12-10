@@ -11,7 +11,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -55,7 +55,7 @@ export interface TileText {
 
 export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   const heading = title || splitLabel(card.label)?.title || "";
-  const short = tileAsk(card, ask.ask || "");
+  const short = card.escalation ? escalationHead(card) : tileAsk(card, ask.ask || "");
   const lead = heading || short || ask.detail || card.id;
   const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
   return { heading, lead, rest, said: heading ? rest : short || ask.detail };
@@ -67,6 +67,7 @@ export function ThreadLink({
   children,
   role,
   tabIndex,
+  className,
   onPicked,
 }: {
   href: string;
@@ -74,6 +75,7 @@ export function ThreadLink({
   children: ReactNode;
   role?: "menuitem";
   tabIndex?: number;
+  className?: string;
   onPicked?: () => void;
 }) {
   const store = useBoardStore();
@@ -83,7 +85,7 @@ export function ThreadLink({
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} className={className} onClick={click}>
       {children}
     </a>
   );
@@ -303,7 +305,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const blocked = offline || waiting || stale;
   const answerable = !!(card.ticket || card.flow);
   const canDiscuss = discussable(card);
-  const options = answerable ? card.options : [];
+  const options = answerable ? cardOptions(card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
   const { heading, lead, rest } = tileText(card, ask, title);
@@ -567,7 +569,12 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         <div className="nc-act">
           {options.length || primary ? (
             <span className="nc-opts">
-              {options.map((o, i) => (
+              {options.map((o, i) =>
+                opensThread(card, o) && link ? (
+                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="nc-btn nc-answer">
+                    {o}
+                  </ThreadLink>
+                ) : (
                 <button
                   key={o}
                   type="button"
@@ -580,7 +587,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 >
                   {o}
                 </button>
-              ))}
+                ),
+              )}
               {primary ? (
                 <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
                   Reply with decision
@@ -661,7 +669,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       </RefTab.Provider>
       <div className="nc-body">
         <RefTab.Provider value={-1}>
-          <p className="nc-q nc-open" title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
+          <p className="nc-q nc-open" data-esc={card.escalation ? "" : undefined} title={rest && !parked ? plain(card.text) : undefined} onClick={openDetails}>
             {parked && failed ? (
               <>
                 {replying ? (
@@ -678,6 +686,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             ) : null}
           </p>
         </RefTab.Provider>
+        {card.escalation ? (
+          <p className="nc-esc nc-open" onClick={openDetails}>
+            {escalationFacts(card.escalation, now).join(" · ")}
+          </p>
+        ) : null}
         <span className="nc-quick">
           <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {card.ticket ? (
