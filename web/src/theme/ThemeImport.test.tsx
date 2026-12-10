@@ -43,7 +43,7 @@ function fakeThemes(library: StoredTheme[] = [], start: ThemePick | null = null)
       clock += 1;
       const theme = { id, name: (file as ThemeFile).name, file: file as ThemeFile, updatedAt: "2026-12-09T00:00:00Z", version: `v${clock}` };
       stored = [...stored.filter((t) => t.id !== id), theme];
-      return { theme, active: { light: pick?.light ?? null, dark: pick?.dark ?? null }, rev: null };
+      return { theme, active: { light: pick?.light ?? null, dark: pick?.dark ?? null }, rev: `s${clock}` };
     }),
     remove: vi.fn(),
     pick: vi.fn(async (choice: ThemeChoice) => {
@@ -239,7 +239,7 @@ describe("ThemeImport from a file or paste", () => {
         });
         return real(...args);
       });
-      const { unmount } = mount(client);
+      const { unmount, log } = mount(client);
       await waitFor(() => expect(client.list).toHaveBeenCalled());
       fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
       await user.click(await screen.findByRole("button", { name: "Replace and apply" }));
@@ -249,6 +249,63 @@ describe("ThemeImport from a file or paste", () => {
       await waitFor(() => expect(save).toHaveReturned());
       await new Promise((r) => setTimeout(r, 20));
       expect(picks).toEqual([]);
+      expect(log).toContain("commit s1");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "puts the replaced file back but picks nothing when Undo answers after the panel closed",
+    async () => {
+      const user = userEvent.setup();
+      const { client, saves, picks } = fakeThemes([MINE], { light: "quay", dark: "quay" });
+      const { unmount, log } = mount(client);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+      await user.click(await screen.findByRole("button", { name: "Replace and apply" }));
+      await screen.findByText("Theme: Dracula.");
+      const save = client.save as ReturnType<typeof vi.fn>;
+      const real = save.getMockImplementation() as ThemeClient["save"];
+      let finish: () => void = () => {};
+      save.mockImplementationOnce(async (...args: Parameters<ThemeClient["save"]>) => {
+        await new Promise<void>((done) => {
+          finish = done;
+        });
+        return real(...args);
+      });
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(() => expect(saves.length).toBe(1));
+      unmount();
+      finish();
+      await waitFor(() => expect(saves.length).toBe(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(saves[1]?.[1]).toEqual(MINE.file);
+      expect(picks).toEqual([{ theme: "dracula" }]);
+      expect(log).toContain("commit s2");
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "drops a file read that a newer paste overtook",
+    async () => {
+      const { client } = fakeThemes();
+      mount(client);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      let answer: (text: string) => void = () => {};
+      const file = new File(["x"], "old.json", { type: "application/json" });
+      vi.spyOn(file, "text").mockImplementation(
+        () =>
+          new Promise<string>((done) => {
+            answer = done;
+          }),
+      );
+      fireEvent.drop(screen.getByTestId("theme-drop"), { dataTransfer: { files: [file] } });
+      fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+      expect(await screen.findByLabelText("Name")).toHaveValue("Dracula");
+      answer(JSON.stringify({ version: 1, name: "Old File", appearance: "dark", canvas: "#1c2128", accent: "#d29922" }));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByLabelText("Name")).toHaveValue("Dracula");
     },
     TIMEOUT,
   );
