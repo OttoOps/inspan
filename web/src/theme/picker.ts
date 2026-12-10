@@ -91,12 +91,17 @@ export function undoChoice(previous: ThemePick | null, target: PickTarget): Them
   return previous ? { light: previous.light, dark: previous.dark } : { theme: null };
 }
 
+export function ownVersion(versions: ThemeVersions | undefined, id: string): string | undefined {
+  const version = versions && Object.hasOwn(versions, id) ? versions[id] : undefined;
+  return typeof version === "string" ? version : undefined;
+}
+
 export function undoFor(previous: ThemePick | null, target: PickTarget, versions: ThemeVersions | undefined): { choice: ThemeChoice; versions?: ThemeVersions } {
   const kept: Record<string, string> = {};
   const choice = Object.fromEntries(
     Object.entries(undoChoice(previous, target)).map(([mode, id]) => {
       if (typeof id !== "string" || BUILTIN_IDS.includes(id)) return [mode, id];
-      const version = versions?.[id];
+      const version = ownVersion(versions, id);
       if (version === undefined) return [mode, null];
       kept[id] = version;
       return [mode, id];

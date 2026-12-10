@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { BUILTIN_THEMES } from "./builtins";
-import { choiceFor, currentKey, currentModes, DEFAULT_KEY, entryKey, filterEntries, moveHighlight, pickWord, themeEntries, undoChoice } from "./picker";
+import { choiceFor, currentKey, currentModes, DEFAULT_KEY, entryKey, filterEntries, moveHighlight, pickWord, themeEntries, undoChoice, undoFor } from "./picker";
 
 const NIGHT: StoredTheme = {
   id: "quay-night",
@@ -50,6 +50,16 @@ describe("theme picks", () => {
     expect(undoChoice({ light: "linen", dark: "quay-night" }, "light")).toEqual({ light: "linen" });
     expect(undoChoice({ light: "linen", dark: "quay-night" }, "dark")).toEqual({ dark: "quay-night" });
     expect(undoChoice(null, "dark")).toEqual({ dark: null });
+  });
+
+  it("undoes with only the versions it names, and sends a theme that is gone back to null", () => {
+    const versions = { "quay-night": "v1", "quay-day": "v2" };
+    expect(undoFor({ light: "quay-day", dark: "quay-night" }, "light", versions)).toEqual({ choice: { light: "quay-day" }, versions: { "quay-day": "v2" } });
+    expect(undoFor({ light: "linen", dark: "quay-night" }, "light", versions)).toEqual({ choice: { light: "linen" } });
+    expect(undoFor({ light: "gone", dark: "quay-night" }, "both", versions)).toEqual({ choice: { light: null, dark: "quay-night" }, versions: { "quay-night": "v1" } });
+    expect(undoFor({ light: "constructor", dark: "to-string" }, "both", { "quay-night": "v1" })).toEqual({ choice: { light: null, dark: null } });
+    expect(undoFor({ light: "constructor", dark: "constructor" }, "both", { constructor: "v3" })).toEqual({ choice: { light: "constructor", dark: "constructor" }, versions: { constructor: "v3" } });
+    expect(undoFor(null, "both", undefined)).toEqual({ choice: { theme: null } });
   });
 
   it("lists the modes each entry is current for", () => {

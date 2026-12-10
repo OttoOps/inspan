@@ -120,10 +120,11 @@ export interface ThemeEditorProps {
   onSaved: (saved: ThemeSaved, mode: Appearance) => void;
   onDeleted: (deleted: ThemeDeleted, file: ThemeFile) => void;
   onBusy?: (busy: boolean) => void;
+  onTouch?: () => void;
   describe?: (file: ThemeFile, mode: Appearance) => ReactNode;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, describe }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, describe }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -292,7 +293,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   };
 
   return (
-    <div ref={rootRef} className="pop tp-pop te" role="dialog" aria-labelledby={titleId}>
+    <div ref={rootRef} className="pop tp-pop te" role="dialog" aria-labelledby={titleId} onInputCapture={onTouch} onClickCapture={onTouch}>
       <div className="te-head">
         <h2 id={titleId} className="te-title">
           {target.id ? `Edit ${target.baseName}` : `Customize ${target.baseName}`}

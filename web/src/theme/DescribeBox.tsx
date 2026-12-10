@@ -4,6 +4,7 @@ import { Wireframe } from "./Wireframe";
 
 export interface DescribeRequest {
   id: string | null;
+  launch: string | null;
   thread: string | null;
   link: string | null;
   at: string;

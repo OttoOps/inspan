@@ -24,6 +24,7 @@ export type ThemeVersions = Readonly<Record<string, string>>;
 export interface ThemeAsk {
   id?: string;
   pending?: boolean;
+  request?: string;
   thread?: string | null;
   link?: string | null;
   at?: string | null;

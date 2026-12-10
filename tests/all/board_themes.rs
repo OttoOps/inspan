@@ -883,7 +883,7 @@ async fn discarding_a_draft_deletes_it_only_while_it_is_still_a_draft() {
         assert_eq!(code, 412, "?{query}: another browser applied the draft, so it is the user's theme now: {r}");
         assert!(r["error"].as_str().unwrap().contains("no longer a draft"), "{r}");
     }
-    for query in ["draft=no", "drafts", "draft&draft", "draft&x=1"] {
+    for query in ["draft=no", "drafts", "draft&draft", "draft&x=1", "&", "draft&"] {
         let (code, r) = discard(&s, query, csrf.clone(), version.clone()).await;
         assert_eq!(code, 400, "?{query} is refused, not read as a plain delete: {r}");
     }
@@ -964,9 +964,14 @@ async fn a_theme_request_whose_launch_reply_was_lost_stays_open_and_is_resent() 
         (&json!(true), &json!(stored[0].client_request_id), &json!(T0))
     );
     assert_eq!(r["question"], "Theme: warmer");
+    assert!(!r["note"].as_str().unwrap().contains("the reply was lost"), "the note carries no T3 diagnostic: {r}");
+    let request = stored[0].client_request_id.clone();
 
     s.h.app.wf.resume_launches().await.unwrap();
     let launched = s.h.fake.launched();
     assert_eq!(launched.len(), 1, "the resend reuses the stored id: {launched:?}");
     assert!(s.h.app.store.ask_launches().unwrap().is_empty());
+    let asks = s.h.app.wf.asks().unwrap();
+    let ask = asks.iter().find(|a| a["request"] == json!(request));
+    assert!(ask.is_some_and(|a| a["question"] == "Theme: warmer"), "the resent ask names its launch request: {asks:?}");
 }
