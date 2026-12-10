@@ -1,4 +1,5 @@
 use inspan::board_themes::{MAX_THEMES, ThemeExpect};
+use inspan::config::Config;
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -540,4 +541,274 @@ async fn theme_preconditions_follow_wildcards_and_tag_lists() {
     assert_eq!(code, 412, "{r}");
     let (code, r) = send(Method::DELETE, None, vec![("If-None-Match", format!("\"{v1}\""))]).await;
     assert_eq!(code, 200, "{r}");
+}
+
+async fn propose(s: &Srv, caller: &str, input: Value) -> Value {
+    result(&s.h.exec_as(caller, &format!("async () => wf.theme.propose({input})")).await)
+}
+
+#[tokio::test]
+async fn wf_theme_read_returns_the_active_theme_library_roles_bands_and_rules() {
+    let s = start(H::new()).await;
+    let v = result(&s.h.exec("async () => wf.theme.read()").await);
+    assert_eq!((&v["version"], &v["defaultTheme"], &v["maxThemes"]), (&json!(1), &json!("dispatch"), &json!(50)));
+    for mode in ["light", "dark"] {
+        let m = &v["active"][mode];
+        assert_eq!(
+            (&m["id"], &m["name"], &m["picked"], &m["file"]),
+            (&json!("dispatch"), &json!("Dispatch"), &json!(false), &Value::Null)
+        );
+        assert!(m["palette"]["canvas"].as_str().unwrap().starts_with('#'), "{m}");
+        assert!(m["palette"]["header-interrupt"].is_string(), "{m}");
+    }
+    assert_eq!(ids(&v["builtins"]), ["dispatch", "workspace", "harbor", "graphite", "fjord", "linen"]);
+    assert_eq!((&v["themes"], &v["pick"]), (&json!([]), &Value::Null));
+    let roles: Vec<&str> = v["roles"].as_array().unwrap().iter().map(|r| r.as_str().unwrap()).collect();
+    assert!(
+        ["canvas", "text-3", "brand", "interrupt-fill", "paused-border", "blocker-mark"]
+            .iter()
+            .all(|r| roles.contains(r))
+    );
+    assert!(!roles.contains(&"header-interrupt"));
+    assert_eq!(v["derived"], json!(["header-veil", "header-focus", "header-interrupt"]));
+    assert_eq!(v["opaque"], json!(["canvas", "surface", "header", "code"]));
+    assert_eq!(v["chromaFloor"], json!(0.06));
+    let bands = v["bands"].as_array().unwrap();
+    let family: Vec<&str> = bands.iter().map(|b| b["family"].as_str().unwrap()).collect();
+    assert_eq!(family, ["interrupt", "done", "active", "blocker", "paused"]);
+    assert_eq!(
+        (&bands[0]["band"], &bands[0]["from"], &bands[0]["to"], &bands[0]["saturated"]),
+        (
+            &json!("warm amber"),
+            &json!(58),
+            &json!(95),
+            &json!(["interrupt-fill", "interrupt-text", "header-interrupt"])
+        )
+    );
+    assert!(bands[3]["roles"].as_array().unwrap().contains(&json!("blocker-mark")));
+    assert_eq!(bands[3]["saturated"], json!(["blocker-fill", "blocker-text", "blocker-mark"]));
+    assert!(v["interruptHolders"].as_array().unwrap().contains(&json!("go")));
+    let contrast = v["contrast"].as_array().unwrap();
+    assert!(contrast.contains(
+        &json!({"pair": "text on canvas", "fg": "text", "bg": "canvas", "min": 4.5, "under": ["surface", "surface-raised"]})
+    ));
+    let raised = contrast.iter().find(|c| c["pair"] == "text on surface-raised").unwrap();
+    assert_eq!(raised["under"], json!(["canvas", "surface"]), "a ground is never composited over itself");
+    assert!(
+        contrast
+            .contains(&json!({"pair": "border-strong on surface", "fg": "border-strong", "bg": "surface", "min": 3, "under": ["canvas", "surface-raised"]}))
+    );
+    assert!(v["rules"].as_array().unwrap().len() >= 5);
+
+    let doc = result(
+        &s.h.exec(
+            r##"async () => {
+  const { active } = await wf.theme.read();
+  const dark = active.dark;
+  const theme = { version: 1, name: `${dark.name}, warmer`, appearance: "dark",
+    canvas: dark.palette.canvas, accent: dark.palette["active-fill"], colors: { surface: "#1b1714" } };
+  const r = await wf.theme.propose({ theme, basedOn: dark.id });
+  return r.status === "proposed" ? r.theme.id : r.refusals.map(f => f.message);
+}"##,
+        )
+        .await,
+    );
+    assert_eq!(doc, "dispatch-warmer", "the documented example passes");
+    let (code, _) = theme(&s, Method::DELETE, "dispatch-warmer", None, Some(&s.csrf())).await;
+    assert_eq!(code, 200);
+
+    let (code, _) = theme(&s, Method::PUT, "harbor-night", Some(harbor_night()), Some(&s.csrf())).await;
+    assert_eq!(code, 201);
+    let (code, _) = pick(&s, json!({"version": 1, "light": "linen", "dark": "harbor-night"})).await;
+    assert_eq!(code, 200);
+    let v = result(&s.h.exec("async () => wf.theme.read()").await);
+    assert_eq!(v["pick"], json!({"light": "linen", "dark": "harbor-night"}));
+    let dark = &v["active"]["dark"];
+    assert_eq!(
+        (&dark["id"], &dark["name"], &dark["picked"]),
+        (&json!("harbor-night"), &json!("Harbor Night"), &json!(true))
+    );
+    assert_eq!(
+        (&dark["file"]["canvas"], &dark["palette"]["canvas"], &dark["palette"]["surface"]),
+        (&json!("#0e141b"), &json!("#0e141b"), &json!("#131b24"))
+    );
+    assert_eq!(
+        (&v["active"]["light"]["id"], &v["active"]["light"]["file"]["name"]),
+        (&json!("linen"), &json!("Linen"))
+    );
+    assert_eq!(ids(&v["themes"]), ["harbor-night"]);
+
+    let workspace = Config::from_value(json!({"board": {"layout": "workspace"}})).unwrap();
+    let s = start(H::build(Vec::new(), workspace)).await;
+    let v = result(&s.h.exec("async () => wf.theme.read()").await);
+    let light = &v["active"]["light"];
+    assert_eq!((&light["id"], &light["picked"]), (&json!("workspace"), &json!(false)));
+}
+
+#[tokio::test]
+async fn a_passing_proposal_is_a_draft_in_the_library_and_never_the_active_theme() {
+    let s = start(H::new()).await;
+    let (code, _) = pick(&s, json!({"version": 1, "theme": "linen"})).await;
+    assert_eq!(code, 200);
+    let before = s.get("/api/board/themes").await;
+    let css = sheet(&s, None).await.2;
+
+    let mut warmer = harbor_night();
+    warmer["name"] = json!("Harbor Night, warmer!");
+    warmer.as_object_mut().unwrap().remove("source");
+    let r = propose(&s, "mcp:agent", json!({"theme": warmer, "basedOn": "harbor"})).await;
+    assert_eq!(r["status"], "proposed", "{r}");
+    assert_eq!(
+        (&r["theme"]["id"], &r["theme"]["name"]),
+        (&json!("harbor-night-warmer"), &json!("Harbor Night, warmer!"))
+    );
+    assert_eq!(r["theme"]["proposal"], json!({"thread": "mcp:agent", "basedOn": "harbor", "at": T0}));
+    assert_eq!(r["theme"]["file"]["source"], json!({"kind": "ai"}));
+    assert_eq!(r["active"], json!({"light": "linen", "dark": "linen"}));
+
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(ids(&v["themes"]), ["harbor-night-warmer"]);
+    assert_eq!(v["themes"][0], r["theme"]);
+    assert_eq!((&v["pick"], &v["active"], &v["rev"]), (&before["pick"], &before["active"], &before["rev"]));
+    assert_eq!(sheet(&s, None).await.2, css);
+
+    let again = propose(&s, "mcp:other", json!({"theme": harbor_night()})).await;
+    assert_eq!((&again["status"], &again["theme"]["id"]), (&json!("proposed"), &json!("harbor-night")));
+    assert_eq!(again["theme"]["proposal"], json!({"thread": "mcp:other", "basedOn": null, "at": T0}));
+    assert_eq!(again["theme"]["file"]["source"], json!({"kind": "vscode", "label": "Harbor"}));
+    let twin = propose(&s, "mcp:other", json!({"theme": harbor_night()})).await;
+    assert_eq!(twin["theme"]["id"], "harbor-night-2");
+    let mut reserved = harbor_night();
+    reserved["name"] = json!("Dark");
+    assert_eq!(propose(&s, "mcp:other", json!({"theme": reserved})).await["theme"]["id"], "dark-2");
+    let mut odd = harbor_night();
+    odd["name"] = json!("ノクターン");
+    assert_eq!(propose(&s, "mcp:other", json!({"theme": odd})).await["theme"]["id"], "draft");
+
+    let csrf = s.csrf();
+    let mut edited = harbor_night();
+    edited["colors"] = json!({"surface": "#141c25"});
+    let (code, saved) = theme(&s, Method::PUT, "harbor-night", Some(edited), Some(&csrf)).await;
+    assert_eq!(code, 200, "{saved}");
+    assert!(saved["theme"].get("proposal").is_none(), "an edit makes a draft an ordinary theme: {saved}");
+
+    let (code, applied) = pick(&s, json!({"version": 1, "dark": "harbor-night-2"})).await;
+    assert_eq!(code, 200, "{applied}");
+    let v = s.get("/api/board/themes").await;
+    let by_id = |id: &str| v["themes"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+    assert!(by_id("harbor-night-2").get("proposal").is_none(), "picking a draft applies it");
+    assert_eq!(by_id("harbor-night-2")["version"], twin["theme"]["version"], "picking a draft keeps its version");
+    assert_eq!(by_id("dark-2")["proposal"]["thread"], "mcp:other");
+
+    let (code, gone) = theme(&s, Method::DELETE, "dark-2", None, Some(&csrf)).await;
+    assert_eq!(code, 200, "{gone}");
+    let mut dark = harbor_night();
+    dark["name"] = json!("Dark");
+    let long = "t".repeat(201);
+    let replaced = propose(&s, &long, json!({"theme": dark})).await;
+    assert_eq!(replaced["theme"]["id"], "dark-2");
+    assert_eq!(replaced["theme"]["proposal"]["thread"], Value::Null, "an oversized caller id is not stored");
+
+    let old_delete = vec![("theme".to_string(), "dark-2".to_string(), None)];
+    s.h.app.store.board_theme_batch(T0, |_| Ok::<_, ()>(old_delete)).unwrap().unwrap();
+    let mut handmade = harbor_night();
+    handmade["colors"] = json!({"surface": "#151d26"});
+    let (code, saved) = theme(&s, Method::PUT, "dark-2", Some(handmade), Some(&csrf)).await;
+    assert_eq!(code, 201, "{saved}");
+    assert!(saved["theme"].get("proposal").is_none(), "a marker left by an older delete stays off a new theme");
+    let draft = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await["theme"]["id"].clone();
+    let old_pick = vec![(
+        "pick".to_string(),
+        "active".to_string(),
+        Some(json!({"version": 1, "light": draft, "dark": "harbor-night-2"}).to_string()),
+    )];
+    s.h.app.store.board_theme_batch(T0, |_| Ok::<_, ()>(old_pick)).unwrap().unwrap();
+    let v = s.get("/api/board/themes").await;
+    let picked = v["themes"].as_array().unwrap().iter().find(|t| t["id"] == draft).unwrap();
+    assert!(picked.get("proposal").is_none(), "a draft an older pick applied is no longer a draft");
+    let (code, cleared) = pick(&s, json!({"version": 1, "theme": null})).await;
+    assert_eq!(code, 200, "{cleared}");
+    let v = s.get("/api/board/themes").await;
+    let picked = v["themes"].as_array().unwrap().iter().find(|t| t["id"] == draft).unwrap();
+    assert!(picked.get("proposal").is_none(), "clearing that pick does not bring the draft back");
+
+    let same_draft = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
+    let same = same_draft["theme"]["id"].clone();
+    let listed = s.get("/api/board/themes").await;
+    let listed = listed["themes"].as_array().unwrap().iter().find(|t| t["id"] == same).unwrap().clone();
+    assert_eq!(
+        listed["version"], same_draft["theme"]["version"],
+        "the draft's listed version is the one propose returned"
+    );
+    let id = same.as_str().unwrap();
+    let saved = s
+        .http
+        .put(format!("{}/api/board/themes/{id}", s.base))
+        .header("Origin", &s.base)
+        .header("X-Inspan-CSRF", &csrf)
+        .header("If-Match", format!("\"{}\"", listed["version"].as_str().unwrap()))
+        .json(&harbor_night())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(saved.status().as_u16(), 200, "the editor saves a draft with the version it listed");
+    let v = s.get("/api/board/themes").await;
+    let resaved = v["themes"].as_array().unwrap().iter().find(|t| t["id"] == same).unwrap();
+    assert!(resaved.get("proposal").is_none(), "a save of the same file in the same second still ends the draft");
+    let draft_version = same_draft["theme"]["version"].as_str().unwrap();
+    assert_ne!(resaved["version"].as_str().unwrap(), draft_version);
+    let stale = s
+        .http
+        .delete(format!("{}/api/board/themes/{id}", s.base))
+        .header("Origin", &s.base)
+        .header("X-Inspan-CSRF", &csrf)
+        .header("If-Match", format!("\"{draft_version}\""))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status().as_u16(), 412, "a stale draft version never deletes the theme the user saved");
+    assert!(s.get("/api/board/themes").await["discarded"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failing_proposal_is_refused_with_each_role_pair_and_ratio() {
+    let s = start(H::new()).await;
+    let mut dim = harbor_night();
+    dim["colors"] = json!({"text": "#333333", "done-fill": "#ff0000"});
+    let r = propose(&s, "mcp:agent", json!({"theme": dim})).await;
+    assert_eq!(r["status"], "refused", "{r}");
+    assert_eq!(r["problems"], json!([]));
+    let refusals = r["refusals"].as_array().unwrap();
+    let text = refusals.iter().find(|f| f["role"] == "text" && f["pair"] == "text on canvas").expect("text on canvas");
+    assert_eq!((&text["mode"], &text["min"]), (&json!("dark"), &json!(4.5)));
+    assert!(text["ratio"].as_f64().unwrap() < 4.5, "{text}");
+    assert!(text["message"].as_str().unwrap().starts_with("dark: text reaches "), "{text}");
+    assert!(
+        refusals.iter().any(|f| f["message"].as_str().unwrap().contains("done-fill hue 29 leaves the green done band")),
+        "{r}"
+    );
+    assert!(r["error"].as_str().unwrap().contains("more)"), "{r}");
+
+    let broken =
+        json!({"version": 1, "name": "", "appearance": "dusk", "canvas": "#0e141b", "accent": "#4ea1e8", "css": "x"});
+    let r = propose(&s, "mcp:agent", json!({"theme": broken})).await;
+    assert_eq!(r["status"], "refused", "{r}");
+    let paths: Vec<&str> = r["problems"].as_array().unwrap().iter().map(|p| p["path"].as_str().unwrap()).collect();
+    assert_eq!(paths, ["css", "name", "appearance"]);
+
+    let out =
+        s.h.exec(&format!("async () => wf.theme.propose({{ theme: {}, basedOn: \"nope\" }})", harbor_night())).await;
+    assert!(err_text(&out).contains("wf.theme.propose: basedOn names no theme \"nope\""), "{}", out.text);
+
+    let v = s.get("/api/board/themes").await;
+    assert_eq!((&v["themes"], &v["pick"], &v["rev"]), (&json!([]), &Value::Null, &Value::Null));
+
+    let mut legacy = harbor_night();
+    legacy["name"] = json!("Legacy");
+    legacy["colors"] = json!({"text": "#333333"});
+    s.h.app.store.board_theme_put("theme", "legacy", &legacy.to_string(), T0, |_| Ok::<(), ()>(())).unwrap().unwrap();
+    assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), ["legacy"]);
+    let repair = propose(&s, "mcp:agent", json!({"theme": harbor_night(), "basedOn": "legacy"})).await;
+    assert_eq!(repair["status"], "proposed", "a listed theme that fails a newer check can still be a base: {repair}");
+    assert_eq!(repair["theme"]["proposal"]["basedOn"], "legacy");
 }

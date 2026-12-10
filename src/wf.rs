@@ -240,6 +240,14 @@ struct WaitResolveArgs {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ThemeProposeArgs {
+    theme: Value,
+    #[serde(default)]
+    based_on: Option<String>,
+}
+
 fn parse<T: DeserializeOwned>(method: &str, args: Value) -> Result<T> {
     let args = if args.is_null() { json!({}) } else { args };
     serde_json::from_value(args).map_err(|e| anyhow!("wf.{method}: {e}"))
@@ -745,6 +753,7 @@ impl Wf {
                     | "flow"
                     | "flow.preview"
                     | "flow.runs"
+                    | "theme.read"
             )
         {
             self.changed();
@@ -807,6 +816,18 @@ impl Wf {
                 let a: crate::flow_run::RunIdArgs = parse(method, args)?;
                 let action = crate::flow_run::RunAction::parse(&method["flow.".len()..]).expect("listed run action");
                 return self.run_set(&a.run, action).await;
+            }
+            "theme.read" => {
+                parse::<Empty>(method, args)?;
+                return Ok(serde_json::to_value(self.read_board_theme()?)?);
+            }
+            "theme.propose" => {
+                let a: ThemeProposeArgs = parse(method, args)?;
+                let thread = caller.filter(|c| !c.is_empty());
+                return match self.propose_board_theme(thread, a.theme, a.based_on.as_deref()) {
+                    Ok(out) => Ok(serde_json::to_value(out)?),
+                    Err(e) => Err(anyhow!("wf.theme.propose: {e}")),
+                };
             }
             "status" => {
                 parse::<Empty>(method, args)?;
