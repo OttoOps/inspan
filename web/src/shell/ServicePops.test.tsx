@@ -314,6 +314,28 @@ describe("Update now", () => {
     expect(within(screen.getByRole("group", { name: "inspan update" })).getByRole("button", { name: "Update now" })).toBeInTheDocument();
   });
 
+  it("shows a failure that arrives after the offer moved on, until the panel is closed", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { ...offer, latest: "0.37.0", progress: progress({ stage: "downloading", to: "0.37.0" }) } });
+    await emit({ update: { ...offer, latest: "0.37.0", progress: progress({ stage: "failed", to: "0.37.0", error: "checksum mismatch" }) } });
+    expect(screen.getByRole("group", { name: "inspan update" })).toHaveTextContent("The update failed: checksum mismatch.");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Update to 0.37.0" }));
+    expect(within(screen.getByRole("group", { name: "inspan update" })).getByRole("button", { name: "Update now" })).toBeInTheDocument();
+  });
+
+  it("keeps the confirmed attempt over a late record of an older one it never saw", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress({ id: "u2", at: "2026-12-10T10:05:00Z" }) }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { ...offer, progress: progress({ id: "u0", stage: "failed", error: "u0 failure" }) } });
+    expect(pop).toHaveTextContent("Starting the update to 0.36.0.");
+    await emit({ update: { ...offer, progress: progress({ id: "u2", stage: "failed", error: "u2 failure", at: "2026-12-10T10:06:00Z" }) } });
+    expect(pop).toHaveTextContent("The update failed: u2 failure.");
+  });
+
   it("follows a replacement attempt whatever its timestamp", async () => {
     const { emit } = renderPops();
     await emit({ update: { ...offer, progress: progress({ id: "u1", stage: "restarting", at: "2026-12-10T10:05:00Z" }) } });
