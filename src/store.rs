@@ -1072,6 +1072,50 @@ impl Store {
              WHERE json_extract(data, '$.launchId') IS NULL",
             [LEGACY_LAUNCH_ID],
         )?;
+        Self::upgrade_escalate_cards(conn)
+    }
+
+    fn upgrade_escalate_cards(conn: &Connection) -> Result<()> {
+        type Row = (i64, String, Option<String>, String, String);
+        let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+        let rows: Vec<Row> = tx
+            .prepare(
+                "SELECT seq, text, from_label, opened_at, data FROM waiting
+                 WHERE json_valid(data) AND json_extract(data, '$.kind') = 'escalate'
+                   AND json_extract(data, '$.escalation') IS NULL",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (seq, text, label, at, data) in rows {
+            let Ok(mut d) = serde_json::from_str::<Value>(&data) else { continue };
+            let ln: Option<Link> = match d["ticket"].as_str() {
+                Some(t) => tx
+                    .query_row("SELECT data FROM links WHERE child = ?1", [t], |r| r.get::<_, String>(0))
+                    .optional()?
+                    .and_then(|s| serde_json::from_str(&s).ok()),
+                None => None,
+            };
+            let msg = d["handle"].as_str().and_then(|h| h.strip_prefix('m')?.parse::<i64>().ok());
+            let old: Option<String> = match msg {
+                Some(m) => tx.query_row("SELECT body FROM messages WHERE seq = ?1", [m], |r| r.get(0)).optional()?,
+                None => None,
+            };
+            let label = label.or_else(|| ln.as_ref().map(|l| l.label.clone())).unwrap_or_else(|| "This ticket".into());
+            let old = old.as_deref().unwrap_or(&text);
+            let esc = crate::escalate::CardEscalation::from_legacy(old, &label, ln.as_ref(), &at);
+            let body = esc.body(&label);
+            let has_issue = ln.as_ref().is_some_and(|l| l.identity.issue.is_some());
+            d["escalation"] = serde_json::to_value(&esc)?;
+            d["options"] = serde_json::to_value(crate::escalate::escalation_options_for(has_issue))?;
+            tx.execute(
+                "UPDATE waiting SET text = ?2, data = ?3 WHERE seq = ?1",
+                params![seq, crate::board::card_text(&body), d.to_string()],
+            )?;
+            if let Some(m) = msg {
+                tx.execute("UPDATE messages SET body = ?2 WHERE seq = ?1 AND kind = 'escalate'", params![m, body])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -2142,13 +2186,15 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut rebound = false;
+        let mut old_url = None;
         let own: Vec<(i64, Link)> = read(&tx, "SELECT rowid, data FROM links WHERE child = ?1 AND closed = 0", [old])?;
         if let Some((_, ln)) = own.into_iter().next() {
+            old_url = ln.link.clone();
             let held = ln.escalation.as_ref().and_then(|e| e.handle.clone());
             Self::drop_escalation(&tx, &ln.parent, old, held.as_deref())?;
             let moved = Link {
                 child: new.into(),
-                link: link.map(String::from).or(ln.link.clone()),
+                link: link.map(String::from),
                 last_nudge: None,
                 nudges: 0,
                 escalated: false,
@@ -2183,7 +2229,7 @@ impl Store {
             }
             if q.thread.as_deref() == Some(old) {
                 q.thread = Some(new.into());
-                q.link = link.map(String::from).or(q.link);
+                q.link = link.map(String::from);
                 rebound = true;
             }
             if q != p {
@@ -2211,14 +2257,14 @@ impl Store {
             }
             if worker {
                 d["worker"]["thread"] = Value::from(new);
-                if let Some(l) = link {
-                    d["worker"]["link"] = Value::from(l);
-                }
+                d["worker"]["link"] = Value::from(link);
             }
             let relink = worker || d["worker"].is_null();
+            let was_ticket = old_url.as_deref().filter(|_| ticket);
             tx.execute(
-                "UPDATE waiting SET data = ?2, link = COALESCE(?3, link) WHERE seq = ?1",
-                params![seq, d.to_string(), link.filter(|_| relink)],
+                "UPDATE waiting SET data = ?2,
+                 link = CASE WHEN ?4 THEN ?3 WHEN ?5 IS NOT NULL AND link = ?5 THEN ?6 ELSE link END WHERE seq = ?1",
+                params![seq, d.to_string(), link, relink, was_ticket, d["worker"]["link"].as_str()],
             )?;
         }
         tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![old, new])?;

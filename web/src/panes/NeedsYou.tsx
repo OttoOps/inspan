@@ -314,7 +314,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const blocked = offline || waiting || stale;
   const answerable = !!(card.ticket || card.flow);
   const canDiscuss = discussable(card);
-  const options = answerable ? cardOptions(card) : [];
+  const options = answerable ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
   const { heading, lead, rest } = tileText(card, ask, title);
@@ -489,7 +489,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   };
 
-  const link = safeUrl(card.link);
+  const link = stale ? null : safeUrl(card.link);
   const review = ask.link && safeUrl(ask.link.href) ? ask.link : null;
   const sent = send?.phase === "sent";
   const what = !send

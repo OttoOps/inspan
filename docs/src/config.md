@@ -785,7 +785,11 @@ Config load rejects any other value. `wf.pools()` shows each pool's
 In a mixed pool, a move considers only the members of the thread's own
 driver. A move forks the thread with its context and worktree, switches the
 fork to the new member, moves the thread's workflow links to the fork, resumes
-the fork, and settles the old thread. The pick history and the feed record the move. The links, the pick,
+the fork, and settles the old thread. Until T3 gives the fork a link, the
+moved links and their cards carry no thread link, so nothing opens the old
+thread by mistake. A card reads its thread link from its ticket's or worker's
+link as it stands, and falls back to a copy it stored only when that thread
+has no link. The pick history and the feed record the move. The links, the pick,
 the feed entry and the answer are saved together, so if saving them fails,
 nothing moves and the card stays open. Answering `move` again then reuses the
 same fork. A failed automatic move keeps its fork the same way, and answering

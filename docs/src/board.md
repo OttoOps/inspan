@@ -190,7 +190,8 @@ Each Collapse button reports its state with `aria-expanded`.
   A worker's blocker, or any gate it opens other than `merge` and
   `delivery:<id>`, comes to the board past its ticket, as
   [`relay`](config.md#workflow-layer) describes. Its card sits under the
-  ticket and links to the worker's thread. Answering it with one of its
+  ticket and links to the worker's thread, or to none while the worker
+  has no link yet. Answering it with one of its
   buttons or "hold" sends the worker the reply. Any other answer goes to the
   ticket, and so does an answer that starts with "merge". The worker resolves its own cards when it clears its gate or
   hands off, and a ticket's gate clear leaves them open. A question on such
@@ -1266,6 +1267,11 @@ The card carries `escalation` for the page to render live:
 
 The card's `link` follows the ticket too, so after a
 [move to a new thread](config.md#moving-a-limited-thread) it opens the new one.
+Until T3 gives the new thread a link, the card has no `link`, so the page
+hides **Open thread** and an **Open thread** answer fails.
+
+An escalate card saved by an older Inspan, with the agent's text and no
+`escalation`, is rewritten in this form when Inspan starts.
 
 ### Delivery gates and chains
 

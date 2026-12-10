@@ -2408,8 +2408,29 @@ impl Wf {
                     escalation: serde_json::from_value(d["escalation"].clone()).ok().flatten(),
                 }
             })
-            .map(|c| self.live_escalation(c))
+            .map(|c| self.live_escalation(self.live_link(c)))
             .collect())
+    }
+
+    fn live_link(&self, mut c: Card) -> Card {
+        let url_of = |t: &str, stored: Option<String>| {
+            let live = self.live_of(t).and_then(|v| v["link"].as_str().map(String::from));
+            match self.store.link_get(t).ok().flatten() {
+                Some(l) => l.link.or(live),
+                None => live.or(stored),
+            }
+        };
+        c.link = match c.worker.as_mut() {
+            Some(w) => {
+                w.link = url_of(&w.thread, w.link.take());
+                w.link.clone()
+            }
+            None => match c.ticket.clone() {
+                Some(t) => url_of(&t, c.link.take()),
+                None => c.link,
+            },
+        };
+        c
     }
 
     pub fn cards_in(&self, all: bool, filter: Option<&ProjectFilter>) -> Result<Vec<Value>> {
