@@ -20,6 +20,8 @@ const EDIT_MODES: readonly SegmentOption<Appearance>[] = [
   { value: "dark", label: "Dark", icon: "themeDark" },
 ];
 
+export const WRITE_STALL_MS = 10_000;
+
 interface Failure {
   action: "save" | "delete";
   message: string;
@@ -128,6 +130,8 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   const [adding, setAdding] = useState<Role | "">("");
   const [focusRole, setFocusRole] = useState<Role | null>(null);
   const [bad, setBad] = useState<Record<string, { label: string; text: string }>>({});
+  const [stalled, setStalled] = useState(false);
+  const held = busy !== null && !stalled;
   const uid = useId();
   const titleId = `${uid}-title`;
   const nameRef = useRef<HTMLInputElement>(null);
@@ -145,8 +149,15 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   }, [check.theme, check.refusals.length, mode, painter]);
 
   useEffect(() => {
-    onBusy?.(busy !== null);
-  }, [busy, onBusy]);
+    setStalled(false);
+    if (busy === null) return;
+    const timer = window.setTimeout(() => setStalled(true), WRITE_STALL_MS);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    onBusy?.(held);
+  }, [held, onBusy]);
   useEffect(() => () => onBusy?.(false), [onBusy]);
 
   const onBad = useCallback((id: string, label: string, text: string | null) => {
@@ -166,11 +177,11 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
       if (other && other !== rootRef.current) return;
       e.preventDefault();
       e.stopPropagation();
-      if (busy === null) onCancel();
+      if (!held) onCancel();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [busy, onCancel]);
+  }, [held, onCancel]);
 
   useEffect(() => {
     if (failure) issuesRef.current?.focus();
@@ -354,10 +365,12 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
         </fieldset>
         <div ref={issuesRef} tabIndex={-1} className={`te-issues${issues.length > 0 ? " is-fail" : ""}`}>
           <p className="te-summary" role="status">
-            {busy === "save"
-              ? "Saving…"
-              : busy === "delete"
-                ? "Deleting…"
+            {busy !== null && stalled
+              ? `Still waiting for the board. Cancel closes the editor, and the ${busy} still finishes.`
+              : busy === "save"
+                ? "Saving…"
+                : busy === "delete"
+                  ? "Deleting…"
                 : refused
                   ? `Save is blocked: ${issues.length === 1 ? "1 problem" : `${issues.length} problems`}.`
                   : failure
@@ -385,7 +398,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
           </button>
         </span>
         <span className="te-side">
-          <button type="button" className="pbtn" disabled={busy !== null} onClick={onCancel}>
+          <button type="button" className="pbtn" disabled={held} onClick={onCancel}>
             Cancel
           </button>
           <button type="button" className="pbtn te-save" disabled={!canSave} onClick={() => void save()}>

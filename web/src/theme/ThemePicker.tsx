@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import type { BoardThemes } from "../api/generated/BoardThemes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemePicked } from "../api/generated/ThemePicked";
@@ -189,6 +190,18 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const loads = useRef(0);
   const writes = useRef(0);
   const inflight = useRef(0);
+  const wantRepaint = useRef(false);
+  const repaintNow = useRef<() => void>(() => undefined);
+  const writeDone = useCallback(() => {
+    inflight.current -= 1;
+    if (inflight.current === 0 && wantRepaint.current) repaintNow.current();
+  }, []);
+  useEffect(
+    () => () => {
+      editingNow.current = null;
+    },
+    [],
+  );
   const scrollNext = useRef(false);
 
   const entries = useMemo(() => themeEntries(prefs.skin, library ?? []), [prefs.skin, library]);
@@ -300,10 +313,10 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
           return { saved, paintError: errorText(e) };
         }
       } finally {
-        inflight.current -= 1;
+        writeDone();
       }
     },
-    [themes, painter],
+    [themes, painter, writeDone],
   );
 
   const apply = useCallback(
@@ -345,16 +358,21 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     [painter],
   );
 
-  const repaintFromBoard = useCallback(async () => {
+  const repaintFromBoard = useCallback(async (): Promise<void> => {
+    wantRepaint.current = true;
     if (inflight.current > 0) return;
+    wantRepaint.current = false;
     const seen = writes.current;
+    let fresh: BoardThemes;
     try {
-      const fresh = await themes.list();
-      if (writes.current === seen && inflight.current === 0) await paintSaved(fresh);
+      fresh = await themes.list();
     } catch {
       return;
     }
+    if (writes.current !== seen || inflight.current > 0) return void repaintFromBoard();
+    await paintSaved(fresh);
   }, [themes, paintSaved]);
+  repaintNow.current = () => void repaintFromBoard();
 
   const keep = useCallback((stored: StoredTheme) => setLibrary((lib) => (lib ? [...lib.filter((t) => t.id !== stored.id), stored] : [stored])), []);
 
@@ -367,10 +385,10 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
         keep(saved.theme);
         return saved;
       } finally {
-        inflight.current -= 1;
+        writeDone();
       }
     },
-    [themes, keep],
+    [themes, keep, writeDone],
   );
 
   const undo = useCallback(
