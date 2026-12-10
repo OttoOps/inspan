@@ -253,7 +253,7 @@ for (const theme of THEMES) {
     }
     await page.getByRole("button", { name: "Update to 0.36.0" }).click();
     const upd = page.getByRole("group", { name: "inspan update" });
-    for (const t of [upd.locator("p"), upd.locator("code"), upd.getByRole("link", { name: "Release notes" }), upd.getByRole("button", { name: "Hide until the next release" })]) {
+    for (const t of [upd.locator("p").first(), upd.locator("code"), upd.getByRole("link", { name: "Release notes" }), upd.getByRole("button", { name: "Hide until the next release" }), upd.getByRole("button", { name: "Update now" })]) {
       expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
     }
   });

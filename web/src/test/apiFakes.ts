@@ -13,7 +13,7 @@ export function composerFakes(): Pick<BoardApi, "launch" | "launchStatus" | "ask
   };
 }
 
-export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "settings" | "saveSettings" | "settingsPools" | "workflow" | "putWorkflowSlot" | "clearWorkflowSlot"> {
+export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "settings" | "saveSettings" | "settingsPools" | "workflow" | "putWorkflowSlot" | "clearWorkflowSlot" | "startUpdate"> {
   return {
     putModel: vi.fn(async () => ({})),
     clearModel: vi.fn(async () => ({})),
@@ -23,5 +23,6 @@ export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "set
     workflow: vi.fn(async () => ({})),
     putWorkflowSlot: vi.fn(async () => ({})),
     clearWorkflowSlot: vi.fn(async () => ({})),
+    startUpdate: vi.fn(() => new Promise<never>(() => {})),
   };
 }

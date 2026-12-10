@@ -1,22 +1,26 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { BoardApi } from "../api/board";
+import { ApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import { boardState } from "../test/fixtures";
 import { memoryStorage, renderWithStore } from "./harness";
-import { driftOf, UPDATE_HIDDEN_KEY } from "./service";
+import { driftOf, UPDATE_HIDDEN_KEY, updateProgress, updateRefusal } from "./service";
 import { DriftButton, UpdateButton } from "./ServicePops";
 
 const service = boardState().service;
 const offer = { current: "0.35.0", latest: "0.36.0", available: true, notes: "https://example.test/releases/tag/v0.36.0", command: "inspan update" };
 
-function renderPops(storage = memoryStorage()) {
+function renderPops(storage = memoryStorage(), api: Partial<BoardApi> = {}) {
   const out = renderWithStore(
     <>
       <UpdateButton storage={storage} />
       <DriftButton />
       <p>Elsewhere</p>
     </>,
+    { api },
   );
   const emit = (patch: Partial<typeof service>) => out.emit({ service: { ...service, ...patch } });
   return { ...out, emit, storage };
@@ -34,7 +38,7 @@ describe("Update button", () => {
     expect(pop).toHaveTextContent("Inspan 0.36.0 is out; you run 0.35.0.");
     expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
     expect(within(pop).getByRole("link", { name: "Release notes" })).toHaveAttribute("href", offer.notes);
-    expect(within(pop).getByRole("button", { name: "Copy command: inspan update" })).toHaveFocus();
+    expect(within(pop).getByRole("button", { name: "Update now" })).toHaveFocus();
     await user.click(within(pop).getByRole("button", { name: "Copy command: inspan update" }));
     expect(await navigator.clipboard.readText()).toBe("inspan update");
     expect(within(pop).getByRole("button", { name: "Copied" })).toBeInTheDocument();
@@ -93,6 +97,153 @@ describe("Update button", () => {
     } finally {
       meta.remove();
     }
+  });
+});
+
+const progress = (patch: Partial<UpdateProgress> = {}): UpdateProgress => ({
+  id: "u1",
+  stage: "started",
+  from: "0.35.0",
+  to: "0.36.0",
+  error: null,
+  note: null,
+  at: "2026-12-10T10:00:00Z",
+  ...patch,
+});
+
+const refused = (status: number, body: Record<string, JsonValue>) => new ApiError("http", String(body.error ?? `HTTP ${status}`), status, body);
+
+describe("Update now", () => {
+  async function confirm(api: Partial<BoardApi>) {
+    const user = userEvent.setup();
+    const out = renderPops(memoryStorage(), api);
+    await out.emit({ update: offer });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    await user.click(screen.getByRole("button", { name: "Update now" }));
+    return { ...out, user, pop: screen.getByRole("group", { name: "inspan update" }) };
+  }
+
+  it("asks first, and Cancel starts nothing", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { user, pop } = await confirm({ startUpdate });
+    expect(pop).toHaveTextContent("Update to 0.36.0 now? Inspan restarts to install it.");
+    expect(pop).toHaveTextContent("runs in flight finish before the restart");
+    expect(within(pop).getByRole("button", { name: "Update and restart" })).toHaveFocus();
+    await user.click(within(pop).getByRole("button", { name: "Cancel" }));
+    expect(startUpdate).not.toHaveBeenCalled();
+    expect(within(pop).getByRole("button", { name: "Update now" })).toHaveFocus();
+  });
+
+  it("starts the update and follows each stage the service reports", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(startUpdate).toHaveBeenCalledTimes(1);
+    expect(pop).toHaveTextContent("Starting the update to 0.36.0.");
+    expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+    expect(within(pop).getByText("Start")).toHaveAttribute("aria-current", "step");
+    await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking its checksum and provenance.");
+    expect(within(pop).getByText("Start")).toHaveAttribute("data-state", "done");
+    await emit({ update: { ...offer, progress: progress({ stage: "restarting" }) } });
+    expect(pop).toHaveTextContent("Restarting the service on 0.36.0.");
+    expect(screen.getAllByRole("status").some((s) => s.textContent === "Restarting the service on 0.36.0.")).toBe(true);
+    await emit({ version: "0.36.0", update: { current: "0.36.0", latest: "0.36.0", available: false, progress: progress({ stage: "done" }) } });
+    expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "inspan update" })).toBeNull();
+  });
+
+  it("shows a failed update's error beside the manual command", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { ...offer, progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
+    expect(pop).toHaveTextContent("The update failed: checksum mismatch. Inspan 0.35.0 keeps running.");
+    expect(within(pop).getByText(/^The update failed/)).toHaveFocus();
+    expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
+    expect(within(pop).getByRole("link", { name: "Release notes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update to 0.36.0 failed" })).toBeInTheDocument();
+    await user.click(within(pop).getByRole("button", { name: "Try again from the board" }));
+    expect(within(pop).getByRole("button", { name: "Update and restart" })).toBeInTheDocument();
+  });
+
+  it("follows the running update on 409 already updating", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(409, { error: "already updating", progress: progress({ id: "u0", stage: "downloading" }) });
+    });
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking its checksum and provenance.");
+    await emit({ update: { ...offer, progress: progress({ id: "u0", stage: "restarting" }) } });
+    expect(pop).toHaveTextContent("Restarting the service on 0.36.0.");
+  });
+
+  it("names a running terminal update on a 409 with no board record", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(409, { error: "already updating", progress: progress({ id: "old", stage: "failed", error: "old failure" }) });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("Another Inspan update is already running, perhaps in a terminal.");
+    expect(pop).not.toHaveTextContent("old failure");
+    expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Update to 0.36.0" })).toBeInTheDocument();
+  });
+
+  it("sends the user to a terminal on 503", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(503, { error: "this inspan cannot update itself from the board; run `inspan update`", progress: null });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("This Inspan cannot update itself from the board. Run this in a terminal instead:");
+    expect(within(pop).getByRole("button", { name: "Copy command: inspan update" })).toBeInTheDocument();
+  });
+
+  it("shows a 500's error with the manual command", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(500, { error: "systemd-run failed", progress: null });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("The update did not start: systemd-run failed");
+    expect(within(pop).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    expect(within(screen.getByRole("group", { name: "inspan update" })).getByRole("button", { name: "Update now" })).toBeInTheDocument();
+  });
+
+  it("ignores an earlier update's finished record", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, progress: progress({ id: "old", stage: "failed", error: "old failure" }) } });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    const pop = screen.getByRole("group", { name: "inspan update" });
+    expect(pop).not.toHaveTextContent("old failure");
+    expect(within(pop).getByRole("button", { name: "Update now" })).toBeInTheDocument();
+  });
+
+  it("shows an update another browser started", async () => {
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
+  });
+});
+
+describe("update progress", () => {
+  it("reads only a well-formed record", () => {
+    expect(updateProgress({ ...offer, progress: progress() })).toEqual(progress());
+    expect(updateProgress({ ...offer, progress: { ...progress(), stage: "exploded" } })).toBeNull();
+    expect(updateProgress({ ...offer, progress: { stage: "done" } })).toBeNull();
+    expect(updateProgress(null)).toBeNull();
+  });
+
+  it("maps each refusal", () => {
+    expect(updateRefusal(409, { error: "already updating", progress: null }, "already updating")).toEqual({ kind: "busy", progress: null });
+    expect(updateRefusal(503, { error: "x", progress: null }, "x")).toEqual({ kind: "manual" });
+    expect(updateRefusal(500, { error: "boom", progress: null }, "boom")).toEqual({ kind: "error", message: "boom" });
+    expect(updateRefusal(403, { error: "owner only" }, "owner only")).toEqual({ kind: "error", message: "owner only" });
   });
 });
 

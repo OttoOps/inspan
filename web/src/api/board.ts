@@ -12,6 +12,7 @@ import type { SettingsView } from "./generated/SettingsView";
 import type { RunEntry } from "./generated/RunEntry";
 import type { RunIssue } from "./generated/RunIssue";
 import type { RunTarget } from "./generated/RunTarget";
+import type { UpdateStarted } from "./generated/UpdateStarted";
 import type { UsageStats } from "./generated/UsageStats";
 import type { VoiceStatus } from "./generated/VoiceStatus";
 import type { JsonValue } from "./generated/serde_json/JsonValue";
@@ -348,6 +349,7 @@ export interface BoardApi {
   workflow(options?: RequestOptions): Promise<JsonValue>;
   putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
+  startUpdate(): Promise<UpdateStarted>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -403,5 +405,6 @@ export function createBoardApi(http: HttpClient): BoardApi {
     workflow: (options) => http.get<JsonValue>("/api/settings/workflow", options),
     putWorkflowSlot: (slot, value) => http.request<JsonValue>("PUT", `/api/settings/workflow/${slot}`, { body: { value } }),
     clearWorkflowSlot: (slot) => http.request<JsonValue>("DELETE", `/api/settings/workflow/${slot}`),
+    startUpdate: () => http.request<UpdateStarted>("POST", "/api/update", { body: {} }),
   };
 }

@@ -1,4 +1,6 @@
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
+import type { UpdateProgress } from "../api/generated/UpdateProgress";
+import type { UpdateStage } from "../api/generated/UpdateStage";
 
 export const UPDATE_HIDDEN_KEY = "t3board.update.hidden";
 
@@ -33,6 +35,33 @@ export function updateView(update: JsonValue | undefined, running: string | null
     command: str(u.command) ?? "inspan update",
     notes: notes && /^https?:\/\//.test(notes) ? notes : null,
   };
+}
+
+const STAGES: readonly string[] = ["started", "downloading", "restarting", "done", "failed"] satisfies UpdateStage[];
+
+function progress(v: JsonValue | undefined): UpdateProgress | null {
+  const p = obj(v);
+  const id = str(p?.id);
+  const stage = str(p?.stage);
+  if (!p || !id || !stage || !STAGES.includes(stage)) return null;
+  return { id, stage: stage as UpdateStage, from: str(p.from) ?? "", to: str(p.to), error: str(p.error), note: str(p.note), at: str(p.at) ?? "" };
+}
+
+export function updateProgress(update: JsonValue | undefined): UpdateProgress | null {
+  return progress(obj(update)?.progress);
+}
+
+export function updateFinished(p: UpdateProgress): boolean {
+  return p.stage === "done" || p.stage === "failed";
+}
+
+export type UpdateRefusal = { kind: "busy"; progress: UpdateProgress | null } | { kind: "manual" } | { kind: "error"; message: string };
+
+export function updateRefusal(status: number, data: unknown, message: string): UpdateRefusal {
+  const body = data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Obj) : null;
+  if (status === 409) return { kind: "busy", progress: progress(body?.progress) };
+  if (status === 503) return { kind: "manual" };
+  return { kind: "error", message };
 }
 
 export interface Drift {
