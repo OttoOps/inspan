@@ -15,7 +15,7 @@ import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
-import type { ThemeClient } from "../api/themes";
+import type { OpenVsxClient, ThemeClient } from "../api/themes";
 import { useBoard, useBoardStore } from "../store/react";
 import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../theme/prefs";
 import { PrefsContext } from "../theme/PrefsContext";
@@ -43,9 +43,10 @@ export interface AppProps {
   storage: PrefStorage | null;
   loopback?: boolean;
   themes?: ThemeClient;
+  openVsx?: OpenVsxClient;
 }
 
-export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.location.hostname), themes }: AppProps) {
+export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.location.hostname), themes, openVsx }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
   const [nav] = useState(() => new PaneNavHost());
   const [view, setViewState] = useState<ViewId>(() => initialView(storage));
@@ -101,7 +102,7 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
                 <SettingsProvider loopback={loopback}>
                   <ComposerProvider>
                     <RunProvider>
-                      <Shell initialPrefs={initialPrefs} storage={storage} themes={themes} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
+                      <Shell initialPrefs={initialPrefs} storage={storage} themes={themes} openVsx={openVsx} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
                     </RunProvider>
                   </ComposerProvider>
                 </SettingsProvider>
@@ -221,7 +222,7 @@ function prefsSaid(patch: PrefsPatch): string {
   return "";
 }
 
-function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView, leave }: ShellProps) {
+function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view, setView, leave }: ShellProps) {
   const [prefs, storePrefs] = usePrefs(initialPrefs, storage);
   const [said, setSaid] = useState("");
   const setPrefs = useCallback(
@@ -256,7 +257,19 @@ function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView
     setThemesNext(false);
     setThemesOpen(true);
   }, [themesNext, settings.open]);
-  const prefsControl = useMemo(() => ({ prefs, setPrefs, openThemes: themes ? openThemes : undefined }), [prefs, setPrefs, themes, openThemes]);
+  const showSettings = settings.show;
+  const importThemes = useCallback(
+    (from: HTMLElement | null) => {
+      setThemesOpen(false);
+      showSettings(null, from, "themes");
+    },
+    [showSettings],
+  );
+  const themeClients = useMemo(() => (themes && openVsx ? { themes, openVsx } : undefined), [themes, openVsx]);
+  const prefsControl = useMemo(
+    () => ({ prefs, setPrefs, openThemes: themes ? openThemes : undefined, themeClients }),
+    [prefs, setPrefs, themes, openThemes, themeClients],
+  );
   const [alarm, setAlarm] = useState("");
   const offline = useBoard((s) => s.board !== null && s.connection !== "live");
   const cardCount = useBoard((s) => s.board?.cards.length ?? 0);
@@ -578,6 +591,7 @@ function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView
           themes={themes}
           themesOpen={themesOpen}
           onThemesOpen={setThemesOpen}
+          onThemesImport={themeClients ? importThemes : undefined}
         >
           <ViewTabs view={view} onPick={goView} />
         </TopBar>

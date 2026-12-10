@@ -26,10 +26,11 @@ export interface TopBarProps {
   themes?: ThemeClient;
   themesOpen?: boolean;
   onThemesOpen?: (open: boolean) => void;
+  onThemesImport?: (from: HTMLElement | null) => void;
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themesOpen = false, onThemesOpen, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
   const theme = THEME_WORD[prefs.theme];
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
@@ -77,7 +78,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} /> : null}
+        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}

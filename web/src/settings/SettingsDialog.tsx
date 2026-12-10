@@ -6,6 +6,7 @@ import { collectFields } from "./sections";
 import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLine, SECTION_IDS, type Section } from "./conf";
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
+import { ThemeImport } from "../theme/ThemeImport";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
@@ -118,9 +119,12 @@ export function SettingsDialog() {
         m.showSection("browser");
         m.focusReq = null;
         refocus.current = kept;
+      } else if (settings.section) {
+        m.showSection(settings.section);
+        m.focusReq = null;
       }
     } else if (!settings.open && m.isOpen) m.closed();
-  }, [settings.open, full, picker, m]);
+  }, [settings.open, full, picker, m, settings.section]);
 
   useLayoutEffect(() => {
     const id = refocus.current;
@@ -218,6 +222,14 @@ export function SettingsDialog() {
 
   const prefsControl = useOptionalPrefs();
   const openThemes = prefsControl?.openThemes;
+  const clients = prefsControl?.themeClients;
+  const importFocus = settings.section === "themes" ? settings.sectionSeq : 0;
+  const themesPanel = (shown: boolean) =>
+    clients ? (
+      <ThemeImport themes={clients.themes} openVsx={clients.openVsx} active={shown} focusSeq={importFocus} />
+    ) : (
+      <p className="meta">Themes cannot be imported here.</p>
+    );
   const toThemes = openThemes
     ? () => {
         if (m.busy) return;
@@ -307,6 +319,10 @@ export function SettingsDialog() {
           >
             <h3 id="settings-browser-h">This browser</h3>
             <BrowserPrefs onThemes={toThemes} />
+          </section>
+          <section className="conf-panel" aria-labelledby="settings-themes-h">
+            <h3 id="settings-themes-h">Themes</h3>
+            {themesPanel(true)}
           </section>
         </div>
       </>
@@ -403,6 +419,7 @@ export function SettingsDialog() {
                 ) : null}
                 {sec === "workflow" ? <div ref={hostFor(flowHome)} /> : null}
                 {sec === "browser" ? <BrowserPrefs onThemes={toThemes} /> : null}
+                {sec === "themes" ? themesPanel(tab === "themes") : null}
                 <div
                   key={m.builds[sec]}
                   className="conf-body"
@@ -412,7 +429,7 @@ export function SettingsDialog() {
                     else bodies.current.delete(sec);
                   }}
                 >
-                  {sec !== tab || sec === "workflow" || sec === "browser" ? null : m.draft ? (
+                  {sec !== tab || sec === "workflow" || sec === "browser" || sec === "themes" ? null : m.draft ? (
                     <Items m={m} items={sections.get(sec) ?? []} />
                   ) : (
                     <p className="meta">{m.data ? "This file can't be edited here." : "Loading settings..."}</p>
@@ -490,7 +507,7 @@ export function SettingsDialog() {
       {opens
         ? createPortal(
             <ModelPickers
-              focus={full ? picker : (picker ?? "ticket")}
+              focus={full || settings.section === "themes" ? picker : (picker ?? "ticket")}
               opened={opens}
               askHeld={askHeld}
               onAskSaving={() => m.askSaving()}

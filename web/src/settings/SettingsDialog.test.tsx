@@ -123,6 +123,7 @@ describe("SettingsDialog modes", () => {
       "Pools",
       "Board",
       "This browser",
+      "Themes",
       "Flow",
       "Workflow links",
       "Runtime",
@@ -302,6 +303,8 @@ describe("SettingsDialog navigation", () => {
     expect(feed()).toHaveValue(200);
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("tab", { name: "This browser" })).toHaveAttribute("aria-selected", "true");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("tab", { name: "Themes" })).toHaveAttribute("aria-selected", "true");
     await user.keyboard("{ArrowDown}");
     expect(screen.getByRole("tab", { name: "Flow" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Flow" })).toHaveFocus();

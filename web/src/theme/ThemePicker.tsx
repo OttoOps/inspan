@@ -23,6 +23,7 @@ import { ThemeEditor } from "./ThemeEditor";
 import "../panes/needs.css";
 import "../shell/toast.css";
 import "./picker.css";
+import "./import.css";
 
 export const TOAST_MS = 8000;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
@@ -43,7 +44,7 @@ function coarsePointer(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 }
 
-function useSystemDark(): boolean {
+export function useSystemDark(): boolean {
   const [dark, setDark] = useState(systemDark);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -71,7 +72,7 @@ function wireStyle(p: ResolvedPalette): CSSProperties {
   } as CSSProperties;
 }
 
-function Wireframe({ palette }: { palette: ResolvedPalette }) {
+export function Wireframe({ palette }: { palette: ResolvedPalette }) {
   return (
     <span className="tp-wire" style={wireStyle(palette)} aria-hidden="true">
       <span className="tp-wire-head">
@@ -151,6 +152,7 @@ export interface ThemePickerProps {
   setPrefs: (patch: PrefsPatch) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onImport?: (from: HTMLElement | null) => void;
   painter?: ThemePainter;
 }
 
@@ -158,7 +160,7 @@ type Settled = { saved: ThemePicked; paintError: string | null };
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
 
-export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, painter: given }: ThemePickerProps) {
+export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, onImport, painter: given }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [active, setActive] = useState<ActiveTheme>(() => serverTheme());
@@ -652,6 +654,18 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
             ) : null}
           </div>
           <div className="tp-foot">
+            {onImport ? (
+              <button
+                type="button"
+                className="pbtn quiet tp-import"
+                onClick={() => {
+                  close(false);
+                  onImport(btn.current);
+                }}
+              >
+                Import a theme…
+              </button>
+            ) : null}
             <button type="button" className="pbtn" disabled={!lit || busy} onClick={customize}>
               {lit ? `${lit.group === "library" ? "Edit" : "Customize"} ${lit.baseName}…` : "Customize…"}
             </button>
