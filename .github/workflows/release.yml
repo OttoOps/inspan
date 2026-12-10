@@ -191,14 +191,14 @@ jobs:
           COPYFILE_DISABLE: "1"
         run: |
           mkdir -p "dist/$ARCHIVE" "dist/$LEGACY"
-          cp "$BIN" README.md LICENSE "dist/$ARCHIVE/"
+          cp "$BIN" README.md LICENSE NOTICE "dist/$ARCHIVE/"
           case "$TARGET" in
             *-linux-*) cp deploy/inspan.service "dist/$ARCHIVE/" ;;
             *-apple-darwin) cp deploy/com.ottoops.inspan.plist "dist/$ARCHIVE/" ;;
             *-windows-*) cp deploy/install.ps1 "dist/$ARCHIVE/" ;;
           esac
           cp "$BIN" "dist/$LEGACY/t3cm$EXE"
-          cp README.md LICENSE "dist/$LEGACY/"
+          cp README.md LICENSE NOTICE "dist/$LEGACY/"
           cd dist
           for stem in "$ARCHIVE" "$LEGACY"; do
             case "$TARGET" in
@@ -372,7 +372,7 @@ jobs:
           rm -rf "$LEGACY"
           mkdir "$LEGACY"
           cp "$ARCHIVE/inspan" "$LEGACY/t3cm"
-          cp "$ARCHIVE/README.md" "$ARCHIVE/LICENSE" "$LEGACY/"
+          cp "$ARCHIVE/README.md" "$ARCHIVE/LICENSE" "$ARCHIVE/NOTICE" "$LEGACY/"
           codesign --verify --strict "$LEGACY/t3cm"
           tar -czf "$ARCHIVE.tar.gz" "$ARCHIVE"
           tar -czf "$LEGACY.tar.gz" "$LEGACY"

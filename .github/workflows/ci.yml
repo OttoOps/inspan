@@ -58,7 +58,7 @@ jobs:
             esac
             case "$path" in
               .github/workflows/ci.yml|.github/scripts/*.py|deploy/inspan.service|deploy/com.ottoops.inspan.plist) code=true ;;
-              docs/*|deploy/*|.github/*|LICENSE|.coderabbit.yaml|.gitignore) ;;
+              docs/*|deploy/*|.github/*|LICENSE|NOTICE|.coderabbit.yaml|.gitignore) ;;
               */*) code=true ;;
               *.md) ;;
               *) code=true ;;

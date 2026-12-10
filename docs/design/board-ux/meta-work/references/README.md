@@ -32,7 +32,7 @@ that repository's license, named in the entry, and
 [`LICENSES/`](LICENSES/README.md) holds the license texts and copyright
 notices those licenses require. The rest are kept here under fair use, for
 design commentary, with attribution to the vendor named in the entry. None
-of them is covered by this repository's MIT license.
+of them is covered by this repository's Apache 2.0 license.
 
 The stills cannot show motion, live arrival or keyboard behavior, so an
 entry that describes behavior the image does not show names its doc source.
