@@ -104,6 +104,9 @@ function Harness({ themes, painter, start = PREFS }: { themes: ThemeClient; pain
       <ThemePicker themes={themes} prefs={prefs} setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))} open={open} onOpenChange={setOpen} painter={painter} />
       <span data-testid="mode">{prefs.theme}</span>
       <button type="button">Elsewhere</button>
+      <button type="button" onClick={() => setOpen(false)}>
+        Force close
+      </button>
     </>
   );
 }
@@ -722,6 +725,8 @@ describe("ThemeEditor", () => {
     await user.keyboard("{Escape}");
     expect(dialog).toBeInTheDocument();
     await user.click(button);
+    expect(dialog).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Force close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await user.click(button);
     await user.click(await screen.findByRole("option", { name: "Fjord" }));
@@ -834,5 +839,21 @@ describe("ThemeEditor", () => {
     await user.click(button);
     await user.click(await screen.findByRole("button", { name: "Customize Dispatch…" }));
     expect(screen.getByRole("dialog", { name: "Customize Dispatch" })).toHaveTextContent("Dispatch keeps its own colors outside the checks, so the copy starts from its canvas and accent and some colors differ.");
+  });
+
+  it("reports a delete that lands after the editor was closed, with its Undo", async () => {
+    const { user, button, client, guards } = setup();
+    let finish = () => undefined as void;
+    const real = vi.mocked(client.remove).getMockImplementation()!;
+    vi.mocked(client.remove).mockImplementationOnce((id, guard) => real(id, guard).then((v) => new Promise((resolve) => (finish = () => resolve(v)))));
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Force close" }));
+    await act(async () => finish());
+    const toast = await screen.findByRole("status");
+    expect(toast).toHaveTextContent("Deleted Quay Night.");
+    await user.click(within(toast).getByRole("button", { name: "Undo" }));
+    await screen.findByText("Restored the previous theme.");
+    expect(guards.at(-1)).toEqual({ op: "save", id: "quay-night", guard: { create: true } });
   });
 });

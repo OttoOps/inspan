@@ -613,13 +613,14 @@ while a hex field holds something that is not a color. A refusal from the
 service shows the same way. Save stores the theme and applies it to the modes
 the Theme for row names, with a notice whose Undo restores the previous pick
 and, for an edited theme, its earlier colors. Escape or Cancel puts the page
-back without saving, except while a save or delete is still on its way. Save
-never replaces a different theme. A copy that would land on a taken id takes
-the next free one, and an edit or delete of a theme that another browser
-changed since the editor opened is refused until the themes are reloaded.
-Export downloads the draft as its theme file, made in the page. Delete removes
-a saved theme, with Undo in its notice; the service refuses to delete the
-board's picked theme, and the editor shows why.
+back without saving, except while a save or delete is still on its way, when
+the Themes button does not close it either. Save never replaces a different
+theme. A copy that would land on a taken id takes the next free one, and an
+edit or delete of a theme that another browser changed since the editor opened
+is refused until the themes are reloaded. Export downloads the draft as its
+theme file, made in the page. Delete removes a saved theme, with Undo in its
+notice; the service refuses to delete the board's picked theme, and the editor
+shows why.
 
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. The text labels button

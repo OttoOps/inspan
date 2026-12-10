@@ -117,9 +117,10 @@ export interface ThemeEditorProps {
   onCancel: () => void;
   onSaved: (saved: ThemeSaved, mode: Appearance) => void;
   onDeleted: (deleted: ThemeDeleted, file: ThemeFile) => void;
+  onBusy?: (busy: boolean) => void;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -142,6 +143,11 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   useEffect(() => {
     if (check.theme && check.refusals.length === 0) painter.preview(check.theme, mode === "dark");
   }, [check.theme, check.refusals.length, mode, painter]);
+
+  useEffect(() => {
+    onBusy?.(busy !== null);
+  }, [busy, onBusy]);
+  useEffect(() => () => onBusy?.(false), [onBusy]);
 
   const onBad = useCallback((id: string, label: string, text: string | null) => {
     setBad((was) => {
