@@ -155,6 +155,12 @@ before.
   helper. Without that empty entry it leaves them alone and says so, and
   an agent's git can then still reach `gh`'s helper for gists.
 
+`setup` also warns when `gh` keeps your token in plain text in its
+`hosts.yml`, because an agent that reads that file can print the token
+without asking `gh` at all. The warning names the file and the hosts, never
+the token. [Keep your gh login in the keyring](#keep-your-gh-login-in-the-keyring)
+says how to clear it.
+
 `inspan github-app setup --remove` undoes both, and the uninstallers run it.
 In a helper list that holds a value that is not UTF-8, which `setup` leaves
 alone, it removes only inspan's own entry and keeps the other bytes.
@@ -585,6 +591,97 @@ there with your own login, run git from your own shell, or with
 `INSPAN_GITHUB_APP=off`.
 
 It ignores `store` and `erase`.
+
+## Keep your gh login in the keyring
+
+The gh link and the credential helper keep agents from asking `gh` for your
+token, but they cannot stop a process that reads `gh`'s config file. When
+`gh` stores your login with insecure storage, the token sits in
+`hosts.yml` as `oauth_token`, or as `refreshable_oauth_token` for a login
+whose token expires and is refreshed. The file is in `GH_CONFIG_DIR` when that is
+set, else in `XDG_CONFIG_HOME/gh`, else in `%AppData%\GitHub CLI` on Windows
+or `.config/gh` in your home folder. Move the token to the system keyring, so that
+reading the file shows none:
+
+1. **Log in again from your own shell**, since the gh link refuses
+   `gh auth login` in an agent session:
+
+   ```sh
+   gh auth login --hostname github.com
+   ```
+
+   Leave out `--insecure-storage`. `gh` saves the token in the keyring and
+   removes that account's token lines from `hosts.yml`. Do this
+   for each account and host that `gh auth status` lists.
+2. **Check where `gh` keeps it.** `gh auth status` shows `(keyring)` after
+   each account it reads from the keyring. When no keyring service is
+   running, as on a headless Linux box without one, `gh` falls back to
+   `hosts.yml` and says so. Start one, such as GNOME Keyring, and log in
+   again.
+3. **Check the file.** Run `inspan github-app setup` again. It prints no
+   warning once `hosts.yml` holds no token.
+
+The keyring is no boundary against an agent that sets out to read it, because
+the agent runs as you and can reach your session's keyring. This step closes the
+accidental read of a file, such as an agent that prints `~/.config/gh` while
+it debugs.
+
+## Rulesets that hold the App
+
+Where the App routes a request, an agent holds only an installation token,
+which lasts an hour, and the App's permissions and each repository's
+rulesets set the worst it can do with that token. A `gh` command the link
+runs with your own login, `gh` on Windows, which has no link, and T3's own
+GitHub tools act as you, so your permissions and the rulesets' bypass list
+for you apply to them instead. The App has no Administration permission, so it can change no
+ruleset, branch protection or repository setting, and its Statuses
+permission is read only, so it cannot post a status of its own.
+
+On each repository that agents work in, the default branch's ruleset should
+hold these rules:
+
+| Rule | Setting | What it holds |
+|---|---|---|
+| Restrict deletions | on | the App cannot delete the branch |
+| Block force pushes | on | the App cannot rewrite the branch |
+| Require linear history | on | merges replay commits, as the rebase method does |
+| Require a pull request before merging | code owner review required, conversations resolved, rebase only | every change goes through a pull request; a change to `.github/` or the review config needs a code owner's approval |
+| Require status checks to pass | `check`, `DCO` and `ai-review`, each from GitHub Actions | the App cannot merge until GitHub Actions reports a passing `ai-review` status |
+
+The bypass list holds only the repository admin role, in pull request mode,
+and never the App. Pinning each required check to GitHub Actions means a
+status of the same name from any other source does not count.
+
+To check a repository, read its rulesets with your own login, since GitHub
+shows the bypass list only to admins. The ruleset should target the
+default branch, `~DEFAULT_BRANCH`, with `enforcement` set to `active`:
+
+```sh
+INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets
+INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets/ID \
+  --jq '{target, enforcement, conditions, rules, bypass_actors}'
+```
+
+`current_user_can_bypass` describes whoever reads the ruleset, so read it
+once more with an installation token, where it should be `never`. Mint the
+token first, so that a failed mint stops the read instead of falling back to
+your login:
+
+```sh
+token=$(inspan github-app token --repo OWNER/REPO) &&
+  GH_TOKEN=$token INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets/ID --jq .current_user_can_bypass
+```
+
+The `ai-review` status says the gate passed, which today does not always
+mean an independent review ran. These rules leave two paths open:
+
+- The `ai-review` gate passes a pull request that carries the
+  `ai-review-skip` label, and the App's Issues and Pull requests write
+  permissions let it add labels.
+- The gate runs the workflow from the pull request's own branch, and the
+  App's Workflows write permission lets it push a changed workflow there.
+  Code owner review stops that pull request from merging, but its run can
+  post a status on another commit.
 
 ## Review threads
 
