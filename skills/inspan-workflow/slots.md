@@ -215,9 +215,9 @@ Settings layer slot by slot, highest precedence wins:
    config, without per-machine `steps` or `writtenBy`; written with
    `inspan setup write --repo-config`).
 5. A per-repository override in the user config: an entry under `repos` in
-   `workflow.json`, keyed by the path of the repository's `origin` remote
-   (`owner/name` on GitHub, the full project path on GitLab), matched
-   ignoring case. An entry takes the slot keys `review`, `passes`,
+   `workflow.json`, keyed by the repository's `origin` remote: `owner/name`
+   on GitHub, and the host and path on any other host (such as
+   `gitlab.example.com/group/widgets`), matched ignoring case. An entry takes the slot keys `review`, `passes`,
    `credentials`, `delivery`, `models`, `profiles` and `routes`, with the
    same schema and checks as `.inspan.json`. It lets you change a slot for
    one repository without editing a file that repository commits.
@@ -238,7 +238,10 @@ Settings layer slot by slot, highest precedence wins:
 A repository with no `origin` remote, or one no entry names, gets no
 override. `wf.slots` names the matched entry as `userRepo`, a value it sets
 reports `source: "user repo override"`, and `inspan doctor` reports a bad
-entry by its path, such as `workflow.json.repos["acme/widgets"].passes`.
+entry by its path, such as `workflow.json.repos["acme/widgets"].passes`,
+and a skill or pool the entry names that does not resolve as, for example,
+`passes[0] in repos["acme/widgets"]`. `inspan setup write` merges `repos`
+entry by entry; `null` for an entry, or `--unset repos.<key>`, removes it.
 Like any other problem in `workflow.json`, a bad entry sets aside the whole
 user config until it is fixed. `repos` in a repository's own `.inspan.json`
 is a problem.
