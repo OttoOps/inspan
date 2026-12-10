@@ -487,11 +487,12 @@ export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideR
   const rows: OverrideRow[] = [];
   for (const u of data.userRepos) {
     const value = overrideValue(u.value, slot);
-    const error = u.errors
-      .filter((e) => e.slot === slot || (e.slot === null && value !== undefined))
+    const own = u.errors.filter((e) => e.slot === slot);
+    if (value === undefined && !own.length) continue;
+    const error = own
+      .concat(u.errors.filter((e) => e.slot === null))
       .map((e) => e.error)
       .join("; ");
-    if (value === undefined && !error) continue;
     const live = data.repoOverrides.find((o) => o.layer === "user" && o.slot === slot && o.key === u.key);
     rows.push({
       id: "user:" + u.key,
