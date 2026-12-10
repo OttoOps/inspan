@@ -6751,13 +6751,21 @@ impl Wf {
     ) -> Result<Vec<String>> {
         let mut moved = Vec::new();
         self.edit_workflow_config_locked(|_, merged| {
-            let Some(Value::Object(models)) = merged.get_mut("models") else { return Ok(false) };
-            for (role, spec) in models.iter_mut() {
-                let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) else {
-                    continue;
-                };
-                spec["pool"] = json!(to);
-                moved.push(format!("models.{role}"));
+            let mut rename = |at: String, models: Option<&mut Value>| {
+                let Some(Value::Object(models)) = models else { return };
+                for (role, spec) in models.iter_mut() {
+                    let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) else {
+                        continue;
+                    };
+                    spec["pool"] = json!(to);
+                    moved.push(format!("{at}models.{role}"));
+                }
+            };
+            rename(String::new(), merged.get_mut("models"));
+            if let Some(Value::Object(repos)) = merged.get_mut(slots::USER_REPOS_KEY) {
+                for (key, entry) in repos.iter_mut() {
+                    rename(format!("{}.{key}.", slots::USER_REPOS_KEY), entry.get_mut("models"));
+                }
             }
             Ok(!moved.is_empty())
         })?;

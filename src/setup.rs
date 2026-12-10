@@ -545,6 +545,17 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
                 }
             }
             cfg.insert("profiles".into(), Value::Object(base));
+        } else if key == slots::USER_REPOS_KEY
+            && let Some(new_repos) = value.as_object()
+        {
+            let mut base = cfg.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
+            for (name, entry) in new_repos {
+                base.retain(|k, _| !k.eq_ignore_ascii_case(name));
+                if !entry.is_null() {
+                    base.insert(name.clone(), entry.clone());
+                }
+            }
+            cfg.insert(key.clone(), Value::Object(base));
         } else {
             cfg.insert(key.clone(), value.clone());
         }
@@ -555,20 +566,23 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
             None => (key.as_str(), None),
         };
         let known = match sub {
-            None => SLOTS.contains(&slot) || slot == "profiles" || slot == "routes",
-            Some(r) => (slot == "models" && MODEL_ROLES.contains(&r)) || (slot == "profiles" && !r.is_empty()),
+            None => SLOTS.contains(&slot) || ["profiles", "routes", slots::USER_REPOS_KEY].contains(&slot),
+            Some(r) => {
+                (slot == "models" && MODEL_ROLES.contains(&r))
+                    || (["profiles", slots::USER_REPOS_KEY].contains(&slot) && !r.is_empty())
+            }
         };
         if !known {
             bail!(
-                "--unset {key}: name a slot ({}), models.<{}>, profiles, profiles.<name> or routes",
+                "--unset {key}: name a slot ({}), models.<{}>, profiles, profiles.<name>, routes, repos or repos.<repository>",
                 SLOTS.join(", "),
                 MODEL_ROLES.join("|")
             );
         }
         match sub {
-            Some(name) if slot == "profiles" => {
-                if let Some(profiles) = cfg.get_mut("profiles").and_then(Value::as_object_mut) {
-                    profiles.retain(|k, _| !k.eq_ignore_ascii_case(name));
+            Some(name) if slot == "profiles" || slot == slots::USER_REPOS_KEY => {
+                if let Some(map) = cfg.get_mut(slot).and_then(Value::as_object_mut) {
+                    map.retain(|k, _| !k.eq_ignore_ascii_case(name));
                 }
             }
             Some(r) => {

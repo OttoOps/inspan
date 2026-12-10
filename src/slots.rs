@@ -1382,7 +1382,7 @@ fn repos_problems(at: &str, v: &Value) -> Vec<String> {
         let w = repo_entry_label(at, key);
         if !repo_key_ok(key) {
             problems.push(format!(
-                "{w}: {} is not a repository; name it owner/name, the path of its origin remote",
+                "{w}: {} is not a repository; name it owner/name for GitHub, or host/path for another host",
                 py_str(key)
             ));
         } else if !seen.insert(key.to_ascii_lowercase()) {
@@ -1427,7 +1427,15 @@ pub fn origin_repo(root: &Path) -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    crate::board::parse_remote(String::from_utf8_lossy(&out.stdout).trim()).map(|r| r.path)
+    crate::board::parse_remote(String::from_utf8_lossy(&out.stdout).trim()).map(|r| repo_key_of(&r))
+}
+
+pub fn repo_key_of(remote: &crate::board::Remote) -> String {
+    if remote.host.eq_ignore_ascii_case("github.com") {
+        remote.path.clone()
+    } else {
+        format!("{}/{}", remote.host, remote.path)
+    }
 }
 
 pub fn parse_user_config(path: &Path, raw: &[u8]) -> std::result::Result<Map<String, Value>, String> {
@@ -2077,6 +2085,10 @@ pub struct Resolved {
     pub repo_config: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_repo: Option<String>,
+    #[serde(skip)]
+    pub user_repo_entry: Option<Map<String, Value>>,
+    #[serde(skip)]
+    pub beneath: Option<Box<Resolved>>,
     pub review: Value,
     pub passes: Value,
     pub credentials: Value,
@@ -2597,6 +2609,14 @@ impl Resolved {
     }
 
     fn build_from_snapshot(s: &Snapshot) -> Resolved {
+        let mut r = Self::build_layers(s, s.repo_key.as_deref());
+        if r.user_repo.is_some() {
+            r.beneath = Some(Box::new(Self::build_layers(s, None)));
+        }
+        r
+    }
+
+    fn build_layers(s: &Snapshot, repo_key: Option<&str>) -> Resolved {
         let config_file = &s.config_path;
         let mut config_problems = Vec::new();
         let mut user = match &s.config_raw {
@@ -2649,7 +2669,7 @@ impl Resolved {
         }
         repo_problems.extend(repo_json_problems);
         let user_label = file_label(config_file);
-        let own = s.repo_key.as_deref().and_then(|key| user_repo_entry(&user, key));
+        let own = repo_key.and_then(|key| user_repo_entry(&user, key));
         let user_repo = own.map(|(_, entry)| entry.clone()).unwrap_or_default();
         let user_repo_key = own.map(|(key, _)| key.to_string());
         let user_repo_label = repo_entry_label(&user_label, user_repo_key.as_deref().unwrap_or_default());
@@ -2711,6 +2731,8 @@ impl Resolved {
             config: s.config_exists.then(|| text(config_file)),
             repo_config: s.repo_config_exists.then(|| text(repo_config_path)),
             user_repo: user_repo_key,
+            user_repo_entry: own.is_some().then(|| user_repo.clone()),
+            beneath: None,
             review,
             passes,
             credentials,
@@ -3716,16 +3738,24 @@ pub fn profile_lines(eff: &Value) -> Vec<String> {
     lines
 }
 
+pub fn where_set(eff: &Value, source: &Value, at: String) -> String {
+    match eff["userRepo"].as_str().filter(|_| source == USER_REPO_SOURCE) {
+        Some(key) => format!("{at} in {USER_REPOS_KEY}[{}]", Value::String(key.to_string())),
+        None => at,
+    }
+}
+
 pub fn configured_skills(eff: &Value) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     if !eff["review"]["skill"].is_null() && eff["review"]["source"] != "default" {
-        out.push(("review".to_string(), eff["review"]["skill"].clone()));
+        out.push((where_set(eff, &eff["review"]["source"], "review".to_string()), eff["review"]["skill"].clone()));
     }
     for (i, s) in eff["passes"]["skills"].as_array().into_iter().flatten().enumerate() {
-        out.push((format!("passes[{i}]"), s.clone()));
+        out.push((where_set(eff, &eff["passes"]["source"], format!("passes[{i}]")), s.clone()));
     }
     for x in eff["credentials"]["renewals"].as_array().into_iter().flatten() {
-        out.push((format!("credentials /{}/", x["match"].as_str().unwrap_or_default()), x["skill"].clone()));
+        let at = format!("credentials /{}/", x["match"].as_str().unwrap_or_default());
+        out.push((where_set(eff, &eff["credentials"]["source"], at), x["skill"].clone()));
     }
     if let Some(steps) = eff["delivery"]["steps"].as_array() {
         for (i, step) in steps.iter().enumerate() {
@@ -3734,11 +3764,14 @@ pub fn configured_skills(eff: &Value) -> Vec<(String, Value)> {
                     Some(id) => format!("delivery.{id}"),
                     None => format!("delivery.steps[{i}]"),
                 };
-                out.push((label, step["skill"].clone()));
+                out.push((where_set(eff, &eff["delivery"]["source"], label), step["skill"].clone()));
             }
         }
     } else if truthy(&eff["delivery"]["skill"]) {
-        out.push(("delivery".to_string(), eff["delivery"]["skill"].clone()));
+        out.push((
+            where_set(eff, &eff["delivery"]["source"], "delivery".to_string()),
+            eff["delivery"]["skill"].clone(),
+        ));
     }
     for p in eff["profiles"].as_array().into_iter().flatten() {
         let name = p["name"].as_str().unwrap_or_default();
