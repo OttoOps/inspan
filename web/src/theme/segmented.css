@@ -1,0 +1,20 @@
+.seg { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.seg-legend { padding: 0 2px; color: var(--fg-3); font: 600 11px/14px var(--sans); text-transform: uppercase; letter-spacing: 0.04em; }
+.seg-row {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px;
+  padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface);
+}
+.seg-opt {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; height: 26px;
+  padding: 0 6px; border: 1px solid transparent; border-radius: calc(var(--r-md) - 2px);
+  color: var(--fg-2); font: 600 12px/1.2 var(--sans); white-space: nowrap; cursor: pointer; user-select: none;
+}
+.seg-opt > span { overflow: hidden; text-overflow: ellipsis; }
+.seg-opt:hover { color: var(--fg); background: var(--surface-hover); }
+.seg-opt:has(.seg-input:checked) { color: var(--fg); background: var(--surface-hover); border-color: var(--blue-bd); }
+.seg-opt:has(.seg-input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.seg-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+
+@media (max-width: 640px) {
+  .seg-opt { height: 40px; font-size: 13px; }
+}

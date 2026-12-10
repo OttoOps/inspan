@@ -21,8 +21,11 @@ describe("applying a theme", () => {
     expect(meta.content).toBe(harbor.dark.header);
     expect(root.getAttribute("style")).not.toContain("url(");
 
+    expect(root.style.getPropertyValue("color-scheme")).toBe("dark");
+
     applyTheme(root, harbor, false);
     expect(root.style.getPropertyValue("--theme-canvas")).toBe(harbor.light.canvas);
+    expect(root.style.getPropertyValue("color-scheme")).toBe("light");
   });
 
   it("clears back to the stylesheet's values, theme-color included", () => {
@@ -37,6 +40,7 @@ describe("applying a theme", () => {
     expect(meta.content).not.toBe("#131c2b");
     clearTheme(root);
     for (const name of THEME_PROPERTIES) expect(root.style.getPropertyValue(name), name).toBe("");
+    expect(root.style.getPropertyValue("color-scheme")).toBe("");
     expect(meta.content).toBe("#131c2b");
   });
 });

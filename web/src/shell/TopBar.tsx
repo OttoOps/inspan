@@ -77,7 +77,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} open={themesOpen} onOpenChange={onThemesOpen} /> : null}
+        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}

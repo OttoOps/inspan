@@ -10,6 +10,7 @@ export function themeProperties(palette: ResolvedPalette): [string, string][] {
 export function applyTheme(root: HTMLElement, theme: ResolvedTheme, dark: boolean): void {
   const palette = theme[dark ? "dark" : "light"];
   for (const [name, value] of themeProperties(palette)) root.style.setProperty(name, value);
+  root.style.setProperty("color-scheme", dark ? "dark" : "light");
   root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", palette.header);
 }
 
@@ -20,6 +21,7 @@ export function syncThemeColor(root: HTMLElement): void {
 
 export function clearTheme(root: HTMLElement): void {
   for (const name of THEME_PROPERTIES) root.style.removeProperty(name);
+  root.style.removeProperty("color-scheme");
   syncThemeColor(root);
 }
 

@@ -31,18 +31,24 @@ pub struct ThemePickBody {
     #[cfg_attr(test, ts(optional = nullable))]
     pub theme: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub light: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
+    #[cfg_attr(test, ts(optional = nullable))]
     pub dark: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ThemePick {
-    pub light: String,
-    pub dark: String,
+    pub light: Option<String>,
+    pub dark: Option<String>,
+}
+
+impl ThemePick {
+    fn names(&self, id: &str) -> bool {
+        self.light.as_deref() == Some(id) || self.dark.as_deref() == Some(id)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Default)]
@@ -184,7 +190,7 @@ fn read_pick(rows: &[LayoutRow]) -> Option<ThemePick> {
     let row = rows.iter().find(|r| r.kind == PICK && r.id == PICK_ID)?;
     let doc: ThemePickBody = serde_json::from_str(&row.data).ok()?;
     (doc.version == THEME_VERSION).then_some(())?;
-    Some(ThemePick { light: doc.light?, dark: doc.dark? })
+    (doc.light.is_some() || doc.dark.is_some()).then_some(ThemePick { light: doc.light, dark: doc.dark })
 }
 
 fn resolved(rows: &[LayoutRow], id: &str) -> Option<ResolvedTheme> {
@@ -210,7 +216,8 @@ fn sheet(rows: &[LayoutRow]) -> ThemeSheet {
     let Some(pick) = read_pick(rows) else {
         return ThemeSheet { active: ActiveTheme::default(), css: String::new(), rev: None };
     };
-    let mode = |m: Appearance, id: &str| -> Option<(String, Palette)> {
+    let mode = |m: Appearance, id: &Option<String>| -> Option<(String, Palette)> {
+        let id = id.as_deref()?;
         let theme = resolved(rows, id)?;
         Some((id.to_string(), theme.get(m).clone()))
     };
@@ -222,11 +229,25 @@ fn sheet(rows: &[LayoutRow]) -> ThemeSheet {
     ThemeSheet { active: ActiveTheme { light: light.map(|(id, _)| id), dark: dark.map(|(id, _)| id) }, css, rev }
 }
 
-fn theme_key(raw: &[u8]) -> (bool, bool) {
-    let keys = serde_json::from_slice::<Value>(raw)
-        .ok()
-        .and_then(|v| v.as_object().map(|o| (o.contains_key("theme"), o.len())));
-    keys.map_or((false, false), |(named, len)| (named, named && len == 2))
+enum PickWrite {
+    Both(Option<String>),
+    Pair(Option<String>, Option<String>),
+    Light(Option<String>),
+    Dark(Option<String>),
+}
+
+fn pick_write(raw: &[u8], body: ThemePickBody) -> Result<PickWrite, ThemeError> {
+    let keys = serde_json::from_slice::<Value>(raw).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    let has = |k: &str| keys.contains_key(k);
+    match (has("theme"), has("light"), has("dark")) {
+        (true, false, false) => Ok(PickWrite::Both(body.theme)),
+        (false, true, true) => Ok(PickWrite::Pair(body.light, body.dark)),
+        (false, true, false) => Ok(PickWrite::Light(body.light)),
+        (false, false, true) => Ok(PickWrite::Dark(body.dark)),
+        _ => Err(invalid(
+            "pick one theme, a light and a dark theme, or one mode's theme; null means the layout's own colors",
+        )),
+    }
 }
 
 impl Wf {
@@ -296,7 +317,7 @@ impl Wf {
                 return Err(invalid(format!("the board keeps at most {MAX_THEMES} themes")));
             }
             match read_pick(rows) {
-                Some(pick) if pick.light == id || pick.dark == id => Err(invalid(format!(
+                Some(pick) if pick.names(id) => Err(invalid(format!(
                     "the board's pick still names the deleted theme {id:?}; pick a theme again before saving it"
                 ))),
                 _ => Ok(()),
@@ -314,7 +335,7 @@ impl Wf {
         }
         let (deleted, rows) =
             self.store.board_theme_delete(THEME, id, |deleted, _, rows| match read_pick(rows) {
-                Some(pick) if deleted && (pick.light == id || pick.dark == id) => {
+                Some(pick) if deleted && pick.names(id) => {
                     Err(invalid(format!("{id:?} is the board's picked theme; pick another theme before deleting it")))
                 }
                 _ => Ok(()),
@@ -334,40 +355,35 @@ impl Wf {
                 body.version
             )));
         }
-        let (named, only_theme) = theme_key(raw);
-        let pick = match (body.theme, body.light, body.dark) {
-            (Some(one), None, None) => Some(ThemePick { light: one.clone(), dark: one }),
-            (None, Some(light), Some(dark)) if !named => Some(ThemePick { light, dark }),
-            (None, None, None) if only_theme => None,
-            _ => return Err(invalid("pick one theme, or a light and a dark theme, or theme: null for the default")),
+        let write = pick_write(raw, body)?;
+        let asked: Vec<String> = match &write {
+            PickWrite::Both(one) | PickWrite::Light(one) | PickWrite::Dark(one) => one.iter().cloned().collect(),
+            PickWrite::Pair(light, dark) => light.iter().chain(dark).cloned().collect(),
         };
         let mut previous = None;
-        let Some(pick) = pick else {
-            let (_, rows) = self.store.board_theme_delete(PICK, PICK_ID, |_, before, _| {
-                previous = read_pick(before);
-                Ok::<(), ThemeError>(())
-            })??;
-            let sheet = sheet(&rows);
-            return Ok(ThemePicked { pick: None, previous, active: sheet.active, rev: sheet.rev });
-        };
-        let doc = ThemePickBody {
-            version: THEME_VERSION,
-            theme: None,
-            light: Some(pick.light.clone()),
-            dark: Some(pick.dark.clone()),
-        };
-        let data = serde_json::to_string(&doc).map_err(anyhow::Error::from)?;
+        let mut pick = None;
         let at = self.now();
-        let (_, rows) = self.store.board_theme_put(PICK, PICK_ID, &data, &at, |rows| {
+        let rows = self.store.board_theme_write(PICK, PICK_ID, &at, |rows| {
             previous = read_pick(rows);
-            for id in [&pick.light, &pick.dark] {
+            let (light, dark) = match write {
+                PickWrite::Both(one) => (one.clone(), one),
+                PickWrite::Pair(light, dark) => (light, dark),
+                PickWrite::Light(light) => (light, previous.as_ref().and_then(|p| p.dark.clone())),
+                PickWrite::Dark(dark) => (previous.as_ref().and_then(|p| p.light.clone()), dark),
+            };
+            for id in &asked {
                 if !exists(rows, id) {
                     return Err(invalid(format!("no theme {id:?}")));
                 }
             }
-            Ok(())
+            if light.is_none() && dark.is_none() {
+                return Ok(None);
+            }
+            let doc = ThemePickBody { version: THEME_VERSION, theme: None, light: light.clone(), dark: dark.clone() };
+            pick = Some(ThemePick { light, dark });
+            Ok(Some(serde_json::to_string(&doc).map_err(anyhow::Error::from)?))
         })??;
         let sheet = sheet(&rows);
-        Ok(ThemePicked { pick: Some(pick), previous, active: sheet.active, rev: sheet.rev })
+        Ok(ThemePicked { pick, previous, active: sheet.active, rev: sheet.rev })
     }
 }
