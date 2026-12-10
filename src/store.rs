@@ -3323,49 +3323,31 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
-    pub fn board_theme_write<E>(
+    pub fn board_theme_batch<E>(
         &self,
-        kind: &str,
-        id: &str,
         at: &str,
-        make: impl FnOnce(&[LayoutRow]) -> std::result::Result<Option<String>, E>,
+        make: impl FnOnce(&[LayoutRow]) -> std::result::Result<Vec<(String, String, Option<String>)>, E>,
     ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let rows = Self::board_rows_in(&tx, BoardTable::Themes)?;
-        let data = match make(&rows) {
-            Ok(data) => data,
+        let writes = match make(&rows) {
+            Ok(writes) => writes,
             Err(e) => return Ok(Err(e)),
         };
-        match data {
-            Some(data) => tx.execute(
-                "INSERT INTO board_themes (kind, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
-                params![kind, id, data, at],
-            )?,
-            None => tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])?,
-        };
+        for (kind, id, data) in writes {
+            match data {
+                Some(data) => tx.execute(
+                    "INSERT INTO board_themes (kind, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                    params![kind, id, data, at],
+                )?,
+                None => tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])?,
+            };
+        }
         let after = Self::board_rows_in(&tx, BoardTable::Themes)?;
         self.commit(tx)?;
         Ok(Ok(after))
-    }
-
-    pub fn board_theme_delete<E>(
-        &self,
-        kind: &str,
-        id: &str,
-        check: impl FnOnce(bool, &[LayoutRow], &[LayoutRow]) -> std::result::Result<(), E>,
-    ) -> Result<std::result::Result<(bool, Vec<LayoutRow>), E>> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let before = Self::board_rows_in(&tx, BoardTable::Themes)?;
-        let deleted = tx.execute("DELETE FROM board_themes WHERE kind = ?1 AND id = ?2", params![kind, id])? > 0;
-        let after = Self::board_rows_in(&tx, BoardTable::Themes)?;
-        if let Err(e) = check(deleted, &before, &after) {
-            return Ok(Err(e));
-        }
-        self.commit(tx)?;
-        Ok(Ok((deleted, after)))
     }
 
     pub fn context_delete(&self, id: &str) -> Result<bool> {

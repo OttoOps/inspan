@@ -4882,6 +4882,10 @@ async fn board_triage_dag_proposes_read_only_and_writes_only_after_confirmation(
         blocked_anon_tool.text
     );
     assert!(blocked_anon_tool.text.contains("caller thread id is required"), "{}", blocked_anon_tool.text);
+    let theme_read = s.h.exec("async () => (await wf.theme.read()).active.dark.id").await;
+    assert!(!theme_read.is_error, "an unidentified theme read stays allowed: {}", theme_read.text);
+    let theme_write = s.h.exec("async () => wf.theme.propose({ theme: {} })").await;
+    assert!(theme_write.text.contains("caller thread id is required"), "{}", theme_write.text);
     let other_ok = s.h.exec_as("t-other", "async () => { await mem.set('k', 1); return mem.get('k'); }").await;
     assert!(!other_ok.is_error, "identified non-triage threads must keep working: {}", other_ok.text);
     assert!(mutations().is_empty(), "starting triage must not write to GitHub: {:?}", mutations());

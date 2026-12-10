@@ -376,6 +376,9 @@ parent and a child, and the service keeps every link and message in its store.
   GitLab merge request at the approved head commit. `repo` takes the same
   forms as `wf.pr`, `head` the full 40-character SHA the user approved, and
   `method` one of `merge`, `squash` or `rebase`. See [wf.merge](#wfmerge).
+- `wf.theme.read()` and `wf.theme.propose({ theme, basedOn? })` let a thread
+  read the board's color theme and propose a new one, which the user applies
+  on the board. See [wf.theme](#wftheme).
 
 ```js
 async () => wf.send({ kind: "note", body: "tests green at d4db97c" })
@@ -1090,6 +1093,84 @@ async () => wf.fileIssues({
     { id: "P1", title: "Phase 1: refresh flow", parent: "E", blockedBy: ["P0"], touches: ["src/auth.rs"], queue: true },
   ],
 })
+```
+
+### wf.theme
+
+An agent can help with the board's color theme, but it never sets it. It
+reads the theme, writes a theme file, and proposes it. The service saves a
+passing proposal as a draft in the board's theme library, and the board
+changes only when the user picks the draft there
+([ADR 0049](https://github.com/OttoOps/inspan/blob/main/docs/adr/0049-adopt-a-role-based-theme-model.md)).
+
+`wf.theme.read()` returns what a model needs to write a theme file:
+
+- `active.light` and `active.dark`: the theme each mode paints, as `{ id,
+  name, picked, file, palette }`. `picked: false` means nothing is picked, so
+  each skin keeps its own colors, and the entry describes the theme of the
+  skin that `board.layout` in [the config](config.md) names. A browser can
+  pick the other skin for itself, so it may show that skin's colors instead.
+  `file` is the theme file, or `null`
+  for Dispatch and Workspace, which keep hand-made colors and have no file.
+  `palette` is every role's resolved color in that mode.
+- `pick`, `builtins` and `themes`: the stored pick and the library, as
+  [`GET /api/board/themes`](board.md#http-routes) returns them. A theme with
+  `proposal` is a draft.
+- `roles`: the role names `colors` and `variants.<mode>.colors` may set.
+  `derived` lists the roles the service computes, which a file cannot set,
+  and `opaque` the roles that cannot be translucent.
+- `bands`: each signal family, `interrupt`, `done`, `active`, `blocker` and
+  `paused`, with its hue band in OKLCH degrees (`from`, `to`), its `roles`,
+  and the roles that must be `saturated`. `chromaFloor` is the chroma at
+  which a color counts as saturated, and `interruptHolders` the roles that
+  may take a saturated color in the interrupt band.
+- `contrast`: every pair the check measures, as `{ pair, fg, bg, min,
+  under }`, where `min` is 4.5 for text and 3 for lines. A translucent `bg`
+  is measured over each role in `under`, and `header-veiled` is `header`
+  with its 16% veil over it, as `rules` says.
+- `rules`: the checks a proposal must pass, one sentence each.
+
+`wf.theme.propose({ theme, basedOn? })` takes a whole theme file, `{ version:
+1, name, appearance, canvas, accent, colors?, variants?, source? }`, and
+`basedOn`, the id of the theme it changes. The service checks the file as
+it checks a theme the board saves through
+[`PUT /api/board/themes/{id}`](board.md#http-routes), in both modes.
+
+- **Passing.** The file is saved as a new theme, under an id made from its
+  name, such as `harbor-night-warmer` for "Harbor Night, warmer!". A taken
+  or reserved id takes the next free `-2`, `-3` suffix, so a proposal never
+  replaces a theme. A file with no `source` gets `{ kind: "ai" }`. The
+  result is `{ status: "proposed", theme, active, rev }`, where `theme`
+  carries `proposal: { thread, basedOn, at }`. `thread` is the calling
+  thread, or `null` when there is none or its id is over 200 characters. It
+  is recorded for the board to show, and nothing depends on it. `active` and `rev` are unchanged: a proposal never changes
+  the board's theme.
+- **Failing.** Nothing is saved. The result is `{ status: "refused", error,
+  problems, refusals }`. Each problem names its `path` in the file, such as
+  `colors.text` or `appearance`, and each refusal its `mode`, `role` and,
+  for contrast, the `pair`, the `ratio` it reached and the `min` it needed,
+  so the model can fix the file and propose again.
+
+The call throws when `basedOn` names no theme, when the library already
+holds 50 themes, or when its arguments are malformed.
+
+A draft stays a draft until the user picks it, edits it or deletes it. Any
+of the three ends the mark, so a draft never carries an agent's name onto
+colors the user chose.
+
+Both results can be long: the library with its theme files, and a refusal
+of a file that misses in many places. `execute` cuts a result over 24,000
+characters, so return only the fields you need, as the example does.
+
+```js
+async () => {
+  const { active } = await wf.theme.read();
+  const dark = active.dark;
+  const theme = { version: 1, name: `${dark.name}, warmer`, appearance: "dark",
+    canvas: dark.palette.canvas, accent: dark.palette["active-fill"], colors: { surface: "#1b1714" } };
+  const r = await wf.theme.propose({ theme, basedOn: dark.id });
+  return r.status === "proposed" ? r.theme.id : r.refusals.map(f => f.message);
+}
 ```
 
 ## console

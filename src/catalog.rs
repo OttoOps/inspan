@@ -47,6 +47,11 @@ const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: stri
 const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
 const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
 
+const THEME_FILE: &str = "{ version: 1; name: string; appearance: \"light\" | \"dark\"; canvas: string; accent: string; colors?: Record<string, string>; variants?: { light?: { canvas?: string; accent?: string; colors?: Record<string, string> }; dark?: { canvas?: string; accent?: string; colors?: Record<string, string> } }; source?: { kind: string; label?: string } }";
+const STORED_THEME: &str = "{ id: string; name: string; file: THEME_FILE; updatedAt: string; version: string; proposal?: { thread: string | null; basedOn: string | null; at: string } }";
+const THEME_MODE: &str =
+    "{ id: string; name: string; picked: boolean; file: THEME_FILE | null; palette: Record<string, string> }";
+
 const FLOW_TICKET: &str =
     "{ label: string; repo: string; number: number; url: string; thread: string | null; link: string | null }";
 
@@ -432,6 +437,26 @@ pub fn builtins() -> Vec<Entry> {
                 "wf.status(): Promise<{{ version: string; t3: {{ connected: boolean; lastError: string | null }}; tokenExpiresAt: string | null; tokenExpiresIso: string | null; watcher: {{ lastPass: string | null; lastPassAt: string | null; alive: boolean }}; openLinks: \"desktop\" | \"tab\"; update: {{ current: string; latest: string; available: boolean; notes: string; command: string }} | null; skills: {SKILLS} }}>;"
             ),
             obj(json!({}), &[]),
+        ),
+        builtin(
+            "wf.theme.read",
+            "wf",
+            "Read the board's color theme so you can write a theme file for wf.theme.propose. active.light and active.dark name the theme each mode paints (picked: false means no pick, so each skin keeps its own colors and the entry describes the skin board.layout names), with its theme file (null for Dispatch and Workspace, which have none) and every role's resolved color in palette. builtins and themes are the library; a theme with proposal is a draft an agent proposed that the user has not picked, edited or deleted. execute cuts results over 24,000 characters, so return only the fields you need. roles lists the role names colors and variants.<mode>.colors may set; derived roles are computed and cannot be set. bands gives each signal family's hue band and roles, contrast every pair the check measures with its min ratio, and rules the checks a proposal must pass.",
+            &format!(
+                "wf.theme.read(): Promise<{{ version: 1; defaultTheme: string; maxThemes: number; pick: {{ light: string | null; dark: string | null }} | null; active: {{ light: {THEME_MODE}; dark: {THEME_MODE} }}; builtins: {{ id: string; name: string; exact: boolean; file: {THEME_FILE} | null }}[]; themes: {STORED_THEME}[]; roles: string[]; derived: string[]; opaque: string[]; sourceKinds: string[]; chromaFloor: number; bands: {{ family: string; band: string; from: number; to: number; roles: string[]; saturated: string[] }}[]; interruptHolders: string[]; contrast: {{ pair: string; fg: string; bg: string; min: number; under: string[] }}[]; rules: string[] }}>;"
+            )
+            .replace("THEME_FILE", THEME_FILE),
+            obj(json!({}), &[]),
+        ),
+        builtin(
+            "wf.theme.propose",
+            "wf",
+            "Propose a theme to the user. theme is a whole theme file ({ version: 1, name, appearance, canvas, accent, colors?, variants?, source? }); basedOn optionally names the theme it changes. The service checks it as the board checks a saved theme. A passing file is saved to the library as a new draft under an id made from its name (never over an existing theme), marked with proposal: { thread, basedOn, at } (thread is null over 200 characters), with source { kind: \"ai\" } when it has none. A proposal never changes the board's active theme: the user applies a draft by picking it on the board. A failing file is saved nowhere and comes back as status \"refused\" with every problem (path, message) and refusal (mode, role, pair, ratio, min), so you can fix the file and propose again. Throws when basedOn names no theme or the library is full.",
+            &format!(
+                "wf.theme.propose(input: {{ theme: {THEME_FILE}; basedOn?: string }}): Promise<{{ status: \"proposed\"; theme: {STORED_THEME}; active: {{ light: string | null; dark: string | null }}; rev: string | null }} | {{ status: \"refused\"; error: string; problems: {{ path: string; message: string }}[]; refusals: {{ mode: \"light\" | \"dark\"; role: string; pair?: string; ratio?: number; min?: number; message: string }}[] }}>;"
+            )
+            .replace("THEME_FILE", THEME_FILE),
+            obj(json!({"theme": {"type": "object"}, "basedOn": {"type": "string"}}), &["theme"]),
         ),
         builtin(
             "wf.slot",
