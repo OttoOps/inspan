@@ -58,9 +58,9 @@ These steps need an owner of the OttoOps organization. Each one is done once.
    `https://github.com/apps/<slug>/installations/new`, pick OttoOps, and
    choose the repositories that agents work in. With **All repositories**,
    every repository the account owns goes through the App. With **Only
-   select repositories**, agents use your own login for the others, after
-   one warning line (see
-   [Your own login stays the fallback](#route-agents-through-the-app)).
+   select repositories**, agents' `gh` uses your own login for the others,
+   after one warning line, and their git stops there (see
+   [Where the App cannot route](#route-agents-through-the-app)).
 
 4. **Set the config**, with the client ID that step 2 printed:
 
@@ -149,8 +149,15 @@ before.
   repository each push goes to and the helper picks that repository's owner
   and checks that the installation can reach it.
   `gh`'s helper ignores the path, so your own git keeps working the same way.
+  When git also has helpers for `https://gist.github.com`, which `gh auth
+  setup-git` writes too, it adds inspan's helper there as well, right after
+  their empty entry, so an agent's git stops there rather than reach `gh`'s
+  helper. Without that empty entry it leaves them alone and says so, and
+  an agent's git can then still reach `gh`'s helper for gists.
 
 `inspan github-app setup --remove` undoes both, and the uninstallers run it.
+In a helper list that holds a value that is not UTF-8, which `setup` leaves
+alone, it removes only inspan's own entry and keeps the other bytes.
 It leaves `useHttpPath` set when it was set before `setup` ran.
 
 The link routes only commands that act on one repository: `gh api`,
@@ -161,12 +168,12 @@ The link routes only commands that act on one repository: `gh api`,
 `attestation`, and `gh repo create` and `fork` for an organization, route
 too when the installation grants what they need, as
 [Commands that need more permissions](#commands-that-need-more-permissions)
-describes. Every other command runs with your own login.
-That covers account commands such as `gh ssh-key` and `gh gist`,
-`gh repo list`, `gh discussion`, whose URLs the link
+describes. Every other command runs with your own login, except the
+commands the link refuses in an agent session, listed below.
+That covers `gh repo list` for a named owner, `gh discussion`, whose URLs the link
 does not read, `gh label clone`, whose source repository the link does not
 check, the commands that start another program, such as `gh browse`,
-`gh copilot` and `gh extension`, `gh auth`, `gh config`, and every
+`gh copilot` and `gh extension`, `gh auth status`, `gh config`, and every
 extension. An alias of a command routes as that command, as described
 below. A command that sets its `--web` option, as `-w`, inside bundled
 flags such as `-cw`, or as `--web` in any form, even `--web=false`, runs
@@ -276,7 +283,10 @@ or issue URL argument whose owner differs from the one the link picked, such
 as a second URL to `gh issue edit`, the `--duplicate-of` of `gh issue close`,
 a `--parent`, `--blocked-by`, `--blocking` or sub-issue URL to
 `gh issue create` or `edit`, or a `gh issue develop --branch-repo` of another
-owner. So does every `gh` call that already
+owner. The refusals in
+[Route agents through the App](#route-agents-through-the-app) come first:
+a refused command stays refused whatever these rules say. Past them, so
+does every `gh` call that already
 has `GH_TOKEN` or `GITHUB_TOKEN` set, and every one with `GH_HOST` set to a
 host other than github.com. Without `GH_HOST`, `gh` defaults to the only host
 it knows when it knows just one, from `hosts.yml` or the `hosts` key of
@@ -289,8 +299,7 @@ requests, with the token, to that gateway or socket rather than to GitHub.
 A key repeated within one mapping in either file keeps your login as well. So
 does every one with a `--hostname` argument
 naming another host, wherever it appears. So do the `gh auth` and `gh config`
-commands, including `gh auth git-credential`, which git runs as a credential
-helper after inspan's own helper has decided. When one
+commands the link does not refuse. When one
 remote carries several `gh repo set-default` marks, the link uses the last,
 as `gh` does. A command
 that names an owner but no repository, such as `gh api repos/OWNER`, uses the
@@ -335,13 +344,16 @@ login:
   such as `gh pr` on its own;
 - two alias keys that name the same alias and expand differently, and an
   expansion `gh` refuses, such as one missing its `$1`;
-- a command with an argument that is not valid UTF-8;
-- every command, after one line on standard error, when `gh alias list` or
-  `gh reference` fails, when the two together take over 10 seconds, or when
-  either prints something the
-  link cannot read, or when an alias key can take the name of `gh alias`
-  or `gh reference`, such as the single quoted word `'reference x'`, which
-  `gh` names `reference`.
+- one of `gh`'s own commands with an argument that is not valid UTF-8;
+- every command, after one line on standard error, when `gh reference`
+  fails, runs past the 10 seconds the link gives both calls, or prints
+  something the link cannot read;
+- one of `gh`'s own commands, after one line on standard error, when
+  `gh alias list` fails, runs past those 10 seconds, or prints something
+  the link cannot read, or when an alias key can take the name of
+  `gh alias` or `gh reference`, such as the single quoted word
+  `'reference x'`, which `gh` names `reference`. The link refuses any other
+  command then, as the refusals below describe.
 
 **Commands that need more permissions.** These commands need permissions
 beyond the ones every installation of the App holds, so the link checks the
@@ -391,7 +403,7 @@ any other host keeps your own login.
 
 The link reads these commands' options from tables of the options `gh`
 2.106.1 lists for them. These keep your own login: an option the table does
-not hold, or one missing its value; `gh secret --user`, `-a codespaces` and
+not hold, or one missing its value; `-a codespaces` and
 `-a agents`; `--repos` without `--org`; `--env` beside `--org`;
 `gh ruleset view` without a ruleset ID, with or without `--org`, which
 lets you pick an organization's ruleset; both `-R` and `--owner` for `gh attestation`, or
@@ -419,11 +431,50 @@ the App's token would change what they do:
   `preview`), search across GitHub (`search`), publish from a local folder
   (`publish`), and update the skills installed on this machine (`update`),
   so no one rule names the repository each call reaches.
-- `gh agent-task` drives Copilot's coding agent, which acts only for a
-  person with a Copilot seat, and an App has none.
 
-**Your own login stays the fallback.** In an agent session, `gh` and git use
-your own login, after one line on standard error, when:
+**The link refuses the commands that print or change your login.** In an
+agent session, these exit with an error and one line on standard error,
+and never reach `gh`:
+
+- `gh auth token`, which prints your token;
+- `gh auth status` with `--show-token` (`-t`), which prints it too;
+- `gh auth git-credential get`, `gh`'s git credential helper, which answers
+  with your token;
+- `gh auth login`, `logout`, `refresh`, `switch` and `setup-git`, which
+  change your login or git's helpers;
+- `gh config get oauth_token`, which prints your token, and
+  `gh config set` of `oauth_token` or `user`, which replace your token or
+  the account `gh` picks;
+- `gh ssh-key` and `gh gpg-key`, which manage the keys on your account;
+- `gh gist`, `gh codespace` (or `gh cs`), `gh secret --user` and `gh repo list` (or
+  `gh repo ls`) with no owner or an empty one, which act on your account rather than a repository, so no
+  installation can serve them;
+- `gh agent-task` (and its aliases `gh agent`, `gh agents` and
+  `gh agent-tasks`), which drives Copilot's coding
+  agent on your Copilot seat.
+
+An alias of one of them is refused too, through up to eight aliases of
+aliases. The link reads each alias from `gh alias list` as well as from
+`gh reference`, so it also expands an alias of `gh auth git-credential`,
+which `gh reference` does not list, and an alias `gh reference` left out
+or could not be read for. Like `gh`, it skips an alias whose name is a
+built-in command. It finds the command words as `gh` does, past options
+such as `--hostname` placed before them, so `gh auth --hostname github.com
+token` is refused like `gh auth token`. When `gh alias list` fails, takes
+over 10 seconds, or prints something the link cannot read, or when an
+argument is not valid UTF-8, the link cannot tell what an alias runs, so it
+also refuses any command whose first word is not one of `gh`'s own
+commands, such as an alias or an extension.
+Run them from your own shell. `gh auth status` without `--show-token`, or
+an alias of it, still runs with your own login and masks the token. When
+`gh reference` lists `--no-refresh` for it, the link adds that option unless
+it is already set to true, so the command never refreshes or drops a stored
+credential. `gh auth git-credential store` and
+`erase`, which git calls after a push, still run.
+
+**Where the App cannot route.** In an agent session, `gh` uses your own
+login, after one line on standard error, and git stops, as
+[Git credential helper](#git-credential-helper) describes, when:
 
 - `githubApp` is not set;
 - the owner has no installation of the App;
@@ -440,7 +491,8 @@ owns, so it costs no lookup beyond minting. For one set to selected
 repositories, inspan asks GitHub (`GET /repos/OWNER/NAME/installation`)
 whether it reaches the repository, and keeps the answer for 15 minutes. An
 owner without an installation, and a repository outside the selection, are
-looked up again after 15 minutes, and each warns only on a fresh lookup. To
+looked up again after 15 minutes, and `gh` warns about each only on a fresh
+lookup. To
 use a new installation sooner, run `inspan github-app token --owner <owner>`,
 and for a repository just added to the selection, `inspan github-app token
 --repo <owner>/<name>`; both always look again. A change between all and
@@ -448,7 +500,9 @@ selected repositories takes effect when the cached token is next minted,
 within the hour.
 
 **Opting out.** `INSPAN_GITHUB_APP=off` in a session's environment turns the
-routing off for that session.
+routing off for that session. It also
+lifts the refusals above and lets git go on to `gh`'s helper, so the
+session runs with your own login.
 
 **Identity checks.** An installation token cannot read `/user`, so in an
 agent session `gh api user` fails with `Resource not accessible by
@@ -495,8 +549,8 @@ value. For `get` on an `https` URL on github.com, it answers with the user name
 expiry. It reads the owner and repository from the request's `path` when git
 sends one, which it does with `credential.useHttpPath` set. Otherwise it reads the remotes of
 the repository git runs it in, and answers only when all of their github.com
-URLs share one owner after `insteadOf` and `pushInsteadOf` rewrites, so a fork
-with an `upstream` remote keeps your own login. Without a path it answers
+URLs share one owner after `insteadOf` and `pushInsteadOf` rewrites, so in a
+fork with an `upstream` remote git stops. Without a path it answers
 only for an installation set to all repositories, because git may be pushing
 to a URL that names none of the checkout's remotes. `setup` sets `useHttpPath`, so
 the path is there unless you unset it.
@@ -504,19 +558,31 @@ the path is there unless you unset it.
 It answers nothing, and git goes on to its other helpers, when:
 
 - the process is not in an agent session, or `INSPAN_GITHUB_APP` is `off`;
-- the host is not github.com;
+- the host is not github.com or gist.github.com.
+
+Once `setup` has wired it, in an agent session it never lets git go on to
+`gh`'s helper for github.com, which would answer with your own token. Where no App token applies, it answers
+`quit=true`, so git stops with an error and asks no other helper, after one
+line on standard error that says why. That happens when:
+
+- the host is gist.github.com, which the App cannot reach;
+- git's request cannot be read, or is not valid UTF-8;
 - the request has no path and the repository's remotes name more than one
   owner, or none, or one of them is a local path;
 - the owner has no installation of the App;
 - the owner's installation is set to selected repositories, and the
-  repository is not one of them, or the request has no path;
+  repository is not one of them, or the request names no repository;
 - `githubApp` is not set;
 - minting fails;
 - git's credential helpers for github.com, including a repository's own
   config and helpers scoped to a repository path, list a helper other than
-  `gh`'s, because git would hand that helper the token after a push.
+  `gh`'s, because git would hand that helper the token after a push;
+- the request's path names no valid owner, or the config cannot be read.
 
-The last five print one line on standard error.
+An owner or repository the App does not reach is looked up again after 15
+minutes, and until then git stops without asking GitHub again. To push
+there with your own login, run git from your own shell, or with
+`INSPAN_GITHUB_APP=off`.
 
 It ignores `store` and `erase`.
 
@@ -534,7 +600,8 @@ several.
 The risk this accepts: an agent that a prompt injection turns against you
 can reach what your user account reaches, such as the system keyring, the
 App's private key and T3's GitHub tools. That was already true of every
-worker. A reviewer's `gh` and `git` fall back to your own login wherever the
-App cannot route them, as
+worker. A reviewer's git stops wherever the App cannot route it, its `gh`
+refuses the commands that would print your token, and its other `gh`
+commands fall back to your own login where the App cannot route them, as
 [Route agents through the App](#route-agents-through-the-app) describes, the
 same as a worker's.
