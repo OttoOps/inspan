@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
+import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
@@ -11,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -19,6 +20,7 @@ import { BottleneckBadge } from "./BottleneckBadge";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
+import { refIndex, resolveTok } from "./refs";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
@@ -61,6 +63,11 @@ export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   const lead = heading || short || ask.detail || card.id;
   const rest = heading ? short || (isMergeGate(card) ? "" : ask.detail) : "";
   return { heading, lead, rest, said: heading ? rest : short || ask.detail };
+}
+
+function tokPrUrl(board: BoardState, tok: string): string | null {
+  const r = resolveTok(refIndex(board), { kind: "pr", id: tok, cut: "" }, Infinity);
+  return r?.kind === "pr" ? r.chip.pr.url : null;
 }
 
 export function ThreadLink({
@@ -425,6 +432,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const options = answerable ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
+  const kind = tileKind(card);
+  const pill = tilePr(card);
+  const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? tokPrUrl(s.board, pill.tok) : null));
+  const pr = pill && pillUrl && pillTakes(pill, pillUrl) ? prPill(pill.n, pillUrl) : pill;
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -698,10 +709,23 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : (
           <span className="nc-repo nc-nokey">{card.label ?? "No ticket"}</span>
         )}
-        <span className={`nc-kind is-${tone}`}>
-          {tone === "fail" ? <Icon name="blocker" small /> : null}
-          {tileKind(card)}
-        </span>
+        {kind || pr ? (
+          <span className="nc-tags">
+            {kind ? (
+              <span className={`nc-kind is-${tone}`}>
+                {tone === "fail" ? <Icon name="blocker" small /> : null}
+                {kind}
+              </span>
+            ) : null}
+            {pr?.url ? (
+              <a className="nc-pr" href={pr.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${pr.text}`} onClick={(e) => e.stopPropagation()}>
+                {pr.text}
+              </a>
+            ) : pr ? (
+              <span className="nc-pr">{pr.text}</span>
+            ) : null}
+          </span>
+        ) : null}
         {card.asked?.length ? (
           <span className="nc-asktag">
             <Icon name="discuss" small />

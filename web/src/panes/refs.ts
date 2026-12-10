@@ -6,7 +6,7 @@ import { ghIssue, issueUrl } from "../inspector/model";
 import { markOf, prChip, stateWord, WORDS, type PrChip } from "./issues";
 import type { MarkState } from "./Mark";
 import { tokAt, type Inline } from "./markdown";
-import { refKey, safeUrl, shortRef } from "./needs";
+import { PR_TOK, refKey, safeUrl, shortRef } from "./needs";
 import { livePr, loosePrs, prRepo, type LivePr } from "./prs";
 import { ticketsOf, ticketState, workerState, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
@@ -43,7 +43,6 @@ export type Ref =
   | { kind: "card"; c: PlacedCard }
   | { kind: "commit"; sha: string; label: string; what: string; url: string | null };
 
-const PR_TOK = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
 
 const memo = new WeakMap<BoardState, RefIndex>();
 

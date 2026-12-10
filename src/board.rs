@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
+use crate::codehost::ChangeRef;
 use crate::config::{Config, OpenLinks, parse_host_header};
 use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
@@ -2375,6 +2376,7 @@ impl Wf {
                 let d = d.unwrap_or(Value::Null);
                 let s = |k: &str| d[k].as_str().map(String::from);
                 let offer: Option<Offer> = serde_json::from_value(d["move"].clone()).ok().flatten();
+                let pr: Option<CardPr> = serde_json::from_value(d["pr"].clone()).ok().flatten();
                 Card {
                     id: w.id,
                     kind: s("kind").unwrap_or_else(|| "item".into()),
@@ -2397,8 +2399,11 @@ impl Wf {
                     },
                     approval: s("approval"),
                     seq,
-                    pr_url: d["pr"]["url"].as_str().map(String::from),
-                    pr: serde_json::from_value(d["pr"].clone()).ok().flatten(),
+                    pr_url: d["pr"]["url"]
+                        .as_str()
+                        .map(String::from)
+                        .or_else(|| pr.as_ref().map(|p: &CardPr| self.host.url(&ChangeRef::of_key(&p.repo, p.number)))),
+                    pr,
                     move_offer: offer.is_some(),
                     offer,
                     flow: serde_json::from_value(d["flow"].clone()).ok().flatten(),

@@ -153,6 +153,10 @@ function namePrs(s: string, prs: Set<number>, issues: Set<number>, mrs: Set<numb
     .join("");
 }
 
+function cutAt(text: string, url: string): boolean {
+  return /(?:…|\.\.\.)$/.test(url) || (text.endsWith("...") && text.slice(0, -3).endsWith(url));
+}
+
 export interface Ask {
   ask: string;
   detail: string;
@@ -201,10 +205,11 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, kee
   const bare = unquoted(line);
   const at = hereUrl(card.text);
   const full = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
+  const whole = (l: AskLink | null) => (l && !cutAt(card.text, l.href) ? l : null);
   return {
     ask: done(back(namePrs(tidy(typed), prs, issues, mrs))),
     detail: done(back(detail)),
-    link: linkOf(full ?? at ?? bare),
+    link: whole(at ? linkOf(at) : null) ?? whole(linkOf(bare)) ?? linkOf(full ?? at ?? bare),
   };
 }
 
@@ -482,16 +487,102 @@ export function mergePr(card: Pick<PlacedCard, "kind" | "text">): number | null 
   return mergeTarget(card)?.number ?? null;
 }
 
-export function tileKind(card: Pick<PlacedCard, "kind" | "text" | "flow" | "options"> & Partial<Pick<PlacedCard, "prUrl">>): string {
+export function tileKind(card: Pick<PlacedCard, "kind" | "flow">): string | null {
   const fail = TILE_FAIL_WORD[card.kind];
   if (fail) return fail;
   if (card.kind === "report") return "Report";
-  const pr = mergeTarget(card);
-  if (pr) return `Merge ${changeRef({ url: pr.url ?? card.prUrl, number: pr.number })}${forgeTag(pr.url ?? card.prUrl)}`;
-  if (isMergeGate(card)) return "Merge";
-  if (card.flow) return "Launch";
-  if (card.kind === "gate") return "Question";
-  return cap(card.kind);
+  return card.flow ? "Launch" : null;
+}
+
+export interface TilePr {
+  n: number;
+  text: string;
+  url: string | null;
+  tok: string | null;
+  refs: Change[];
+}
+
+export const PR_TOK = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
+const PR_WORD = /\b(?:PR|[Pp]ull request) #(\d+)\b|\bMR !(\d+)\b/g;
+const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
+
+export interface Change {
+  n: number;
+  host?: string;
+  repo?: string;
+  short?: boolean;
+  mr?: boolean;
+  url?: string;
+  tok?: string;
+}
+
+function urlChange(url: string): Change | null {
+  const m = /^https?:\/\/([^\s/]+)\/(.+?)\/(-\/merge_requests|pull)\/(\d+)/i.exec(url);
+  return m ? { n: Number(m[4]), host: (m[1] ?? "").toLowerCase().replace(/^www\./, ""), repo: (m[2] ?? "").toLowerCase(), mr: m[3] !== "pull", url } : null;
+}
+
+function sameRepo(a: Change, b: Change): boolean {
+  if (!a.repo || !b.repo || a.repo === b.repo) return true;
+  if (a.short && !b.short) return b.repo.endsWith(`/${a.repo}`);
+  if (b.short && !a.short) return a.repo.endsWith(`/${b.repo}`);
+  return false;
+}
+
+function same(a: Change, b: Change): boolean {
+  return a.n === b.n && (!a.host || !b.host || a.host === b.host) && sameRepo(a, b) && (a.mr === undefined || b.mr === undefined || a.mr === b.mr);
+}
+
+export function prPill(number: number, url: string | null): TilePr {
+  return { n: number, text: `${changeRef({ url, number })}${forgeTag(url)}`, url, tok: null, refs: [] };
+}
+
+export function pillTakes(pill: TilePr, url: string): boolean {
+  const c = urlChange(url);
+  return !!c && c.n === pill.n && pill.refs.every((r) => same(r, c));
+}
+
+const pillOf = (c: Change) => prPill(c.n, c.url ?? null);
+
+export function tilePr(card: Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo">>): TilePr | null {
+  const known = safeUrl(card.prUrl);
+  const own = known ? urlChange(known) : null;
+  const whole = (u: string): string | null => {
+    if (!cutAt(card.text, u)) return u;
+    return known && known.toLowerCase() !== u.toLowerCase() && known.toLowerCase().startsWith(u.toLowerCase()) ? known : null;
+  };
+  const at = hereUrl(card.text);
+  const here = at ? CHANGE_URL.exec(at)?.[0] : undefined;
+  const hereUrlWhole = here ? whole(here) : null;
+  const target = hereUrlWhole && isMergeGate(card) ? urlChange(hereUrlWhole) : null;
+  if (target) return pillOf(target);
+  const found: Change[] = [];
+  const said = unquoted(card.text).replace(REF_TOK, (all, kind: string, id: string) => {
+    const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
+    if (m) found.push({ n: Number(m[2]), repo: m[1]?.toLowerCase(), short: !!m[1] && !m[1].includes("/"), tok: id.trim() });
+    return " ".repeat(all.length);
+  });
+  for (const m of said.matchAll(new RegExp(CHANGE_URL, "g"))) {
+    const u = whole(m[0]);
+    const c = u ? urlChange(u) : null;
+    if (c) found.push(c);
+  }
+  for (const m of said.matchAll(PR_WORD)) found.push({ n: Number(m[1] ?? m[2]), mr: m[2] !== undefined });
+  if (isMergeGate(card)) for (const m of said.matchAll(MERGE_WORD)) found.push({ n: Number(m[1]) });
+  const one = found.find((c) => c.url) ?? found.find((c) => c.tok && c.repo) ?? found.find((c) => c.tok) ?? found.find((c) => c.mr !== undefined) ?? found[0];
+  if (!one) return own ? pillOf(own) : null;
+  if (!found.every((a) => found.every((b) => same(a, b)))) return own && found.some((c) => same(c, own)) ? pillOf(own) : null;
+  if (one.url) return pillOf(one);
+  if (own && found.every((c) => same(c, own))) return pillOf(own);
+  const repo = typeof card.repo === "string" ? card.repo : null;
+  const mr = found.some((c) => c.mr);
+  const text = mr ? `${GITLAB.change} ${GITLAB.sigil}${one.n} on ${GITLAB.name}` : prPill(one.n, null).text;
+  if (one.tok && one.repo) return { n: one.n, text, url: null, tok: one.tok, refs: found };
+  if (repo) {
+    const [host = "", ...path] = repo.toLowerCase().split("/");
+    const want: Change = path.length > 1 ? { n: one.n, host, repo: path.join("/") } : { n: one.n, repo: repo.toLowerCase() };
+    return { n: one.n, text, url: null, tok: `${path.length > 1 ? path.at(-1) : repo}#${one.n}`, refs: [...found, want] };
+  }
+  return { n: one.n, text, url: null, tok: one.tok ?? null, refs: found };
 }
 
 export interface TileKey {

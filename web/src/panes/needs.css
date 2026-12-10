@@ -57,14 +57,22 @@
 .nc-notes:hover { border-color: var(--red); }
 .nc-new[data-urgent] { border-color: var(--red-bd); background: var(--red-bg); }
 
-.nc-top { display: flex; align-items: baseline; gap: 4px 10px; min-width: 0; min-block-size: 26px; }
+.nc-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; min-block-size: 26px; }
 .nc-num { flex: none; color: var(--fg); font: 600 26px/1 var(--mono); }
 .nc-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: 12px; line-height: 16px; }
 .nc-nokey { color: var(--fg-2); font-size: 13px; }
+.nc-tags { display: inline-flex; flex: none; align-items: center; gap: 8px; align-self: center; margin-left: auto; }
 .nc-kind {
-  display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: auto;
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
   color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap;
 }
+.nc-pr {
+  display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 7px;
+  border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface-2);
+  color: var(--fg-2); font: 600 11.5px/1 var(--mono); white-space: nowrap; text-decoration: none;
+}
+a.nc-pr:hover { border-color: var(--fg-3); color: var(--fg); }
+a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-kind.is-fail { color: var(--red-text); font-weight: 700; }
 .nc-asktag {
   display: inline-flex; flex: none; align-items: center; gap: 4px; align-self: center;

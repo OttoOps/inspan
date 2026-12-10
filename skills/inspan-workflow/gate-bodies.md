@@ -34,6 +34,10 @@ Write the parts in this order and leave out any part with nothing to say:
 - Put two facts that compete for attention on separate labelled lines
   rather than in one sentence.
 - Labels are plain nouns. Identifiers, paths and commands go in backticks.
+- A decision about a pull request, open or merged (a review finding, a
+  merge, a `pr`-scoped delivery stage), names it so the board shows it on
+  the card: its URL after `here:`, or a `[[pr:<owner>/<repo>#<n>]]` token
+  when `here:` holds another link.
 
 ## Example
 

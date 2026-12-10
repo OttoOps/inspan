@@ -76,6 +76,28 @@ async fn a_review_gate_goes_to_the_board_and_its_answer_back_to_the_worker() {
 }
 
 #[tokio::test]
+async fn a_relayed_gate_names_the_pr_its_body_names_and_no_other() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    review_gate(&h).await;
+    assert_eq!(open_cards(&h)[0]["prUrl"], "https://github.com/acme/widgets/pull/7");
+
+    let mut ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+    ln.pr = Some(inspan::store::LinkPr {
+        repo: "acme/widgets".into(),
+        number: 81,
+        head: "d4db97c".into(),
+        waiting: false,
+        no_ci: false,
+        followups: vec![],
+    });
+    h.app.store.link_save(&ln).unwrap();
+    let ask = "**ACTION NEEDED:** settle the open High finding on PR #152: reply \"fix it\" or \"ship as is\"";
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": ask})).await;
+    assert_eq!(open_cards(&h)[0].get("prUrl"), None, "a gate naming no PR URL takes none from its worker");
+}
+
+#[tokio::test]
 async fn a_blocker_on_hold_reaches_the_worker_without_a_ticket_turn() {
     let h = H::new();
     board_ticket_with_worker(&h).await;
