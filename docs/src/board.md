@@ -1181,7 +1181,8 @@ update` holds the lock), the panel says another update is running, and
 **Update to vX.Y.Z failed**, even while the restarted service has no release
 check to report yet; **Try again from the board** shows once the service
 offers the release again. A finished update's panel gives way to the offer when the
-service offers a different release. When the service cannot
+service offers a different release from the one it offered when the update
+started. When the service cannot
 update itself (503), or the request fails (500, or the access check's own
 503), the panel says so and shows the command to run in a terminal. When the
 service restarted since the page loaded, so the page's CSRF token is stale,
