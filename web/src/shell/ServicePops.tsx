@@ -7,7 +7,7 @@ import { Icon } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
-import { driftOf, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer } from "./service";
+import { driftOf, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer, type UpdateView } from "./service";
 
 function readHidden(storage: PrefStorage | null): string {
   try {
@@ -37,7 +37,7 @@ type Phase =
   | { kind: "sending" }
   | { kind: "follow"; id: string | null; first: UpdateProgress | null }
   | { kind: "manual" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; reload?: boolean };
 
 export const UPDATE_POLL_MS = 2000;
 
@@ -53,7 +53,7 @@ function stageLine(p: UpdateProgress, to: string, from: string, offline: boolean
     case "started":
       return `Starting the update to ${to}.`;
     case "downloading":
-      return `Downloading ${to} and checking its checksum and provenance.`;
+      return `Downloading ${to} and checking it.`;
     case "restarting":
       return offline ? `Restarting the service on ${to}. Waiting for it to come back.` : `Restarting the service on ${to}.`;
     case "done":
@@ -81,6 +81,7 @@ function Steps({ stage }: { stage: UpdateStage }) {
 
 function refusedPhase(e: unknown): Phase {
   if (!isApiError(e)) return { kind: "error", message: e instanceof Error ? e.message : String(e) };
+  if (e.kind === "csrf") return { kind: "error", message: "the service restarted since this page loaded. Reload the page, then try again.", reload: true };
   const r = updateRefusal(e.status, e.data, e.message);
   if (r.kind === "manual") return { kind: "manual" };
   if (r.kind === "error") return { kind: "error", message: r.message };
@@ -112,21 +113,37 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
     if (page === null && running) setPage(running);
   }, [page, running]);
 
-  const view = auth ? null : updateView(service?.update, running, page, hidden);
+  const live = auth ? null : updateProgress(service?.update);
+  let followed: UpdateProgress | null = null;
+  if (phase.kind === "follow") {
+    const cur = phase.first;
+    const free = phase.id === null || (cur !== null && updateFinished(cur));
+    const next = live && (live.id === phase.id || (free && !updateFinished(live))) ? live : null;
+    if (next && (next.id !== cur?.id || next.stage !== cur.stage || next.at !== cur.at || next.error !== cur.error)) {
+      setPhase({ kind: "follow", id: next.id, first: next });
+    }
+    followed = next ?? cur;
+  } else if (phase.kind !== "confirm" && phase.kind !== "sending" && live && !updateFinished(live)) {
+    setPhase({ kind: "follow", id: live.id, first: live });
+    followed = live;
+  }
+  const progress = followed;
+  const busy = phase.kind === "follow" && progress === null;
+  const inFlight = busy || (progress !== null && !updateFinished(progress));
+
+  const found = auth ? null : updateView(service?.update, running, page, hidden);
+  const tracked: UpdateView | null =
+    !auth && progress && phase.kind === "follow"
+      ? { kind: "offer", current: progress.from || running || "", latest: progress.to ?? "", command: "inspan update", notes: null }
+      : null;
+  const view = found ?? tracked;
   const offer = view?.kind === "offer" ? view : null;
   if (open && !offer) setOpen(false);
   const shown = open && offer !== null;
   const latest = offer?.latest ?? "";
 
-  const live = auth ? null : updateProgress(service?.update);
-  const ours = phase.kind === "follow" && live && (live.id === phase.id || !updateFinished(live)) ? live : null;
-  const followed = phase.kind === "follow" ? (ours ?? phase.first) : null;
-  if (phase.kind === "follow" && followed && phase.id !== followed.id) setPhase({ kind: "follow", id: followed.id, first: followed });
-  const progress = followed ?? (live && !updateFinished(live) ? live : null);
-  const busy = phase.kind === "follow" && progress === null;
-  const inFlight = busy || (progress !== null && !updateFinished(progress));
   const failed = progress?.stage === "failed";
-  const to = progress?.to ?? latest;
+  const to = progress?.to || latest || "the latest release";
   const line = progress ? stageLine(progress, to, offer?.current ?? "", offline) : "";
   const label = !view
     ? ""
@@ -135,14 +152,15 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
       : inFlight
         ? `Updating to ${to}`
         : failed
-          ? `Update to ${view.latest} failed`
-          : `Update to ${view.latest}`;
+          ? `Update to ${to} failed`
+          : `Update to ${view.latest || to}`;
 
+  const offered = found?.kind === "offer" ? found.latest : "";
   useEffect(() => {
-    if (!latest || announced.current === latest) return;
-    announced.current = latest;
-    say(`Inspan ${latest} is available.`);
-  }, [latest]);
+    if (!offered || announced.current === offered) return;
+    announced.current = offered;
+    say(`Inspan ${offered} is available.`);
+  }, [offered]);
 
   const news = phase.kind === "manual" ? "This Inspan cannot update itself from the board." : phase.kind === "error" ? `The update did not start: ${phase.message}` : line;
   useEffect(() => {
@@ -225,8 +243,8 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
       return (
         <>
           <p>
-            Update to {o.latest} now? Inspan restarts to install it. Under systemd, runs in flight finish before the restart and new tool calls wait until the
-            service is back; on macOS and Windows the restart ends runs in flight.
+            Update now? Inspan installs the latest release ({o.latest} when it last checked) and restarts. Under systemd, runs in flight get until the stop timeout to finish, and new tool calls
+            are refused with a retry message until the service is back; on macOS and Windows the restart ends runs in flight.
           </p>
           <div className="pop-row upd-acts">
             <button type="button" className="pbtn upd-go" data-focus="" aria-disabled={sending ? "true" : undefined} onClick={() => (sending ? undefined : void start())}>
@@ -248,6 +266,11 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           <p className="upd-err" data-focus="" tabIndex={-1}>
             The update did not start: {phase.message}
           </p>
+          {phase.reload ? (
+            <button type="button" className="pbtn upd-go" onClick={() => window.location.reload()}>
+              Reload the page
+            </button>
+          ) : null}
           {fallback("Run this in a terminal instead:")}
         </>
       );
@@ -259,9 +282,11 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
             {line}
           </p>
           {fallback("Run this in a terminal instead:")}
-          <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "confirm" })}>
-            Try again from the board
-          </button>
+          {found ? (
+            <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "confirm" })}>
+              Try again from the board
+            </button>
+          ) : null}
         </>
       );
     }
@@ -286,6 +311,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
             Another Inspan update is already running, perhaps in a terminal. The board reconnects by itself once the service restarts.
           </p>
           {notes ? <div className="pop-row">{notes}</div> : null}
+          <button type="button" className="pbtn quiet" onClick={() => setPhase({ kind: "offer" })}>
+            Back
+          </button>
         </>
       );
     }
@@ -326,7 +354,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
               ? `Inspan now runs ${view.version}; this page came from ${page ?? "an older version"}. Reload to get the new board.`
               : inFlight
                 ? line || `Inspan is updating to ${to}.`
-                : `Inspan ${view.latest} is out; you run ${view.current}.`
+                : failed
+                  ? line
+                  : `Inspan ${view.latest} is out; you run ${view.current}.`
           }
           onClick={() => (view.kind === "reload" ? window.location.reload() : shown ? close(true) : setOpen(true))}
         >

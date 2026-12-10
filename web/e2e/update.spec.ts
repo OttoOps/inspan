@@ -93,7 +93,7 @@ async function confirm(page: Page) {
   await page.getByRole("button", { name: "Update to 0.36.0" }).click();
   const pop = page.getByRole("group", { name: "inspan update" });
   await pop.getByRole("button", { name: "Update now" }).click();
-  await expect(pop).toContainText("Update to 0.36.0 now? Inspan restarts to install it.");
+  await expect(pop).toContainText("Update now? Inspan installs the latest release (0.36.0 when it last checked) and restarts.");
   return pop;
 }
 
@@ -116,7 +116,7 @@ test("Update now asks first, follows the update through the restart, and hands o
   expect(svc.posts).toBe(1);
   await expect(page.getByRole("button", { name: "Updating to 0.36.0" })).toBeVisible();
   svc.progress("downloading");
-  await expect(pop).toContainText("Downloading 0.36.0 and checking its checksum and provenance.");
+  await expect(pop).toContainText("Downloading 0.36.0 and checking it.");
   svc.progress("restarting");
   await expect(pop).toContainText("Restarting the service on 0.36.0.");
   svc.down = true;
@@ -138,7 +138,7 @@ test("a second click while an update runs follows that update (409)", async ({ p
   svc.reply = { status: 409, json: { error: "already updating", progress: progress("downloading", { id: "u0" }) } };
   const pop = await confirm(page);
   await pop.getByRole("button", { name: "Update and restart" }).click();
-  await expect(pop).toContainText("Downloading 0.36.0 and checking its checksum and provenance.");
+  await expect(pop).toContainText("Downloading 0.36.0 and checking it.");
   await expect(page.getByRole("button", { name: "Updating to 0.36.0" })).toBeVisible();
   svc.progress("restarting", { id: "u0" });
   await expect(pop).toContainText("Restarting the service on 0.36.0.");

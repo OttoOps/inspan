@@ -60,7 +60,7 @@ export type UpdateRefusal = { kind: "busy"; progress: UpdateProgress | null } | 
 export function updateRefusal(status: number, data: unknown, message: string): UpdateRefusal {
   const body = data !== null && typeof data === "object" && !Array.isArray(data) ? (data as Obj) : null;
   if (status === 409) return { kind: "busy", progress: progress(body?.progress) };
-  if (status === 503) return { kind: "manual" };
+  if (status === 503 && body !== null && "progress" in body) return { kind: "manual" };
   return { kind: "error", message };
 }
 
