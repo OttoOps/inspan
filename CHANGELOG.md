@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.61.0](https://github.com/OttoOps/inspan/compare/v0.60.1...v0.61.0) - 2026-12-10
+
+### Added
+
+- *(board)* let threads revive an answered card
+- *(web)* set the reviewer model in Settings
+- persist board themes and serve theme.css
+
+### Fixed
+
+- *(board)* retire escalate cards on recovery
+- refuse to delete the picked theme
+- snapshot theme clears, keep layout delete
+- answer theme writes from one snapshot
+- tighten theme pick, gate and rounding
+
+### Other
+
+- say when an escalation retires
+- *(web)* build parity fixture once per run
+- queue ai-review gate runs, don't cancel
+
 ## [0.60.1](https://github.com/OttoOps/inspan/compare/v0.60.0...v0.60.1) - 2026-12-09
 
 ### Fixed
