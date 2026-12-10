@@ -155,6 +155,7 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
       sources.last().emit("state", next);
       await vi.advanceTimersByTimeAsync(0);
     });
+  const push = (next: BoardState) => sources.last().emit("state", next);
   await emit(state);
-  return { api, store, user, emit, inspected };
+  return { api, store, user, emit, push, inspected };
 }

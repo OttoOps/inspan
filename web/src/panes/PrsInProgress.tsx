@@ -151,6 +151,7 @@ export function PrsInProgress() {
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
+  const toward = useRef<Element | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
   const [short, setShort] = useState(false);
   const loaded = v !== null;
@@ -171,6 +172,7 @@ export function PrsInProgress() {
     const root = pane.current;
     const a = document.activeElement;
     if (!was || !root || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
+    if (shownEl(toward.current)) return;
     const pick = (sel: string) => {
       const el = root.querySelector(sel);
       return shownEl(el) ? el : null;
@@ -190,6 +192,7 @@ export function PrsInProgress() {
   const foldKey = (g: PrGroup) => `${mode}${filter.on ? `?${filter.sig}` : ""}:${g.id}`;
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
+    toward.current = null;
     const t = e.target as HTMLElement;
     spot.current = {
       key: t.closest<HTMLElement>(".pr-row")?.dataset.key ?? null,
@@ -198,6 +201,7 @@ export function PrsInProgress() {
   };
   const untrack = (e: FocusEvent<HTMLDivElement>) => {
     const to = e.relatedTarget as Node | null;
+    toward.current = to && e.currentTarget.contains(to) ? (to as Element) : null;
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 

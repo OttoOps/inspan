@@ -588,6 +588,7 @@ export function IssuesInProgress() {
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   const spot = useRef<Spot | null>(null);
+  const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
   const edge = useLiveEdge<HTMLDivElement>();
   const prior = useRef<Seen[] | null>(null);
@@ -757,6 +758,7 @@ export function IssuesInProgress() {
     const root = pane.current;
     const a = document.activeElement;
     if (!was || !root || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
+    if (shownEl(toward.current)) return;
     const row = was.key ? [...root.querySelectorAll<HTMLElement>(".ix-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
     const group = was.group ? [...root.querySelectorAll<HTMLElement>("[data-group]")].find((g) => g.dataset.group === was.group) : undefined;
     const pick = (sel: string) => {
@@ -812,6 +814,7 @@ export function IssuesInProgress() {
   };
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
+    toward.current = null;
     const t = e.target as HTMLElement;
     spot.current = {
       key: t.closest<HTMLElement>(".ix-row")?.dataset.key ?? null,
@@ -820,6 +823,7 @@ export function IssuesInProgress() {
   };
   const untrack = (e: FocusEvent<HTMLDivElement>) => {
     const to = e.relatedTarget as Node | null;
+    toward.current = to && e.currentTarget.contains(to) ? (to as Element) : null;
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 

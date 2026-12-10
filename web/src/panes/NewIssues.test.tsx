@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IssueReply } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
@@ -232,6 +233,40 @@ describe("New issues pane", () => {
     await emit(issues({ newIssues: [n1!, { ...n2!, threadLink: "https://app.t3.codes/threads/p/th-b" }, n3!] }));
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(title);
+  });
+
+  it("lets focus move to another row when a live update lands mid-move", async () => {
+    const { push } = await mount(issues());
+    const from = row("n1").querySelector<HTMLElement>(".ni-t")!;
+    const to = row("n3").querySelector<HTMLElement>(".ni-t")!;
+    act(() => from.focus());
+    const landed: Element[] = [];
+    const onIn = (e: FocusEvent) => landed.push(e.target as Element);
+    const onOut = () => flushSync(() => push(issues({ rev: 2 })));
+    document.addEventListener("focusin", onIn, true);
+    window.addEventListener("focusout", onOut, { once: true });
+    act(() => to.focus());
+    document.removeEventListener("focusin", onIn, true);
+    expect(landed).toEqual([to]);
+    expect(to).toHaveFocus();
+  });
+
+  it("keeps focus on the row when the N new button it is moving to goes away mid-move", async () => {
+    const { push, emit } = await mount(issues());
+    const from = row("n1").querySelector<HTMLElement>(".ni-t")!;
+    act(() => from.focus());
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    await emit(issues({ newIssues: [newer, ...issues().newIssues] }));
+    const more = screen.getByRole("button", { name: "Show 1 new in New issues" });
+    const landed: Element[] = [];
+    const onIn = (e: FocusEvent) => landed.push(e.target as Element);
+    const onOut = () => flushSync(() => push(issues({ rev: 3 })));
+    document.addEventListener("focusin", onIn, true);
+    window.addEventListener("focusout", onOut, { once: true });
+    act(() => more.focus());
+    document.removeEventListener("focusin", onIn, true);
+    expect(more).toHaveAttribute("data-off");
+    expect(landed[0]).toBe(row("n1").querySelector(".ni-t"));
   });
 
   it("moves focus to a live row when the menu's issue leaves", async () => {
