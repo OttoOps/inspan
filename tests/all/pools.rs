@@ -1731,9 +1731,14 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
     use std::os::unix::process::CommandExt;
     let bin = t3_home.join("bin").join(exe);
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    std::fs::copy(std::fs::canonicalize("/bin/sleep").unwrap(), &bin).unwrap();
+    std::fs::copy(std::fs::canonicalize("/bin/bash").unwrap(), &bin).unwrap();
     let spawn = || {
-        std::process::Command::new(&bin).arg0("sleep").arg("600").env("CLAUDE_CONFIG_DIR", claude_config_dir).spawn()
+        std::process::Command::new(&bin)
+            .arg0("bash")
+            .args(["-c", "read -r _"])
+            .stdin(std::process::Stdio::piped())
+            .env("CLAUDE_CONFIG_DIR", claude_config_dir)
+            .spawn()
     };
     let mut tries = 0;
     let child = loop {
