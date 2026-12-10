@@ -207,6 +207,52 @@ impl Srv {
         (code, serde_json::from_str(&text).unwrap_or(json!({"raw": text})))
     }
 
+    async fn voice_post_expect_reject(&self, path: &str, body_len: usize, csrf: bool) -> (u16, Value) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let host = self.base.strip_prefix("http://").unwrap();
+        let mut s = tokio::net::TcpStream::connect(host).await.unwrap();
+        let csrf_hdr = if csrf { format!("X-Inspan-CSRF: {}\r\n", self.csrf()) } else { String::new() };
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\n{csrf_hdr}Content-Length: {body_len}\r\n\
+             Expect: 100-continue\r\nConnection: close\r\n\r\n"
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let (read_half, mut write_half) = s.into_split();
+        let mut reader = BufReader::new(read_half);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        let writer = if status_line.contains(" 100 ") {
+            let mut blank = String::new();
+            reader.read_line(&mut blank).await.unwrap();
+            let handle = tokio::spawn(async move {
+                let chunk = vec![0u8; 64 * 1024];
+                let mut left = body_len;
+                while left > 0 {
+                    let n = left.min(chunk.len());
+                    if write_half.write_all(&chunk[..n]).await.is_err() {
+                        break;
+                    }
+                    left -= n;
+                }
+            });
+            status_line.clear();
+            reader.read_line(&mut status_line).await.unwrap();
+            Some(handle)
+        } else {
+            None
+        };
+        let mut rest = String::new();
+        let _ = reader.read_to_string(&mut rest).await;
+        if let Some(handle) = writer {
+            handle.abort();
+        }
+        let raw = format!("{status_line}{rest}");
+        no_bearer(&raw);
+        let (_, body) = raw.split_once("\r\n\r\n").expect("HTTP response headers");
+        let code: u16 = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (code, serde_json::from_str(body).unwrap_or(json!({"raw": body})))
+    }
+
     async fn stream_ticket(&self) -> String {
         let (code, v) = self.voice_post("/api/voice/stream-ticket", Vec::new(), true).await;
         assert_eq!(code, 200, "{v}");
@@ -475,13 +521,13 @@ async fn one_shot_transcribe_takes_a_body_over_two_mib() {
     let (s, v) = board_with_voice(Some(ready()), &[TOKEN]).await;
     let audio = pcm(json!({"language": "en"}), 750_000);
     assert!(audio.len() > 2 * 1024 * 1024);
-    let (code, body) = s.voice_post("/api/voice/transcribe", audio.clone(), false).await;
+    let (code, body) = s.voice_post_expect_reject("/api/voice/transcribe", audio.len(), false).await;
     assert_eq!(code, 403, "{body}");
     let (code, body) = s.voice_post("/api/voice/transcribe", audio.clone(), true).await;
     assert_eq!((code, body), (200, json!({"text": "3000000 audio bytes"})));
     assert_eq!(v.lock().unwrap().transcribed, vec![audio.len()]);
 
-    let (code, _) = s.voice_post("/api/voice/transcribe", vec![0u8; 21 * 1024 * 1024], true).await;
+    let (code, _) = s.voice_post_expect_reject("/api/voice/transcribe", 21 * 1024 * 1024, true).await;
     assert_eq!(code, 413);
     let (code, body) = s.voice_post("/api/voice/transcribe", pcm(json!({"busy": true}), 10), true).await;
     assert_eq!(code, 422, "{body}");

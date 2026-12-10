@@ -92,10 +92,18 @@ fn the_inspan_config_wins_and_is_never_merged_with_the_legacy_one() {
     assert_eq!(legacy, json!({"defaultTimeoutMs": 43210, "maxTimeoutMs": 400000}));
 }
 
+fn bound_port(log: &str) -> Option<u16> {
+    log.lines().find(|l| l.contains("inspan serving MCP at /mcp")).and_then(|line| {
+        let after = line.split("addr=127.0.0.1:").nth(1)?;
+        after.split_whitespace().next()?.parse().ok()
+    })
+}
+
 fn serve(h: &Home, envs: &[(&str, &Path)]) -> (Kill, u16) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let log = h.dir.path().join("serve.log");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_inspan"));
-    cmd.args(["serve", "--no-watcher", "--port", &port.to_string()])
+    cmd.args(["serve", "--no-watcher", "--port", "0", "--log-file"])
+        .arg(&log)
         .env("HOME", h.dir.path())
         .env("XDG_CONFIG_HOME", h.dir.path().join("xdg"))
         .env("XDG_STATE_HOME", h.dir.path().join("state"))
@@ -103,6 +111,7 @@ fn serve(h: &Home, envs: &[(&str, &Path)]) -> (Kill, u16) {
         .env("INSPAN_T3_BIN", h.dir.path().join("no-t3"))
         .env("INSPAN_TAILSCALE_BIN", h.dir.path().join("no-tailscale"))
         .env("INSPAN_NO_UPDATE_CHECK", "1")
+        .env("RUST_LOG", "info")
         .env_remove("INSPAN_CONFIG")
         .env_remove("INSPAN_STATE_DIR")
         .stdout(std::process::Stdio::null())
@@ -110,12 +119,19 @@ fn serve(h: &Home, envs: &[(&str, &Path)]) -> (Kill, u16) {
     for (k, v) in envs {
         cmd.env(k, v);
     }
-    let guard = Kill(cmd.spawn().unwrap());
+    let mut guard = Kill(cmd.spawn().unwrap());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(std::time::Instant::now() < deadline, "serve never listened");
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    let port = loop {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        if let Some(port) = bound_port(&text) {
+            break port;
+        }
+        if let Some(status) = guard.0.try_wait().unwrap() {
+            panic!("serve exited early ({status}): {text}");
+        }
+        assert!(std::time::Instant::now() < deadline, "serve never listened: {text}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
     (guard, port)
 }
 
