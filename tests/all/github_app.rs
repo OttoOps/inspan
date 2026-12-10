@@ -705,7 +705,7 @@ async fn a_failed_mint_stops_git_without_leaking() {
 async fn the_credential_helper_answers_only_in_agent_sessions() {
     let cli = Cli::new().await;
     let input = "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
-    for env in [vec![], vec![(THREAD, "")], vec![(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")]] {
+    for env in [vec![], vec![(THREAD, "")], vec![("INSPAN_GITHUB_APP", "off")]] {
         let (ok, out, err) = cli.run_env(&["github-app", "credential", "get"], input, &env).await;
         assert!(ok, "{env:?}: {err}");
         assert!(out.is_empty() && err.is_empty(), "{env:?}: {out} {err}");
@@ -713,6 +713,18 @@ async fn the_credential_helper_answers_only_in_agent_sessions() {
     assert_eq!(cli.s.fake.lookups.load(Ordering::SeqCst), 0);
     let (ok, out, _) = cli.run(&["github-app", "credential", "get"], input).await;
     assert!(ok && out.starts_with("username=x-access-token\n"), "{out}");
+}
+
+#[tokio::test]
+async fn the_credential_helper_ignores_the_opt_out_in_an_agent_session() {
+    let cli = Cli::new().await;
+    let input = "protocol=https\nhost=github.com\npath=acme/widgets.git\n\n";
+    let env = [(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")];
+    let (ok, out, err) = cli.run_env(&["github-app", "credential", "get"], input, &env).await;
+    assert!(ok, "{err}");
+    assert!(out.starts_with("username=x-access-token\n"), "{out}");
+    assert!(out.contains(&format!("password={}", Fake::token(1))), "{out}");
+    assert_eq!(err.trim_end(), github_app::IGNORED_OPT_OUT);
 }
 
 #[tokio::test]
@@ -831,6 +843,19 @@ async fn the_gh_link_hands_agent_sessions_the_app_token() {
 }
 
 #[tokio::test]
+async fn the_gh_link_ignores_the_opt_out_in_an_agent_session() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")];
+    let (ok, out, err) = gh.run(&cli, &["pr", "create", "--title", "t", "--body", "b"], &env).await;
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("token={} args=pr create --title t --body b\n", Fake::token(1)));
+    assert_eq!(err.trim_end(), github_app::IGNORED_OPT_OUT);
+    let (ok, out, err) = gh.run(&cli, &["auth", "token"], &env).await;
+    assert!(!ok && out.is_empty() && err.contains(REFUSES), "the opt-out lifts no refusal: {out} {err}");
+}
+
+#[tokio::test]
 async fn a_read_only_token_keeps_its_own_cache_entry() {
     let cli = Cli::new().await;
     let read = json!({"permissions": {"actions": "read", "checks": "read", "contents": "read", "issues": "read",
@@ -858,11 +883,8 @@ async fn a_read_only_token_keeps_its_own_cache_entry() {
 async fn the_gh_link_passes_through_outside_agent_sessions() {
     let cli = Cli::new().await;
     let gh = GhLink::new();
-    for env in [
-        vec![],
-        vec![(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")],
-        vec![(THREAD, "thread-1"), ("GH_HOST", "ghe.example.com")],
-    ] {
+    for env in [vec![], vec![("INSPAN_GITHUB_APP", "off")], vec![(THREAD, "thread-1"), ("GH_HOST", "ghe.example.com")]]
+    {
         let (ok, out, err) = gh.run(&cli, &["issue", "view", "1"], &env).await;
         assert!(ok, "{env:?}: {err}");
         assert_eq!(out, "token=none args=issue view 1\n", "{env:?}");
@@ -3079,7 +3101,7 @@ async fn the_gh_link_refuses_to_print_your_token_in_an_agent_session() {
     let shadow_env = [(THREAD, "thread-1"), ("GH_CONFIG_DIR", shadow.path().to_str().unwrap())];
     let (ok, out, err) = gh.run(&cli, &["config", "list"], &shadow_env).await;
     assert!(ok && out == "token=none args=config list\n", "gh ignores an alias that names a command: {out} {err}");
-    for env in [vec![], vec![(THREAD, "thread-1"), ("INSPAN_GITHUB_APP", "off")]] {
+    for env in [vec![], vec![("INSPAN_GITHUB_APP", "off")]] {
         let (ok, out, err) = gh.run(&cli, &["auth", "token"], &env).await;
         assert!(ok && out == "token=none args=auth token\n", "outside an agent session: {env:?} {out} {err}");
     }

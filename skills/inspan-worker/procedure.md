@@ -149,15 +149,18 @@ gh api user -q .login
 
 Each must match what the repo documents (skip `gh api user` when the git
 host is not GitHub; on GitLab, `glab auth status --hostname <host>` names
-the account instead). When `inspan github-app setup` routes this session's
-`gh` through the agent GitHub App, `gh api user` fails with `Resource not
-accessible by integration`. That failure is the App, as intended, and
-`INSPAN_GITHUB_APP=off gh api user -q .login` names the user's own login. When the repo names no bot, the
-idents must be the user's own (`git config user.name`, `user.email`), the
-remote must be the repo the brief names, and the `gh` login must be the
-user's account on a GitHub repo. When anything differs, stop: send the orchestrator the
-outputs and what was expected, then end the turn. Nothing is committed or
-pushed under the wrong identity.
+the account instead). The idents must be the user's own (`git config
+user.name`, `user.email`) unless the repo names a bot, and the remote must
+be the repo the brief names. When `inspan github-app setup` routes this
+session's `gh` through the agent GitHub App, `gh api user` fails with
+`Resource not accessible by integration`. That failure is the identity
+check passing: `gh` runs on an installation token, and pull requests you open show its
+bot as their author. Run every `gh` command as it is, with no
+`INSPAN_GITHUB_APP` prefix; in an agent session that variable has no
+effect. Where the App is not wired and the repo names no bot, the `gh`
+login must be the user's account on a GitHub repo. When anything differs, stop: send the
+orchestrator the outputs and what was expected, then end the turn. Nothing
+is committed or pushed under the wrong identity.
 
 ### Independent review
 

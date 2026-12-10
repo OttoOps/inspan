@@ -2188,6 +2188,9 @@ pub async fn run_gh() -> ExitCode {
     let gh_config = read_gh_config();
     let gh_host = std::env::var("GH_HOST").ok();
     let agent = github_app::agent_session();
+    if let Some(note) = github_app::ignored_opt_out() {
+        eprintln!("{note}");
+    }
     if agent {
         let raw: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
         if let Some(command) = refused_command(&raw) {

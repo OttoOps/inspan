@@ -505,20 +505,29 @@ and for a repository just added to the selection, `inspan github-app token
 selected repositories takes effect when the cached token is next minted,
 within the hour.
 
-**Opting out.** `INSPAN_GITHUB_APP=off` in a session's environment turns the
-routing off for that session. It also
-lifts the refusals above and lets git go on to `gh`'s helper, so the
-session runs with your own login.
+**No opt-out in agent sessions.** `INSPAN_GITHUB_APP=off` no longer turns
+the routing off in an agent session. It used to, and agents that copied it on to `gh
+pr create` opened pull requests as you
+([ADR 0055](https://github.com/OttoOps/inspan/blob/main/docs/adr/0055-ignore-the-app-opt-out-in-agent-sessions.md)). It now has no effect in
+an agent session: the `gh` link and the credential helper route as usual,
+keep the refusals above, and write one line to standard error saying the
+variable was ignored. To run `gh` or git with your own login, use a
+terminal outside T3 Code, where `T3CODE_THREAD_ID` is not set. To stop
+routing agents through the App altogether, run `inspan github-app setup
+--remove`.
 
 **Identity checks.** An installation token cannot read `/user`, so in an
 agent session `gh api user` fails with `Resource not accessible by
-integration`. That failure means `gh` runs as the App. To see your own login
-from an agent session, run `INSPAN_GITHUB_APP=off gh api user -q .login`.
+integration`. That failure is the identity check passing: `gh` runs on an
+installation token. An agent does not need to read your own login.
 Commits keep your git identity and your DCO signoff. Pull requests an agent
 opens with `gh` show the App's bot as their author.
 
-**The service's own calls.** The service runs `gh` with
-`INSPAN_GITHUB_APP=off`, so the `gh` link never overrides its choice. Its
+**The service's own calls.** The installed service unit and launchd agent
+do not set `T3CODE_THREAD_ID`, and the service removes it from each `gh`
+call's environment in any case, so the `gh` link passes the call through and
+never overrides its choice. `inspan update` does the same, also when an
+agent runs it. Its
 `gh` calls run with an
 installation token when every repository they name has one owner, which
 covers its batched reads, and when the owner's installation reaches every
@@ -563,7 +572,7 @@ the path is there unless you unset it.
 
 It answers nothing, and git goes on to its other helpers, when:
 
-- the process is not in an agent session, or `INSPAN_GITHUB_APP` is `off`;
+- the process is not in an agent session;
 - the host is not github.com or gist.github.com.
 
 Once `setup` has wired it, in an agent session it never lets git go on to
@@ -587,8 +596,7 @@ line on standard error that says why. That happens when:
 
 An owner or repository the App does not reach is looked up again after 15
 minutes, and until then git stops without asking GitHub again. To push
-there with your own login, run git from your own shell, or with
-`INSPAN_GITHUB_APP=off`.
+there with your own login, run git from a terminal outside T3 Code.
 
 It ignores `store` and `erase`.
 
@@ -652,13 +660,13 @@ The bypass list holds only the repository admin role, in pull request mode,
 and never the App. Pinning each required check to GitHub Actions means a
 status of the same name from any other source does not count.
 
-To check a repository, read its rulesets with your own login, since GitHub
-shows the bypass list only to admins. The ruleset should target the
+To check a repository, read its rulesets with your own login, from a
+terminal outside T3 Code, since GitHub shows the bypass list only to admins. The ruleset should target the
 default branch, `~DEFAULT_BRANCH`, with `enforcement` set to `active`:
 
 ```sh
-INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets
-INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets/ID \
+gh api repos/OWNER/REPO/rulesets
+gh api repos/OWNER/REPO/rulesets/ID \
   --jq '{target, enforcement, conditions, rules, bypass_actors}'
 ```
 
@@ -669,7 +677,7 @@ your login:
 
 ```sh
 token=$(inspan github-app token --repo OWNER/REPO) &&
-  GH_TOKEN=$token INSPAN_GITHUB_APP=off gh api repos/OWNER/REPO/rulesets/ID --jq .current_user_can_bypass
+  GH_TOKEN=$token gh api repos/OWNER/REPO/rulesets/ID --jq .current_user_can_bypass
 ```
 
 The `ai-review` status says the gate passed, which today does not always

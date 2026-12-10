@@ -1041,7 +1041,7 @@ changing them needs no reload.
 | `T3CODE_HOME` | T3's home directory (default `~/.t3`) |
 | `INSPAN_TZ` | IANA time zone for times `wf` shows and the board API's preformatted time strings, such as `Europe/Berlin` (default: the host's system zone). The board itself shows times in the browser's zone. An unknown zone logs a warning and falls back to the system zone, or to UTC when the system zone cannot be read. |
 | `INSPAN_NO_UPDATE_CHECK` | Any value but `0` or `false` turns the release checks off, like `updateCheck: false`. `CI` does the same. |
-| `INSPAN_GITHUB_APP` | `off` keeps a session's `gh` and git on your own login when the [GitHub App](github-app.md#route-agents-through-the-app) is wired |
+| `INSPAN_GITHUB_APP` | No longer has an effect. `off` used to keep an agent session's `gh` and git on your own login; agent sessions now always use the [GitHub App](github-app.md#route-agents-through-the-app) when it is wired, and say so when the variable is set |
 | `INSPAN_RELEASES_URL` | Where `inspan update` and the checks look for releases (default `https://github.com/OttoOps/inspan/releases`); https, or plain http on `127.0.0.1` or `localhost` only, and with no user name, password, query string or fragment in it. The installers read it too. |
 | `RUST_LOG` | Log level |
 

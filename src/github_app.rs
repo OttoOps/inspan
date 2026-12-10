@@ -26,6 +26,8 @@ pub const CREDENTIAL_QUIT: &str = "quit=true\n";
 pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
 pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
 pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
+pub const IGNORED_OPT_OUT: &str =
+    "inspan github-app: INSPAN_GITHUB_APP=off has no effect in an agent session; gh and git still use the GitHub App";
 const READ_PERMISSIONS: &[&str] = &["actions", "checks", "contents", "issues", "metadata", "pull_requests", "statuses"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -773,10 +775,13 @@ pub fn credential_answer(token: &InstallationToken) -> String {
 }
 
 pub fn agent_session() -> bool {
-    let thread = std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty());
+    std::env::var(THREAD_ENV).is_ok_and(|t| !t.trim().is_empty())
+}
+
+pub fn ignored_opt_out() -> Option<&'static str> {
     let off = std::env::var(OPT_OUT_ENV)
         .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"));
-    thread && !off
+    (off && agent_session()).then_some(IGNORED_OPT_OUT)
 }
 
 pub fn token_in_env() -> bool {
