@@ -1656,3 +1656,216 @@ async fn a_configured_review_resolves_unchanged_beside_the_bundled_one() {
     let r = s.call("async () => wf.slot(\"review\")", own(&claude)).await;
     assert_eq!((r["skill"].clone(), r["note"].as_str()), (json!(null), Some("none configured")));
 }
+
+fn set_origin(repo: &Path, url: &str) -> bool {
+    let git = |args: &[&str]| {
+        inspan::platform::git().arg("-C").arg(repo).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    if !repo.join(".git").exists() && !git(&["init", "-q"]) {
+        return false;
+    }
+    let _ = git(&["remote", "remove", "origin"]);
+    git(&["remote", "add", "origin", url])
+}
+
+fn source_of(v: &Value, slot: &str) -> String {
+    match slot {
+        "worker" | "ticket" | "reviewer" => v["models"][slot]["source"].as_str(),
+        _ => v[slot]["source"].as_str(),
+    }
+    .unwrap_or_default()
+    .to_string()
+}
+
+#[tokio::test]
+async fn each_layer_beats_the_one_below_and_a_user_repo_override_beats_them_all() {
+    let s = S::new("claude-2");
+    if !set_origin(&s.repo, "git@github.com:Acme/Widgets.git") {
+        return;
+    }
+    let mine = s.home.join(".claude-2");
+    for name in ["review-loop", "sol-loop", "pr", "unslop", "paul-voice", "deploy", "aws-renew"] {
+        skill(&mine.join("skills"), name, false);
+    }
+    let slots_of = || s.call("async () => wf.slots()", own(&mine));
+    let all = slots_of().await;
+    assert_eq!(source_of(&all, "passes"), "default");
+    assert!(all.get("userRepo").is_none(), "{all}");
+
+    let mut user = json!({
+        "review": "review-loop",
+        "passes": ["pr"],
+        "credentials": [{"match": "expired", "skill": "aws-renew"}],
+        "models": {"worker": {"provider": "claude-2", "model": "claude-opus-5-5"}}
+    });
+    s.config(user.clone());
+    let all = slots_of().await;
+    for slot in ["review", "passes", "credentials", "worker"] {
+        assert_eq!(source_of(&all, slot), "user", "{slot}: {all}");
+    }
+
+    std::fs::write(s.repo.join("AGENTS.md"), "## Agent workflow\n\n- Review: sol-loop\n- Worker passes: unslop\n")
+        .unwrap();
+    let all = slots_of().await;
+    assert_eq!((source_of(&all, "review"), source_of(&all, "passes")), ("AGENTS.md".into(), "AGENTS.md".into()));
+
+    repo_config(
+        &s.repo,
+        json!({"passes": ["paul-voice"], "models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}}}),
+    );
+    let all = slots_of().await;
+    assert_eq!((source_of(&all, "review"), source_of(&all, "passes")), ("AGENTS.md".into(), ".inspan.json".into()));
+    assert_eq!(source_of(&all, "worker"), ".inspan.json");
+
+    user["repos"] = json!({
+        "acme/widgets": {
+            "review": {"skill": "pr", "args": "rounds=2"},
+            "passes": ["unslop", "pr"],
+            "credentials": [{"match": "denied", "skill": "aws-renew"}],
+            "delivery": {"mode": "tag-deploy", "skill": "deploy"},
+            "models": {
+                "worker": {"provider": "claude-2", "model": "claude-opus-5-5", "effort": "max"},
+                "ticket": {"provider": "claude-2", "model": "claude-opus-5-5"},
+                "reviewer": {"provider": "codex", "model": "gpt-6.2-sol"}
+            }
+        },
+        "acme/other": {"passes": ["sol-loop"]}
+    });
+    s.config(user.clone());
+    let all = slots_of().await;
+    assert_eq!(all["problems"], json!([]), "{all}");
+    assert_eq!(all["userRepo"], "acme/widgets", "the key matches the origin path ignoring case");
+    for slot in ["review", "passes", "credentials", "delivery", "worker", "ticket", "reviewer"] {
+        assert_eq!(source_of(&all, slot), "user repo override", "{slot}: {all}");
+    }
+    let names: Vec<&str> =
+        all["passes"]["skills"].as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
+    assert_eq!(names, ["unslop", "pr"]);
+    assert_eq!(all["credentials"]["renewals"][0]["match"], "denied");
+    assert_eq!(all["delivery"]["steps"][1]["skill"]["name"], "deploy", "{}", all["delivery"]);
+
+    let review = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!((review["skill"]["name"].as_str(), review["args"].as_str()), (Some("pr"), Some("rounds=2")));
+    assert_eq!(review["line"], "review: pr (Skill tool), args: rounds=2 [user repo override]");
+    assert_eq!(review["model"]["modelSelection"], json!({"instanceId": "codex", "model": "gpt-6.2-sol"}));
+    let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(models["worker"]["spec"]["effort"], "max", "{models}");
+
+    user["repos"] = json!({"acme/widgets": {"review": "pr"}});
+    s.config(user.clone());
+    let all = slots_of().await;
+    assert_eq!(source_of(&all, "review"), "user repo override");
+    assert_eq!(source_of(&all, "passes"), ".inspan.json", "a slot the override leaves out keeps its repo layer");
+    assert_eq!(source_of(&all, "worker"), ".inspan.json");
+
+    assert!(set_origin(&s.repo, "https://github.com/acme/gadgets.git"));
+    let all = slots_of().await;
+    assert!(all.get("userRepo").is_none(), "a new origin drops the cached override: {all}");
+    assert_eq!(source_of(&all, "review"), "AGENTS.md");
+}
+
+#[tokio::test]
+async fn a_user_repo_overrides_profiles_and_routes_come_first() {
+    let s = S::new("claude-2");
+    if !set_origin(&s.repo, "https://github.com/acme/widgets") {
+        return;
+    }
+    let mine = s.home.join(".claude-2");
+    for name in ["review-loop", "sol-loop", "pr", "unslop"] {
+        skill(&mine.join("skills"), name, false);
+    }
+    repo_config(
+        &s.repo,
+        json!({
+            "profiles": {"docs": {"passes": ["pr"]}},
+            "routes": [{"paths": ["docs/**"], "profile": "docs"}]
+        }),
+    );
+    s.config(json!({
+        "repos": {
+            "acme/widgets": {
+                "profiles": {"docs": {"passes": ["unslop"]}, "quick": {"review": null}},
+                "routes": [{"paths": ["docs/**"], "profile": "quick"}, {"paths": ["src/**"], "profile": "nope"}]
+            }
+        }
+    }));
+    let routed = s.call("async () => wf.slot(\"review\", { files: [\"docs/a.md\"] })", own(&mine)).await;
+    assert_eq!(routed["profile"]["name"], "quick", "{routed}");
+    assert!(routed["skill"].is_null());
+    let docs = s.call("async () => wf.slot(\"passes\", { profile: \"docs\" })", own(&mine)).await;
+    let names: Vec<&str> = docs["skills"].as_array().unwrap().iter().filter_map(|x| x["name"].as_str()).collect();
+    assert_eq!(names, ["unslop"], "{docs}");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    assert_eq!(all["routes"][0]["source"], "user repo override");
+    let docs = all["profiles"].as_array().unwrap().iter().find(|p| p["name"] == "docs").unwrap();
+    assert_eq!(docs["source"], ".inspan.json, user repo override");
+    let problems: Vec<&str> = all["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.starts_with("config.json.repos[\"acme/widgets\"].routes[1].profile: 'nope' names no profile")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn the_cli_names_the_user_repo_override_and_doctor_checks_it_by_path() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    if !set_origin(&repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    skill(&home.path().join(".claude/skills"), "pr", false);
+    skill(&home.path().join(".claude/skills"), "sol-loop", false);
+    repo_config(&repo, json!({"review": "sol-loop"}));
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(&cfg, json!({"repos": {"acme/widgets": {"review": "pr"}}}).to_string()).unwrap();
+
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("; user repo override: repos[\"acme/widgets\"]"), "{text}");
+    assert!(text.contains("review: pr (Skill tool) [user repo override]"), "{text}");
+
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["settings"]["review"]["source"], "user repo override", "{v}");
+
+    std::fs::write(
+        &cfg,
+        json!({"repos": {
+            "acme/widgets": {"passes": "pr", "version": 1},
+            "not a repo": {},
+            "Acme/Widgets": {}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    for want in [
+        "config.json.repos[\"acme/widgets\"]: unknown keys ['version']",
+        "config.json.repos[\"acme/widgets\"].passes: ",
+        "config.json.repos[\"not a repo\"]: 'not a repo' is not a repository",
+        "config.json.repos[\"Acme/Widgets\"]: duplicate repository 'Acme/Widgets'",
+    ] {
+        assert!(problems.iter().any(|p| p.starts_with(want)), "{want}: {problems:?}");
+    }
+    assert_eq!(v["settings"]["review"]["source"], ".inspan.json", "a broken user config is ignored whole");
+
+    std::fs::write(&cfg, json!({}).to_string()).unwrap();
+    repo_config(&repo, json!({"repos": {"acme/widgets": {"review": "pr"}}}));
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.starts_with(".inspan.json.repos: per-repository overrides belong in the user config")),
+        "{problems:?}"
+    );
+}

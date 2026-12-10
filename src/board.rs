@@ -6325,7 +6325,10 @@ impl Wf {
             return Some(model_error("AGENTS.md", model_repo_problems.join("; ")));
         }
         let slot = resolved.models.iter().find(|m| {
-            m.role == role && (m.source == "AGENTS.md" || slots::REPO_CONFIG_FILES.contains(&m.source.as_str()))
+            m.role == role
+                && (m.source == "AGENTS.md"
+                    || m.source == slots::USER_REPO_SOURCE
+                    || slots::REPO_CONFIG_FILES.contains(&m.source.as_str()))
         })?;
         Some(match Self::base_spec_from_slot(slot) {
             Ok(b) => self.inspect_base_spec(config, b, caps_base, caps_err).await,
