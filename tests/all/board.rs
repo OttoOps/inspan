@@ -6903,7 +6903,7 @@ async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value
         json!([{"key": "Acme/Widgets", "value": {
             "review": {"skill": "sol-loop", "args": "rounds=2"},
             "models": {"reviewer": {"pool": "opus"}}
-        }, "errors": []}])
+        }, "errors": [], "editable": true}])
     );
 
     std::fs::write(widgets.join(".inspan.json"), r#"{"version": 1, "review": {"skill": "pr", "args": "rounds=1"}}"#)

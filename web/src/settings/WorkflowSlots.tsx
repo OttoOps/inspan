@@ -530,9 +530,9 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
                   {row.name}
                   {row.where ? <span className="mono wf-rov-where">{" " + row.where}</span> : null}
                 </span>
-                <span className="wf-rov-src">{row.key === null ? row.source + " (read-only)" : row.source}</span>
+                <span className="wf-rov-src">{row.key === null ? row.source + " (read-only)" : row.fixInFile ? row.source + " (fix its key in the file)" : row.source}</span>
                 {row.shadowed ? <span className="wf-rov-tag">Overridden by your repo override</span> : null}
-                {row.key !== null ? (
+                {row.key !== null && !row.fixInFile ? (
                   <span className="wf-rov-acts">
                     <button className="pbtn" type="button" aria-label={`Edit the override for ${row.key}`} disabled={!!busyRow || ed?.busy} onClick={() => begin(false, row.key ?? "", row.value)}>
                       Edit
