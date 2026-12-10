@@ -118,6 +118,19 @@ Each Collapse button reports its state with `aria-expanded`.
   card**. The card's More menu and its [menu](#context-menus) have the same
   two items. A flow card and a pool's `move`/`wait` card, which `/api/state`
   marks `moveOffer`, have no Discuss.
+  The card holding the flow's top bottleneck adds a red **Top bottleneck**
+  badge at the right end of that icon row, so it keeps the same height as
+  the cards beside it. While a card shows the badge and text labels are on,
+  every card's icon row stays on one line and shortens labels that do not
+  fit. Hovering over the badge or focusing it from the
+  keyboard shows the whole chain, what the bottleneck holds directly and in
+  total. It stays open while the pointer moves onto it, and a chain taller
+  than the window scrolls, with the wheel or with the Up and Down arrow keys
+  while the badge has focus. A tap or click keeps it open until you tap
+  elsewhere or press Escape. When the bottleneck is another issue rather than the card's own
+  ticket, a click on the badge opens that issue in
+  [the inspector](#the-inspector), and on a touch screen the first tap
+  shows the chain and the second opens the issue.
   A click on the card's top
   line, with its ticket number, opens the card in
   [the inspector](#the-inspector), and the card's [menu](#context-menus) has
@@ -144,8 +157,8 @@ Each Collapse button reports its state with `aria-expanded`.
   place, a card whose rank changes keeps its slot, and a new question or
   answer on a card waits behind an "N updates" button on that line, which
   shows it on its card and focuses that card while the rest stays held. A
-  question sent from this page shows on its card at once. The top bottleneck line
-  stays on the card that had it. A refused answer shows on the same line as a
+  question sent from this page shows on its card at once. The Top bottleneck
+  badge stays on the card that had it. A refused answer shows on the same line as a
   count, such as "1 reply not sent", which opens the full notices, and when
   only a rerank waits the line says "Order updates when you move away". One
   second after the pane stops being in use, or at once when the browser tab

@@ -917,55 +917,274 @@ test("moves focus to Expand Needs you when a done notice is dismissed under a co
   await expect(page.getByRole("button", { name: "Expand Needs you" })).toBeFocused();
 });
 
-test.describe("holding cards still while the pane is in use", () => {
-  const issue = (i: number) => `acme/widgets#${i + 10}`;
-  const node = (i: number, rank: number) => ({
-    id: issue(i),
-    repo: "acme/widgets",
-    number: i + 10,
-    label: issue(i),
-    url: `https://github.com/acme/widgets/issues/${i + 10}`,
-    title: null,
-    state: "open",
-    tracked: true,
-    labels: [],
-    priority: null,
-    milestone: null,
-    track: "main",
-    trackBy: "default",
-    parent: null,
-    subIssues: [],
-    moreSubIssues: false,
-    blockedBy: [],
-    moreBlockers: false,
-    unlocks: [],
-    flowList: null,
-    ready: false,
-    external: false,
-    ticket: { thread: `thread-${i}`, link: null, status: "running" },
-    warnings: [],
-    transitiveUnlocksCount: rank,
-    directUnlocksCount: rank,
-  });
-  const flowOf = (ranks: number[], bnAt: number | null = null) => ({
-    enabled: true,
-    launch: null,
-    maxTickets: 2,
-    maxTicketsTotal: 4,
-    active: 1,
-    free: 1,
-    running: [],
-    queue: [],
-    blocked: [],
-    skipped: [],
-    runs: [],
-    graph: { nodes: ranks.map((r, i) => node(i, r)), edges: [], warnings: [] },
-    topBottleneck:
-      bnAt === null
-        ? null
-        : { issueId: issue(bnAt), cardId: `c${bnAt}`, initiativeId: null, directCount: 1, directIssues: ["acme/widgets#99"], transitiveCount: 1, transitiveIssues: ["acme/widgets#99"], crossScopeIssues: [] },
+const issue = (i: number) => `acme/widgets#${i + 10}`;
+const node = (i: number, rank: number) => ({
+  id: issue(i),
+  repo: "acme/widgets",
+  number: i + 10,
+  label: issue(i),
+  url: `https://github.com/acme/widgets/issues/${i + 10}`,
+  title: null,
+  state: "open",
+  tracked: true,
+  labels: [],
+  priority: null,
+  milestone: null,
+  track: "main",
+  trackBy: "default",
+  parent: null,
+  subIssues: [],
+  moreSubIssues: false,
+  blockedBy: [],
+  moreBlockers: false,
+  unlocks: [],
+  flowList: null,
+  ready: false,
+  external: false,
+  ticket: { thread: `thread-${i}`, link: null, status: "running" },
+  warnings: [],
+  transitiveUnlocksCount: rank,
+  directUnlocksCount: rank,
+});
+const flowOf = (ranks: number[], bnAt: number | null = null) => ({
+  enabled: true,
+  launch: null,
+  maxTickets: 2,
+  maxTicketsTotal: 4,
+  active: 1,
+  free: 1,
+  running: [],
+  queue: [],
+  blocked: [],
+  skipped: [],
+  runs: [],
+  graph: { nodes: ranks.map((r, i) => node(i, r)), edges: [], warnings: [] },
+  topBottleneck:
+    bnAt === null
+      ? null
+      : { issueId: issue(bnAt), cardId: `c${bnAt}`, initiativeId: null, directCount: 1, directIssues: ["acme/widgets#99"], transitiveCount: 1, transitiveIssues: ["acme/widgets#99"], crossScopeIssues: [] },
+});
+
+test.describe("top bottleneck badge", () => {
+  const held = (n: number) => Array.from({ length: n }, (_, i) => `acme/widgets#${i + 60}`);
+  const longFlow = (n: number) => ({
+    ...flowOf([0, 0, 0, 0], 1),
+    topBottleneck: { issueId: issue(1), cardId: "c1", initiativeId: null, directCount: n, directIssues: held(n), transitiveCount: n, transitiveIssues: held(n), crossScopeIssues: [] },
   });
 
+  async function serveBottleneck(page: Page, n = 8, count = 4, shape: (cards: ReturnType<typeof gateCards>) => unknown[] = (c) => c) {
+    const state = { ...boardState(shape(gateCards(count))), flow: true };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: longFlow(n) }));
+    await page.goto("./");
+    await expect(page.locator('[data-pane="needs"] article.nc')).toHaveCount(count);
+    return card(page, "c1").getByRole("button", { name: new RegExp(`^widgets#11 is the top bottleneck: widgets#11 holds ${n} direct`) });
+  }
+
+  const tip = (page: Page) => page.locator(".nc-bn-tip");
+
+  test("keeps the badge's tile as tall as its neighbours at every grid width", async ({ page, isMobile }) => {
+    test.skip(isMobile, "resizes a desktop viewport");
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const badge = await serveBottleneck(page, 8, 4, (cards) => cards.map((c, i) => (i === 3 ? { ...c, moveOffer: true } : c)));
+    await expect(badge).toBeVisible();
+    await expect(card(page, "c3").getByRole("button", { name: /^Discuss / })).toHaveCount(0);
+    await expect(card(page, "c1").getByRole("button", { name: /^Inspect/ })).toHaveCount(0);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    for (const labels of [false, true]) {
+      if (labels) await page.getByRole("button", { name: "Show text labels" }).click();
+      for (const width of [1800, 1100, 790, 786, 720, 412, 401, 400, 399, 380, 300, 260]) {
+        await slot(page, width);
+        const heights = await tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+        const bare = await page.evaluate(() => {
+          const slots = [...document.querySelectorAll<HTMLElement>("article.nc .nc-bn-slot")];
+          for (const el of slots) el.style.display = "none";
+          const h = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] article.nc')].map((el) => Math.round(el.getBoundingClientRect().height));
+          for (const el of slots) el.style.display = "";
+          return h;
+        });
+        expect(heights, `labels ${labels}, width ${width}, with the badge and without`).toEqual(bare);
+        expect(new Set(heights.slice(0, 3)).size, `labels ${labels}, width ${width}: ${heights.join(", ")}`).toBe(1);
+        const [b, quick, before] = await Promise.all([
+          card(page, "c1").locator(".nc-bn-slot").boundingBox(),
+          card(page, "c1").locator(".nc-quick").boundingBox(),
+          card(page, "c1").locator(".nc-quick > .icon-btn-wrap").last().boundingBox(),
+        ]);
+        expect(b!.width, `width ${width}: the badge keeps room to be seen and tapped`).toBeGreaterThanOrEqual(32);
+        expect(b!.y + b!.height).toBeLessThanOrEqual(quick!.y + quick!.height + 0.5);
+        expect(b!.x + b!.width).toBeLessThanOrEqual(quick!.x + quick!.width + 0.5);
+        if (Math.abs(b!.y + b!.height / 2 - (before!.y + before!.height / 2)) < before!.height / 2) expect(b!.x, `width ${width}`).toBeGreaterThanOrEqual(before!.x + before!.width);
+        const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest(".nc-bn") === null, [before!.x + before!.width - 2, before!.y + before!.height / 2]);
+        expect(hit, `width ${width}: the quick action's right edge is its own`).toBe(true);
+      }
+    }
+  });
+
+  test("shows the full chain on hover and on keyboard focus", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a mouse and a desktop keyboard");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const badge = await serveBottleneck(page);
+    const name = (await badge.getAttribute("aria-label"))!;
+    const chain = name.slice(name.indexOf(": ") + 2);
+    await expect(tip(page)).toHaveCount(0);
+    await badge.hover();
+    await expect(tip(page)).toBeVisible();
+    await expect(tip(page)).toHaveText(chain);
+    const [t, b] = await Promise.all([tip(page).boundingBox(), badge.boundingBox()]);
+    expect(t!.x).toBeGreaterThanOrEqual(0);
+    expect(t!.x + t!.width).toBeLessThanOrEqual(1280);
+    expect(t!.y >= b!.y + b!.height || t!.y + t!.height <= b!.y).toBe(true);
+    expect(await tip(page).evaluate((el) => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.mouse.move(0, 0);
+    await expect(tip(page)).toHaveCount(0);
+    await card(page, "c1").getByRole("button", { name: /^Discuss / }).focus();
+    await page.keyboard.press("Tab");
+    await expect(badge).toBeFocused();
+    await expect(tip(page)).toHaveText(chain);
+    await page.keyboard.press("Escape");
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test("keeps a chain taller than the viewport inside it, scrollable by wheel and keys", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a mouse and a desktop keyboard");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const badge = await serveBottleneck(page, 150);
+    await badge.hover();
+    await expect(tip(page)).toBeVisible();
+    const [t, chip] = await Promise.all([tip(page).boundingBox(), badge.locator(".nc-bn-chip").boundingBox()]);
+    expect(t!.y).toBeGreaterThanOrEqual(0);
+    expect(t!.y + t!.height).toBeLessThanOrEqual(720);
+    expect(t!.y >= chip!.y + chip!.height || t!.y + t!.height <= chip!.y).toBe(true);
+    const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest(".nc-bn"), [chip!.x + chip!.width / 2, chip!.y + chip!.height / 2]);
+    expect(hit).toBe(true);
+    expect(await tip(page).evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await tip(page).hover();
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => tip(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await page.mouse.move(0, 0);
+    await expect(tip(page)).toHaveCount(0);
+    await card(page, "c1").getByRole("button", { name: /^Discuss / }).focus();
+    await page.keyboard.press("Tab");
+    await expect(badge).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => tip(page).evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  });
+
+  test("keeps the chain open while the pointer moves onto it, and Escape closes a hovered chain", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a mouse and a desktop keyboard");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const badge = await serveBottleneck(page);
+    await badge.hover();
+    await expect(tip(page)).toBeVisible();
+    const t = await tip(page).boundingBox();
+    await page.mouse.move(t!.x + t!.width / 2, t!.y + t!.height / 2, { steps: 8 });
+    await page.waitForTimeout(400);
+    await expect(tip(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tip(page)).toHaveCount(0);
+    await expect(badge).not.toBeFocused();
+    await page.mouse.move(0, 0);
+    await card(page, "c1").getByRole("button", { name: /^Discuss / }).focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await expect(tip(page)).toHaveCount(0);
+    await badge.hover();
+    await expect(tip(page)).toBeVisible();
+  });
+
+  test("moves a pinned chain with its badge when the grid reflows", async ({ page, isMobile }) => {
+    test.skip(isMobile, "resizes a desktop viewport");
+    await page.setViewportSize({ width: 1900, height: 1000 });
+    const badge = await serveBottleneck(page);
+    await badge.click();
+    await page.mouse.move(0, 0);
+    await expect(tip(page)).toBeVisible();
+    const offset = async () => {
+      const [t, b] = await Promise.all([tip(page).boundingBox(), badge.boundingBox()]);
+      return Math.round(t!.x + t!.width - (b!.x + b!.width));
+    };
+    const was = await offset();
+    const x = (await badge.boundingBox())!.x;
+    await page.setViewportSize({ width: 1450, height: 1000 });
+    await expect.poll(async () => (await badge.boundingBox())!.x).not.toBe(x);
+    await expect.poll(offset).toBe(was);
+    await slot(page, 800);
+    await expect.poll(offset).toBe(was);
+  });
+
+  test("puts a pinned chain back beside its badge after the badge scrolls out and back", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a mouse");
+    await page.setViewportSize({ width: 900, height: 700 });
+    const badge = await serveBottleneck(page, 8, 12);
+    await badge.click();
+    await page.mouse.move(0, 0);
+    await expect(tip(page)).toBeVisible();
+    const scroller = page.locator('[data-pane="needs"] .pane-body');
+    const right = async () => {
+      const [t, b] = await Promise.all([tip(page).boundingBox(), badge.boundingBox()]);
+      return Math.round(t!.x + t!.width - (b!.x + b!.width));
+    };
+    const was = await right();
+    const at = await scroller.evaluate((el) => el.scrollTop);
+    await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(tip(page)).toBeHidden();
+    await scroller.evaluate((el, top) => (el.scrollTop = top), at);
+    await expect(tip(page)).toBeVisible();
+    expect(await right()).toBe(was);
+  });
+
+  test("swallows a tap on the pinned chain so nothing under it answers", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "taps a touch screen");
+    const posts: string[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/(answer|dismiss)$/, async (route) => {
+      posts.push(new URL(route.request().url()).pathname);
+      await route.fulfill({ status: 200, json: { ok: true } });
+    });
+    const badge = await serveBottleneck(page, 60);
+    await badge.tap();
+    await expect(tip(page)).toBeVisible();
+    const covered = await page.evaluate(() => {
+      const t = document.querySelector<HTMLElement>(".nc-bn-tip")!.getBoundingClientRect();
+      for (const b of document.querySelectorAll<HTMLElement>("article.nc .nc-answer")) {
+        const r = b.getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        if (x > t.left && x < t.right && y > t.top && y < t.bottom) return { x, y, name: b.getAttribute("aria-label") };
+      }
+      return null;
+    });
+    expect(covered, "the chain covers an answer button").not.toBeNull();
+    await page.touchscreen.tap(covered!.x, covered!.y);
+    await expect(tip(page)).toBeVisible();
+    await page.waitForTimeout(6000);
+    expect(posts, `tapped over ${covered!.name}`).toEqual([]);
+  });
+
+  test("keeps the badge's touch target off the quick actions beside it, with text labels on", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "taps a touch screen");
+    const badge = await serveBottleneck(page);
+    await page.getByRole("button", { name: "Show text labels" }).click();
+    const discuss = card(page, "c1").getByRole("button", { name: /^Discuss / });
+    const [b, d] = await Promise.all([badge.boundingBox(), discuss.boundingBox()]);
+    const apart = b!.x >= d!.x + d!.width || b!.y >= d!.y + d!.height || b!.y + b!.height <= d!.y;
+    expect(apart).toBe(true);
+    await page.touchscreen.tap(d!.x + d!.width - 4, d!.y + d!.height - 4);
+    await expect(tip(page)).toHaveCount(0);
+  });
+
+  test("shows the full chain on a tap", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "taps a touch screen");
+    const badge = await serveBottleneck(page);
+    await badge.tap();
+    await expect(tip(page)).toBeVisible();
+    await expect(tip(page)).toContainText("widgets#11 holds 8 direct");
+    await card(page, "c0").locator(".nc-top").tap();
+    await expect(tip(page)).toHaveCount(0);
+  });
+});
+
+test.describe("holding cards still while the pane is in use", () => {
   async function setUp(page: Page, how: "hover" | "focus", bnAt: number | null = null, width = 0) {
     await page.setViewportSize({ width: 2000, height: 1250 });
     await page.addInitScript(() => {
@@ -1093,7 +1312,7 @@ test.describe("holding cards still while the pane is in use", () => {
   test("keeps the card still when an earlier card's answers change and the bottleneck moves rows, then settles", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a wide desktop pane");
     const s = await setUp(page, "hover", 1);
-    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    await expect(card(page, "c1").getByText("Top bottleneck")).toBeVisible();
     const before = await boxes(page, "c2");
     const was = s.flows();
     s.setFlow(flowOf([0, 0, 0, 0], 3));
@@ -1103,11 +1322,11 @@ test.describe("holding cards still while the pane is in use", () => {
     await expect.poll(() => s.flows()).toBeGreaterThan(was);
     await page.waitForTimeout(1500);
     await still(page, "c2", before);
-    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
-    await expect(card(page, "c3").getByText("Top bottleneck:")).toHaveCount(0);
+    await expect(card(page, "c1").getByText("Top bottleneck")).toBeVisible();
+    await expect(card(page, "c3").getByText("Top bottleneck")).toHaveCount(0);
     await s.release();
-    await expect(card(page, "c3").getByText("Top bottleneck:")).toBeVisible();
-    await expect(card(page, "c1").getByText("Top bottleneck:")).toHaveCount(0);
+    await expect(card(page, "c3").getByText("Top bottleneck")).toBeVisible();
+    await expect(card(page, "c1").getByText("Top bottleneck")).toHaveCount(0);
     await expect(card(page, "c0").getByRole("button", { name: "ship it now, reply to c0 widgets#10" })).toBeVisible();
     expect(await order(page)).toEqual(["c0", "c1", "c2", "c3"]);
   });
@@ -1115,14 +1334,14 @@ test.describe("holding cards still while the pane is in use", () => {
   test("keeps the frozen bottleneck line on its card's stand-in when that card changes", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a wide desktop pane");
     const s = await setUp(page, "hover", 1);
-    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    await expect(card(page, "c1").getByText("Top bottleneck")).toBeVisible();
     const changed = { ...s.cards[1]!, token: "tok-1b" };
     await s.emit({ ...s.first, rev: 2, cards: [s.cards[0]!, changed, ...s.cards.slice(2)] });
     const standIn = s.needs.getByRole("group", { name: "c1 changed" });
-    await expect(standIn).toContainText("Top bottleneck:");
+    await expect(standIn).toContainText("Top bottleneck");
     await still(page, "c2", s.before);
     await s.release();
-    await expect(card(page, "c1").getByText("Top bottleneck:")).toBeVisible();
+    await expect(card(page, "c1").getByText("Top bottleneck")).toBeVisible();
   });
 
   test("moves cards into place with no slide when the owner asks for reduced motion", async ({ page, isMobile }) => {

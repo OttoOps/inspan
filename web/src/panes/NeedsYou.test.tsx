@@ -1694,12 +1694,15 @@ describe("Needs you pane", () => {
     });
     const cards = [card(), card({ id: "c2", kind: "blocker", ticket: "thread-2", text: "CI is red", token: "t2" })];
     const { emit } = await mount(boardState({ flow: true, cards }), { flow });
+    const chain = "widgets#12 holds 1 direct (widgets#13) · 2 total (adds widgets#14 via #13)";
     const holder = screen.getAllByRole("article").find((a) => a.getAttribute("data-card") === "c2")!;
-    expect(within(holder).getByText("Top bottleneck:")).toBeInTheDocument();
-    expect(within(holder).getByText("widgets#12 holds 1 direct (widgets#13) · 2 total (adds widgets#14 via #13)")).toBeInTheDocument();
-    expect(screen.getAllByText("Top bottleneck:")).toHaveLength(1);
+    const badge = within(holder).getByRole("button", { name: `widgets#12 is the top bottleneck: ${chain}` });
+    expect(badge.closest(".nc-quick")).not.toBeNull();
+    expect(within(holder).queryByRole("button", { name: /^Inspect/ })).toBeNull();
+    expect(screen.getAllByText("Top bottleneck")).toHaveLength(1);
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
     await emit(boardState({ rev: 2, flow: false, cards }));
-    expect(screen.queryByText("Top bottleneck:")).not.toBeInTheDocument();
+    expect(screen.queryByText("Top bottleneck")).not.toBeInTheDocument();
   });
 
   it("lays the tiles in an auto-fill grid that wraps answers inside a narrow tile", () => {
