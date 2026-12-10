@@ -668,6 +668,16 @@ fn write_checks_the_skills_a_repo_override_names() {
     let (cbrip, _) = s.plugin_skill("cbrip", "sol-loop");
     let (tools, _) = s.plugin_skill("tools", "sol-loop");
     s.install_plugins(&[("cbrip", &cbrip), ("tools", &tools)]);
+    let git = |args: &[&str]| {
+        inspan::platform::git().arg("-C").arg(&s.repo).args(args).output().is_ok_and(|o| o.status.success())
+    };
+    if !git(&["init", "-q"]) || !git(&["remote", "add", "origin", "https://github.com/acme/widgets.git"]) {
+        return;
+    }
+    s.write_config(&json!({"repos": {"acme/kept": {"passes": ["sol-loop"]}}}));
+    let out = s.write_ok(&json!({"repos": {"acme/other": {"review": "sol-loop"}}}), &["--no-t3"]);
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("repos[\"acme/other\"].review: sol-loop matches"), "another repo's entry only warns: {text}");
     s.write_config(&json!({"repos": {"acme/kept": {"passes": ["sol-loop"]}}}));
     let out = s.write_err(&json!({"repos": {"acme/widgets": {"review": "sol-loop"}}}), &["--no-t3"]);
     let stderr = String::from_utf8_lossy(&out.stderr);

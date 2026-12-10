@@ -751,6 +751,12 @@ pub fn write_config(
         repos.retain(|key, _| edited.keys().any(|e| e.eq_ignore_ascii_case(key)));
     }
     let changed: HashSet<(String, String)> = skill_refs(&subset).into_iter().collect();
+    let own_entry = slots::origin_repo(&opts.repo)
+        .and_then(|key| slots::user_repo_entry(&cfg, &key).map(|(k, _)| k.to_string()))
+        .map(|k| format!("{}[{}].", slots::USER_REPOS_KEY, Value::String(k)));
+    let checked_here = |at: &str| {
+        !at.starts_with(&format!("{}[", slots::USER_REPOS_KEY)) || own_entry.as_ref().is_some_and(|p| at.starts_with(p))
+    };
     let mut warnings = Vec::new();
     for (at, reference) in skill_refs(&cfg) {
         let hit = resolver.resolve(&reference);
@@ -761,7 +767,7 @@ pub fn write_config(
                 hit["name"].as_str().unwrap_or_default(),
                 others.join(", ")
             );
-            if changed.contains(&(at, reference)) {
+            if changed.contains(&(at.clone(), reference)) && checked_here(&at) {
                 problems.push(text);
             } else {
                 warnings.push(text);
