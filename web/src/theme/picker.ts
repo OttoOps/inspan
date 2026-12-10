@@ -1,0 +1,67 @@
+import type { ActiveTheme } from "../api/generated/ActiveTheme";
+import type { ThemeChoice } from "../api/themes";
+import type { StoredTheme } from "../api/generated/StoredTheme";
+import type { ThemePick } from "../api/generated/ThemePick";
+import { BUILTIN_THEMES, skinTheme } from "./builtins";
+import { SKIN_WORD, type Skin } from "./prefs";
+import { resolveTheme, type ResolvedTheme } from "./resolve";
+import type { ThemeFile } from "./schema";
+
+export type EntryGroup = "default" | "builtin" | "library";
+
+export interface ThemeEntry {
+  key: string;
+  id: string | null;
+  name: string;
+  detail: string;
+  group: EntryGroup;
+  theme: ResolvedTheme;
+}
+
+export const DEFAULT_KEY = "default";
+
+export function entryKey(id: string | null): string {
+  return id === null ? DEFAULT_KEY : `theme:${id}`;
+}
+
+function libraryEntry(stored: StoredTheme): ThemeEntry | null {
+  try {
+    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(stored.file as ThemeFile) };
+  } catch {
+    return null;
+  }
+}
+
+export function themeEntries(skin: Skin, library: readonly StoredTheme[]): ThemeEntry[] {
+  return [
+    { key: DEFAULT_KEY, id: null, name: "Default", detail: SKIN_WORD[skin], group: "default", theme: skinTheme(skin).theme },
+    ...BUILTIN_THEMES.map((t) => ({ key: entryKey(t.id), id: t.id, name: t.name, detail: "", group: "builtin" as const, theme: t.theme })),
+    ...library.map(libraryEntry).filter((e): e is ThemeEntry => e !== null),
+  ];
+}
+
+export function filterEntries(entries: readonly ThemeEntry[], query: string): ThemeEntry[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...entries];
+  return entries.filter((e) => e.name.toLowerCase().includes(q) || (e.detail !== "" && e.detail.toLowerCase().includes(q)));
+}
+
+export function currentKey(active: ActiveTheme, dark: boolean): string {
+  const id = active[dark ? "dark" : "light"];
+  return id ? entryKey(id) : DEFAULT_KEY;
+}
+
+export function choiceOf(entry: ThemeEntry): ThemeChoice {
+  return { theme: entry.id };
+}
+
+export function undoChoice(previous: ThemePick | null): ThemeChoice {
+  return previous ? { light: previous.light, dark: previous.dark } : { theme: null };
+}
+
+export function moveHighlight(keys: readonly string[], from: string | null, step: number): string | null {
+  if (keys.length === 0) return null;
+  const at = from === null ? -1 : keys.indexOf(from);
+  if (at < 0) return step > 0 ? keys[0]! : keys[keys.length - 1]!;
+  return keys[Math.max(0, Math.min(keys.length - 1, at + step))]!;
+}

@@ -13,10 +13,14 @@ export function applyTheme(root: HTMLElement, theme: ResolvedTheme, dark: boolea
   root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", palette.header);
 }
 
-export function clearTheme(root: HTMLElement): void {
-  for (const name of THEME_PROPERTIES) root.style.removeProperty(name);
+export function syncThemeColor(root: HTMLElement): void {
   const header = root.ownerDocument.defaultView?.getComputedStyle(root).getPropertyValue(cssVar("header")).trim();
   if (header) root.ownerDocument.querySelector('meta[name="theme-color"]')?.setAttribute("content", header);
+}
+
+export function clearTheme(root: HTMLElement): void {
+  for (const name of THEME_PROPERTIES) root.style.removeProperty(name);
+  syncThemeColor(root);
 }
 
 export function themeCss(light: ResolvedPalette, dark: ResolvedPalette): string {
