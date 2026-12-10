@@ -1019,6 +1019,10 @@ impl Model {
 
     pub fn answer(&mut self, seq: Option<u64>, ticket: Option<&str>, text: &str, shown: &[String]) {
         let Some(seq) = seq else {
+            let open_thread = inspan::escalate::OPEN_THREAD;
+            if text.eq_ignore_ascii_case(open_thread) && shown.iter().any(|o| o == open_thread) {
+                return;
+            }
             if let Some(t) = ticket
                 && self.is_open(t)
             {

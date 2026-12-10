@@ -12,6 +12,7 @@ use crate::clock::{local_clock, parse_ts};
 use crate::config::{Config, OpenLinks, parse_host_header};
 use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
+use crate::escalate::{CardEscalation, EscalateAct};
 use crate::field;
 use crate::flow::FlowPick;
 use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
@@ -698,6 +699,8 @@ pub struct Card {
     pub worker: Option<CardWorker>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub asked: Vec<CardAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation: Option<CardEscalation>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -747,6 +750,7 @@ pub struct NewCard<'a> {
     pub approval: Option<&'a str>,
     pub offer: Option<&'a Offer>,
     pub worker: Option<&'a CardWorker>,
+    pub escalation: Option<&'a CardEscalation>,
 }
 
 #[derive(Deserialize)]
@@ -2382,8 +2386,10 @@ impl Wf {
                     run: serde_json::from_value(d["run"].clone()).ok().flatten(),
                     worker: serde_json::from_value(d["worker"].clone()).ok().flatten(),
                     asked: asked_of(&d["asked"]),
+                    escalation: serde_json::from_value(d["escalation"].clone()).ok().flatten(),
                 }
             })
+            .map(|c| self.live_escalation(c))
             .collect())
     }
 
@@ -2414,6 +2420,9 @@ impl Wf {
         }
         if let Some(w) = c.worker {
             data["worker"] = json!(w);
+        }
+        if let Some(e) = c.escalation {
+            data["escalation"] = json!(e);
         }
         let id = self.alloc_waiting(
             BOARD,
@@ -2495,6 +2504,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                escalation: None,
             })?;
             let mut out = json!({"handle": handle, "delivery": "board", "card": id, "options": options,
                 "detail": format!("on the user's board as {id}; the answer arrives here as an [inspan reply]")});
@@ -2543,6 +2553,10 @@ impl Wf {
             let args = RunArgs { lane: None, epic: Some(rc.epic), slots: None };
             let started = self.run_start_claiming(args, Some(card.seq)).await?;
             return Ok(json!({"card": card.id, "started": started}));
+        }
+        if let Some(act) = card.escalation.as_ref().and(EscalateAct::parse(text)) {
+            drop(g);
+            return self.answer_escalation(&card, act).await;
         }
         let ticket = card
             .ticket
@@ -3584,6 +3598,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
+            escalation: None,
         })?;
         Ok(json!({"ok": false, "label": label, "error": text, "card": card}))
     }

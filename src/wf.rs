@@ -15,6 +15,7 @@ use crate::board::{
 use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
 use crate::config::{CLOSING, Config, LinkParams, UP_KINDS};
+use crate::escalate::{CardEscalation, EscalationReason};
 use crate::github::GitHub;
 use crate::harness::{Delivery, HarnessError, Message, ReadThread, Thread, to_json};
 use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
@@ -1331,6 +1332,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: Some(&worker),
+            escalation: None,
         })?;
         let what = if kind == "gate" { format!("{} gate", worker.gate) } else { kind.to_string() };
         let note = format!(
@@ -2009,6 +2011,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                escalation: None,
             })?;
             return Ok(());
         }
@@ -2148,8 +2151,8 @@ impl Wf {
             actions.push(format!("closed {}: archived", ln.label));
             return Ok(());
         }
-        if ln.link.is_none() {
-            ln.link = th["link"].as_str().map(String::from);
+        if let Some(url) = th["link"].as_str() {
+            ln.link = Some(url.into());
         }
         let updated = th["updatedAt"].as_str();
         ln.last_seen = updated.map(String::from);
@@ -2238,8 +2241,28 @@ impl Wf {
                 }
                 ln.escalated = true;
                 self.reach.hit(ReachPoint::IdleEscalated);
+                actions.push(format!("escalate {} to {}", ln.label, ln.parent));
+                let in_a_row = ln.failed_runs.clamp(0, ln.nudges) + 1;
+                if ln.parent == BOARD {
+                    if bad_end {
+                        ln.bad_run = latest_run.clone();
+                        ln.failed_runs = if status == "failed" { in_a_row } else { 0 };
+                    }
+                    let esc = CardEscalation {
+                        reason: if bad_end { EscalationReason::Failed } else { EscalationReason::Idle },
+                        idle_since: updated.unwrap_or(&ln.last_up).to_string(),
+                        nudges: ln.nudges,
+                        failed_runs: bad_end.then_some(if status == "failed" { in_a_row } else { 1 }),
+                        ended: bad_end.then(|| status.to_string()),
+                        thread: None,
+                        recovered: false,
+                    };
+                    let handle = self.escalate_to_board(ln, &esc)?;
+                    ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
+                    return Ok(());
+                }
                 let how = match status {
-                    "failed" if bad_end => format!("failed {} runs in a row", ln.failed_runs.clamp(0, ln.nudges) + 1),
+                    "failed" if bad_end => format!("failed {in_a_row} runs in a row"),
                     _ if bad_end => format!("had its last run end {status}"),
                     _ => format!("has sat idle for {idle:.0} min"),
                 };
@@ -2254,7 +2277,6 @@ impl Wf {
                 let handle = self.store.msg_new(WATCHER, &ln.parent, "escalate", &body, &now)?;
                 self.deliver_up(ln, "escalate", &handle, &body)?;
                 ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
-                actions.push(format!("escalate {} to {}", ln.label, ln.parent));
             }
             return Ok(());
         }
@@ -2275,7 +2297,14 @@ impl Wf {
         self.nudge(ln, &why, &count, action, actions).await
     }
 
-    async fn nudge(&self, ln: &Link, why: &str, count: &str, action: String, actions: &mut Vec<String>) -> Result<()> {
+    pub(crate) async fn nudge(
+        &self,
+        ln: &Link,
+        why: &str,
+        count: &str,
+        action: String,
+        actions: &mut Vec<String>,
+    ) -> Result<()> {
         let now = self.now();
         let handle = self.store.msg_new(WATCHER, &ln.child, "nudge", why, &now)?;
         let text = format!(

@@ -24,6 +24,7 @@ pub mod doctor;
 pub mod drain;
 pub mod drift;
 pub mod editor;
+pub mod escalate;
 pub mod fake;
 pub mod family;
 pub mod field;

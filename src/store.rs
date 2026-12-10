@@ -2156,6 +2156,7 @@ impl Store {
                 escalated: false,
                 escalation: None,
                 bad_run: None,
+                failed_runs: 0,
                 busy_since: None,
                 settled_at: None,
                 ..ln

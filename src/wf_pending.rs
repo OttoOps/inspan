@@ -326,6 +326,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                escalation: None,
             })?;
             self.flow_soon();
         } else {
@@ -412,6 +413,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                escalation: None,
             })?;
         } else {
             let thread = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();

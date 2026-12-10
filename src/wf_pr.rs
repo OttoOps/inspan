@@ -1313,6 +1313,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
+            escalation: None,
         })?;
         if other_ready {
             self.reach.hit(ReachPoint::TwoReadyCardsOneTicket);
