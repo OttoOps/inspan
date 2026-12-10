@@ -6680,7 +6680,7 @@ impl Wf {
         Ok(())
     }
 
-    fn edit_workflow_config_locked(
+    pub(crate) fn edit_workflow_config_locked(
         &self,
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
     ) -> Result<bool> {

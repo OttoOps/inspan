@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
@@ -11,8 +12,10 @@ use crate::wf::Wf;
 
 pub const WORKFLOW_SLOTS: &[&str] = &["review", "passes", "credentials", "delivery"];
 pub const REVIEWER_SLOT: &str = REVIEWER_ROLE;
+pub const REVIEW_ARGS_SLOT: &str = "reviewArgs";
+const PSEUDO_SLOTS: &[&str] = &[REVIEWER_SLOT, REVIEW_ARGS_SLOT];
 const REVIEW_SKILL: &str = "review-loop";
-const VIEW_ORDER: &[&str] = &["review", REVIEWER_SLOT, "passes", "credentials", "delivery"];
+const VIEW_ORDER: &[&str] = &["review", REVIEWER_SLOT, REVIEW_ARGS_SLOT, "passes", "credentials", "delivery"];
 const REPO_SOURCES: &[&str] = &["AGENTS.md", REPO_CONFIG_FILE, slots::LEGACY_REPO_CONFIG_FILE];
 
 #[derive(Debug, Deserialize)]
@@ -22,10 +25,11 @@ pub struct WorkflowSlotBody {
 }
 
 fn check_slot(slot: &str) -> Result<()> {
-    if !WORKFLOW_SLOTS.contains(&slot) && slot != REVIEWER_SLOT {
+    if !WORKFLOW_SLOTS.contains(&slot) && !PSEUDO_SLOTS.contains(&slot) {
         bail!(
-            "{slot:?} is not a workflow slot the board edits; name one of {}, {REVIEWER_SLOT}",
-            WORKFLOW_SLOTS.join(", ")
+            "{slot:?} is not a workflow slot the board edits; name one of {}, {}",
+            WORKFLOW_SLOTS.join(", "),
+            PSEUDO_SLOTS.join(", ")
         );
     }
     Ok(())
@@ -37,6 +41,58 @@ fn reviewer_bodies(value: Value) -> Result<Vec<ModelSettingBody>> {
             "reviewer: give a list of {{mode: \"model\", provider, model, effort}} or {{mode: \"pool\", pool}} entries: {e}"
         )
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewArgsBody {
+    skill: String,
+    args: Option<String>,
+}
+
+const REVIEW_ARGS_SHAPE: &str = "give {skill, args}: the review skill the arguments are for, and the arguments as a non-empty string, or null to clear them";
+
+fn review_args_body(value: Value) -> Result<ReviewArgsBody> {
+    if !value.as_object().is_some_and(|o| o.contains_key("args")) {
+        bail!("{REVIEW_ARGS_SLOT}: {REVIEW_ARGS_SHAPE}");
+    }
+    let body: ReviewArgsBody =
+        serde_json::from_value(value).map_err(|e| anyhow::anyhow!("{REVIEW_ARGS_SLOT}: {REVIEW_ARGS_SHAPE}: {e}"))?;
+    if body.args.as_deref().is_some_and(|a| a.trim().is_empty()) {
+        bail!("{REVIEW_ARGS_SLOT}: {REVIEW_ARGS_SHAPE}");
+    }
+    Ok(body)
+}
+
+fn saved_review_skill(review: Option<&Value>) -> Option<&str> {
+    match review? {
+        Value::String(s) => Some(s),
+        Value::Object(o) => o.get("skill").and_then(Value::as_str),
+        _ => None,
+    }
+}
+
+fn review_with_args(path: &Path, review: Option<&Value>, args: Option<String>) -> Result<Value> {
+    let Some(skill) = saved_review_skill(review) else {
+        match review {
+            None => bail!(
+                "review uses the default skill; choose a review skill under Review and save it before you give it arguments"
+            ),
+            Some(Value::Null) => {
+                bail!("review is off; choose a review skill under Review and save it before you give it arguments")
+            }
+            Some(_) => bail!("{}: review names no skill", path.display()),
+        }
+    };
+    Ok(match args {
+        Some(a) => json!({"skill": skill, "args": a}),
+        None => json!(skill),
+    })
+}
+
+fn args_line(review: &Value) -> String {
+    let off = if review["skill"].is_null() { " (review off)" } else { "" };
+    format!("args: {}{off}", review["args"].as_str().unwrap_or("none"))
 }
 
 fn quoted(line: &str) -> Vec<&str> {
@@ -157,6 +213,9 @@ fn repo_entries(r: &Resolved) -> Vec<Value> {
                 "source": source,
                 "line": slots::slot_line(&eff, slot).join("; "),
             }));
+            if *slot == "review" {
+                out.push(json!({"slot": REVIEW_ARGS_SLOT, "source": source, "line": args_line(&eff["review"])}));
+            }
         }
     }
     out
@@ -237,6 +296,18 @@ impl Wf {
                 "skillDefault": review_skill_default(),
             }),
         );
+        let saved = raw.get("review");
+        let saved_args = saved.and_then(|r| r.get("args")).filter(|a| !a.is_null());
+        slots_out.insert(
+            REVIEW_ARGS_SLOT.to_string(),
+            json!({
+                "set": saved_args.is_some(),
+                "value": saved_args.cloned().unwrap_or(Value::Null),
+                "effective": {"args": eff["review"]["args"], "source": eff["review"]["source"]},
+                "line": format!("{} [{}]", args_line(&eff["review"]), eff["review"]["source"].as_str().unwrap_or_default()),
+                "skill": saved_review_skill(saved),
+            }),
+        );
 
         let mut overrides = Vec::new();
         for p in &projects {
@@ -293,10 +364,46 @@ impl Wf {
         (only.shift_remove(REVIEWER_ROLE).unwrap_or(Value::Null), line)
     }
 
+    async fn edit_review(&self, edit: impl FnOnce(&Path, Option<&Value>) -> Result<Option<Value>>) -> Result<()> {
+        {
+            let _g = self.config_lock.lock().await;
+            self.edit_workflow_config_locked(|path, merged| {
+                let Some(next) = edit(path, merged.get("review"))? else { return Ok(false) };
+                merged.insert("review".into(), next);
+                Ok(true)
+            })?;
+        }
+        self.refresh_skills();
+        self.changed();
+        Ok(())
+    }
+
     pub async fn set_workflow_slot(&self, slot: &str, value: Value) -> Result<Value> {
         check_slot(slot)?;
         if slot == REVIEWER_SLOT {
             self.set_reviewer_models(reviewer_bodies(value)?).await?;
+            return self.workflow_view().await;
+        }
+        if slot == REVIEW_ARGS_SLOT {
+            let body = review_args_body(value)?;
+            self.edit_review(|path, review| {
+                match saved_review_skill(review) {
+                    Some(saved) if saved != body.skill => bail!(
+                        "the review skill is now {saved}, not {}; reload Settings and save the arguments again",
+                        body.skill
+                    ),
+                    Some(_) => {}
+                    None => return review_with_args(path, review, None).map(Some),
+                }
+                match body.args {
+                    Some(args) => review_with_args(path, review, Some(args)).map(Some),
+                    None if review.and_then(|r| r.get("args")).is_some() => {
+                        review_with_args(path, review, None).map(Some)
+                    }
+                    None => Ok(None),
+                }
+            })
+            .await?;
             return self.workflow_view().await;
         }
         let folders = self.base_folders()?;
@@ -308,12 +415,31 @@ impl Wf {
         if slot == "delivery" {
             self.check_repo_deploy_skills(Some(&value)).await?;
         }
+        if slot == "review"
+            && let Value::String(skill) = value
+        {
+            self.edit_review(|_, review| {
+                let same = saved_review_skill(review) == Some(skill.as_str());
+                let args = review.filter(|_| same).and_then(|r| r.get("args")).and_then(Value::as_str);
+                Ok(Some(match args {
+                    Some(a) => json!({"skill": skill, "args": a}),
+                    None => json!(skill),
+                }))
+            })
+            .await?;
+            return self.workflow_view().await;
+        }
         self.write_workflow_slot(slot, Some(value)).await?;
         self.workflow_view().await
     }
 
     pub async fn clear_workflow_slot(&self, slot: &str) -> Result<Value> {
         check_slot(slot)?;
+        if slot == REVIEW_ARGS_SLOT {
+            bail!(
+                "{REVIEW_ARGS_SLOT}: clear the arguments with PUT {{skill, args: null}}, naming the review skill they are for"
+            );
+        }
         if slot == "delivery" {
             self.check_repo_deploy_skills(None).await?;
         }

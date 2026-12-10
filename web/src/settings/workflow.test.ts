@@ -5,6 +5,7 @@ import {
   WF_NONE,
   applySnapshot,
   asWorkflow,
+  busyFor,
   currentLine,
   draftProblem,
   draftsFrom,
@@ -24,6 +25,7 @@ import {
   stepsSeed,
   wfRestore,
   wfStash,
+  type ReviewArgsDraft,
   type WfData,
 } from "./workflow";
 
@@ -52,6 +54,7 @@ describe("drafts from slot data", () => {
     expect(draftsFrom(data())).toEqual({
       review: "",
       reviewer: [],
+      reviewArgs: { skill: "", form: "raw", rounds: "", focus: "", raw: "" },
       passes: [],
       credentials: [],
       delivery: { form: "mode", mode: "merge", skill: "", json: JSON.stringify(stepsSeed("merge", ""), null, 2), jsonEdited: false },
@@ -88,6 +91,51 @@ describe("drafts from slot data", () => {
     expect(rows(null)).toEqual([]);
   });
 
+  it("opens review args as rounds and focus for review-loop, and as raw text otherwise", () => {
+    const args = (skill: string, value: JsonValue) =>
+      draftsFrom(data({ review: { set: true, value: { skill, args: value }, line: "" }, reviewArgs: { set: value !== null, value, line: "", skill } }));
+    const loop = args("review-loop", "rounds=5 focus=auth and the session store");
+    expect(loop.review).toBe("review-loop");
+    expect(loop.reviewArgs).toEqual({ skill: "review-loop", form: "loop", rounds: "5", focus: "auth and the session store", raw: "rounds=5 focus=auth and the session store" });
+    expect(args("acme:review-loop", "focus=a rounds=2").reviewArgs).toMatchObject({ form: "loop", rounds: "", focus: "a rounds=2" });
+    expect(args("review-loop", null).reviewArgs).toEqual({ skill: "review-loop", form: "loop", rounds: "", focus: "", raw: "" });
+    expect(args("review-loop", "model=gpt-6.2-sol rounds=2").reviewArgs).toMatchObject({ form: "raw", raw: "model=gpt-6.2-sol rounds=2" });
+    expect(args("review-loop", "rounds=2 rounds=3").reviewArgs.form).toBe("raw");
+    expect(args("review-loop", "rounds= rounds=2").reviewArgs).toMatchObject({ form: "raw", raw: "rounds= rounds=2" });
+    expect(args("review-loop", "rounds=2\nfocus=auth").reviewArgs).toMatchObject({ form: "raw", raw: "rounds=2\nfocus=auth" });
+    expect(args("sol-loop", "rounds=2").reviewArgs).toEqual({ skill: "sol-loop", form: "raw", rounds: "", focus: "", raw: "rounds=2" });
+  });
+
+  it("refits a dirty review args draft when the saved review skill changes", () => {
+    const withSkill = (skill: string) =>
+      data({ review: { set: true, value: skill, line: "" }, reviewArgs: { set: false, value: null, line: "", skill } }, { modelsRev: 2 });
+    const start = applySnapshot(EMPTY_STATE, data({ review: { set: true, value: "review-loop", line: "" }, reviewArgs: { set: false, value: null, line: "", skill: "review-loop" } }), 1);
+    if (!start) throw new Error("snapshot");
+    const loop = editDraft(start, "reviewArgs", (a) => ({ ...a, rounds: "5", focus: "auth" }));
+    const raw = applySnapshot(loop, withSkill("code-review"), 2);
+    expect(raw?.draft.reviewArgs).toEqual({ skill: "code-review", form: "raw", rounds: "", focus: "", raw: "rounds=5 focus=auth" });
+    expect(raw && payload("reviewArgs", raw.draft)).toEqual({ skill: "code-review", args: "rounds=5 focus=auth" });
+    const back = raw && applySnapshot(raw, { ...withSkill("review-loop"), modelsRev: 3 }, 3);
+    expect(back?.draft.reviewArgs).toMatchObject({ form: "loop", rounds: "5", focus: "auth" });
+    const rawLoop = data(
+      { review: { set: true, value: { skill: "review-loop", args: "x=1" }, line: "" }, reviewArgs: { set: true, value: "x=1", line: "", skill: "review-loop" } },
+      { modelsRev: 4 },
+    );
+    const opened = applySnapshot(EMPTY_STATE, rawLoop, 4);
+    if (!opened) throw new Error("snapshot");
+    expect(opened.draft.reviewArgs?.form).toBe("raw");
+    const typed = editDraft(opened, "reviewArgs", (a) => ({ ...a, raw: "  rounds=2   focus=auth  " }));
+    const same = applySnapshot(typed, { ...rawLoop, modelsRev: 5 }, 5);
+    expect(same?.draft.reviewArgs).toEqual(typed.draft.reviewArgs);
+  });
+
+  it("holds Review and Review arguments writes while the other is in flight", () => {
+    const s = { ...EMPTY_STATE, data: data(), busy: { review: true } };
+    expect(busyFor(s, "reviewArgs")).toBe(true);
+    expect(busyFor(s, "passes")).toBe(false);
+    expect(busyFor({ ...s, busy: { reviewArgs: true } }, "review")).toBe(true);
+  });
+
   it("seeds steps with a deploy step for tag-deploy", () => {
     expect(stepsSeed("tag-deploy", "deploy")).toEqual({
       steps: [
@@ -106,6 +154,12 @@ describe("payloads and problems", () => {
     expect(payload("review", { review: WF_NONE })).toBeNull();
     expect(payload("review", { review: "code-review" })).toBe("code-review");
     expect(payload("passes", { passes: ["a"] })).toEqual(["a"]);
+    const loop: ReviewArgsDraft = { skill: "review-loop", form: "loop", rounds: " 4 ", focus: " auth ", raw: "stale" };
+    const args = (a: ReviewArgsDraft) => payload("reviewArgs", { reviewArgs: a });
+    expect(args(loop)).toEqual({ skill: "review-loop", args: "rounds=4 focus=auth" });
+    expect(args({ ...loop, rounds: "" })).toEqual({ skill: "review-loop", args: "focus=auth" });
+    expect(args({ ...loop, focus: "" })).toEqual({ skill: "review-loop", args: "rounds=4" });
+    expect(args({ ...loop, skill: "code-review", form: "raw", raw: " --strict\nscope=tests " })).toEqual({ skill: "code-review", args: " --strict\nscope=tests " });
     expect(payload("credentials", { credentials: [{ match: "m", skill: "s" }] })).toEqual([{ match: "m", skill: "s" }]);
     expect(payload("delivery", { delivery: { ...all.delivery, mode: "tag-deploy", skill: "deploy" } })).toEqual({ mode: "tag-deploy", skill: "deploy" });
     expect(payload("delivery", { delivery: all.delivery })).toEqual({ mode: "merge" });
@@ -141,6 +195,13 @@ describe("payloads and problems", () => {
 
   it("names what blocks a save", () => {
     expect(draftProblem("review", { review: "" })).toBe("Choose a reviewer, or none.");
+    const loop = { skill: "review-loop", form: "loop" as const, rounds: "", focus: "", raw: "" };
+    expect(draftProblem("reviewArgs", { reviewArgs: loop })).toBe("Set rounds or a focus, or Clear to remove the arguments.");
+    expect(draftProblem("reviewArgs", { reviewArgs: { ...loop, rounds: "0" } })).toBe("Rounds must be a whole number of 1 or more.");
+    expect(draftProblem("reviewArgs", { reviewArgs: { ...loop, rounds: "2.5" } })).toBe("Rounds must be a whole number of 1 or more.");
+    expect(draftProblem("reviewArgs", { reviewArgs: { ...loop, rounds: "12" } })).toBe("");
+    expect(draftProblem("reviewArgs", { reviewArgs: { ...loop, focus: "auth" } })).toBe("");
+    expect(draftProblem("reviewArgs", { reviewArgs: { ...loop, form: "raw", raw: "  " } })).toBe("Give the arguments, or Clear to remove them.");
     expect(draftProblem("review", { review: WF_NONE })).toBe("");
     expect(draftProblem("credentials", { credentials: [{ match: "m", skill: "s" }, { match: "m", skill: "" }] })).toBe("Give row 2 a pattern and a skill.");
     expect(draftProblem("delivery", { delivery: { ...all.delivery, mode: "tag-deploy" } })).toBe("Choose the deploy skill.");

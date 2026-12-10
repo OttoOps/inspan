@@ -245,7 +245,7 @@ export interface ModelSettingBody {
   pool?: string;
 }
 
-export const WORKFLOW_SLOTS = ["review", "reviewer", "passes", "credentials", "delivery"] as const;
+export const WORKFLOW_SLOTS = ["review", "reviewer", "reviewArgs", "passes", "credentials", "delivery"] as const;
 export type WorkflowSlot = (typeof WORKFLOW_SLOTS)[number];
 
 export interface PoolsReply {

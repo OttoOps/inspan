@@ -28,6 +28,7 @@
 }
 .wf-box select, .wf-box input[type="text"] { height: 30px; }
 .wf-box textarea.wf-json { resize: vertical; min-height: 200px; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+.wf-box textarea.wf-args { resize: vertical; font-family: var(--mono); font-size: 12px; line-height: 18px; }
 .wf-box [aria-invalid="true"] { border-color: var(--fail); }
 
 .wf-modes { display: inline-flex; gap: 0; justify-self: start; }

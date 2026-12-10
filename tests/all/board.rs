@@ -6557,6 +6557,7 @@ async fn board_workflow_view_shows_repo_overrides_per_project() {
         ovr,
         vec![
             json!(["p-lms", "acme/lms", "review", "AGENTS.md", false]),
+            json!(["p-lms", "acme/lms", "reviewArgs", "AGENTS.md", false]),
             json!(["p-lms", "acme/lms", "passes", "AGENTS.md", false]),
             json!(["p-lms", "acme/lms", "credentials", "AGENTS.md", true]),
             json!(["p-lms", "acme/lms", "credentials", "AGENTS.md", false]),
@@ -6567,9 +6568,10 @@ async fn board_workflow_view_shows_repo_overrides_per_project() {
     let lines: Vec<&str> =
         view["repoOverrides"].as_array().unwrap().iter().filter_map(|o| o["line"].as_str()).collect();
     assert!(lines[0].starts_with("review: pr"), "{lines:?}");
-    assert!(lines[1].starts_with("passes: unslop") && lines[1].contains("pr"), "{lines:?}");
-    assert_eq!(lines[2], "credentials: none [AGENTS.md]", "{lines:?}");
-    assert!(lines[3].contains("deploy-prod"), "{lines:?}");
+    assert_eq!(lines[1], "args: none", "{lines:?}");
+    assert!(lines[2].starts_with("passes: unslop") && lines[2].contains("pr"), "{lines:?}");
+    assert_eq!(lines[3], "credentials: none [AGENTS.md]", "{lines:?}");
+    assert!(lines[4].contains("deploy-prod"), "{lines:?}");
     assert_eq!(view["slots"]["review"]["effective"]["source"], "user", "repo overrides stay out of the user view");
 }
 
@@ -6669,6 +6671,161 @@ async fn board_workflow_reviewer_slot_rejects_invalid_input_and_leaves_the_file_
         assert!(err["error"].as_str().unwrap().contains(want), "{value}: {err}");
         assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{value} changed the file");
     }
+}
+
+async fn review_slot_line(h: &H, repo: &std::path::Path) -> (Value, String) {
+    let out = h.exec(&format!("async () => (await wf.slots({{ repo: {:?} }})).review", repo)).await;
+    let out: Value = serde_json::from_str(&out.text).unwrap();
+    let review = out["result"].clone();
+    let line = inspan::slots::slot_line(&json!({"review": review.clone()}), "review");
+    (review, line.join("; "))
+}
+
+#[tokio::test]
+async fn board_workflow_review_args_save_and_clear_and_leave_the_skill_alone() {
+    let s = workflow_server().await;
+    let base: Value = serde_json::from_str(WORKFLOW_BASE).unwrap();
+    write_workflow_config(&s.h, base.clone());
+    let docs = s.h.dir.path().join("docs");
+    let view = s.get("/api/settings/workflow").await;
+    let entry = &view["slots"]["reviewArgs"];
+    assert_eq!(entry["set"], false, "{view}");
+    assert_eq!(entry["value"], Value::Null);
+    assert_eq!(entry["skill"], "sol-loop");
+    assert_eq!(entry["line"], "args: none [user]");
+
+    let args = "rounds=5 focus=auth and the session store";
+    let r = s
+        .put(
+            "/api/settings/workflow/reviewArgs",
+            json!({"value": {"skill": "sol-loop", "args": args}}),
+            Some(&s.csrf()),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let view: Value = r.json().await.unwrap();
+    let mut want = base.clone();
+    want["review"] = json!({"skill": "sol-loop", "args": args});
+    assert_eq!(read_workflow_config(&s.h), want, "only review.args is added");
+    assert_eq!(view["slots"]["reviewArgs"]["set"], true, "{view}");
+    assert_eq!(view["slots"]["reviewArgs"]["value"], args);
+    assert_eq!(view["slots"]["reviewArgs"]["line"], format!("args: {args} [user]"));
+    assert_eq!(view["slots"]["review"]["line"], format!("review: sol-loop (Skill tool), args: {args} [user]"));
+    let (review, line) = review_slot_line(&s.h, &docs).await;
+    assert_eq!(review["args"], args, "{review}");
+    assert_eq!(view["slots"]["review"]["line"], line, "the board shows what inspan slots prints");
+    assert_eq!(workflow_doctor_problems(&s.h), Vec::<String>::new());
+
+    let r = s.put("/api/settings/workflow/review", json!({"value": "sol-loop"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(read_workflow_config(&s.h), want, "saving the same review skill keeps the args");
+    let r = s
+        .put(
+            "/api/settings/workflow/reviewArgs",
+            json!({"value": {"skill": "sol-loop", "args": "--strict"}}),
+            Some(&s.csrf()),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let r = s.put("/api/settings/workflow/review", json!({"value": "pr"}), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    want["review"] = json!("pr");
+    assert_eq!(read_workflow_config(&s.h), want, "another review skill drops the args written for the old one");
+    let r = s
+        .put("/api/settings/workflow/reviewArgs", json!({"value": {"skill": "pr", "args": args}}), Some(&s.csrf()))
+        .await;
+    assert_eq!(r.status(), 200);
+    want["review"] = json!({"skill": "pr", "args": args});
+    assert_eq!(read_workflow_config(&s.h), want);
+
+    let r = s.delete("/api/settings/workflow/reviewArgs", Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400, "an unchecked clear is refused");
+    let clear = json!({"value": {"skill": "sol-loop", "args": null}});
+    let r = s.put("/api/settings/workflow/reviewArgs", clear, Some(&s.csrf())).await;
+    assert_eq!(r.status(), 400, "a clear for another skill is refused");
+    let clear = json!({"value": {"skill": "pr", "args": null}});
+    let r = s.put("/api/settings/workflow/reviewArgs", clear.clone(), Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    let view: Value = r.json().await.unwrap();
+    want["review"] = json!("pr");
+    assert_eq!(read_workflow_config(&s.h), want, "clear drops only review.args");
+    assert_eq!(view["slots"]["reviewArgs"]["set"], false, "{view}");
+    let (review, _) = review_slot_line(&s.h, &docs).await;
+    assert_eq!(review["args"], Value::Null, "{review}");
+
+    let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+    let r = s.put("/api/settings/workflow/reviewArgs", clear, Some(&s.csrf())).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "clearing unset args writes nothing");
+}
+
+#[tokio::test]
+async fn board_workflow_review_args_reject_bad_input_and_a_review_with_no_skill() {
+    let s = workflow_server().await;
+    let mut cfg: Value = serde_json::from_str(WORKFLOW_BASE).unwrap();
+    let cases: Vec<(Option<Value>, Value, &str)> = vec![
+        (Some(json!("sol-loop")), json!({"skill": "sol-loop", "args": ""}), "non-empty string"),
+        (Some(json!("sol-loop")), json!({"skill": "sol-loop", "args": "   "}), "non-empty string"),
+        (Some(json!("sol-loop")), json!({"skill": "sol-loop", "args": 3}), "non-empty string"),
+        (Some(json!("sol-loop")), json!("rounds=2"), "give {skill, args}"),
+        (Some(json!("sol-loop")), json!({"args": "rounds=2"}), "give {skill, args}"),
+        (Some(json!("sol-loop")), json!({"skill": "sol-loop", "args": "x", "extra": 1}), "give {skill, args}"),
+        (Some(json!("sol-loop")), Value::Null, "give {skill, args}"),
+        (Some(json!("sol-loop")), json!(["sol-loop", "rounds=2"]), "give {skill, args}"),
+        (Some(json!({"skill": "sol-loop", "args": "rounds=2"})), json!({"skill": "sol-loop"}), "give {skill, args}"),
+        (None, json!({"skill": "sol-loop", "args": null}), "review uses the default skill"),
+        (Some(Value::Null), json!({"skill": "sol-loop", "args": null}), "review is off"),
+        (Some(json!("pr")), json!({"skill": "sol-loop", "args": null}), "the review skill is now pr, not sol-loop"),
+        (
+            Some(json!("pr")),
+            json!({"skill": "sol-loop", "args": "rounds=2"}),
+            "the review skill is now pr, not sol-loop",
+        ),
+        (None, json!({"skill": "sol-loop", "args": "rounds=2"}), "review uses the default skill"),
+        (Some(Value::Null), json!({"skill": "sol-loop", "args": "rounds=2"}), "review is off"),
+    ];
+    for (review, value, want) in cases {
+        match &review {
+            Some(r) => cfg["review"] = r.clone(),
+            None => {
+                cfg.as_object_mut().unwrap().remove("review");
+            }
+        }
+        write_workflow_config(&s.h, cfg.clone());
+        let before = std::fs::read(workflow_config_path(&s.h)).unwrap();
+        let r = s.put("/api/settings/workflow/reviewArgs", json!({"value": value}), Some(&s.csrf())).await;
+        assert_eq!(r.status(), 400, "{review:?} {value}");
+        let err: Value = r.json().await.unwrap();
+        assert!(err["error"].as_str().unwrap().contains(want), "{value}: {err}");
+        assert_eq!(std::fs::read(workflow_config_path(&s.h)).unwrap(), before, "{value} changed the file");
+    }
+}
+
+#[tokio::test]
+async fn board_workflow_view_shows_repo_review_args() {
+    let s = workflow_server().await;
+    let widgets = s.h.dir.path().join("widgets");
+    std::fs::write(
+        widgets.join(".t3-workflow.json"),
+        r#"{"version": 1, "review": {"skill": "sol-loop", "args": "rounds=2"}}"#,
+    )
+    .unwrap();
+    write_workflow_config(&s.h, json!({"version": 1, "review": {"skill": "pr", "args": "rounds=4"}}));
+    let view = s.get("/api/settings/workflow").await;
+    let ovr: Vec<&Value> =
+        view["repoOverrides"].as_array().unwrap().iter().filter(|o| o["slot"] == "reviewArgs").collect();
+    assert_eq!(ovr.len(), 1, "{view}");
+    assert_eq!(ovr[0]["title"], "p-widgets");
+    assert_eq!(ovr[0]["source"], ".t3-workflow.json");
+    assert_eq!(ovr[0]["line"], "args: rounds=2");
+    assert_eq!(view["slots"]["reviewArgs"]["value"], "rounds=4", "repo overrides stay out of the user view");
+
+    std::fs::write(widgets.join(".t3-workflow.json"), r#"{"version": 1, "review": null}"#).unwrap();
+    let view = s.get("/api/settings/workflow").await;
+    let ovr: Vec<&Value> =
+        view["repoOverrides"].as_array().unwrap().iter().filter(|o| o["slot"] == "reviewArgs").collect();
+    assert_eq!(ovr.len(), 1, "a repo that turns review off is listed too: {view}");
+    assert_eq!(ovr[0]["line"], "args: none (review off)");
 }
 
 #[tokio::test]
