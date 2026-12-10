@@ -3,7 +3,7 @@ import type { ThemeChoice, ThemeVersions } from "../api/themes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeProposal } from "../api/generated/ThemeProposal";
 import type { ThemePick } from "../api/generated/ThemePick";
-import { BUILTIN_THEMES, skinTheme } from "./builtins";
+import { BUILTIN_IDS, BUILTIN_THEMES, skinTheme } from "./builtins";
 import { SKIN_WORD, type Skin } from "./prefs";
 import { resolveTheme, type ResolvedTheme } from "./resolve";
 import type { ThemeFile } from "./schema";
@@ -91,6 +91,20 @@ export function undoChoice(previous: ThemePick | null, target: PickTarget): Them
   return previous ? { light: previous.light, dark: previous.dark } : { theme: null };
 }
 
+export function undoFor(previous: ThemePick | null, target: PickTarget, versions: ThemeVersions | undefined): { choice: ThemeChoice; versions?: ThemeVersions } {
+  const kept: Record<string, string> = {};
+  const choice = Object.fromEntries(
+    Object.entries(undoChoice(previous, target)).map(([mode, id]) => {
+      if (typeof id !== "string" || BUILTIN_IDS.includes(id)) return [mode, id];
+      const version = versions?.[id];
+      if (version === undefined) return [mode, null];
+      kept[id] = version;
+      return [mode, id];
+    }),
+  ) as ThemeChoice;
+  return Object.keys(kept).length > 0 ? { choice, versions: kept } : { choice };
+}
+
 export function moveHighlight(keys: readonly string[], from: string | null, step: number): string | null {
   if (keys.length === 0) return null;
   const at = from === null ? -1 : keys.indexOf(from);
@@ -109,5 +123,5 @@ export function draftsOf(entries: readonly ThemeEntry[]): ThemeEntry[] {
 }
 
 export function draftSince(entries: readonly ThemeEntry[], at: string): ThemeEntry | null {
-  return draftsOf(entries).find((e) => (e.proposal?.at ?? "") >= at) ?? null;
+  return draftsOf(entries).find((e) => (e.proposal?.at ?? "") > at) ?? null;
 }

@@ -39,7 +39,7 @@
 .tp-ai-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tp-ai-by, .tp-ai-wait { margin: 0; color: var(--fg-2); overflow-wrap: anywhere; }
 .tp-ai a { color: inherit; text-decoration: underline; }
-.tp-ai-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.tp-ai-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .tp-ai .tp-note { margin: 0; }
 
 .tp-wire {

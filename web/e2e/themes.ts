@@ -116,7 +116,7 @@ export class FakeThemes {
         },
       }),
     );
-    await page.route(/\/api\/board\/themes\/[^/?]+$/, (route) => this.theme(route));
+    await page.route(/\/api\/board\/themes\/[^/?]+(\?[^/]*)?$/, (route) => this.theme(route));
     await page.route(/\/api\/board\/theme$/, (route) => this.put(route));
     await page.route(/\/api\/board\/theme\/describe$/, (route) => this.describe(route));
     await page.route((url) => url.pathname === "/", async (route) => {
@@ -188,7 +188,9 @@ export class FakeThemes {
 
   private async put(route: Route): Promise<void> {
     const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null; versions?: Record<string, string> };
+    const named = [body.theme, body.light, body.dark].filter((id): id is string => typeof id === "string");
     for (const [id, version] of Object.entries(body.versions ?? {})) {
+      if (!named.includes(id)) return route.fulfill({ status: 400, json: { error: `versions names "${id}", which the pick does not` } });
       if (this.versions.get(id) !== version) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was previewed; reload the themes and try again` } });
     }
     this.picks.push(body);
