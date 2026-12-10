@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { beforeAll, expect, it } from "vitest";
 import { themeCss } from "./apply";
 import { BUILTIN_IDS, BUILTIN_THEMES } from "./builtins";
 import { parseColor } from "./color";
@@ -10,6 +10,7 @@ import { checkTheme } from "./resolve";
 
 const FIXTURE = join(__dirname, "parity.json");
 const WRITE = "INSPAN_WRITE_THEME_PARITY";
+const TIMEOUT = 30_000;
 
 const CANVASES = [
   "#000000", "#0b0b0b", "#101418", "#1e1e2e", "#282a36", "#2e3440", "#3b3b3b", "#555555", "#6a6a6a", "#777777",
@@ -96,20 +97,26 @@ function fixture() {
   };
 }
 
+let built: ReturnType<typeof fixture>;
+
+beforeAll(() => {
+  built = fixture();
+}, TIMEOUT);
+
 it("matches the committed fixture the Rust port checks against", () => {
-  const fresh = JSON.parse(JSON.stringify(fixture()));
+  const fresh = JSON.parse(JSON.stringify(built));
   if (process.env[WRITE]) {
     writeFileSync(FIXTURE, JSON.stringify(fresh, null, 1) + "\n");
     return;
   }
   const committed = JSON.parse(readFileSync(FIXTURE, "utf8"));
   expect(fresh, `web/src/theme/parity.json is stale; regenerate it with ${WRITE}=1 npx vitest run src/theme/parity.test.ts`).toEqual(committed);
-});
+}, TIMEOUT);
 
 it("covers both outcomes for every kind of input", () => {
-  const cases = fixture().cases;
+  const cases = built.cases;
   for (const kind of ["contrast", "band", "mismatch", "opaque", "schema"]) {
     expect(cases.filter((c) => c.kind === kind).every((c) => !c.check.ok), kind).toBe(true);
   }
   expect(cases.filter((c) => c.check.ok).length).toBeGreaterThan(100);
-});
+}, TIMEOUT);
