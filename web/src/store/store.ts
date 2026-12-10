@@ -295,6 +295,10 @@ function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState)
 }
 
 const keptOpen = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { asked?: unknown }).asked === true;
+const askOf = (reply: unknown): string | null => {
+  const ask = typeof reply === "object" && reply !== null ? (reply as { ask?: unknown }).ask : null;
+  return typeof ask === "string" ? ask : null;
+};
 
 export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const now = options.now ?? Date.now;
@@ -797,7 +801,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     if (o.status === "sent") {
       const asked = meta.kind === "discuss" || keptOpen(o.value);
       if (present && !asked) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
-      if (asked) asksHere.set(key, new Set(asksHere.get(key)).add(meta.text.trim()));
+      const ask = askOf(o.value);
+      if (ask) asksHere.set(key, new Set(asksHere.get(key)).add(ask));
       if (meta.kind !== "dismiss" && drafts.get(key)?.trim() === meta.text) {
         drafts.delete(key);
         draftAbout.delete(key);
