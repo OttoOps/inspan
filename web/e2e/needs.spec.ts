@@ -115,6 +115,97 @@ test("answers a choice gate's overflowed option by touch from its +N chip", asyn
   await expect(c0.getByText("Sending “refuse group-writable” to widgets#10")).toBeVisible();
 });
 
+const tooLong = ["approve", "make the task files an input instead and rerun every suite"] as const;
+const rerun = "the worker reruns every suite with the task files as input";
+
+async function serveLong(page: Page): Promise<Request[]> {
+  const body = [`**ACTION NEEDED:** reply "${tooLong[0]}" or "${tooLong[1]}", here: https://github.com/acme/widgets/pull/80`, "", `- "${tooLong[0]}": the worker merges as is`, `- "${tooLong[1]}": ${rerun}`].join("\n");
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body, from: "worker-0" } }));
+  const cards = gateCards(1);
+  cards[0] = { ...cards[0]!, text: `Reply "${tooLong[0]}" or "${tooLong[1]}".`, options: [...tooLong] };
+  return serveCards(page, cards);
+}
+
+const isClipped = (answer: Locator) => answer.locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth);
+
+test("shows a truncated answer's full text and consequence on hover and keyboard focus", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hover and keyboard focus");
+  await serveLong(page);
+  await slot(page, 440);
+  const c0 = card(page, "c0");
+  const long = c0.getByRole("button", { name: `${tooLong[1]}, reply to c0 widgets#10` });
+  const short = c0.getByRole("button", { name: `${tooLong[0]}, reply to c0 widgets#10` });
+  await expect(long).toBeVisible();
+  expect(await isClipped(long)).toBe(true);
+  expect(await isClipped(short)).toBe(false);
+  await expect(long).not.toHaveAttribute("title");
+
+  await short.hover();
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await long.hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText(tooLong[1]);
+  await expect(tip).toContainText(rerun);
+  await expect(long).toHaveAccessibleDescription(rerun);
+  const [t, b] = await Promise.all([tip.boundingBox(), long.boundingBox()]);
+  expect(t!.y + t!.height).toBeLessThanOrEqual(b!.y + 0.5);
+  expect(t!.x).toBeGreaterThanOrEqual(0);
+  await tip.hover();
+  await page.waitForTimeout(300);
+  await expect(tip).toBeVisible();
+  await page.mouse.move(1, 1);
+  await expect(tip).toBeHidden();
+
+  await short.focus();
+  await page.keyboard.press("Tab");
+  await expect(long).toBeFocused();
+  await expect(tip).toContainText(rerun);
+  await expect(long).toHaveAccessibleDescription(rerun);
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(long).toBeFocused();
+});
+
+test("asks before sending a truncated answer tapped on a phone, and sends an untruncated one at once", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const posts = await serveLong(page);
+  const c0 = card(page, "c0");
+  const long = c0.getByRole("button", { name: `${tooLong[1]}, reply to c0 widgets#10` });
+  const short = c0.getByRole("button", { name: `${tooLong[0]}, reply to c0 widgets#10` });
+  await expect(long).toBeVisible();
+  expect(await isClipped(long)).toBe(true);
+  expect(await isClipped(short)).toBe(false);
+
+  await long.tap();
+  const ask = page.getByRole("dialog", { name: `Send “${tooLong[1]}” to widgets#10?` });
+  await expect(ask).toContainText(tooLong[1]);
+  await expect(ask).toContainText(rerun);
+  await expect(ask.getByRole("button", { name: "Send" })).toBeFocused();
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  const box = await ask.boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  await ask.getByRole("button", { name: "Cancel" }).tap();
+  await expect(ask).toBeHidden();
+  await expect(long).toBeFocused();
+  await expect(c0.getByText(/^Sending/)).toHaveCount(0);
+
+  await long.tap();
+  await c0.locator(".nc-age").tap();
+  await expect(ask).toBeHidden();
+
+  await long.tap();
+  await ask.getByRole("button", { name: "Send" }).tap();
+  await expect(c0.getByText(`Sending “${tooLong[1]}” to widgets#10`)).toBeVisible();
+  await c0.getByRole("button", { name: /^Undo reply/ }).tap();
+  expect(posts).toEqual([]);
+
+  await short.tap();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(c0.getByText(`Sending “${tooLong[0]}” to widgets#10`)).toBeVisible();
+});
+
 test("opens the full message for a card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "Last thing the thread said." } }));
@@ -679,7 +770,7 @@ test.describe("container reflow", () => {
       for (const o of two) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
       await expect(c1.locator(".nc-plus")).toBeHidden();
       expect(await narrowClipped(c1)).toBe(0);
-      await expect(c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` })).toHaveAttribute("title", two[1]!);
+      await expect(c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` })).not.toHaveAttribute("title");
       const [first, second, tail] = await Promise.all([
         c1.getByRole("button", { name: `${two[0]}, reply to c1 widgets#11` }).boundingBox(),
         c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` }).boundingBox(),
@@ -709,7 +800,11 @@ test.describe("container reflow", () => {
     const c0 = card(page, "c0");
     const first = c0.getByRole("button", { name: `${long[0]}, reply to c0 widgets#10` });
     await expect(first).toBeVisible();
-    await expect(first).toHaveAttribute("title", long[0]!);
+    await expect(first).not.toHaveAttribute("title");
+    if (await isClipped(first)) {
+      await first.hover();
+      await expect(page.getByRole("tooltip")).toContainText(long[0]!);
+    }
     const shown = await c0.locator(".nc-opts > .nc-answer:visible").count();
     if (shown > 1) expect(await narrowClipped(c0)).toBe(0);
     await c0.getByRole("button", { name: `${long.length - shown} more answers for c0 widgets#10` }).click();
@@ -928,7 +1023,8 @@ test.describe("answers that overflow the row", () => {
     await expect(c0(page).locator('[data-part="runbtn"]')).toBeVisible();
   });
 
-  test("gives a clipped thread option its whole text as a hover title", async ({ page }) => {
+  test("gives a clipped thread option its whole text in a hover tooltip", async ({ page, isMobile }) => {
+    test.skip(isMobile, "hover");
     const base = gateCards(1)[0]!;
     await choiceGate(page, {
       kind: "blocker",
@@ -940,7 +1036,9 @@ test.describe("answers that overflow the row", () => {
     const open = c0(page).locator('a[data-opt="1"]');
     await expect(open).toBeVisible();
     expect(await open.locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(true);
-    await expect(open).toHaveAttribute("title", "Open thread");
+    await expect(open).not.toHaveAttribute("title");
+    await open.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Open thread");
   });
 
   test("a second number key inside the menu picks that hidden answer and never switches views", async ({ page }) => {

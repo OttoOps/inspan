@@ -397,30 +397,34 @@ export function gateBody(text: string, found: AskAt | null = null): string {
   return lines.join("\n").replace(/^\s*\n/, "");
 }
 
-const optKey = (t: string) =>
+const unquote = (t: string) =>
   t
-    .trim()
-    .replace(/:$/, "")
     .trim()
     .replace(/^["“'‘]|["”'’]$/g, "")
     .trim()
     .toLowerCase();
+const optKey = (t: string) => unquote(t.trim().replace(/:$/, ""));
+interface Want {
+  exact: Map<string, number>;
+  loose: Map<string, number>;
+}
+const lookup = (want: Want, t: string) => want.exact.get(unquote(t)) ?? want.loose.get(optKey(t));
 const OPT_SEP = /^\s*[:\-\u2013\u2014]\s*/;
 
-function optItem(it: Line[], want: Map<string, number>): { i: number; lines: Line[] } | null {
+function optItem(it: Line[], want: Want): { i: number; lines: Line[] } | null {
   const l = it[0] ?? [];
   const f = l[0];
   if (!f) return null;
   let i: number | undefined;
   let first: Line;
   if (f.t === "b" || f.t === "code") {
-    i = want.get(optKey(f.t === "b" ? mdPlain(f.kids) : f.s));
+    i = lookup(want, f.t === "b" ? mdPlain(f.kids) : f.s);
     const r = l[1];
     first = r && r.t === "text" ? [{ t: "text", s: r.s.replace(OPT_SEP, "") }, ...l.slice(2)] : l.slice(1);
   } else if (f.t === "text") {
     const m = /^\s*["“]([^"”]+)["”]/.exec(f.s);
     if (!m || !OPT_SEP.test(f.s.slice(m[0].length))) return null;
-    i = want.get(optKey(m[1] ?? ""));
+    i = lookup(want, m[1] ?? "");
     first = [{ t: "text", s: f.s.slice(m[0].length).replace(OPT_SEP, "") }, ...l.slice(1)];
   } else return null;
   if (i === undefined) return null;
@@ -436,7 +440,11 @@ export interface GateParts {
 }
 
 export function gateParts(options: readonly string[], body: string): GateParts {
-  const want = new Map(options.map((o, i) => [optKey(o), i]));
+  const keys = options.map(optKey);
+  const want: Want = {
+    exact: new Map(options.map((o, i) => [unquote(o), i])),
+    loose: new Map(keys.flatMap((k, i) => (keys.indexOf(k) === keys.lastIndexOf(k) ? [[k, i] as const] : []))),
+  };
   const why: (Line[] | null)[] = options.map(() => null);
   const subs: Block[][] = options.map(() => []);
   let ask: Line[] | null = null;
@@ -460,7 +468,7 @@ export function gateParts(options: readonly string[], body: string): GateParts {
       ask = [r?.t === "text" ? [{ t: "text", s: r.s.replace(/^\s*:?\s*/, "") }, ...l.slice(2)] : l.slice(1), ...b.lines.slice(1)];
       continue;
     }
-    if (list && !list.depth && want.size) {
+    if (list && !list.depth && options.length) {
       const items = list.items.filter((it, n) => {
         const hit = optItem(it, want);
         if (!hit || why[hit.i]) return true;

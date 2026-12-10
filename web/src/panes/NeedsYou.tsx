@@ -17,6 +17,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
+import { useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
@@ -80,6 +81,7 @@ export function ThreadLink({
   opt,
   onPicked,
   title,
+  detail,
 }: {
   href: string;
   label: string;
@@ -90,6 +92,7 @@ export function ThreadLink({
   opt?: number;
   onPicked?: () => void;
   title?: string;
+  detail?: AnswerHandlers;
 }) {
   const store = useBoardStore();
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -98,7 +101,7 @@ export function ThreadLink({
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} {...detail} onClick={click}>
       {children}
     </a>
   );
@@ -461,6 +464,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const [chipOpen, setChipOpen] = useState(false);
   const rowFit = useRowFit(actBox, `${waiting}\n${primary}\n${card.run?.epic ?? ""}\n${options.join("\n")}`);
   const fit = rowFit.answers;
+  const optWhys = useAnswerWhy(options, card.text, stale ? null : card.handle, store.readMessage);
+  const detail = useAnswerDetail({
+    options,
+    why: optWhys,
+    live: !waiting && !stale,
+    confirmName: (o) => `Send ${quote(o)} to ${who}?`,
+    announce,
+    home: () => root.current,
+    onSend: (o) => start("answer", o),
+  });
+  useEffect(() => {
+    if (rowFit.cap && !waiting) optWhys.prefetch();
+  });
   const answerClass = (i: number) => `nc-btn nc-answer${i >= fit ? " nc-over" : rowFit.cap?.clip.includes(i) ? " nc-cap" : ""}`;
   const over = options.slice(fit);
   const runOver = !rowFit.run && !!card.run?.epic;
@@ -786,7 +802,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-opts" style={rowFit.cap === null ? undefined : ({ "--nc-cap": `${rowFit.cap.px}px` } as CSSProperties)}>
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} title={o} className={answerClass(i)} opt={optNo(card, o)}>
+                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>
                     <span className="nc-opt-text">{o}</span>
                   </ThreadLink>
                 ) : (
@@ -794,11 +810,14 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                   key={o}
                   type="button"
                   data-opt={optNo(card, o)}
+                  data-answer={o}
                   className={answerClass(i)}
                   aria-label={`${o}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
-                  title={o}
-                  onClick={() => start("answer", o)}
+                  {...detail.handlers(o)}
+                  onClick={(e) => {
+                    if (blocked || !detail.click(e, o)) start("answer", o);
+                  }}
                 >
                   <span className="nc-opt-text">{o}</span>
                 </button>
@@ -856,6 +875,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               }}
             />
           </span>
+          {detail.layer}
         </div>
       )}
       {earlier ? (

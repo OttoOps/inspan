@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergePr, parseAsk, tilePr } from "./needs";
-import { actionText, askAt, askCovered, gateBody, mdBlocks, mdPlain, mdTableRows, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { actionText, askAt, askCovered, gateBody, gateParts, mdBlocks, mdPlain, mdTableRows, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -218,5 +218,22 @@ describe("parseAsk on a card whose ask is not its first sentence", () => {
     const a = parseAsk({ text, label: "widgets#12", prUrl: null });
     expect(a.ask).toBe("Retry it");
     expect(a.link?.href).toBe("https://github.com/acme/widgets/pull/11");
+  });
+});
+
+describe("gateParts option consequences", () => {
+  it("matches each of two options that differ only by a trailing colon to its own quoted item", () => {
+    const parts = gateParts(["approve", "approve:", "hold"], '- "approve": merge as is\n- "approve:": merge with a note\n- "hold": wait');
+    expect(parts.why.map((l) => (l ? l.map(mdPlain).join(" ") : null))).toEqual(["merge as is", "merge with a note", "wait"]);
+  });
+
+  it("keeps a label that starts with = apart from the same label without it", () => {
+    const parts = gateParts(["approve", "=approve"], '- "approve": merge as is\n- "=approve": merge with a note');
+    expect(parts.why.map((l) => (l ? l.map(mdPlain).join(" ").trim() : null))).toEqual(["merge as is", "merge with a note"]);
+  });
+
+  it("still matches a bold label with its colon inside to the one option it names", () => {
+    const parts = gateParts(["approve", "hold"], "- **approve:** merge as is\n- **hold:** wait");
+    expect(parts.why.map((l) => (l ? l.map(mdPlain).join(" ").trim() : null))).toEqual(["merge as is", "wait"]);
   });
 });

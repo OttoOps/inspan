@@ -2231,7 +2231,7 @@ describe("Needs you pane", () => {
       const long = within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" });
       expect(long).not.toHaveClass("nc-over");
       expect(long).toHaveClass("nc-cap");
-      expect(long).toHaveAttribute("title", "make the task files an input instead");
+      expect(long).not.toHaveAttribute("title");
       expect(c.querySelector(".nc-plus")).not.toBeVisible();
       expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("165px");
     });
@@ -2344,6 +2344,357 @@ describe("Needs you pane", () => {
       const c = screen.getByRole("article");
       for (const o of options) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
       expect(within(c).queryByRole("button", { name: /more answers? for/ })).not.toBeInTheDocument();
+    });
+
+    describe("a truncated answer's full text", () => {
+      const two = ["approve", "make the task files an input instead"];
+      const longName = `${two[1]}, reply to c1 widgets#12`;
+      const gateBody = ["**ACTION NEEDED:** reply \"approve\" or \"make the task files an input instead\", here: https://github.com/acme/widgets/pull/81", "", "- \"approve\": the worker merges as is", "- \"make the task files an input instead\": the worker reruns the build with the task files as an input", ""].join("\n");
+      const message = vi.fn(async () => ({ body: gateBody, from: "worker-1" }));
+      const touchTap = (el: HTMLElement) => {
+        fireEvent.pointerDown(el, { pointerType: "touch" });
+        fireEvent.pointerUp(el, { pointerType: "touch" });
+        fireEvent.click(el, { detail: 1 });
+      };
+
+      it("shows the full text and its consequence from the gate body on hover, and hides it on leave", async () => {
+        wide(340);
+        await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        fireEvent.pointerEnter(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }), { pointerType: "mouse" });
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        fireEvent.pointerEnter(long, { pointerType: "mouse" });
+        await tick(0);
+        const tip = screen.getByRole("tooltip");
+        expect(message).toHaveBeenCalledWith("m1");
+        expect(tip).toHaveTextContent(two[1]!);
+        expect(tip).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(long).toHaveAccessibleDescription("the worker reruns the build with the task files as an input");
+        fireEvent.pointerLeave(long, { pointerType: "mouse" });
+        await tick(200);
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        expect(long).not.toHaveAttribute("aria-describedby");
+      });
+
+      const watchResize = () => {
+        const seen: { cb: () => void; els: Element[] }[] = [];
+        vi.stubGlobal("ResizeObserver", class {
+          els: Element[] = [];
+          constructor(cb: () => void) { seen.push({ cb, els: this.els }); }
+          observe(el: Element) { this.els.push(el); }
+          unobserve() {}
+          disconnect() { this.els.length = 0; }
+        });
+        return (el: Element) => act(() => seen.filter((o) => o.els.includes(el)).forEach((o) => o.cb()));
+      };
+      const moveTo = (el: HTMLElement, top: number) => {
+        el.getBoundingClientRect = () => DOMRect.fromRect({ x: 40, y: top, width: 160, height: 20 });
+      };
+
+      it("moves the tooltip with its answer when the pane resizes without a window resize", async () => {
+        const resized = watchResize();
+        wide(340);
+        await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const long = within(screen.getByRole("article")).getByRole("button", { name: longName });
+        fireEvent.pointerEnter(long, { pointerType: "mouse" });
+        await tick(0);
+        const tip = screen.getByRole("tooltip");
+        const before = tip.style.top;
+        moveTo(long, 300);
+        resized(long);
+        expect(tip.style.top).not.toBe(before);
+        expect(tip.style.top).toBe("294px");
+        vi.unstubAllGlobals();
+      });
+
+      it("moves the touch confirm with its answer when the pane resizes", async () => {
+        const resized = watchResize();
+        wide(340);
+        await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const long = within(screen.getByRole("article")).getByRole("button", { name: longName });
+        touchTap(long);
+        await tick(0);
+        const ask = screen.getByRole("dialog");
+        moveTo(long, 300);
+        resized(long);
+        expect(ask.style.top).toBe("294px");
+        vi.unstubAllGlobals();
+      });
+
+      it("shows the tooltip on keyboard focus with the action line's consequence, and Escape hides it", async () => {
+        wide(340);
+        const { user } = await mount(boardState({ cards: [card({ options: two, handle: null, text: 'Reply "approve" to merge as is, or "make the task files an input instead" to rerun with the files as input' })] }));
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        expect(long).toHaveFocus();
+        const tip = screen.getByRole("tooltip");
+        expect(tip).toHaveTextContent(two[1]!);
+        expect(tip).toHaveTextContent("Rerun with the files as input");
+        expect(long).toHaveAccessibleDescription("Rerun with the files as input");
+        await user.keyboard("{Escape}");
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        expect(long).toHaveFocus();
+      });
+
+      it("asks before sending a truncated answer tapped on a touch screen", async () => {
+        wide(340);
+        const { api } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        touchTap(long);
+        await tick(0);
+        const ask = screen.getByRole("dialog", { name: `Send “${two[1]}” to widgets#12?` });
+        expect(ask).toHaveTextContent(two[1]!);
+        expect(ask).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(screen.queryByRole("tooltip")).toBeNull();
+        expect(within(c).queryByText(/^Sending/)).toBeNull();
+        expect(within(ask).getByRole("button", { name: "Send" })).toHaveFocus();
+
+        fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(long).toHaveFocus();
+        await tick(6000);
+        expect(api.answerCard).not.toHaveBeenCalled();
+
+        touchTap(long);
+        fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(long).toHaveFocus();
+
+        touchTap(long);
+        fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(within(c).getByText(`Sending “${two[1]}” to widgets#12`)).toBeInTheDocument();
+        expect(within(c).getByRole("button", { name: /^Undo reply/ })).toHaveFocus();
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: two[1] });
+      });
+
+      it("sends the answer the confirm shows after a live update moves it in the list", async () => {
+        wide(340);
+        const { api, emit } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        await tick(0);
+        await emit(boardState({ rev: 2, cards: [card({ options: ["hold", ...two] })] }));
+        const ask = screen.getByRole("dialog", { name: `Send “${two[1]}” to widgets#12?` });
+        fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledTimes(1);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: two[1] });
+      });
+
+      it("closes the confirm and sends nothing when its answer leaves the card", async () => {
+        wide(340);
+        const { api, emit } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        await tick(0);
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+        await emit(boardState({ rev: 2, cards: [card({ options: ["approve", "hold"] })] }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await tick(6000);
+        expect(api.answerCard).not.toHaveBeenCalled();
+      });
+
+      it("holds Send until the consequence loads", async () => {
+        wide(340);
+        let release: (v: { body: string; from: string }) => void = () => {};
+        const slow = vi.fn(() => new Promise<{ body: string; from: string }>((r) => (release = r)));
+        const { api } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message: slow } });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        const ask = screen.getByRole("dialog");
+        const send = within(ask).getByRole("button", { name: "Send" });
+        expect(send).toHaveAttribute("aria-disabled", "true");
+        expect(ask).toHaveTextContent("Loading what this answer does…");
+        fireEvent.click(send);
+        await tick(6000);
+        expect(api.answerCard).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog")).toBe(ask);
+        await act(async () => release({ body: gateBody, from: "worker-1" }));
+        expect(ask).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(send).not.toHaveAttribute("aria-disabled");
+        fireEvent.click(send);
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: two[1] });
+      });
+
+      it("lets Send go and says so when the consequence fails to load", async () => {
+        wide(340);
+        const { api } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message: vi.fn(async () => Promise.reject(new Error("down"))) } });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        await tick(0);
+        const ask = screen.getByRole("dialog");
+        expect(ask).toHaveTextContent("Could not load the full message for this answer.");
+        fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: two[1] });
+      });
+
+      it("stops waiting on a stalled message and lets Send go, keeping the action line's consequence", async () => {
+        wide(340);
+        const { api } = await mount(boardState({ cards: [card({ options: two, text: 'Reply "approve" to merge as is, or "make the task files an input instead" to rerun with the files as input' })] }), {
+          api: { message: vi.fn(() => new Promise<never>(() => {})) },
+        });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        const ask = screen.getByRole("dialog");
+        expect(ask).toHaveTextContent("Rerun with the files as input");
+        expect(ask).toHaveTextContent("Loading what this answer does…");
+        expect(within(ask).getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
+        await tick(4000);
+        expect(ask).toHaveTextContent("Could not load the full message for this answer.");
+        expect(ask).toHaveTextContent("Rerun with the files as input");
+        fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: two[1] });
+      });
+
+      it("keeps a retried read's consequence when the timed-out first read fails later", async () => {
+        wide(340);
+        const reads: { ok: (v: { body: string; from: string }) => void; no: (e: Error) => void }[] = [];
+        const twice = vi.fn(() => new Promise<{ body: string; from: string }>((ok, no) => reads.push({ ok, no })));
+        await mount(boardState({ cards: [card({ options: two })] }), { api: { message: twice } });
+        const long = within(screen.getByRole("article")).getByRole("button", { name: longName });
+        await tick(4000);
+        touchTap(long);
+        expect(twice).toHaveBeenCalledTimes(2);
+        await act(async () => reads[1]!.ok({ body: gateBody, from: "worker-1" }));
+        const ask = screen.getByRole("dialog");
+        expect(ask).toHaveTextContent("the worker reruns the build with the task files as an input");
+        await act(async () => reads[0]!.no(new Error("late")));
+        expect(ask).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(ask).not.toHaveTextContent("Could not load");
+        expect(within(ask).getByRole("button", { name: "Send" })).not.toHaveAttribute("aria-disabled");
+      });
+
+      it("starts one retry when a leave timer and keyboard focus both ask after a timed-out read", async () => {
+        wide(340);
+        const reads: { ok: (v: { body: string; from: string }) => void }[] = [];
+        const many = vi.fn(() => new Promise<{ body: string; from: string }>((ok) => reads.push({ ok })));
+        const { user } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message: many } });
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        await tick(4000);
+        fireEvent.pointerEnter(long, { pointerType: "mouse" });
+        expect(many).toHaveBeenCalledTimes(2);
+        await tick(4000);
+        fireEvent.pointerEnter(screen.getByRole("tooltip"), { pointerType: "mouse" });
+        fireEvent.pointerLeave(long, { pointerType: "mouse" });
+        fireEvent.pointerLeave(screen.getByRole("tooltip"), { pointerType: "mouse" });
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        await tick(200);
+        expect(many).toHaveBeenCalledTimes(3);
+        await act(async () => reads[2]!.ok({ body: gateBody, from: "worker-1" }));
+        expect(screen.getByRole("tooltip")).toHaveTextContent("the worker reruns the build with the task files as an input");
+      });
+
+      it("keeps a timed-out read's late success while a newer retry is still out", async () => {
+        wide(340);
+        const reads: { ok: (v: { body: string; from: string }) => void; no: (e: Error) => void }[] = [];
+        const many = vi.fn(() => new Promise<{ body: string; from: string }>((ok, no) => reads.push({ ok, no })));
+        await mount(boardState({ cards: [card({ options: two })] }), { api: { message: many } });
+        const long = within(screen.getByRole("article")).getByRole("button", { name: longName });
+        await tick(4000);
+        fireEvent.pointerEnter(long, { pointerType: "mouse" });
+        expect(many).toHaveBeenCalledTimes(2);
+        await act(async () => reads[0]!.ok({ body: gateBody, from: "worker-1" }));
+        expect(screen.getByRole("tooltip")).toHaveTextContent("the worker reruns the build with the task files as an input");
+        await act(async () => reads[1]!.no(new Error("late")));
+        await tick(4000);
+        expect(screen.getByRole("tooltip")).toHaveTextContent("the worker reruns the build with the task files as an input");
+      });
+
+      it("announces a late consequence when focus reaches the answer while the pointer rests on its tooltip", async () => {
+        wide(340);
+        let release: (v: { body: string; from: string }) => void = () => {};
+        const slow = vi.fn(() => new Promise<{ body: string; from: string }>((r) => (release = r)));
+        const { user } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message: slow } });
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        fireEvent.pointerEnter(long, { pointerType: "mouse" });
+        const tip = screen.getByRole("tooltip");
+        fireEvent.pointerEnter(tip, { pointerType: "mouse" });
+        fireEvent.pointerLeave(long, { pointerType: "mouse" });
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        expect(long).toHaveFocus();
+        await act(async () => release({ body: gateBody, from: "worker-1" }));
+        expect(screen.getByRole("tooltip")).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(document.querySelector(".sr[role=status]")).toHaveTextContent("the worker reruns the build with the task files as an input");
+      });
+
+      it("returns focus to the card when the answer under confirmation leaves it", async () => {
+        wide(340);
+        const { emit } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        touchTap(within(screen.getByRole("article")).getByRole("button", { name: longName }));
+        await tick(0);
+        expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send" })).toHaveFocus();
+        await emit(boardState({ rev: 2, cards: [card({ options: ["approve", "hold"] })] }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(screen.getByRole("article")).toHaveFocus();
+      });
+
+      it("announces the gate body's consequence when it replaces the action line's on a focused answer", async () => {
+        wide(340);
+        let release: (v: { body: string; from: string }) => void = () => {};
+        const slow = vi.fn(() => new Promise<{ body: string; from: string }>((r) => (release = r)));
+        const { user } = await mount(boardState({ cards: [card({ options: two, text: 'Reply "approve" to merge as is, or "make the task files an input instead" to rerun with the files as input' })] }), { api: { message: slow } });
+        const c = screen.getByRole("article");
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        expect(screen.getByRole("tooltip")).toHaveTextContent("Rerun with the files as input");
+        await act(async () => release({ body: gateBody, from: "worker-1" }));
+        expect(screen.getByRole("tooltip")).toHaveTextContent("the worker reruns the build with the task files as an input");
+        expect(document.querySelector(".sr[role=status]")).toHaveTextContent("the worker reruns the build with the task files as an input");
+      });
+
+      it("keeps the focused answer's tooltip while the pointer rests on a short answer", async () => {
+        wide(340);
+        const { user } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const c = screen.getByRole("article");
+        const long = within(c).getByRole("button", { name: longName });
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        expect(screen.getByRole("tooltip")).toHaveTextContent(two[1]!);
+        fireEvent.pointerEnter(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }), { pointerType: "mouse" });
+        expect(screen.getByRole("tooltip")).toHaveTextContent(two[1]!);
+        expect(long).toHaveAccessibleDescription("the worker reruns the build with the task files as an input");
+      });
+
+      it("announces a consequence that arrives after the answer took keyboard focus", async () => {
+        wide(340);
+        let release: (v: { body: string; from: string }) => void = () => {};
+        const slow = vi.fn(() => new Promise<{ body: string; from: string }>((r) => (release = r)));
+        const { user } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message: slow } });
+        const c = screen.getByRole("article");
+        act(() => within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }).focus());
+        await user.tab();
+        expect(screen.getByRole("tooltip")).toHaveTextContent(two[1]!);
+        await act(async () => release({ body: gateBody, from: "worker-1" }));
+        expect(document.querySelector(".sr[role=status]")).toHaveTextContent("the worker reruns the build with the task files as an input");
+      });
+
+      it("sends an untruncated answer on the first tap", async () => {
+        wide(340);
+        const { api } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const c = screen.getByRole("article");
+        touchTap(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(within(c).getByText("Sending “approve” to widgets#12")).toBeInTheDocument();
+        await tick(5000);
+        expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "approve" });
+      });
+
+      it("sends a truncated answer clicked with a mouse at once", async () => {
+        wide(340);
+        const { user } = await mount(boardState({ cards: [card({ options: two })] }), { api: { message } });
+        const c = screen.getByRole("article");
+        await user.click(within(c).getByRole("button", { name: longName }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(within(c).getByText(`Sending “${two[1]}” to widgets#12`)).toBeInTheDocument();
+      });
     });
   });
 
