@@ -8,6 +8,7 @@ use crate::config::{self, Config};
 use crate::github_app::{self, GithubApp, Level, Need, Route, is_owner, is_repo_name};
 
 pub const HELPER_KEY: &str = "credential.https://github.com.helper";
+pub const GIST_HELPER_KEY: &str = "credential.https://gist.github.com.helper";
 pub const PATH_KEY: &str = "credential.https://github.com.useHttpPath";
 pub const PATH_MARK: &str = "inspan.setUseHttpPath";
 const HELPER_TAIL: &str = " github-app credential";
@@ -714,16 +715,83 @@ pub fn takes_a_probe(key: &str) -> bool {
     alias_words(key).is_some_and(|words| matches!(words.as_slice(), [name] if PROBES.contains(&name.as_str())))
 }
 
-async fn routed_args(real: &Path, args: &[String]) -> Result<Option<GhArgs>, String> {
+pub fn alias_target(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Option<Vec<String>> {
+    let found = find(commands, args)?;
+    if found.command.kind != GhKind::Alias {
+        return None;
+    }
+    expand_alias(&alias_expansion(commands, aliases, &found.command.path)?, &found.rest)
+}
+
+const ALIAS_HOPS: usize = 8;
+
+fn listed_alias(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Option<Vec<String>> {
+    let lead = args.iter().take_while(|a| !a.starts_with('-')).count();
+    let built_in = |words: &[String]| {
+        let path = canonical_words(commands, words);
+        commands.iter().any(|c| c.kind != GhKind::Alias && c.path == path)
+    };
+    let (taken, value) = aliases
+        .iter()
+        .filter(|(_, value)| !value.starts_with('!'))
+        .filter_map(|(key, value)| {
+            let words = alias_words(key)?;
+            (words.len() <= lead && words[..] == args[..words.len()] && !built_in(&words))
+                .then_some((words.len(), value))
+        })
+        .max_by_key(|(taken, _)| *taken)?;
+    expand_alias(value, &args[taken..])
+}
+
+pub fn alias_chain(args: &[String], commands: &[GhCommand], aliases: &[(String, String)]) -> Vec<Vec<String>> {
+    let mut chain: Vec<Vec<String>> = Vec::new();
+    while chain.len() < ALIAS_HOPS {
+        let current = chain.last().map_or(args, Vec::as_slice);
+        let Some(next) = alias_target(current, commands, aliases).or_else(|| listed_alias(current, commands, aliases))
+        else {
+            break;
+        };
+        chain.push(next);
+    }
+    chain
+}
+
+fn takes_no_refresh(commands: &[GhCommand]) -> bool {
+    commands.iter().any(|c| {
+        c.path.iter().eq(["auth", "status"].iter())
+            && c.flags.as_ref().is_some_and(|flags| flags.iter().any(|f| f.long == "no-refresh"))
+    })
+}
+
+struct Expanded {
+    no_refresh: bool,
+    aliases: Vec<Vec<String>>,
+    routed: Result<Option<GhArgs>, String>,
+}
+
+async fn routed_args(real: &Path, args: &[String]) -> Result<Expanded, String> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let aliases = gh_alias_list(&ask_gh(real, &["alias", "list"], deadline).await?)
         .ok_or("gh alias list printed a form the link cannot read")?;
     if let Some((key, _)) = aliases.iter().find(|(key, _)| takes_a_probe(key)) {
         return Err(format!("the gh alias {key:?} can take the place of gh alias or gh reference"));
     }
-    let commands = gh_reference(&ask_gh(real, &["reference"], deadline).await?)
-        .ok_or("gh reference printed a form the link cannot read")?;
-    Ok(gh_args(args, &commands, &aliases))
+    let commands = match ask_gh(real, &["reference"], deadline).await {
+        Ok(text) => gh_reference(&text).ok_or_else(|| "gh reference printed a form the link cannot read".to_string()),
+        Err(why) => Err(why),
+    };
+    let Ok(commands) = commands else {
+        return Ok(Expanded {
+            no_refresh: false,
+            aliases: alias_chain(args, &[], &aliases),
+            routed: commands.map(|_| None),
+        });
+    };
+    Ok(Expanded {
+        no_refresh: takes_no_refresh(&commands),
+        aliases: alias_chain(args, &commands, &aliases),
+        routed: Ok(gh_args(args, &commands, &aliases)),
+    })
 }
 
 fn opens_browser(args: &[String]) -> bool {
@@ -740,6 +808,180 @@ pub fn own_login_command(args: &[String]) -> bool {
             [command, ..] => !ROUTED_COMMANDS.contains(command),
             [] => false,
         }
+}
+
+const ACCOUNT_AUTH_COMMANDS: &[&str] = &["login", "logout", "refresh", "setup-git", "switch", "token"];
+
+fn shows_token(args: &[String]) -> bool {
+    args.iter().take_while(|a| *a != "--").any(|a| match a.strip_prefix("--") {
+        Some(long) => long == "show-token" || long.starts_with("show-token="),
+        None => a.strip_prefix('-').is_some_and(|shorts| shorts.chars().take_while(|&c| c != 'h').any(|c| c == 't')),
+    })
+}
+
+fn is_false(value: &str) -> bool {
+    matches!(value, "0" | "f" | "F" | "false" | "FALSE" | "False")
+}
+
+fn user_secret(args: &[String]) -> bool {
+    parse_flags(args, SECRET_FLAGS).map_or_else(
+        || {
+            args.iter()
+                .take_while(|a| *a != "--")
+                .any(|a| a == "--user" || a.strip_prefix("--user=").is_some_and(|v| !is_false(v)))
+        },
+        |parsed| parsed.has("user"),
+    )
+}
+
+const STATUS_VALUE_FLAGS: &[&str] = &["-h", "--hostname", "--jq", "--json", "--template"];
+
+pub fn no_refresh_at(args: &[String]) -> Option<usize> {
+    let status = |words: Vec<&str>| matches!(words.as_slice(), ["auth", "status", ..]);
+    if !status(positionals(args)) && !status(command_words(args)) {
+        return None;
+    }
+    let mut set = false;
+    let mut at = 0;
+    while at < args.len() {
+        let a = args[at].as_str();
+        match a.strip_prefix("--no-refresh") {
+            _ if a == "--" => break,
+            Some("") => set = true,
+            Some(v) if v.starts_with('=') => set = !is_false(&v[1..]),
+            _ if STATUS_VALUE_FLAGS.contains(&a) => at += 1,
+            _ => {}
+        }
+        at += 1;
+    }
+    (!set).then_some(at.min(args.len()))
+}
+
+const REPO_LIST_VALUE_FLAGS: &[&str] =
+    &["-q", "--jq", "--json", "-l", "--language", "-L", "--limit", "-t", "--template", "--topic", "--visibility"];
+
+fn repo_list_owners(args: &[String]) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        if a == "--" {
+            words.extend(rest.by_ref().map(String::as_str));
+        } else if REPO_LIST_VALUE_FLAGS.contains(&a.as_str()) {
+            rest.next();
+        } else if !a.starts_with('-') || a == "-" {
+            words.push(a.as_str());
+        }
+    }
+    words.into_iter().skip(2).collect()
+}
+
+fn config_key(args: &[String]) -> Option<&str> {
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        if a == "--" {
+            words.extend(rest.by_ref().map(String::as_str));
+        } else if a == "-h" || a == "--host" {
+            rest.next();
+        } else if !a.starts_with('-') {
+            words.push(a.as_str());
+        }
+    }
+    words.get(2).copied()
+}
+
+fn command_words(args: &[String]) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.strip_prefix("--") {
+            Some("") => break,
+            Some(long) if !long.contains('=') && !matches!(long, "help" | "version") => {
+                rest.next();
+            }
+            None if a.len() == 2 && a.starts_with('-') => {
+                rest.next();
+            }
+            None if !a.starts_with('-') => words.push(a.as_str()),
+            _ => {}
+        }
+    }
+    words
+}
+
+const GH_COMMANDS: &[&str] = &[
+    "agent",
+    "agent-task",
+    "agent-tasks",
+    "agents",
+    "alias",
+    "api",
+    "at",
+    "attestation",
+    "auth",
+    "browse",
+    "cache",
+    "codespace",
+    "completion",
+    "config",
+    "copilot",
+    "cs",
+    "discussion",
+    "event",
+    "ext",
+    "extension",
+    "extensions",
+    "gist",
+    "gpg-key",
+    "help",
+    "issue",
+    "label",
+    "licenses",
+    "org",
+    "pr",
+    "preview",
+    "project",
+    "release",
+    "repo",
+    "ruleset",
+    "run",
+    "search",
+    "secret",
+    "skill",
+    "ssh-key",
+    "status",
+    "variable",
+    "version",
+    "workflow",
+];
+
+fn unknown_command(args: &[String]) -> Option<String> {
+    [command_words(args).first().copied(), positionals(args).first().copied()]
+        .into_iter()
+        .flatten()
+        .find(|word| !GH_COMMANDS.contains(word))
+        .map(str::to_string)
+}
+
+pub fn refused_command(args: &[String]) -> Option<String> {
+    refused_in(&positionals(args), args).or_else(|| refused_in(&command_words(args), args))
+}
+
+fn refused_in(pos: &[&str], args: &[String]) -> Option<String> {
+    let refused = match pos {
+        ["auth", "status", ..] => shows_token(args),
+        ["config", "get", ..] => config_key(args) == Some("oauth_token"),
+        ["config", "set", ..] => matches!(config_key(args), Some("oauth_token" | "user")),
+        ["repo", "list" | "ls", ..] => repo_list_owners(args).iter().all(|o| o.is_empty()),
+        ["agent-task" | "agent-tasks" | "agent" | "agents", ..] => true,
+        ["secret", ..] => user_secret(args),
+        ["auth", "git-credential", op, ..] => !matches!(*op, "store" | "erase"),
+        ["auth", "git-credential"] => true,
+        ["auth", command, ..] => ACCOUNT_AUTH_COMMANDS.contains(command),
+        ["ssh-key" | "gpg-key" | "gist" | "codespace" | "cs", ..] => true,
+        _ => false,
+    };
+    refused.then(|| format!("gh {}", pos[..pos.len().min(2)].join(" ")))
 }
 
 type FlagSpec = (char, &'static str, bool);
@@ -857,6 +1099,13 @@ impl Parsed {
     fn has(&self, flag: &str) -> bool {
         self.switches.contains(&flag) || self.last(flag).is_some()
     }
+
+    fn switch(&mut self, flag: &'static str, value: Option<&str>) {
+        self.switches.retain(|f| *f != flag);
+        if !value.is_some_and(is_false) {
+            self.switches.push(flag);
+        }
+    }
 }
 
 fn parse_flags(args: &[String], table: &[FlagSpec]) -> Option<Parsed> {
@@ -870,7 +1119,7 @@ fn parse_flags(args: &[String], table: &[FlagSpec]) -> Option<Parsed> {
             let (name, inline) = long.split_once('=').map_or((long, None), |(n, v)| (n, Some(v)));
             let &(_, flag, takes_value) = table.iter().find(|f| f.1 == name)?;
             if !takes_value {
-                parsed.switches.push(flag);
+                parsed.switch(flag, inline);
                 continue;
             }
             let value = match inline {
@@ -890,8 +1139,9 @@ fn parse_flags(args: &[String], table: &[FlagSpec]) -> Option<Parsed> {
                     parsed.values.push((flag, value));
                     break;
                 }
-                parsed.switches.push(flag);
-                if tail.starts_with('=') {
+                let inline = tail.strip_prefix('=');
+                parsed.switch(flag, inline);
+                if inline.is_some() {
                     break;
                 }
             }
@@ -1904,17 +2154,59 @@ pub async fn run_gh() -> ExitCode {
     let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_string)).collect();
     let gh_config = read_gh_config();
     let gh_host = std::env::var("GH_HOST").ok();
-    let routed = match (text, &gh_config) {
-        (Some(text), Some(gh))
-            if github_app::agent_session()
-                && !github_app::token_in_env()
-                && gh.sends_to_github(gh_host.as_deref())
-                && !host_elsewhere(&text) =>
+    let agent = github_app::agent_session();
+    if agent {
+        let raw: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        if let Some(command) = refused_command(&raw) {
+            return refuse(&command);
+        }
+    }
+    let expanded = match &text {
+        Some(text) if agent => Some(routed_args(&real, text).await),
+        _ => None,
+    };
+    let unread = match &expanded {
+        Some(Err(why)) => Some(why.clone()),
+        None if agent => Some("its arguments are not UTF-8".to_string()),
+        _ => None,
+    };
+    if let Some(why) = unread {
+        let raw: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        if let Some(word) = unknown_command(&raw) {
+            eprintln!(
+                "inspan: in an agent session the gh link refuses `gh {word}`, which may be an alias it cannot read ({why}); run it from your own shell"
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+    if let Some(Ok(Expanded { aliases, routed, .. })) = &expanded
+        && let Some(command) = aliases
+            .iter()
+            .find_map(|a| refused_command(a))
+            .or_else(|| routed.as_ref().ok()?.as_ref().and_then(|g| refused_command(&g.view)))
+    {
+        return refuse(&command);
+    }
+    if let Some(Ok(Expanded { no_refresh: true, aliases, .. })) = &expanded {
+        let raw: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+        if let Some((status, at)) =
+            std::iter::once(&raw).chain(aliases).find_map(|a| no_refresh_at(a).map(|at| (a, at)))
         {
-            routed_args(&real, &text).await.unwrap_or_else(|why| {
-                eprintln!("{}", github_app::fallback_line(&why, "gh uses your own GitHub login"));
-                None
-            })
+            cmd = Command::new(&real);
+            cmd.args(&status[..at]).arg("--no-refresh").args(&status[at..]);
+        }
+    }
+    let routable = match (&text, &gh_config) {
+        (Some(text), Some(gh)) => {
+            !github_app::token_in_env() && gh.sends_to_github(gh_host.as_deref()) && !host_elsewhere(text)
+        }
+        _ => false,
+    };
+    let routed = match expanded {
+        Some(Ok(Expanded { routed: Ok(routed), .. })) if routable => routed,
+        Some(Ok(Expanded { routed: Err(why), .. }) | Err(why)) if routable => {
+            eprintln!("{}", github_app::fallback_line(&why, "gh uses your own GitHub login"));
+            None
         }
         _ => None,
     };
@@ -1969,6 +2261,13 @@ pub async fn run_gh() -> ExitCode {
     })
 }
 
+fn refuse(command: &str) -> ExitCode {
+    eprintln!(
+        "inspan: in an agent session the gh link refuses `{command}`, which would print or change your own GitHub login; run it from your own shell"
+    );
+    ExitCode::FAILURE
+}
+
 #[cfg(unix)]
 fn exec(mut cmd: Command) -> std::io::Result<ExitCode> {
     use std::os::unix::process::CommandExt;
@@ -2015,13 +2314,33 @@ fn git(args: &[&str]) -> Result<std::process::Output> {
     Command::new("git").args(args).stdin(std::process::Stdio::null()).output().context("running git")
 }
 
-fn global_all(key: &str) -> Result<Vec<String>> {
-    let out = git(&["config", "--global", "--get-all", key])?;
+fn global_raw(key: &str) -> Result<Vec<Vec<u8>>> {
+    let out = git(&["config", "--global", "-z", "--get-all", key])?;
     match out.status.code() {
-        Some(0) => Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect()),
+        Some(0) => {
+            let bytes = out.stdout.strip_suffix(b"\0").unwrap_or(&out.stdout);
+            Ok(bytes.split(|&b| b == 0).map(<[u8]>::to_vec).collect())
+        }
         Some(1) => Ok(Vec::new()),
         _ => bail!("git config --get-all {key} failed: {}", String::from_utf8_lossy(&out.stderr).trim()),
     }
+}
+
+fn global_all(key: &str) -> Result<Vec<String>> {
+    global_raw(key)?
+        .into_iter()
+        .map(String::from_utf8)
+        .collect::<Result<_, _>>()
+        .map_err(|_| anyhow::anyhow!("{key} holds a value that is not UTF-8, so inspan leaves it alone"))
+}
+
+fn unset_ours(key: &str) -> Result<bool> {
+    let ours: Vec<String> =
+        global_raw(key)?.into_iter().filter_map(|v| String::from_utf8(v).ok()).filter(|h| is_ours(h)).collect();
+    for helper in &ours {
+        set_global(&["--unset-all", "--fixed-value", key, helper])?;
+    }
+    Ok(!ours.is_empty())
 }
 
 fn set_global(args: &[&str]) -> Result<()> {
@@ -2034,12 +2353,41 @@ fn set_global(args: &[&str]) -> Result<()> {
     bail!("git {} failed: {}", all.join(" "), String::from_utf8_lossy(&out.stderr).trim())
 }
 
-fn write_helpers(helpers: &[String]) -> Result<()> {
-    set_global(&["--unset-all", HELPER_KEY])?;
+pub fn wired_gist_helpers(current: &[String], ours: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> = current.iter().filter(|h| !is_ours(h)).cloned().collect();
+    let reset = out.iter().rposition(|h| h.is_empty())?;
+    out.insert(reset + 1, ours.to_string());
+    Some(out)
+}
+
+fn write_helpers(key: &str, helpers: &[String]) -> Result<()> {
+    set_global(&["--unset-all", key])?;
     for h in helpers {
-        set_global(&["--add", HELPER_KEY, h])?;
+        set_global(&["--add", key, h])?;
     }
     Ok(())
+}
+
+fn wire_gist(ours: &str) -> Result<Option<String>> {
+    let current = match global_all(GIST_HELPER_KEY) {
+        Ok(current) => current,
+        Err(e) => return Ok(Some(format!("Left {GIST_HELPER_KEY} alone: {e:#}"))),
+    };
+    if current.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(match wired_gist_helpers(&current, ours) {
+        None => format!(
+            "Left {GIST_HELPER_KEY} alone: it has no empty entry, so agents' git may use your own login for gists"
+        ),
+        Some(wanted) if wanted == current => {
+            format!("git already asks inspan first for gist.github.com credentials ({GIST_HELPER_KEY})")
+        }
+        Some(wanted) => {
+            write_helpers(GIST_HELPER_KEY, &wanted)?;
+            format!("Added inspan as the first git credential helper for gist.github.com ({GIST_HELPER_KEY})")
+        }
+    }))
 }
 
 pub fn wire_git(exe: &Path) -> Result<Vec<String>> {
@@ -2052,9 +2400,10 @@ pub fn wire_git(exe: &Path) -> Result<Vec<String>> {
     if wanted == current {
         said.push(format!("git already asks inspan first for github.com credentials ({HELPER_KEY})"));
     } else {
-        write_helpers(&wanted)?;
+        write_helpers(HELPER_KEY, &wanted)?;
         said.push(format!("Added inspan as the first git credential helper for github.com ({HELPER_KEY})"));
     }
+    said.extend(wire_gist(&helper_value(exe))?);
     if global_all(PATH_KEY)?.last().map(String::as_str) != Some("true") {
         set_global(&[PATH_KEY, "true"])?;
         set_global(&[PATH_MARK, "true"])?;
@@ -2065,11 +2414,22 @@ pub fn wire_git(exe: &Path) -> Result<Vec<String>> {
 
 pub fn unwire_git() -> Result<Vec<String>> {
     let mut said = Vec::new();
-    let current = global_all(HELPER_KEY)?;
-    let kept: Vec<String> = current.iter().filter(|h| !is_ours(h)).cloned().collect();
-    if kept.len() != current.len() {
-        write_helpers(&kept)?;
-        said.push(format!("Removed inspan from {HELPER_KEY}"));
+    for key in [HELPER_KEY, GIST_HELPER_KEY] {
+        let current = match global_all(key) {
+            Ok(current) => current,
+            Err(e) => {
+                said.push(match unset_ours(key)? {
+                    true => format!("Removed inspan from {key}, leaving its other values as they were"),
+                    false => format!("Left {key} alone: {e:#}"),
+                });
+                continue;
+            }
+        };
+        let kept: Vec<String> = current.iter().filter(|h| !is_ours(h)).cloned().collect();
+        if kept.len() != current.len() {
+            write_helpers(key, &kept)?;
+            said.push(format!("Removed inspan from {key}"));
+        }
     }
     if global_all(PATH_MARK)?.last().map(String::as_str) == Some("true") {
         set_global(&["--unset-all", PATH_KEY])?;

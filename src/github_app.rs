@@ -22,6 +22,7 @@ pub const REFRESH_MARGIN: SignedDuration = SignedDuration::from_mins(5);
 pub const JWT_BACKDATE: SignedDuration = SignedDuration::from_secs(60);
 pub const JWT_AHEAD: SignedDuration = SignedDuration::from_secs(540);
 pub const GIT_USERNAME: &str = "x-access-token";
+pub const CREDENTIAL_QUIT: &str = "quit=true\n";
 pub const MISS_TTL: SignedDuration = SignedDuration::from_mins(15);
 pub const OPT_OUT_ENV: &str = "INSPAN_GITHUB_APP";
 pub const THREAD_ENV: &str = "T3CODE_THREAD_ID";
@@ -735,6 +736,11 @@ impl CredentialRequest {
             *slot = Some(value.to_string());
         }
         req
+    }
+
+    pub fn is_gist(&self) -> bool {
+        self.protocol.as_deref() == Some("https")
+            && self.host.as_deref().is_some_and(|h| h.eq_ignore_ascii_case("gist.github.com"))
     }
 
     pub fn is_github(&self) -> bool {
