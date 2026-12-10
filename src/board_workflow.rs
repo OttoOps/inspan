@@ -31,6 +31,8 @@ pub struct RepoOverrideBody {
     #[serde(deserialize_with = "present")]
     pub value: Value,
     pub rev: u64,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Value, D::Error> {
@@ -42,6 +44,8 @@ fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Value,
 pub struct RepoOverrideClearBody {
     pub repo: String,
     pub rev: u64,
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 #[derive(Debug)]
@@ -510,6 +514,7 @@ impl Wf {
         };
         let (rev, folders, raw, config_error, resolved, skills) = {
             let _g = self.config_lock.lock().await;
+            self.sync_workflow_rev_locked();
             let rev = self.models_rev.load(Ordering::Acquire);
             let folders = self.base_folders()?;
             let f = folders.clone();
@@ -679,7 +684,7 @@ impl Wf {
         &self,
         slot: &str,
         repo: &str,
-        rev: u64,
+        rev: (u64, Option<&str>),
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
         self.check_rev(rev)?;
@@ -706,6 +711,7 @@ impl Wf {
         };
         {
             let _g = self.config_lock.lock().await;
+            self.sync_workflow_rev_locked();
             self.check_rev(rev)?;
             self.repair_workflow_config_locked(|path, merged| {
                 let before = (!roots.is_empty()).then(|| merged.clone());
@@ -751,8 +757,8 @@ impl Wf {
         Ok(())
     }
 
-    fn check_rev(&self, rev: u64) -> Result<()> {
-        if self.models_rev.load(Ordering::Acquire) != rev {
+    fn check_rev(&self, (rev, session): (u64, Option<&str>)) -> Result<()> {
+        if self.models_rev.load(Ordering::Acquire) != rev || session.is_some_and(|s| s != self.models_session) {
             return Err(StaleRev.into());
         }
         Ok(())
@@ -761,7 +767,7 @@ impl Wf {
     pub async fn set_repo_override(&self, slot: &str, body: RepoOverrideBody) -> Result<Value> {
         check_slot(slot)?;
         let repo = repo_key(&body.repo)?;
-        self.check_rev(body.rev)?;
+        self.check_rev((body.rev, body.session.as_deref()))?;
         let checked: Result<RepoEdit> = async {
             Ok(match slot {
                 REVIEWER_SLOT => RepoEdit::Reviewer(self.reviewer_value(reviewer_bodies(body.value)?).await?),
@@ -782,11 +788,11 @@ impl Wf {
         let edit = match checked {
             Ok(edit) => edit,
             Err(e) => {
-                self.check_rev(body.rev)?;
+                self.check_rev((body.rev, body.session.as_deref()))?;
                 return Err(e);
             }
         };
-        self.edit_repo_override(slot, &repo, body.rev, |path, label, entry| {
+        self.edit_repo_override(slot, &repo, (body.rev, body.session.as_deref()), |path, label, entry| {
             set_in_entry(path, label, slot, edit, entry)
         })
         .await?;
@@ -796,8 +802,10 @@ impl Wf {
     pub async fn clear_repo_override(&self, slot: &str, body: RepoOverrideClearBody) -> Result<Value> {
         check_slot(slot)?;
         let repo = repo_key(&body.repo)?;
-        self.edit_repo_override(slot, &repo, body.rev, |path, label, entry| clear_in_entry(path, label, slot, entry))
-            .await?;
+        self.edit_repo_override(slot, &repo, (body.rev, body.session.as_deref()), |path, label, entry| {
+            clear_in_entry(path, label, slot, entry)
+        })
+        .await?;
         self.workflow_view().await
     }
 

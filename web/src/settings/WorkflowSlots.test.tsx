@@ -545,7 +545,7 @@ describe("WorkflowSlots", () => {
       await user.selectOptions(within(editor).getByRole("combobox", { name: "Pass to add" }), "deploy");
       await user.click(within(editor).getByRole("button", { name: "Add pass" }));
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenCalledWith("passes", "acme/gadgets", ["deploy"], 1);
+      expect(put).toHaveBeenCalledWith("passes", "acme/gadgets", ["deploy"], 1, "s1");
       await waitFor(() => expect(within(box).queryByRole("group", { name: "Add a repository override" })).toBeNull());
       expect(within(box).getByText("Saved the passes override for acme/gadgets.")).toBeInTheDocument();
       expect(rowOf(box, "acme/gadgets")).toHaveTextContent("deploy");
@@ -570,7 +570,7 @@ describe("WorkflowSlots", () => {
       expect(await within(editor).findByText(/skill ghost is not installed/)).toHaveAttribute("data-tone", "bad");
       expect(within(box).getByRole("group", { name: `Edit passes for ${LAB}` })).toBeInTheDocument();
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenLastCalledWith("passes", LAB, ["deploy"], 1);
+      expect(put).toHaveBeenLastCalledWith("passes", LAB, ["deploy"], 1, "s1");
       await waitFor(() => expect(within(box).queryByText(ERR)).toBeNull());
       expect(rowOf(box, LAB)).toHaveTextContent("deploy");
     });
@@ -584,7 +584,7 @@ describe("WorkflowSlots", () => {
       const box = expander("Passes");
       const before = read.mock.calls.length;
       await user.click(within(rowOf(box, "no-comments [user repo override]")).getByRole("button", { name: "Remove the override for Acme/Widgets" }));
-      expect(clear).toHaveBeenCalledWith("passes", "Acme/Widgets", 1);
+      expect(clear).toHaveBeenCalledWith("passes", "Acme/Widgets", 1, "s1");
       expect(await within(box).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
       await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
     });
@@ -613,7 +613,7 @@ describe("WorkflowSlots", () => {
       await user.clear(raw);
       await user.type(raw, "--fast");
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenCalledWith("reviewArgs", "Acme/Widgets", { skill: "code-review", args: "--fast" }, 1);
+      expect(put).toHaveBeenCalledWith("reviewArgs", "Acme/Widgets", { skill: "code-review", args: "--fast" }, 1, "s1");
     });
 
     it("saves with the revision the editor opened on, so a newer value is not overwritten unseen", async () => {
@@ -624,10 +624,10 @@ describe("WorkflowSlots", () => {
       const delivery = expander("Delivery");
       await user.click(within(delivery).getByRole("button", { name: "Add override" }));
       await user.click(within(delivery).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenLastCalledWith("delivery", "acme/gadgets", { mode: "merge" }, 1);
+      expect(put).toHaveBeenLastCalledWith("delivery", "acme/gadgets", { mode: "merge" }, 1, "s1");
       await waitFor(() => expect(within(delivery).queryByRole("group", { name: "Add a repository override" })).toBeNull());
       await user.click(within(passes).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 1);
+      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 1, "s1");
     });
 
     it("retries a conflicted save only against the revision it reloaded", async () => {
@@ -646,7 +646,7 @@ describe("WorkflowSlots", () => {
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
       expect(await within(editor).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
-      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 3);
+      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 3, "s1");
     });
 
     it("asks for the repository again when a conflict removed the saved key it was editing", async () => {

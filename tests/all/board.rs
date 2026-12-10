@@ -7048,6 +7048,16 @@ async fn board_repo_override_routes_refuse_a_bad_value_and_a_stale_revision() {
     assert_eq!(code, 409, "{body}");
     assert_eq!(read_workflow_config(&s.h), saved, "a stale revision writes nothing");
 
+    let outside = json!({"version": 1, "repos": {"acme/widgets": {"passes": ["unslop"]}}});
+    write_workflow_config(&s.h, outside.clone());
+    let (code, body) = put_override(&s, "passes", "acme/widgets", json!(["pr"]), rev).await;
+    assert_eq!(code, 409, "an edit made outside the board makes the revision stale: {body}");
+    let rev = rev_of(&s.get("/api/settings/workflow").await);
+    let body = json!({"repo": "acme/widgets", "value": ["pr"], "rev": rev, "session": "an earlier run"});
+    let r = s.put("/api/settings/workflow/repos/passes", body, Some(&s.csrf())).await;
+    assert_eq!(r.status().as_u16(), 409, "a revision from another service run is stale");
+    assert_eq!(read_workflow_config(&s.h), outside, "neither stale write lands");
+
     write_workflow_config(&s.h, json!({"version": 1, "repos": {"acme/widgets": {"passes": "pr", "review": "pr"}}}));
     let view = s.get("/api/settings/workflow").await;
     let errors = &view["userRepos"][0]["errors"];
