@@ -1145,6 +1145,37 @@ describe("board store", () => {
       expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: step 3", "widgets#12 answered: step 2", "widgets#12 answered: step 1"]);
     });
 
+    it("counts a repeat only against the newest notice still shown", async () => {
+      const { store, sources } = await live();
+      const cards = Array.from({ length: 3 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));
+      sources.last().emit("state", boardState({ rev: 2, cards }));
+      void store.answerCard(cards[0]!, "merge");
+      await vi.advanceTimersByTimeAsync(5000);
+      const [merge] = store.getState().notices;
+      store.holdNotice(merge!.id, true);
+      void store.answerCard(cards[1]!, "hold");
+      await vi.advanceTimersByTimeAsync(5000);
+      store.dismissNotice(store.getState().notices[0]!.id);
+      void store.answerCard(cards[2]!, "hold");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: hold", "widgets#12 answered: merge"]);
+    });
+
+    it("keeps a held done notice when a fourth one arrives and drops the oldest free one", async () => {
+      const { store, sources } = await live();
+      const cards = Array.from({ length: 4 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));
+      sources.last().emit("state", boardState({ rev: 2, cards }));
+      void store.answerCard(cards[0]!, "step 0");
+      await vi.advanceTimersByTimeAsync(5000);
+      store.holdNotice(store.getState().notices[0]!.id, true);
+      for (const [i, c] of cards.slice(1).entries()) {
+        void store.answerCard(c, `step ${i + 1}`);
+        await vi.advanceTimersByTimeAsync(1100);
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: step 3", "widgets#12 answered: step 2", "widgets#12 answered: step 0"]);
+    });
+
     it("keeps the latest success notice when a failure follows it", async () => {
       const answer = vi.fn<BoardApi["answerCard"]>(async () => ({ ok: true }));
       const { store, sources } = await live({ answerCard: answer });

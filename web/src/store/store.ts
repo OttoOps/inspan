@@ -363,7 +363,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   let noticeSeq = 0;
   const fading = new Map<number, ReturnType<typeof setTimeout>>();
   const holding = new Set<number>();
-  let lastDone = { text: "", times: 0 };
+  let lastDone = { id: 0, text: "", times: 0 };
 
   function sendsNow(): CardSend[] {
     const live = undo.entries().flatMap((entry): CardSend[] => {
@@ -381,16 +381,18 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       return;
     }
     const newest = state.notices.find((n) => n.tone === "done");
-    const again = newest !== undefined && lastDone.text === text;
+    const again = newest !== undefined && newest.id === lastDone.id && lastDone.text === text;
     const id = again ? newest.id : ++noticeSeq;
-    lastDone = { text, times: again ? lastDone.times + 1 : 1 };
+    lastDone = { id, text, times: again ? lastDone.times + 1 : 1 };
     const said = lastDone.times > 1 ? `${text} (${lastDone.times})` : text;
     const done = [{ id, tone, text: said, lead, seq: ++noticeSeq }, ...state.notices.filter((n) => n.tone === "done" && n.id !== id)];
-    for (const old of done.slice(DONE_NOTICES_SHOWN)) {
-      stopFade(old.id);
-      holding.delete(old.id);
+    while (done.length > DONE_NOTICES_SHOWN) {
+      const free = done.findLastIndex((n) => !holding.has(n.id));
+      const [old] = done.splice(free < 0 ? -1 : free, 1);
+      stopFade(old!.id);
+      holding.delete(old!.id);
     }
-    set({ notices: [...done.slice(0, DONE_NOTICES_SHOWN), ...state.notices.filter((n) => n.tone === "fail")] });
+    set({ notices: [...done, ...state.notices.filter((n) => n.tone === "fail")] });
     if (!holding.has(id)) fadeLater(id);
   }
 

@@ -9,6 +9,41 @@ export const GUARD_MS = 400;
 export const MOVE_MS = 200;
 
 const POPUP = 'dialog, [role="dialog"], [role="menu"]';
+const OVERLAY = ".done-dock";
+
+function useHover(): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElement>) => void] {
+  const [pointer, setPointer] = useState(false);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  const set = useCallback((v: boolean) => {
+    stop.current?.();
+    setPointer(v);
+  }, []);
+  const leave = useCallback(
+    (e: PointerEvent<HTMLElement>) => {
+      const el = e.currentTarget;
+      if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest(OVERLAY))) return set(false);
+      const move = (m: globalThis.PointerEvent) => {
+        const r = el.getBoundingClientRect();
+        if (m.clientX >= r.left && m.clientX < r.right && m.clientY >= r.top && m.clientY < r.bottom) return;
+        set(false);
+      };
+      const out = (o: globalThis.PointerEvent) => {
+        if (o.relatedTarget === null) set(false);
+      };
+      stop.current?.();
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerout", out);
+      stop.current = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerout", out);
+        stop.current = null;
+      };
+    },
+    [set],
+  );
+  return [pointer, set, leave];
+}
 
 function clipped(el: HTMLElement): boolean {
   const top = el.getBoundingClientRect().top;
@@ -24,7 +59,7 @@ export interface LiveEdge<T extends HTMLElement> {
   el: () => T | null;
   props: {
     onPointerEnter: () => void;
-    onPointerLeave: () => void;
+    onPointerLeave: (e: PointerEvent<T>) => void;
     onFocus: () => void;
     onBlur: (e: FocusEvent<T>) => void;
   };
@@ -33,7 +68,7 @@ export interface LiveEdge<T extends HTMLElement> {
 
 export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
   const node = useRef<T | null>(null);
-  const [pointer, setPointer] = useState(false);
+  const [pointer, setPointer, leave] = useHover();
   const [focus, setFocus] = useState(false);
   const [atTop, setAtTop] = useState(true);
   const [past, setPast] = useState(false);
@@ -80,7 +115,7 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
     el: () => node.current,
     props: {
       onPointerEnter: () => setPointer(true),
-      onPointerLeave: () => setPointer(false),
+      onPointerLeave: leave,
       onFocus: () => setFocus(true),
       onBlur: (e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocus(false);
@@ -106,7 +141,7 @@ const popup = (t: EventTarget | null) => t instanceof Element && !!t.closest(POP
 export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean): PaneHold<P, L> {
   const edge = useLiveEdge<L>();
   const node = useRef<P | null>(null);
-  const [pointer, setPointer] = useState(false);
+  const [pointer, setPointer, leave] = useHover();
   const [focus, setFocus] = useState(false);
   const [touchUntil, setTouchUntil] = useState(0);
   const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
@@ -177,7 +212,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
       ref,
       onPointerEnter: (e) => (e.pointerType === "touch" ? touch() : setPointer(true)),
       onPointerLeave: (e) => {
-        if (e.pointerType !== "touch") setPointer(false);
+        if (e.pointerType !== "touch") leave(e);
       },
       onPointerDown: (e) => {
         if (e.pointerType === "touch" || e.pointerType === "pen") touch();

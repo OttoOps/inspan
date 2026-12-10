@@ -59,6 +59,8 @@ function DoneToast({ notice, onDismiss, onActivity }: { notice: Notice; onDismis
   );
 }
 
+const BARS = ".app > .top, .app > .tele, .phone-bar";
+
 const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : !el.closest("[hidden]")) ? el : null);
 
 export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
@@ -66,20 +68,27 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
   const done = useBoard((s) => s.notices).filter((n) => n.tone === "done");
   const dock = useRef<HTMLDivElement>(null);
   const showing = done.length > 0;
-  useLayoutEffect(() => {
+  const stack = done.map((n) => n.seq).join();
+  const place = () => {
     const el = dock.current;
     if (!el) return;
-    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele")];
-    const place = () => el.style.setProperty("--done-dock-top", `${Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)))}px`);
-    place();
-    const watch = new ResizeObserver(place);
-    for (const b of bars) watch.observe(b);
+    const bars = [...document.querySelectorAll<HTMLElement>(BARS)];
+    const top = Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)));
+    el.style.setProperty("--done-dock-top", `${top}px`);
+    el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);
+  };
+  useLayoutEffect(place, [stack]);
+  useLayoutEffect(() => {
+    if (!showing) return;
+    const watch = new ResizeObserver(() => place());
+    for (const b of document.querySelectorAll<HTMLElement>(BARS)) watch.observe(b);
+    for (const t of dock.current?.children ?? []) watch.observe(t);
     window.addEventListener("resize", place);
     return () => {
       watch.disconnect();
       window.removeEventListener("resize", place);
     };
-  }, [showing]);
+  }, [showing, stack]);
   if (!showing) return null;
   const dismiss = (btn: HTMLButtonElement, id: number, pointer: boolean) => {
     const next =
