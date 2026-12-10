@@ -1782,8 +1782,12 @@ describe("Needs you pane", () => {
       await emit(boardState({ rev: 2, cards: [escalate({ ...failed, failedRuns: 1, ended: "cancelled", recovered: true }, { options: ["Open thread", "Nudge again", "Close link", "Dismiss"] })] }));
       expect(within(c).getByText("Last run cancelled · Idle 30m · 1 nudge unanswered")).toBeInTheDocument();
       expect(within(c).getByRole("button", { name: "Dismiss, reply to c1 widgets#12" })).toBeInTheDocument();
-      await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
-      expect(screen.getByRole("menuitem", { name: "Dismiss c1 widgets#12" })).toBeInTheDocument();
+      const more = within(c).getByRole("button", { name: "More for c1 widgets#12" });
+      await user.click(more);
+      act(() => screen.getByRole("menuitem", { name: "Dismiss c1 widgets#12" }).focus());
+      await emit(boardState({ rev: 3, cards: [escalate({ ...failed, failedRuns: 1, ended: "cancelled", recovered: false })] }));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(more).toHaveFocus();
     });
 
     it("drops Open thread while T3 has no link for the thread, keeping each answer's number", async () => {

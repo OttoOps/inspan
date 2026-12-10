@@ -155,6 +155,13 @@ function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; on
     if (had) btn.current?.focus({ preventScroll: true });
   };
 
+  const shape = items.map((it) => it.key).join(" ");
+  useLayoutEffect(() => {
+    if (!open || document.activeElement !== document.body) return;
+    setOpen(false);
+    btn.current?.focus({ preventScroll: true });
+  }, [shape]);
+
   useEffect(() => {
     const body = btn.current?.closest(".pane-body");
     if (!open || !body || typeof ResizeObserver === "undefined") return;
