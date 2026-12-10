@@ -609,6 +609,23 @@ the Themes button reaches it. **Compact rows**, under [This
 browser](#this-browser) in Settings, switches the rows between comfortable and
 compact.
 
+The button under the list edits the highlighted theme by hand: **Customize**
+for Default or a built-in, which saves a copy under a new name and never
+changes the built-in, and **Edit** for a theme saved to the board, which saves
+over it. The editor sets the theme's name, its canvas and accent, and any
+single color role by hand, for the mode its **Editing** row names, with a
+color swatch and a hex field for each. The page shows the draft as it changes.
+Each change runs the board's contrast and signal checks, and a failing one is
+listed under the fields with its mode, role, the pair it was measured on and
+the ratio it reached, and Save stays disabled until none is left. A refusal
+from the service shows the same way. Save stores the theme and applies it to
+the modes the Theme for row names, with a notice whose Undo restores the
+previous pick and, for an edited theme, its earlier colors. Escape or Cancel
+puts the page back without saving. Export downloads the draft as its theme
+file, made in the page. Delete removes a saved theme, with Undo in its notice;
+the service refuses to delete the board's picked theme, and the editor shows
+why.
+
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. The text labels button
 puts each such control's name beside its icon, and this browser remembers the
