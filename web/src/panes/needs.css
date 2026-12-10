@@ -139,6 +139,7 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 .nc-act { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; }
 .nc-opts { display: flex; flex: 0 1 auto; gap: 8px; min-width: 0; }
+.nc-opts > .nc-cap { max-width: min(100%, var(--nc-cap, 100%)); }
 .nc-act .nc-over { display: none; }
 .nc-act.nc-measure .nc-over { display: inline-flex; }
 .nc-act.nc-measure .nc-opts > * { flex: none; max-width: none; }
