@@ -63,6 +63,7 @@ export const STREAM_SILENCE_MS = 55000;
 export const ISSUE_LAND_MS = 5000;
 export const LAYOUTS_RETRY_MS = 5000;
 export const DONE_NOTICE_MS = 5000;
+export const DONE_NOTICES_SHOWN = 3;
 export const LAYOUTS_RETRIES = 4;
 export const FLOW_POLL_MS = 60000;
 export const MODELS_RETRY_MS = 30000;
@@ -379,11 +380,17 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       set({ notices: [{ id: ++noticeSeq, tone, text }, ...state.notices] });
       return;
     }
-    const shown = state.notices.find((n) => n.tone === "done");
-    const id = shown?.id ?? ++noticeSeq;
-    lastDone = { text, times: shown && lastDone.text === text ? lastDone.times + 1 : 1 };
+    const newest = state.notices.find((n) => n.tone === "done");
+    const again = newest !== undefined && lastDone.text === text;
+    const id = again ? newest.id : ++noticeSeq;
+    lastDone = { text, times: again ? lastDone.times + 1 : 1 };
     const said = lastDone.times > 1 ? `${text} (${lastDone.times})` : text;
-    set({ notices: [{ id, tone, text: said, lead, seq: ++noticeSeq }, ...state.notices.filter((n) => n.tone === "fail")] });
+    const done = [{ id, tone, text: said, lead, seq: ++noticeSeq }, ...state.notices.filter((n) => n.tone === "done" && n.id !== id)];
+    for (const old of done.slice(DONE_NOTICES_SHOWN)) {
+      stopFade(old.id);
+      holding.delete(old.id);
+    }
+    set({ notices: [...done.slice(0, DONE_NOTICES_SHOWN), ...state.notices.filter((n) => n.tone === "fail")] });
     if (!holding.has(id)) fadeLater(id);
   }
 

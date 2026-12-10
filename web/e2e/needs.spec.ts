@@ -704,15 +704,31 @@ async function apart(page: Page, toast: Locator, other: Locator) {
 async function docked(page: Page, toast: Locator) {
   await expect(needsPane(page).locator(".nc-toast")).toHaveCount(0);
   expect(await toast.evaluate((el) => getComputedStyle(el.parentElement!).position)).toBe("fixed");
-  const box = await toast.boundingBox();
+  await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const box = (await toast.boundingBox())!;
   const view = page.viewportSize()!;
-  expect(box).toBeTruthy();
-  expect(box!.width).toBeLessThanOrEqual(460);
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(view.width);
-  expect(Math.abs(box!.x + box!.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(view.height);
-  expect(box!.y + box!.height).toBeGreaterThanOrEqual(view.height - 40);
+  const { bar, hit } = await toast.evaluate((el) => {
+    const t = el.getBoundingClientRect();
+    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele")];
+    const controls = bars.flatMap((b) => [...b.querySelectorAll<HTMLElement>("button, a, [role=tab], input")]);
+    const hit = controls
+      .map((c) => [c, c.getBoundingClientRect()] as const)
+      .filter(([, r]) => r.width > 0 && r.height > 0 && r.left < t.right && t.left < r.right && r.top < t.bottom && t.top < r.bottom)
+      .map(([c]) => c.getAttribute("aria-label") ?? c.textContent);
+    return { bar: Math.max(...bars.map((b) => b.getBoundingClientRect().bottom)), hit };
+  });
+  expect(hit).toEqual([]);
+  expect(box.y).toBeGreaterThanOrEqual(bar);
+  expect(box.y - bar).toBeLessThanOrEqual(16);
+  expect(box.width).toBeLessThanOrEqual(400);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+  if (view.width <= 640) {
+    expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
+    expect(box.width).toBeGreaterThanOrEqual(view.width - 33);
+  } else {
+    expect(view.width - (box.x + box.width)).toBeLessThanOrEqual(24);
+  }
 }
 
 async function opaqueInEveryTheme(page: Page, toast: Locator) {
@@ -740,7 +756,7 @@ async function opaqueInEveryTheme(page: Page, toast: Locator) {
   }, root);
 }
 
-test("floats a done notice over the board at the screen foot, opaque, then fades it, without moving a card", async ({ page }) => {
+test("floats a done notice below the top bar, opaque, then fades it, without moving a card", async ({ page }) => {
   const cards = gateCards(4);
   cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`) };
   await serveCards(page, cards);
@@ -909,7 +925,7 @@ test("moves focus to Expand Needs you when a done notice is dismissed under a co
   await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
   const toast = page.locator(".nc-toast");
   await expect(toast).toBeVisible({ timeout: 8000 });
-  await page.getByRole("button", { name: "Collapse Needs you" }).click();
+  await page.getByRole("button", { name: "Collapse Needs you" }).press("Enter");
   const dismiss = toast.getByRole("button", { name: "Dismiss this notice" });
   await dismiss.focus();
   await dismiss.press("Enter");
@@ -1385,7 +1401,7 @@ const toBottom = (page: Page) =>
         }),
     );
 
-test("keeps cards still when a shorter confirmation replaces a done notice", async ({ page }) => {
+test("keeps cards still when a second confirmation stacks above a done notice", async ({ page }) => {
   const cards = gateCards(4);
   cards[3] = { ...cards[3]!, options: ["Hold the deploy until the canary has run in both regions for a full day and the error budget recovers", "hold"] };
   await serveQuick(page, cards);
@@ -1393,14 +1409,18 @@ test("keeps cards still when a shorter confirmation replaces a done notice", asy
   await card(page, "c3").getByRole("button", { name: /^Hold the deploy .*, reply to c3/ }).click();
   const toast = page.locator(".nc-toast");
   await expect(toast).toHaveText(/widgets#13 answered: Hold the deploy/, { timeout: 8000 });
-  const before = (await toast.boundingBox())!.height;
+  await toast.hover();
+  const first = (await toast.boundingBox())!;
 
   await card(page, "c2").getByRole("button", { name: "merge, reply to c2 widgets#12" }).evaluate((el) => (el as HTMLButtonElement).click());
   await toBottom(page);
   const tops = () => tiles.evaluateAll((els) => els.slice(0, 3).map((el) => Math.round(el.getBoundingClientRect().top)));
   const held = await tops();
-  await expect(toast).toHaveText(/widgets#12 answered: merge/, { timeout: 8000 });
-  expect((await toast.boundingBox())!.height).toBeLessThan(before);
+  await expect(toast).toHaveText([/widgets#12 answered: merge/, /widgets#13 answered: Hold the deploy/], { timeout: 8000 });
+  const [top, below] = await Promise.all([toast.first().boundingBox(), toast.last().boundingBox()]);
+  expect(Math.round(top!.y)).toBe(Math.round(first.y));
+  expect(below!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+  await docked(page, toast.first());
   expect(await tops()).toEqual(held);
 });
 
@@ -1544,7 +1564,7 @@ test("floats a done notice clear of the all-clear message, and keeps it when Nee
   await opaqueInEveryTheme(page, toast);
 
   if (isMobile) return;
-  await page.getByRole("button", { name: "Collapse Needs you" }).click();
+  await page.getByRole("button", { name: "Collapse Needs you" }).press("Enter");
   await expect(toast).toBeVisible();
   await docked(page, toast);
 });

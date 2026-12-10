@@ -1118,20 +1118,20 @@ describe("Needs you pane", () => {
     expect(again).not.toBe(first);
   });
 
-  it("updates a held done notice in place, keeping focus in it, when another reply lands", async () => {
+  it("stacks a new done notice above a held one, keeping focus in the held one", async () => {
     const { user } = await mount(boardState({ cards: [card(), card({ id: "c2", token: "t2", label: "widgets#13", at: "2026-12-01T10:10:00Z" })] }));
-    const toast = () => document.querySelector<HTMLElement>(".nc-toast");
+    const toasts = () => [...document.querySelectorAll<HTMLElement>(".nc-toast")];
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
-    await tick(1000);
-    await user.click(screen.getByRole("button", { name: "hold, reply to c2 widgets#13" }));
-    await tick(4500);
-    const link = within(toast()!).getByRole("link", { name: "Activity & Settled" });
+    await tick(5000);
+    const link = within(toasts()[0]!).getByRole("link", { name: "Activity & Settled" });
     act(() => link.focus());
-    await tick(1000);
-    expect(toast()).toHaveTextContent("widgets#13 answered: hold");
+    await user.click(screen.getByRole("button", { name: "hold, reply to c2 widgets#13" }));
+    act(() => link.focus());
+    await tick(5000);
+    expect(toasts().map((t) => t.querySelector(".nc-alert-text")?.textContent)).toEqual(["widgets#13 answered: hold", "widgets#12 answered: merge"]);
     expect(link).toHaveFocus();
     await tick(20000);
-    expect(toast()).toBeVisible();
+    expect(toasts().map((t) => t.querySelector(".nc-alert-text")?.textContent)).toEqual(["widgets#12 answered: merge"]);
   });
 
   it("holds a done notice while the pointer is over it and fades it five seconds after the pointer leaves", async () => {
