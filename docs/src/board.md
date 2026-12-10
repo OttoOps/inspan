@@ -606,7 +606,9 @@ other mode's theme as the board stores it, even when another browser changed
 it since this picker opened. Each apply shows a notice with Undo, which
 restores the previous pick for the modes the apply changed, a separate light
 and dark pick included; Tab from
-the Themes button reaches it. **Compact rows**, under [This
+the Themes button reaches it. **Import a theme…** at the foot of the picker
+opens [Themes](#themes) in Settings with the Open VSX search box focused.
+**Compact rows**, under [This
 browser](#this-browser) in Settings, switches the rows between comfortable and
 compact.
 
@@ -864,6 +866,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
+| Themes | Theme import into the board's library, described [below](#themes) |
 | Flow | Launch mode, `maxTickets`, the ticket cap `maxTicketsTotal`, the execution slots `maxActiveWork`, repository discovery (`repos`, `includeRepos`, `excludeRepos`), queue opt-in filter (`optIn.label`, `optIn.milestone`), and `serializeFileConflicts` |
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
@@ -1071,8 +1074,62 @@ this control existed (the `t3board.layout` key) shows as this browser's pick,
 and Board default clears it.
 
 A remote board without access to the settings file still gets this group: its
-gear opens Settings with the model pickers and **This browser** below them, so
-every browser that can open the board can set its own mode, density and layout.
+gear opens Settings with the model pickers, **This browser** and
+[Themes](#themes) below them, so every browser that can open the board can set
+its own mode, density and layout.
+
+### Themes
+
+**Themes** in Settings imports a theme into the board's library. The theme
+picker's **Import a theme…** opens it too. Like a pick, an imported theme is
+saved on the board for every browser, and nothing here touches `config.json`
+or **Save settings**.
+
+- **Open VSX.** Type in the search box to search Open VSX through the service,
+  as the [Open VSX routes](#http-routes) describe. Each result shows its id,
+  license and how many palettes it ships, with **Install**. Install saves
+  nothing. An extension with one palette opens the **Preview** below. An
+  extension with several lists them with a small preview of each: pointing at
+  one, or moving focus to it, shows it on the whole page, and a click opens it
+  in the Preview, whose **Back** returns to the list. A refused install says why: a
+  license off the allowlist, an extension or version Open VSX does not have, an
+  answer the service cannot use, or a timeout. Closing Settings during an
+  install drops it.
+- **From a file.** Drop a file on the panel, use **Choose a file…**, or paste
+  into the text box: a VS Code theme (JSON with comments), a base16 or base24
+  scheme, a T3 Code theme, or a board theme file. Files over 256 KiB are
+  refused before they are read.
+
+A file, a paste or a one-palette extension opens a **Preview**. The whole page shows the theme in its
+current mode, and two small previews show its light and dark halves. The name
+can be changed, and a list says what the import changed to fit the board, such
+as a color moved in lightness to pass the contrast rules or a source color the
+board kept its own color for. Nothing is saved until **Save and apply**. When
+the library already holds a theme of the same name, ignoring case, the preview
+says so and offers **Replace and apply**, which saves over that theme, and
+**Keep both and apply**, which saves this one as the next free name, such as
+"Dracula 2". Renaming it to a free name brings back **Save and apply**. An
+import that cannot pass the board's checks lists each problem by the source
+field it came from, such as `colors["editor.background"]`, and saves nothing.
+
+A save never overwrites a theme the panel has not seen. A new theme is saved
+only if its id is still free, and a replace only if the theme has the version
+the panel loaded. When another browser got there first, the
+panel saves nothing, reloads the library and says so, and the preview shows the
+clash as it now stands. When that reload fails, the preview offers **Retry** and
+saves nothing until the library loads. The panel sends `If-None-Match: *` for a
+new theme and the clashing theme's `version` in `If-Match` for a replace, as
+the [theme routes](#http-routes) describe. Closing Settings while
+a save is under way keeps the save but does not apply it. Replacing the theme
+the board already shows changes the board's colors as soon as it is saved,
+whether or not it is applied after.
+
+An applied theme sets the pick for both modes, and the panel shows a notice
+with **Undo**, which restores the previous pick. Undo leaves a new imported
+theme in the library. After **Replace and apply**, Undo also saves the replaced
+theme back, unless it changed again since the import replaced it; then Undo
+says so and changes nothing. When the replaced theme is saved but the apply
+fails, Undo still puts the replaced theme back.
 
 ## Updates
 

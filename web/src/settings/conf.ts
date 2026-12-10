@@ -11,6 +11,7 @@ export const CONF_SECTIONS = [
   ["pools", "Pools"],
   ["board", "Board"],
   ["browser", "This browser"],
+  ["themes", "Themes"],
   ["flow", "Flow"],
   ["links", "Workflow links"],
   ["runtime", "Runtime"],

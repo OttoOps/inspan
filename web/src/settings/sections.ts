@@ -693,7 +693,7 @@ function pools(m: ConfModel): Item[] {
 }
 
 export function buildSection(m: ConfModel, sec: Section): Item[] {
-  if (sec === "workflow" || sec === "browser" || !m.draft) return [];
+  if (sec === "workflow" || sec === "browser" || sec === "themes" || !m.draft) return [];
   switch (sec) {
     case "launches":
       return launches(m);

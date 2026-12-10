@@ -1,10 +1,12 @@
 import { createContext, useContext } from "react";
+import type { OpenVsxClient, ThemeClient } from "../api/themes";
 import type { Prefs, PrefsPatch } from "./prefs";
 
 export interface PrefsControl {
   prefs: Prefs;
   setPrefs: (patch: PrefsPatch) => void;
   openThemes?: () => void;
+  themeClients?: { themes: ThemeClient; openVsx: OpenVsxClient };
 }
 
 export const PrefsContext = createContext<PrefsControl | null>(null);

@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ModelSlot } from "../api/board";
 import { isApiError } from "../api/errors";
 import { useBoard, useBoardStore } from "../store/react";
+import type { Section } from "./conf";
 
 export type SettingsAccess = "unknown" | "full" | "models";
 
@@ -10,7 +11,9 @@ export interface SettingsControl {
   readonly picker: ModelSlot | null;
   readonly access: SettingsAccess;
   readonly opener: HTMLElement | null;
-  show(picker?: ModelSlot | null, from?: HTMLElement | null): void;
+  readonly section: Section | null;
+  readonly sectionSeq: number;
+  show(picker?: ModelSlot | null, from?: HTMLElement | null, section?: Section | null): void;
   close(): void;
 }
 
@@ -31,6 +34,7 @@ export function SettingsProvider({ loopback, children }: { loopback: boolean; ch
   const live = useBoard((s) => s.connection === "live");
   const [open, setOpen] = useState(false);
   const [picker, setPicker] = useState<ModelSlot | null>(null);
+  const [section, setSection] = useState<{ sec: Section | null; seq: number }>({ sec: null, seq: 0 });
   const [access, setAccess] = useState<SettingsAccess>(loopback ? "full" : "unknown");
   const opener = useRef<HTMLElement | null>(null);
 
@@ -72,12 +76,16 @@ export function SettingsProvider({ loopback, children }: { loopback: boolean; ch
     [],
   );
 
-  const show = useCallback((p: ModelSlot | null = null, from: HTMLElement | null = null) => {
-    ask();
-    opener.current = from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    setPicker(p);
-    setOpen(true);
-  }, [ask]);
+  const show = useCallback(
+    (p: ModelSlot | null = null, from: HTMLElement | null = null, sec: Section | null = null) => {
+      ask();
+      opener.current = from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      setPicker(p);
+      setSection((was) => ({ sec, seq: sec ? was.seq + 1 : was.seq }));
+      setOpen(true);
+    },
+    [ask],
+  );
 
   const close = useCallback(() => {
     setOpen(false);
@@ -87,8 +95,8 @@ export function SettingsProvider({ loopback, children }: { loopback: boolean; ch
   }, []);
 
   const value = useMemo<SettingsControl>(
-    () => ({ open, picker, access, opener: opener.current, show, close }),
-    [open, picker, access, show, close],
+    () => ({ open, picker, access, opener: opener.current, section: section.sec, sectionSeq: section.seq, show, close }),
+    [open, picker, access, section, show, close],
   );
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }

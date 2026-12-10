@@ -4,7 +4,7 @@ import { createBoardApi } from "./api/board";
 import { isLoopbackHost, readCsrfToken } from "./api/csrf";
 import { createHttpClient } from "./api/http";
 import { createLayoutClient } from "./api/layouts";
-import { createThemeClient } from "./api/themes";
+import { createOpenVsxClient, createThemeClient } from "./api/themes";
 import { App, Workbench } from "./shell/App";
 import { initialView } from "./shell/views";
 import { browserEventSource } from "./store/eventSource";
@@ -43,7 +43,7 @@ if (initialView(storage) === "dispatch") Workbench.preload().catch(() => undefin
 createRoot(root).render(
   <StrictMode>
     <BoardStoreProvider store={store}>
-      <App initialPrefs={loadPrefs(storage, serverSkin())} storage={storage} themes={createThemeClient(http)} />
+      <App initialPrefs={loadPrefs(storage, serverSkin())} storage={storage} themes={createThemeClient(http)} openVsx={createOpenVsxClient(http)} />
     </BoardStoreProvider>
   </StrictMode>,
 );

@@ -1,0 +1,68 @@
+.ti { display: grid; gap: var(--sp-md); min-width: 0; }
+.ti h4 { margin: 0; font: 600 13px/18px var(--sans); color: var(--fg); }
+.ti h4:focus { outline: none; }
+.ti h4:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ti-source, .ti-result { display: grid; gap: var(--sp-sm); min-width: 0; }
+.ti-result {
+  padding: var(--sp-md); border: 1px solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.ti-result.is-fail { border-color: var(--red-bd); }
+.ti-status {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm);
+  margin: 0; color: var(--fg); font-size: 13px; line-height: 18px;
+}
+.ti-status.is-fail { color: var(--red-text); }
+.ti-problems { margin: 0; padding-left: 18px; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.ti-result.is-fail .ti-problems { color: var(--red-text); }
+.ti-clash { margin: 0; font-size: 13px; line-height: 18px; color: var(--fg); }
+.ti-notes summary { cursor: pointer; color: var(--fg-2); font-size: 13px; }
+.ti-acts { display: flex; flex-wrap: wrap; gap: var(--sp-sm); }
+.ti-acts .pbtn:disabled, .ti .pbtn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ti-field { display: grid; gap: 4px; font-size: 13px; color: var(--fg-2); }
+.ti-input, .ti-paste {
+  width: 100%; min-width: 0; background: var(--bg); color: var(--fg);
+  border: 1px solid var(--border-strong); border-radius: 6px; padding: 4px 8px;
+  font-size: 14px; line-height: 20px;
+}
+.ti-input { height: 32px; }
+.ti-paste { display: block; resize: vertical; font: 12.5px/18px var(--mono); }
+.ti-input:focus, .ti-paste:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.ti-paste::placeholder { color: var(--fg-3); opacity: 1; }
+.ti-wires { display: flex; gap: var(--sp-md); }
+.ti-wire { display: grid; justify-items: center; gap: 4px; color: var(--fg-2); font-size: 12px; }
+.ti-wire .tp-wire { width: 112px; height: 72px; grid-template-rows: 12px 1fr; }
+.ti-search { width: 100%; }
+.ti-found, .ti-palettes { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ti-ext {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+}
+.ti-icon { width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--surface-receded); object-fit: contain; }
+.ti-ext-text { display: grid; min-width: 0; gap: 2px; }
+.ti-ext-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ti-ext-text .tp-detail { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ti-ext-desc { color: var(--fg-2); font-size: 12px; line-height: 16px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ti-palette {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  padding: 5px 6px; border: 1px solid transparent; border-radius: var(--r-md);
+  background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer;
+}
+.ti-palette:hover:not(:disabled), .ti-palette:focus-visible { background: var(--surface-hover); border-color: var(--blue-bd); outline: none; }
+.ti-palette:disabled { cursor: default; opacity: 0.7; }
+.ti-palette-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ti-wire-none { background: var(--surface-receded); }
+.ti-drop {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-sm);
+  min-height: 64px; padding: var(--sp-md); border: 1px dashed var(--border-strong); border-radius: var(--r-md);
+  color: var(--fg-2); font-size: 13px;
+}
+.ti-drop.is-over { border-color: var(--accent); background: var(--surface-hover); color: var(--fg); }
+.tp-foot .tp-import { margin-inline-end: auto; }
+
+@media (max-width: 640px) {
+  .ti-ext { grid-template-columns: auto minmax(0, 1fr); }
+  .ti-ext .pbtn { grid-column: 1 / -1; min-height: 44px; }
+  .ti-palette { min-height: 44px; }
+  .ti-input, .ti-search { font-size: 16px; }
+}

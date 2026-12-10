@@ -97,14 +97,22 @@ function fakePainter() {
   return { painter, log };
 }
 
-function Harness({ themes, painter, start = PREFS }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs }) {
+function Harness({ themes, painter, start = PREFS, onImport }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs; onImport?: (from: HTMLElement | null) => void }) {
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState(start);
   const [shown, setShown] = useState(true);
   return (
     <>
       {shown ? (
-        <ThemePicker themes={themes} prefs={prefs} setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))} open={open} onOpenChange={setOpen} painter={painter} />
+        <ThemePicker
+          themes={themes}
+          prefs={prefs}
+          setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))}
+          open={open}
+          onOpenChange={setOpen}
+          onImport={onImport}
+          painter={painter}
+        />
       ) : null}
       <span data-testid="mode">{prefs.theme}</span>
       <button type="button">Elsewhere</button>
@@ -145,6 +153,24 @@ const lastPreview = (log: string[]) => log.filter((l) => l.startsWith("preview")
 const canvas = (id: string, mode: "dark" | "light" = "dark") => BUILTIN_THEMES.find((t) => t.id === id)!.theme[mode].canvas;
 
 describe("ThemePicker", () => {
+  it("closes and hands the Themes button to the import flow", async () => {
+    const user = userEvent.setup();
+    const onImport = vi.fn();
+    const themes = fakeThemes(null);
+    render(<Harness themes={themes.client} painter={fakePainter().painter} onImport={onImport} />);
+    const button = screen.getByRole("button", { name: "Themes" });
+    await user.click(button);
+    await user.click(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("button", { name: "Import a theme…" }));
+    expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
+    expect(onImport).toHaveBeenCalledWith(button);
+  });
+
+  it("offers no import without an import flow", async () => {
+    const { user, button } = setup();
+    await user.click(button);
+    expect(within(screen.getByRole("dialog", { name: "Themes" })).queryByRole("button", { name: "Import a theme…" })).toBeNull();
+  });
+
   it("opens with focus in the search box and lists Default, the built-ins and the library with previews", async () => {
     const { user, button } = setup();
     await user.click(button);

@@ -1,0 +1,441 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { themeProperties } from "../src/theme/apply";
+import { BUILTIN_IDS, builtinTheme } from "../src/theme/builtins";
+import { parseColor } from "../src/theme/color";
+import { importTheme } from "../src/theme/import";
+import { parseJsonc } from "../src/theme/import/jsonc";
+import { checkTheme, resolveTheme, type ResolvedTheme } from "../src/theme/resolve";
+import { boardState, serveBoard, watchCsp } from "./board";
+import { setPrefs } from "./parity";
+
+const FIXTURES = join(import.meta.dirname, "..", "src", "theme", "import", "fixtures");
+const fixturePath = (name: string) => join(FIXTURES, name);
+const fixture = (name: string) => readFileSync(fixturePath(name), "utf8");
+
+type Stored = { id: string; name: string; file: unknown; updatedAt: string; version: string };
+type Pick = { light: string | null; dark: string | null } | null;
+
+const FILE_LIMIT = 5;
+const ONE_PALETTE_LIMIT = 5;
+const SEVERAL_PALETTES_LIMIT = 6;
+
+function rgb(value: string): string {
+  const c = parseColor(value)!;
+  return `rgb(${c.r}, ${c.g}, ${c.b})`;
+}
+
+function vscodeJson(name: string): Record<string, unknown> {
+  const parsed = parseJsonc(fixture(name));
+  if (!parsed.ok) throw new Error(parsed.message);
+  return parsed.value as Record<string, unknown>;
+}
+
+function softened(theme: Record<string, unknown>, canvas: string): Record<string, unknown> {
+  return { ...theme, name: "Dracula Soft", colors: { ...(theme.colors as Record<string, string>), "editor.background": canvas } };
+}
+
+const BOARD_FILE = { version: 1, name: "Acme Slate", appearance: "dark", canvas: "#1c2128", accent: "#d29922" };
+
+function catppuccin(scheme: string): Record<string, unknown> {
+  const base = Object.fromEntries(
+    [...fixture(scheme).matchAll(/^\s*(base0[0-9A-F]):\s*"#?([0-9a-fA-F]{6})"/gm)].map(([, key, hex]) => [key!, `#${hex}`]),
+  );
+  return {
+    name: scheme.includes("latte") ? "Catppuccin Latte" : "Catppuccin Mocha",
+    type: scheme.includes("latte") ? "light" : "dark",
+    colors: {
+      "editor.background": base.base00,
+      "editor.foreground": base.base05,
+      focusBorder: base.base0D,
+      "editorWidget.background": base.base01,
+      "panel.border": base.base02,
+      "editorError.foreground": base.base08,
+      "editorWarning.foreground": base.base0A,
+      "terminal.ansiGreen": base.base0B,
+    },
+  };
+}
+
+const OPEN_VSX = {
+  dracula: {
+    result: { namespace: "dracula-theme", name: "theme-dracula", version: "2.25.1", displayName: "Dracula Official", description: "Official Dracula Theme", license: "MIT", downloads: 900000, themes: 2, icon: null },
+    themes: [
+      { label: "Dracula", uiTheme: "vs-dark", theme: vscodeJson("dracula.vscode.jsonc") },
+      { label: "Dracula Soft", uiTheme: "vs-dark", theme: softened(vscodeJson("dracula.vscode.jsonc"), "#343746") },
+    ],
+  },
+  catppuccin: {
+    result: { namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0", displayName: "Catppuccin for VSCode", description: "Soothing pastel theme", license: "MIT", downloads: 400000, themes: 2, icon: null },
+    themes: [
+      { label: "Catppuccin Latte", uiTheme: "vs", theme: catppuccin("catppuccin-latte.base16.yaml") },
+      { label: "Catppuccin Mocha", uiTheme: "vs-dark", theme: catppuccin("catppuccin-mocha.base16.yaml") },
+    ],
+  },
+  solarized: {
+    result: { namespace: "ryanolsonx", name: "solarized", version: "2.0.3", displayName: "Solarized", description: "Solarized for VS Code", license: "MIT", downloads: 300000, themes: 1, icon: null },
+    themes: [{ label: "Solarized Light", uiTheme: "vs", theme: vscodeJson("solarized-light.vscode.json") }],
+  },
+} as const;
+
+class FakeBoard {
+  library: Stored[] = [];
+  pick: Pick = null;
+  picks: unknown[] = [];
+  saves: string[] = [];
+  preconditions: Record<string, string>[] = [];
+  clock = 0;
+  searches: string[] = [];
+  installs: unknown[] = [];
+
+  resolved(id: string): ResolvedTheme {
+    const builtin = builtinTheme(id);
+    if (builtin) return builtin.theme;
+    const stored = this.library.find((t) => t.id === id);
+    const check = checkTheme(id, stored?.file, BUILTIN_IDS);
+    if (!check.ok) throw new Error(`theme ${id}: ${JSON.stringify(check)}`);
+    return check.theme;
+  }
+
+  rev(): string | null {
+    return this.pick ? `${this.pick.light}.${this.pick.dark}.${this.picks.length}` : null;
+  }
+
+  css(): string {
+    return (["dark", "light"] as const)
+      .map((mode) => {
+        const id = this.pick?.[mode];
+        if (!id) return "";
+        const props = themeProperties(this.resolved(id)[mode]).map(([name, value]) => `  ${name}: ${value};\n`).join("");
+        return `html:root[data-layout][data-theme="${mode}"] {\n${props}}\n`;
+      })
+      .join("");
+  }
+
+  active() {
+    return { light: this.pick?.light ?? null, dark: this.pick?.dark ?? null };
+  }
+
+  async serve(page: Page): Promise<void> {
+    await page.route(/\/api\/board\/theme\.css/, (route) => route.fulfill({ status: 200, contentType: "text/css; charset=utf-8", body: this.css() }));
+    await page.route(/\/api\/board\/themes(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200,
+        json: { version: 1, defaultTheme: "dispatch", maxThemes: 50, builtins: [], themes: this.library, pick: this.pick, active: this.active(), rev: this.rev(), discarded: [] },
+      }),
+    );
+    await page.route(/\/api\/board\/themes\/openvsx\/search/, (route) => this.search(route));
+    await page.route(/\/api\/board\/themes\/openvsx\/install$/, (route) => this.install(route));
+    await page.route(/\/api\/board\/themes\/(?!openvsx)[^/?]+$/, (route) => this.save(route));
+    await page.route(/\/api\/board\/theme$/, (route) => this.put(route));
+    await page.route(/\/api\/settings(\/pools|\/workflow)?$/, (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith("/pools")) return route.fulfill({ status: 200, json: { pools: [] } });
+      if (path.endsWith("/workflow")) return route.fulfill({ status: 200, json: WORKFLOW });
+      return route.fulfill({ status: 200, json: SETTINGS });
+    });
+  }
+
+  private async search(route: Route): Promise<void> {
+    expect(Object.keys(route.request().headers())).toContain("x-inspan-csrf");
+    const q = (new URL(route.request().url()).searchParams.get("q") ?? "").toLowerCase();
+    this.searches.push(q);
+    const results = Object.values(OPEN_VSX)
+      .filter((x) => x.result.displayName.toLowerCase().includes(q))
+      .map((x) => x.result);
+    await route.fulfill({ status: 200, json: { query: q, offset: 0, nextOffset: null, results } });
+  }
+
+  private async install(route: Route): Promise<void> {
+    const body = route.request().postDataJSON() as { namespace: string; name: string; version: string };
+    this.installs.push(body);
+    const hit = Object.values(OPEN_VSX).find((x) => x.result.namespace === body.namespace && x.result.name === body.name);
+    if (!hit) return route.fulfill({ status: 404, json: { error: "no such extension" } });
+    await route.fulfill({ status: 200, json: { ...body, displayName: hit.result.displayName, license: "MIT", icon: null, themes: hit.themes } });
+  }
+
+  private async save(route: Route): Promise<void> {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").pop()!);
+    const file = route.request().postDataJSON() as { name: string };
+    const check = checkTheme(id, file, BUILTIN_IDS);
+    if (!check.ok) return route.fulfill({ status: 400, json: { error: "refused", problems: check.problems, refusals: check.refusals } });
+    const headers = route.request().headers();
+    const have = this.library.find((t) => t.id === id);
+    const create = headers["if-none-match"];
+    const replace = headers["if-match"];
+    this.preconditions.push(create ? { "if-none-match": create } : replace ? { "if-match": replace } : {});
+    if ((create === "*" && have) || (replace && replace !== `"${have?.version}"`)) return route.fulfill({ status: 412, json: { error: `theme "${id}" changed since it was read` } });
+    this.saves.push(id);
+    this.clock += 1;
+    const theme = { id, name: file.name, file, updatedAt: "2026-12-09T00:00:00Z", version: `v${this.clock}` };
+    this.library = [...this.library.filter((t) => t.id !== id), theme];
+    await route.fulfill({ status: 200, json: { theme, active: this.active(), rev: this.rev() } });
+  }
+
+  private async put(route: Route): Promise<void> {
+    const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null };
+    this.picks.push(body);
+    const previous = this.pick;
+    const next =
+      "theme" in body
+        ? { light: body.theme ?? null, dark: body.theme ?? null }
+        : { light: "light" in body ? (body.light ?? null) : (previous?.light ?? null), dark: "dark" in body ? (body.dark ?? null) : (previous?.dark ?? null) };
+    this.pick = next.light === null && next.dark === null ? null : next;
+    await route.fulfill({ status: 200, json: { pick: this.pick, previous, active: this.active(), rev: this.rev() } });
+  }
+}
+
+const DEFAULTS = {
+  board: { feed: 200, undoSecs: 5, openLinks: "desktop", remote: { mode: "off", allowUsers: [], requirePairing: false, settingsUsers: [] } },
+  maxTicketsTotal: 6,
+  maxConcurrentRuns: 4,
+  link: { down: 10, miss: 3, stall: 30 },
+  wake: ["event", "gate"],
+  deny: [],
+  upstreams: [],
+};
+const SETTINGS = { path: "/home/me/.config/inspan/config.json", revision: "r1", file: {}, values: {}, defaults: DEFAULTS, running: {}, restart: null, errors: [] };
+const WORKFLOW = { configPath: "/home/me/.config/inspan/config.json", configError: null, configProblems: [], slots: {}, skills: [], repoOverrides: [] };
+
+class Steps {
+  count = 0;
+  async take<T>(act: () => Promise<T>): Promise<T> {
+    this.count += 1;
+    return act();
+  }
+}
+
+let violations: (() => Promise<string[]>) | null = null;
+
+test.beforeEach(async ({ page }) => {
+  violations = await watchCsp(page);
+});
+
+test.afterEach(async ({}, testInfo) => {
+  if (!violations || testInfo.status === "skipped") return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+async function openBoard(page: Page) {
+  await setPrefs(page, "dark", "dispatch");
+  await serveBoard(page, boardState());
+  const board = new FakeBoard();
+  await board.serve(page);
+  await page.goto("./");
+  await expect(page.locator(".top")).toBeVisible();
+  await page.locator("body").evaluate((b) => b.focus());
+  return { board, steps: new Steps() };
+}
+
+async function openImport(page: Page, steps: Steps) {
+  await steps.take(() => page.keyboard.press("Shift+T"));
+  await steps.take(() => page.getByRole("dialog", { name: "Themes" }).getByRole("button", { name: "Import a theme…" }).click());
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole("searchbox", { name: "Search Open VSX themes" })).toBeFocused();
+  return dlg;
+}
+
+async function expectApplied(page: Page, board: FakeBoard, id: string, name: string) {
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg.getByRole("status").filter({ hasText: `Theme: ${name}.` })).toBeVisible();
+  expect(board.picks.at(-1)).toEqual({ version: 1, theme: id });
+  await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
+  await expect(page.locator("body")).toHaveCSS("background-color", rgb(board.resolved(id).dark.canvas));
+  expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
+}
+
+function importedCanvas(name: string): string {
+  return canvasOf(fixture(name));
+}
+
+function canvasOf(text: string): string {
+  const r = importTheme(text, { builtinIds: BUILTIN_IDS });
+  if (!r.ok) throw new Error(JSON.stringify(r.problems));
+  return rgb(resolveTheme(r.value.file).dark.canvas);
+}
+
+const SOURCES = [
+  { theme: "Dracula", paste: "dracula.vscode.jsonc", file: "dracula.vscode.jsonc", id: "dracula", name: "Dracula" },
+  { theme: "Catppuccin", paste: "catppuccin-mocha.base16.yaml", file: "catppuccin-latte.base16.yaml", id: "catppuccin-latte", name: "Catppuccin Latte" },
+  { theme: "Solarized", paste: "solarized-dark.base16.yaml", file: "solarized-light.vscode.json", id: "solarized-light", name: "Solarized Light" },
+] as const;
+
+for (const s of SOURCES) {
+  test(`imports and applies ${s.theme} from pasted text within ${FILE_LIMIT} steps`, async ({ page }) => {
+    const { board, steps } = await openBoard(page);
+    const dlg = await openImport(page, steps);
+    const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
+    await steps.take(() => paste.click());
+    await steps.take(() => paste.fill(fixture(s.paste)));
+    await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+    await expect(page.locator("body")).toHaveCSS("background-color", importedCanvas(s.paste));
+    expect(board.saves).toEqual([]);
+    const name = await dlg.getByRole("textbox", { name: "Name" }).inputValue();
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+    await expectApplied(page, board, id, name);
+    expect(board.saves).toEqual([id]);
+    expect(board.preconditions).toEqual([{ "if-none-match": "*" }]);
+    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+    });
+
+  test(`imports and applies ${s.theme} from a dropped file within ${FILE_LIMIT} steps`, async ({ page }) => {
+    const { board, steps } = await openBoard(page);
+    const dlg = await openImport(page, steps);
+    const drop = await page.evaluateHandle(
+      ([name, text]) => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([text], name));
+        return dt;
+      },
+      [s.file, fixture(s.file)] as const,
+    );
+    await steps.take(() => dlg.getByTestId("theme-drop").dispatchEvent("drop", { dataTransfer: drop }));
+    await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(s.name);
+    await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+    await expectApplied(page, board, s.id, s.name);
+    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  });
+
+  test(`imports and applies ${s.theme} from a chosen file within ${FILE_LIMIT} steps`, async ({ page }) => {
+    const { board, steps } = await openBoard(page);
+    const dlg = await openImport(page, steps);
+    const chooser = page.waitForEvent("filechooser");
+    await steps.take(() => dlg.getByRole("button", { name: "Choose a file…" }).click());
+    await steps.take(async () => (await chooser).setFiles(fixturePath(s.file)));
+    await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(s.name);
+    await expect(dlg.getByText(`from ${s.file}.`, { exact: false })).toBeVisible();
+    await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+    await expectApplied(page, board, s.id, s.name);
+    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  });
+}
+
+const OTHER_FORMATS = [
+  { what: "a T3 Code theme from a chosen file", file: { name: "harbor-dusk.json", text: fixture("harbor-dusk.t3.json") }, id: "harbor-dusk", name: "Harbor Dusk" },
+  { what: "a board theme file from pasted text", paste: JSON.stringify(BOARD_FILE, null, 2), id: "acme-slate", name: "Acme Slate" },
+] as const;
+
+for (const f of OTHER_FORMATS) {
+  test(`imports and applies ${f.what} within ${FILE_LIMIT} steps`, async ({ page }) => {
+    const { board, steps } = await openBoard(page);
+    const dlg = await openImport(page, steps);
+    if ("file" in f) {
+      const chooser = page.waitForEvent("filechooser");
+      await steps.take(() => dlg.getByRole("button", { name: "Choose a file…" }).click());
+      await steps.take(async () => (await chooser).setFiles({ name: f.file.name, mimeType: "application/json", buffer: Buffer.from(f.file.text) }));
+    } else {
+      const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
+      await steps.take(() => paste.click());
+      await steps.take(() => paste.fill(f.paste));
+    }
+    await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(f.name);
+    await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+    await expectApplied(page, board, f.id, f.name);
+    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  });
+}
+
+test(`imports Dracula from Open VSX and applies one of its palettes within ${SEVERAL_PALETTES_LIMIT} steps`, async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("dracula"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Dracula Official" }).click());
+  await expect(dlg.getByRole("heading", { name: "Palettes in Dracula Official" })).toBeVisible();
+  expect(board.saves).toEqual([]);
+  await steps.take(() => dlg.getByRole("button", { name: /^Dracula$/ }).click());
+  await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+  expect(board.saves).toEqual([]);
+  await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+  await expectApplied(page, board, "dracula", "Dracula");
+  expect(board.saves).toEqual(["dracula"]);
+  expect(board.installs).toEqual([{ namespace: "dracula-theme", name: "theme-dracula", version: "2.25.1" }]);
+  expect(board.searches).toEqual(["dracula"]);
+  expect(steps.count).toBeLessThanOrEqual(SEVERAL_PALETTES_LIMIT);
+});
+
+test(`imports and applies Solarized from Open VSX within ${ONE_PALETTE_LIMIT} steps`, async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("solarized"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Solarized" }).click());
+  await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("background-color", importedCanvas("solarized-light.vscode.json"));
+  expect(board.saves).toEqual([]);
+  await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+  await expectApplied(page, board, "solarized-light", "Solarized Light");
+  expect(steps.count).toBeLessThanOrEqual(ONE_PALETTE_LIMIT);
+});
+
+test(`imports Catppuccin from Open VSX and applies one palette within ${SEVERAL_PALETTES_LIMIT} steps`, async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("catppuccin"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Catppuccin for VSCode" }).click());
+  await expect(dlg.getByRole("heading", { name: "Palettes in Catppuccin for VSCode" })).toBeVisible();
+  expect(board.saves).toEqual([]);
+  const mocha = dlg.getByRole("button", { name: /Catppuccin Mocha/ });
+  await mocha.hover();
+  await expect(page.locator("body")).toHaveCSS("background-color", canvasOf(JSON.stringify(OPEN_VSX.catppuccin.themes[1].theme)));
+  await steps.take(() => mocha.click());
+  await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+  await expectApplied(page, board, "catppuccin-mocha", "Catppuccin Mocha");
+  expect(board.saves).toEqual(["catppuccin-mocha"]);
+  expect(steps.count).toBeLessThanOrEqual(SEVERAL_PALETTES_LIMIT);
+});
+
+test("replaces a theme in the library and puts it back on Undo", async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const mine = { version: 1, name: "Dracula", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" };
+  board.library = [{ id: "dracula", name: "Dracula", updatedAt: "2026-12-01T00:00:00Z", version: "mine", file: mine }];
+  const dlg = await openImport(page, steps);
+  const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
+  await steps.take(() => paste.click());
+  await steps.take(() => paste.fill(fixture("dracula.vscode.jsonc")));
+  await steps.take(() => dlg.getByRole("button", { name: "Replace and apply" }).click());
+  await expectApplied(page, board, "dracula", "Dracula");
+  expect(board.preconditions).toEqual([{ "if-match": '"mine"' }]);
+  await dlg.getByRole("button", { name: "Undo" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Restored Dracula and the previous theme." })).toBeVisible();
+  expect(board.library.find((t) => t.id === "dracula")?.file).toEqual(mine);
+  expect(board.preconditions.at(-1)).toEqual({ "if-match": '"v1"' });
+});
+
+test("imports Solarized from a dropped file and resolves a name clash by keeping both", async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  board.library = [{ id: "solarized-dark", name: "Solarized Dark", updatedAt: "2026-12-01T00:00:00Z", version: "sd", file: { version: 1, name: "Solarized Dark", appearance: "dark", canvas: "#002b36", accent: "#268bd2" } }];
+  const dlg = await openImport(page, steps);
+  const text = fixture("solarized-dark.base16.yaml");
+  const drop = await page.evaluateHandle((t) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([t], "solarized-dark.yaml", { type: "text/yaml" }));
+    return dt;
+  }, text);
+  await steps.take(() => dlg.getByTestId("theme-drop").dispatchEvent("drop", { dataTransfer: drop }));
+  await expect(dlg.getByText(/A theme named “Solarized Dark” is already in your library/)).toBeVisible();
+  await steps.take(() => dlg.getByRole("button", { name: "Keep both and apply" }).click());
+  await expectApplied(page, board, "solarized-dark-2", "Solarized Dark 2");
+  expect(board.library.map((t) => t.name)).toEqual(["Solarized Dark", "Solarized Dark 2"]);
+  expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  await dlg.getByRole("button", { name: "Undo" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Restored the previous theme." })).toBeVisible();
+  expect(board.picks.at(-1)).toEqual({ version: 1, theme: null });
+});
+
+test("opens the import panel from Settings", async ({ page, isMobile }) => {
+  const { board, steps } = await openBoard(page);
+  await steps.take(() => page.getByRole("button", { name: "Settings", exact: true }).click());
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  if (isMobile) await steps.take(() => dlg.getByRole("combobox", { name: "Settings section" }).selectOption("themes"));
+  else await steps.take(() => dlg.getByRole("tab", { name: "Themes", exact: true }).click());
+  const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
+  await steps.take(() => paste.click());
+  await steps.take(() => paste.fill(fixture("dracula.vscode.jsonc")));
+  await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+  await expectApplied(page, board, "dracula", "Dracula");
+  expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+});
