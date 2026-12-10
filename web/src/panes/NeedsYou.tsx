@@ -12,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, toneOf, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -20,7 +20,7 @@ import { BottleneckBadge } from "./BottleneckBadge";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
-import { refIndex, resolveTok } from "./refs";
+import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
@@ -65,9 +65,9 @@ export function tileText(card: PlacedCard, ask: Ask, title: string): TileText {
   return { heading, lead, rest, said: heading ? rest : short || ask.detail };
 }
 
-function tokPrUrl(board: BoardState, tok: string): string | null {
-  const r = resolveTok(refIndex(board), { kind: "pr", id: tok, cut: "" }, Infinity);
-  return r?.kind === "pr" ? r.chip.pr.url : null;
+function boardPrUrl(board: BoardState, pill: TilePr & { tok: string }): string | null {
+  const urls = new Set(tokPrs(refIndex(board), pill.tok).map((pr) => pr.url).filter((u) => pillTakes(pill, u)));
+  return urls.size === 1 ? ([...urls][0] ?? null) : null;
 }
 
 export function ThreadLink({
@@ -434,8 +434,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
   const pill = tilePr(card);
-  const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? tokPrUrl(s.board, pill.tok) : null));
-  const pr = pill && pillUrl && pillTakes(pill, pillUrl) ? prPill(pill.n, pillUrl) : pill;
+  const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
+  const pr = pill && pillUrl ? prPill(pill.n, pillUrl) : pill;
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
