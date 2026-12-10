@@ -52,8 +52,10 @@ routes come before every other layer's. A value it sets reports
 `userRepo`, and a problem names the entry's path, such as
 `workflow.json.repos["acme/widgets"].passes`.
 
-The board's workflow view lists each entry's slots in `repoOverrides`
-with `layer: "user"`, its `key` and its raw `value`, beside the repository
+The board's workflow view lists, in `repoOverrides`, each slot it shows
+(review, review arguments, reviewer model, passes, credentials and
+delivery) that an entry decides, with `layer: "user"`, its `key` and its
+raw `value`, beside the repository
 layers' `layer: "repo"` entries. A repository value that a user entry
 hides goes in `shadowedOverrides`, in the same shape with
 `shadowed: true`, so the board's current list shows only what applies.
