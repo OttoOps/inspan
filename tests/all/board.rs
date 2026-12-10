@@ -6910,6 +6910,10 @@ async fn board_workflow_view_marks_a_user_repo_override_with_its_layer_and_value
     assert_eq!(hidden.len(), 1, "{view}");
     assert_eq!((hidden[0]["layer"].as_str(), hidden[0]["source"].as_str()), (Some("repo"), Some(".inspan.json")));
     assert_eq!((hidden[0]["title"].as_str(), hidden[0]["shadowed"].as_bool()), (Some("p-widgets"), Some(true)));
+    let again = s.get("/api/settings/workflow").await;
+    for field in ["repoOverrides", "shadowedOverrides", "userRepos"] {
+        assert_eq!(again[field], view[field], "a cached resolution keeps {field}");
+    }
 }
 
 #[tokio::test]

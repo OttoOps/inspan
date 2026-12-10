@@ -657,14 +657,21 @@ async fn a_pool_rename_moves_the_references_in_repo_overrides_too() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         &path,
-        json!({"version": 1, "repos": {"acme/widgets": {"models": {"ticket": {"pool": "opus"}}}}}).to_string(),
+        json!({"version": 1, "repos": {"acme/widgets": {
+            "models": {"ticket": {"pool": "opus"}, "reviewer": [{"pool": "opus"}, {"model": "claude-opus-5-5"}]},
+            "profiles": {"docs": {"models": {"worker": {"pool": "opus"}}}}
+        }}})
+        .to_string(),
     )
     .unwrap();
     let file = json!({"pools": {"fast": opus_pool()}});
     let (status, body) = b.put(&json!({"revision": revision, "file": file, "renames": {"opus": "fast"}})).await;
     assert_eq!(status, 200, "{body}");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(saved["repos"]["acme/widgets"]["models"]["ticket"], json!({"pool": "fast"}));
+    let entry = &saved["repos"]["acme/widgets"];
+    assert_eq!(entry["models"]["ticket"], json!({"pool": "fast"}));
+    assert_eq!(entry["models"]["reviewer"], json!([{"pool": "fast"}, {"model": "claude-opus-5-5"}]));
+    assert_eq!(entry["profiles"]["docs"]["models"]["worker"], json!({"pool": "fast"}));
 }
 
 #[tokio::test]

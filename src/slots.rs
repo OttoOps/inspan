@@ -1360,11 +1360,15 @@ fn layer_problems(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
 pub fn repo_key_ok(key: &str) -> bool {
     let parts: Vec<&str> = key.split('/').collect();
     parts.len() >= 2
-        && parts.iter().all(|p| {
+        && parts.iter().enumerate().all(|(i, p)| {
             !p.is_empty()
                 && *p != "."
                 && *p != ".."
-                && p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && p.chars().all(|c| {
+                    c.is_ascii_alphanumeric()
+                        || matches!(c, '-' | '_' | '.')
+                        || (i == 0 && matches!(c, ':' | '[' | ']'))
+                })
         })
 }
 
@@ -1602,6 +1606,7 @@ pub fn parse_agent_workflow(text: &str) -> (Map<String, Value>, Vec<String>) {
 }
 
 pub fn repo_delivery_lacks_skill(root: &Path, user_delivery: Option<&Value>, user: &Map<String, Value>) -> bool {
+    let root = &git_root(root);
     let (block, _) = repo_override(root);
     let repo_path = repo_config_path(root);
     let repo_json = std::fs::read(&repo_path)
@@ -2085,9 +2090,9 @@ pub struct Resolved {
     pub repo_config: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_repo: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_repo_entry: Option<Map<String, Value>>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beneath: Option<Box<Resolved>>,
     pub review: Value,
     pub passes: Value,
@@ -3738,7 +3743,7 @@ pub fn profile_lines(eff: &Value) -> Vec<String> {
     lines
 }
 
-pub fn where_set(eff: &Value, source: &Value, at: String) -> String {
+fn where_set(eff: &Value, source: &Value, at: String) -> String {
     match eff["userRepo"].as_str().filter(|_| source == USER_REPO_SOURCE) {
         Some(key) => format!("{at} in {USER_REPOS_KEY}[{}]", Value::String(key.to_string())),
         None => at,
@@ -3764,14 +3769,11 @@ pub fn configured_skills(eff: &Value) -> Vec<(String, Value)> {
                     Some(id) => format!("delivery.{id}"),
                     None => format!("delivery.steps[{i}]"),
                 };
-                out.push((where_set(eff, &eff["delivery"]["source"], label), step["skill"].clone()));
+                out.push((label, step["skill"].clone()));
             }
         }
     } else if truthy(&eff["delivery"]["skill"]) {
-        out.push((
-            where_set(eff, &eff["delivery"]["source"], "delivery".to_string()),
-            eff["delivery"]["skill"].clone(),
-        ));
+        out.push(("delivery".to_string(), eff["delivery"]["skill"].clone()));
     }
     for p in eff["profiles"].as_array().into_iter().flatten() {
         let name = p["name"].as_str().unwrap_or_default();

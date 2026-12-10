@@ -6751,20 +6751,49 @@ impl Wf {
     ) -> Result<Vec<String>> {
         let mut moved = Vec::new();
         self.edit_workflow_config_locked(|_, merged| {
-            let mut rename = |at: String, models: Option<&mut Value>| {
-                let Some(Value::Object(models)) = models else { return };
-                for (role, spec) in models.iter_mut() {
-                    let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) else {
-                        continue;
-                    };
+            let mut rename_spec = |at: String, spec: &mut Value| {
+                if let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) {
                     spec["pool"] = json!(to);
-                    moved.push(format!("{at}models.{role}"));
+                    moved.push(at);
                 }
             };
-            rename(String::new(), merged.get_mut("models"));
+            let mut rename_layer = |at: &str, layer: &mut serde_json::Map<String, Value>| {
+                let mut models: Vec<(String, &mut Value)> = Vec::new();
+                for (key, v) in layer.iter_mut() {
+                    match (key.as_str(), v) {
+                        ("models", Value::Object(m)) => {
+                            models.extend(m.iter_mut().map(|(role, spec)| (format!("{at}models.{role}"), spec)));
+                        }
+                        ("profiles", Value::Object(profiles)) => {
+                            for (name, p) in profiles.iter_mut() {
+                                if let Some(Value::Object(m)) = p.get_mut("models") {
+                                    models.extend(
+                                        m.iter_mut()
+                                            .map(|(role, spec)| (format!("{at}profiles.{name}.models.{role}"), spec)),
+                                    );
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                for (label, spec) in models {
+                    match spec {
+                        Value::Array(chain) => {
+                            for (i, s) in chain.iter_mut().enumerate() {
+                                rename_spec(format!("{label}[{i}]"), s);
+                            }
+                        }
+                        spec => rename_spec(label, spec),
+                    }
+                }
+            };
+            rename_layer("", merged);
             if let Some(Value::Object(repos)) = merged.get_mut(slots::USER_REPOS_KEY) {
                 for (key, entry) in repos.iter_mut() {
-                    rename(format!("{}.{key}.", slots::USER_REPOS_KEY), entry.get_mut("models"));
+                    if let Value::Object(entry) = entry {
+                        rename_layer(&format!("{}.{key}.", slots::USER_REPOS_KEY), entry);
+                    }
                 }
             }
             Ok(!moved.is_empty())

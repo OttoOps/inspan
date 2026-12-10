@@ -548,6 +548,12 @@ fn merge_config(old: &Map<String, Value>, new: &Map<String, Value>, unset: &[Str
         } else if key == slots::USER_REPOS_KEY
             && let Some(new_repos) = value.as_object()
         {
+            let mut seen = HashSet::new();
+            for name in new_repos.keys() {
+                if !seen.insert(name.to_ascii_lowercase()) {
+                    bail!("repos: {name:?} is given twice (repository names ignore case)");
+                }
+            }
             let mut base = cfg.get(key).and_then(Value::as_object).cloned().unwrap_or_default();
             for (name, entry) in new_repos {
                 base.retain(|k, _| !k.eq_ignore_ascii_case(name));
