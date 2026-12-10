@@ -708,6 +708,29 @@ describe("ThemeEditor", () => {
     ]);
   });
 
+  it("keeps a saved version when an older themes list lands after the save", async () => {
+    const { user, button, guards, client } = setup();
+    let dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    const real = vi.mocked(client.list).getMockImplementation()!;
+    let land = () => undefined as void;
+    vi.mocked(client.list).mockImplementationOnce(async () => {
+      const stale = await real();
+      await new Promise<void>((resolve) => (land = resolve));
+      return stale;
+    });
+    dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText(/saved to your themes/);
+    const lists = vi.mocked(client.list).mock.calls.length;
+    await act(async () => land());
+    await waitFor(() => expect(vi.mocked(client.list).mock.calls.length).toBe(lists + 1));
+    dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText(/saved to your themes/);
+    expect(guards.map((g) => g.guard)).toEqual([{ version: "v1" }, { version: "v2" }]);
+  });
+
   it("undoes a one-mode save for that mode only", async () => {
     const { user, button, picks } = setup({ light: "linen", dark: "quay-night" });
     await user.click(button);
