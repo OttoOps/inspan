@@ -276,6 +276,33 @@ describe("App shell", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 
+  it("opens the theme picker from Settings and keeps the mode in step with t", async () => {
+    const user = userEvent.setup();
+    const themes: ThemeClient = {
+      list: vi.fn(async () => ({ version: 1, defaultTheme: "dispatch", maxThemes: 50, builtins: [], themes: [], pick: null, active: { light: null, dark: null }, rev: null, discarded: [] })),
+      save: vi.fn(),
+      remove: vi.fn(),
+      pick: vi.fn(),
+    };
+    const { sources } = renderApp(undefined, { themes });
+    await act(async () => sources.last().emit("state", boardState()));
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("tab", { name: "This browser" }));
+    await user.click(await screen.findByRole("button", { name: "Choose themes…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Themes" });
+    expect(document.getElementById("settings-dlg")).not.toHaveAttribute("open");
+    expect(within(dialog).getByRole("combobox", { name: "Search themes" })).toHaveFocus();
+    const mode = within(dialog).getByRole("group", { name: "Mode" });
+    expect(within(mode).getByRole("radio", { name: "Dark" })).toBeChecked();
+    await user.click(within(mode).getByRole("radio", { name: "System" }));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "Themes" })).toHaveFocus();
+    await user.keyboard("t");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await user.keyboard("{Shift>}T{/Shift}");
+    expect(within(screen.getByRole("group", { name: "Mode" })).getByRole("radio", { name: "Dark" })).toBeChecked();
+  });
+
   it("lists the shortcuts in a dialog that ? opens and Escape closes", async () => {
     const user = userEvent.setup();
     renderApp();

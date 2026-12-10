@@ -61,17 +61,24 @@ function Opener() {
 
 const PLAIN: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false };
 
-function PrefsHost({ initial, storage, children }: { initial: Prefs; storage: PrefStorage | null; children: ReactNode }) {
+function PrefsHost({ initial, storage, themes, children }: { initial: Prefs; storage: PrefStorage | null; themes?: () => void; children: ReactNode }) {
   const [prefs, setPrefs] = usePrefs(initial, storage);
-  return <PrefsContext.Provider value={{ prefs, setPrefs }}>{children}</PrefsContext.Provider>;
+  const s = useSettings();
+  const openThemes = themes
+    ? () => {
+        s.close();
+        themes();
+      }
+    : undefined;
+  return <PrefsContext.Provider value={{ prefs, setPrefs, openThemes }}>{children}</PrefsContext.Provider>;
 }
 
-function renderDialog(api: Partial<BoardApi> = {}, loopback = true, prefs: { initial?: Prefs; storage?: PrefStorage | null } = {}) {
+function renderDialog(api: Partial<BoardApi> = {}, loopback = true, prefs: { initial?: Prefs; storage?: PrefStorage | null; themes?: () => void } = {}) {
   const settings = vi.fn(async () => view());
   const saveSettings = vi.fn(async () => ({ revision: "r2", restart: [], warnings: [] }));
   const out = renderWithStore(
     <SettingsProvider loopback={loopback}>
-      <PrefsHost initial={prefs.initial ?? PLAIN} storage={prefs.storage ?? null}>
+      <PrefsHost initial={prefs.initial ?? PLAIN} storage={prefs.storage ?? null} themes={prefs.themes}>
         <Opener />
         <SettingsDialog />
       </PrefsHost>
@@ -187,6 +194,62 @@ describe("SettingsDialog, this browser", () => {
     expect(saveSettings).not.toHaveBeenCalled();
   });
 
+  it("sets the mode in this browser and opens the theme picker from Appearance", async () => {
+    const user = userEvent.setup();
+    const storage = memoryStorage();
+    const themes = vi.fn();
+    renderDialog({}, true, { storage, themes });
+    const dlg = await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "This browser" }));
+    const panel = screen.getByRole("tabpanel", { name: "This browser" });
+    const mode = within(panel).getByRole("group", { name: "Mode" });
+    expect(within(mode).getByRole("radio", { name: "Dark" })).toBeChecked();
+    await user.click(within(mode).getByRole("radio", { name: "System" }));
+    expect(storage.data.get(PREF_KEYS.theme)).toBe("system");
+    expect(within(mode).getByRole("radio", { name: "System" })).toBeChecked();
+    await user.click(within(panel).getByRole("button", { name: "Choose themes…" }));
+    expect(themes).toHaveBeenCalledTimes(1);
+    expect(dlg).not.toHaveAttribute("open");
+  });
+
+  it("asks before Choose themes drops unsaved changes", async () => {
+    const user = userEvent.setup();
+    const themes = vi.fn();
+    renderDialog({}, true, { themes });
+    const dlg = await openDialog(user);
+    await loaded();
+    await editFeed(user, "42");
+    await user.click(screen.getByRole("tab", { name: "This browser" }));
+    const choose = within(screen.getByRole("tabpanel", { name: "This browser" })).getByRole("button", { name: "Choose themes…" });
+    await user.click(choose);
+    expect(screen.getByRole("group", { name: "Discard your unsaved changes?" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(themes).not.toHaveBeenCalled();
+    expect(dlg).toHaveAttribute("open");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Discard and close" }));
+    expect(themes).not.toHaveBeenCalled();
+    await openDialog(user);
+    await editFeed(user, "43");
+    await user.click(screen.getByRole("tab", { name: "This browser" }));
+    await user.click(within(screen.getByRole("tabpanel", { name: "This browser" })).getByRole("button", { name: "Choose themes…" }));
+    await user.click(screen.getByRole("button", { name: "Discard and close" }));
+    expect(themes).toHaveBeenCalledTimes(1);
+    expect(dlg).not.toHaveAttribute("open");
+  });
+
+  it("leaves Choose themes out where the board has no theme picker", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await openDialog(user);
+    await loaded();
+    await user.click(screen.getByRole("tab", { name: "This browser" }));
+    const panel = screen.getByRole("tabpanel", { name: "This browser" });
+    expect(within(panel).getByRole("group", { name: "Mode" })).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Choose themes…" })).toBeNull();
+  });
+
   it("shows a stored layout to a client that can't use the settings file, and clears it", async () => {
     const user = userEvent.setup();
     const storage = memoryStorage({ [PREF_KEYS.skin]: "workspace" });
@@ -206,7 +269,11 @@ describe("SettingsDialog, this browser", () => {
     await user.click(within(group).getByRole("switch", { name: "Compact rows" }));
     expect(storage.data.get(PREF_KEYS.density)).toBe("compact");
   });
-  it.each(["Open settings", "Edit ask model"])("keeps This browser and its focused control when a slow access check grants the full dialog, opened from %s", async (opener) => {
+  it.each([
+    ["Open settings", "Layout"],
+    ["Edit ask model", "Layout"],
+    ["Open settings", "System"],
+  ])("keeps This browser and its focused control when a slow access check grants the full dialog, opened from %s with %s focused", async (opener, control) => {
     const user = userEvent.setup();
     let grant: (v: SettingsView) => void = () => {};
     const settings = vi.fn(async () => view());
@@ -215,11 +282,12 @@ describe("SettingsDialog, this browser", () => {
     await emit();
     const dlg = await openDialog(user, opener);
     expect(dlg).toHaveClass("models-only");
-    within(dlg).getByRole("combobox", { name: "Layout" }).focus();
+    const find = (scope: HTMLElement) => (control === "Layout" ? within(scope).getByRole("combobox", { name: "Layout" }) : within(scope).getByRole("radio", { name: control }));
+    find(dlg).focus();
     await act(async () => grant(view()));
     await waitFor(() => expect(dlg).not.toHaveClass("models-only"));
     expect(screen.getByRole("tab", { name: "This browser" })).toHaveAttribute("aria-selected", "true");
-    await waitFor(() => expect(within(screen.getByRole("tabpanel", { name: "This browser" })).getByRole("combobox", { name: "Layout" })).toHaveFocus());
+    await waitFor(() => expect(find(screen.getByRole("tabpanel", { name: "This browser" }))).toHaveFocus());
   });
 });
 

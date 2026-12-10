@@ -4,6 +4,7 @@ import type { Prefs, PrefsPatch } from "./prefs";
 export interface PrefsControl {
   prefs: Prefs;
   setPrefs: (patch: PrefsPatch) => void;
+  openThemes?: () => void;
 }
 
 export const PrefsContext = createContext<PrefsControl | null>(null);
