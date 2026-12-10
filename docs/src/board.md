@@ -591,7 +591,8 @@ picker puts the current theme back. Default goes back to each skin's own
 colors, for the modes the Theme for row names. A pick for one mode leaves the
 other mode's theme as the board stores it, even when another browser changed
 it since this picker opened. Each apply shows a notice with Undo, which
-restores the previous pick, a separate light and dark pick included; Tab from
+restores the previous pick for the modes the apply changed, a separate light
+and dark pick included; Tab from
 the Themes button reaches it. **Compact rows**, under [This
 browser](#this-browser) in Settings, switches the rows between comfortable and
 compact.
@@ -599,19 +600,26 @@ compact.
 The button under the list edits the highlighted theme by hand: **Customize**
 for Default or a built-in, which saves a copy under a new name and never
 changes the built-in, and **Edit** for a theme saved to the board, which saves
-over it. The editor sets the theme's name, its canvas and accent, and any
-single color role by hand, for the mode its **Editing** row names, with a
-color swatch and a hex field for each. The page shows the draft as it changes.
-Each change runs the board's contrast and signal checks, and a failing one is
-listed under the fields with its mode, role, the pair it was measured on and
-the ratio it reached, and Save stays disabled until none is left. A refusal
-from the service shows the same way. Save stores the theme and applies it to
-the modes the Theme for row names, with a notice whose Undo restores the
-previous pick and, for an edited theme, its earlier colors. Escape or Cancel
-puts the page back without saving. Export downloads the draft as its theme
-file, made in the page. Delete removes a saved theme, with Undo in its notice;
-the service refuses to delete the board's picked theme, and the editor shows
-why.
+over it. Dispatch and Workspace keep colors outside the checks, so a copy of
+either starts from its canvas and accent, and some of its colors differ. The
+editor sets the theme's name, its canvas and accent, and any single color role
+by hand, for the mode its **Editing** row names, with a color swatch and a hex
+field for each. The page shows the draft as it changes, as long as it passes
+the checks below, so the editor itself stays readable. Each change runs the
+board's contrast and signal checks, and a failing one is listed under the
+fields with its mode, role, the pair it was measured on and the ratio it
+reached, and Save and Export stay disabled until none is left, as they do
+while a hex field holds something that is not a color. A refusal from the
+service shows the same way. Save stores the theme and applies it to the modes
+the Theme for row names, with a notice whose Undo restores the previous pick
+and, for an edited theme, its earlier colors. Escape or Cancel puts the page
+back without saving, except while a save or delete is still on its way. Save
+never replaces a different theme. A copy that would land on a taken id takes
+the next free one, and an edit or delete of a theme that another browser
+changed since the editor opened is refused until the themes are reloaded.
+Export downloads the draft as its theme file, made in the page. Delete removes
+a saved theme, with Undo in its notice; the service refuses to delete the
+board's picked theme, and the editor shows why.
 
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. The text labels button
