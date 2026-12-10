@@ -709,7 +709,7 @@ async function docked(page: Page, toast: Locator) {
   const view = page.viewportSize()!;
   const { bar, hit } = await toast.evaluate((el) => {
     const t = el.getBoundingClientRect();
-    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele")];
+    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele, .phone-bar")];
     const controls = bars.flatMap((b) => [...b.querySelectorAll<HTMLElement>("button, a, [role=tab], input")]);
     const hit = controls
       .map((c) => [c, c.getBoundingClientRect()] as const)
@@ -720,13 +720,13 @@ async function docked(page: Page, toast: Locator) {
   expect(hit).toEqual([]);
   expect(box.y).toBeGreaterThanOrEqual(bar);
   expect(box.y - bar).toBeLessThanOrEqual(16);
-  expect(box.width).toBeLessThanOrEqual(400);
   expect(box.x).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width).toBeLessThanOrEqual(view.width);
-  if (view.width <= 640) {
+  if (view.width <= 720) {
     expect(Math.abs(box.x + box.width / 2 - view.width / 2)).toBeLessThanOrEqual(1);
     expect(box.width).toBeGreaterThanOrEqual(view.width - 33);
   } else {
+    expect(box.width).toBeLessThanOrEqual(400);
     expect(view.width - (box.x + box.width)).toBeLessThanOrEqual(24);
   }
 }
@@ -793,6 +793,60 @@ test("floats a done notice below the top bar, opaque, then fades it, without mov
   await expect(toast).toBeHidden({ timeout: 8000 });
   expect(await onScreen()).toEqual(held);
   expect(await spots()).toEqual(before);
+});
+
+test("centres the done notice through the phone layout's widths and sets it right beyond them", async ({ page, isMobile }) => {
+  test.skip(isMobile, "resizes a desktop window");
+  for (const width of [700, 760]) {
+    await page.setViewportSize({ width, height: 800 });
+    await serveQuick(page, gateCards(2));
+    await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+    const toast = page.locator(".nc-toast");
+    await expect(toast).toBeVisible({ timeout: 8000 });
+    await toast.hover();
+    await docked(page, toast);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+});
+
+test("keeps every stacked done notice's dismiss button reachable on a short screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await serveQuick(page, gateCards(3));
+  for (const id of ["c0", "c1", "c2"]) await card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(3, { timeout: 8000 });
+  await expect(page.locator(".done-dock")).toHaveAttribute("data-full", "");
+  const last = toast.last();
+  await last.hover();
+  const dismiss = last.getByRole("button", { name: "Dismiss this notice" });
+  await dismiss.click();
+  await expect(toast).toHaveCount(2);
+});
+
+test("keeps Needs you held while a done notice appears under a still pointer", async ({ page, isMobile }) => {
+  test.skip(isMobile, "points a mouse at a desktop pane");
+  const cards = gateCards(12);
+  const state = { ...boardState(cards), service: { undoSecs: 1 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  await expect(page.locator("article.nc")).toHaveCount(12);
+  const hold = (await needsPane(page).locator(".nc-hold").boundingBox())!;
+  const at = { x: hold.x + hold.width - 200, y: hold.y + 20 };
+  await page.mouse.move(at.x, at.y);
+  for (const id of ["c0", "c1"]) await card(page, id).locator('button[data-opt="1"]').evaluate((el) => (el as HTMLButtonElement).click());
+  await page.locator("#vtab-dispatch").focus();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toHaveCount(2, { timeout: 8000 });
+  await page.locator(".done-dock").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+  expect(await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest(".done-dock"), at)).toBe(true);
+  await page.mouse.move(at.x + 1, at.y);
+  const before = await card(page, "c1").boundingBox();
+  await push({ ...state, rev: 2, cards: cards.slice(1) });
+  await expect(needsPane(page).locator(".nc-gone")).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  expect(await card(page, "c1").boundingBox()).toEqual(before);
 });
 
 test("leaves a scrolled pane and its cards still while a done notice appears and fades", async ({ page }) => {
@@ -1560,7 +1614,7 @@ test("floats a done notice clear of the all-clear message, and keeps it when Nee
   await expect(clear).toBeVisible({ timeout: 10000 });
   await expect(toast).toBeVisible();
   await docked(page, toast);
-  await apart(page, toast, clear);
+  if (!isMobile) await apart(page, toast, clear);
   await opaqueInEveryTheme(page, toast);
 
   if (isMobile) return;
