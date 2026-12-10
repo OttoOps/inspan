@@ -953,7 +953,9 @@ project's title and the key, when a project has that origin) and its layer:
   problem with the entry as a whole shows on each of its rows; an entry with
   no row in any fold (one that is not an object, or that sets only keys the
   board does not edit) shows its problem only in the workflow config banner
-  at the top of the page, and is fixed in the file.
+  at the top of the page, and is fixed in the file. So is an entry whose key
+  is not exactly `owner/name` or `host/path`: its rows say to fix the key in
+  the file and have no Edit or Remove.
 - `.inspan.json` or `AGENTS.md` is the repository's own setting, read-only
   here, with any problem in that file's setting. When your repo override
   hides it, the row says **Overridden by your repo override** and strikes
@@ -3302,7 +3304,7 @@ model with `PUT` and `DELETE /api/models/worker`.
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
 | `repoOverrides` | Each project whose `AGENTS.md`, `.inspan.json` or repo override in the user config wins for one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, layer, line}`, or with `error` in place of `line` for a setting the checks refuse. `layer` is `repo` for the repository's own files and `user` for an entry under `repos` in the user config, whose `source` is `user repo override` and which adds `key`, the entry's key, and `value`, the slot as the entry has it. `slot` is `null` for a problem with the whole `.inspan.json`. A project that sets `review` also gets a `reviewArgs` entry whose `line` is `args: <args or none>`, with ` (review off)` when it sets `review` to `null`. |
 | `shadowedOverrides` | The `repo`-layer entries, shaped as in `repoOverrides` with `shadowed: true`, that a user repo override hides for the same project and slot |
-| `userRepos` | Every entry under `repos` in the user config, project or not, as `{key, value, errors}`. `errors` lists the workflow config checks the entry fails, each as `{slot, error}`; `slot` is the board slot the problem is about, or `null` for one about the whole entry |
+| `userRepos` | Every entry under `repos` in the user config, project or not, as `{key, value, errors, editable}`. `editable` is `false` for a key that is not exactly `owner/name` or `host/path`, which the routes refuse, so the board shows its rows without Edit or Remove and it is fixed in the file. `errors` lists the workflow config checks the entry fails, each as `{slot, error}`; `slot` is the board slot the problem is about, or `null` for one about the whole entry |
 | `repoChoices` | The repositories an override can be added for, sorted by key: each T3 project with an `origin` remote as `{key, title, kind: "project"}`, and each other repository a board ticket's issue names as `{key, title: null, kind: "ticket"}`. `key` is the origin path: `owner/name` on GitHub, `host/path` elsewhere |
 | `projectsError` | Why T3 could not list projects, or `null` |
 | `modelsRev`, `modelsSession` | The same counters as `GET /api/models`, which every workflow config write moves |

@@ -391,7 +391,7 @@ fn user_repos(raw: &Map<String, Value>) -> Vec<Value> {
                 .filter(|p| p.strip_prefix(&label).is_some_and(|t| t.is_empty() || t.starts_with([':', '.'])))
                 .map(|p| json!({"slot": entry_problem_slot(p, &label), "error": p}))
                 .collect();
-            json!({"key": key, "value": value, "errors": errors})
+            json!({"key": key, "value": value, "errors": errors, "editable": slots::repo_key_ok(key)})
         })
         .collect()
 }
@@ -452,37 +452,54 @@ fn repo_entries(r: &Resolved) -> Vec<Value> {
 }
 
 impl Wf {
-    async fn check_repo_deploy_skills(&self, proposed: Option<&Value>) -> Result<()> {
-        let folders = self.base_folders()?;
-        let user = slots::load_user_config(&folders.user_config()).map_err(|e| anyhow::anyhow!("{e}"))?;
-        let current = user.get("delivery").cloned();
-        let user = std::sync::Arc::new(user);
-        let mut broken = Vec::new();
+    async fn write_delivery(&self, value: Option<Value>) -> Result<()> {
         let projects = self.projects().await.map_err(|e| {
             anyhow::anyhow!(
                 "not saved: T3 could not list projects to check which ones take their deploy skill from the user config: {}",
                 self.t3.redact(e.to_string())
             )
         })?;
-        for p in projects {
-            let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
-            let root = std::path::PathBuf::from(root);
-            let (before, after, user) = (current.clone(), proposed.cloned(), user.clone());
-            let breaks = tokio::task::spawn_blocking(move || {
-                !slots::repo_delivery_lacks_skill(&root, before.as_ref(), &user)
-                    && slots::repo_delivery_lacks_skill(&root, after.as_ref(), &user)
+        let roots: Vec<(String, std::path::PathBuf)> = projects
+            .iter()
+            .filter_map(|p| {
+                let root = p["workspaceRoot"].as_str().filter(|s| !s.is_empty())?;
+                let title = p["title"].as_str().or(p["id"].as_str()).unwrap_or_default();
+                Some((title.to_string(), std::path::PathBuf::from(root)))
             })
-            .await?;
-            if breaks {
-                broken.push(p["title"].as_str().or(p["id"].as_str()).unwrap_or_default().to_string());
+            .collect();
+        {
+            let _g = self.config_lock.lock().await;
+            let wrote = self.edit_workflow_config_locked(|_, merged| {
+                let before = merged.clone();
+                match &value {
+                    Some(v) => {
+                        merged.insert("delivery".into(), v.clone());
+                    }
+                    None if merged.shift_remove("delivery").is_none() => return Ok(false),
+                    None => {}
+                }
+                let broken: Vec<&str> = roots
+                    .iter()
+                    .filter(|(_, root)| {
+                        !slots::repo_delivery_lacks_skill(root, before.get("delivery"), &before)
+                            && slots::repo_delivery_lacks_skill(root, merged.get("delivery"), merged)
+                    })
+                    .map(|(title, _)| title.as_str())
+                    .collect();
+                if !broken.is_empty() {
+                    bail!(
+                        "workflow config invalid: {} set delivery to tag-deploy and take the deploy skill from the user config, so this change would leave them with no deploy skill; give them a Deploy skill of their own first",
+                        broken.join(", ")
+                    );
+                }
+                Ok(true)
+            })?;
+            if !wrote {
+                return Ok(());
             }
         }
-        if !broken.is_empty() {
-            bail!(
-                "workflow config invalid: {} set delivery to tag-deploy and take the deploy skill from the user config, so this change would leave them with no deploy skill; give them a Deploy skill of their own first",
-                broken.join(", ")
-            );
-        }
+        self.refresh_skills();
+        self.changed();
         Ok(())
     }
 
@@ -666,11 +683,6 @@ impl Wf {
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
         self.check_rev(rev)?;
-        let _delivery = match slot {
-            "delivery" => Some(self.delivery_lock.lock().await),
-            _ => None,
-        };
-        self.check_rev(rev)?;
         let roots: Vec<std::path::PathBuf> = match slot {
             "delivery" => {
                 let projects = match self.projects().await {
@@ -750,18 +762,28 @@ impl Wf {
         check_slot(slot)?;
         let repo = repo_key(&body.repo)?;
         self.check_rev(body.rev)?;
-        let edit = match slot {
-            REVIEWER_SLOT => RepoEdit::Reviewer(self.reviewer_value(reviewer_bodies(body.value)?).await?),
-            REVIEW_ARGS_SLOT => RepoEdit::Args(review_args_body(body.value)?),
-            _ => {
-                let resolver = self.repo_resolver(&repo).await?;
-                let label = slots::repo_entry_label(slots::USER_CONFIG_FILE, &repo);
-                let refs_at = format!("{}[{}].", slots::USER_REPOS_KEY, Value::String(repo.clone()));
-                let problems = value_problems(&resolver, &label, &refs_at, slot, &body.value);
-                if !problems.is_empty() {
-                    bail!("{}", problems.join("; "));
+        let checked: Result<RepoEdit> = async {
+            Ok(match slot {
+                REVIEWER_SLOT => RepoEdit::Reviewer(self.reviewer_value(reviewer_bodies(body.value)?).await?),
+                REVIEW_ARGS_SLOT => RepoEdit::Args(review_args_body(body.value)?),
+                _ => {
+                    let resolver = self.repo_resolver(&repo).await?;
+                    let label = slots::repo_entry_label(slots::USER_CONFIG_FILE, &repo);
+                    let refs_at = format!("{}[{}].", slots::USER_REPOS_KEY, Value::String(repo.clone()));
+                    let problems = value_problems(&resolver, &label, &refs_at, slot, &body.value);
+                    if !problems.is_empty() {
+                        bail!("{}", problems.join("; "));
+                    }
+                    RepoEdit::Slot(body.value)
                 }
-                RepoEdit::Slot(body.value)
+            })
+        }
+        .await;
+        let edit = match checked {
+            Ok(edit) => edit,
+            Err(e) => {
+                self.check_rev(body.rev)?;
+                return Err(e);
             }
         };
         self.edit_repo_override(slot, &repo, body.rev, |path, label, entry| {
@@ -837,14 +859,10 @@ impl Wf {
         if !problems.is_empty() {
             bail!("{}", problems.join("; "));
         }
-        let delivery = match slot {
-            "delivery" => {
-                let g = self.delivery_lock.lock().await;
-                self.check_repo_deploy_skills(Some(&value)).await?;
-                Some(g)
-            }
-            _ => None,
-        };
+        if slot == "delivery" {
+            self.write_delivery(Some(value)).await?;
+            return self.workflow_view().await;
+        }
         if slot == "review"
             && let Value::String(skill) = value
         {
@@ -860,7 +878,6 @@ impl Wf {
             return self.workflow_view().await;
         }
         self.write_workflow_slot(slot, Some(value)).await?;
-        drop(delivery);
         self.workflow_view().await
     }
 
@@ -871,17 +888,12 @@ impl Wf {
                 "{REVIEW_ARGS_SLOT}: clear the arguments with PUT {{skill, args: null}}, naming the review skill they are for"
             );
         }
-        let delivery = match slot {
-            "delivery" => {
-                let g = self.delivery_lock.lock().await;
-                self.check_repo_deploy_skills(None).await?;
-                Some(g)
-            }
-            _ => None,
-        };
+        if slot == "delivery" {
+            self.write_delivery(None).await?;
+            return self.workflow_view().await;
+        }
         let key = if slot == REVIEWER_SLOT { format!("models.{REVIEWER_ROLE}") } else { slot.to_string() };
         self.write_workflow_slot(&key, None).await?;
-        drop(delivery);
         self.workflow_view().await
     }
 }

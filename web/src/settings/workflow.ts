@@ -55,6 +55,7 @@ export interface WfUserRepo {
   key: string;
   value: JsonObject;
   errors: { slot: string | null; error: string }[];
+  editable: boolean;
 }
 
 export interface WfRepoChoice {
@@ -169,7 +170,7 @@ function userRepoOf(v: JsonValue): WfUserRepo | null {
   const errors = (Array.isArray(v.errors) ? v.errors : []).flatMap((e) =>
     isObject(e) && typeof e.error === "string" ? [{ slot: typeof e.slot === "string" ? e.slot : null, error: e.error }] : [],
   );
-  return { key: v.key, value: isObject(v.value) ? v.value : {}, errors };
+  return { key: v.key, value: isObject(v.value) ? v.value : {}, errors, editable: v.editable !== false };
 }
 
 function repoChoiceOf(v: JsonValue): WfRepoChoice | null {
@@ -432,6 +433,7 @@ export interface OverrideRow {
   shadowed: boolean;
   key: string | null;
   value: JsonValue | undefined;
+  fixInFile: boolean;
 }
 
 export function overrideValue(entry: JsonObject, slot: WorkflowSlot): JsonValue | undefined {
@@ -503,6 +505,7 @@ export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideR
       error,
       shadowed: false,
       key: u.key,
+      fixInFile: !u.editable,
       value,
     });
   }
@@ -515,6 +518,7 @@ export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideR
     error: o.error,
     shadowed,
     key: null,
+    fixInFile: false,
     value: undefined,
   });
   data.repoOverrides.forEach((o, i) => {
@@ -538,7 +542,7 @@ export interface RepoOption {
 
 export function repoOptions(data: WfData | null): RepoOption[] {
   const choices = data?.repoChoices ?? [];
-  const saved = data?.userRepos ?? [];
+  const saved = (data?.userRepos ?? []).filter((u) => u.editable);
   const label = (key: string, c: WfRepoChoice | undefined) => (!c ? key + " (saved override)" : c.kind === "project" && c.title ? c.title + " (" + key + ")" : key + " (board tickets)");
   const out: RepoOption[] = saved.map((u) => ({ key: u.key, label: label(u.key, choices.find((c) => sameKey(c.key, u.key))) }));
   for (const c of choices) if (!saved.some((u) => sameKey(u.key, c.key))) out.push({ key: c.key, label: label(c.key, c) });

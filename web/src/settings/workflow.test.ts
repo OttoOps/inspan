@@ -321,6 +321,9 @@ describe("options and lines", () => {
     const broken = data({}, { userRepos: [{ key: "acme/tools", value: { models: false, extra: 1 }, errors: [{ slot: "reviewer", error: "models bad" }, { slot: null, error: "unknown keys" }] }] });
     expect(overrideRows(broken, "reviewer").map((r) => r.error)).toEqual(["models bad; unknown keys"]);
     expect(overrideRows(broken, "passes")).toEqual([]);
+    const spaced = data({}, { userRepos: [{ key: " acme/widgets", value: { passes: ["a"] }, errors: [], editable: false }] });
+    expect(overrideRows(spaced, "passes").map((r) => r.fixInFile)).toEqual([true]);
+    expect(repoOptions(spaced)).toEqual([]);
   });
 
   it("seeds an override draft from its saved value and checks it without Clear advice", () => {
