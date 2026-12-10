@@ -1120,7 +1120,8 @@ clash as it now stands. When that reload fails, the preview offers **Retry** and
 saves nothing until the library loads. The panel sends `If-None-Match: *` for a
 new theme and the clashing theme's `version` in `If-Match` for a replace, as
 the [theme routes](#http-routes) describe. Closing Settings while
-a save is under way keeps the save but does not apply it. Replacing the theme
+a save is under way keeps the save but does not apply it, and closing it
+during an Undo keeps the restored file but does not send the earlier pick. Replacing the theme
 the board already shows changes the board's colors as soon as it is saved,
 whether or not it is applied after.
 
