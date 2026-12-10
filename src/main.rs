@@ -1771,6 +1771,43 @@ fn github_app(state: &StateArgs) -> Result<Option<GithubApp>> {
     Ok(Some(GithubApp::new(&app, GithubApp::cache_path(&state_dir(state)))?))
 }
 
+async fn credential_token(
+    request: &github_app::CredentialRequest,
+    state: &StateArgs,
+) -> Result<github_app::InstallationToken, String> {
+    let (owner, name) = match request.github_owner() {
+        Some(owner) => (owner.to_string(), request.github_repo().map(str::to_string)),
+        None if request.path.is_some() => return Err("git named no repository owner on github.com".into()),
+        None => match agent_github::checkout_owner() {
+            agent_github::Target::Repo { owner, name } => (owner, name),
+            _ => return Err("git named no repository, and this checkout's remotes name no one github.com owner".into()),
+        },
+    };
+    let names: Vec<&str> = name.as_deref().into_iter().collect();
+    let config = Config::load(&config::default_path()).map_err(|e| format!("{e:#}"))?;
+    if config.github_app.is_some() {
+        agent_github::helper_chain_check()?;
+    }
+    let cache = GithubApp::cache_path(&state_dir(state));
+    match github_app::route(config.github_app.as_ref(), cache, &owner, &names, jiff::Timestamp::now()).await {
+        Route::App(token) if request.path.is_none() && !token.all_repos => Err(format!(
+            "git named no repository, and the GitHub App's installation on {owner} covers selected repositories only; set credential.https://github.com.useHttpPath"
+        )),
+        Route::App(token) if name.is_none() && !token.all_repos => Err(format!(
+            "git named no repository, and the GitHub App's installation on {owner} covers selected repositories only"
+        )),
+        Route::App(token) => Ok(token),
+        Route::User(Some(reason)) => Err(reason),
+        Route::User(None) => {
+            let target = name.map_or_else(|| owner.clone(), |name| format!("{owner}/{name}"));
+            Err(format!(
+                "the GitHub App does not reach {target}, as a lookup in the last {} minutes found",
+                github_app::MISS_TTL.as_mins()
+            ))
+        }
+    }
+}
+
 async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     match cmd {
         GithubAppCmd::Token { owner, repo, read_only, state } => {
@@ -1802,52 +1839,33 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         GithubAppCmd::Credential { operation, state } => {
-            let mut input = String::new();
-            std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
+            let mut input = Vec::new();
+            let read = std::io::Read::read_to_end(&mut std::io::stdin(), &mut input);
             if operation != "get" || !github_app::agent_session() {
                 return Ok(ExitCode::SUCCESS);
             }
-            let request = github_app::CredentialRequest::parse(&input);
-            let (owner, name) = match (request.is_github(), request.github_owner()) {
-                (_, Some(owner)) => (owner.to_string(), request.github_repo().map(str::to_string)),
-                (true, None) if request.path.is_none() => match agent_github::checkout_owner() {
-                    agent_github::Target::Repo { owner, name } => (owner, name),
-                    _ => return Ok(ExitCode::SUCCESS),
-                },
-                _ => return Ok(ExitCode::SUCCESS),
+            let request = github_app::CredentialRequest::parse(&String::from_utf8_lossy(&input));
+            let answer = match read {
+                Err(e) => Err(format!("reading git's request: {e}")),
+                Ok(_) if request.is_gist() => Err("the GitHub App cannot reach gists".into()),
+                Ok(_) if !request.is_github() => return Ok(ExitCode::SUCCESS),
+                Ok(_) if std::str::from_utf8(&input).is_err() => Err("git's request is not UTF-8".into()),
+                Ok(_) => credential_token(&request, &state).await,
             };
-            let owner = owner.as_str();
-            let names: Vec<&str> = name.as_deref().into_iter().collect();
-            const THEN: &str = "git falls back to its other credential helpers";
-            let config = match Config::load(&config::default_path()) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("{}", github_app::fallback_line(&format!("{e:#}"), THEN));
-                    return Ok(ExitCode::SUCCESS);
-                }
-            };
-            if config.github_app.is_some()
-                && let Err(why) = agent_github::helper_chain_check()
-            {
-                eprintln!("{}", github_app::fallback_line(&why, THEN));
-                return Ok(ExitCode::SUCCESS);
-            }
-            let cache = GithubApp::cache_path(&state_dir(&state));
-            match github_app::route(config.github_app.as_ref(), cache, owner, &names, jiff::Timestamp::now()).await {
-                Route::App(token) if request.path.is_none() && !token.all_repos => {
-                    let why = format!(
-                        "git named no repository, and the GitHub App's installation on {owner} covers selected repositories only; set credential.https://github.com.useHttpPath"
-                    );
-                    eprintln!("{}", github_app::fallback_line(&why, THEN));
-                }
-                Route::App(token) => {
+            match answer {
+                Ok(token) => {
                     if let Some(w) = &token.warning {
                         eprintln!("inspan github-app: warning: {}", github_app::redact(w));
                     }
                     print!("{}", github_app::credential_answer(&token));
                 }
-                Route::User(Some(reason)) => eprintln!("{}", github_app::fallback_line(&reason, THEN)),
-                Route::User(None) => {}
+                Err(why) => {
+                    eprintln!(
+                        "{}",
+                        github_app::fallback_line(&why, "git stops here instead of using your own GitHub login")
+                    );
+                    print!("{}", github_app::CREDENTIAL_QUIT);
+                }
             }
             Ok(ExitCode::SUCCESS)
         }
