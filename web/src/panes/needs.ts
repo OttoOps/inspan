@@ -600,8 +600,9 @@ export function tilePr(card: Pick<PlacedCard, "kind" | "text"> & Partial<Pick<Pl
   const one = found.find((c) => c.url) ?? found.find((c) => c.tok && c.repo) ?? found.find((c) => c.tok) ?? found.find((c) => c.mr !== undefined) ?? found[0];
   if (!one) return own ? pillOf(own) : null;
   if (!found.every((a) => found.every((b) => same(a, b)))) {
-    const ask = askAt(card.text);
-    const named = ask ? [...card.text.slice(ask.start, ask.end).matchAll(new RegExp(CHANGE_URL, "g"))].map((m) => whole(m[0])) : [];
+    const text = card.text.replace(/\r\n?/g, "\n");
+    const ask = askAt(text);
+    const named = ask ? [...text.slice(ask.start, ask.end).matchAll(new RegExp(CHANGE_URL, "g"))].map((m) => whole(m[0])) : [];
     const asked = named.length && named.every((u) => u === named[0]) && named[0] ? urlChange(named[0]) : null;
     if (asked && found.some((c) => same(c, asked))) return pillOf(asked);
     return own && found.some((c) => same(c, own)) ? pillOf(own) : null;

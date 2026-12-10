@@ -150,6 +150,24 @@ const cells = (line: string) =>
 
 const BREAKS_TABLE = /^\s*(?:[-*+]|\d{1,9}[.)])\s/;
 
+export function mdTableRows(src: string): boolean[] {
+  const lines = src.replace(/\r\n?/g, "\n").split("\n");
+  let rows = -1;
+  let skip = -1;
+  return lines.map((raw, n) => {
+    if (n === skip) return true;
+    const line = raw.trimEnd();
+    if (rows >= 0 && line.includes("|") && rows < TABLE_MAX_ROWS && !BREAKS_TABLE.test(line) && !headOf(line)) {
+      rows += 1;
+      return true;
+    }
+    const next = lines[n + 1];
+    rows = line.includes("|") && next !== undefined && isSep(next) && cells(line).length <= TABLE_MAX_COLS ? 0 : -1;
+    if (rows === 0) skip = n + 1;
+    return rows === 0;
+  });
+}
+
 export function mdBlocks(src: string, cut = false): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").trimEnd().split("\n");
   const last = cut ? lines.length - 1 : -1;

@@ -5,7 +5,7 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import { cardName, cardOptions, cutAt, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
-import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTableRows, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
@@ -42,7 +42,14 @@ function within(part: string, whole: string): boolean {
   return whole.split("\n").some((l) => loose(l) === p) || (p.length >= 24 && loose(whole).includes(p));
 }
 
-const kept = (t: string) => t.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*\|/.test(l));
+function kept(t: string): string[] {
+  const table = mdTableRows(t);
+  return t
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l, i) => l.trim() && !table[i]);
+}
 
 function repeats(said: string, body: string): boolean {
   if (mdTooBig(said) || mdTooBig(body)) return false;
