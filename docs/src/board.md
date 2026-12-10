@@ -1177,17 +1177,20 @@ When another update is already running, the panel follows that update instead
 of starting one; when no board update record names it (a terminal `inspan
 update` holds the lock), the panel says another update is running, and
 **Back** returns to the offer. A failed update shows its error, with the
-`inspan update` command to run in a terminal and **Try again from the board**,
-and the header button reads **Update to vX.Y.Z failed**, even while the
-restarted service has no release check to report yet. When the service cannot
+`inspan update` command to run in a terminal, and the header button reads
+**Update to vX.Y.Z failed**, even while the restarted service has no release
+check to report yet; **Try again from the board** shows once the service
+offers the release again. When the service cannot
 update itself (503), or the request fails (500, or the access check's own
 503), the panel says so and shows the command to run in a terminal. When the
 service restarted since the page loaded, so the page's CSRF token is stale,
-the panel asks for a reload first. When the reply to the request is lost but
-the service started the update, the panel follows it once the board hears of
-it. Another browser's update in flight shows in this board too, and this board
-keeps its result. A failed sync of the workflow skills after a `done` update
-shows on the skills button once the board reconnects. The panel and its button
+the panel asks for a reload first. When the reply to the request is lost, the
+panel says it cannot tell whether the update started, shows the command, and
+follows the update if the board hears of one. Another browser's update in
+flight shows in this board too, and this board keeps its result, unless this
+browser hid that release. The panel does not show a `done` record's error (a
+failed sync of the workflow skills) once **Reload** takes over; the skills
+button shows any drift the failed sync leaves. The panel and its button
 stay hidden while the board needs a sign-in, as the rest of the update button
 does.
 
