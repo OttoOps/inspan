@@ -106,7 +106,8 @@ Each Collapse button reports its state with `aria-expanded`.
   `MR !48 on GitLab`, whatever its kind. The pill names the pull request a
   merge gate's `here:` link points at, else the one pull request the card
   text names, else the one the card's full message links. A card whose text
-  names two pull requests shows a pill only for the one its message links.
+  names two pull requests shows a pill for the one its ask links, else the
+  one its message links, else none.
   A pill whose URL the card lacks takes it from a pull request the board
   knows in the card's repository. When its URL is known the pill
   opens the pull request in a new tab. The ask itself

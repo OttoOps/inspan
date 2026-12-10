@@ -389,6 +389,13 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", url);
   });
 
+  it("points the pill at the PR the ask names, not an older one in the evidence", async () => {
+    const url = "https://github.com/acme/widgets/pull/12";
+    const text = `Old run, here: https://github.com/acme/widgets/pull/11. Merge ${url} now, or wait?`;
+    await mount(boardState({ cards: [card({ options: [], text, prUrl: "https://github.com/acme/widgets/pull/11" })] }));
+    expect(screen.getByRole("link", { name: "Open PR #12" })).toHaveAttribute("href", url);
+  });
+
   it("shows no pill when the card names two PRs and has no PR of its own", async () => {
     await mount(
       boardState({
