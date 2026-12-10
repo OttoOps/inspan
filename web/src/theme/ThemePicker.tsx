@@ -184,7 +184,6 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   const pop = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const toastEl = useRef<HTMLSpanElement>(null);
   const listId = useId();
   const popId = useId();
   const loads = useRef(0);
@@ -287,20 +286,6 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     scrollNext.current = false;
     document.getElementById(optId(litKey))?.scrollIntoView?.({ block: "nearest" });
   });
-
-  useLayoutEffect(() => {
-    const el = toastEl.current;
-    const root = document.documentElement;
-    if (!toast || !el) return;
-    const room = () => root.style.setProperty("--tp-toast-room", `${Math.ceil(el.getBoundingClientRect().height) + 8}px`);
-    room();
-    const watch = new ResizeObserver(room);
-    watch.observe(el);
-    return () => {
-      watch.disconnect();
-      root.style.removeProperty("--tp-toast-room");
-    };
-  }, [toast]);
 
   useOutside(open && !isEditing, wrap, () => close(false));
 
@@ -674,9 +659,8 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
         </div>
       ) : null}
       {toast ? (
-        <span className="nc-toast-dock tp-toast-dock">
+        <span className="tp-toast-dock">
           <span
-            ref={toastEl}
             className={`nc-alert nc-toast tp-toast${toast.fail ? " is-fail" : ""}`}
             role={toast.fail ? "alert" : "status"}
             onPointerEnter={() => holdToast(true)}

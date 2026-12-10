@@ -98,7 +98,7 @@ test("Undo in one step restores a per-mode pick", async ({ page }) => {
   expect(themes.picks).toEqual([{ version: 1, theme: "fjord" }]);
   await page.evaluate(() => {
     const dock = document.createElement("div");
-    dock.className = "nc-toast-dock";
+    dock.className = "done-dock";
     dock.innerHTML = '<p class="nc-alert nc-toast is-done">Sent merge to widgets#10.</p>';
     document.querySelector(".app")!.append(dock);
   });

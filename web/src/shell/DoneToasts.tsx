@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useBoard, useBoardStore } from "../store/react";
@@ -64,7 +64,23 @@ const shown = (el: HTMLElement | null) => (el && (el.checkVisibility ? el.checkV
 export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
   const store = useBoardStore();
   const done = useBoard((s) => s.notices).filter((n) => n.tone === "done");
-  if (!done.length) return null;
+  const dock = useRef<HTMLDivElement>(null);
+  const showing = done.length > 0;
+  useLayoutEffect(() => {
+    const el = dock.current;
+    if (!el) return;
+    const bars = [...document.querySelectorAll<HTMLElement>(".app > .top, .app > .tele")];
+    const place = () => el.style.setProperty("--done-dock-top", `${Math.max(0, ...bars.map((b) => Math.round(b.getBoundingClientRect().bottom)))}px`);
+    place();
+    const watch = new ResizeObserver(place);
+    for (const b of bars) watch.observe(b);
+    window.addEventListener("resize", place);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [showing]);
+  if (!showing) return null;
   const dismiss = (btn: HTMLButtonElement, id: number, pointer: boolean) => {
     const next =
       btn === document.activeElement
@@ -76,7 +92,7 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     next?.focus({ preventScroll: pointer });
   };
   return (
-    <div className="nc-toast-dock">
+    <div ref={dock} className="done-dock">
       {done.map((n) => (
         <DoneToast key={n.id} notice={n} onDismiss={dismiss} onActivity={onActivity} />
       ))}

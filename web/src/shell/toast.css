@@ -1,7 +1,16 @@
-.nc-toast-dock {
-  position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--tp-toast-room, 0px)); z-index: 50;
-  display: flex; flex-direction: column; align-items: center; gap: var(--sp-sm);
+.done-dock {
+  position: fixed; top: calc(var(--done-dock-top, var(--topbar-h)) + var(--sp-sm)); right: 16px; z-index: 35;
+  display: flex; flex-direction: column; gap: var(--sp-sm);
+  width: min(400px, calc(100vw - 32px));
   pointer-events: none;
+}
+.done-dock > .nc-toast { animation: done-in 180ms ease-out; }
+@keyframes done-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (max-width: 640px) {
+  .done-dock { left: 16px; width: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .done-dock > .nc-toast { animation: none; }
 }
 .nc-alert.nc-toast {
   flex: none; max-width: min(460px, 100%); flex-wrap: wrap; pointer-events: auto;

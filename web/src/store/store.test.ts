@@ -1133,6 +1133,18 @@ describe("board store", () => {
       expect(store.getState().notices.filter((n) => n.tone === "fail")).toHaveLength(4);
     });
 
+    it("stacks done notices newest first and keeps the newest three", async () => {
+      const { store, sources } = await live();
+      const cards = Array.from({ length: 4 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));
+      sources.last().emit("state", boardState({ rev: 2, cards }));
+      for (const [i, c] of cards.entries()) {
+        void store.answerCard(c, `step ${i}`);
+        await vi.advanceTimersByTimeAsync(1100);
+      }
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: step 3", "widgets#12 answered: step 2", "widgets#12 answered: step 1"]);
+    });
+
     it("keeps the latest success notice when a failure follows it", async () => {
       const answer = vi.fn<BoardApi["answerCard"]>(async () => ({ ok: true }));
       const { store, sources } = await live({ answerCard: answer });
