@@ -560,17 +560,26 @@ either skin, and each browser shows the light or dark half that its mode asks
 for. With no pick, each skin keeps its own colors.
 
 The Themes button in the command bar, or `Shift+T`, opens the theme picker: a
-popover on a wide screen and a sheet along the bottom of a phone. It lists
-Default, the built-in themes and the themes saved to the board, each with a
-small preview of the board in the current mode, and a search box that
-filters them by name. Hovering a theme, or moving to it with the arrow keys,
-shows it on the whole page. A click or Enter applies it at once, in both
-modes, and Escape, a click outside or leaving the picker puts the current
-theme back. Default goes back to each skin's own colors. Each apply shows a
-notice with Undo, which restores the previous pick, a separate light and dark
-pick included; Tab from the Themes button reaches it. **Compact rows**, under
-[This browser](#this-browser) in Settings, switches the rows between
-comfortable and compact.
+popover on a wide screen and a sheet along the bottom of a phone. Its **Mode**
+row sets this browser's mode, System, Light or Dark, the same setting `t`
+cycles, so following the system takes two steps. Its **Theme for** row picks
+which modes the next theme applies to: **Both modes**, or **Light** or
+**Dark** alone. It starts on Both modes each time the picker opens, so going
+back to Default takes two steps from a split pick too. Below them, the picker
+lists Default, the built-in themes and the themes saved to the board, each
+with a small preview of the board in the mode being picked, and a search box
+that filters them by name. A check marks the current theme, beside a sun or a
+moon when it is current for one mode only. Hovering a theme, or moving to it
+with the arrow keys, shows it on the whole page in the mode being picked. A
+click or Enter applies it at once, and Escape, a click outside or leaving the
+picker puts the current theme back. Default goes back to each skin's own
+colors, for the modes the Theme for row names. A pick for one mode leaves the
+other mode's theme as the board stores it, even when another browser changed
+it since this picker opened. Each apply shows a notice with Undo, which
+restores the previous pick, a separate light and dark pick included; Tab from
+the Themes button reaches it. **Compact rows**, under [This
+browser](#this-browser) in Settings, switches the rows between comfortable and
+compact.
 
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. The text labels button
@@ -973,7 +982,10 @@ show any literal credential in the file, so use an `${env:NAME}` or
 ### This browser
 
 This browser's own display choices sit in Settings under **This browser**:
-**Compact rows** and **Layout**. They are not part of `config.json`. Each
+**Appearance**, **Compact rows** and **Layout**. They are not part of
+`config.json`. Appearance carries the same **Mode** row as the theme picker,
+and its **Choose themes…** button closes Settings and opens the picker, after
+asking to discard any unsaved settings. Each
 takes effect at once, is kept in this browser's local storage, and leaves
 **Save settings** alone. Other open tabs of the board in the same browser
 follow a change. Layout offers **Board default**, which follows
@@ -984,7 +996,7 @@ and Board default clears it.
 
 A remote board without access to the settings file still gets this group: its
 gear opens Settings with the model pickers and **This browser** below them, so
-every browser that can open the board can set its own density and layout.
+every browser that can open the board can set its own mode, density and layout.
 
 ## Updates
 
@@ -3068,7 +3080,7 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 | `GET /api/board/themes` | The board's themes, kept in `store.db`: `{version, defaultTheme, maxThemes, builtins, themes, pick, active, rev, discarded}`. `builtins` lists Dispatch, Workspace and the seeded built-ins, each `{id, name, exact, file}`, where `exact` marks the two that keep today's skin colors and `file` is the seeded theme file (`null` for those two). `themes` lists the library, sorted by name, each `{id, name, file, updatedAt}`. `pick` is the stored `{light, dark}` pick, or `null`, and `active` the ids the stylesheet paints for each mode, where `null` means the skin's own colors. `rev` names the current stylesheet, or `null` when nothing is picked. A stored theme or pick that is unreadable is listed in `discarded`, and a picked theme that no longer passes the checks falls back to the skin's colors |
 | `PUT /api/board/themes/{id}` | Save a theme file to the library, 201 when new and 200 when replaced, answering `{theme, active, rev}`. The file is checked as the board checks it: `{version: 1, name, appearance, canvas, accent, colors?, variants?, source?}`, colors only, a name of 1 to 48 characters, opaque `canvas`, `surface`, `header` and `code`, a canvas that reads as its appearance, and hex or `rgb()` colors. Then every mode is resolved and must pass the contrast and signal-band checks. A refusal is 400 with `{error, problems, refusals}`: each problem names its `path`, and each refusal its `mode`, `role` and, for contrast, the `pair`, the `ratio` and the `min` it needed. Ids match `[a-z0-9][a-z0-9-]{0,47}`; a built-in id or `system`, `light`, `dark` or `t3-code` is refused with 403. A body over 32 KiB is refused with 413, and the board keeps at most 50 themes. A new theme whose id the stored pick still names, left by a delete from before deletes of the picked theme were refused, is a 400 until the board's theme is picked again |
 | `DELETE /api/board/themes/{id}` | Delete a library theme, answering `{deleted, active, rev}`; 404 if there is none, 403 for a built-in or reserved id, and 400 while the pick names it for either mode, so a later theme saved under the same id is never painted without a new pick |
-| `PUT /api/board/theme` | Pick the board's theme: `{version: 1, theme}` for one theme in both modes, `{version: 1, light, dark}` for one per mode, or `{version: 1, theme: null}` to go back to each skin's colors. Each id must be a built-in or a library theme that passes the checks (400). Answers `{pick, previous, active, rev}`, where `previous` is the pick this write replaced |
+| `PUT /api/board/theme` | Pick the board's theme: `{version: 1, theme}` for one theme in both modes, `{version: 1, light, dark}` for one per mode, or `{version: 1, light}` or `{version: 1, dark}` to change one mode and keep the other. A `null` id sends that mode back to each skin's colors, so `{version: 1, theme: null}` clears the pick. The service merges a one-mode write with the stored pick in the same transaction, so a write from another browser to the other mode is kept. Each named id must be a built-in or a library theme that passes the checks (400). Answers `{pick, previous, active, rev}`, where `pick` and `previous` are `{light, dark}` with `null` for a mode on its skin's colors, and `previous` is the pick this write replaced |
 | `GET /api/board/theme.css` | The picked theme as a stylesheet that sets every `--theme-*` color for `data-theme="dark"` and `data-theme="light"`, or an empty one with no pick. The page links it as `/api/board/theme.css?rev=<rev>`; a request whose `rev` matches is cached as immutable, and any other is `no-store` |
 | `GET /api/voice/status` | T3 Code's speech status: `{available: true, state, modelId, model, supportsStreaming, supportsBufferedStreaming, supportsTranslation, supportsLanguageDetection, languages}`, where `state` is `ready`, `missing-model` or `transcribing` and a field T3 Code leaves out is left out, or `{available: false, reason}` when Inspan has no voice session, T3 Code is unreachable or has no voice API, or speech is unsupported on the host. Always 200 |
 | `POST /api/voice/stream-ticket` | `{ticket, expiresAt}`: a single-use stream ticket that expires after 30 seconds and opens a stream only for the same loopback client or remote session that minted it. At most 32 wait at once (429) |
