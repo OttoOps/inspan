@@ -1931,24 +1931,48 @@ fn override_failed(app: &App, e: anyhow::Error) -> Response {
     failed(app, e)
 }
 
-async fn put_repo_override(State(web): State<Web>, Path(slot): Path<String>, raw: Bytes) -> Response {
+fn log_remote_override(remote: Option<Extension<SettingsLogin>>, slot: &str, repo: &str, what: &str) {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, repo = %repo, slot = %slot, "remote board repo override {what}");
+    }
+}
+
+async fn put_repo_override(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(slot): Path<String>,
+    raw: Bytes,
+) -> Response {
     let b: RepoOverrideBody = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    let repo = b.repo.clone();
     match web.app.wf.set_repo_override(&slot, b).await {
-        Ok(v) => json_ok(StatusCode::OK, v),
+        Ok(v) => {
+            log_remote_override(remote, &slot, &repo, "saved");
+            json_ok(StatusCode::OK, v)
+        }
         Err(e) => override_failed(&web.app, e),
     }
 }
 
-async fn delete_repo_override(State(web): State<Web>, Path(slot): Path<String>, raw: Bytes) -> Response {
+async fn delete_repo_override(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    Path(slot): Path<String>,
+    raw: Bytes,
+) -> Response {
     let b: RepoOverrideClearBody = match body(&raw) {
         Ok(b) => b,
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
+    let repo = b.repo.clone();
     match web.app.wf.clear_repo_override(&slot, b).await {
-        Ok(v) => json_ok(StatusCode::OK, v),
+        Ok(v) => {
+            log_remote_override(remote, &slot, &repo, "removed");
+            json_ok(StatusCode::OK, v)
+        }
         Err(e) => override_failed(&web.app, e),
     }
 }

@@ -120,6 +120,28 @@ describe("Settings drafts across a refused session", () => {
     expect(within(dialog()).getByRole("spinbutton", { name: "Activity feed" })).toHaveValue(150);
   });
 
+  it("brings back an open repository override editor after the sign-in round trip", async () => {
+    const user = userEvent.setup();
+    const workflow = vi.fn(async () => ({ ...(WORKFLOW as object), modelsRev: 1, modelsSession: "s1", repoChoices: [{ key: "acme/gadgets", title: null, kind: "ticket" }] }) as JsonValue);
+    const first = load({ workflow });
+    await first.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const fold = () => within(region("Passes")).getByText(/^Per-repo overrides/).closest("details") as HTMLElement;
+    await user.click(within(fold()).getByRole("button", { name: "Add override" }));
+    const editor = within(fold()).getByRole("group", { name: "Add a repository override" });
+    await user.selectOptions(within(editor).getByRole("combobox", { name: "Pass to add" }), "sol-loop");
+    await user.click(within(editor).getByRole("button", { name: "Add pass" }));
+    await signOut(first.store);
+
+    const again = load({ workflow });
+    await again.emit();
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const back = await within(fold()).findByRole("group", { name: "Add a repository override" });
+    expect(within(back).getByRole("combobox", { name: "Repository" })).toHaveValue("acme/gadgets");
+    expect(within(back).getByText("sol-loop")).toBeInTheDocument();
+  });
+
   it("reopens a clean dialog with nothing to restore and keeps nothing for a closed one", async () => {
     const user = userEvent.setup();
     const first = load();

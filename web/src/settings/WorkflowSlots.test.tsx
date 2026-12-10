@@ -585,6 +585,17 @@ describe("WorkflowSlots", () => {
       await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
     });
 
+    it("shows a failed removal while an editor in the same fold is open", async () => {
+      const clear = vi.fn(async () => {
+        throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+      });
+      const { user } = await setup({ workflow: vi.fn(async () => ovView(SAVED)), clearRepoOverride: clear });
+      const box = expander("Passes");
+      await user.click(within(box).getByRole("button", { name: "Add override" }));
+      await user.click(within(rowOf(box, "no-comments [user repo override]")).getByRole("button", { name: "Remove the override for Acme/Widgets" }));
+      expect(await within(box).findByText(/changed since Settings loaded it/)).toBeVisible();
+    });
+
     it("edits the review arguments for one repository", async () => {
       const saved: JsonValue[] = [{ key: "Acme/Widgets", value: { review: { skill: "code-review", args: "--strict" }, models: { reviewer: { pool: "opus" } } }, errors: [] }];
       const args = { reviewArgs: { set: false, value: null, line: "args: none [user]", skill: "code-review" } };
@@ -599,6 +610,31 @@ describe("WorkflowSlots", () => {
       await user.type(raw, "--fast");
       await user.click(within(editor).getByRole("button", { name: "Save override" }));
       expect(put).toHaveBeenCalledWith("reviewArgs", "Acme/Widgets", { skill: "code-review", args: "--fast" }, 1);
+    });
+
+    it("saves with the revision the editor opened on, so a newer value is not overwritten unseen", async () => {
+      const put = vi.fn(async () => ovView(SAVED, { modelsRev: 2 }));
+      const { user } = await setup({ workflow: vi.fn(async () => ovView(SAVED)), putRepoOverride: put });
+      const passes = expander("Passes");
+      await user.click(within(rowOf(passes, "no-comments [user repo override]")).getByRole("button", { name: "Edit the override for Acme/Widgets" }));
+      const delivery = expander("Delivery");
+      await user.click(within(delivery).getByRole("button", { name: "Add override" }));
+      await user.click(within(delivery).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenLastCalledWith("delivery", "acme/gadgets", { mode: "merge" }, 1);
+      await waitFor(() => expect(within(delivery).queryByRole("group", { name: "Add a repository override" })).toBeNull());
+      await user.click(within(passes).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 1);
+    });
+
+    it("keeps the reviewer and argument overrides, and entry-wide errors, in view when review is off", async () => {
+      const saved: JsonValue[] = [
+        { key: "Acme/Widgets", value: { review: "code-review", models: { reviewer: { pool: "opus" } }, extra: 1 }, errors: [{ slot: null, error: "unknown keys ['extra']" }] },
+      ];
+      await setup({ workflow: vi.fn(async () => ovView(saved, {}, { review: { set: true, value: null, line: "review: none [user]" } })) });
+      const box = section("Review").querySelector("#wf-reviewer-rov") as HTMLElement;
+      expect(within(box).getByText("Per-repo overrides (1)")).toBeInTheDocument();
+      expect(within(box).getByText("unknown keys ['extra']")).toHaveClass("wf-err");
+      expect(section("Review").querySelector("#wf-reviewArgs-rov")).not.toBeNull();
     });
   });
 });
