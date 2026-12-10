@@ -1,5 +1,5 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -18,11 +18,12 @@ import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
-import { REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
+import { OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
+import { singleKey } from "../shell/keys";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
 export const REPLY_SLOT = "reply:";
@@ -71,6 +72,7 @@ export function ThreadLink({
   className,
   opt,
   onPicked,
+  title,
 }: {
   href: string;
   label: string;
@@ -80,6 +82,7 @@ export function ThreadLink({
   className?: string;
   opt?: number;
   onPicked?: () => void;
+  title?: string;
 }) {
   const store = useBoardStore();
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -88,7 +91,7 @@ export function ThreadLink({
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} role={role} tabIndex={tabIndex} className={className} data-opt={opt} onClick={click}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} onClick={click}>
       {children}
     </a>
   );
@@ -119,23 +122,47 @@ function UndoBar({ until, ms }: { until: number; ms: number }) {
 
 type MenuItem = { key: string; label: string; icon: IconName; aria?: string; href?: string; disabled?: boolean; onSelect?: (from: HTMLElement) => void };
 
-function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; onOpen: (open: boolean) => void }) {
+type Opener = MutableRefObject<((from: HTMLElement, key?: string) => void) | null>;
+
+function MoreMenu({ name, items, onOpen, opener, onDigit }: { name: string; items: MenuItem[]; onOpen: (open: boolean) => void; opener?: Opener; onDigit?: (digit: string) => string | undefined }) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const from = useRef<HTMLElement | null>(null);
+  const want = useRef<string | undefined>(undefined);
   const mid = useId();
+  useLayoutEffect(() => {
+    if (!opener) return;
+    opener.current = (el, key) => {
+      from.current = el;
+      want.current = key;
+      setOpen(true);
+    };
+    return () => {
+      opener.current = null;
+    };
+  }, [opener]);
+  const fromButton = () => {
+    from.current = null;
+    want.current = undefined;
+  };
+  const anchor = () => {
+    const f = from.current;
+    return f?.isConnected && !f.hidden && !f.classList.contains("nc-over") ? f : btn.current;
+  };
 
   const entries = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
   const close = (back: boolean) => {
     setOpen(false);
-    if (back) btn.current?.focus();
+    if (back) anchor()?.focus();
   };
 
   const place = (): boolean => {
     const el = menu.current;
-    const b = btn.current?.getBoundingClientRect();
+    const at = anchor();
+    const b = at?.getBoundingClientRect();
     if (!el || !b) return false;
-    const body = btn.current?.closest(".pane-body")?.getBoundingClientRect();
+    const body = at?.closest(".pane-body")?.getBoundingClientRect();
     if (body && (b.bottom <= body.top || b.top >= body.bottom)) return false;
     placeMenu(el, { x: b.right - el.getBoundingClientRect().width, y: b.bottom + 4, above: b.top - 4 }, body?.bottom);
     return true;
@@ -144,23 +171,28 @@ function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; on
   useLayoutEffect(() => {
     if (!open) return;
     if (!place()) {
-      btn.current?.scrollIntoView?.({ block: "nearest" });
+      anchor()?.scrollIntoView?.({ block: "nearest" });
       if (!place()) return setOpen(false);
     }
-    entries()[0]?.focus();
+    const at = items.findIndex((it) => it.key === want.current);
+    entries()[Math.max(0, at)]?.focus();
   }, [open]);
 
   const lose = () => {
     const had = !!menu.current?.contains(document.activeElement);
     setOpen(false);
-    if (had) btn.current?.focus({ preventScroll: true });
+    if (had) anchor()?.focus({ preventScroll: true });
   };
 
   const shape = items.map((it) => it.key).join(" ");
   useLayoutEffect(() => {
-    if (!open || document.activeElement !== document.body) return;
+    if (!open) return;
+    if (document.activeElement !== document.body) {
+      if (!place()) lose();
+      return;
+    }
     setOpen(false);
-    btn.current?.focus({ preventScroll: true });
+    anchor()?.focus({ preventScroll: true });
   }, [shape]);
 
   useEffect(() => {
@@ -189,6 +221,13 @@ function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; on
   const keys = (e: KeyboardEvent<HTMLDivElement>) => {
     const all = entries();
     const at = all.indexOf(document.activeElement as HTMLElement);
+    if (/^[1-9]$/.test(e.key) && singleKey(e.nativeEvent)) {
+      e.preventDefault();
+      const want = onDigit?.(e.key);
+      const i = want === undefined ? -1 : items.findIndex((it) => it.key === want);
+      if (i >= 0) all[i]?.focus();
+      return;
+    }
     const go = (i: number) => {
       e.preventDefault();
       all[(i + all.length) % all.length]?.focus();
@@ -206,10 +245,10 @@ function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; on
 
   const pick = (item: MenuItem) => {
     if (item.disabled) return;
-    const from = btn.current;
-    from?.focus();
+    const at = anchor();
+    at?.focus();
     setOpen(false);
-    if (from) item.onSelect?.(from);
+    if (at) item.onSelect?.(at);
   };
 
   return (
@@ -223,10 +262,14 @@ function MoreMenu({ name, items, onOpen }: { name: string; items: MenuItem[]; on
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? mid : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          fromButton();
+          setOpen((o) => !o);
+        }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
             e.preventDefault();
+            fromButton();
             setOpen(true);
           }
         }}
@@ -280,6 +323,70 @@ interface TileProps {
   stale?: boolean;
 }
 
+const MIN_ANSWER = 64;
+
+type RowFit = { answers: number; run: boolean };
+const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true };
+
+function fitRow(act: HTMLElement): RowFit {
+  const opts = act.querySelector<HTMLElement>(":scope > .nc-opts");
+  const tail = act.querySelector<HTMLElement>(":scope > .nc-tail");
+  const room = act.clientWidth;
+  if (room <= 0 || !tail) return ALL_FIT;
+  const answers = opts ? [...opts.querySelectorAll<HTMLElement>(":scope > .nc-answer")] : [];
+  const chip = opts?.querySelector<HTMLElement>(":scope > .nc-plus") ?? null;
+  const run = tail.querySelector<HTMLElement>(':scope > [data-part="runbtn"]');
+  const width = (el: Element | null) => el?.getBoundingClientRect().width ?? 0;
+  const gap = (el: Element | null) => (el ? parseFloat(getComputedStyle(el).columnGap) || 0 : 0);
+  const hid = chip?.hidden ?? false;
+  if (chip) chip.hidden = false;
+  act.classList.add("nc-measure");
+  const widths = answers.map(width);
+  const plus = width(chip);
+  const tailW = width(tail);
+  const runW = width(run);
+  act.classList.remove("nc-measure");
+  if (chip) chip.hidden = hid;
+  const n = answers.length;
+  const g = gap(opts);
+  const ag = gap(act);
+  const need = n > 1 ? plus + ag : n === 1 ? Math.min(widths[0]!, MIN_ANSWER) + ag : 0;
+  const runFits = !run || tailW + need <= room + 0.5;
+  const space = room - (runFits ? tailW : tailW - runW - gap(tail)) - ag + 0.5;
+  if (n < 2) return { answers: n, run: runFits };
+  let end = -g;
+  const ends = widths.map((w) => (end += w + g));
+  if (end <= space) return { answers: n, run: runFits };
+  for (let k = n - 1; k > 1; k--) if (ends[k - 1]! + g + plus <= space) return { answers: k, run: runFits };
+  return { answers: Math.min(widths[0]!, MIN_ANSWER) + g + plus <= space ? 1 : 0, run: runFits };
+}
+
+function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit {
+  const [fit, setFit] = useState(ALL_FIT);
+  useLayoutEffect(() => {
+    const row = act.current;
+    if (!row) return setFit(ALL_FIT);
+    let live = true;
+    const measure = () => {
+      if (!live) return;
+      const next = fitRow(row);
+      setFit((was) => (was.answers === next.answers && was.run === next.run ? was : next));
+    };
+    measure();
+    const now = () => flushSync(measure);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(now);
+    watch?.observe(row);
+    const tail = row.querySelector(":scope > .nc-tail");
+    if (tail) watch?.observe(tail);
+    void document.fonts?.ready.then(now);
+    return () => {
+      live = false;
+      watch?.disconnect();
+    };
+  }, [act, shape]);
+  return fit;
+}
+
 function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
@@ -320,6 +427,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const tkey = tileKey(card.label);
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
+  const actBox = useRef<HTMLDivElement>(null);
+  const openMore: Opener = useRef(null);
+  const [chipOpen, setChipOpen] = useState(false);
+  const rowFit = useRowFit(actBox, `${waiting}\n${primary}\n${card.run?.epic ?? ""}\n${options.join("\n")}`);
+  const fit = rowFit.answers;
+  const over = options.slice(fit);
+  const runOver = !rowFit.run && !!card.run?.epic;
   const [whole, setWhole] = useState(false);
   const [editFor, setEditFor] = useState<CardSend | null>(null);
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -419,6 +533,43 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const openReplyNow = useRef(openReply);
   openReplyNow.current = openReply;
+  const openOver = (from: HTMLElement, key?: string) => {
+    setChipOpen(true);
+    openMore.current?.(from, key);
+  };
+  const pickOptNow = useRef((_: string) => {});
+  pickOptNow.current = (n) => {
+    const o = over.find((x) => String(optNo(card, x)) === n);
+    const chip = root.current?.querySelector<HTMLElement>(".nc-plus");
+    if (o && chip) openOver(chip, `opt:${o}`);
+  };
+  const dropped = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const tile = root.current;
+    if (!tile) return;
+    const out = (e: globalThis.FocusEvent) => {
+      if (e.relatedTarget || !(e.target instanceof HTMLElement)) return;
+      const el = e.target;
+      dropped.current = el;
+      queueMicrotask(() => {
+        if (dropped.current === el) dropped.current = null;
+      });
+    };
+    tile.addEventListener("focusout", out);
+    return () => tile.removeEventListener("focusout", out);
+  }, []);
+  useLayoutEffect(() => {
+    const tile = root.current;
+    const now = document.activeElement;
+    const a = now instanceof HTMLElement && tile?.contains(now) ? now : !now || now === document.body ? dropped.current : null;
+    if (!a || !tile?.contains(a) || !(a.hidden || a.classList.contains("nc-over"))) return;
+    const to = a.closest(".nc-tail")
+      ? tile.querySelector<HTMLElement>(".nc-dots")
+      : a.hidden
+        ? tile.querySelector<HTMLElement>(".nc-opts > .nc-answer:not(.nc-over)")
+        : tile.querySelector<HTMLElement>(".nc-plus:not([hidden])");
+    (to ?? tile.querySelector<HTMLElement>(".nc-dots"))?.focus({ preventScroll: true });
+  });
   const self = useRef<TileActs>({ reply: openReply, discuss: openDiscuss, dismiss: () => start("dismiss", "") });
   self.current = { reply: openReply, discuss: openDiscuss, dismiss: () => start("dismiss", "") };
   useEffect(() => {
@@ -432,8 +583,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     const el = root.current;
     if (!el) return;
     const on = () => openReplyNow.current();
+    const opt = (e: Event) => pickOptNow.current(String((e as CustomEvent<unknown>).detail));
     el.addEventListener(REPLY_EVENT, on);
-    return () => el.removeEventListener(REPLY_EVENT, on);
+    el.addEventListener(OPT_EVENT, opt);
+    return () => {
+      el.removeEventListener(REPLY_EVENT, on);
+      el.removeEventListener(OPT_EVENT, opt);
+    };
   }, []);
 
   const submit = (e: FormEvent) => {
@@ -503,6 +659,12 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(send.text)} to ${card.id}`;
 
   const items: MenuItem[] = [
+    ...over.map((o): MenuItem =>
+      opensThread(card, o) && link
+        ? { key: `opt:${o}`, label: o, icon: "open", aria: `${o}, ${name}`, href: link }
+        : { key: `opt:${o}`, label: o, icon: "reply", aria: `${o}, reply to ${name}`, disabled: blocked, onSelect: () => start("answer", o) },
+    ),
+    ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: `Preview the run over ${card.label || "the epic"}'s sub-issues`, disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun({ kind: "epic", epic: card.run.epic }, from) }] : []),
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
@@ -576,32 +738,45 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : null}
         </div>
       ) : (
-        <div className="nc-act">
+        <div className="nc-act" ref={actBox}>
           {options.length || primary ? (
             <span className="nc-opts">
-              {options.map((o) =>
+              {options.map((o, i) =>
                 opensThread(card, o) && link ? (
-                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} className="nc-btn nc-answer" opt={optNo(card, o)}>
-                    {o}
+                  <ThreadLink key={o} href={link} label={`${o}, ${name}`} title={o} className={`nc-btn nc-answer${i >= fit ? " nc-over" : ""}`} opt={optNo(card, o)}>
+                    <span className="nc-opt-text">{o}</span>
                   </ThreadLink>
                 ) : (
                 <button
                   key={o}
                   type="button"
                   data-opt={optNo(card, o)}
-                  className="nc-btn nc-answer"
+                  className={`nc-btn nc-answer${i >= fit ? " nc-over" : ""}`}
                   aria-label={`${o}, reply to ${name}`}
                   aria-disabled={blocked ? "true" : undefined}
                   title={o}
                   onClick={() => start("answer", o)}
                 >
-                  {o}
+                  <span className="nc-opt-text">{o}</span>
                 </button>
                 ),
               )}
+              {options.length > 1 ? (
+                <button
+                  type="button"
+                  className="nc-btn nc-quiet nc-plus"
+                  hidden={!over.length}
+                  aria-label={`${Math.max(1, over.length)} more ${over.length > 1 ? "answers" : "answer"} for ${name}`}
+                  aria-haspopup="menu"
+                  aria-expanded={chipOpen}
+                  onClick={(e) => openOver(e.currentTarget)}
+                >
+                  +{Math.max(1, over.length)}
+                </button>
+              ) : null}
               {primary ? (
                 <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
-                  Reply with decision
+                  <span className="nc-opt-text">Reply with decision</span>
                 </button>
               ) : null}
             </span>
@@ -610,7 +785,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {card.run?.epic ? (
               <button
                 type="button"
-                className="nc-btn nc-quiet"
+                className={`nc-btn nc-quiet${runOver ? " nc-over" : ""}`}
                 data-part="runbtn"
                 aria-label={`Preview the run over ${card.label || "the epic"}'s sub-issues`}
                 aria-disabled={blocked ? "true" : undefined}
@@ -624,7 +799,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             <span className="nc-age num" title={card.atLocal || undefined}>
               {ageText}
             </span>
-            <MoreMenu name={name} items={items} onOpen={onMenu} />
+            <MoreMenu
+              name={name}
+              items={items}
+              opener={openMore}
+              onDigit={(d) => {
+                const o = over.find((x) => String(optNo(card, x)) === d);
+                return o === undefined ? undefined : `opt:${o}`;
+              }}
+              onOpen={(o) => {
+                onMenu(o);
+                if (!o) setChipOpen(false);
+              }}
+            />
           </span>
         </div>
       )}
