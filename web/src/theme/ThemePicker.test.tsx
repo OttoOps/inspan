@@ -549,6 +549,7 @@ describe("ThemeEditor", () => {
     expect(await within(dialog).findByText("dark: text reaches 3.1:1 as text on surface, needs 4.5:1")).toBeInTheDocument();
     expect(within(dialog).getByRole("status")).toHaveTextContent("Save is blocked: 1 problem.");
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("list", { name: "Problems" }).parentElement).toHaveFocus();
     expect(picks).toEqual([]);
   });
 
@@ -599,8 +600,14 @@ describe("ThemeEditor", () => {
     const dialog = await customize(user, button, "quay", "Edit Quay Night…");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(removes).toEqual(["quay-night"]);
-    expect(await within(dialog).findByText(`"quay-night" is the board's picked theme; pick another theme before deleting it`)).toBeInTheDocument();
-    expect(dialog).toBeInTheDocument();
+    const problems = await within(dialog).findByRole("list", { name: "Problems" });
+    expect(problems).toHaveTextContent(`"quay-night" is the board's picked theme; pick another theme before deleting it`);
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Could not delete Quay Night.");
+    expect(problems.parentElement).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(button).toHaveFocus();
   });
 
   it("deletes a library theme, and Undo saves it back", async () => {

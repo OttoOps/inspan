@@ -23,6 +23,7 @@ const EDIT_MODES: readonly SegmentOption<Appearance>[] = [
 const SHOWN_ISSUES = 8;
 
 interface Failure {
+  action: "save" | "delete";
   message: string;
   problems: Problem[];
   refusals: Refusal[];
@@ -33,9 +34,9 @@ const list = <T,>(data: unknown, key: string): T[] => {
   return Array.isArray(v) ? (v as T[]) : [];
 };
 
-function failureOf(e: unknown): Failure {
-  if (isApiError(e)) return { message: e.message, problems: list<Problem>(e.data, "problems"), refusals: list<Refusal>(e.data, "refusals") };
-  return { message: e instanceof Error ? e.message : String(e), problems: [], refusals: [] };
+function failureOf(action: Failure["action"], e: unknown): Failure {
+  if (isApiError(e)) return { action, message: e.message, problems: list<Problem>(e.data, "problems"), refusals: list<Refusal>(e.data, "refusals") };
+  return { action, message: e instanceof Error ? e.message : String(e), problems: [], refusals: [] };
 }
 
 const problemText = (p: Problem) => (p.path ? `${p.path}: ${p.message}` : p.message);
@@ -113,6 +114,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   const uid = useId();
   const titleId = `${uid}-title`;
   const nameRef = useRef<HTMLInputElement>(null);
+  const issuesRef = useRef<HTMLDivElement>(null);
   const check = useMemo(() => checkDraft(file), [file]);
   const values = modeValues(file, mode);
   const palette = check.theme?.[mode] ?? null;
@@ -123,6 +125,10 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   useEffect(() => {
     if (check.theme) painter.preview(check.theme, mode === "dark");
   }, [check.theme, mode, painter]);
+
+  useEffect(() => {
+    if (failure) issuesRef.current?.focus();
+  }, [failure]);
 
   useEffect(() => {
     if (!focusRole) return;
@@ -146,7 +152,8 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
     ...[...check.refusals].sort((a, b) => Number(b.mode === mode) - Number(a.mode === mode)).map((r) => r.message),
   ];
   const blocked = check.problems.length + check.refusals.length > 0;
-  const canSave = !blocked && busy === null && !(failure && failure.problems.length + failure.refusals.length > 0);
+  const refused = blocked || (failure !== null && failure.problems.length + failure.refusals.length > 0);
+  const canSave = !refused && busy === null;
 
   const save = async () => {
     if (!canSave || !check.file) return;
@@ -157,7 +164,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
       const saved = await themes.save(id, check.file);
       onSaved(saved, mode);
     } catch (e) {
-      setFailure(failureOf(e));
+      setFailure(failureOf("save", e));
       setBusy(null);
     }
   };
@@ -169,7 +176,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
     try {
       onDeleted(await themes.remove(target.id), target.file);
     } catch (e) {
-      setFailure(failureOf(e));
+      setFailure(failureOf("delete", e));
       setBusy(null);
     }
   };
@@ -279,15 +286,17 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
             </div>
           ) : null}
         </fieldset>
-        <div className={`te-issues${issues.length > 0 ? " is-fail" : ""}`}>
+        <div ref={issuesRef} tabIndex={-1} className={`te-issues${issues.length > 0 ? " is-fail" : ""}`}>
           <p className="te-summary" role="status">
             {busy === "save"
               ? "Saving…"
               : busy === "delete"
                 ? "Deleting…"
-                : issues.length === 0
-                  ? "Passes the contrast and signal checks."
-                  : `Save is blocked: ${issues.length === 1 ? "1 problem" : `${issues.length} problems`}.`}
+                : refused
+                  ? `Save is blocked: ${issues.length === 1 ? "1 problem" : `${issues.length} problems`}.`
+                  : failure
+                    ? `Could not ${failure.action} ${target.id ? target.baseName : "the theme"}.`
+                    : "Passes the contrast and signal checks."}
           </p>
           {issues.length > 0 ? (
             <ul className="te-list" aria-label="Problems">
