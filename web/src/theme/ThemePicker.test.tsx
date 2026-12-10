@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -293,6 +293,38 @@ describe("ThemePicker", () => {
     await user.click(within(alert).getByRole("button", { name: "Undo" }));
     expect(await screen.findByText("Could not restore the previous theme: store is busy")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  it("closes and restores the page when focus leaves the window", async () => {
+    const { user, button, log } = setup();
+    await user.click(button);
+    await user.hover(await screen.findByRole("option", { name: "Quay Night" }));
+    expect(lastPreview(log)).toBe("preview #101820");
+    act(() => {
+      window.dispatchEvent(new FocusEvent("blur"));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(lastPreview(log)).toBe("restore");
+  });
+
+  it("times out the next toast after a hovered one is dismissed without focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button } = setup();
+      await user.click(button);
+      await user.click(await screen.findByRole("option", { name: "Quay Night" }));
+      const toast = await screen.findByRole("status");
+      fireEvent.pointerEnter(toast);
+      fireEvent.click(within(toast).getByRole("button", { name: "Dismiss this notice" }));
+      expect(screen.queryByRole("status")).toBeNull();
+      await user.click(button);
+      await user.click(await screen.findByRole("option", { name: "Linen" }));
+      await screen.findByRole("status");
+      await act(async () => vi.advanceTimersByTime(TOAST_MS + 10));
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("closes and restores the page when Tab leaves the picker", async () => {
