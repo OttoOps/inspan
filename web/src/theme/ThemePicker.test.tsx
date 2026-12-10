@@ -1421,4 +1421,45 @@ describe("Describe a change", () => {
       vi.useRealTimers();
     }
   });
+  it("holds the editor's Save while Apply is on its way", async () => {
+    const { user, button, add, client, picks, saves } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("linen");
+    await user.click(screen.getByRole("button", { name: "Customize Linen…" }));
+    const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
+    add(draft("linen-warm", "Linen Warm", "2026-12-10T10:00:05Z"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "warmer{Enter}");
+    let release: () => void = () => undefined;
+    const real = vi.mocked(client.pick).getMockImplementation()!;
+    vi.mocked(client.pick).mockImplementationOnce((choice, seen) => new Promise((done) => (release = () => done(real(choice, seen)))));
+    await user.click(await within(dialog).findByRole("button", { name: "Apply" }, { timeout: 5000 }));
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await act(async () => release());
+    expect(await screen.findByText("Theme: Linen Warm.")).toBeInTheDocument();
+    expect(saves).toEqual([]);
+    expect(picks).toEqual([{ theme: "linen-warm" }]);
+  });
+
+  it("drops a read it gave up on, even when no later read replaces it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button, list } = setup();
+      await user.click(button);
+      await screen.findByRole("option", { name: "Quay Night" });
+      const real = list.getMockImplementation()!;
+      let release: () => void = () => undefined;
+      list.mockImplementationOnce(() => new Promise((done) => (release = () => void real().then((got) => done({ ...got, themes: [] })))));
+      await act(async () => vi.advanceTimersByTime(3000));
+      await user.keyboard("{Escape}");
+      await act(async () => vi.advanceTimersByTime(10_000));
+      await act(async () => release());
+      list.mockImplementation(() => new Promise(() => undefined));
+      await user.click(button);
+      expect(await screen.findByRole("option", { name: /^Quay Night/ })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

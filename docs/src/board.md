@@ -675,7 +675,8 @@ the thread that proposed it, which is not always the agent you asked, because
 any agent can propose. **Apply** picks the draft for the modes the Theme for
 row names, with a notice whose Undo restores the previous pick, and
 **Discard** deletes it, unless it was applied or saved in the meantime. In
-the editor, both wait while a save is on its way.
+the editor, both wait while a save is on its way, and Save and Delete wait
+while Apply is on its way.
 **Stop waiting**, there with or without a draft, ends the request and leaves
 the library alone, so a draft it showed stays in Your themes. The request
 lasts until one of the three, or until the page reloads, even while the
