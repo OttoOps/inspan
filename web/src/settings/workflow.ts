@@ -43,10 +43,24 @@ export interface WfEntry {
 export interface WfOverride {
   slot: string | null;
   source: string;
+  layer: "repo" | "user";
   title: string;
   repo: string;
   line: string;
   error: string;
+  key: string;
+}
+
+export interface WfUserRepo {
+  key: string;
+  value: JsonObject;
+  errors: { slot: string | null; error: string }[];
+}
+
+export interface WfRepoChoice {
+  key: string;
+  title: string;
+  kind: "project" | "ticket";
 }
 
 export interface WfData {
@@ -56,6 +70,9 @@ export interface WfData {
   slots: Partial<Record<WorkflowSlot, WfEntry>>;
   skills: string[];
   repoOverrides: WfOverride[];
+  shadowedOverrides: WfOverride[];
+  userRepos: WfUserRepo[];
+  repoChoices: WfRepoChoice[];
   projectsError: string;
   modelsRev: number | null;
   modelsSession: JsonValue;
@@ -138,11 +155,26 @@ function overrideOf(v: JsonValue): WfOverride | null {
   return {
     slot: typeof v.slot === "string" ? v.slot : null,
     source: text(v.source),
+    layer: v.layer === "user" ? "user" : "repo",
     title: text(v.title),
     repo: text(v.repo),
     line: text(v.line),
     error: text(v.error),
+    key: text(v.key),
   };
+}
+
+function userRepoOf(v: JsonValue): WfUserRepo | null {
+  if (!isObject(v) || typeof v.key !== "string" || !v.key) return null;
+  const errors = (Array.isArray(v.errors) ? v.errors : []).flatMap((e) =>
+    isObject(e) && typeof e.error === "string" ? [{ slot: typeof e.slot === "string" ? e.slot : null, error: e.error }] : [],
+  );
+  return { key: v.key, value: isObject(v.value) ? v.value : {}, errors };
+}
+
+function repoChoiceOf(v: JsonValue): WfRepoChoice | null {
+  if (!isObject(v) || typeof v.key !== "string" || !v.key) return null;
+  return { key: v.key, title: text(v.title), kind: v.kind === "project" ? "project" : "ticket" };
 }
 
 export function asWorkflow(v: JsonValue | undefined): WfData | null {
@@ -161,6 +193,9 @@ export function asWorkflow(v: JsonValue | undefined): WfData | null {
     slots,
     skills: list(v.skills).map((s) => (isObject(s) ? text(s.name) : "")).filter(Boolean),
     repoOverrides: list(v.repoOverrides).flatMap((o) => overrideOf(o) ?? []),
+    shadowedOverrides: list(v.shadowedOverrides).flatMap((o) => overrideOf(o) ?? []),
+    userRepos: list(v.userRepos).flatMap((u) => userRepoOf(u) ?? []),
+    repoChoices: list(v.repoChoices).flatMap((c) => repoChoiceOf(c) ?? []),
     projectsError: text(v.projectsError),
     modelsRev: typeof v.modelsRev === "number" ? v.modelsRev : null,
     modelsSession: v.modelsSession ?? null,
@@ -377,27 +412,167 @@ export function currentLine(data: WfData | null, slot: WorkflowSlot): string {
   return e ? e.line.replace(/^[a-z]+: /, "") : "";
 }
 
+export const USER_REPO_SOURCE = "user repo override";
+
 export function sourceLabel(src: string): string {
   if (src === "user") return "user config";
+  if (src === USER_REPO_SOURCE) return "your repo override";
   if (src === "board") return "board setting";
   if (src === "default") return "default";
   return src;
 }
 
-export interface OverrideLine {
+export interface OverrideRow {
+  id: string;
+  name: string;
+  where: string;
+  source: string;
   text: string;
-  bad: boolean;
+  error: string;
+  shadowed: boolean;
+  key: string | null;
+  value: JsonValue | undefined;
 }
 
-export function overridesFor(data: WfData | null, slot: WorkflowSlot): OverrideLine[] {
-  return (data?.repoOverrides ?? [])
-    .filter((o) => o.slot === slot || (o.slot === null && !SUB_SLOTS.includes(slot)))
-    .map((o) => {
-      const label = o.repo ? o.title + " (" + o.repo + ")" : o.title;
-      return o.error
-        ? { text: label + ": " + sourceLabel(o.source) + " - " + o.error, bad: true }
-        : { text: label + ": " + sourceLabel(o.source) + " sets " + o.line.replace(/^(?:model )?[a-z]+: /, ""), bad: false };
+export function overrideValue(entry: JsonObject, slot: WorkflowSlot): JsonValue | undefined {
+  if (slot === "reviewer") return isObject(entry.models) ? entry.models.reviewer : undefined;
+  if (slot === "reviewArgs") return isObject(entry.review) ? entry.review.args : undefined;
+  return entry[slot];
+}
+
+export function reviewSkillOf(entry: JsonObject | undefined): string {
+  const r = entry?.review;
+  if (typeof r === "string") return r;
+  return isObject(r) && typeof r.skill === "string" ? r.skill : "";
+}
+
+const lineText = (line: string) => line.replace(/^(?:model )?[a-z]+: /, "");
+
+function modelLabel(v: JsonValue): string {
+  if (!isObject(v)) return JSON.stringify(v);
+  if (typeof v.pool === "string") return "pool " + v.pool;
+  return [v.provider ? text(v.provider) + "/" : "", text(v.model), v.effort ? " " + text(v.effort) : ""].join("");
+}
+
+export function valueSummary(slot: WorkflowSlot, v: JsonValue | undefined): string {
+  if (v === undefined) return "";
+  switch (slot) {
+    case "review":
+      if (v === null) return "none (review off)";
+      if (typeof v === "string") return v;
+      return isObject(v) && typeof v.skill === "string" ? v.skill : JSON.stringify(v);
+    case "reviewer":
+      return Array.isArray(v) ? v.map(modelLabel).join(", ") : modelLabel(v);
+    case "reviewArgs":
+      return typeof v === "string" ? v : JSON.stringify(v);
+    case "passes":
+      return Array.isArray(v) ? (v.length ? v.map(text).join(", ") : "none") : JSON.stringify(v);
+    case "credentials":
+      if (!Array.isArray(v)) return JSON.stringify(v);
+      return v.length ? v.map((c) => (isObject(c) ? text(c.match) + " -> " + text(c.skill) : JSON.stringify(c))).join("; ") : "none";
+    case "delivery":
+      if (!isObject(v)) return JSON.stringify(v);
+      if (Array.isArray(v.steps)) return "steps: " + v.steps.map((x) => (isObject(x) ? text(x.id) : "?")).join(", ");
+      return [text(v.mode), text(v.skill)].filter(Boolean).join(" ");
+  }
+}
+
+const sameKey = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideRow[] {
+  if (!data) return [];
+  const forSlot = (o: WfOverride) => o.slot === slot || (o.slot === null && !SUB_SLOTS.includes(slot));
+  const projectOf = (key: string) => data.repoChoices.find((c) => c.kind === "project" && sameKey(c.key, key))?.title ?? "";
+  const rows: OverrideRow[] = [];
+  for (const u of data.userRepos) {
+    const value = overrideValue(u.value, slot);
+    const error = u.errors
+      .filter((e) => e.slot === slot)
+      .map((e) => e.error)
+      .join("; ");
+    if (value === undefined && !error) continue;
+    const live = data.repoOverrides.find((o) => o.layer === "user" && o.slot === slot && sameKey(o.key, u.key));
+    rows.push({
+      id: "user:" + u.key,
+      name: projectOf(u.key) || u.key,
+      where: projectOf(u.key) ? u.key : "",
+      source: sourceLabel(USER_REPO_SOURCE),
+      text: live && live.line ? lineText(live.line) : valueSummary(slot, value),
+      error,
+      shadowed: false,
+      key: u.key,
+      value,
     });
+  }
+  const repoRow = (o: WfOverride, shadowed: boolean, i: number): OverrideRow => ({
+    id: (shadowed ? "shadowed:" : "repo:") + i,
+    name: o.title,
+    where: o.repo,
+    source: sourceLabel(o.source),
+    text: o.error ? "" : lineText(o.line),
+    error: o.error,
+    shadowed,
+    key: null,
+    value: undefined,
+  });
+  data.repoOverrides.forEach((o, i) => {
+    if (o.layer !== "user" && forSlot(o)) rows.push(repoRow(o, false, i));
+  });
+  data.shadowedOverrides.forEach((o, i) => {
+    if (forSlot(o)) rows.push(repoRow(o, true, i));
+  });
+  return rows;
+}
+
+export function overrideProblem(slot: WorkflowSlot, draft: SlotDrafts): string {
+  if (slot === "reviewer" && !(draft.reviewer ?? []).length) return "Add a reviewer model.";
+  return draftProblem(slot, draft).replace(/, or Clear to [^.]*\./, ".");
+}
+
+export interface RepoOption {
+  key: string;
+  label: string;
+}
+
+export function repoOptions(data: WfData | null): RepoOption[] {
+  const out: RepoOption[] = [];
+  const add = (key: string, label: string) => {
+    if (!out.some((o) => sameKey(o.key, key))) out.push({ key, label });
+  };
+  for (const c of data?.repoChoices ?? []) add(c.key, c.kind === "project" && c.title ? c.title + " (" + c.key + ")" : c.key + " (board tickets)");
+  for (const u of data?.userRepos ?? []) add(u.key, u.key + " (saved override)");
+  return out.sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
+}
+
+export function userEntry(data: WfData | null, key: string): JsonObject | undefined {
+  return data?.userRepos.find((u) => sameKey(u.key, key))?.value;
+}
+
+export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue | undefined, reviewSkill: string): Drafts[S] {
+  const entry = (v: JsonValue | undefined, skill = ""): WfEntry => ({
+    set: v !== undefined,
+    value: v ?? null,
+    line: "",
+    form: isObject(v) && ("steps" in v || "closeAfter" in v) ? "steps" : "mode",
+    off: false,
+    skillDefault: "",
+    skill,
+  });
+  const data: WfData = {
+    configPath: "",
+    configError: "",
+    configProblems: [],
+    slots: { [slot]: entry(value), reviewArgs: entry(slot === "reviewArgs" ? value : undefined, reviewSkill) },
+    skills: [],
+    repoOverrides: [],
+    shadowedOverrides: [],
+    userRepos: [],
+    repoChoices: [],
+    projectsError: "",
+    modelsRev: null,
+    modelsSession: null,
+  };
+  return draftFrom(data, slot);
 }
 
 export function rowErrors(slot: WorkflowSlot, message: string): RowErrors {

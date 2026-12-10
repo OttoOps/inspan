@@ -23,7 +23,14 @@ import {
   jsonProblem,
   move,
   options,
-  overridesFor,
+  overrideDraft,
+  overrideProblem,
+  overrideRows,
+  overrideValue,
+  repoOptions,
+  reviewSkillOf,
+  userEntry,
+  WF_SLOTS,
   reviewerModelChoice,
   reviewerModelOf,
   reviewerProviderChoice,
@@ -36,7 +43,12 @@ import {
   setDeliveryForm,
   withDraft,
   type Drafts,
+  type OverrideRow,
   type ReviewArgsDraft,
+  type RowErrors,
+  type SlotDrafts,
+  type WfData,
+  type WfMsg,
   type WfEntry,
   type WfOption,
   type WfState,
@@ -60,15 +72,15 @@ function Options({ list }: { list: WfOption[] }) {
   );
 }
 
-function Review({ value, skills, edit }: { value: string; skills: string[]; edit: Edit }) {
+function Review({ value, skills, edit, idp = "wf" }: { value: string; skills: string[]; edit: Edit; idp?: string }) {
   const lead = [
     { value: "", label: "Choose a reviewer" },
     { value: WF_NONE, label: "None: no review before the PR opens" },
   ];
   return (
     <div className="wf-field">
-      <label htmlFor="wf-review">Reviewer</label>
-      <select id="wf-review" value={value} onChange={(e) => edit("review", () => e.target.value)}>
+      <label htmlFor={`${idp}-review`}>Reviewer</label>
+      <select id={`${idp}-review`} value={value} onChange={(e) => edit("review", () => e.target.value)}>
         <Options list={options(skills, value, lead)} />
       </select>
     </div>
@@ -91,11 +103,11 @@ function Pick({ id, label, choice, value, onChange }: { id: string; label: strin
   );
 }
 
-function ReviewerRow({ i, count, row, models, err, edit }: { i: number; count: number; row: PickerForm; models: ModelsData | null; err: string | undefined; edit: Edit }) {
+function ReviewerRow({ i, count, row, models, err, edit, idp = "wf" }: { i: number; count: number; row: PickerForm; models: ModelsData | null; err: string | undefined; edit: Edit; idp?: string }) {
   const set = (next: (r: PickerForm) => PickerForm) => edit("reviewer", (l) => l.map((r, k) => (k === i ? next(r) : r)));
   const fit = (r: PickerForm) => (models ? settleReviewer(models, r) : r);
   const name = `Reviewer ${i + 1}`;
-  const id = (part: string) => `wf-reviewer-${i}-${part}`;
+  const id = (part: string) => `${idp}-reviewer-${i}-${part}`;
   return (
     <li className="wf-rv" role="group" aria-label={name} aria-describedby={err ? id("err") : undefined}>
       <div className="wf-row">
@@ -156,7 +168,7 @@ function DefaultText({ entry }: { entry: WfEntry }) {
   );
 }
 
-function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: ModelsData | null; edit: Edit; save: () => void; clear: () => void }) {
+function ReviewerModels({ s, models, write, edit, save, clear }: { s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
   const rows = s.draft.reviewer;
   const entry = s.data?.slots.reviewer;
   if (!rows || !entry) return null;
@@ -187,7 +199,6 @@ function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: 
           </button>
         </div>
       </div>
-      <Overrides slot="reviewer" s={s} />
       <div className="wf-acts">
         <button className="pbtn wf-go" type="button" id="wf-reviewer-save" disabled={saveBlocked(s, "reviewer")} onClick={save}>
           Save reviewer model
@@ -199,35 +210,58 @@ function ReviewerModels({ s, models, edit, save, clear }: { s: WfState; models: 
           {msg ? msg.text : ""}
         </span>
       </div>
+      <RepoOverrides slot="reviewer" s={s} models={models} write={write} />
     </div>
   );
 }
 
-function Overrides({ slot, s }: { slot: WorkflowSlot; s: WfState }) {
-  const ovr = overridesFor(s.data, slot);
-  if (!ovr.length) return null;
+function ReviewArgsFields({ a, disabled, set, idp = "wf" }: { a: ReviewArgsDraft; disabled: boolean; set: (patch: Partial<ReviewArgsDraft>) => void; idp?: string }) {
+  if (a.form === "loop")
+    return (
+      <div className="wf-grid">
+        <div className="wf-field">
+          <label htmlFor={`${idp}-reviewArgs-rounds`}>Rounds</label>
+          <input
+            type="text"
+            inputMode="numeric"
+            id={`${idp}-reviewArgs-rounds`}
+            placeholder="3"
+            autoComplete="off"
+            disabled={disabled}
+            value={a.rounds}
+            onChange={(e) => set({ rounds: e.target.value })}
+          />
+        </div>
+        <div className="wf-field">
+          <label htmlFor={`${idp}-reviewArgs-focus`}>Focus</label>
+          <input type="text" id={`${idp}-reviewArgs-focus`} placeholder="None" autoComplete="off" disabled={disabled} value={a.focus} onChange={(e) => set({ focus: e.target.value })} />
+        </div>
+      </div>
+    );
   return (
-    <div className="wf-ovr" id={`wf-${slot}-ovr`}>
-      <p className="wf-meta">Repo overrides take precedence over the user setting above for those projects:</p>
-      <ul id={`wf-${slot}-ovr-list`}>
-        {ovr.map((o, i) => (
-          <li key={i} className={o.bad ? "bad" : undefined}>
-            {o.text}
-          </li>
-        ))}
-      </ul>
+    <div className="wf-field">
+      <label htmlFor={`${idp}-reviewArgs-raw`}>Arguments</label>
+      <textarea
+        className="mono wf-args"
+        id={`${idp}-reviewArgs-raw`}
+        rows={2}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={disabled}
+        value={a.raw}
+        onChange={(e) => set({ raw: e.target.value })}
+      />
     </div>
   );
 }
 
-function ReviewArgs({ s, edit, save, clear }: { s: WfState; edit: Edit; save: () => void; clear: () => void }) {
+function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
   const a = s.draft.reviewArgs;
   const entry = s.data?.slots.reviewArgs;
   if (!a || !entry) return null;
   const msg = s.msg.reviewArgs;
   const set = (patch: Partial<ReviewArgsDraft>) => edit("reviewArgs", (x) => ({ ...x, ...patch }));
   const noSkill = !entry.skill;
-  const loop = a.form === "loop";
   return (
     <div className="wf-sub" id="wf-sec-reviewArgs" role="group" aria-labelledby="wf-reviewArgs-h">
       <h4 id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
@@ -238,51 +272,8 @@ function ReviewArgs({ s, edit, save, clear }: { s: WfState; edit: Edit; save: ()
         </p>
       ) : null}
       <div className="wf-fields" inert={s.busy.reviewArgs ? true : undefined}>
-        {loop ? (
-          <div className="wf-grid">
-            <div className="wf-field">
-              <label htmlFor="wf-reviewArgs-rounds">Rounds</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                id="wf-reviewArgs-rounds"
-                placeholder="3"
-                autoComplete="off"
-                disabled={noSkill}
-                value={a.rounds}
-                onChange={(e) => set({ rounds: e.target.value })}
-              />
-            </div>
-            <div className="wf-field">
-              <label htmlFor="wf-reviewArgs-focus">Focus</label>
-              <input
-                type="text"
-                id="wf-reviewArgs-focus"
-                placeholder="None"
-                autoComplete="off"
-                disabled={noSkill}
-                value={a.focus}
-                onChange={(e) => set({ focus: e.target.value })}
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="wf-field">
-            <label htmlFor="wf-reviewArgs-raw">Arguments</label>
-            <textarea
-              className="mono wf-args"
-              id="wf-reviewArgs-raw"
-              rows={2}
-              spellCheck={false}
-              autoComplete="off"
-              disabled={noSkill}
-              value={a.raw}
-              onChange={(e) => set({ raw: e.target.value })}
-            />
-          </div>
-        )}
+        <ReviewArgsFields a={a} disabled={noSkill} set={set} />
       </div>
-      <Overrides slot="reviewArgs" s={s} />
       <div className="wf-acts">
         <button className="pbtn wf-go" type="button" id="wf-reviewArgs-save" disabled={noSkill || saveBlocked(s, "reviewArgs")} onClick={save}>
           Save review arguments
@@ -294,46 +285,283 @@ function ReviewArgs({ s, edit, save, clear }: { s: WfState; edit: Edit; save: ()
           {msg ? msg.text : ""}
         </span>
       </div>
+      <RepoOverrides slot="reviewArgs" s={s} models={models} write={write} />
     </div>
   );
 }
 
-function Passes({ list, skills, edit }: { list: string[]; skills: string[]; edit: Edit }) {
+type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue) => Promise<string | null>;
+
+interface OvEdit {
+  add: boolean;
+  repo: string;
+  slot: WorkflowSlot;
+  draft: SlotDrafts;
+  msg: WfMsg | null;
+  rowErr: RowErrors;
+  busy: boolean;
+}
+
+function seeded(data: WfData | null, add: boolean, repo: string, slot: WorkflowSlot, value?: JsonValue): OvEdit {
+  const entry = userEntry(data, repo);
+  const v = value !== undefined ? value : entry ? overrideValue(entry, slot) : undefined;
+  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false };
+}
+
+function OverrideFields({ ed, skills, models, reviewSkill, edit, idp }: { ed: OvEdit; skills: string[]; models: ModelsData | null; reviewSkill: string; edit: Edit; idp: string }) {
+  const d = ed.draft;
+  switch (ed.slot) {
+    case "review":
+      return d.review === undefined ? null : <Review value={d.review} skills={skills} edit={edit} idp={idp} />;
+    case "passes":
+      return d.passes ? <Passes list={d.passes} skills={skills} edit={edit} idp={idp} empty="No passes. Saving an empty list turns passes off for this repository." /> : null;
+    case "credentials":
+      return d.credentials ? (
+        <Credentials rows={d.credentials} errs={ed.rowErr} skills={skills} edit={edit} idp={idp} empty="No renewals. Saving an empty list turns renewal off for this repository." />
+      ) : null;
+    case "delivery":
+      return d.delivery ? <Delivery d={d.delivery} skills={skills} edit={edit} idp={idp} /> : null;
+    case "reviewArgs": {
+      const a = d.reviewArgs;
+      if (!reviewSkill)
+        return (
+          <p className="wf-meta" id={`${idp}-noskill`}>
+            The arguments are saved with this repository's review skill, and its override sets none. Add a Review override for it first.
+          </p>
+        );
+      return a ? <ReviewArgsFields a={a} disabled={false} set={(patch) => edit("reviewArgs", (x) => ({ ...x, ...patch }))} idp={idp} /> : null;
+    }
+    case "reviewer": {
+      const rows = d.reviewer ?? [];
+      return (
+        <>
+          {rows.length ? (
+            <ol className="wf-list" id={`${idp}-reviewer-list`}>
+              {rows.map((row, i) => (
+                <ReviewerRow key={i} i={i} count={rows.length} row={row} models={models} err={ed.rowErr[i]} edit={edit} idp={idp} />
+              ))}
+            </ol>
+          ) : (
+            <p className="wf-meta" id={`${idp}-reviewer-list`}>
+              No reviewer model yet. Add one to save.
+            </p>
+          )}
+          <div className="wf-row">
+            <button className="pbtn" type="button" id={`${idp}-reviewer-add`} onClick={() => edit("reviewer", (l) => [...l, models ? settle(models, BLANK_FORM) : { ...BLANK_FORM }])}>
+              Add reviewer
+            </button>
+          </div>
+        </>
+      );
+    }
+  }
+}
+
+function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setEd: (f: (e: OvEdit | null) => OvEdit | null) => void; s: WfState; models: ModelsData | null; base: string; save: () => void }) {
+  const idp = `${base}-ed`;
+  const repos = repoOptions(s.data);
+  const reviewSkill = reviewSkillOf(userEntry(s.data, ed.repo));
+  const edit: Edit = (slot, change) =>
+    setEd((e) => {
+      const cur = e?.draft[slot];
+      return e && cur !== undefined ? { ...e, draft: withDraft(e.draft, slot, change(cur)), rowErr: {}, msg: null } : e;
+    });
+  const blocked = ed.busy || !ed.repo || (ed.slot === "reviewArgs" && !reviewSkill);
+  const title = ed.add ? "Add a repository override" : `Edit ${WF_TITLES[ed.slot].toLowerCase()} for ${ed.repo}`;
+  return (
+    <div className="wf-oved" id={idp} role="group" aria-labelledby={`${idp}-h`}>
+      <h5 id={`${idp}-h`}>{title}</h5>
+      {ed.add ? (
+        repos.length ? (
+          <div className="wf-grid">
+            <div className="wf-field">
+              <label htmlFor={`${idp}-repo`}>Repository</label>
+              <select id={`${idp}-repo`} value={ed.repo} onChange={(e) => setEd((x) => x && seeded(s.data, true, e.target.value, x.slot))}>
+                {repos.map((r) => (
+                  <option key={r.key} value={r.key}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="wf-field">
+              <label htmlFor={`${idp}-slot`}>Setting</label>
+              <select id={`${idp}-slot`} value={ed.slot} onChange={(e) => setEd((x) => x && seeded(s.data, true, x.repo, e.target.value as WorkflowSlot))}>
+                {WF_SLOTS.map((slot) => (
+                  <option key={slot} value={slot}>
+                    {WF_TITLES[slot]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : (
+          <p className="wf-meta" id={`${idp}-norepo`}>
+            No T3 project or board ticket names a repository yet, so there is none to pick.
+          </p>
+        )
+      ) : null}
+      {ed.repo ? (
+        <div className="wf-fields" inert={ed.busy ? true : undefined}>
+          <OverrideFields ed={ed} skills={s.data?.skills ?? []} models={models} reviewSkill={reviewSkill} edit={edit} idp={idp} />
+        </div>
+      ) : null}
+      <div className="wf-acts">
+        <button className="pbtn wf-go" type="button" id={`${idp}-save`} disabled={blocked} onClick={save}>
+          Save override
+        </button>
+        <button className="pbtn" type="button" id={`${idp}-cancel`} disabled={ed.busy} onClick={() => setEd(() => null)}>
+          Cancel
+        </button>
+        <span className="wf-msg" data-tone={ed.msg?.tone} id={`${idp}-msg`} aria-live="polite">
+          {ed.msg ? ed.msg.text : ""}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfState; models: ModelsData | null; write: OvWrite }) {
+  const rows = overrideRows(s.data, slot);
+  const [ed, setEdState] = useState<OvEdit | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busyRow, setBusyRow] = useState("");
+  const [said, setSaid] = useState<WfMsg | null>(null);
+  const edRef = useRef<OvEdit | null>(null);
+  const setEd = useCallback((f: (e: OvEdit | null) => OvEdit | null) => {
+    edRef.current = f(edRef.current);
+    setEdState(edRef.current);
+  }, []);
+  const base = `wf-${slot}-rov`;
+  const begin = (add: boolean, repo: string, value?: JsonValue) => {
+    setSaid(null);
+    setOpen(true);
+    setEd(() => seeded(s.data, add, repo, slot, value));
+  };
+  const save = async () => {
+    const cur = edRef.current;
+    if (!cur || cur.busy) return;
+    const problem = cur.repo ? overrideProblem(cur.slot, cur.draft) : "Choose a repository.";
+    if (problem) {
+      setEd((e) => e && { ...e, msg: { text: problem, tone: "bad" } });
+      return;
+    }
+    setEd((e) => e && { ...e, busy: true, msg: { text: "Saving..." } });
+    const err = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft));
+    if (err) {
+      setEd((e) => e && { ...e, busy: false, msg: { text: err, tone: "bad" }, rowErr: rowErrors(e.slot, err) });
+      return;
+    }
+    setEd(() => null);
+    setSaid({ text: `Saved the ${WF_TITLES[cur.slot].toLowerCase()} override for ${cur.repo}.`, tone: "good" });
+  };
+  const remove = async (row: OverrideRow) => {
+    if (!row.key || busyRow) return;
+    setBusyRow(row.id);
+    setSaid({ text: `Removing the override for ${row.key}...` });
+    const err = await write("DELETE", slot, row.key, null);
+    setBusyRow("");
+    setSaid(err ? { text: err, tone: "bad" } : { text: `Removed the ${WF_TITLES[slot].toLowerCase()} override for ${row.key}.`, tone: "good" });
+  };
+  const firstRepo = repoOptions(s.data)[0]?.key ?? "";
+  return (
+    <details className="wf-rov" id={base} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary id={`${base}-sum`}>{`Per-repo overrides (${rows.length})`}</summary>
+      <p className="wf-meta">
+        A repository override wins over the user setting above for that repository. Yours are saved under <code className="mono">repos</code> in the user config; a repository's own{" "}
+        <code className="mono">.inspan.json</code> or <code className="mono">AGENTS.md</code> is read-only here.
+      </p>
+      {rows.length ? (
+        <ul className="wf-list" id={`${base}-list`}>
+          {rows.map((row) => (
+            <li key={row.id} className="wf-rov-row" data-layer={row.key === null ? "repo" : "user"} aria-describedby={row.error ? `${base}-${row.id}-err` : undefined}>
+              <div className="wf-row">
+                <span className="wf-name">
+                  {row.name}
+                  {row.where ? <span className="mono wf-rov-where">{" " + row.where}</span> : null}
+                </span>
+                <span className="wf-rov-src">{row.key === null ? row.source + " (read-only)" : row.source}</span>
+                {row.shadowed ? <span className="wf-rov-tag">Overridden by your repo override</span> : null}
+                {row.key !== null ? (
+                  <span className="wf-rov-acts">
+                    <button className="pbtn" type="button" aria-label={`Edit the override for ${row.key}`} disabled={!!busyRow || ed?.busy} onClick={() => begin(false, row.key ?? "", row.value)}>
+                      Edit
+                    </button>
+                    <button className="pbtn" type="button" aria-label={`Remove the override for ${row.key}`} disabled={!!busyRow || ed?.busy} onClick={() => void remove(row)}>
+                      Remove
+                    </button>
+                  </span>
+                ) : null}
+              </div>
+              {row.error ? (
+                <p className="wf-err" id={`${base}-${row.id}-err`}>
+                  {row.error}
+                </p>
+              ) : (
+                <p className="wf-rov-val mono" data-shadowed={row.shadowed ? "true" : undefined}>
+                  {row.text}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="wf-meta" id={`${base}-list`}>
+          No repository overrides this setting.
+        </p>
+      )}
+      {ed ? (
+        <OverrideEditor ed={ed} setEd={setEd} s={s} models={models} base={base} save={() => void save()} />
+      ) : (
+        <div className="wf-acts">
+          <button className="pbtn" type="button" id={`${base}-add`} onClick={() => begin(true, firstRepo)}>
+            Add override
+          </button>
+          <span className="wf-msg" data-tone={said?.tone} id={`${base}-msg`} aria-live="polite">
+            {said ? said.text : ""}
+          </span>
+        </div>
+      )}
+    </details>
+  );
+}
+
+function Passes({ list, skills, edit, idp = "wf", empty = "No passes. Saving an empty list turns passes off; Clear returns to the default." }: { list: string[]; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
   const [pick, setPick] = useState("");
   const free = skills.filter((n) => !list.includes(n));
   const chosen = free.includes(pick) ? pick : "";
   return (
     <>
       {list.length ? (
-        <ol className="wf-list" id="wf-passes-list">
+        <ol className="wf-list" id={`${idp}-passes-list`}>
           {list.map((name, i) => (
             <li key={i} className="wf-row">
               <span className="wf-name mono">{name + (skills.includes(name) ? "" : " (not installed)")}</span>
-              <button className="pbtn" type="button" id={`wf-passes-up-${i}`} aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => edit("passes", (l) => move(l, i, i - 1))}>
+              <button className="pbtn" type="button" id={`${idp}-passes-up-${i}`} aria-label={`Move ${name} up`} disabled={i === 0} onClick={() => edit("passes", (l) => move(l, i, i - 1))}>
                 Up
               </button>
-              <button className="pbtn" type="button" id={`wf-passes-down-${i}`} aria-label={`Move ${name} down`} disabled={i === list.length - 1} onClick={() => edit("passes", (l) => move(l, i, i + 1))}>
+              <button className="pbtn" type="button" id={`${idp}-passes-down-${i}`} aria-label={`Move ${name} down`} disabled={i === list.length - 1} onClick={() => edit("passes", (l) => move(l, i, i + 1))}>
                 Down
               </button>
-              <button className="pbtn" type="button" id={`wf-passes-remove-${i}`} aria-label={`Remove ${name}`} onClick={() => edit("passes", (l) => l.filter((_, k) => k !== i))}>
+              <button className="pbtn" type="button" id={`${idp}-passes-remove-${i}`} aria-label={`Remove ${name}`} onClick={() => edit("passes", (l) => l.filter((_, k) => k !== i))}>
                 Remove
               </button>
             </li>
           ))}
         </ol>
       ) : (
-        <p className="wf-meta" id="wf-passes-list">
-          No passes. Saving an empty list turns passes off; Clear returns to the default.
+        <p className="wf-meta" id={`${idp}-passes-list`}>
+          {empty}
         </p>
       )}
       <div className="wf-row">
-        <select id="wf-passes-add" aria-label="Pass to add" value={chosen} onChange={(e) => setPick(e.target.value)}>
+        <select id={`${idp}-passes-add`} aria-label="Pass to add" value={chosen} onChange={(e) => setPick(e.target.value)}>
           <Options list={options(free, "", [{ value: "", label: free.length ? "Choose a skill" : "No other skills installed" }])} />
         </select>
         <button
           className="pbtn"
           type="button"
-          id="wf-passes-add-btn"
+          id={`${idp}-passes-add-btn`}
           disabled={!chosen}
           onClick={() => {
             if (!chosen) return;
@@ -348,38 +576,38 @@ function Passes({ list, skills, edit }: { list: string[]; skills: string[]; edit
   );
 }
 
-function Credentials({ rows, errs, skills, edit }: { rows: Drafts["credentials"]; errs: Record<number, string>; skills: string[]; edit: Edit }) {
+function Credentials({ rows, errs, skills, edit, idp = "wf", empty = "No renewals. Saving an empty list turns renewal off; Clear returns to the default." }: { rows: Drafts["credentials"]; errs: Record<number, string>; skills: string[]; edit: Edit; idp?: string; empty?: string }) {
   const set = (i: number, patch: Partial<Drafts["credentials"][number]>) =>
     edit("credentials", (l) => l.map((c, k) => (k === i ? { ...c, ...patch } : c)));
   return (
     <>
       {rows.length ? (
-        <ol className="wf-list" id="wf-cred-list">
+        <ol className="wf-list" id={`${idp}-cred-list`}>
           {rows.map((c, i) => (
             <li key={i} className="wf-cred">
               <div className="wf-row">
                 <input
                   type="text"
                   className="mono"
-                  id={`wf-cred-match-${i}`}
+                  id={`${idp}-cred-match-${i}`}
                   aria-label={`Pattern ${i + 1}`}
                   placeholder="Regular expression"
                   spellCheck={false}
                   autoComplete="off"
                   value={c.match}
                   aria-invalid={errs[i] ? "true" : undefined}
-                  aria-describedby={errs[i] ? `wf-cred-err-${i}` : undefined}
+                  aria-describedby={errs[i] ? `${idp}-cred-err-${i}` : undefined}
                   onChange={(e) => set(i, { match: e.target.value })}
                 />
-                <select id={`wf-cred-skill-${i}`} aria-label={`Renewal skill ${i + 1}`} value={c.skill} onChange={(e) => set(i, { skill: e.target.value })}>
+                <select id={`${idp}-cred-skill-${i}`} aria-label={`Renewal skill ${i + 1}`} value={c.skill} onChange={(e) => set(i, { skill: e.target.value })}>
                   <Options list={options(skills, c.skill, [{ value: "", label: "Choose a skill" }])} />
                 </select>
-                <button className="pbtn" type="button" id={`wf-cred-remove-${i}`} aria-label={`Remove row ${i + 1}`} onClick={() => edit("credentials", (l) => l.filter((_, k) => k !== i))}>
+                <button className="pbtn" type="button" id={`${idp}-cred-remove-${i}`} aria-label={`Remove row ${i + 1}`} onClick={() => edit("credentials", (l) => l.filter((_, k) => k !== i))}>
                   Remove
                 </button>
               </div>
               {errs[i] ? (
-                <p className="wf-err" id={`wf-cred-err-${i}`}>
+                <p className="wf-err" id={`${idp}-cred-err-${i}`}>
                   {errs[i]}
                 </p>
               ) : null}
@@ -387,12 +615,12 @@ function Credentials({ rows, errs, skills, edit }: { rows: Drafts["credentials"]
           ))}
         </ol>
       ) : (
-        <p className="wf-meta" id="wf-cred-list">
-          No renewals. Saving an empty list turns renewal off; Clear returns to the default.
+        <p className="wf-meta" id={`${idp}-cred-list`}>
+          {empty}
         </p>
       )}
       <div className="wf-row">
-        <button className="pbtn" type="button" id="wf-cred-add" onClick={() => edit("credentials", (l) => [...l, { match: "", skill: "" }])}>
+        <button className="pbtn" type="button" id={`${idp}-cred-add`} onClick={() => edit("credentials", (l) => [...l, { match: "", skill: "" }])}>
           Add row
         </button>
       </div>
@@ -400,32 +628,32 @@ function Credentials({ rows, errs, skills, edit }: { rows: Drafts["credentials"]
   );
 }
 
-function Delivery({ d, skills, edit }: { d: Drafts["delivery"]; skills: string[]; edit: Edit }) {
+function Delivery({ d, skills, edit, idp = "wf" }: { d: Drafts["delivery"]; skills: string[]; edit: Edit; idp?: string }) {
   const jsonErr = d.form === "steps" ? jsonProblem(d.json) : "";
   const setForm = (form: "mode" | "steps") => edit("delivery", (x) => setDeliveryForm(x, form));
   return (
     <>
       <div className="wf-modes" role="group" aria-label="Delivery form">
-        <button className="pbtn" type="button" id="wf-delivery-form-mode" aria-pressed={d.form === "mode"} onClick={() => setForm("mode")}>
+        <button className="pbtn" type="button" id={`${idp}-delivery-form-mode`} aria-pressed={d.form === "mode"} onClick={() => setForm("mode")}>
           Mode
         </button>
-        <button className="pbtn" type="button" id="wf-delivery-form-steps" aria-pressed={d.form === "steps"} onClick={() => setForm("steps")}>
+        <button className="pbtn" type="button" id={`${idp}-delivery-form-steps`} aria-pressed={d.form === "steps"} onClick={() => setForm("steps")}>
           Steps (JSON)
         </button>
       </div>
       {d.form === "mode" ? (
         <div className="wf-grid">
           <div className="wf-field">
-            <label htmlFor="wf-delivery-mode">Mode</label>
-            <select id="wf-delivery-mode" value={d.mode} onChange={(e) => edit("delivery", (x) => ({ ...x, mode: e.target.value === "tag-deploy" ? "tag-deploy" : "merge" }))}>
+            <label htmlFor={`${idp}-delivery-mode`}>Mode</label>
+            <select id={`${idp}-delivery-mode`} value={d.mode} onChange={(e) => edit("delivery", (x) => ({ ...x, mode: e.target.value === "tag-deploy" ? "tag-deploy" : "merge" }))}>
               <option value="merge">merge</option>
               <option value="tag-deploy">tag-deploy</option>
             </select>
           </div>
           {d.mode === "tag-deploy" ? (
             <div className="wf-field">
-              <label htmlFor="wf-delivery-skill">Deploy skill</label>
-              <select id="wf-delivery-skill" value={d.skill} onChange={(e) => edit("delivery", (x) => ({ ...x, skill: e.target.value }))}>
+              <label htmlFor={`${idp}-delivery-skill`}>Deploy skill</label>
+              <select id={`${idp}-delivery-skill`} value={d.skill} onChange={(e) => edit("delivery", (x) => ({ ...x, skill: e.target.value }))}>
                 <Options list={options(skills, d.skill, [{ value: "", label: "Choose a skill" }])} />
               </select>
             </div>
@@ -433,17 +661,17 @@ function Delivery({ d, skills, edit }: { d: Drafts["delivery"]; skills: string[]
         </div>
       ) : (
         <div className="wf-field">
-          <label htmlFor="wf-delivery-json">The delivery block</label>
+          <label htmlFor={`${idp}-delivery-json`}>The delivery block</label>
           <textarea
-            id="wf-delivery-json"
+            id={`${idp}-delivery-json`}
             className="wf-json"
             spellCheck={false}
             aria-invalid={jsonErr ? "true" : undefined}
-            aria-describedby="wf-delivery-json-err"
+            aria-describedby={`${idp}-delivery-json-err`}
             value={d.json}
             onChange={(e) => edit("delivery", (x) => ({ ...x, json: e.target.value, jsonEdited: true }))}
           />
-          <p className="wf-err" id="wf-delivery-json-err">
+          <p className="wf-err" id={`${idp}-delivery-json-err`}>
             {jsonErr}
           </p>
         </div>
@@ -461,7 +689,7 @@ function Fields({ slot, s, edit }: { slot: WorkflowSlot; s: WfState; edit: Edit 
   return d.delivery ? <Delivery d={d.delivery} skills={skills} edit={edit} /> : null;
 }
 
-function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot; s: WfState; edit: Edit; save: () => void; clear: () => void; children?: ReactNode }) {
+function Section({ slot, s, models, write, edit, save, clear, children }: { slot: WorkflowSlot; s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void; children?: ReactNode }) {
   const msg = s.msg[slot];
   const reviewer = slot === "review" ? s.data?.slots.reviewer : undefined;
   const shown = reviewer && !s.data?.slots.review?.off;
@@ -484,7 +712,6 @@ function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot;
       <div className="wf-fields" inert={s.busy[slot] ? true : undefined}>
         <Fields slot={slot} s={s} edit={edit} />
       </div>
-      <Overrides slot={slot} s={s} />
       <div className="wf-acts">
         <button className="pbtn wf-go" type="button" id={`wf-${slot}-save`} disabled={saveBlocked(s, slot)} onClick={save}>
           {`Save ${WF_TITLES[slot].toLowerCase()}`}
@@ -496,6 +723,7 @@ function Section({ slot, s, edit, save, clear, children }: { slot: WorkflowSlot;
           {msg ? msg.text : ""}
         </span>
       </div>
+      <RepoOverrides slot={slot} s={s} models={models} write={write} />
       {children}
     </section>
   );
@@ -620,17 +848,36 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     }
   };
 
+  const writeOverride: OvWrite = async (method, slot, repo, value) => {
+    const rev = st.current.data?.modelsRev;
+    if (typeof rev !== "number") return "The workflow config has not loaded yet.";
+    const seq = ++reqSeq.current;
+    try {
+      const reply = method === "PUT" ? await store.settings.putRepoOverride(slot, repo, value, rev) : await store.settings.clearRepoOverride(slot, repo, rev);
+      const d = asWorkflow(reply);
+      const next = d && applySnapshot(st.current, d, seq);
+      if (next) commit(next);
+      announce(`${WF_TITLES[slot]} override for ${repo} ${method === "PUT" ? "saved" : "removed"}.`);
+      return null;
+    } catch (err) {
+      const message = errText(err);
+      announce(message, true);
+      void refresh();
+      return message;
+    }
+  };
+
   const d = view.data;
   const problems = d ? [d.configError, ...d.configProblems].filter(Boolean) : [];
   const errs = [view.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
   let body: ReactNode = null;
   if (d)
     body = WF_SECTIONS.map((slot) => (
-      <Section key={slot} slot={slot} s={view} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
+      <Section key={slot} slot={slot} s={view} models={models} write={writeOverride} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
         {slot === "review" && view.draft.review !== WF_NONE ? (
           <>
-            <ReviewerModels s={view} models={models} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
-            <ReviewArgs s={view} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
+            <ReviewerModels s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+            <ReviewArgs s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
           </>
         ) : null}
       </Section>

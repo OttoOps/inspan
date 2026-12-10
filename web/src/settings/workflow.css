@@ -46,13 +46,24 @@
 .wf-err { color: var(--fail); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .wf-err:empty { display: none; }
 
-.wf-ovr {
-  display: grid; gap: var(--sp-xs); padding: 8px 10px; border-radius: 6px;
-  background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; line-height: 16px;
+.wf-rov {
+  display: grid; gap: var(--sp-sm); padding: 8px 10px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--border); min-width: 0;
 }
-.wf-ovr ul { display: grid; gap: var(--sp-xs); }
-.wf-ovr li { color: var(--fg); overflow-wrap: anywhere; }
-.wf-ovr .bad { color: var(--fail); }
+.wf-rov > summary { font-size: 12px; line-height: 20px; font-weight: 600; color: var(--fg-2); cursor: pointer; }
+.wf-rov > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-sm); }
+.wf-rov[open] > summary { color: var(--fg); }
+.wf-rov-row { display: grid; gap: 2px; padding-top: var(--sp-xs); border-top: 1px solid var(--border); min-width: 0; }
+.wf-rov-row:first-child { border-top: 0; padding-top: 0; }
+.wf-rov-row .wf-name { font-size: 13px; font-weight: 600; color: var(--fg); }
+.wf-rov-where { font-size: 12px; font-weight: 400; color: var(--fg-2); }
+.wf-rov-src, .wf-rov-tag { font-size: 12px; line-height: 16px; color: var(--fg-2); }
+.wf-rov-tag { padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); }
+.wf-rov-val { font-size: 12px; line-height: 16px; color: var(--fg); overflow-wrap: anywhere; }
+.wf-rov-val[data-shadowed="true"] { color: var(--fg-2); text-decoration: line-through; }
+.wf-oved { display: grid; gap: var(--sp-sm); padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-md); background: var(--surface); min-width: 0; }
+.wf-oved h5 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.wf-rov-acts { display: inline-flex; gap: var(--sp-sm); }
 
 .wf-acts { display: flex; align-items: center; gap: var(--sp-sm); flex-wrap: wrap; }
 .wf-msg { font-size: 12px; line-height: 16px; color: var(--fg-2); overflow-wrap: anywhere; }

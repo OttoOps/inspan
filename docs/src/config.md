@@ -78,7 +78,10 @@ takes the slot keys
 
 `inspan slots` marks each value it sets `[user repo override]`, and
 `inspan doctor` checks each entry and reports problems by path, such as
-`workflow.json.repos["acme/widgets"].passes`. [ADR 0054](https://github.com/OttoOps/inspan/blob/main/docs/adr/0054-keep-per-repository-overrides-in-the-user-config.md)
+`workflow.json.repos["acme/widgets"].passes`. The board's Settings >
+Workflow adds, edits and removes the `review`, `passes`, `credentials`,
+`delivery`, `models.reviewer` and `review.args` keys of an entry under each
+section's [Per-repo overrides](board.md#settings). [ADR 0054](https://github.com/OttoOps/inspan/blob/main/docs/adr/0054-keep-per-repository-overrides-in-the-user-config.md)
 records the design.
 
 Earlier releases read `~/.config/t3-workflow/config.json` (under

@@ -62,6 +62,13 @@ async function setup(api: Partial<BoardApi> = {}, start = true) {
 
 const section = (name: string) => screen.getByRole("region", { name });
 
+function readOnlyRow(li: HTMLElement): string[] {
+  expect(within(li).queryByRole("button")).toBeNull();
+  const text = (sel: string) => li.querySelector(sel)?.textContent?.trim() ?? "";
+  const name = li.querySelector(".wf-name")?.firstChild?.textContent ?? "";
+  return [name, text(".wf-rov-where"), text(".wf-rov-src"), text(".wf-rov-val")];
+}
+
 describe("WorkflowSlots", () => {
   it("loads and renders the four slots with current values, help and overrides", async () => {
     await setup();
@@ -71,7 +78,8 @@ describe("WorkflowSlots", () => {
     expect(within(review).getByText("code-review [user]")).toBeInTheDocument();
     expect(within(review).getByText(/^The skill a worker runs on its branch/)).toBeInTheDocument();
     expect(within(review).getByRole("combobox", { name: "Reviewer" })).toHaveValue("code-review");
-    expect(within(review).getByRole("listitem")).toHaveTextContent("inspan (o/inspan): .inspan.json sets sol-loop [.inspan.json]");
+    expect(within(review).getByText("Per-repo overrides (1)")).toBeInTheDocument();
+    expect(readOnlyRow(within(review).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "sol-loop [.inspan.json]"]);
     expect(within(section("Passes")).getByText("No passes. Saving an empty list turns passes off; Clear returns to the default.")).toBeInTheDocument();
     expect(within(section("Passes")).getByRole("button", { name: "Clear" })).toBeDisabled();
     expect(within(section("Delivery")).getByRole("combobox", { name: "Mode" })).toHaveValue("merge");
@@ -284,7 +292,7 @@ describe("WorkflowSlots", () => {
       const review = section("Review");
       expect(within(review).getByText("model reviewer: unset (the review skill's own default) [default]")).toBeInTheDocument();
       expect(within(block()).getByText(/review-loop's built-in default is gpt-6\.2-sol effort high on codex\./)).toBeInTheDocument();
-      expect(within(block()).getByRole("listitem")).toHaveTextContent("inspan (o/inspan): .inspan.json sets pool opus [.inspan.json]");
+      expect(readOnlyRow(within(block()).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "pool opus [.inspan.json]"]);
       expect(within(block()).getByRole("button", { name: "Save reviewer model" })).toBeDisabled();
       expect(within(block()).getByRole("button", { name: "Clear reviewer model" })).toBeDisabled();
     });
@@ -470,7 +478,127 @@ describe("WorkflowSlots", () => {
       expect(within(block()).getByText(/Choose a reviewer above and save it first\./)).toBeInTheDocument();
       expect(field("Arguments")).toBeDisabled();
       expect(within(block()).getByRole("button", { name: "Save review arguments" })).toBeDisabled();
-      expect(within(block()).getByRole("listitem")).toHaveTextContent("inspan (o/inspan): .inspan.json sets rounds=2");
+      expect(readOnlyRow(within(block()).getByRole("listitem"))).toEqual(["inspan", "o/inspan", ".inspan.json (read-only)", "rounds=2"]);
+    });
+  });
+
+  describe("per-repo overrides", () => {
+    const LAB = "gitlab.acme.example/team/tools";
+    const ERR = 'workflow.json.repos["gitlab.acme.example/team/tools"].passes: must be a list of skill names';
+    function ovView(userRepos: JsonValue[], over: Json = {}, slots: Json = {}): Json {
+      return view(
+        {
+          repoOverrides: [
+            { slot: "review", source: ".inspan.json", layer: "repo", title: "inspan", repo: "o/inspan", line: "review: sol-loop [.inspan.json]" },
+            { slot: "passes", source: "user repo override", layer: "user", key: "Acme/Widgets", title: "widgets", repo: "acme/widgets", line: "passes: no-comments [user repo override]" },
+          ],
+          shadowedOverrides: [{ slot: "passes", source: ".inspan.json", layer: "repo", title: "widgets", repo: "acme/widgets", line: "passes: deploy [.inspan.json]", shadowed: true }],
+          userRepos,
+          repoChoices: [
+            { key: "acme/gadgets", title: null, kind: "ticket" },
+            { key: "acme/widgets", title: "widgets", kind: "project" },
+          ],
+          ...over,
+        },
+        slots,
+      );
+    }
+    const SAVED: JsonValue[] = [
+      { key: "Acme/Widgets", value: { passes: ["no-comments"] }, errors: [] },
+      { key: LAB, value: { passes: "deploy" }, errors: [{ slot: "passes", error: ERR }] },
+    ];
+    const expander = (name: string) => within(section(name)).getByText(/^Per-repo overrides \(\d+\)$/).closest("details") as HTMLElement;
+    const rowOf = (box: HTMLElement, text: string) => within(box).getAllByRole("listitem").find((li) => li.textContent?.includes(text)) as HTMLElement;
+
+    it("lists each layer, marks the shadowed repo row, and offers Edit and Remove only on the user's rows", async () => {
+      await setup({ workflow: vi.fn(async () => ovView(SAVED)) });
+      const box = expander("Passes");
+      expect(within(section("Passes")).getByText("Per-repo overrides (3)")).toBeInTheDocument();
+      expect(within(section("Delivery")).getByText("Per-repo overrides (0)")).toBeInTheDocument();
+      const mine = rowOf(box, "no-comments [user repo override]");
+      expect(mine).toHaveTextContent("your repo override");
+      expect(within(mine).getByRole("button", { name: "Edit the override for Acme/Widgets" })).toBeInTheDocument();
+      expect(within(mine).getByRole("button", { name: "Remove the override for Acme/Widgets" })).toBeInTheDocument();
+      const hidden = rowOf(box, "deploy [.inspan.json]");
+      expect(hidden).toHaveTextContent(".inspan.json (read-only)");
+      expect(hidden).toHaveTextContent("Overridden by your repo override");
+      expect(within(hidden).queryByRole("button")).toBeNull();
+      const broken = rowOf(box, LAB);
+      expect(within(broken).getByText(ERR)).toHaveClass("wf-err");
+      expect(within(broken).getByRole("button", { name: `Edit the override for ${LAB}` })).toBeInTheDocument();
+    });
+
+    it("adds an override for a repository picked from the board's tickets", async () => {
+      const put = vi.fn(async () => ovView([...SAVED, { key: "acme/gadgets", value: { passes: ["deploy"] }, errors: [] }], { modelsRev: 2 }));
+      const { user } = await setup({ workflow: vi.fn(async () => ovView(SAVED)), putRepoOverride: put });
+      const box = expander("Passes");
+      await user.click(within(box).getByRole("button", { name: "Add override" }));
+      const editor = within(box).getByRole("group", { name: "Add a repository override" });
+      expect(within(editor).getByRole("combobox", { name: "Setting" })).toHaveValue("passes");
+      const repo = within(editor).getByRole("combobox", { name: "Repository" });
+      expect(within(repo).getAllByRole("option").map((o) => o.textContent)).toEqual(["acme/gadgets (board tickets)", "widgets (acme/widgets)", `${LAB} (saved override)`]);
+      await user.selectOptions(repo, "acme/gadgets");
+      await user.selectOptions(within(editor).getByRole("combobox", { name: "Pass to add" }), "deploy");
+      await user.click(within(editor).getByRole("button", { name: "Add pass" }));
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenCalledWith("passes", "acme/gadgets", ["deploy"], 1);
+      await waitFor(() => expect(within(box).queryByRole("group", { name: "Add a repository override" })).toBeNull());
+      expect(within(box).getByText("Saved the passes override for acme/gadgets.")).toBeInTheDocument();
+      expect(rowOf(box, "acme/gadgets")).toHaveTextContent("deploy");
+    });
+
+    it("fixes a row with a validation error in place, showing a refusal inline", async () => {
+      let calls = 0;
+      const put = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new ApiError("http", 'workflow config invalid: repos["gitlab.acme.example/team/tools"].passes[0]: skill ghost is not installed', 400);
+        return ovView([SAVED[0]!, { key: LAB, value: { passes: ["deploy"] }, errors: [] }], { modelsRev: 2 });
+      });
+      const read = vi.fn(async () => ovView(SAVED));
+      const { user } = await setup({ workflow: read, putRepoOverride: put });
+      const box = expander("Passes");
+      await user.click(within(rowOf(box, LAB)).getByRole("button", { name: `Edit the override for ${LAB}` }));
+      const editor = within(box).getByRole("group", { name: `Edit passes for ${LAB}` });
+      expect(within(editor).queryByRole("combobox", { name: "Repository" })).toBeNull();
+      await user.selectOptions(within(editor).getByRole("combobox", { name: "Pass to add" }), "deploy");
+      await user.click(within(editor).getByRole("button", { name: "Add pass" }));
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(await within(editor).findByText(/skill ghost is not installed/)).toHaveAttribute("data-tone", "bad");
+      expect(within(box).getByRole("group", { name: `Edit passes for ${LAB}` })).toBeInTheDocument();
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenLastCalledWith("passes", LAB, ["deploy"], 1);
+      await waitFor(() => expect(within(box).queryByText(ERR)).toBeNull());
+      expect(rowOf(box, LAB)).toHaveTextContent("deploy");
+    });
+
+    it("removes the user's override, and reloads after a stale revision", async () => {
+      const clear = vi.fn(async () => {
+        throw new ApiError("http", "the workflow config changed since Settings loaded it, so the override was not saved; check the reloaded overrides and try again", 409);
+      });
+      const read = vi.fn(async () => ovView(SAVED));
+      const { user } = await setup({ workflow: read, clearRepoOverride: clear });
+      const box = expander("Passes");
+      const before = read.mock.calls.length;
+      await user.click(within(rowOf(box, "no-comments [user repo override]")).getByRole("button", { name: "Remove the override for Acme/Widgets" }));
+      expect(clear).toHaveBeenCalledWith("passes", "Acme/Widgets", 1);
+      expect(await within(box).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
+      await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(before));
+    });
+
+    it("edits the review arguments for one repository", async () => {
+      const saved: JsonValue[] = [{ key: "Acme/Widgets", value: { review: { skill: "code-review", args: "--strict" }, models: { reviewer: { pool: "opus" } } }, errors: [] }];
+      const args = { reviewArgs: { set: false, value: null, line: "args: none [user]", skill: "code-review" } };
+      const put = vi.fn(async () => ovView(saved, {}, args));
+      const { user } = await setup({ workflow: vi.fn(async () => ovView(saved, {}, args)), putRepoOverride: put });
+      const box = section("Review").querySelector("#wf-reviewArgs-rov") as HTMLElement;
+      await user.click(within(box).getByRole("button", { name: "Edit the override for Acme/Widgets" }));
+      const editor = within(box).getByRole("group", { name: "Edit review arguments for Acme/Widgets" });
+      const raw = within(editor).getByRole("textbox", { name: "Arguments" });
+      expect(raw).toHaveValue("--strict");
+      await user.clear(raw);
+      await user.type(raw, "--fast");
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenCalledWith("reviewArgs", "Acme/Widgets", { skill: "code-review", args: "--fast" }, 1);
     });
   });
 });

@@ -13,7 +13,12 @@ import {
   jsonProblem,
   move,
   options,
-  overridesFor,
+  overrideDraft,
+  overrideProblem,
+  overrideRows,
+  repoOptions,
+  sourceLabel,
+  valueSummary,
   payload,
   reviewerModelChoice,
   reviewerModelOf,
@@ -241,37 +246,83 @@ describe("options and lines", () => {
     expect(options(["a"], WF_NONE)).toEqual([{ value: "a", label: "a" }]);
   });
 
-  it("strips the slot prefix from the current line and lists repo overrides", () => {
+  it("strips the slot prefix from the current line and lists repo overrides as read-only rows", () => {
     const d = data(
       {},
       {
         repoOverrides: [
-          { slot: "review", source: ".inspan.json", title: "inspan", repo: "o/inspan", line: "review: sol-loop [.inspan.json]" },
-          { slot: null, source: "AGENTS.md", title: "web", repo: null, error: "bad table" },
-          { slot: "passes", source: "user", title: "x", repo: "o/x", line: "passes: a" },
+          { slot: "review", source: ".inspan.json", layer: "repo", title: "inspan", repo: "o/inspan", line: "review: sol-loop [.inspan.json]" },
+          { slot: null, source: "AGENTS.md", layer: "repo", title: "web", repo: null, error: "bad table" },
         ],
       },
     );
     expect(currentLine(d, "review")).toBe("code-review [default]");
-    expect(overridesFor(d, "review")).toEqual([
-      { text: "inspan (o/inspan): .inspan.json sets sol-loop [.inspan.json]", bad: false },
-      { text: "web: AGENTS.md - bad table", bad: true },
+    const rows = overrideRows(d, "review");
+    expect(rows.map((r) => [r.name, r.where, r.source, r.text, r.error, r.key])).toEqual([
+      ["inspan", "o/inspan", ".inspan.json", "sol-loop [.inspan.json]", "", null],
+      ["web", "", "AGENTS.md", "", "bad table", null],
     ]);
-    expect(overridesFor(d, "passes")[1]).toEqual({ text: "x (o/x): user config sets a", bad: false });
+    expect(overrideRows(d, "reviewer")).toEqual([]);
   });
 
-  it("lists only the reviewer model's own repo overrides, without its line prefix", () => {
+  it("lists the user's own overrides by key, with the value, the layer and any error", () => {
     const d = data(
-      { reviewer: { set: false, value: null, line: "model reviewer: unset (the review skill's own default) [default]" } },
+      {},
       {
         repoOverrides: [
-          { slot: null, source: "AGENTS.md", title: "web", repo: null, error: "bad table" },
-          { slot: "reviewer", source: ".inspan.json", title: "inspan", repo: "o/inspan", line: "model reviewer: pool opus [.inspan.json]" },
+          { slot: "passes", source: "user repo override", layer: "user", key: "Acme/Widgets", title: "widgets", repo: "acme/widgets", line: "passes: pr [user repo override]" },
+        ],
+        shadowedOverrides: [{ slot: "passes", source: ".inspan.json", layer: "repo", title: "widgets", repo: "acme/widgets", line: "passes: unslop", shadowed: true }],
+        userRepos: [
+          { key: "Acme/Widgets", value: { passes: ["pr"], models: { reviewer: [{ pool: "opus" }, { provider: "codex", model: "gpt", effort: "high" }] } }, errors: [] },
+          { key: "gitlab.acme.example/team/tools", value: { passes: "pr", review: { skill: "sol-loop", args: "rounds=2" } }, errors: [{ slot: "passes", error: "passes: must be a list" }] },
+        ],
+        repoChoices: [{ key: "acme/widgets", title: "widgets", kind: "project" }],
+      },
+    );
+    const passes = overrideRows(d, "passes");
+    expect(passes.map((r) => [r.name, r.where, r.source, r.text, r.error, r.shadowed, r.key])).toEqual([
+      ["widgets", "Acme/Widgets", "your repo override", "pr [user repo override]", "", false, "Acme/Widgets"],
+      ["gitlab.acme.example/team/tools", "", "your repo override", '"pr"', "passes: must be a list", false, "gitlab.acme.example/team/tools"],
+      ["widgets", "acme/widgets", ".inspan.json", "unslop", "", true, null],
+    ]);
+    expect(overrideRows(d, "reviewer").map((r) => r.text)).toEqual(["pool opus, codex/gpt high"]);
+    expect(overrideRows(d, "reviewArgs").map((r) => [r.key, r.value])).toEqual([["gitlab.acme.example/team/tools", "rounds=2"]]);
+    expect(overrideRows(d, "review").map((r) => r.text)).toEqual(["sol-loop"]);
+    expect(sourceLabel("user repo override")).toBe("your repo override");
+  });
+
+  it("offers project, ticket and saved repositories once each, ignoring case", () => {
+    const d = data(
+      {},
+      {
+        userRepos: [
+          { key: "ACME/Widgets", value: {}, errors: [] },
+          { key: "acme/old", value: {}, errors: [] },
+        ],
+        repoChoices: [
+          { key: "acme/widgets", title: "widgets", kind: "project" },
+          { key: "acme/gadgets", title: null, kind: "ticket" },
         ],
       },
     );
-    expect(currentLine(d, "reviewer")).toBe("model reviewer: unset (the review skill's own default) [default]");
-    expect(overridesFor(d, "reviewer")).toEqual([{ text: "inspan (o/inspan): .inspan.json sets pool opus [.inspan.json]", bad: false }]);
+    expect(repoOptions(d)).toEqual([
+      { key: "acme/gadgets", label: "acme/gadgets (board tickets)" },
+      { key: "acme/old", label: "acme/old (saved override)" },
+      { key: "acme/widgets", label: "widgets (acme/widgets)" },
+    ]);
+  });
+
+  it("seeds an override draft from its saved value and checks it without Clear advice", () => {
+    expect(overrideDraft("passes", ["a", "b"], "")).toEqual(["a", "b"]);
+    expect(overrideDraft("review", null, "")).toBe(WF_NONE);
+    expect(overrideDraft("delivery", { steps: [{ id: "merge" }] }, "").form).toBe("steps");
+    expect(overrideDraft("reviewArgs", "rounds=2", "review-loop")).toMatchObject({ skill: "review-loop", form: "loop", rounds: "2" });
+    expect(overrideDraft("reviewer", { pool: "opus" }, "")).toEqual([expect.objectContaining({ mode: "pool", pool: "opus" })]);
+    expect(overrideProblem("reviewer", { reviewer: [] })).toBe("Add a reviewer model.");
+    expect(overrideProblem("reviewArgs", { reviewArgs: { skill: "x", form: "raw", rounds: "", focus: "", raw: " " } })).toBe("Give the arguments.");
+    expect(valueSummary("credentials", [{ match: "expired", skill: "renew" }])).toBe("expired -> renew");
+    expect(valueSummary("delivery", { mode: "tag-deploy", skill: "deploy" })).toBe("tag-deploy deploy");
   });
 });
 
