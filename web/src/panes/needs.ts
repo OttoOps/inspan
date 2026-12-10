@@ -232,6 +232,10 @@ export function cardOptions(card: Pick<PlacedCard, "options" | "escalation" | "l
   return card.options.filter((o) => (o === DISMISS ? e.recovered : o !== OPEN_THREAD || !!safeUrl(card.link)));
 }
 
+export const dismissable = (card: Pick<PlacedCard, "escalation">) => !card.escalation || card.escalation.recovered;
+
+export const optNo = (card: Pick<PlacedCard, "options">, option: string) => card.options.indexOf(option) + 1;
+
 export const opensThread = (card: Pick<PlacedCard, "escalation">, option: string) => !!card.escalation && option === OPEN_THREAD;
 
 export function escalationHead(card: Pick<PlacedCard, "text">): string {
