@@ -318,6 +318,9 @@ describe("options and lines", () => {
     expect(userEntry(d, "Acme/widgets")).toEqual({ passes: ["a"] });
     const kit = data({}, { userRepos: [{ key: "acme/\u212Ait", value: {}, errors: [] }], repoChoices: [{ key: "acme/kit", title: "kit", kind: "project" }] });
     expect(repoOptions(kit).map((o) => o.key)).toEqual(["acme/\u212Ait", "acme/kit"]);
+    const broken = data({}, { userRepos: [{ key: "acme/tools", value: { models: false, extra: 1 }, errors: [{ slot: "reviewer", error: "models bad" }, { slot: null, error: "unknown keys" }] }] });
+    expect(overrideRows(broken, "reviewer").map((r) => r.error)).toEqual(["models bad; unknown keys"]);
+    expect(overrideRows(broken, "passes")).toEqual([]);
   });
 
   it("seeds an override draft from its saved value and checks it without Clear advice", () => {

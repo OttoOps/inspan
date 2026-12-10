@@ -7031,6 +7031,7 @@ async fn board_repo_override_routes_refuse_a_bad_value_and_a_stale_revision() {
         ),
         ("reviewArgs", "acme/widgets", json!({"skill": "pr", "args": "x"}), "sets no review skill"),
         ("passes", "widgets", json!(["pr"]), "is not a repository"),
+        ("passes", " acme/widgets", json!(["pr"]), "is not a repository"),
         ("models", "acme/widgets", json!({}), "is not a workflow slot"),
     ];
     for (slot, repo, value, said) in refusals {

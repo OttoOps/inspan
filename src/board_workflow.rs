@@ -63,10 +63,11 @@ enum RepoEdit {
     Args(ReviewArgsBody),
 }
 
-fn repo_key(raw: &str) -> Result<String> {
-    let key = raw.trim();
+fn repo_key(key: &str) -> Result<String> {
     if !slots::repo_key_ok(key) {
-        bail!("{key:?} is not a repository; name it owner/name for GitHub, or host/path for another host");
+        bail!(
+            "{key:?} is not a repository; name it owner/name for GitHub, or host/path for another host, and fix a saved key like it in the file"
+        );
     }
     Ok(key.to_string())
 }
@@ -664,21 +665,24 @@ impl Wf {
         rev: u64,
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
-        if self.models_rev.load(Ordering::Acquire) != rev {
-            return Err(StaleRev.into());
-        }
+        self.check_rev(rev)?;
         let _delivery = match slot {
             "delivery" => Some(self.delivery_lock.lock().await),
             _ => None,
         };
+        self.check_rev(rev)?;
         let roots: Vec<std::path::PathBuf> = match slot {
             "delivery" => {
-                let projects = self.projects().await.map_err(|e| {
-                    anyhow::anyhow!(
-                        "not saved: T3 could not list projects to check which ones take their deploy skill from this override: {}",
-                        self.t3.redact(e.to_string())
-                    )
-                })?;
+                let projects = match self.projects().await {
+                    Ok(ps) => ps,
+                    Err(e) => {
+                        self.check_rev(rev)?;
+                        bail!(
+                            "not saved: T3 could not list projects to check which ones take their deploy skill from this override: {}",
+                            self.t3.redact(e.to_string())
+                        );
+                    }
+                };
                 self.project_repos(&projects)
                     .await
                     .into_iter()
@@ -690,9 +694,7 @@ impl Wf {
         };
         {
             let _g = self.config_lock.lock().await;
-            if self.models_rev.load(Ordering::Acquire) != rev {
-                return Err(StaleRev.into());
-            }
+            self.check_rev(rev)?;
             self.repair_workflow_config_locked(|path, merged| {
                 let before = (!roots.is_empty()).then(|| merged.clone());
                 let repos = merged.entry(slots::USER_REPOS_KEY).or_insert_with(|| json!({}));
@@ -737,9 +739,17 @@ impl Wf {
         Ok(())
     }
 
+    fn check_rev(&self, rev: u64) -> Result<()> {
+        if self.models_rev.load(Ordering::Acquire) != rev {
+            return Err(StaleRev.into());
+        }
+        Ok(())
+    }
+
     pub async fn set_repo_override(&self, slot: &str, body: RepoOverrideBody) -> Result<Value> {
         check_slot(slot)?;
         let repo = repo_key(&body.repo)?;
+        self.check_rev(body.rev)?;
         let edit = match slot {
             REVIEWER_SLOT => RepoEdit::Reviewer(self.reviewer_value(reviewer_bodies(body.value)?).await?),
             REVIEW_ARGS_SLOT => RepoEdit::Args(review_args_body(body.value)?),
@@ -827,7 +837,7 @@ impl Wf {
         if !problems.is_empty() {
             bail!("{}", problems.join("; "));
         }
-        let _delivery = match slot {
+        let delivery = match slot {
             "delivery" => {
                 let g = self.delivery_lock.lock().await;
                 self.check_repo_deploy_skills(Some(&value)).await?;
@@ -850,6 +860,7 @@ impl Wf {
             return self.workflow_view().await;
         }
         self.write_workflow_slot(slot, Some(value)).await?;
+        drop(delivery);
         self.workflow_view().await
     }
 
@@ -860,7 +871,7 @@ impl Wf {
                 "{REVIEW_ARGS_SLOT}: clear the arguments with PUT {{skill, args: null}}, naming the review skill they are for"
             );
         }
-        let _delivery = match slot {
+        let delivery = match slot {
             "delivery" => {
                 let g = self.delivery_lock.lock().await;
                 self.check_repo_deploy_skills(None).await?;
@@ -870,6 +881,7 @@ impl Wf {
         };
         let key = if slot == REVIEWER_SLOT { format!("models.{REVIEWER_ROLE}") } else { slot.to_string() };
         self.write_workflow_slot(&key, None).await?;
+        drop(delivery);
         self.workflow_view().await
     }
 }
