@@ -1,4 +1,4 @@
-use inspan::board_themes::MAX_THEMES;
+use inspan::board_themes::{MAX_THEMES, ThemeExpect};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -319,7 +319,7 @@ async fn theme_routes_refuse_built_ins_and_failing_overrides() {
 
     for n in 0..MAX_THEMES {
         let body = json!({"version": 1, "name": format!("n{n}"), "appearance": "dark", "canvas": "#0e141b", "accent": "#4ea1e8"});
-        s.h.app.wf.put_board_theme(&format!("t{n}"), body.to_string().as_bytes()).unwrap();
+        s.h.app.wf.put_board_theme(&format!("t{n}"), body.to_string().as_bytes(), &ThemeExpect::Any).unwrap();
     }
     let (code, r) = theme(&s, Method::PUT, "one-more", Some(harbor_night()), Some(&csrf)).await;
     assert_eq!((code, &r["error"]), (400, &json!("the board keeps at most 50 themes")));
@@ -437,4 +437,55 @@ async fn board_themes_follow_tailscale_auth_and_csrf() {
         .await
         .unwrap();
     assert_eq!(foreign.status(), 403);
+}
+
+#[tokio::test]
+async fn theme_writes_honor_create_only_and_version_preconditions() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let send = |method: Method, id: &str, body: Option<Value>, guard: Option<(&'static str, String)>| {
+        let mut req = s
+            .http
+            .request(method, format!("{}/api/board/themes/{id}", s.base))
+            .header("Origin", &s.base)
+            .header("X-Inspan-CSRF", &csrf);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        if let Some((name, value)) = guard {
+            req = req.header(name, value);
+        }
+        async move {
+            let r = req.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let new = || Some(("If-None-Match", "*".to_string()));
+    let at = |v: &Value| Some(("If-Match", format!("\"{}\"", v["theme"]["version"].as_str().unwrap())));
+
+    let (code, first) = send(Method::PUT, "harbor-night", Some(harbor_night()), new()).await;
+    assert_eq!(code, 201, "{first}");
+    let mut other = harbor_night();
+    other["name"] = json!("Other");
+    let (code, r) = send(Method::PUT, "harbor-night", Some(other.clone()), new()).await;
+    assert_eq!(code, 412, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("already exists"), "{r}");
+
+    let (code, second) = send(Method::PUT, "harbor-night", Some(other.clone()), at(&first)).await;
+    assert_eq!(code, 200, "{second}");
+    let (code, r) = send(Method::PUT, "harbor-night", Some(harbor_night()), at(&first)).await;
+    assert_eq!(code, 412, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("changed since it was read"), "{r}");
+    let (code, r) = send(Method::DELETE, "harbor-night", None, at(&first)).await;
+    assert_eq!(code, 412, "{r}");
+
+    let (_, list) = call(&s, Method::GET, "/api/board/themes", None, None).await;
+    assert_eq!(list["themes"][0]["name"], json!("Other"));
+    let (code, r) = send(Method::DELETE, "harbor-night", None, at(&second)).await;
+    assert_eq!(code, 200, "{r}");
+    let (code, r) = send(Method::PUT, "harbor-night", Some(harbor_night()), at(&second)).await;
+    assert_eq!(code, 412, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("was deleted"), "{r}");
+    let (_, list) = call(&s, Method::GET, "/api/board/themes", None, None).await;
+    assert_eq!(ids(&list["themes"]), Vec::<&str>::new());
 }
