@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.62.1](https://github.com/OttoOps/inspan/compare/v0.62.0...v0.62.1) - 2026-12-10
+
+### Fixed
+
+- *(web)* close More when its focused item goes
+- *(web)* keep escalate answers keyed by option
+- *(web)* show escalate cards with a live idle age
+- *(web)* give the watch chip a gated color pair
+
+### Other
+
+- *(web)* expect Discuss on escalate menus
+
 ## [0.62.0](https://github.com/OttoOps/inspan/compare/v0.61.0...v0.62.0) - 2026-12-10
 
 ### Added
