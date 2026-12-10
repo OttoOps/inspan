@@ -11,10 +11,11 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
+import { BottleneckBadge } from "./BottleneckBadge";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
@@ -725,18 +726,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               onClick={openDiscuss}
             />
           ) : null}
+          {bottleneck ? (
+            <BottleneckBadge
+              who={card.label || card.id}
+              text={bottleneck.text}
+              issue={bottleneck.target.kind === "issue" ? shortRef(bottleneck.target.key) : null}
+              onInspect={bottleneck.target.kind === "issue" && !stale ? (from) => inspect(bottleneck.target, from) : null}
+            />
+          ) : null}
         </span>
-        {bottleneck ? (
-          <p className="nc-bn">
-            <span className="nc-btag">Top bottleneck:</span>
-            <span className="nc-bchain" title={bottleneck.text}>
-              {bottleneck.text}
-            </span>
-            <button type="button" className={`nc-btn nc-quiet nc-bnbtn${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-label={`Inspect ${card.label || card.id}, the top bottleneck`} onClick={(e) => inspect(bottleneck.target, e.currentTarget)}>
-              Inspect
-            </button>
-          </p>
-        ) : null}
       </div>
       {card.asked?.length ? <AskedThread asked={card.asked} now={now} who={who} /> : null}
     </article>
@@ -1229,14 +1227,7 @@ export function NeedsYou() {
                     <li key={x.key} className="nc-item" data-key={x.key} data-gone="">
                       <div className="nc-gone" role="group" tabIndex={-1} aria-label={x.gone} style={h ? { blockSize: h } : undefined}>
                         <span className="nc-gone-text">{x.gone}</span>
-                        {bnShown?.cardId === x.id ? (
-                          <p className="nc-bn">
-                            <span className="nc-btag">Top bottleneck:</span>
-                            <span className="nc-bchain" title={bnShown.text}>
-                              {bnShown.text}
-                            </span>
-                          </p>
-                        ) : null}
+                        {bnShown?.cardId === x.id ? <BottleneckBadge who={x.id} text={bnShown.text} /> : null}
                         {x.changed ? (
                           <button
                             type="button"

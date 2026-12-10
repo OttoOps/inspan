@@ -79,7 +79,7 @@ describe("Needs you card menu", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("inspects the top bottleneck's card from its line", async () => {
+  it("pins the chain from the top bottleneck badge and leaves inspecting the card to the tile", async () => {
     const node = (id: string, unlocks: string[], thread: string | null = null): GraphNode => ({
       id,
       repo: "acme/widgets",
@@ -120,8 +120,19 @@ describe("Needs you card menu", () => {
       },
     });
     const { user, inspected } = await mountPane(<NeedsYou />, boardState({ flow: true, tree: [ticket(12)], cards: [card({ ticket: "th-12", kind: "blocker" })] }), { flow });
-    await user.click(within(tile("c1")).getByRole("button", { name: "Inspect widgets#12, the top bottleneck" }));
-    expect(inspected).toEqual([{ kind: "card", key: "c1" }]);
+    const badge = within(tile("c1")).getByRole("button", { name: "widgets#12 is the top bottleneck: widgets#12 holds 1 direct (widgets#13) · 1 total" });
+    await user.click(badge);
+    expect(inspected).toEqual([]);
+    await user.unhover(badge);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent("widgets#12 holds 1 direct (widgets#13) · 1 total");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    badge.blur();
+    expect(screen.queryByRole("tooltip", { hidden: true })).toBeNull();
+    for (let i = 0; i < 20 && document.activeElement !== badge; i++) await user.tab();
+    expect(badge).toHaveFocus();
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent("widgets#12 holds 1 direct (widgets#13) · 1 total");
   });
 
   it("inspects the top bottleneck's issue when its card does not resolve to it", async () => {
@@ -139,7 +150,40 @@ describe("Needs you card menu", () => {
       },
     });
     const { user, inspected } = await mountPane(<NeedsYou />, boardState({ flow: true, tree: [], cards: [card({ kind: "blocker" })] }), { flow });
-    await user.click(within(tile("c1")).getByRole("button", { name: "Inspect widgets#12, the top bottleneck" }));
+    const badge = within(tile("c1")).getByRole("button", { name: /^Inspect widgets#40\. widgets#12 is the top bottleneck: widgets#40 holds 1 direct/ });
+    await user.hover(badge);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent("Opens widgets#40 in the inspector.");
+    await user.click(badge);
     expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#40" }]);
+  });
+
+  it("shows the chain on the first tap of an issue-target badge and inspects on the second, and a cancelled touch leaves the keyboard path alone", async () => {
+    const flow = flowView({
+      graph: { nodes: [], edges: [], warnings: [] },
+      topBottleneck: {
+        issueId: "acme/widgets#40",
+        cardId: "c1",
+        initiativeId: "i1",
+        directCount: 1,
+        directIssues: ["acme/widgets#41"],
+        transitiveCount: 1,
+        transitiveIssues: ["acme/widgets#41"],
+        crossScopeIssues: [],
+      },
+    });
+    const { user, inspected } = await mountPane(<NeedsYou />, boardState({ flow: true, tree: [], cards: [card({ kind: "blocker" })] }), { flow });
+    const badge = within(tile("c1")).getByRole("button", { name: /^Inspect widgets#40\./ });
+    fireEvent.pointerDown(badge, { pointerType: "touch" });
+    fireEvent.click(badge, { detail: 1 });
+    expect(inspected).toEqual([]);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent("widgets#40 holds 1 direct");
+    fireEvent.pointerDown(badge, { pointerType: "touch" });
+    fireEvent.click(badge, { detail: 1 });
+    expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#40" }]);
+    fireEvent.pointerDown(badge, { pointerType: "touch" });
+    fireEvent.pointerCancel(badge, { pointerType: "touch" });
+    badge.focus();
+    await user.keyboard("{Enter}");
+    expect(inspected).toEqual([{ kind: "issue", key: "acme/widgets#40" }, { kind: "issue", key: "acme/widgets#40" }]);
   });
 });
