@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.63.0](https://github.com/OttoOps/inspan/compare/v0.62.2...v0.63.0) - 2026-12-10
+
+### Added
+
+- *(web)* add Appearance to Settings
+- pick light and dark themes separately
+
+### Fixed
+
+- *(board)* mark replaced merge cards as moved
+- refuse lone surrogates in theme names by field
+
+### Other
+
+- describe theme modes and split picks
+- *(web)* cover modes and split picks end to end
+
 ## [0.62.2](https://github.com/OttoOps/inspan/compare/v0.62.1...v0.62.2) - 2026-12-10
 
 ### Other
