@@ -1311,7 +1311,10 @@ describe("Describe a change", () => {
     expect(versions.at(-1)).toEqual({ "quay-night": "v3" });
   });
 
-  it("keeps the editor open when its fields change while Apply is on its way", async () => {
+  it.each([
+    ["a whole field", "Name", "Mine"],
+    ["a color typed halfway", "Accent", "#3f"],
+  ])("keeps the editor open when %s changes while Apply is on its way", async (_, field, typed) => {
     const { user, button, add, client } = setup();
     await user.click(button);
     await screen.findByRole("option", { name: "Quay Night" });
@@ -1324,12 +1327,60 @@ describe("Describe a change", () => {
     const real = vi.mocked(client.pick).getMockImplementation()!;
     vi.mocked(client.pick).mockImplementationOnce((choice, seen) => new Promise((done) => (release = () => done(real(choice, seen)))));
     await user.click(await within(dialog).findByRole("button", { name: "Apply" }, { timeout: 5000 }));
-    const name = within(dialog).getByRole("textbox", { name: "Name" });
-    await user.clear(name);
-    await user.type(name, "Mine");
+    const input = within(dialog).getByRole("textbox", { name: field });
+    await user.clear(input);
+    await user.type(input, typed);
     await act(async () => release());
     expect(await screen.findByText("Theme: Linen Warm.")).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Customize Linen" })).toBeInTheDocument();
-    expect(within(screen.getByRole("dialog", { name: "Customize Linen" })).getByRole("textbox", { name: "Name" })).toHaveValue("Mine");
+    expect(within(screen.getByRole("dialog", { name: "Customize Linen" })).getByRole("textbox", { name: field })).toHaveValue(typed);
+  });
+
+  it("closes the editor after Apply when nothing in it changed meanwhile", async () => {
+    const { user, button, add, picks } = setup();
+    await user.click(button);
+    await screen.findByRole("option", { name: "Quay Night" });
+    await user.keyboard("linen");
+    await user.click(screen.getByRole("button", { name: "Customize Linen…" }));
+    const dialog = screen.getByRole("dialog", { name: "Customize Linen" });
+    add(draft("linen-warm", "Linen Warm", "2026-12-10T10:00:05Z"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Describe a change" }), "warmer{Enter}");
+    await user.click(await within(dialog).findByRole("button", { name: "Apply" }, { timeout: 5000 }));
+    expect(await screen.findByText("Theme: Linen Warm.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Customize Linen" })).toBeNull();
+    expect(picks).toEqual([{ theme: "linen-warm" }]);
+  });
+
+  it("finishes a request whose launch T3 confirmed late, found by its launch request", async () => {
+    const user = userEvent.setup();
+    const themes = fakeThemes(null);
+    vi.mocked(themes.client.describe).mockResolvedValueOnce({ pending: true, request: "inspan-ask-7", since: "2026-12-10T10:00:00Z" });
+    const paint = fakePainter();
+    const view = render(<Harness themes={themes.client} painter={paint.painter} />);
+    await describeChange(user, screen.getByRole("button", { name: "Themes" }), "warmer");
+    const box = screen.getByRole("region", { name: "Describe a change" });
+    view.rerender(<Harness themes={themes.client} painter={paint.painter} asks={[{ id: "q9", request: "inspan-ask-7", question: "Theme: warmer", status: "answered", answer: "No change fits." }]} />);
+    await waitFor(() => expect(within(box).getByRole("status")).toHaveTextContent("finished without a draft for “warmer”: No change fits."));
+  });
+
+  it("keeps one library read in flight while the board answers slowly", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, button, list } = setup();
+      await user.click(button);
+      await screen.findByRole("option", { name: "Quay Night" });
+      const real = list.getMockImplementation()!;
+      let release: () => void = () => undefined;
+      list.mockImplementationOnce(() => new Promise((done) => (release = () => done(real()))));
+      const before = list.mock.calls.length;
+      await act(async () => vi.advanceTimersByTime(3000));
+      expect(list.mock.calls.length).toBe(before + 1);
+      await act(async () => vi.advanceTimersByTime(6000));
+      expect(list.mock.calls.length).toBe(before + 1);
+      await act(async () => release());
+      await waitFor(() => expect(list.mock.calls.length).toBe(before + 2));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

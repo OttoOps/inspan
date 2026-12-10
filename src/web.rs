@@ -1830,14 +1830,11 @@ fn percent_decoded(v: &str) -> Option<String> {
 }
 
 fn draft_query(query: Option<&str>) -> Result<bool, String> {
-    let mut draft = false;
-    for pair in query.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
-        match pair {
-            "draft" | "draft=" | "draft=1" | "draft=true" if !draft => draft = true,
-            _ => return Err("the only query parameter is draft, once, such as ?draft".into()),
-        }
+    match query {
+        None | Some("") => Ok(false),
+        Some("draft" | "draft=" | "draft=1" | "draft=true") => Ok(true),
+        Some(_) => Err("the only query parameter is draft, once, such as ?draft".into()),
     }
-    Ok(draft)
 }
 
 fn window_query(query: Option<&str>) -> Result<Option<String>, String> {

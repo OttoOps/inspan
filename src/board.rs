@@ -4808,7 +4808,8 @@ impl Wf {
         let question = format!("Theme: {q}");
         let mut out = match self.launch_ask(&question, theme_ask_brief(q, based_on, file)?, started).await {
             Err(e) => match e.downcast_ref::<Unconfirmed>() {
-                Some(u) => json!({"pending": true, "request": u.request, "question": question, "note": u.text}),
+                Some(u) => json!({"pending": true, "request": u.request, "question": question,
+                                  "note": "T3 did not confirm the launch; inspan resends it until T3 answers"}),
                 None => return Err(e),
             },
             ok => ok?,
@@ -4923,7 +4924,7 @@ impl Wf {
 
     fn record_ask(&self, request_id: &str, question: &str, thread: &str, link: &Value) -> Result<(i64, Value)> {
         let data = json!({"question": question, "thread": thread, "link": link, "status": "running",
-                          "answer": null, "at": self.now(), "answeredAt": null, "archived": false});
+                          "answer": null, "at": self.now(), "answeredAt": null, "archived": false, "request": request_id});
         let seq = self
             .store
             .ask_launch_finish(request_id, thread, &data, None)?
