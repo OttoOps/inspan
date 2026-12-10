@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
+import type { ThemeClient } from "../api/themes";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
+import { ThemePicker } from "../theme/ThemePicker";
 import { BrandMark } from "./Brand";
 import { NotifyButton } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
@@ -21,10 +23,13 @@ export interface TopBarProps {
   onShortcuts: () => void;
   onSettings?: (from: HTMLElement) => void;
   settingsOpen?: boolean;
+  themes?: ThemeClient;
+  themesOpen?: boolean;
+  onThemesOpen?: (open: boolean) => void;
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themesOpen = false, onThemesOpen, children }: TopBarProps) {
   const theme = THEME_WORD[prefs.theme];
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
@@ -72,6 +77,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
+        {themes && onThemesOpen ? <ThemePicker themes={themes} prefs={prefs} open={themesOpen} onOpenChange={onThemesOpen} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}

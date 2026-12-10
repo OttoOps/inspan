@@ -45,7 +45,7 @@ describe("theme client", () => {
   });
 
   it("picks one theme, one per mode, or the default", async () => {
-    const { themes, calls } = client(() => ({ status: 200, body: { pick: null, active: { light: null, dark: null }, rev: null } }));
+    const { themes, calls } = client(() => ({ status: 200, body: { pick: null, previous: null, active: { light: null, dark: null }, rev: null } }));
     await themes.pick({ theme: "harbor" });
     await themes.pick({ light: "linen", dark: "harbor" });
     await themes.pick({ theme: null });

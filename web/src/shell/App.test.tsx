@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { LayoutClient } from "../api/layouts";
+import type { ThemeClient } from "../api/themes";
 import { BoardStoreProvider } from "../store/react";
 import { createBoardStore } from "../store/store";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
@@ -17,7 +18,7 @@ import { setShortcutsOn, SHORTCUTS_KEY } from "./shortcuts";
 
 const DARK: Prefs = { theme: "dark", density: "comfortable", skin: "dispatch", layout: null, labels: false };
 
-function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi> } = {}) {
+function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {}), opts: { prefs?: Prefs; storage?: PrefStorage | null; api?: Partial<BoardApi>; themes?: ThemeClient } = {}) {
   const sources = fakeEventSources();
   const api = fakeApi({ state: vi.fn(state), ...opts.api });
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
@@ -25,7 +26,7 @@ function renderApp(state: BoardApi["state"] = () => new Promise<never>(() => {})
   store.start();
   render(
     <BoardStoreProvider store={store}>
-      <App initialPrefs={opts.prefs ?? DARK} storage={opts.storage ?? null} />
+      <App initialPrefs={opts.prefs ?? DARK} storage={opts.storage ?? null} themes={opts.themes} />
     </BoardStoreProvider>,
   );
   return { store, sources };
@@ -251,6 +252,28 @@ describe("App shell", () => {
     await user.click(screen.getByRole("button", { name: "Keyboard shortcuts" }));
     await user.keyboard("t");
     expect(root.dataset.theme).toBe("light");
+  });
+
+  it("opens the theme picker from Shift+T while t keeps cycling the mode, and Escape returns to its button", async () => {
+    const user = userEvent.setup();
+    const themes: ThemeClient = {
+      list: vi.fn(async () => ({ version: 1, defaultTheme: "dispatch", maxThemes: 50, builtins: [], themes: [], pick: null, active: { light: null, dark: null }, rev: null, discarded: [] })),
+      save: vi.fn(),
+      remove: vi.fn(),
+      pick: vi.fn(),
+    };
+    renderApp(undefined, { themes });
+    await user.keyboard("{Shift>}T{/Shift}");
+    const dialog = screen.getByRole("dialog", { name: "Themes" });
+    expect(within(dialog).getByRole("combobox", { name: "Search themes" })).toHaveFocus();
+    expect(themes.list).toHaveBeenCalledTimes(1);
+    await user.keyboard("t");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Themes" })).toHaveFocus();
+    await user.keyboard("t");
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it("lists the shortcuts in a dialog that ? opens and Escape closes", async () => {

@@ -15,6 +15,7 @@ import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
+import type { ThemeClient } from "../api/themes";
 import { useBoard, useBoardStore } from "../store/react";
 import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../theme/prefs";
 import { PrefsContext } from "../theme/PrefsContext";
@@ -41,9 +42,10 @@ export interface AppProps {
   initialPrefs: Prefs;
   storage: PrefStorage | null;
   loopback?: boolean;
+  themes?: ThemeClient;
 }
 
-export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.location.hostname) }: AppProps) {
+export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.location.hostname), themes }: AppProps) {
   useEffect(() => loadShortcuts(storage), [storage]);
   const [nav] = useState(() => new PaneNavHost());
   const [view, setViewState] = useState<ViewId>(() => initialView(storage));
@@ -99,7 +101,7 @@ export function App({ initialPrefs, storage, loopback = isLoopbackHost(window.lo
                 <SettingsProvider loopback={loopback}>
                   <ComposerProvider>
                     <RunProvider>
-                      <Shell initialPrefs={initialPrefs} storage={storage} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
+                      <Shell initialPrefs={initialPrefs} storage={storage} themes={themes} reveal={reveal} canReveal={canReveal} view={view} setView={setView} leave={leave} />
                     </RunProvider>
                   </ComposerProvider>
                 </SettingsProvider>
@@ -219,7 +221,7 @@ function prefsSaid(patch: PrefsPatch): string {
   return "";
 }
 
-function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave }: ShellProps) {
+function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView, leave }: ShellProps) {
   const [prefs, storePrefs] = usePrefs(initialPrefs, storage);
   const [said, setSaid] = useState("");
   const setPrefs = useCallback(
@@ -236,6 +238,7 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
   const inspector = useInspector();
   const [editingWanted, setEditing] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const canEdit = bucket !== "phone" && !auth && view === "dispatch";
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
@@ -427,13 +430,14 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
       }
       if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
       else if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
+      else if (e.key === "T" && themes) setThemesOpen(true);
       else if (e.key === "?") setKeysOpen(true);
       else return;
       e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, setPrefs, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
+  }, [prefs.theme, setPrefs, themes, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -559,6 +563,9 @@ function Shell({ initialPrefs, storage, reveal, canReveal, view, setView, leave 
           onShortcuts={() => setKeysOpen(true)}
           onSettings={(from) => settings.show(null, from)}
           settingsOpen={settings.open}
+          themes={themes}
+          themesOpen={themesOpen}
+          onThemesOpen={setThemesOpen}
         >
           <ViewTabs view={view} onPick={goView} />
         </TopBar>

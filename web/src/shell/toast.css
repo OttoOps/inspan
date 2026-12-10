@@ -1,5 +1,5 @@
 .nc-toast-dock {
-  position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 50;
+  position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--tp-toast-room, 0px)); z-index: 50;
   display: flex; flex-direction: column; align-items: center; gap: var(--sp-sm);
   pointer-events: none;
 }
