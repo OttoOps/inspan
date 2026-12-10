@@ -3,7 +3,7 @@ import { useBoardStore } from "../store/react";
 import { copyJson, getAt, hasOwn, isObj, pathKey, sameJson, setAt, within, type Json, type JsonObj, type Path, type Section } from "./conf";
 import { STASH_PREFIX as PREFIX, secretText, tokenText } from "./stashKey";
 
-export type StashPart = "dialog" | "conf" | "workflow" | `models:${string}`;
+export type StashPart = "dialog" | "conf" | "workflow" | `workflow-rov:${string}` | `models:${string}`;
 
 function storage(): Storage | null {
   try {

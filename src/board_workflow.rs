@@ -28,9 +28,13 @@ pub struct WorkflowSlotBody {
 #[serde(deny_unknown_fields)]
 pub struct RepoOverrideBody {
     pub repo: String,
-    #[serde(default)]
+    #[serde(deserialize_with = "present")]
     pub value: Value,
     pub rev: u64,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Value, D::Error> {
+    Value::deserialize(d)
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,8 +135,10 @@ fn clear_in_entry(path: &Path, label: &str, slot: &str, entry: &mut Map<String, 
             if !review.contains_key("args") {
                 return Ok(false);
             }
-            let skill = review.get("skill").cloned().unwrap_or(Value::Null);
-            entry.insert("review".into(), skill);
+            match review.get("skill").cloned() {
+                Some(skill) => entry.insert("review".into(), skill),
+                None => entry.shift_remove("review"),
+            };
             Ok(true)
         }
         _ => Ok(entry.shift_remove(slot).is_some()),
@@ -144,7 +150,7 @@ fn entry_problem_slot(problem: &str, label: &str) -> Option<&'static str> {
     let at = |pat: &str| {
         rest.strip_prefix(pat).is_some_and(|t| t.chars().next().is_none_or(|c| matches!(c, ':' | '[' | '.' | ' ')))
     };
-    if at(&format!("models.{REVIEWER_ROLE}")) {
+    if at(&format!("models.{REVIEWER_ROLE}")) || at("models") {
         return Some(REVIEWER_SLOT);
     }
     if at("review.args") {
@@ -625,11 +631,14 @@ impl Wf {
         out
     }
 
+    async fn repo_project_root(&self, key: &str) -> Option<String> {
+        let projects = self.projects().await.unwrap_or_default();
+        self.project_repos(&projects).await.into_iter().find(|p| p.key.eq_ignore_ascii_case(key)).map(|p| p.root)
+    }
+
     async fn repo_resolver(&self, key: &str) -> Result<Resolver> {
         let folders = self.base_folders()?;
-        let projects = self.projects().await.unwrap_or_default();
-        let root =
-            self.project_repos(&projects).await.into_iter().find(|p| p.key.eq_ignore_ascii_case(key)).map(|p| p.root);
+        let root = self.repo_project_root(key).await;
         Ok(tokio::task::spawn_blocking(move || match root {
             Some(root) => {
                 let root = Path::new(&root);
@@ -643,19 +652,29 @@ impl Wf {
 
     async fn edit_repo_override(
         &self,
+        slot: &str,
         repo: &str,
         rev: u64,
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
+        let root = match slot {
+            "delivery" => self.repo_project_root(repo).await.map(std::path::PathBuf::from),
+            _ => None,
+        };
         {
             let _g = self.config_lock.lock().await;
             if self.models_rev.load(Ordering::Acquire) != rev {
                 return Err(StaleRev.into());
             }
-            self.edit_workflow_config_locked(|path, merged| {
+            self.repair_workflow_config_locked(|path, merged| {
+                let before = root.as_ref().map(|_| merged.clone());
                 let repos = merged.entry(slots::USER_REPOS_KEY).or_insert_with(|| json!({}));
                 let repos = entry_map(path, slots::USER_REPOS_KEY, repos)?;
-                let key = repos.keys().find(|k| k.eq_ignore_ascii_case(repo)).cloned();
+                let key = repos
+                    .keys()
+                    .find(|k| *k == repo)
+                    .or_else(|| repos.keys().find(|k| k.eq_ignore_ascii_case(repo)))
+                    .cloned();
                 let label = slots::repo_entry_label(slots::USER_CONFIG_FILE, key.as_deref().unwrap_or(repo));
                 let mut entry = match key.as_ref().and_then(|k| repos.get_mut(k)) {
                     Some(v) => entry_map(path, &label, v)?.clone(),
@@ -672,6 +691,14 @@ impl Wf {
                 }
                 if repos.is_empty() {
                     merged.shift_remove(slots::USER_REPOS_KEY);
+                }
+                if let (Some(root), Some(before)) = (&root, &before)
+                    && !slots::repo_delivery_lacks_skill(root, before.get("delivery"), before)
+                    && slots::repo_delivery_lacks_skill(root, merged.get("delivery"), merged)
+                {
+                    bail!(
+                        "workflow config invalid: {repo} delivers with tag-deploy and takes its deploy skill from this override, so this change would leave it with no deploy skill; give it a Deploy skill another way first"
+                    );
                 }
                 Ok(true)
             })?;
@@ -698,15 +725,18 @@ impl Wf {
                 RepoEdit::Slot(body.value)
             }
         };
-        self.edit_repo_override(&repo, body.rev, |path, label, entry| set_in_entry(path, label, slot, edit, entry))
-            .await?;
+        self.edit_repo_override(slot, &repo, body.rev, |path, label, entry| {
+            set_in_entry(path, label, slot, edit, entry)
+        })
+        .await?;
         self.workflow_view().await
     }
 
     pub async fn clear_repo_override(&self, slot: &str, body: RepoOverrideClearBody) -> Result<Value> {
         check_slot(slot)?;
         let repo = repo_key(&body.repo)?;
-        self.edit_repo_override(&repo, body.rev, |path, label, entry| clear_in_entry(path, label, slot, entry)).await?;
+        self.edit_repo_override(slot, &repo, body.rev, |path, label, entry| clear_in_entry(path, label, slot, entry))
+            .await?;
         self.workflow_view().await
     }
 

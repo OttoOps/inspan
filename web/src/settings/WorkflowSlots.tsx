@@ -7,6 +7,7 @@ import { stashTake, useAuthStash } from "./stash";
 import {
   wfRestore,
   wfStash,
+  draftHoldsSecret,
   type WfStash,
   WF_HELP,
   WF_NONE,
@@ -255,6 +256,16 @@ function ReviewArgsFields({ a, disabled, set, idp = "wf" }: { a: ReviewArgsDraft
   );
 }
 
+function RepoOnly({ slot, s, models, write }: { slot: "reviewer" | "reviewArgs"; s: WfState; models: ModelsData | null; write: OvWrite }) {
+  return (
+    <div className="wf-sub" id={`wf-sec-${slot}-repo`} role="group" aria-labelledby={`wf-${slot}-repo-h`}>
+      <h4 id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
+      <p className="wf-meta">Review is off in the user config, so this setting applies only where a repository turns review on.</p>
+      <RepoOverrides slot={slot} s={s} models={models} write={write} />
+    </div>
+  );
+}
+
 function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
   const a = s.draft.reviewArgs;
   const entry = s.data?.slots.reviewArgs;
@@ -290,7 +301,7 @@ function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; model
   );
 }
 
-type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue) => Promise<string | null>;
+type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, rev?: number | null) => Promise<string | null>;
 
 interface OvEdit {
   add: boolean;
@@ -300,12 +311,27 @@ interface OvEdit {
   msg: WfMsg | null;
   rowErr: RowErrors;
   busy: boolean;
+  rev: number | null;
+}
+
+type OvStash = { ed: OvEdit } | { held: true };
+
+function ovStash(ed: OvEdit | null): OvStash | null {
+  if (!ed) return null;
+  return draftHoldsSecret(ed.draft) ? { held: true } : { ed: { ...ed, busy: false, msg: null, rowErr: {} } };
+}
+
+function ovRestore(v: OvStash | null): { ed: OvEdit | null; said: WfMsg | null } {
+  if (v && "held" in v) return { ed: null, said: { text: "Your override edit from before you signed in was not kept: it may hold a secret.", tone: "bad" } };
+  const ed = v && "ed" in v ? v.ed : null;
+  const ok = !!ed && typeof ed.repo === "string" && WF_SLOTS.includes(ed.slot) && !!ed.draft && typeof ed.draft === "object";
+  return { ed: ok ? { ...ed, busy: false, msg: null, rowErr: {} } : null, said: null };
 }
 
 function seeded(data: WfData | null, add: boolean, repo: string, slot: WorkflowSlot, value?: JsonValue): OvEdit {
   const entry = userEntry(data, repo);
   const v = value !== undefined ? value : entry ? overrideValue(entry, slot) : undefined;
-  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false };
+  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false, rev: data?.modelsRev ?? null };
 }
 
 function OverrideFields({ ed, skills, models, reviewSkill, edit, idp }: { ed: OvEdit; skills: string[]; models: ModelsData | null; reviewSkill: string; edit: Edit; idp: string }) {
@@ -359,7 +385,8 @@ function OverrideFields({ ed, skills, models, reviewSkill, edit, idp }: { ed: Ov
 
 function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setEd: (f: (e: OvEdit | null) => OvEdit | null) => void; s: WfState; models: ModelsData | null; base: string; save: () => void }) {
   const idp = `${base}-ed`;
-  const repos = repoOptions(s.data);
+  const listed = repoOptions(s.data);
+  const repos = !ed.repo || listed.some((r) => r.key === ed.repo) ? listed : [{ key: ed.repo, label: ed.repo }, ...listed];
   const reviewSkill = reviewSkillOf(userEntry(s.data, ed.repo));
   const edit: Edit = (slot, change) =>
     setEd((e) => {
@@ -376,7 +403,7 @@ function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setE
           <div className="wf-grid">
             <div className="wf-field">
               <label htmlFor={`${idp}-repo`}>Repository</label>
-              <select id={`${idp}-repo`} value={ed.repo} onChange={(e) => setEd((x) => x && seeded(s.data, true, e.target.value, x.slot))}>
+              <select id={`${idp}-repo`} value={ed.repo} disabled={ed.busy} onChange={(e) => setEd((x) => x && seeded(s.data, true, e.target.value, x.slot))}>
                 {repos.map((r) => (
                   <option key={r.key} value={r.key}>
                     {r.label}
@@ -386,7 +413,7 @@ function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setE
             </div>
             <div className="wf-field">
               <label htmlFor={`${idp}-slot`}>Setting</label>
-              <select id={`${idp}-slot`} value={ed.slot} onChange={(e) => setEd((x) => x && seeded(s.data, true, x.repo, e.target.value as WorkflowSlot))}>
+              <select id={`${idp}-slot`} value={ed.slot} disabled={ed.busy} onChange={(e) => setEd((x) => x && seeded(s.data, true, x.repo, e.target.value as WorkflowSlot))}>
                 {WF_SLOTS.map((slot) => (
                   <option key={slot} value={slot}>
                     {WF_TITLES[slot]}
@@ -423,11 +450,14 @@ function OverrideEditor({ ed, setEd, s, models, base, save }: { ed: OvEdit; setE
 
 function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfState; models: ModelsData | null; write: OvWrite }) {
   const rows = overrideRows(s.data, slot);
-  const [ed, setEdState] = useState<OvEdit | null>(null);
-  const [open, setOpen] = useState(false);
+  const part = `workflow-rov:${slot}` as const;
+  const [first] = useState(() => ovRestore(stashTake<OvStash>(part)));
+  const [ed, setEdState] = useState<OvEdit | null>(first.ed);
+  const [open, setOpen] = useState(first.ed !== null || first.said !== null);
   const [busyRow, setBusyRow] = useState("");
-  const [said, setSaid] = useState<WfMsg | null>(null);
-  const edRef = useRef<OvEdit | null>(null);
+  const [said, setSaid] = useState<WfMsg | null>(first.said);
+  const edRef = useRef<OvEdit | null>(first.ed);
+  useAuthStash(part, () => ovStash(edRef.current));
   const setEd = useCallback((f: (e: OvEdit | null) => OvEdit | null) => {
     edRef.current = f(edRef.current);
     setEdState(edRef.current);
@@ -447,9 +477,9 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
       return;
     }
     setEd((e) => e && { ...e, busy: true, msg: { text: "Saving..." } });
-    const err = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft));
+    const err = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), cur.rev);
     if (err) {
-      setEd((e) => e && { ...e, busy: false, msg: { text: err, tone: "bad" }, rowErr: rowErrors(e.slot, err) });
+      setEd((e) => e && { ...e, busy: false, rev: null, msg: { text: err, tone: "bad" }, rowErr: rowErrors(e.slot, err) });
       return;
     }
     setEd(() => null);
@@ -510,18 +540,17 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
           No repository overrides this setting.
         </p>
       )}
-      {ed ? (
-        <OverrideEditor ed={ed} setEd={setEd} s={s} models={models} base={base} save={() => void save()} />
-      ) : (
-        <div className="wf-acts">
+      {ed ? <OverrideEditor ed={ed} setEd={setEd} s={s} models={models} base={base} save={() => void save()} /> : null}
+      <div className="wf-acts">
+        {ed ? null : (
           <button className="pbtn" type="button" id={`${base}-add`} onClick={() => begin(true, firstRepo)}>
             Add override
           </button>
-          <span className="wf-msg" data-tone={said?.tone} id={`${base}-msg`} aria-live="polite">
-            {said ? said.text : ""}
-          </span>
-        </div>
-      )}
+        )}
+        <span className="wf-msg" data-tone={said?.tone} id={`${base}-msg`} aria-live="polite">
+          {said ? said.text : ""}
+        </span>
+      </div>
     </details>
   );
 }
@@ -848,8 +877,8 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     }
   };
 
-  const writeOverride: OvWrite = async (method, slot, repo, value) => {
-    const rev = st.current.data?.modelsRev;
+  const writeOverride: OvWrite = async (method, slot, repo, value, sent) => {
+    const rev = sent ?? st.current.data?.modelsRev;
     if (typeof rev !== "number") return "The workflow config has not loaded yet.";
     const seq = ++reqSeq.current;
     try {
@@ -874,12 +903,17 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
   if (d)
     body = WF_SECTIONS.map((slot) => (
       <Section key={slot} slot={slot} s={view} models={models} write={writeOverride} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
-        {slot === "review" && view.draft.review !== WF_NONE ? (
+        {slot !== "review" ? null : view.draft.review !== WF_NONE ? (
           <>
             <ReviewerModels s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
             <ReviewArgs s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
           </>
-        ) : null}
+        ) : (
+          <>
+            <RepoOnly slot="reviewer" s={view} models={models} write={writeOverride} />
+            <RepoOnly slot="reviewArgs" s={view} models={models} write={writeOverride} />
+          </>
+        )}
       </Section>
     ));
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;

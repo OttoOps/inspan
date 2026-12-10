@@ -487,7 +487,7 @@ export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideR
   for (const u of data.userRepos) {
     const value = overrideValue(u.value, slot);
     const error = u.errors
-      .filter((e) => e.slot === slot)
+      .filter((e) => e.slot === slot || (e.slot === null && value !== undefined))
       .map((e) => e.error)
       .join("; ");
     if (value === undefined && !error) continue;
@@ -553,7 +553,7 @@ export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue 
     set: v !== undefined,
     value: v ?? null,
     line: "",
-    form: isObject(v) && ("steps" in v || "closeAfter" in v) ? "steps" : "mode",
+    form: isObject(v) && Object.keys(v).some((k) => k !== "mode" && (k !== "skill" || v.mode !== "tag-deploy")) ? "steps" : "mode",
     off: false,
     skillDefault: "",
     skill,
@@ -619,6 +619,8 @@ export interface WfStash {
 
 const texts = (v: unknown): string[] =>
   typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(texts) : v && typeof v === "object" ? Object.values(v).flatMap(texts) : [];
+
+export const draftHoldsSecret = (d: SlotDrafts): boolean => texts(d).some(secretText);
 
 export function wfStash(s: WfState): WfStash | null {
   let draft: SlotDrafts = {};

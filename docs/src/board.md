@@ -964,9 +964,14 @@ already overrides the setting loads its value. **Save override** writes
 `repos.<key>.<slot>` (`models.reviewer` for Reviewer model, `review.args` for
 Review arguments) and keeps every other key. Review arguments need the
 entry's own review skill, so add a Review override for that repository first.
-Each save names the revision of the workflow config the page last read; when
-another save has changed the file since, nothing is written, the editor says
-so and the page reloads, so you can check the overrides and save again. A
+Each save names the revision of the workflow config the editor opened on;
+when another save has changed the file since, nothing is written, the editor
+says so and the page reloads, so you can check the overrides and save again.
+A delivery block that is not a plain mode (such as one that names only a
+deploy skill) opens in the JSON form, so saving it unchanged keeps it. When
+review is off in the user config, the Reviewer model and Review arguments
+folds still show under Review. An open editor survives a sign-in round trip
+like the other Settings drafts. A
 value the checks refuse, or a skill that is not installed for that
 repository, keeps the editor open with the checker's message.
 
@@ -3321,18 +3326,25 @@ with another key, or a value the checks refuse is a 400 that writes nothing.
 `PUT /api/settings/workflow/repos/<slot>` with `{"repo", "value", "rev"}`
 sets the slot in the user config's `repos` entry for `repo`, and
 `DELETE /api/settings/workflow/repos/<slot>` with `{"repo", "rev"}` takes it
-out. `repo` is the origin path, matched to a saved key ignoring case, so a
-saved `Acme/Widgets` keeps its spelling. `<slot>` and `value` are as for
+out. `repo` is the origin path, matched to the saved key of that spelling, or
+else to one that differs only in case, so a saved `Acme/Widgets` keeps its
+spelling. `<slot>` and `value` are as for
 `/api/settings/workflow/<slot>`: `reviewer` writes `models.reviewer` and
 `reviewArgs` writes `review.args` in the entry, and the installed-skill check
 also counts the skills of the T3 project with that origin. `reviewArgs` needs
 the entry's own review skill and is refused when the entry names none or
-another one; its `DELETE` drops the arguments and keeps the skill. A `DELETE`
-that empties the entry removes it, and removing the last one removes `repos`.
-`rev` is the `modelsRev` the client last read. When another write has moved
-it since, the route answers 409 and writes nothing. A repository that is not
-`owner/name` or `host/path`, an unknown slot, a body with another key, or a
-value the checks refuse is a 400 that writes nothing.
+another one; its `DELETE` drops the arguments and keeps the skill, or drops a
+`review` block that names no skill. A `DELETE` that empties the entry removes
+it, and removing the last one removes `repos`. A `DELETE` of `delivery` is
+refused when it would leave that repository's project on `tag-deploy` with no
+deploy skill. `rev` is the `modelsRev` the client read when it began the edit.
+When another write has moved it since, the route answers 409 and writes
+nothing. A repository that is not `owner/name` or `host/path`, an unknown slot,
+a body with another key, a `PUT` with no `value`, or a value the checks refuse
+is a 400 that writes nothing. The whole-file check refuses only problems the
+write adds, so one broken entry can be fixed while another stays broken. A
+remote write is logged at info level with the login, repository and slot,
+never the value.
 
 ## HTTP routes
 

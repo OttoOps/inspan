@@ -317,6 +317,10 @@ describe("options and lines", () => {
     expect(overrideDraft("passes", ["a", "b"], "")).toEqual(["a", "b"]);
     expect(overrideDraft("review", null, "")).toBe(WF_NONE);
     expect(overrideDraft("delivery", { steps: [{ id: "merge" }] }, "").form).toBe("steps");
+    const skillOnly = overrideDraft("delivery", { skill: "deploy-prod" }, "");
+    expect(skillOnly.form).toBe("steps");
+    expect(payload("delivery", { delivery: skillOnly })).toEqual({ skill: "deploy-prod" });
+    expect(overrideDraft("delivery", { mode: "tag-deploy", skill: "deploy" }, "").form).toBe("mode");
     expect(overrideDraft("reviewArgs", "rounds=2", "review-loop")).toMatchObject({ skill: "review-loop", form: "loop", rounds: "2" });
     expect(overrideDraft("reviewer", { pool: "opus" }, "")).toEqual([expect.objectContaining({ mode: "pool", pool: "opus" })]);
     expect(overrideProblem("reviewer", { reviewer: [] })).toBe("Add a reviewer model.");

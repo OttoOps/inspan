@@ -6743,6 +6743,21 @@ impl Wf {
         &self,
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
     ) -> Result<bool> {
+        self.write_workflow_config_locked(edit, false)
+    }
+
+    pub(crate) fn repair_workflow_config_locked(
+        &self,
+        edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
+    ) -> Result<bool> {
+        self.write_workflow_config_locked(edit, true)
+    }
+
+    fn write_workflow_config_locked(
+        &self,
+        edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
+        keep_old_problems: bool,
+    ) -> Result<bool> {
         let folders = self.base_folders()?;
         let source = folders.user_config();
         let path = crate::steps::real(&folders.config);
@@ -6757,14 +6772,24 @@ impl Wf {
                 slots::CONFIG_VERSION
             );
         }
+        let versioned = |mut m: serde_json::Map<String, Value>| {
+            m.shift_remove("version");
+            let mut cfg = serde_json::Map::new();
+            cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
+            cfg.extend(m);
+            cfg
+        };
+        let old = if keep_old_problems {
+            slots::validate_config(&versioned(merged.clone()), slots::USER_CONFIG_FILE)
+        } else {
+            Vec::new()
+        };
         if !edit(&source, &mut merged)? {
             return Ok(false);
         }
-        merged.shift_remove("version");
-        let mut cfg = serde_json::Map::new();
-        cfg.insert("version".into(), json!(slots::CONFIG_VERSION));
-        cfg.extend(merged);
-        let problems = slots::validate_config(&cfg, slots::USER_CONFIG_FILE);
+        let cfg = versioned(merged);
+        let problems: Vec<String> =
+            slots::validate_config(&cfg, slots::USER_CONFIG_FILE).into_iter().filter(|p| !old.contains(p)).collect();
         if !problems.is_empty() {
             bail!("workflow config invalid: {}", problems.join("; "));
         }
