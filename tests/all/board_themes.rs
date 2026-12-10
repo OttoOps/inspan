@@ -81,6 +81,7 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
     let (code, picked) = pick(&s, json!({"version": 1, "theme": "harbor-night"})).await;
     assert_eq!(code, 200, "{picked}");
     assert_eq!(picked["pick"], json!({"light": "harbor-night", "dark": "harbor-night"}));
+    assert_eq!(picked["previous"], Value::Null);
     assert_eq!(picked["active"], json!({"light": "harbor-night", "dark": "harbor-night"}));
     let rev = picked["rev"].as_str().unwrap().to_string();
 
@@ -109,6 +110,7 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
 
     let (code, split) = pick(&s, json!({"version": 1, "light": "linen", "dark": "harbor-night"})).await;
     assert_eq!(code, 200, "{split}");
+    assert_eq!(split["previous"], json!({"light": "harbor-night", "dark": "harbor-night"}));
     let css = sheet(&s, None).await.2;
     let linen = &s.get("/api/board/themes").await["builtins"][5]["file"]["variants"]["dark"]["canvas"];
     assert_eq!(linen, "#1a1814");
@@ -130,6 +132,7 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
 
     let (code, cleared) = pick(&s, json!({"version": 1, "theme": null})).await;
     assert_eq!((code, &cleared["pick"], &cleared["rev"]), (200, &Value::Null, &Value::Null));
+    assert_eq!(cleared["previous"], json!({"light": "linen", "dark": "workspace"}));
     assert_eq!(sheet(&s, None).await.2, "");
 }
 
