@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { useBoard, useBoardStore } from "../store/react";
 import { asModelsData, BLANK_FORM, effortChoice, poolChoice, poolInfo, settle, type Choice, type ModelsData, type PickerForm } from "./models";
+import { ApiError } from "../api/errors";
 import { stashTake, useAuthStash } from "./stash";
 import {
   wfRestore,
@@ -169,14 +170,15 @@ function DefaultText({ entry }: { entry: WfEntry }) {
   );
 }
 
-function ReviewerModels({ s, models, write, edit, save, clear }: { s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
+function ReviewerModels({ off, s, models, write, edit, save, clear }: { off: boolean; s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
   const rows = s.draft.reviewer;
   const entry = s.data?.slots.reviewer;
   if (!rows || !entry) return null;
   const msg = s.msg.reviewer;
   const errs = s.rowErr.reviewer ?? {};
   return (
-    <div className="wf-sub" id="wf-sec-reviewer" role="group" aria-labelledby="wf-reviewer-h">
+    <div className="wf-sub" id={off ? "wf-sec-reviewer-repo" : "wf-sec-reviewer"} role="group" aria-labelledby={off ? "wf-reviewer-repo-h" : "wf-reviewer-h"}>
+      {off ? <RepoOnlyHead slot="reviewer" /> : <>
       <h4 id="wf-reviewer-h">{WF_TITLES.reviewer}</h4>
       <p className="wf-meta">{WF_HELP.reviewer}</p>
       <p className="wf-meta" id="wf-reviewer-default">
@@ -211,6 +213,7 @@ function ReviewerModels({ s, models, write, edit, save, clear }: { s: WfState; m
           {msg ? msg.text : ""}
         </span>
       </div>
+      </>}
       <RepoOverrides slot="reviewer" s={s} models={models} write={write} />
     </div>
   );
@@ -256,17 +259,16 @@ function ReviewArgsFields({ a, disabled, set, idp = "wf" }: { a: ReviewArgsDraft
   );
 }
 
-function RepoOnly({ slot, s, models, write }: { slot: "reviewer" | "reviewArgs"; s: WfState; models: ModelsData | null; write: OvWrite }) {
+function RepoOnlyHead({ slot }: { slot: "reviewer" | "reviewArgs" }) {
   return (
-    <div className="wf-sub" id={`wf-sec-${slot}-repo`} role="group" aria-labelledby={`wf-${slot}-repo-h`}>
+    <>
       <h4 id={`wf-${slot}-repo-h`}>{`${WF_TITLES[slot]} per repository`}</h4>
       <p className="wf-meta">Review is off in the user config, so this setting applies only where a repository turns review on.</p>
-      <RepoOverrides slot={slot} s={s} models={models} write={write} />
-    </div>
+    </>
   );
 }
 
-function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
+function ReviewArgs({ off, s, models, write, edit, save, clear }: { off: boolean; s: WfState; models: ModelsData | null; write: OvWrite; edit: Edit; save: () => void; clear: () => void }) {
   const a = s.draft.reviewArgs;
   const entry = s.data?.slots.reviewArgs;
   if (!a || !entry) return null;
@@ -274,7 +276,8 @@ function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; model
   const set = (patch: Partial<ReviewArgsDraft>) => edit("reviewArgs", (x) => ({ ...x, ...patch }));
   const noSkill = !entry.skill;
   return (
-    <div className="wf-sub" id="wf-sec-reviewArgs" role="group" aria-labelledby="wf-reviewArgs-h">
+    <div className="wf-sub" id={off ? "wf-sec-reviewArgs-repo" : "wf-sec-reviewArgs"} role="group" aria-labelledby={off ? "wf-reviewArgs-repo-h" : "wf-reviewArgs-h"}>
+      {off ? <RepoOnlyHead slot="reviewArgs" /> : <>
       <h4 id="wf-reviewArgs-h">{WF_TITLES.reviewArgs}</h4>
       <p className="wf-meta">{WF_HELP.reviewArgs}</p>
       {noSkill ? (
@@ -296,12 +299,14 @@ function ReviewArgs({ s, models, write, edit, save, clear }: { s: WfState; model
           {msg ? msg.text : ""}
         </span>
       </div>
+      </>}
       <RepoOverrides slot="reviewArgs" s={s} models={models} write={write} />
     </div>
   );
 }
 
-type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, rev?: number | null) => Promise<string | null>;
+type OvFail = { text: string; reloaded: number | null };
+type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, rev?: number | null) => Promise<OvFail | null>;
 
 interface OvEdit {
   add: boolean;
@@ -315,6 +320,8 @@ interface OvEdit {
 }
 
 type OvStash = { ed: OvEdit } | { held: true };
+
+const KeepDrafts = createContext(false);
 
 function ovStash(ed: OvEdit | null): OvStash | null {
   if (!ed) return null;
@@ -457,7 +464,8 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
   const [busyRow, setBusyRow] = useState("");
   const [said, setSaid] = useState<WfMsg | null>(first.said);
   const edRef = useRef<OvEdit | null>(first.ed);
-  useAuthStash(part, () => ovStash(edRef.current));
+  const keep = useContext(KeepDrafts);
+  useAuthStash(part, () => (keep ? ovStash(edRef.current) : null));
   const setEd = useCallback((f: (e: OvEdit | null) => OvEdit | null) => {
     edRef.current = f(edRef.current);
     setEdState(edRef.current);
@@ -477,9 +485,9 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
       return;
     }
     setEd((e) => e && { ...e, busy: true, msg: { text: "Saving..." } });
-    const err = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), cur.rev);
-    if (err) {
-      setEd((e) => e && { ...e, busy: false, rev: null, msg: { text: err, tone: "bad" }, rowErr: rowErrors(e.slot, err) });
+    const fail = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), cur.rev);
+    if (fail) {
+      setEd((e) => e && { ...e, busy: false, rev: fail.reloaded ?? e.rev, msg: { text: fail.text, tone: "bad" }, rowErr: rowErrors(e.slot, fail.text) });
       return;
     }
     setEd(() => null);
@@ -489,9 +497,9 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
     if (!row.key || busyRow) return;
     setBusyRow(row.id);
     setSaid({ text: `Removing the override for ${row.key}...` });
-    const err = await write("DELETE", slot, row.key, null);
+    const fail = await write("DELETE", slot, row.key, null);
     setBusyRow("");
-    setSaid(err ? { text: err, tone: "bad" } : { text: `Removed the ${WF_TITLES[slot].toLowerCase()} override for ${row.key}.`, tone: "good" });
+    setSaid(fail ? { text: fail.text, tone: "bad" } : { text: `Removed the ${WF_TITLES[slot].toLowerCase()} override for ${row.key}.`, tone: "good" });
   };
   const firstRepo = repoOptions(s.data)[0]?.key ?? "";
   return (
@@ -523,15 +531,16 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
                   </span>
                 ) : null}
               </div>
+              {row.text ? (
+                <p className="wf-rov-val mono" data-shadowed={row.shadowed ? "true" : undefined}>
+                  {row.text}
+                </p>
+              ) : null}
               {row.error ? (
                 <p className="wf-err" id={`${base}-${row.id}-err`}>
                   {row.error}
                 </p>
-              ) : (
-                <p className="wf-rov-val mono" data-shadowed={row.shadowed ? "true" : undefined}>
-                  {row.text}
-                </p>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>
@@ -879,7 +888,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
 
   const writeOverride: OvWrite = async (method, slot, repo, value, sent) => {
     const rev = sent ?? st.current.data?.modelsRev;
-    if (typeof rev !== "number") return "The workflow config has not loaded yet.";
+    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null };
     const seq = ++reqSeq.current;
     try {
       const reply = method === "PUT" ? await store.settings.putRepoOverride(slot, repo, value, rev) : await store.settings.clearRepoOverride(slot, repo, rev);
@@ -891,8 +900,12 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     } catch (err) {
       const message = errText(err);
       announce(message, true);
+      if (err instanceof ApiError && err.status === 409) {
+        await refresh();
+        return { text: message, reloaded: st.current.data?.modelsRev ?? null };
+      }
       void refresh();
-      return message;
+      return { text: message, reloaded: null };
     }
   };
 
@@ -903,17 +916,12 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
   if (d)
     body = WF_SECTIONS.map((slot) => (
       <Section key={slot} slot={slot} s={view} models={models} write={writeOverride} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
-        {slot !== "review" ? null : view.draft.review !== WF_NONE ? (
+        {slot === "review" ? (
           <>
-            <ReviewerModels s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
-            <ReviewArgs s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
+            <ReviewerModels off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+            <ReviewArgs off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
           </>
-        ) : (
-          <>
-            <RepoOnly slot="reviewer" s={view} models={models} write={writeOverride} />
-            <RepoOnly slot="reviewArgs" s={view} models={models} write={writeOverride} />
-          </>
-        )}
+        ) : null}
       </Section>
     ));
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;
@@ -937,7 +945,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
           {"The workflow config has problems, and the roles ignore it until they are fixed: " + problems.join("; ")}
         </p>
       ) : null}
-      {body}
+      <KeepDrafts.Provider value={keep}>{body}</KeepDrafts.Provider>
       <p className="sr" role="status" aria-live="polite">
         {said.urgent ? "" : said.text}
       </p>

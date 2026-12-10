@@ -491,7 +491,7 @@ export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideR
       .map((e) => e.error)
       .join("; ");
     if (value === undefined && !error) continue;
-    const live = data.repoOverrides.find((o) => o.layer === "user" && o.slot === slot && sameKey(o.key, u.key));
+    const live = data.repoOverrides.find((o) => o.layer === "user" && o.slot === slot && o.key === u.key);
     rows.push({
       id: "user:" + u.key,
       name: projectOf(u.key) || u.key,
@@ -535,17 +535,17 @@ export interface RepoOption {
 }
 
 export function repoOptions(data: WfData | null): RepoOption[] {
-  const out: RepoOption[] = [];
-  const add = (key: string, label: string) => {
-    if (!out.some((o) => sameKey(o.key, key))) out.push({ key, label });
-  };
-  for (const c of data?.repoChoices ?? []) add(c.key, c.kind === "project" && c.title ? c.title + " (" + c.key + ")" : c.key + " (board tickets)");
-  for (const u of data?.userRepos ?? []) add(u.key, u.key + " (saved override)");
+  const choices = data?.repoChoices ?? [];
+  const saved = data?.userRepos ?? [];
+  const label = (key: string, c: WfRepoChoice | undefined) => (!c ? key + " (saved override)" : c.kind === "project" && c.title ? c.title + " (" + key + ")" : key + " (board tickets)");
+  const out: RepoOption[] = saved.map((u) => ({ key: u.key, label: label(u.key, choices.find((c) => sameKey(c.key, u.key))) }));
+  for (const c of choices) if (!saved.some((u) => sameKey(u.key, c.key))) out.push({ key: c.key, label: label(c.key, c) });
   return out.sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()));
 }
 
 export function userEntry(data: WfData | null, key: string): JsonObject | undefined {
-  return data?.userRepos.find((u) => sameKey(u.key, key))?.value;
+  const saved = data?.userRepos ?? [];
+  return (saved.find((u) => u.key === key) ?? saved.find((u) => sameKey(u.key, key)))?.value;
 }
 
 export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue | undefined, reviewSkill: string): Drafts[S] {
@@ -553,7 +553,7 @@ export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue 
     set: v !== undefined,
     value: v ?? null,
     line: "",
-    form: isObject(v) && Object.keys(v).some((k) => k !== "mode" && (k !== "skill" || v.mode !== "tag-deploy")) ? "steps" : "mode",
+    form: isObject(v) && !("mode" in v && Object.keys(v).every((k) => k === "mode" || (k === "skill" && v.mode === "tag-deploy"))) ? "steps" : "mode",
     off: false,
     skillDefault: "",
     skill,

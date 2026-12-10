@@ -142,6 +142,20 @@ describe("Settings drafts across a refused session", () => {
     expect(within(back).getByText("sol-loop")).toBeInTheDocument();
   });
 
+  it("keeps no repository override editor from a closed dialog", async () => {
+    const user = userEvent.setup();
+    const workflow = vi.fn(async () => ({ ...(WORKFLOW as object), modelsRev: 1, modelsSession: "s1", repoChoices: [{ key: "acme/gadgets", title: null, kind: "ticket" }] }) as JsonValue);
+    const first = load({ workflow });
+    await first.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const fold = within(region("Passes")).getByText(/^Per-repo overrides/).closest("details") as HTMLElement;
+    await user.click(within(fold).getByRole("button", { name: "Add override" }));
+    await user.click(within(dialog()).getByRole("button", { name: "Close" }));
+    await signOut(first.store);
+    expect(Object.keys(sessionStorage).filter((k) => k.includes("workflow-rov"))).toEqual([]);
+  });
+
   it("reopens a clean dialog with nothing to restore and keeps nothing for a closed one", async () => {
     const user = userEvent.setup();
     const first = load();

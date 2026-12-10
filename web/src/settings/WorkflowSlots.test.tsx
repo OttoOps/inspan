@@ -503,6 +503,10 @@ describe("WorkflowSlots", () => {
         slots,
       );
     }
+    const REVIEW_SUBS = {
+      reviewer: { set: false, value: null, line: "model reviewer: unset [default]", skillDefault: "" },
+      reviewArgs: { set: false, value: null, line: "args: none [default]", skill: "" },
+    };
     const SAVED: JsonValue[] = [
       { key: "Acme/Widgets", value: { passes: ["no-comments"] }, errors: [] },
       { key: LAB, value: { passes: "deploy" }, errors: [{ slot: "passes", error: ERR }] },
@@ -536,7 +540,7 @@ describe("WorkflowSlots", () => {
       const editor = within(box).getByRole("group", { name: "Add a repository override" });
       expect(within(editor).getByRole("combobox", { name: "Setting" })).toHaveValue("passes");
       const repo = within(editor).getByRole("combobox", { name: "Repository" });
-      expect(within(repo).getAllByRole("option").map((o) => o.textContent)).toEqual(["acme/gadgets (board tickets)", "widgets (acme/widgets)", `${LAB} (saved override)`]);
+      expect(within(repo).getAllByRole("option").map((o) => o.textContent)).toEqual(["acme/gadgets (board tickets)", "widgets (Acme/Widgets)", `${LAB} (saved override)`]);
       await user.selectOptions(repo, "acme/gadgets");
       await user.selectOptions(within(editor).getByRole("combobox", { name: "Pass to add" }), "deploy");
       await user.click(within(editor).getByRole("button", { name: "Add pass" }));
@@ -626,11 +630,39 @@ describe("WorkflowSlots", () => {
       expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 1);
     });
 
+    it("retries a conflicted save only against the revision it reloaded", async () => {
+      let calls = 0;
+      const put = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+        return ovView(SAVED, { modelsRev: 4 });
+      });
+      let reads = 0;
+      const read = vi.fn(async () => ovView(SAVED, { modelsRev: (reads += 1) > 1 ? 3 : 1 }));
+      const { user } = await setup({ workflow: read, putRepoOverride: put });
+      const box = expander("Passes");
+      await user.click(within(rowOf(box, "no-comments [user repo override]")).getByRole("button", { name: "Edit the override for Acme/Widgets" }));
+      const editor = within(box).getByRole("group", { name: "Edit passes for Acme/Widgets" });
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(await within(editor).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
+      await user.click(within(editor).getByRole("button", { name: "Save override" }));
+      expect(put).toHaveBeenLastCalledWith("passes", "Acme/Widgets", ["no-comments"], 3);
+    });
+
+    it("keeps an open repository editor when the global review crosses None", async () => {
+      const saved: JsonValue[] = [{ key: "Acme/Widgets", value: { review: "code-review", models: { reviewer: { pool: "opus" } } }, errors: [] }];
+      const { user } = await setup({ workflow: vi.fn(async () => ovView(saved, {}, REVIEW_SUBS)) });
+      const box = () => section("Review").querySelector("#wf-reviewer-rov") as HTMLElement;
+      await user.click(within(box()).getByRole("button", { name: "Edit the override for Acme/Widgets" }));
+      await user.selectOptions(within(section("Review")).getByRole("combobox", { name: "Reviewer" }), "None: no review before the PR opens");
+      expect(within(box()).getByRole("group", { name: "Edit reviewer model for Acme/Widgets" })).toBeInTheDocument();
+    });
+
     it("keeps the reviewer and argument overrides, and entry-wide errors, in view when review is off", async () => {
       const saved: JsonValue[] = [
         { key: "Acme/Widgets", value: { review: "code-review", models: { reviewer: { pool: "opus" } }, extra: 1 }, errors: [{ slot: null, error: "unknown keys ['extra']" }] },
       ];
-      await setup({ workflow: vi.fn(async () => ovView(saved, {}, { review: { set: true, value: null, line: "review: none [user]" } })) });
+      await setup({ workflow: vi.fn(async () => ovView(saved, {}, { review: { set: true, value: null, line: "review: none [user]" }, ...REVIEW_SUBS })) });
       const box = section("Review").querySelector("#wf-reviewer-rov") as HTMLElement;
       expect(within(box).getByText("Per-repo overrides (1)")).toBeInTheDocument();
       expect(within(box).getByText("unknown keys ['extra']")).toHaveClass("wf-err");

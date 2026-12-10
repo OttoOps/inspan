@@ -94,6 +94,9 @@ fn set_in_entry(path: &Path, label: &str, slot: &str, edit: RepoEdit, entry: &mu
         }
         RepoEdit::Reviewer(value) => {
             let models = entry.entry("models").or_insert_with(|| json!({}));
+            if !models.is_object() {
+                *models = json!({});
+            }
             entry_map(path, &format!("{label}.models"), models)?.insert(REVIEWER_ROLE.into(), value);
         }
         RepoEdit::Args(body) => {
@@ -123,6 +126,10 @@ fn clear_in_entry(path: &Path, label: &str, slot: &str, entry: &mut Map<String, 
     match slot {
         REVIEWER_SLOT => {
             let Some(models) = entry.get_mut("models") else { return Ok(false) };
+            if !models.is_object() {
+                entry.shift_remove("models");
+                return Ok(true);
+            }
             let models = entry_map(path, &format!("{label}.models"), models)?;
             let gone = models.shift_remove(REVIEWER_ROLE).is_some();
             if models.is_empty() {
@@ -150,7 +157,7 @@ fn entry_problem_slot(problem: &str, label: &str) -> Option<&'static str> {
     let at = |pat: &str| {
         rest.strip_prefix(pat).is_some_and(|t| t.chars().next().is_none_or(|c| matches!(c, ':' | '[' | '.' | ' ')))
     };
-    if at(&format!("models.{REVIEWER_ROLE}")) || at("models") {
+    if at(&format!("models.{REVIEWER_ROLE}")) || rest.strip_prefix("models").is_some_and(|t| t.starts_with(':')) {
         return Some(REVIEWER_SLOT);
     }
     if at("review.args") {
@@ -657,9 +664,22 @@ impl Wf {
         rev: u64,
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
-        let root = match slot {
-            "delivery" => self.repo_project_root(repo).await.map(std::path::PathBuf::from),
-            _ => None,
+        let roots: Vec<std::path::PathBuf> = match slot {
+            "delivery" => {
+                let projects = self.projects().await.map_err(|e| {
+                    anyhow::anyhow!(
+                        "not saved: T3 could not list projects to check which ones take their deploy skill from this override: {}",
+                        self.t3.redact(e.to_string())
+                    )
+                })?;
+                self.project_repos(&projects)
+                    .await
+                    .into_iter()
+                    .filter(|p| p.key.eq_ignore_ascii_case(repo))
+                    .map(|p| std::path::PathBuf::from(p.root))
+                    .collect()
+            }
+            _ => Vec::new(),
         };
         {
             let _g = self.config_lock.lock().await;
@@ -667,7 +687,7 @@ impl Wf {
                 return Err(StaleRev.into());
             }
             self.repair_workflow_config_locked(|path, merged| {
-                let before = root.as_ref().map(|_| merged.clone());
+                let before = (!roots.is_empty()).then(|| merged.clone());
                 let repos = merged.entry(slots::USER_REPOS_KEY).or_insert_with(|| json!({}));
                 let repos = entry_map(path, slots::USER_REPOS_KEY, repos)?;
                 let key = repos
@@ -692,9 +712,11 @@ impl Wf {
                 if repos.is_empty() {
                     merged.shift_remove(slots::USER_REPOS_KEY);
                 }
-                if let (Some(root), Some(before)) = (&root, &before)
-                    && !slots::repo_delivery_lacks_skill(root, before.get("delivery"), before)
-                    && slots::repo_delivery_lacks_skill(root, merged.get("delivery"), merged)
+                if let Some(before) = &before
+                    && roots.iter().any(|root| {
+                        !slots::repo_delivery_lacks_skill(root, before.get("delivery"), before)
+                            && slots::repo_delivery_lacks_skill(root, merged.get("delivery"), merged)
+                    })
                 {
                     bail!(
                         "workflow config invalid: {repo} delivers with tag-deploy and takes its deploy skill from this override, so this change would leave it with no deploy skill; give it a Deploy skill another way first"

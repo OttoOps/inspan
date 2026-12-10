@@ -7085,6 +7085,9 @@ async fn board_repo_override_routes_repair_one_broken_entry_while_others_stay_br
     let view = s.get("/api/settings/workflow").await;
     let tools = view["userRepos"].as_array().unwrap().iter().find(|u| u["key"] == "acme/tools").unwrap();
     assert_eq!(tools["errors"][0]["slot"], "reviewer", "{view}");
+    let (code, view) = clear_override(&s, "reviewer", "acme/tools", rev_of(&view)).await;
+    assert_eq!(code, 200, "a broken models block is removed with the reviewer: {view}");
+    assert!(read_workflow_config(&s.h)["repos"].get("acme/tools").is_none());
     let (code, view) = put_override(&s, "passes", "acme/widgets", json!(["pr"]), rev_of(&view)).await;
     assert_eq!(code, 200, "one row is fixed while others stay broken: {view}");
     let (code, view) = clear_override(&s, "reviewArgs", "acme/parts", rev_of(&view)).await;
@@ -7093,6 +7096,17 @@ async fn board_repo_override_routes_repair_one_broken_entry_while_others_stay_br
     assert_eq!(repos["acme/widgets"], json!({"passes": ["pr"], "credentials": "x"}));
     assert_eq!(repos["acme/gadgets"], json!({"passes": "x"}));
     assert_eq!(repos["acme/parts"], json!({"passes": ["pr"]}), "arguments with no skill leave no review behind");
+
+    write_workflow_config(
+        &s.h,
+        json!({"version": 1, "repos": {"acme/tools": {"models": {"worker": 5, "reviewer": {"pool": "opus"}}}}}),
+    );
+    let view = s.get("/api/settings/workflow").await;
+    let errors = view["userRepos"][0]["errors"].as_array().unwrap();
+    assert!(
+        !errors.is_empty() && errors.iter().all(|e| e["slot"].is_null()),
+        "a worker problem is not the reviewer's: {view}"
+    );
 
     write_workflow_config(
         &s.h,
