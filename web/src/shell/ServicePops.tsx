@@ -35,7 +35,7 @@ type Phase =
   | { kind: "offer" }
   | { kind: "confirm" }
   | { kind: "sending" }
-  | { kind: "follow"; id: string | null; first: UpdateProgress | null; before: string | null; mine: boolean; lost?: boolean }
+  | { kind: "follow"; id: string | null; first: UpdateProgress | null; before: string[]; mine: boolean; lost?: boolean }
   | { kind: "manual" }
   | { kind: "error"; message: string; reload?: boolean };
 
@@ -81,7 +81,7 @@ function Steps({ stage }: { stage: UpdateStage }) {
 
 const newer = (a: UpdateProgress, b: UpdateProgress) => Date.parse(a.at) > Date.parse(b.at);
 
-function refusedPhase(e: unknown, before: string | null): Phase {
+function refusedPhase(e: unknown, before: string[]): Phase {
   if (!isApiError(e)) return { kind: "error", message: e instanceof Error ? e.message : String(e) };
   if (e.kind === "network") return { kind: "follow", id: null, first: null, before, mine: true, lost: true };
   if (e.kind === "csrf") return { kind: "error", message: "the service restarted since this page loaded. Reload the page, then try again.", reload: true };
@@ -89,7 +89,7 @@ function refusedPhase(e: unknown, before: string | null): Phase {
   if (r.kind === "manual") return { kind: "manual" };
   if (r.kind === "error") return { kind: "error", message: r.message };
   const running = r.progress && !updateFinished(r.progress) ? r.progress : null;
-  return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress?.id ?? before, mine: true };
+  return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress ? [...before, r.progress.id] : before, mine: true };
 }
 
 export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
@@ -120,14 +120,14 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   let followed: UpdateProgress | null = null;
   if (phase.kind === "follow") {
     const cur = phase.first;
-    const next = live && (live.id === phase.id || (cur ? live.id !== cur.id && newer(live, cur) : live.id !== phase.before)) ? live : null;
+    const next = live && (live.id === phase.id || (cur ? live.id !== cur.id && newer(live, cur) : !phase.before.includes(live.id))) ? live : null;
     if (next && (next.id !== cur?.id || next.stage !== cur.stage || next.at !== cur.at || next.error !== cur.error)) {
       const mine = phase.mine && (phase.id === null || next.id === phase.id);
       setPhase({ ...phase, id: next.id, first: next, mine, lost: false });
     }
     followed = next ?? cur;
   } else if (phase.kind !== "confirm" && phase.kind !== "sending" && live && !updateFinished(live)) {
-    setPhase({ kind: "follow", id: live.id, first: live, before: null, mine: false });
+    setPhase({ kind: "follow", id: live.id, first: live, before: [], mine: false });
     followed = live;
   }
   const progress = followed;
@@ -137,6 +137,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   const found = auth ? null : updateView(service?.update, running, page, hidden);
   const lastOffer = useRef<UpdateOffer | null>(null);
   if (found?.kind === "offer") lastOffer.current = found;
+  if (phase.kind === "follow" && progress && updateFinished(progress) && found?.kind === "offer" && progress.to && found.latest !== progress.to) {
+    setPhase({ kind: "offer" });
+  }
   const keep =
     progress !== null &&
     phase.kind === "follow" &&
@@ -149,7 +152,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
           current: progress.from || running || "",
           latest: progress.to ?? "",
           command: lastOffer.current?.command ?? "inspan update",
-          notes: lastOffer.current?.notes ?? null,
+          notes: lastOffer.current && lastOffer.current.latest === progress.to ? lastOffer.current.notes : null,
         }
       : null;
   const view = found ?? tracked;
@@ -223,7 +226,7 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   };
 
   const start = async () => {
-    const before = live?.id ?? null;
+    const before = live ? [live.id] : [];
     setPhase({ kind: "sending" });
     try {
       const started = await store.settings.startUpdate();
