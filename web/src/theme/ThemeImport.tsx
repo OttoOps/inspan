@@ -13,7 +13,8 @@ import { useOptionalPrefs } from "./PrefsContext";
 import { resolveDark } from "./prefs";
 import type { ResolvedTheme } from "./resolve";
 import type { Problem } from "./schema";
-import { useSystemDark, Wireframe } from "./ThemePicker";
+import { useSystemDark } from "./ThemePicker";
+import { Wireframe } from "./Wireframe";
 import "./picker.css";
 import "./import.css";
 

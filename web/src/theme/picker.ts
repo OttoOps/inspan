@@ -1,6 +1,7 @@
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
-import type { ThemeChoice } from "../api/themes";
+import type { ThemeChoice, ThemeVersions } from "../api/themes";
 import type { StoredTheme } from "../api/generated/StoredTheme";
+import type { ThemeProposal } from "../api/generated/ThemeProposal";
 import type { ThemePick } from "../api/generated/ThemePick";
 import { BUILTIN_THEMES, skinTheme } from "./builtins";
 import { SKIN_WORD, type Skin } from "./prefs";
@@ -19,6 +20,7 @@ export interface ThemeEntry {
   baseName: string;
   file?: ThemeFile;
   version?: string;
+  proposal?: ThemeProposal;
 }
 
 export const DEFAULT_KEY = "default";
@@ -30,7 +32,8 @@ export function entryKey(id: string | null): string {
 function libraryEntry(stored: StoredTheme): ThemeEntry | null {
   try {
     const file = stored.file as ThemeFile;
-    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(file), baseName: stored.name, file, version: stored.version };
+    const draft = stored.proposal ? { detail: "Draft", proposal: stored.proposal } : { detail: "" };
+    return { key: entryKey(stored.id), id: stored.id, name: stored.name, group: "library", theme: resolveTheme(file), baseName: stored.name, file, version: stored.version, ...draft };
   } catch {
     return null;
   }
@@ -93,4 +96,18 @@ export function moveHighlight(keys: readonly string[], from: string | null, step
   const at = from === null ? -1 : keys.indexOf(from);
   if (at < 0) return step > 0 ? keys[0]! : keys[keys.length - 1]!;
   return keys[Math.max(0, Math.min(keys.length - 1, at + step))]!;
+}
+
+export function versionsOf(entry: ThemeEntry): ThemeVersions | undefined {
+  return entry.group === "library" && entry.id && entry.version ? { [entry.id]: entry.version } : undefined;
+}
+
+const newest = (a: ThemeEntry, b: ThemeEntry) => (b.proposal?.at ?? "").localeCompare(a.proposal?.at ?? "") || (b.version ?? "").localeCompare(a.version ?? "");
+
+export function draftsOf(entries: readonly ThemeEntry[]): ThemeEntry[] {
+  return entries.filter((e) => e.group === "library" && e.proposal).sort(newest);
+}
+
+export function draftSince(entries: readonly ThemeEntry[], at: string): ThemeEntry | null {
+  return draftsOf(entries).find((e) => (e.proposal?.at ?? "") >= at) ?? null;
 }

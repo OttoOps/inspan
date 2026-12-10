@@ -64,7 +64,7 @@ test("customizes the current theme by hand in four steps, saves the copy and app
 
   await expect(editor).toBeHidden();
   expect(themes.saves).toEqual([{ id: "dispatch-copy", file }]);
-  expect(themes.picks).toEqual([{ version: 1, theme: "dispatch-copy" }]);
+  expect(themes.picks).toEqual([{ version: 1, theme: "dispatch-copy", versions: { "dispatch-copy": "w1" } }]);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", "dispatch-copy");
   await expect(body(page)).toHaveCSS("background-color", rgb(theme.dark.canvas));
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
@@ -128,7 +128,7 @@ test("edits seeds and an override by keyboard alone with a live preview, and ref
   await expect(editor).toBeHidden();
   const file = setOverride(setSeed(QUAY, "dark", "canvas", "#14202c"), "dark", "surface", "#1b2a38");
   expect(themes.saves).toEqual([{ id: "quay-night", file }]);
-  expect(themes.picks).toEqual([{ version: 1, theme: "quay-night" }]);
+  expect(themes.picks).toEqual([{ version: 1, theme: "quay-night", versions: { "quay-night": themes.versions.get("quay-night") } }]);
   await expect(body(page)).toHaveCSS("background-color", rgb("#14202c"));
   await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
 });
