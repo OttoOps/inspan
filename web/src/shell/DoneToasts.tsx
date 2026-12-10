@@ -77,11 +77,17 @@ export function DoneToasts({ onActivity }: { onActivity?: () => void }) {
     el.style.setProperty("--done-dock-top", `${top}px`);
     el.toggleAttribute("data-full", el.scrollHeight > el.clientHeight + 1);
   };
-  const newest = useRef<number | undefined>(undefined);
+  const newest = useRef(0);
   useLayoutEffect(() => {
     place();
-    if (dock.current && newest.current !== done[0]?.seq) dock.current.scrollTop = 0;
-    newest.current = done[0]?.seq;
+    const el = dock.current;
+    const top = done[0]?.seq ?? 0;
+    if (el && top > newest.current) {
+      el.scrollTop = 0;
+      const held = document.activeElement;
+      if (held instanceof HTMLElement && el.contains(held)) held.scrollIntoView?.({ block: "nearest" });
+    }
+    newest.current = Math.max(newest.current, top);
   }, [stack]);
   useLayoutEffect(() => {
     if (!showing) return;
