@@ -1922,6 +1922,23 @@ async fn get_settings_pools(State(web): State<Web>) -> Response {
     }
 }
 
+async fn post_update(State(web): State<Web>) -> Response {
+    use crate::board_update::{ALREADY_UPDATING, StartRefused, UpdateRefused, UpdateStarted};
+    let refused = |status, error: String, progress| json_ok(status, json!(UpdateRefused { error, progress }));
+    match web.app.wf.start_update().await.map_err(|e| *e) {
+        Ok(progress) => json_ok(StatusCode::ACCEPTED, json!(UpdateStarted { progress })),
+        Err(StartRefused::Busy(progress)) => refused(StatusCode::CONFLICT, ALREADY_UPDATING.into(), progress),
+        Err(StartRefused::Unavailable) => refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "this inspan cannot update itself from the board; run `inspan update`".into(),
+            None,
+        ),
+        Err(StartRefused::Failed(why, progress)) => {
+            refused(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(why), progress)
+        }
+    }
+}
+
 pub fn routes(app: Arc<App>, port: u16) -> Router {
     let remote = app.config().board.active_remote_config().map(|(cfg, origin)| (cfg.clone(), origin));
     let web = Web { app, port, remote, voice: Arc::new(voice::VoiceProxy::new()) };
@@ -1930,6 +1947,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/pools", get(get_settings_pools))
         .route("/api/settings/workflow", get(get_workflow))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
+        .route("/api/update", post(post_update))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()
         .route("/", get(app::index))

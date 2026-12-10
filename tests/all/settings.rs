@@ -199,6 +199,35 @@ fn tailscale(extra: Value) -> Value {
     remote
 }
 
+async fn remote_update(r: &Remote) -> (Vec<u16>, usize) {
+    let launcher = std::sync::Arc::new(crate::board_update::FakeLauncher::default());
+    crate::board_update::with_updater(&r.b.h, r.b.h.dir.path().join("state"), launcher.clone());
+    let mut statuses = Vec::new();
+    for route in Remote::routes() {
+        let req = r.send(&route, "POST", "/api/update").header("X-Inspan-CSRF", &r.b.h.app.csrf);
+        statuses.push(req.json(&json!({})).send().await.unwrap().status().as_u16());
+    }
+    (statuses, launcher.jobs().len())
+}
+
+#[tokio::test]
+async fn only_the_board_owner_can_start_an_update_remotely() {
+    let pairing = json!({"mode": "pairing", "origin": "https://board.acme.example:47732"});
+    let viewer = tailscale(json!({"allowUsers": [OWNER, OTHER]}));
+    for (remote, login, paired) in
+        [(pairing, None, true), (tailscale(json!({})), None, false), (viewer, Some(OTHER), false)]
+    {
+        let r = Remote::start(remote.clone(), login, paired).await;
+        let (statuses, launched) = remote_update(&r).await;
+        assert!(statuses.iter().all(|s| [401, 403].contains(s)), "{remote}: {statuses:?}");
+        assert_eq!(launched, 0, "{remote}");
+    }
+    let owner = Remote::start(tailscale(json!({})), Some(OWNER), false).await;
+    let (statuses, launched) = remote_update(&owner).await;
+    assert_eq!(statuses, [202, 409], "the owner starts one update, and the second request finds it running");
+    assert_eq!(launched, 1);
+}
+
 #[tokio::test]
 async fn every_settings_route_refuses_a_paired_remote_browser() {
     let remote = json!({"mode": "pairing", "origin": "https://board.acme.example:47732"});

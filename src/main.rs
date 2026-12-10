@@ -46,7 +46,7 @@ struct StateArgs {
 
 #[derive(clap::Args, Clone)]
 struct PortArgs {
-    #[arg(long, env = "INSPAN_PORT", default_value_t = 47731)]
+    #[arg(long, env = "INSPAN_PORT", default_value_t = upgrade::DEFAULT_PORT)]
     port: u16,
 }
 
@@ -113,6 +113,12 @@ enum Cmd {
         /// Replace the binary but leave the running service alone
         #[arg(long)]
         no_restart: bool,
+        /// Record the update's progress in the state directory for the board
+        #[arg(long, hide = true, value_name = "ID", conflicts_with = "check")]
+        progress: Option<String>,
+        /// Fail rather than skip the provenance check when gh cannot run it
+        #[arg(long, hide = true, requires = "progress")]
+        strict_provenance: bool,
         #[command(flatten)]
         port: PortArgs,
         #[command(flatten)]
@@ -1551,6 +1557,17 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             tracing::info!(%addr, store = %app.store.path().display(), "inspan serving MCP at /mcp");
             tokio::spawn(warm_up(app.clone()));
             spawn_release_checks(app.clone(), state_dir(&state));
+            if port.port != 0 {
+                app.wf.set_updater(
+                    inspan::board_update::Updater::new(
+                        state_dir(&state),
+                        port.port,
+                        std::env::current_exe()?,
+                        Arc::new(inspan::board_update::Detached),
+                    )
+                    .also_lock(platform::state_dir()),
+                );
+            }
             if !no_watcher {
                 watcher::spawn(app.clone());
             }
@@ -1631,13 +1648,16 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 raw / 4
             );
         }
-        Cmd::Update { check, tag, no_restart, port, state } => {
+        Cmd::Update { check, tag, no_restart, progress, strict_provenance, port, state } => {
+            let state_dir = state_dir(&state);
             upgrade::run(upgrade::Opts {
                 check,
                 tag,
                 port: port.port,
                 restart: !no_restart,
-                state_dir: state_dir(&state),
+                progress: progress.map(|id| inspan::board_update::Reporter::new(state_dir.clone(), id)),
+                strict_provenance,
+                state_dir,
             })
             .await?;
         }

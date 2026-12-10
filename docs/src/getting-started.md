@@ -283,6 +283,11 @@ is left alone, and the update names that binary to run `update` from.
 With `--no-restart`, or with no service it can restart, it prints the restart
 command and exits non-zero instead of reporting Inspan up to date.
 
+The board can start the same update; see [The board](board.md#updates). It
+runs `inspan update --progress <id>` outside the service, which records each stage
+in `update-progress.json` in the state directory so the restarted service can
+report how the update ended.
+
 `--version vX.Y.Z` installs that release instead, older ones included, and
 `--no-restart` replaces the binary but leaves the running service alone, and
 keeps `inspan.old`. Run

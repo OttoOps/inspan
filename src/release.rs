@@ -110,6 +110,9 @@ fn checked_releases(url: &str) -> Result<String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         bail!("{RELEASES_ENV} must not carry a user name or password");
     }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        bail!("{RELEASES_ENV} must not carry a query string or fragment");
+    }
     if !(url.starts_with("https://") || is_loopback(&url)) {
         bail!("{RELEASES_ENV} must be https (plain http only on 127.0.0.1 or localhost): {url}");
     }
@@ -294,6 +297,14 @@ pub fn view(current: &Version, latest: Option<&Version>, releases: &str) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_releases_url_with_a_query_or_fragment_is_refused() {
+        for url in ["https://example.com/r?sig=abc", "https://example.com/r#x"] {
+            let e = checked_releases(url).unwrap_err().to_string();
+            assert!(e.contains("must not carry a query string or fragment") && !e.contains("abc"), "{e}");
+        }
+    }
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap_or_else(|| panic!("{s}"))
