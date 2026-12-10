@@ -113,7 +113,11 @@ Each Collapse button reports its state with `aria-expanded`.
   describes, followed by a link to the PR or issue the message names and the
   quieter Reply and Dismiss controls. Under the ask, every card shows a
   document icon, **Open full message**, that opens
-  [the full message](#the-full-message).
+  [the full message](#the-full-message). A card with a ticket adds a speech
+  bubble, **Reply in your own words**, and two bubbles, **Discuss this
+  card**. The card's More menu and its [menu](#context-menus) have the same
+  two items. A flow card and a pool's `move`/`wait` card, which `/api/state`
+  marks `moveOffer`, have no Discuss.
   A click on the card's top
   line, with its ticket number, opens the card in
   [the inspector](#the-inspector), and the card's [menu](#context-menus) has
@@ -137,7 +141,9 @@ Each Collapse button reports its state with `aria-expanded`.
   is scrolled away from the top. A new card waits behind an "N new" button on
   a line of its own above the cards, which also counts a held blocker. A card
   that resolves or changes leaves a dashed line of its own height in its
-  place, and a card whose rank changes keeps its slot. The top bottleneck line
+  place, a card whose rank changes keeps its slot, and a new question or
+  answer on a card waits behind an "N updates" button on that line, which
+  shows it on its card and focuses that card while the rest stays held. The top bottleneck line
   stays on the card that had it. A refused answer shows on the same line as a
   count, such as "1 reply not sent", which opens the full notices, and when
   only a rerank waits the line says "Order updates when you move away". One
@@ -159,10 +165,16 @@ Each Collapse button reports its state with `aria-expanded`.
   with `?` or starts with a question word (what, why, how, when, where,
   who, which, can, could, should, would, is, are, does, do, will, explain,
   clarify), is a question. So is any text sent to
-  `POST /api/cards/{id}/discuss`. The ticket gets "The user asks about
+  `POST /api/cards/{id}/discuss`, which Discuss uses. Discuss opens the
+  same box as Reply, labeled "Ask about this card", with an Ask button, and
+  the question waits out the same Undo. The ticket gets "The user asks about
   <card>", the card stays open marked as asked, with the question and its
   time, and the ticket answers on the card with `wf.cardReply`, so the
-  answer shows under the question. The card then waits for your answer as
+  answer shows under the question. The card's top line carries an `Asked`
+  tag, `Answered` once every question has its answer. Under the ask, each
+  question shows how long ago you asked it, then the thread's answer with
+  who sent it and when, or "Waiting for <ticket> to answer". A long
+  answer folds to four lines, with "Show the whole answer" to open it. The card then waits for your answer as
   before, and its ticket and worker are not nudged meanwhile. A card holds
   at most 20 questions.
   A reply inspan sent as an answer can still turn out to be a question.
@@ -1421,7 +1433,7 @@ second opens it on a touch screen. Each menu lists only what applies to the
 item now, and each entry does exactly what the matching button or link on the
 item does:
 
-- **Card:** its answer buttons, Reply, Dismiss, Inspect, Show in Tickets, Full
+- **Card:** its answer buttons, Reply, Discuss this card, Dismiss, Inspect, Show in Tickets, Full
   message, its review link and Open thread. The card's number is not a
   button, so this entry is the way to the ticket's row. An answer or Dismiss waits in the
   same undo window as the buttons, and while it waits the menu offers Undo.

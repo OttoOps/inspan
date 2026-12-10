@@ -319,6 +319,7 @@ export interface BoardApi {
   runPreview(ask: RunAsk): Promise<RunPreview>;
   runStart(ask: RunAsk): Promise<RunStartReply>;
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
+  discussCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
   cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
@@ -350,7 +351,7 @@ export interface BoardApi {
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
-  const cardPath = (id: string, action: "answer" | "dismiss") => `/api/cards/${encodeURIComponent(id)}/${action}`;
+  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss") => `/api/cards/${encodeURIComponent(id)}/${action}`;
   const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
@@ -371,6 +372,8 @@ export function createBoardApi(http: HttpClient): BoardApi {
     runStart: (ask) => http.request<RunStartReply>("POST", "/api/flow/runs", { body: ask }),
     answerCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "answer"), { body: { text: reply.text, at: card.at, token: card.token } }),
+    discussCard: (card, reply) =>
+      http.request("POST", cardPath(card.id, "discuss"), { body: { text: reply.text, at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),
     message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
     cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),

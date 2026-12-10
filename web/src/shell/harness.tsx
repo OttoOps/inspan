@@ -31,6 +31,7 @@ export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
     runStart: vi.fn(async () => ({})),
     answerCard: vi.fn(),
+    discussCard: vi.fn(),
     dismissCard: vi.fn(),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),

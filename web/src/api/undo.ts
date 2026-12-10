@@ -1,7 +1,7 @@
 export const DEFAULT_UNDO_SECS = 5;
 
 export type UndoOutcome =
-  | { status: "sent" }
+  | { status: "sent"; value?: unknown }
   | { status: "cancelled" }
   | { status: "skipped"; reason: string }
   | { status: "failed"; error: unknown };
@@ -109,8 +109,8 @@ export class UndoQueue {
     slot.entry = { ...slot.entry, sending: true };
     this.changed();
     try {
-      await slot.job.run();
-      this.finish(key, { status: "sent" });
+      const value = await slot.job.run();
+      this.finish(key, { status: "sent", value });
     } catch (error) {
       this.finish(key, { status: "failed", error });
     }

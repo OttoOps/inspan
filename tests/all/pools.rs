@@ -1225,6 +1225,10 @@ async fn a_limited_pool_ticket_moves_to_another_ready_member_on_one_card() {
     assert_eq!(card.label.as_deref(), Some("widgets#41"));
     assert_eq!(card.options, ["move", "wait"]);
     assert!(card.text.contains(&format!("widgets#41 stopped on a usage limit on {first}")), "{}", card.text);
+    assert!(card.move_offer);
+    assert_eq!(serde_json::to_value(card).unwrap()["moveOffer"], true);
+    let err = h.app.wf.discuss_at(&card.id, "why move it?", &Default::default()).await.unwrap_err();
+    assert!(err.to_string().contains("no ticket thread to discuss"), "{err}");
     assert!(
         actions.iter().any(|a| a == &format!("offered to move widgets#41 off {first} as {}", card.id)),
         "{actions:?}"

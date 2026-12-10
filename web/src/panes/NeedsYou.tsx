@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
+import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
@@ -9,7 +10,7 @@ import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
-import type { CardSend, KeptDraft } from "../store/store";
+import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { age, bottleneckOf, cardName, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, toneOf, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
@@ -32,8 +33,12 @@ type Announce = (text: string) => void;
 
 interface TileActs {
   reply: () => void;
+  discuss: () => void;
   dismiss: () => void;
 }
+
+type BoxMode = DraftMode;
+type TileSend = "answer" | "discuss" | "dismiss";
 
 type ActsMap = Map<string, { current: TileActs }>;
 
@@ -271,7 +276,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const slot = REPLY_SLOT + key;
   const dictating = dictSnap.session?.slot === slot || !!dictSnap.notes[slot];
   const [draft, setDraftText] = useState(() => store.draft(key));
-  const [replying, setReplying] = useState(() => draft !== "");
+  const [box, setBox] = useState<BoxMode | null>(() => (draft === "" ? null : discussable(card) ? store.draftMode(key) : "reply"));
+  const replying = box !== null;
+  const asking = box === "discuss";
   useEffect(() => {
     if (replying) void dict?.probe(false);
   }, [replying, dict]);
@@ -284,6 +291,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     inspect(target, root.current);
   };
   const phase = useRef(send?.phase ?? null);
+  const flown = useRef(false);
   const undoBtn = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const refocus = useRef<"undo" | "act" | "reply" | null>(null);
@@ -294,6 +302,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const waiting = send !== null && send.phase !== "failed";
   const blocked = offline || waiting || stale;
   const answerable = !!(card.ticket || card.flow);
+  const canDiscuss = discussable(card);
   const options = answerable ? card.options : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
@@ -309,17 +318,18 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   }, [failed, held]);
   const earlier = store.keptDrafts().find((d) => d.id === card.id && d.key !== key);
 
-  const setDraft = (value: string) => {
+  const setDraft = (value: string, mode: BoxMode = box ?? "reply") => {
     setDraftText(value);
-    store.setDraft(key, value, `${who}, ${quote(untok(rest || lead))}`);
+    store.setDraft(key, value, `${who}, ${quote(untok(rest || lead))}`, mode);
   };
 
   const useEarlier = () => {
     if (!earlier || stale) return;
+    const mode = canDiscuss ? (box ?? store.draftMode(earlier.key)) : "reply";
     store.setDraft(earlier.key, "");
-    setDraft(earlier.text);
+    setDraft(earlier.text, mode);
     refocus.current = "reply";
-    setReplying(true);
+    setBox(mode);
   };
 
   const dropEarlier = () => {
@@ -339,6 +349,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       owns.current = false;
     }
     if (!send || send.phase === "failed") owns.current = false;
+    if (send?.phase === "sending") flown.current = true;
+    else if (send) flown.current = false;
+    else if (flown.current && store.draft(key) === "") {
+      flown.current = false;
+      if (draft) setDraftText("");
+      setBox(null);
+    }
   });
 
   useLayoutEffect(() => {
@@ -350,15 +367,16 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     else root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   });
 
-  const start = (kind: "answer" | "dismiss", text: string) => {
+  const start = (kind: TileSend, text: string) => {
     if (blocked) return;
     actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.offsetHeight ?? 0;
     setWhole(false);
-    const pending = kind === "answer" ? store.answerCard(card, text) : store.dismissCard(card);
+    const pending = kind === "answer" ? store.answerCard(card, text) : kind === "discuss" ? store.discussCard(card, text) : store.dismissCard(card);
     if (!pending) return;
     if (root.current?.contains(document.activeElement) || document.activeElement === document.body) refocus.current = "undo";
     const secs = `${undoSecs} ${undoSecs === 1 ? "second" : "seconds"}`;
-    announce(`${kind === "dismiss" ? `Dismissing ${card.id}` : `Sending ${quote(text)} to ${who}`} in ${secs}. Undo to cancel.`);
+    const doing = kind === "dismiss" ? `Dismissing ${card.id}` : kind === "discuss" ? `Asking ${who} ${quote(text)}` : `Sending ${quote(text)} to ${who}`;
+    announce(`${doing} in ${secs}. Undo to cancel.`);
   };
 
   const undo = () => {
@@ -367,26 +385,30 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     announce(`Cancelled. Nothing was sent for ${card.id}.`);
   };
 
-  const openReply = () => {
-    if (!card.ticket) return;
+  const openBox = (mode: BoxMode) => {
+    if (!card.ticket || (mode === "discuss" && !canDiscuss)) return;
     if (failed) setEditFor(failed);
+    setBox(mode);
+    if (draft) store.setDraft(key, draft, undefined, mode);
     if (input.current) {
       input.current.focus();
       return;
     }
     refocus.current = "reply";
-    setReplying(true);
   };
+  const openReply = () => openBox("reply");
+  const openDiscuss = () => openBox("discuss");
 
-  const send_ = () => {
+  const later = useRef<BoxMode | null>(null);
+  const send_ = (mode: BoxMode = box ?? "reply") => {
     const text = (input.current?.value ?? draft).trim();
-    if (text && card.ticket) start("answer", text);
+    if (text && card.ticket) start(mode === "discuss" ? "discuss" : "answer", text);
   };
 
   const openReplyNow = useRef(openReply);
   openReplyNow.current = openReply;
-  const self = useRef<TileActs>({ reply: openReply, dismiss: () => start("dismiss", "") });
-  self.current = { reply: openReply, dismiss: () => start("dismiss", "") };
+  const self = useRef<TileActs>({ reply: openReply, discuss: openDiscuss, dismiss: () => start("dismiss", "") });
+  self.current = { reply: openReply, discuss: openDiscuss, dismiss: () => start("dismiss", "") };
   useEffect(() => {
     if (stale) return;
     acts.set(key, self);
@@ -404,12 +426,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (dict?.submitLater(slot)) return;
+    if (dict?.submitLater(slot)) {
+      later.current = box;
+      return;
+    }
     send_();
   };
 
   useDictSlot(slot, {
-    label: `Dictate a reply to ${name}`,
+    label: asking ? `Dictate a question about ${name}` : `Dictate a reply to ${name}`,
     later: "Sends once the text is in.",
     read: () => {
       const f = input.current;
@@ -427,7 +452,15 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       }
       setDraft(v);
     },
-    submit: send_,
+    submit: () => {
+      const mode = later.current ?? box ?? "reply";
+      later.current = null;
+      if (mode !== box) {
+        setBox(mode);
+        store.setDraft(key, store.draft(key), undefined, mode);
+      }
+      send_(mode);
+    },
     focus: () => input.current?.focus(),
     holds: (el) => !!root.current?.contains(el),
     inst: () => {
@@ -441,7 +474,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     if (e.key !== "Escape" || draft || dictating) return;
     e.preventDefault();
     e.stopPropagation();
-    setReplying(false);
+    setBox(null);
     root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   };
 
@@ -452,13 +485,17 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ? ""
     : send.kind === "dismiss"
       ? `${sent ? "Dismissed" : "Dismissing"} ${card.id}`
-      : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
+      : send.kind === "discuss"
+        ? `${sent ? "Asked" : "Asking"} ${who} ${quote(send.text)}`
+        : `${sent ? "Sent" : "Sending"} ${quote(send.text)} to ${who}`;
+  const undoName = !send ? "" : send.kind === "dismiss" ? `dismiss of ${card.id}` : `${send.kind === "discuss" ? "question" : "reply"} ${quote(send.text)} to ${card.id}`;
 
   const items: MenuItem[] = [
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
     ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
+    ...(canDiscuss ? [{ key: "discuss", label: "Discuss this card", icon: "discuss" as const, aria: `Discuss ${name}`, disabled: stale, onSelect: openDiscuss }] : []),
     { key: "dismiss", label: "Dismiss", icon: "dismiss", aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") },
   ];
 
@@ -474,6 +511,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       data-card={stale ? undefined : card.id}
       data-stale={stale ? "" : undefined}
       data-kind={card.kind}
+      data-asked={card.asked?.length ? (card.asked.every((a) => a.answer) ? "answered" : "waiting") : undefined}
       data-inspected={isInspected(inspected, target) ? "true" : undefined}
       aria-label={label}
     >
@@ -490,6 +528,12 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           {tone === "fail" ? <Icon name="blocker" small /> : null}
           {tileKind(card)}
         </span>
+        {card.asked?.length ? (
+          <span className="nc-asktag">
+            <Icon name="discuss" small />
+            {card.asked.every((a) => a.answer) ? "Answered" : "Asked"}
+          </span>
+        ) : null}
       </p>
       {waiting && send ? (
         <div
@@ -510,7 +554,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 ref={undoBtn}
                 type="button"
                 className="nc-btn nc-undo"
-                aria-label={`Undo ${send.kind === "dismiss" ? `dismiss of ${card.id}` : `reply ${quote(send.text)} to ${card.id}`}`}
+                aria-label={`Undo ${undoName}`}
                 onClick={undo}
               >
                 Undo
@@ -538,7 +582,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
                 </button>
               ))}
               {primary ? (
-                <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={replying} onClick={openReply}>
+                <button type="button" className="nc-btn nc-answer" aria-label={`Reply with decision to ${name}`} aria-expanded={box === "reply"} onClick={openReply}>
                   Reply with decision
                 </button>
               ) : null}
@@ -584,13 +628,13 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         </p>
       ) : null}
       {replying && (!waiting || dictating) && !parked ? (
-        <form className="nc-reply" onSubmit={submit}>
+        <form className="nc-reply" data-mode={box} onSubmit={submit}>
           <input
             ref={input}
             type="text"
             autoComplete="off"
-            aria-label={`Reply to ${name}`}
-            placeholder="Reply in your own words"
+            aria-label={asking ? `Ask about ${name}` : `Reply to ${name}`}
+            placeholder={asking ? "Ask about this card" : "Reply in your own words"}
             value={draft}
             onChange={(e) => {
               setDraft(e.target.value);
@@ -598,9 +642,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             }}
             onKeyDown={escape}
           />
-          {dict ? <MicButton slot={slot} label={`Dictate a reply to ${name}`} /> : null}
-          <button type="submit" className="nc-btn" aria-label={`Send reply to ${name}`} aria-disabled={blocked ? "true" : undefined}>
-            Send
+          {dict ? <MicButton slot={slot} label={asking ? `Dictate a question about ${name}` : `Dictate a reply to ${name}`} /> : null}
+          <button type="submit" className="nc-btn" aria-label={asking ? `Send question about ${name}` : `Send reply to ${name}`} aria-disabled={blocked ? "true" : undefined}>
+            {asking ? "Ask" : "Send"}
           </button>
           {dict ? <DictBox slot={slot} onFocusField={() => input.current?.focus()} /> : null}
         </form>
@@ -621,8 +665,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {parked && failed ? (
               <>
                 {replying ? (
-                  <button type="button" className="nc-btn nc-quiet nc-edit" aria-label={`Edit your reply to ${name}`} onClick={openReply}>
-                    Edit reply
+                  <button type="button" className="nc-btn nc-quiet nc-edit" aria-label={`Edit your ${failed.kind === "discuss" ? "question about" : "reply to"} ${name}`} onClick={() => openBox(failed.kind === "discuss" ? "discuss" : "reply")}>
+                    {failed.kind === "discuss" ? "Edit question" : "Edit reply"}
                   </button>
                 ) : null}
                 <span className="nc-err" role="alert">
@@ -647,6 +691,18 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
               onClick={openReply}
             />
           ) : null}
+          {canDiscuss ? (
+            <IconButton
+              icon="discuss"
+              label="Discuss this card"
+              name={`Discuss ${name}`}
+              className={`nc-btn nc-quiet nc-dis${stale || waiting ? " nc-void" : ""}`}
+              disabled={stale || waiting}
+              aria-hidden={stale || waiting || undefined}
+              aria-expanded={asking}
+              onClick={openDiscuss}
+            />
+          ) : null}
         </span>
         {bottleneck ? (
           <p className="nc-bn">
@@ -660,8 +716,67 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </p>
         ) : null}
       </div>
+      {card.asked?.length ? <AskedThread asked={card.asked} now={now} who={who} /> : null}
     </article>
     </RefTime>
+  );
+}
+
+const LONG_ANSWER = 280;
+
+const discussable = (card: PlacedCard) => !!card.ticket && !card.flow && !card.moveOffer;
+
+function AskedAnswer({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false);
+  const long = text.length > LONG_ANSWER || text.split("\n").length > 4;
+  return (
+    <>
+      <p className="nc-ask-text" data-whole={whole || !long ? "" : undefined}>
+        <RefText text={text} />
+      </p>
+      {long ? (
+        <button type="button" className="nc-btn nc-quiet nc-ask-more" aria-expanded={whole} onClick={() => setWhole((v) => !v)}>
+          {whole ? "Show less" : "Show the whole answer"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function AskedThread({ asked, now, who }: { asked: CardAsk[]; now: number; who: string }) {
+  return (
+    <section className="nc-asked" aria-label="Your questions on this card">
+      <ol>
+        {asked.map((a) => (
+          <li key={a.id} className="nc-ask">
+            <p className="nc-ask-line">
+              <span className="nc-ask-who">You asked</span>
+              <time className="nc-ask-at num" dateTime={a.at} title={a.atLocal || undefined}>
+                {age(a.at, now) || a.atLocal}
+              </time>
+            </p>
+            <p className="nc-ask-text nc-ask-q" data-whole="">
+              {a.text}
+            </p>
+            {a.answer ? (
+              <div className="nc-ans">
+                <p className="nc-ask-line">
+                  <span className="nc-ask-who">{a.answer.by} answered</span>
+                  <time className="nc-ask-at num" dateTime={a.answer.at} title={a.answer.atLocal || undefined}>
+                    {age(a.answer.at, now) || a.answer.atLocal}
+                  </time>
+                </p>
+                <RefTime at={a.answer.at}>
+                  <AskedAnswer text={a.answer.text} />
+                </RefTime>
+              </div>
+            ) : (
+              <p className="nc-ask-wait">Waiting for {who} to answer</p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -778,6 +893,7 @@ export function NeedsYou() {
       items: [
         ...opts,
         card.ticket && acts ? { id: "reply", label: "Reply…", name: `Reply in your own words to ${name}`, run: () => acts.reply() } : null,
+        discussable(card) && acts ? { id: "discuss", label: "Discuss this card…", name: `Discuss ${name}`, run: () => acts.discuss() } : null,
         acts ? { id: "dismiss", label: "Dismiss", name: `Dismiss ${name}`, disabled: offline, run: () => acts.dismiss() } : null,
         "sep",
         inspectItem,
@@ -801,7 +917,8 @@ export function NeedsYou() {
   const seenKeys = useRef<Set<string> | null>(null);
   const arriving = useRef(new Map<string, number>());
   const sig = useRef(filter.sig);
-  const land = useRef<"card" | number | null>(null);
+  const land = useRef<"card" | number | { key: string } | null>(null);
+  const talkShown = useRef(false);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const focused = useRef<{ key: string; at: number; el: Element } | null>(null);
   const wasHeld = useRef(false);
@@ -827,6 +944,8 @@ export function NeedsYou() {
   const at = Date.now();
   const arrivals: PlacedCard[] = [];
   let changes = 0;
+  let talk = 0;
+  let talkKey: string | undefined;
   const slots: Slot[] = [];
   if (!held || !prior.current) {
     reveal.current.clear();
@@ -850,7 +969,13 @@ export function NeedsYou() {
       const swap = old ? (swaps.get(old.id) ?? []) : [];
       if (old) swaps.delete(old.id);
       if (x) {
-        slots.push({ key: k, ...x });
+        const kept = last.current.get(k);
+        const grew = !talkShown.current && !!kept && JSON.stringify(kept.asked ?? []) !== JSON.stringify(x.card.asked ?? []);
+        if (grew) {
+          talk += 1;
+          talkKey ??= k;
+        }
+        slots.push({ key: k, ...x, card: grew ? { ...x.card, asked: kept.asked } : x.card });
         changes += swap.length;
         continue;
       }
@@ -889,7 +1014,9 @@ export function NeedsYou() {
   const counted = fails.filter((n) => !fullIds.current.has(n.id));
   const urgent = arrivals.filter(isFail).length;
   const heldWord = arrivals.length ? `${arrivals.length} new${urgent ? ` - ${plural(urgent, "blocker", "blockers")}` : ""}` : "";
-  const heldSay = arrivals.length ? `${plural(arrivals.length, "new card", "new cards")}${urgent ? `, ${plural(urgent, "blocker", "blockers")}` : ""}` : "";
+  talkShown.current = false;
+  const talkWord = talk ? plural(talk, "update", "updates") : "";
+  const heldSay = [arrivals.length ? `${plural(arrivals.length, "new card", "new cards")}${urgent ? `, ${plural(urgent, "blocker", "blockers")}` : ""}` : "", talk ? plural(talk, "card update", "card updates") : ""].filter(Boolean).join(", ");
   const order = slots.flatMap((x) => ("card" in x ? [x.key] : []));
   const placed = new Set(order);
   const reorder =
@@ -914,6 +1041,12 @@ export function NeedsYou() {
     hold.list.toTop();
     request("card");
   };
+  const showTalk = () => {
+    talkShown.current = true;
+    asked.current = true;
+    if (talkKey) land.current = { key: talkKey };
+    bump();
+  };
   const showNotices = () => {
     const first = counted[0];
     if (first) request(first.id);
@@ -923,6 +1056,11 @@ export function NeedsYou() {
     const to = land.current;
     if (to === null) return;
     land.current = null;
+    if (typeof to === "object") {
+      const card = [...itemsOf(hold.list.el())].find((li) => li.dataset.key === to.key)?.querySelector<HTMLElement>("article.nc");
+      if (card) focusStop(card);
+      return;
+    }
     if (to === "card") {
       const first = hold.list.el()?.querySelector<HTMLElement>("article.nc");
       if (first) focusStop(first);
@@ -1037,6 +1175,11 @@ export function NeedsYou() {
               {heldWord ? (
                 <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
                   {heldWord}
+                </button>
+              ) : null}
+              {talkWord ? (
+                <button type="button" className="nc-new nc-talk" aria-label={`Show ${plural(talk, "card update", "card updates")} in Needs you`} onClick={showTalk}>
+                  {talkWord}
                 </button>
               ) : null}
               {counted.length ? (

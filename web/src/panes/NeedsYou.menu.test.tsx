@@ -34,7 +34,7 @@ describe("Needs you card menu", () => {
     );
     fireEvent.contextMenu(tile("c1").querySelector(".nc-title")!, { clientX: 30, clientY: 40 });
     expect(screen.getByRole("menu", { name: "Actions for card c1 widgets#12" })).toBeInTheDocument();
-    expect(names()).toEqual(["merge", "hold", "Reply…", "Dismiss", "Inspect", "Show in Tickets", "Full message", "Open thread"]);
+    expect(names()).toEqual(["merge", "hold", "Reply…", "Discuss this card…", "Dismiss", "Inspect", "Show in Tickets", "Full message", "Open thread"]);
     expect(screen.getByRole("menuitem", { name: "Open thread widgets#12 for c1" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/th-12");
     await user.click(screen.getByRole("menuitem", { name: "Show widgets#12 in Tickets, card c1" }));
     expect(go).toHaveBeenCalledWith("th-12", "widgets#12", "issues");
@@ -44,6 +44,13 @@ describe("Needs you card menu", () => {
     fireEvent.contextMenu(tile("c1").querySelector(".nc-title")!);
     await user.click(screen.getByRole("menuitem", { name: "Reply in your own words to c1 widgets#12" }));
     expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveFocus();
+  });
+
+  it("opens the question box from the row menu's Discuss item", async () => {
+    const { user } = await mountPane(<NeedsYou />, state);
+    fireEvent.contextMenu(tile("c1").querySelector(".nc-title")!);
+    await user.click(screen.getByRole("menuitem", { name: "Discuss c1 widgets#12" }));
+    expect(screen.getByRole("textbox", { name: "Ask about c1 widgets#12" })).toHaveFocus();
   });
 
   it("answers from the menu and offers Undo while the reply waits", async () => {
