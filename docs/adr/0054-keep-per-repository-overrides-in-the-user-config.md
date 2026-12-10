@@ -34,9 +34,10 @@ setting the board can edit per repository, for this machine only.
 
 ## Decision outcome
 
-Chosen: a `repos` map in `workflow.json`. Each key is the path of the
-repository's `origin` remote, as `parse_remote` reads it (`owner/name` on
-GitHub, the full project path on GitLab), matched ignoring case. Each entry
+Chosen: a `repos` map in `workflow.json`. Each key names the repository's
+`origin` remote as `parse_remote` reads it: `owner/name` on GitHub, and
+`<host>/<path>` on any other host, so two hosts that share a path never
+share an override. Keys match ignoring case. Each entry
 takes the slot keys `review`, `passes`, `credentials`, `delivery`,
 `models`, `profiles` and `routes`, checked by the same `validate_slots`,
 profile and route checks as `.inspan.json`; `version`, `writtenBy` and
@@ -53,7 +54,12 @@ routes come before every other layer's. A value it sets reports
 
 The board's workflow view lists each entry's slots in `repoOverrides`
 with `layer: "user"`, its `key` and its raw `value`, beside the repository
-layers' `layer: "repo"` entries, so the board can edit them.
+layers' `layer: "repo"` entries. A repository value that a user entry
+hides goes in `shadowedOverrides`, in the same shape with
+`shadowed: true`, so the board's current list shows only what applies.
+`userRepos` lists every
+saved entry as it is in the file, including entries for repositories with
+no T3 project, so the board can edit them.
 
 A root path key breaks across worktrees and machines, and the same
 repository checked out twice would need two entries. A file per repository

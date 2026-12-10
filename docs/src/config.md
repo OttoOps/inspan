@@ -60,8 +60,9 @@ A slot set in `.inspan.json` beats the same slot in `workflow.json`, and
 the repository's `AGENTS.md` "Agent workflow" block sits between the two.
 To change a slot for one repository on your machine only, without editing
 a file that repository commits, add an entry under `repos` in
-`workflow.json`. Its key is the path of the repository's `origin` remote
-(`owner/name` on GitHub), matched ignoring case, and it takes the slot keys
+`workflow.json`. Its key names the repository's `origin` remote, `owner/name`
+on GitHub and `host/path` on any other host, matched ignoring case, and it
+takes the slot keys
 `review`, `passes`, `credentials`, `delivery`, `models`, `profiles` and
 `routes`. Such an entry beats every other layer for that repository:
 
