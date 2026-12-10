@@ -7,7 +7,7 @@ import { Icon } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
 import type { PrefStorage } from "../theme/prefs";
 import { CopyButton, escapeCloses, useOutside } from "./popover";
-import { driftOf, offeredRelease, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer, type UpdateView } from "./service";
+import { driftOf, UPDATE_HIDDEN_KEY, updateFinished, updateProgress, updateRefusal, updateView, type UpdateOffer, type UpdateView } from "./service";
 
 function readHidden(storage: PrefStorage | null): string {
   try {
@@ -35,7 +35,7 @@ type Phase =
   | { kind: "offer" }
   | { kind: "confirm" }
   | { kind: "sending" }
-  | { kind: "follow"; id: string | null; first: UpdateProgress | null; before: string[]; offered: string | null; mine: boolean; lost?: boolean }
+  | { kind: "follow"; id: string | null; first: UpdateProgress | null; before: string[]; mine: boolean; lost?: boolean }
   | { kind: "manual" }
   | { kind: "error"; message: string; reload?: boolean };
 
@@ -79,15 +79,15 @@ function Steps({ stage }: { stage: UpdateStage }) {
   );
 }
 
-function refusedPhase(e: unknown, before: string[], offered: string | null): Phase {
+function refusedPhase(e: unknown, before: string[]): Phase {
   if (!isApiError(e)) return { kind: "error", message: e instanceof Error ? e.message : String(e) };
-  if (e.kind === "network") return { kind: "follow", id: null, first: null, before, offered, mine: true, lost: true };
+  if (e.kind === "network") return { kind: "follow", id: null, first: null, before, mine: true, lost: true };
   if (e.kind === "csrf") return { kind: "error", message: "the service restarted since this page loaded. Reload the page, then try again.", reload: true };
   const r = updateRefusal(e.status, e.data, e.message);
   if (r.kind === "manual") return { kind: "manual" };
   if (r.kind === "error") return { kind: "error", message: r.message };
   const running = r.progress && !updateFinished(r.progress) ? r.progress : null;
-  return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress ? [...before, r.progress.id] : before, offered, mine: true };
+  return { kind: "follow", id: running?.id ?? null, first: running, before: r.progress ? [...before, r.progress.id] : before, mine: true };
 }
 
 export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
@@ -117,13 +117,14 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
   const found = auth ? null : updateView(service?.update, running, page, hidden);
   const lastOffer = useRef<UpdateOffer | null>(null);
   if (found?.kind === "offer") lastOffer.current = found;
-  const offered = offeredRelease(service?.update) ?? lastOffer.current?.latest ?? null;
 
   const live = auth ? null : updateProgress(service?.update);
   let followed: UpdateProgress | null = null;
   if (phase.kind === "follow") {
     const cur = phase.first;
-    const next = live && (live.id === phase.id || !phase.before.includes(live.id)) ? live : null;
+    const fresh = (p: UpdateProgress) =>
+      !phase.before.includes(p.id) && (!phase.mine || cur === null || updateFinished(cur) || Date.parse(p.at) > Date.parse(cur.at));
+    const next = live && (live.id === phase.id || fresh(live)) ? live : null;
     if (next && (next.id !== cur?.id || next.stage !== cur.stage || next.at !== cur.at || next.error !== cur.error)) {
       const moved = next.id !== phase.id && phase.id !== null;
       setPhase({
@@ -137,15 +138,18 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
     }
     followed = next ?? cur;
   } else if (phase.kind !== "confirm" && phase.kind !== "sending" && live && !updateFinished(live)) {
-    setPhase({ kind: "follow", id: live.id, first: live, before: [], offered, mine: false });
+    setPhase({ kind: "follow", id: live.id, first: live, before: [], mine: false });
     followed = live;
   }
   const progress = followed;
   const busy = phase.kind === "follow" && progress === null;
   const inFlight = busy || (progress !== null && !updateFinished(progress));
 
-  const release = offeredRelease(service?.update);
-  if (phase.kind === "follow" && progress && updateFinished(progress) && release && phase.offered !== null && release !== phase.offered) {
+  if (
+    phase.kind === "follow" &&
+    progress &&
+    ((progress.stage === "done" && found?.kind === "offer") || (progress.stage === "failed" && !phase.mine && hidden !== "" && progress.to === hidden))
+  ) {
     setPhase({ kind: "offer" });
   }
   const keep =
@@ -214,7 +218,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
 
   const dismiss = () => {
     setOpen(false);
-    if (phase.kind === "confirm" || phase.kind === "manual" || phase.kind === "error" || busy) setPhase({ kind: "offer" });
+    if (phase.kind === "confirm" || phase.kind === "manual" || phase.kind === "error" || busy || (progress && updateFinished(progress))) {
+      setPhase({ kind: "offer" });
+    }
   };
 
   useOutside(shown, wrap, dismiss);
@@ -238,9 +244,9 @@ export function UpdateButton({ storage }: { storage: PrefStorage | null }) {
     setPhase({ kind: "sending" });
     try {
       const started = await store.settings.startUpdate();
-      setPhase({ kind: "follow", id: started.progress.id, first: started.progress, before, offered, mine: true });
+      setPhase({ kind: "follow", id: started.progress.id, first: started.progress, before, mine: true });
     } catch (e) {
-      setPhase(isApiError(e) && e.kind === "auth" ? { kind: "offer" } : refusedPhase(e, before, offered));
+      setPhase(isApiError(e) && e.kind === "auth" ? { kind: "offer" } : refusedPhase(e, before));
     }
   };
 

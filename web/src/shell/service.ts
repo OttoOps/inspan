@@ -47,11 +47,6 @@ function progress(v: JsonValue | undefined): UpdateProgress | null {
   return { id, stage: stage as UpdateStage, from: str(p.from) ?? "", to: str(p.to), error: str(p.error), note: str(p.note), at: str(p.at) ?? "" };
 }
 
-export function offeredRelease(update: JsonValue | undefined): string | null {
-  const u = obj(update);
-  return u?.available === true ? str(u.latest) : null;
-}
-
 export function updateProgress(update: JsonValue | undefined): UpdateProgress | null {
   return progress(obj(update)?.progress);
 }
