@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeError, ThemeExpect};
-use crate::board_workflow::WorkflowSlotBody;
+use crate::board_workflow::{RepoOverrideBody, RepoOverrideClearBody, StaleRev, WorkflowSlotBody};
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
@@ -1924,6 +1924,35 @@ async fn delete_workflow_slot(State(web): State<Web>, Path(slot): Path<String>) 
     }
 }
 
+fn override_failed(app: &App, e: anyhow::Error) -> Response {
+    if e.is::<StaleRev>() {
+        return error(StatusCode::CONFLICT, app.redact(format!("{e:#}")));
+    }
+    failed(app, e)
+}
+
+async fn put_repo_override(State(web): State<Web>, Path(slot): Path<String>, raw: Bytes) -> Response {
+    let b: RepoOverrideBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.set_repo_override(&slot, b).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn delete_repo_override(State(web): State<Web>, Path(slot): Path<String>, raw: Bytes) -> Response {
+    let b: RepoOverrideClearBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.clear_repo_override(&slot, b).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
 async fn get_settings_pools(State(web): State<Web>) -> Response {
     match web.app.wf.pools().await {
         Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(json!({"pools": v}))),
@@ -1956,6 +1985,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings/pools", get(get_settings_pools))
         .route("/api/settings/workflow", get(get_workflow))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
+        .route("/api/settings/workflow/repos/{slot}", put(put_repo_override).delete(delete_repo_override))
         .route("/api/update", post(post_update))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));
     let board = Router::new()

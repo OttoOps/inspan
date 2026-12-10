@@ -6658,6 +6658,11 @@ impl Wf {
     }
 
     pub(crate) async fn set_reviewer_models(&self, bodies: Vec<ModelSettingBody>) -> Result<()> {
+        let value = self.reviewer_value(bodies).await?;
+        self.write_workflow_slot(&format!("models.{}", slots::REVIEWER_ROLE), Some(value)).await
+    }
+
+    pub(crate) async fn reviewer_value(&self, bodies: Vec<ModelSettingBody>) -> Result<Value> {
         if bodies.is_empty() {
             bail!("list at least one reviewer model or pool, or clear models.reviewer");
         }
@@ -6669,8 +6674,7 @@ impl Wf {
             };
             specs.push(spec.map_err(|e| anyhow!("reviewer {}: {e:#}", i + 1))?);
         }
-        let value = if specs.len() == 1 { specs.remove(0) } else { Value::Array(specs) };
-        self.write_workflow_slot(&format!("models.{}", slots::REVIEWER_ROLE), Some(value)).await
+        Ok(if specs.len() == 1 { specs.remove(0) } else { Value::Array(specs) })
     }
 
     pub async fn clear_model_slot(&self, role: &str) -> Result<Value> {
