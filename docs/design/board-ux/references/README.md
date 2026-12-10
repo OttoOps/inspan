@@ -20,7 +20,7 @@ avatars of 24 px or less are left, since they identify nobody.
 Each entry records its source page and image URL. The images stay their
 owners' property. GitHub Docs images are CC BY 4.0; the rest are kept here
 under fair use, for design commentary, with attribution to the vendor named in
-the entry. None of them is covered by this repository's MIT license. Each was
+the entry. None of them is covered by this repository's Apache 2.0 license. Each was
 resized to at most 1600 px wide and converted to WebP (quality about 78), so
 the folder weighs about 850 KB.
 

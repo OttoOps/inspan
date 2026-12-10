@@ -30,7 +30,7 @@ are clipped to the live layout inside the home page's monitor mockup
 
 The images remain their owners' property, kept here under fair use for design
 commentary with attribution to the vendor named in each entry. None of them is
-covered by this repository's MIT license.
+covered by this repository's Apache 2.0 license.
 
 ## Index
 
