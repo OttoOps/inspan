@@ -68,6 +68,7 @@ struct Fake {
     relative_redirect: Mutex<bool>,
     mint_bodies: Mutex<Vec<Value>>,
     granted: Mutex<Option<Value>>,
+    repo_answer: Mutex<Option<(u16, Value)>>,
 }
 
 impl Fake {
@@ -113,6 +114,9 @@ async fn repo_installation(
 ) -> Response {
     fake.repo_lookups.fetch_add(1, Ordering::SeqCst);
     fake.auth.lock().unwrap().push(headers["authorization"].to_str().unwrap().to_string());
+    if let Some((status, body)) = fake.repo_answer.lock().unwrap().take() {
+        return (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
+    }
     if let Some(new) = fake.renamed.lock().unwrap().get(&name).filter(|n| **n != format!("{owner}/{name}")).cloned() {
         let host = headers["host"].to_str().unwrap();
         let relative = *fake.relative_redirect.lock().unwrap();
@@ -900,16 +904,55 @@ async fn the_gh_link_passes_through_outside_agent_sessions() {
 async fn a_failed_mint_stops_the_gh_link_without_leaking() {
     let leak = "ghs_ShouldNeverBeShown";
     let fake = Fake::new();
-    *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}")})));
+    *fake.fail_mint.lock().unwrap() = Some((500, json!({"message": format!("boom {leak}\nsecond line")})));
     let cli = Cli::with(Setup::with(fake).await);
     let gh = GhLink::new();
     let env = [(THREAD, "thread-1")];
     for command in [&["pr", "create", "--title", "t", "--body", "b"][..], &["api", "rate_limit"]] {
         let (ok, out, err) = gh.run(&cli, command, &env).await;
         assert!(!ok && out.is_empty(), "{command:?} never runs on the user's login: {out}");
-        assert_eq!(err.lines().count(), 1, "{err}");
+        assert_eq!(err.lines().count(), 1, "a message with a line break still prints one line: {err}");
         assert!(err.contains("500") && err.contains(GH_STOPS) && !err.contains(leak), "{err}");
     }
+}
+
+#[tokio::test]
+async fn the_gh_link_stops_when_the_config_or_the_key_cannot_be_read() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let command = ["pr", "create", "--title", "t", "--body", "b"];
+    std::fs::remove_file(cli.s.dir.path().join("app.pem")).unwrap();
+    let (ok, out, err) = gh.run(&cli, &command, &env).await;
+    assert!(!ok && out.is_empty(), "an unreadable key: {out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("app.pem") && err.contains(GH_STOPS), "{err}");
+    std::fs::write(&cli.config, "not json").unwrap();
+    let (ok, out, err) = gh.run(&cli, &command, &env).await;
+    assert!(!ok && out.is_empty(), "an unreadable config: {out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains(GH_STOPS), "{err}");
+}
+
+#[tokio::test]
+async fn the_gh_link_stops_when_github_cannot_say_whether_the_installation_reaches_the_repository() {
+    let fake = Fake::new();
+    fake.select(11, &["widgets"]);
+    *fake.repo_answer.lock().unwrap() = Some((502, json!({"message": "Bad Gateway"})));
+    let cli = Cli::with(Setup::with(fake).await);
+    let gh = GhLink::new();
+    let env = [(THREAD, "thread-1")];
+    let (ok, out, err) = gh.run(&cli, &["pr", "create", "--title", "t", "--body", "b"], &env).await;
+    assert!(!ok && out.is_empty(), "a failed lookup: {out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("502") && err.contains(GH_STOPS), "{err}");
+    *cli.s.fake.repo_answer.lock().unwrap() = Some((200, json!({})));
+    let (ok, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert!(!ok && out.is_empty(), "an answer with no installation id: {out}");
+    assert!(err.contains("had no installation id") && err.contains(GH_STOPS), "{err}");
+    let (ok, out, err) = gh.run(&cli, &["pr", "list"], &env).await;
+    assert!(ok, "neither answer was cached as a miss: {err}");
+    assert_eq!(out, format!("token={} args=pr list\n", Fake::token(1)));
 }
 
 #[tokio::test]
@@ -2581,6 +2624,7 @@ async fn more_commands_get_the_app_token_only_where_the_installation_grants_them
         assert!(!ok && out.is_empty(), "{command:?}: {out}");
         assert_eq!(err.lines().count(), 1, "{command:?}: {err}");
         assert!(err.contains(why) && err.contains(GH_STOPS), "{command:?}: {err}");
+        assert!(!err.contains("installation's repositories"), "an all-repositories installation: {err}");
     }
     let (ok, out, err) = gh.run(&cli, &["secret", "list", "--user"], &env).await;
     assert!(!ok && out.is_empty() && err.contains(REFUSES), "a user secret is refused: {out} {err}");

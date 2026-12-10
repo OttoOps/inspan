@@ -22,8 +22,9 @@ user, although its identity check had passed (issue #940).
 
 ## Decision drivers
 
-- An agent session never publishes under the user's name: no pull request,
-  comment, issue or other write runs on the user's login.
+- A `gh` command the link routes for an agent never runs on the user's
+  login: no pull request, comment, issue or other write it sends goes out
+  under the user's name.
 - A stopped command says why in one line, cached misses included.
 - No read or write classifier. ADR 0055 rejected one, because `gh api -X`,
   GraphQL mutations and aliases make it easy to get wrong.
@@ -81,8 +82,9 @@ of ADR 0033 for the gh link in agent sessions. The rest of both stands.
 
 ### Consequences
 
-- Good: `gh` and git agree. Where the App cannot act, an agent stops and
-  says why, and nothing goes out under the user's name.
+- Good: `gh` and git agree. Where the App cannot act on a command the link
+  routes, the agent stops and says why, and the command does not go out
+  under the user's name. The commands the link does not route still can.
 - Good: a failed mint or an uncovered repository shows up on the first
   call, rather than in a pull request opened as the user.
 - Bad: agents cannot use `gh` at all on a repository the App does not
