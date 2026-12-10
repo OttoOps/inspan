@@ -1826,6 +1826,142 @@ describe("Needs you pane", () => {
     expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "review again" });
   });
 
+  const redMain =
+    "PR #46 (head 1e4dc46) is otherwise ready, but check (ubuntu-latest) fails on pools::the_default_instance_reads_usage_through_the_server (tests/all/pools.rs, tally alpha 0 vs 4; every pick went to beta). It failed twice on #46. main is red on the same test in its last 3 CI runs (26066cc, 9a3028f, c69f36d). It passes locally. #46 changes no Rust, so this is a break on main, not in this PR, and the fix belongs on main.";
+  const redMainBody = [redMain, "", "Your call: fix main first, or merge #46 past this check. I'm holding and will rerun CI once main is fixed."].join("\n");
+  const cut = (t: string) => (t.length > 400 ? t.slice(0, 400) + "..." : t);
+
+  it("leads a blocker with its Your call sentence, not the evidence", async () => {
+    const blocker = card({ kind: "blocker", text: cut(redMain), options: [], label: "widgets#43: pools test" });
+    const echo = [redMain, "", "| run | result |", "| --- | --- |", "| 26066cc | failed |"].join("\n");
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body: redMainBody, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: echo })) },
+    });
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Fix main first, or merge PR #46 past this check?");
+    expect(call).not.toHaveTextContent("ubuntu-latest");
+    expect(call.querySelector(".nc-dlg-tile")).toBeNull();
+    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    expect(details).toHaveTextContent("ubuntu-latest");
+    expect(details).toHaveTextContent("I'm holding and will rerun CI once main is fixed.");
+    expect(details).not.toHaveTextContent("Your call");
+    expect(within(dialog).queryByRole("table")).not.toBeInTheDocument();
+    expect(within(dialog).getByText("The thread's last message repeats the message above.")).toBeInTheDocument();
+  });
+
+  it("leads a blocker with a plain ACTION NEEDED line and labels an unrelated thread message", async () => {
+    const head = "#44 at 524c83b is held by two required checks that this PR does not cause";
+    const body = [
+      head + ":",
+      "- check (ubuntu-latest): pools::reads_usage fails on main too, and #45's owner is on it",
+      "- billing: the Quillo account is out of credits",
+      "",
+      "ACTION NEEDED: fix main's pools test (or let #45's owner do it), and add Quillo credits, here: https://github.com/acme/widgets/pull/44",
+    ].join("\n");
+    const moved = "Switching this thread to the other Claude login because the first one hit its weekly limit. Resuming shortly.";
+    const blocker = card({ kind: "blocker", text: head + ":", options: [], label: "widgets#19: held checks" });
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: moved })) },
+    });
+    await pick(user, "c1 widgets#19: held checks", "Full message for c1 widgets#19: held checks");
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Fix main's pools test (or let #45's owner do it), and add Quillo credits");
+    expect(call.querySelector(".nc-dlg-ask")).not.toHaveTextContent("held by two required checks");
+    expect(within(call).getByRole("link", { name: "Review PR #44" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/44");
+    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    expect(details).not.toHaveTextContent("ACTION NEEDED");
+    expect(details).toHaveTextContent("out of credits");
+    const last = within(dialog).getByRole("heading", { name: "Thread's last message" }).parentElement as HTMLElement;
+    expect(last).toHaveTextContent("About something else: the thread moved on after this card.");
+    expect(last).toHaveTextContent(moved);
+  });
+
+  it("keeps a thread message that repeats the evidence and adds news", async () => {
+    const blocker = card({ kind: "blocker", text: cut(redMain), options: [], label: "widgets#43: pools test" });
+    const update = [redMain, "", "Main is green now. Please hold this PR until the rerun finishes."].join("\n");
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body: redMainBody, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: update })) },
+    });
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    const last = within(screen.getByRole("dialog")).getByRole("heading", { name: "Thread's last message" }).parentElement as HTMLElement;
+    expect(last).toHaveTextContent("Main is green now.");
+  });
+
+  it("keeps a thread message whose only change is a new link", async () => {
+    const item = (run: number) => `- the failed job and [its attached output](https://github.com/acme/widgets/actions/runs/${run})`;
+    const body = ["Main is red on the pools test again today.", item(1), "", "Your call: fix main first, or merge #46 past it."].join("\n");
+    const blocker = card({ kind: "blocker", text: "Main is red on the pools test again today.", options: [], label: "widgets#43: pools test" });
+    const update = ["Main is red on the pools test again today.", "", item(2)].join("\n");
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: update })) },
+    });
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    const last = within(screen.getByRole("dialog")).getByRole("heading", { name: "Thread's last message" }).parentElement as HTMLElement;
+    expect(within(last).getByRole("link", { name: "its attached output" })).toHaveAttribute("href", "https://github.com/acme/widgets/actions/runs/2");
+  });
+
+  const lastOf = async (body: string, message: string) => {
+    const blocker = card({ kind: "blocker", text: "Main is red on the pools test again today.", options: [], label: "widgets#43: pools test" });
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message })) },
+    });
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    return within(screen.getByRole("dialog")).getByRole("heading", { name: "Thread's last message" }).parentElement as HTMLElement;
+  };
+
+  it("keeps a thread message whose link differs only by a suffix", async () => {
+    const body = "Main is red on the pools test again today, see [the run](https://github.com/acme/widgets/actions/runs/20).\n\nYour call: fix main first, or merge #46 past it.";
+    const said = "Main is red on the pools test again today, see [the run](https://github.com/acme/widgets/actions/runs/2).\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+    const last = await lastOf(body, said);
+    expect(within(last).getByRole("link", { name: "the run" })).toHaveAttribute("href", "https://github.com/acme/widgets/actions/runs/2");
+  });
+
+  it("hides a repeat with a bare URL and an added table", async () => {
+    const body = "Main is red on the pools test again today: https://github.com/acme/widgets/actions/runs/20\n\nYour call: fix main first, or merge #46 past it.";
+    const said = "Main is red on the pools test again today: https://github.com/acme/widgets/actions/runs/20\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+    expect(await lastOf(body, said)).toHaveTextContent("The thread's last message repeats the message above.");
+  });
+
+  it("shows a short thread message found inside the card", async () => {
+    expect(await lastOf("Main is red.\n\nYour call: fix main first, or merge #46 past it.", "Main is red.")).toHaveTextContent("Main is red.");
+  });
+
+  it("keeps the evidence on a bold action line that ends in a question", async () => {
+    const line = "The dry run deleted the QA data. Retry the deploy, or roll back?";
+    const blocker = card({ kind: "blocker", text: line, options: [], label: "widgets#43: deploy" });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body: "**ACTION NEEDED:** " + line, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: deploy", "Full message for c1 widgets#43: deploy");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent(line);
+  });
+
+  it("leaves a short card text in the details only", async () => {
+    const blocker = card({ kind: "blocker", text: "Main is red.", options: [], label: "widgets#43: pools test" });
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body: "Main is red.\n\nYour call: fix main first, or merge #46 past it.", from: "thread-1" })) },
+    });
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-tile")).toBeNull();
+    expect(call).not.toHaveTextContent("Main is red.");
+  });
+
+  it("leads the tile with the ask its card text carries", async () => {
+    const blocker = card({ kind: "blocker", text: "Main is red on the pools test. Your call: fix main first, or merge #46 past it.", options: [], label: "widgets#43" });
+    await mount(boardState({ cards: [blocker] }));
+    expect(screen.getByRole("article")).toHaveTextContent(/^.*Fix main first, or merge PR #46 past it\?/);
+  });
+
   it("explains that the thread's last message shows only on loopback", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }), { loopback: false });
     await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");

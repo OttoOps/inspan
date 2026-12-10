@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionText, askCovered, mdBlocks, mdPlain, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { mergePr, parseAsk, tilePr } from "./needs";
+import { actionText, askAt, askCovered, gateBody, mdBlocks, mdPlain, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -93,5 +94,101 @@ describe("mdBlocks tables", () => {
     const table = blocks.find((b) => b.t === "table");
     expect(table && table.t === "table" ? table.rows.length : 0).toBe(TABLE_MAX_ROWS);
     expect(blocks[blocks.length - 1]?.t).toBe("p");
+  });
+});
+
+describe("askAt", () => {
+  it("reads the ask after any form of the action marker", () => {
+    expect(askAt("Evidence.\n**ACTION NEEDED:** fix it, here: https://x.test/a")).toMatchObject({ how: "action", text: "fix it, here: https://x.test/a" });
+    expect(askAt("Evidence.\n**ACTION NEEDED**: fix it")).toMatchObject({ how: "action", text: "fix it" });
+    expect(askAt("Evidence.\nACTION NEEDED: fix main, and add credits")).toMatchObject({ how: "action", i: 1, text: "fix main, and add credits" });
+    expect(askAt("ACTION NEEDED: plain\n**ACTION NEEDED:** bold")).toMatchObject({ how: "action", text: "bold" });
+  });
+
+  it("reads a Your call sentence as a question naming the choices", () => {
+    const body = "Main is red on the same test.\n\nYour call: fix main first, or merge #46 past this check. I'm holding until then.";
+    expect(askAt(body)).toMatchObject({ how: "call", i: 2, text: "Fix main first, or merge #46 past this check?" });
+    expect(askAt("**Your call:** ship it now.")).toMatchObject({ how: "call", text: "Ship it now." });
+    expect(gateBody(body, askAt(body))).toBe("Main is red on the same test.\n\nI'm holding until then.");
+  });
+
+  it("reads the closing question wherever it sits", () => {
+    const body = "Is it flaky? No.\n\nThe deploy failed twice. Retry it now, or roll back to v1.2?\n\n| run | result |\n| - | - |\n| 1 | failed? |";
+    expect(askAt(body)).toMatchObject({ how: "question", i: 2, text: "Retry it now, or roll back to v1.2?" });
+    expect(gateBody(body, askAt(body)).split("\n")[2]).toBe("The deploy failed twice.");
+  });
+
+  it("reads a sentence across a soft wrap and past an abbreviation", () => {
+    const wrapped = "Main is red.\n\nYour call: fix main first, or\nmerge #46 past this check. I'm holding.";
+    expect(askAt(wrapped)).toMatchObject({ how: "call", text: "Fix main first, or merge #46 past this check?" });
+    expect(gateBody(wrapped, askAt(wrapped))).toBe("Main is red.\n\nI'm holding.");
+    expect(askAt("The deploy failed. Retry a safe step, e.g. the migration, or roll back?")).toMatchObject({ text: "Retry a safe step, e.g. the migration, or roll back?" });
+  });
+
+  it("ignores an action marker quoted in code", () => {
+    const body = "The job printed `ACTION NEEDED: rotate fixtures` and stopped.\n\nYour call: rerun it, or skip it.";
+    expect(askAt(body)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });
+  });
+
+  it("keeps an evidence bullet out of the question that follows it", () => {
+    const body = "- Status: all checks are red\nRetry now, or roll back?";
+    expect(askAt(body)).toMatchObject({ how: "question", text: "Retry now, or roll back?" });
+    expect(gateBody(body, askAt(body))).toBe("- Status: all checks are red");
+  });
+
+  it("finds a short ask after long evidence in the same paragraph", () => {
+    const body = "x".repeat(9000) + " evidence.\nYour call: retry it, or hold it.";
+    expect(askAt(body)).toMatchObject({ how: "call", text: "Retry it, or hold it?" });
+  });
+
+  it("drops a list item that held only the question", () => {
+    const body = "Evidence here.\n\n- Retry it now, or roll back?\n- Logs are attached.";
+    expect(gateBody(body, askAt(body))).toBe("Evidence here.\n\n- Logs are attached.");
+  });
+
+  it("skips questions in code, links and fences, and leaves a decide paragraph alone", () => {
+    expect(askAt("See `a?b` and https://x.test/?q=1 now.\n```\nwhy?\n```")).toBeNull();
+    expect(askAt("**Decide:** Ship it?\nMore detail. Why?")).toBeNull();
+  });
+});
+
+describe("parseAsk on a card whose ask is not its first sentence", () => {
+  it("leads with the question and keeps the link from the rest of the text", () => {
+    const a = parseAsk({ text: "CI failed again on main, here: https://github.com/acme/widgets/pull/81. Retry it now, or hold the release?", label: "widgets#12", prUrl: null });
+    expect(a.ask).toBe("Retry it now, or hold the release?");
+    expect(a.detail).toContain("CI failed again on main");
+    expect(a.link).toEqual({ href: "https://github.com/acme/widgets/pull/81", text: "Review PR #81" });
+  });
+
+  it("links the PR the ask names before one in the evidence", () => {
+    const text = "Checks on https://github.com/acme/widgets/pull/11 are red. Merge https://github.com/acme/widgets/pull/12 past them, or wait?";
+    expect(parseAsk({ text, label: "widgets#12", prUrl: null }).link?.href).toBe("https://github.com/acme/widgets/pull/12");
+  });
+
+  it("links the bare URL in the ask before a here: link in the evidence", () => {
+    const text = "Checks failed, here: https://github.com/acme/widgets/pull/11. Retry https://github.com/acme/widgets/pull/12 now, or hold it?";
+    expect(parseAsk({ text, label: "widgets#12", prUrl: null }).link?.href).toBe("https://github.com/acme/widgets/pull/12");
+    const plain = "Checks failed, here: https://github.com/acme/widgets/pull/11.\nACTION NEEDED: retry https://github.com/acme/widgets/pull/12";
+    expect(parseAsk({ text: plain, label: "widgets#12", prUrl: null }).link?.href).toBe("https://github.com/acme/widgets/pull/12");
+  });
+
+  it("searches a plain action line before the evidence after it", () => {
+    const text = "Checks failed.\nACTION NEEDED: retry https://github.com/acme/widgets/pull/12\nThe log is here: https://github.com/acme/widgets/pull/11";
+    expect(parseAsk({ text, label: "widgets#12", prUrl: null }).link?.href).toBe("https://github.com/acme/widgets/pull/12");
+  });
+
+  it("names the same PR on a merge tile as its review link", () => {
+    const text = "Old run, here: https://github.com/acme/widgets/pull/11.\nACTION NEEDED: merge https://github.com/acme/widgets/pull/12 now";
+    const c = { kind: "gate", text, label: "widgets#12", prUrl: null };
+    expect(parseAsk(c).link?.href).toBe("https://github.com/acme/widgets/pull/12");
+    expect(mergePr(c)).toBe(12);
+    expect(tilePr(c)?.n).not.toBe(11);
+  });
+
+  it("keeps a link before a plain action marker", () => {
+    const text = "The run failed, here: https://github.com/acme/widgets/pull/11. ACTION NEEDED: retry it";
+    const a = parseAsk({ text, label: "widgets#12", prUrl: null });
+    expect(a.ask).toBe("Retry it");
+    expect(a.link?.href).toBe("https://github.com/acme/widgets/pull/11");
   });
 });
