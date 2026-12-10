@@ -948,8 +948,12 @@ project's title and the key, when a project has that origin) and its layer:
   ([per-repository overrides](config.md#the-workflow-config)), which beats
   every other layer for its repository. It has **Edit** and **Remove**.
   Remove takes the slot out of the entry, and an entry left empty is removed
-  whole. An entry the workflow config checks refuse shows the checker's
-  message in red under its value, with Edit, so you can fix it there.
+  whole. A setting the workflow config checks refuse shows the checker's
+  message in red under its value, with Edit, so you can fix it there. A
+  problem with the entry as a whole shows on each of its rows; an entry with
+  no row in any fold (one that is not an object, or that sets only keys the
+  board does not edit) shows its problem only in the workflow config banner
+  at the top of the page, and is fixed in the file.
 - `.inspan.json` or `AGENTS.md` is the repository's own setting, read-only
   here, with any problem in that file's setting. When your repo override
   hides it, the row says **Overridden by your repo override** and strikes

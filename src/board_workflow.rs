@@ -664,6 +664,13 @@ impl Wf {
         rev: u64,
         edit: impl FnOnce(&Path, &str, &mut Map<String, Value>) -> Result<bool>,
     ) -> Result<()> {
+        if self.models_rev.load(Ordering::Acquire) != rev {
+            return Err(StaleRev.into());
+        }
+        let _delivery = match slot {
+            "delivery" => Some(self.delivery_lock.lock().await),
+            _ => None,
+        };
         let roots: Vec<std::path::PathBuf> = match slot {
             "delivery" => {
                 let projects = self.projects().await.map_err(|e| {
@@ -820,9 +827,14 @@ impl Wf {
         if !problems.is_empty() {
             bail!("{}", problems.join("; "));
         }
-        if slot == "delivery" {
-            self.check_repo_deploy_skills(Some(&value)).await?;
-        }
+        let _delivery = match slot {
+            "delivery" => {
+                let g = self.delivery_lock.lock().await;
+                self.check_repo_deploy_skills(Some(&value)).await?;
+                Some(g)
+            }
+            _ => None,
+        };
         if slot == "review"
             && let Value::String(skill) = value
         {
@@ -848,9 +860,14 @@ impl Wf {
                 "{REVIEW_ARGS_SLOT}: clear the arguments with PUT {{skill, args: null}}, naming the review skill they are for"
             );
         }
-        if slot == "delivery" {
-            self.check_repo_deploy_skills(None).await?;
-        }
+        let _delivery = match slot {
+            "delivery" => {
+                let g = self.delivery_lock.lock().await;
+                self.check_repo_deploy_skills(None).await?;
+                Some(g)
+            }
+            _ => None,
+        };
         let key = if slot == REVIEWER_SLOT { format!("models.{REVIEWER_ROLE}") } else { slot.to_string() };
         self.write_workflow_slot(&key, None).await?;
         self.workflow_view().await
