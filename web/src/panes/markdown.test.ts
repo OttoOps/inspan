@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mergePr, parseAsk, tilePr } from "./needs";
-import { actionText, askAt, askCovered, gateBody, mdBlocks, mdPlain, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
+import { actionText, askAt, askCovered, gateBody, mdBlocks, mdPlain, mdTableRows, optWhy, TABLE_MAX_COLS, TABLE_MAX_ROWS } from "./markdown";
 
 describe("mdBlocks inline work", () => {
   it("parses long hostile lines in linear time", () => {
@@ -128,6 +128,10 @@ describe("askAt", () => {
   it("ignores a plain action marker in fenced output", () => {
     const body = "The job printed:\n```\nACTION NEEDED: rotate fixtures\n```\nYour call: rerun it, or skip it.";
     expect(askAt(body)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });
+  });
+
+  it("marks only the rows of a real table", () => {
+    expect(mdTableRows("| a | b |\r\n| - | - |\n| 1 | 2 |\n\n| Hold deployment\nplain")).toEqual([true, true, true, false, false, false]);
   });
 
   it("skips a fenced log nested in a list item", () => {

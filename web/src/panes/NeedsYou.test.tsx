@@ -396,6 +396,13 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("link", { name: "Open PR #12" })).toHaveAttribute("href", url);
   });
 
+  it("keeps the whole ask URL for the pill when the card text has CRLF line endings", async () => {
+    const url = "https://github.com/acme/widgets/pull/12";
+    const text = `Previous https://github.com/acme/widgets/pull/1\r\nACTION NEEDED: review ${url}`;
+    await mount(boardState({ cards: [card({ options: [], text, prUrl: url })] }));
+    expect(screen.getByRole("link", { name: "Open PR #12" })).toHaveAttribute("href", url);
+  });
+
   it("shows no pill when the card names two PRs and has no PR of its own", async () => {
     await mount(
       boardState({
@@ -2002,6 +2009,11 @@ describe("Needs you pane", () => {
 
   it("shows a thread message that adds an item holding only inline code", async () => {
     expect(await lastOf(`${lead}.${ask}`, `${lead}.\n\n- \`--\``)).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that changes a pipe-prefixed line outside a table", async () => {
+    const last = await lastOf(`${lead}.\n\n| Hold deployment until the migration finishes${ask}`, `${lead}.\n\n| Deploy immediately`);
+    expect(last).not.toHaveTextContent("repeats the message above");
   });
 
   it("shows a thread message that changes an operator in inline code", async () => {
