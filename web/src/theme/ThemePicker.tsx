@@ -238,8 +238,17 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       readAgain.current = true;
       return;
     }
-    const run = (): Promise<void> =>
-      Promise.race([load(), new Promise<void>((done) => window.setTimeout(done, READ_GIVE_UP_MS))]).then(() => {
+    const run = (): Promise<void> => {
+      const read = load();
+      const n = loads.current;
+      let timer = 0;
+      const gaveUp = new Promise<void>((done) => {
+        timer = window.setTimeout(() => {
+          if (loads.current === n) loads.current += 1;
+          done();
+        }, READ_GIVE_UP_MS);
+      });
+      return Promise.race([read.finally(() => window.clearTimeout(timer)), gaveUp]).then(() => {
         if (!readAgain.current) {
           reading.current = null;
           return;
@@ -247,6 +256,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
         readAgain.current = false;
         return run();
       });
+    };
     reading.current = run();
   }, [load]);
 
@@ -715,6 +725,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
             editorTouched.current += 1;
           }}
           onWriting={editorWrites}
+          locked={busy}
           describe={(file, mode) => describeBox(editing.from, () => file, mode)}
         />
       ) : open ? (

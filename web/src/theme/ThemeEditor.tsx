@@ -122,10 +122,11 @@ export interface ThemeEditorProps {
   onBusy?: (busy: boolean) => void;
   onTouch?: () => void;
   onWriting?: (writing: boolean) => void;
+  locked?: boolean;
   describe?: (file: ThemeFile, mode: Appearance) => ReactNode;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, describe }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -221,7 +222,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   ];
   const blocked = badFields.length + check.problems.length + check.refusals.length > 0;
   const refused = blocked || (failure !== null && failure.problems.length + failure.refusals.length > 0);
-  const canSave = !refused && busy === null;
+  const canSave = !refused && busy === null && !locked;
 
   const save = async () => {
     if (!canSave || !check.file) return;
@@ -249,7 +250,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   };
 
   const remove = async () => {
-    if (!target.id || busy !== null) return;
+    if (!target.id || busy !== null || locked) return;
     setBusy("delete");
     setFailure(null);
     try {
@@ -399,7 +400,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
       <div className="te-foot">
         <span className="te-side">
           {target.id ? (
-            <button type="button" className="pbtn quiet te-delete" disabled={busy !== null} onClick={() => void remove()}>
+            <button type="button" className="pbtn quiet te-delete" disabled={busy !== null || locked} onClick={() => void remove()}>
               Delete
             </button>
           ) : null}
