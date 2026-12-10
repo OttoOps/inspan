@@ -7,6 +7,8 @@ export const THEME_VERSION = 1;
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 export const NAME_MAX = 48;
 export const LABEL_MAX = 120;
+const ILL_FORMED = "has a broken character (an unpaired surrogate)";
+const LONE_SURROGATE = /\p{Cs}/u;
 export const MODE_IDS = ["system", "light", "dark", "t3-code"] as const;
 export const SOURCE_KINDS = ["custom", "board", "vscode", "openvsx", "base16", "base24", "t3-code", "ai"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
@@ -115,6 +117,7 @@ export function validateThemeFile(raw: unknown): Validated<ThemeFile> {
   if (raw.version !== THEME_VERSION) problems.push({ path: "version", message: `must be ${THEME_VERSION}` });
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (name.length < 1 || name.length > NAME_MAX) problems.push({ path: "name", message: `must be 1 to ${NAME_MAX} characters` });
+  else if (LONE_SURROGATE.test(name)) problems.push({ path: "name", message: ILL_FORMED });
   const appearance = raw.appearance;
   if (appearance !== "light" && appearance !== "dark") problems.push({ path: "appearance", message: 'must be "light" or "dark"' });
   const canvas = colorField(raw.canvas, "canvas", problems, true);
@@ -152,6 +155,8 @@ export function validateThemeFile(raw: unknown): Validated<ThemeFile> {
       const label = raw.source.label;
       if (label !== undefined && (typeof label !== "string" || label.length < 1 || label.length > LABEL_MAX)) {
         problems.push({ path: "source.label", message: `must be 1 to ${LABEL_MAX} characters` });
+      } else if (typeof label === "string" && LONE_SURROGATE.test(label)) {
+        problems.push({ path: "source.label", message: ILL_FORMED });
       }
       source = { kind: kind as SourceKind, ...(typeof label === "string" ? { label } : {}) };
     }

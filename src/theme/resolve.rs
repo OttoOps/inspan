@@ -145,9 +145,14 @@ pub struct Rejected {
     pub refusals: Vec<Refusal>,
 }
 
-pub fn check_theme(id: &str, raw: &Value, builtin_ids: &[&str]) -> Result<CheckedTheme, Rejected> {
+pub fn check_theme(
+    id: &str,
+    raw: &Value,
+    lone_surrogates: &[String],
+    builtin_ids: &[&str],
+) -> Result<CheckedTheme, Rejected> {
     let id_problem = validate_theme_id(id, builtin_ids);
-    match (id_problem, validate_theme_file(raw)) {
+    match (id_problem, validate_theme_file(raw, lone_surrogates)) {
         (None, Ok(file)) => {
             let theme = resolve_theme(&file);
             let refusals = refusals(&theme);

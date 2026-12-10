@@ -56,6 +56,11 @@ const CASES: [string, unknown][] = [
   ["seeded", { ...theme("#0e141b", "#4ea1e8"), name: "\u{1f600}".repeat(24) }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\u{1f600}".repeat(25) }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), name: 7 }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "Harbor \ud800" }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\udc00Harbor" }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\ude00\ud83d" }],
+  ["seeded", { ...theme("#0e141b", "#4ea1e8"), name: "Harbor \ud83d\ude00 \\ud800" }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\ud800".repeat(49) }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), appearance: "dim" }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), appearance: "light" }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), canvas: "rgb(10, 20%, 30)" }],
@@ -75,6 +80,8 @@ const CASES: [string, unknown][] = [
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "unknown", label: "", url: "x" } }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "ai", label: "y".repeat(121) } }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "ai", label: null } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "vscode", label: "Harbor \udbff" } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\ud800", source: { kind: "ai\ud800", label: "\udfff" }, canvas: "#000\ud800" }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: "ai" }],
 ];
 

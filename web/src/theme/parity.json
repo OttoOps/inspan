@@ -9926,6 +9926,107 @@
    "kind": "schema",
    "raw": {
     "version": 1,
+    "name": "Harbor \ud800",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8"
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "name",
+      "message": "has a broken character (an unpaired surrogate)"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "\udc00Harbor",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8"
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "name",
+      "message": "has a broken character (an unpaired surrogate)"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "\ude00\ud83d",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8"
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "name",
+      "message": "has a broken character (an unpaired surrogate)"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "seeded",
+   "raw": {
+    "version": 1,
+    "name": "Harbor 😀 \\ud800",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8"
+   },
+   "check": {
+    "ok": true,
+    "file": {
+     "version": 1,
+     "name": "Harbor 😀 \\ud800",
+     "appearance": "dark",
+     "canvas": "#0e141b",
+     "accent": "#4ea1e8"
+    },
+    "cssSha256": "1678c5070963bc5e2e271cfa6f89ddcf8dee26b036ee27b9dad09c433b88bfd9"
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800\ud800",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8"
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "name",
+      "message": "must be 1 to 48 characters"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
     "name": "Parity",
     "appearance": "dim",
     "canvas": "#0e141b",
@@ -10380,6 +10481,66 @@
      {
       "path": "source.label",
       "message": "must be 1 to 120 characters"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "vscode",
+     "label": "Harbor \udbff"
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.label",
+      "message": "has a broken character (an unpaired surrogate)"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "\ud800",
+    "appearance": "dark",
+    "canvas": "#000\ud800",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "ai\ud800",
+     "label": "\udfff"
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "name",
+      "message": "has a broken character (an unpaired surrogate)"
+     },
+     {
+      "path": "canvas",
+      "message": "must be a hex or rgb() color"
+     },
+     {
+      "path": "source.kind",
+      "message": "must be one of custom, board, vscode, openvsx, base16, base24, t3-code, ai"
+     },
+     {
+      "path": "source.label",
+      "message": "has a broken character (an unpaired surrogate)"
      }
     ],
     "refusals": []

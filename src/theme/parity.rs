@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::builtins::{BUILTIN_IDS, BUILTIN_THEMES};
+use super::lossy::from_slice;
 use super::resolve::{CheckedTheme, Rejected, check_theme};
 use super::theme_css;
 
@@ -29,13 +30,21 @@ fn check_json(check: &Result<CheckedTheme, Rejected>) -> Value {
     }
 }
 
-fn fixture() -> Value {
-    serde_json::from_str(FIXTURE).unwrap()
+fn fixture() -> (Value, Vec<String>) {
+    let decoded = from_slice(FIXTURE.as_bytes(), |p| p.starts_with("/cases/")).unwrap();
+    (decoded.value, decoded.lone_surrogates)
+}
+
+fn lone_under(lone: &[String], prefix: &str) -> Vec<String> {
+    lone.iter()
+        .filter_map(|p| p.strip_prefix(prefix).filter(|rest| rest.starts_with('/')))
+        .map(str::to_string)
+        .collect()
 }
 
 #[test]
 fn built_in_themes_match_the_board() {
-    let want = fixture();
+    let (want, _) = fixture();
     let want = want["builtins"].as_array().unwrap();
     assert_eq!(want.len(), BUILTIN_THEMES.len());
     for (w, have) in want.iter().zip(BUILTIN_THEMES.iter()) {
@@ -47,11 +56,11 @@ fn built_in_themes_match_the_board() {
 
 #[test]
 fn theme_ids_follow_the_board_validator() {
-    let f = fixture();
+    let (f, _) = fixture();
     let raw = json!({"version": 1, "name": "Parity", "appearance": "dark", "canvas": "#0e141b", "accent": "#4ea1e8"});
     for case in f["ids"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
-        let have = match check_theme(id, &raw, &BUILTIN_IDS) {
+        let have = match check_theme(id, &raw, &[], &BUILTIN_IDS) {
             Ok(_) => json!({"id": id, "ok": true, "problems": []}),
             Err(Rejected { problems, .. }) => json!({"id": id, "ok": false, "problems": problems}),
         };
@@ -61,10 +70,10 @@ fn theme_ids_follow_the_board_validator() {
 
 #[test]
 fn theme_checks_match_the_board_case_for_case() {
-    let f = fixture();
+    let (f, lone) = fixture();
     let mut wrong = Vec::new();
-    for case in f["cases"].as_array().unwrap() {
-        let check = check_theme("parity", &case["raw"], &BUILTIN_IDS);
+    for (i, case) in f["cases"].as_array().unwrap().iter().enumerate() {
+        let check = check_theme("parity", &case["raw"], &lone_under(&lone, &format!("/cases/{i}/raw")), &BUILTIN_IDS);
         let have = norm(&check_json(&check));
         if have != norm(&case["check"]) {
             let css = match &check {

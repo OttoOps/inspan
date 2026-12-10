@@ -242,6 +242,29 @@ async fn theme_routes_refuse_built_ins_and_failing_overrides() {
         .await
         .unwrap();
     assert_eq!(garbled.status(), 400);
+    let ill_formed = [
+        (r#""name": "Harbor \ud800""#, "name"),
+        (r#""name": "x", "source": {"kind": "vscode", "label": "\udc00Harbor"}"#, "source.label"),
+    ];
+    for (fields, path) in ill_formed {
+        let body =
+            format!(r##"{{"version": 1, "appearance": "dark", "canvas": "#0e141b", "accent": "#4ea1e8", {fields}}}"##);
+        let r = s
+            .http
+            .put(format!("{}/api/board/themes/ok", s.base))
+            .header("Origin", &s.base)
+            .header("X-Inspan-CSRF", &csrf)
+            .header("Content-Type", "application/json")
+            .body(body.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 400, "{body}");
+        let r: Value = r.json().await.unwrap();
+        let message = "has a broken character (an unpaired surrogate)";
+        assert_eq!(r["problems"], json!([{"path": path, "message": message}]), "{body}: {r}");
+        assert_eq!(r["error"], json!(format!("{path}: {message}")), "{body}: {r}");
+    }
     let huge = json!({"version": 1, "name": "x", "pad": "x".repeat(40 * 1024)});
     assert_eq!(theme(&s, Method::PUT, "huge", Some(huge), Some(&csrf)).await.0, 413);
 
