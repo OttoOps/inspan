@@ -280,8 +280,8 @@ export interface SettingsApi {
   putWorkflowSlot(slot: WorkflowSlot, value: JsonValue): Promise<JsonValue>;
   clearWorkflowSlot(slot: WorkflowSlot): Promise<JsonValue>;
   startUpdate(): Promise<UpdateStarted>;
-  putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number): Promise<JsonValue>;
-  clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number): Promise<JsonValue>;
+  putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
+  clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
 }
 
 export interface VoiceApi {
@@ -1065,8 +1065,8 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       putWorkflowSlot: (slot, value) => owner(() => options.api.putWorkflowSlot(slot, value)),
       clearWorkflowSlot: (slot) => owner(() => options.api.clearWorkflowSlot(slot)),
       startUpdate: () => owner(() => options.api.startUpdate()),
-      putRepoOverride: (slot, repo, value, rev) => owner(() => options.api.putRepoOverride(slot, repo, value, rev)),
-      clearRepoOverride: (slot, repo, rev) => owner(() => options.api.clearRepoOverride(slot, repo, rev)),
+      putRepoOverride: (slot, repo, value, rev, session) => owner(() => options.api.putRepoOverride(slot, repo, value, rev, session)),
+      clearRepoOverride: (slot, repo, rev, session) => owner(() => options.api.clearRepoOverride(slot, repo, rev, session)),
     },
     layoutClient: options.layouts,
   };

@@ -184,7 +184,7 @@ test("adds a per-repo override from Settings > Workflow", async ({ page, isMobil
   await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/repos/passes")).toEqual({
     method: "PUT",
     path: "/api/settings/workflow/repos/passes",
-    body: { repo: "acme/gadgets", value: ["sol-loop"], rev: 4 },
+    body: { repo: "acme/gadgets", value: ["sol-loop"], rev: 4, session: "s1" },
   });
   await expect(passes.getByText("Saved the passes override for acme/gadgets.")).toBeVisible();
 });

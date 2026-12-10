@@ -6797,7 +6797,18 @@ impl Wf {
         text.push('\n');
         crate::skills::write_atomic(&path, text.as_bytes())?;
         self.models_rev.fetch_add(1, Ordering::AcqRel);
+        *self.workflow_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(workflow_digest(Some(text.as_bytes())));
         Ok(true)
+    }
+
+    pub(crate) fn sync_workflow_rev_locked(&self) {
+        let Ok(folders) = self.base_folders() else { return };
+        let seen = workflow_digest(std::fs::read(folders.user_config()).ok().as_deref());
+        let mut last = self.workflow_seen.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|l| *l != seen) {
+            self.models_rev.fetch_add(1, Ordering::AcqRel);
+        }
+        *last = Some(seen);
     }
 
     pub(crate) fn rename_slot_pools_locked(
@@ -6949,4 +6960,9 @@ pub fn ask_view(seq: i64, d: &Value) -> Value {
         v["answerCut"] = json!(a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3);
     }
     v
+}
+
+fn workflow_digest(bytes: Option<&[u8]>) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    bytes.map_or_else(Vec::new, |b| Sha256::digest(b).to_vec())
 }

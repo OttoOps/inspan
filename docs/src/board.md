@@ -971,7 +971,8 @@ already overrides the setting loads its value. **Save override** writes
 Review arguments) and keeps every other key. Review arguments need the
 entry's own review skill, so add a Review override for that repository first.
 Each save names the revision of the workflow config the editor opened on;
-when another save has changed the file since, nothing is written, the editor
+when the file has changed since, through another save or an edit outside the
+board, nothing is written, the editor
 says so and the page reloads, so you can check the overrides and save again.
 A delivery block that is not a plain mode (such as one that names only a
 deploy skill) opens in the JSON form, so saving it unchanged keeps it. When
@@ -3344,8 +3345,10 @@ another one; its `DELETE` drops the arguments and keeps the skill, or drops a
 it, and removing the last one removes `repos`. A `delivery` write is refused
 when it would leave any T3 project with that origin on `tag-deploy` with no
 deploy skill, or when T3 cannot list the projects to check. A `reviewer` write
-replaces a `models` value that is not an object, and its `DELETE` removes one. `rev` is the `modelsRev` the client read when it began the edit.
-When another write has moved it since, the route answers 409 and writes
+replaces a `models` value that is not an object, and its `DELETE` removes one. `rev` is the `modelsRev` the client read when it began the edit,
+and the optional `session` is the `modelsSession` it read with it. When another
+write has moved `modelsRev` since, `workflow.json` changed outside the board, or
+`session` names an earlier run of the service, the route answers 409 and writes
 nothing. A repository that is not `owner/name` or `host/path`, an unknown slot,
 a body with another key, a `PUT` with no `value`, or a value the checks refuse
 is a 400 that writes nothing. The whole-file check refuses only problems the
@@ -3384,8 +3387,8 @@ never the value.
 | `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots, `models.reviewer` and `review.args` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
 | `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check (`reviewArgs` skips the installed-skill check); keeps every other key; returns the updated view |
 | `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view. `reviewArgs` refuses it and clears through `PUT` with `args: null` |
-| `PUT /api/settings/workflow/repos/<slot>` `{repo, value, rev}` | Loopback or the Tailscale owner: set one of those slots in the user config's `repos` entry for one repository, after the same checks; 409 when `rev` is not the current `modelsRev`; returns the updated view. See [Settings API](#settings-api) |
-| `DELETE /api/settings/workflow/repos/<slot>` `{repo, rev}` | Loopback or the Tailscale owner: take that slot out of the repository's entry, removing an emptied entry; 409 when `rev` is stale; returns the updated view |
+| `PUT /api/settings/workflow/repos/<slot>` `{repo, value, rev, session}` | Loopback or the Tailscale owner: set one of those slots in the user config's `repos` entry for one repository, after the same checks; 409 when `rev` is not the current `modelsRev`; returns the updated view. See [Settings API](#settings-api) |
+| `DELETE /api/settings/workflow/repos/<slot>` `{repo, rev, session}` | Loopback or the Tailscale owner: take that slot out of the repository's entry, removing an emptied entry; 409 when `rev` is stale; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |
 | `GET /api/settings/pools` | Loopback or the Tailscale owner: `{pools}`, each pool's live member state as `wf.pools()` reports it |
 | `POST /api/update` | Loopback or the Tailscale owner: start the same update `inspan update` runs, in a process outside the service. Returns 202 `{progress}` with the `started` record, 409 `{error: "already updating", progress}` while another update holds the update lock or a board update is still starting, 503 when the service was not started by `inspan serve` or was started with `--port 0`, and 500 `{error, progress}` when the update could not be started. See [Updates](#updates) |

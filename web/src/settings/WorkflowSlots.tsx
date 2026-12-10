@@ -306,8 +306,10 @@ function ReviewArgs({ off, s, models, write, edit, save, clear }: { off: boolean
   );
 }
 
-type OvFail = { text: string; reloaded: number | null; data: WfData | null };
-type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, rev?: number | null) => Promise<OvFail | null>;
+type OvFail = { text: string; reloaded: number | null; session: string | null; data: WfData | null };
+type OvWrite = (method: "PUT" | "DELETE", slot: WorkflowSlot, repo: string, value: JsonValue, at?: { rev: number | null; session: string | null }) => Promise<OvFail | null>;
+
+const sessionOf = (data: WfData | null): string | null => (typeof data?.modelsSession === "string" ? data.modelsSession : null);
 
 interface OvEdit {
   add: boolean;
@@ -318,6 +320,7 @@ interface OvEdit {
   rowErr: RowErrors;
   busy: boolean;
   rev: number | null;
+  session: string | null;
   target: string | null;
 }
 
@@ -340,7 +343,7 @@ function ovRestore(v: OvStash | null): { ed: OvEdit | null; said: WfMsg | null }
 function seeded(data: WfData | null, add: boolean, repo: string, slot: WorkflowSlot, value?: JsonValue): OvEdit {
   const entry = userEntry(data, repo);
   const v = value !== undefined ? value : entry ? overrideValue(entry, slot) : undefined;
-  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false, rev: data?.modelsRev ?? null, target: savedKey(data, repo) };
+  return { add, repo, slot, draft: withDraft({}, slot, overrideDraft(slot, v, reviewSkillOf(entry))), msg: null, rowErr: {}, busy: false, rev: data?.modelsRev ?? null, session: sessionOf(data), target: savedKey(data, repo) };
 }
 
 function OverrideFields({ ed, skills, models, reviewSkill, edit, idp }: { ed: OvEdit; skills: string[]; models: ModelsData | null; reviewSkill: string; edit: Edit; idp: string }) {
@@ -492,13 +495,13 @@ function RepoOverrides({ slot, s, models, write }: { slot: WorkflowSlot; s: WfSt
       return;
     }
     setEd((e) => e && { ...e, busy: true, msg: { text: "Saving..." } });
-    const fail = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), cur.rev);
+    const fail = await write("PUT", cur.slot, cur.repo, payload(cur.slot, cur.draft), { rev: cur.rev, session: cur.session ?? null });
     if (fail) {
       setEd((e) => {
         if (!e) return e;
         if (fail.reloaded !== null && savedKey(fail.data, e.repo) !== e.target)
-          return { ...e, busy: false, add: true, repo: "", rev: fail.reloaded, target: null, msg: { text: `The saved override for ${e.repo} changed while you edited it. Choose the repository again.`, tone: "bad" }, rowErr: {} };
-        return { ...e, busy: false, rev: fail.reloaded ?? e.rev, msg: { text: fail.text, tone: "bad" }, rowErr: rowErrors(e.slot, fail.text) };
+          return { ...e, busy: false, add: true, repo: "", rev: fail.reloaded, session: fail.session, target: null, msg: { text: `The saved override for ${e.repo} changed while you edited it. Choose the repository again.`, tone: "bad" }, rowErr: {} };
+        return { ...e, busy: false, ...(fail.reloaded !== null ? { rev: fail.reloaded, session: fail.session } : {}), msg: { text: fail.text, tone: "bad" }, rowErr: rowErrors(e.slot, fail.text) };
       });
       return;
     }
@@ -898,12 +901,13 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     }
   };
 
-  const writeOverride: OvWrite = async (method, slot, repo, value, sent) => {
-    const rev = sent ?? st.current.data?.modelsRev;
-    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, data: null };
+  const writeOverride: OvWrite = async (method, slot, repo, value, at) => {
+    const rev = at ? at.rev : st.current.data?.modelsRev;
+    const session = at ? at.session : sessionOf(st.current.data);
+    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null };
     const seq = ++reqSeq.current;
     try {
-      const reply = method === "PUT" ? await store.settings.putRepoOverride(slot, repo, value, rev) : await store.settings.clearRepoOverride(slot, repo, rev);
+      const reply = method === "PUT" ? await store.settings.putRepoOverride(slot, repo, value, rev, session) : await store.settings.clearRepoOverride(slot, repo, rev, session);
       const d = asWorkflow(reply);
       const next = d && applySnapshot(st.current, d, seq);
       if (next) commit(next);
@@ -914,10 +918,10 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
       announce(message, true);
       if (err instanceof ApiError && err.status === 409) {
         await refresh();
-        return { text: message, reloaded: st.current.data?.modelsRev ?? null, data: st.current.data };
+        return { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data };
       }
       void refresh();
-      return { text: message, reloaded: null, data: null };
+      return { text: message, reloaded: null, session: null, data: null };
     }
   };
 
