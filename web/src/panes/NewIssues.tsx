@@ -249,6 +249,7 @@ export function NewIssues() {
   const errFrom = useRef<HTMLElement | null>(null);
   const errBack: Back = () => [errFrom.current, rowIn(pane.current), pane.current?.querySelector<HTMLElement>(".ni-flip")];
   const spot = useRef<Spot | null>(null);
+  const toward = useRef<Element | null>(null);
   const flipFocus = useRef(false);
   const arrivedFocus = useRef(false);
   const heights = useRef(new Map<string, number>());
@@ -382,6 +383,7 @@ export function NewIssues() {
     const was = spot.current;
     const a = document.activeElement;
     if (!was || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
+    if (shownEl(toward.current) && !toward.current.matches("[data-off]")) return;
     const els = [...root.querySelectorAll<HTMLElement>(".ni-row")];
     const same = els.find((r) => r.dataset.key === was.key);
     const next = same ?? els[Math.min(was.index, els.length - 1)];
@@ -438,6 +440,7 @@ export function NewIssues() {
   };
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
+    toward.current = null;
     if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
     const row = (e.target as HTMLElement).closest<HTMLElement>(".ni-row");
     const els = [...(pane.current?.querySelectorAll<HTMLElement>(".ni-row") ?? [])];
@@ -445,6 +448,7 @@ export function NewIssues() {
   };
   const untrack = (e: FocusEvent<HTMLDivElement>) => {
     const to = e.relatedTarget as Node | null;
+    toward.current = to && e.currentTarget.contains(to) ? (to as Element) : null;
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 

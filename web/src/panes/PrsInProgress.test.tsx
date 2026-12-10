@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
@@ -229,6 +230,24 @@ describe("PRs in progress pane", () => {
     await emit(boardState({ rev: 2, tree: quiet([pr(95, { verdict: "ready" })]), cards: [] }));
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
     expect(head("repo:acme/ledger")).toHaveFocus();
+  });
+
+  it("lets focus move to another row when a live update lands mid-move", async () => {
+    const tree = [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", workers: [worker("w-0", { pr: pr(95, { verdict: "ready" }) }), worker("w-1", { pr: pr(96) })] })];
+    const cards = [card({ ticket: "th-40", text: "Merge https://github.com/acme/widgets/pull/95 at d4db97c?" })];
+    const { push } = await mount({ tree, cards });
+    const from = screen.getByRole("button", { name: /^Inspect PR #95/ });
+    const to = screen.getByRole("button", { name: /^Inspect PR #96/ });
+    act(() => from.focus());
+    const landed: Element[] = [];
+    const onIn = (e: FocusEvent) => landed.push(e.target as Element);
+    const onOut = () => flushSync(() => push(boardState({ rev: 2, tree, cards })));
+    document.addEventListener("focusin", onIn, true);
+    window.addEventListener("focusout", onOut, { once: true });
+    act(() => to.focus());
+    document.removeEventListener("focusin", onIn, true);
+    expect(landed).toEqual([to]);
+    expect(to).toHaveFocus();
   });
 
   it("matches a merge card to the pull request on the same forge only", async () => {

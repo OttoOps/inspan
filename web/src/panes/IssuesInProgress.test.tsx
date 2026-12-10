@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
@@ -374,6 +375,42 @@ describe("Issues in progress pane", () => {
     await emit(boardState({ rev: 2, tree: [ticket(12)], cards: [] }));
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
     expect(head("repo:acme/widgets")).toHaveFocus();
+  });
+
+  it("lets focus move to another row when the list re-renders mid-move", async () => {
+    const { user } = await mount({ tree: [ticket(12), ticket(13)] });
+    await user.click(head("repo:acme/widgets"));
+    const from = screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" });
+    const to = screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" });
+    act(() => from.focus());
+    const list = screen.getByRole("list", { name: "Issues in progress" });
+    Object.defineProperty(list, "scrollTop", { configurable: true, value: 120 });
+    const landed: Element[] = [];
+    const onIn = (e: FocusEvent) => landed.push(e.target as Element);
+    const onOut = () => flushSync(() => list.dispatchEvent(new Event("scroll")));
+    document.addEventListener("focusin", onIn, true);
+    window.addEventListener("focusout", onOut, { once: true });
+    act(() => to.focus());
+    document.removeEventListener("focusin", onIn, true);
+    expect(landed).toEqual([to]);
+    expect(to).toHaveFocus();
+  });
+
+  it("moves focus to the group header when a live update folds the row focus is moving to", async () => {
+    const tree = [ticket(12), ticket(13)];
+    const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
+    const { push } = await mount({ tree, cards: [gate] });
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+    act(() => screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" }).focus());
+    const landed: Element[] = [];
+    const onIn = (e: FocusEvent) => landed.push(e.target as Element);
+    const onOut = () => flushSync(() => push(boardState({ rev: 2, tree, cards: [] })));
+    document.addEventListener("focusin", onIn, true);
+    window.addEventListener("focusout", onOut, { once: true });
+    act(() => screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" }).focus());
+    document.removeEventListener("focusin", onIn, true);
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
+    expect(landed[0]).toBe(head("repo:acme/widgets"));
   });
 
   describe("live updates", () => {
