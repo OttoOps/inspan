@@ -56,6 +56,30 @@ files, checked by the same rules:
 - `.inspan.json` at a repository's root, for that repository.
   `inspan setup write --repo-config` writes it.
 
+A slot set in `.inspan.json` beats the same slot in `workflow.json`, and
+the repository's `AGENTS.md` "Agent workflow" block sits between the two.
+To change a slot for one repository on your machine only, without editing
+a file that repository commits, add an entry under `repos` in
+`workflow.json`. Its key is the path of the repository's `origin` remote
+(`owner/name` on GitHub), matched ignoring case, and it takes the slot keys
+`review`, `passes`, `credentials`, `delivery`, `models`, `profiles` and
+`routes`. Such an entry beats every other layer for that repository:
+
+```json
+{
+  "version": 1,
+  "review": "review-loop",
+  "repos": {
+    "acme/widgets": { "review": { "skill": "sol-loop", "args": "rounds=2" } }
+  }
+}
+```
+
+`inspan slots` marks each value it sets `[user repo override]`, and
+`inspan doctor` checks each entry and reports problems by path, such as
+`workflow.json.repos["acme/widgets"].passes`. [ADR 0054](https://github.com/OttoOps/inspan/blob/main/docs/adr/0054-keep-per-repository-overrides-in-the-user-config.md)
+records the design.
+
 Earlier releases read `~/.config/t3-workflow/config.json` (under
 `$XDG_CONFIG_HOME` when that is set) and `.t3-workflow.json`. Each new file
 takes over from its old one the same way `config.json` does: while the new
@@ -163,10 +187,11 @@ keys carry it, beside the base slots:
 
 These keys live only in `workflow.json` and `.inspan.json` (or its legacy
 `.t3-workflow.json`); the `AGENTS.md` block has no bullets for them.
-Profiles merge across the two files by name, ignoring case, and slot by
+Profiles merge across the files by name, ignoring case, and slot by
 slot within a profile: `models` per role, `review` per field, `passes`
-whole. Routes from `.inspan.json` come before the user's, and the first
-match wins. A route may name a profile only the other file defines; one
+whole. Routes from the user's `repos` entry for the repository come first,
+then those from `.inspan.json`, then the user's, and the first match wins.
+A route may name a profile only another layer defines; one
 that names no profile is reported as a problem and ignored on its own. Keep
 the portable intent, `review.args`, `passes` and `routes`, in the
 repository's `.inspan.json`, and the machine-specific models and pools in
@@ -704,8 +729,9 @@ mark's reset time and the thread that set it. [ADR 0001](https://github.com/Otto
 records why Inspan reads limits this way.
 
 Board ticket launches and `wf.launchTicket` resolve their pool or model from
-the `models.ticket` slot first, checking repo `.inspan.json` and
-`AGENTS.md` before the user's [`workflow.json`](#the-workflow-config), and fall back to
+the `models.ticket` slot first, checking the user's `repos` entry for the
+repository, then repo `.inspan.json` and `AGENTS.md`, before the user's
+[`workflow.json`](#the-workflow-config) defaults, and fall back to
 legacy `board.pool` only when `models.ticket` is unset. `model` or `effort`
 passed to `wf.launchTicket` takes precedence over the slot and legacy board
 keys; passing `effort` alone over a mixed pool fails because members run
