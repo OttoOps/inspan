@@ -812,3 +812,84 @@ async fn a_failing_proposal_is_refused_with_each_role_pair_and_ratio() {
     assert_eq!(repair["status"], "proposed", "a listed theme that fails a newer check can still be a base: {repair}");
     assert_eq!(repair["theme"]["proposal"]["basedOn"], "legacy");
 }
+
+#[tokio::test]
+async fn a_pick_with_versions_applies_only_the_previewed_theme() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let (_, saved) = theme(&s, Method::PUT, "harbor-night", Some(harbor_night()), Some(&csrf)).await;
+    let seen = saved["theme"]["version"].as_str().unwrap().to_string();
+
+    let (code, r) = pick(&s, json!({"version": 1, "theme": "harbor-night", "versions": {"linen": "x"}})).await;
+    assert_eq!(code, 400, "{r}");
+
+    let mut edited = harbor_night();
+    edited["colors"] = json!({"surface": "#141c25"});
+    let (code, _) = theme(&s, Method::PUT, "harbor-night", Some(edited), Some(&csrf)).await;
+    assert_eq!(code, 200);
+    let (code, r) = pick(&s, json!({"version": 1, "theme": "harbor-night", "versions": {"harbor-night": seen}})).await;
+    assert_eq!(code, 412, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("changed since it was previewed"), "{r}");
+    assert_eq!(s.get("/api/board/themes").await["pick"], Value::Null);
+
+    let (code, _) = theme(&s, Method::DELETE, "harbor-night", None, Some(&csrf)).await;
+    assert_eq!(code, 200);
+    let freed = propose(&s, "mcp:agent", json!({"theme": harbor_night()})).await;
+    assert_eq!(freed["theme"]["id"], "harbor-night", "a draft takes the freed id");
+    let (code, r) = pick(&s, json!({"version": 1, "dark": "harbor-night", "versions": {"harbor-night": seen}})).await;
+    assert_eq!(code, 412, "a stale preview never picks the draft that took its id: {r}");
+
+    let fresh = freed["theme"]["version"].as_str().unwrap();
+    let (code, r) = pick(&s, json!({"version": 1, "dark": "harbor-night", "versions": {"harbor-night": fresh}})).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(r["active"]["dark"], "harbor-night");
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(v["pick"], json!({"light": null, "dark": "harbor-night"}));
+    assert_eq!(v["themes"][0]["version"], fresh, "the stored pick keeps no versions and the draft keeps its own");
+    let (code, r) = pick(&s, json!({"version": 1, "light": "harbor-night", "versions": {"harbor-night": fresh}})).await;
+    assert_eq!(code, 200, "an applied draft still matches the version it was previewed at: {r}");
+}
+
+#[tokio::test]
+async fn describing_a_change_launches_an_ask_with_the_theme_brief() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let path = "/api/board/theme/describe";
+    let body = json!({"request": "Harbor, but warmer", "basedOn": "harbor", "theme": harbor_night()});
+    let (code, r) = call(&s, Method::POST, path, Some(body.clone()), None).await;
+    assert_eq!(code, 403, "{r}");
+
+    let (code, r) = call(&s, Method::POST, path, Some(body), Some(&csrf)).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!((&r["question"], &r["status"]), (&json!("Theme: Harbor, but warmer"), &json!("running")));
+    assert!(r["id"].as_str().unwrap().starts_with('q'), "{r}");
+    let launched = s.h.fake.launched();
+    assert_eq!(launched.len(), 1);
+    assert!(r["thread"].as_str().is_some_and(|t| !t.is_empty()), "{r}");
+    let msg = launched[0]["message"].as_str().unwrap();
+    assert!(msg.contains("\n\nHarbor, but warmer\n\n"), "{msg}");
+    assert!(msg.contains("It starts from the theme \"harbor\""), "{msg}");
+    assert!(msg.contains("\"canvas\": \"#0e141b\""), "{msg}");
+    assert!(msg.contains("wf.theme.read()"), "{msg}");
+    assert!(msg.contains("wf.theme.propose({ theme: <the file>, basedOn: \"harbor\" })"), "{msg}");
+    assert!(msg.contains("Do not pick, save or delete a theme"), "{msg}");
+    assert!(!msg.contains("wf.dispatch"), "{msg}");
+
+    let plain = json!({"request": "More contrast", "basedOn": null, "theme": harbor_night()});
+    let (code, _) = call(&s, Method::POST, path, Some(plain), Some(&csrf)).await;
+    assert_eq!(code, 200);
+    let msg = s.h.fake.launched()[1]["message"].as_str().unwrap().to_string();
+    assert!(msg.contains("It starts from the board's default colors"), "{msg}");
+    assert!(msg.contains("wf.theme.propose({ theme: <the file> })"), "{msg}");
+
+    for (bad, want) in [
+        (json!({"request": "x", "basedOn": "nope", "theme": harbor_night()}), 404),
+        (json!({"request": "x", "basedOn": null, "theme": {"version": 1}}), 400),
+        (json!({"request": "  ", "basedOn": null, "theme": harbor_night()}), 400),
+        (json!({"request": "x", "theme": harbor_night(), "extra": 1}), 400),
+    ] {
+        let (code, r) = call(&s, Method::POST, path, Some(bad.clone()), Some(&csrf)).await;
+        assert_eq!(code, want, "{bad}: {r}");
+    }
+    assert_eq!(s.h.fake.launched().len(), 2);
+}

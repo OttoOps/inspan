@@ -18,7 +18,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
-use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeError, ThemeExpect};
+use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
 use crate::board_workflow::{RepoOverrideBody, RepoOverrideClearBody, StaleRev, WorkflowSlotBody};
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
@@ -1725,6 +1725,21 @@ async fn delete_board_theme(State(web): State<Web>, Path(id): Path<String>, head
     }
 }
 
+async fn describe_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: ThemeDescribeBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let file = match web.app.wf.describe_base(&b) {
+        Ok(file) => file,
+        Err(e) => return theme_failed(&web.app, e),
+    };
+    match web.app.theme_ask(&b.request, b.based_on.as_deref(), &file).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
 async fn pick_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
     match web.app.wf.pick_board_theme(&raw) {
         Ok(picked) => json_ok(StatusCode::OK, json!(picked)),
@@ -2076,6 +2091,7 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
             "/api/board/themes/{id}",
             put(put_board_theme).delete(delete_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)),
         )
+        .route("/api/board/theme/describe", post(describe_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
         .route("/api/board/theme", put(pick_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
         .route("/api/board/theme.css", get(app::theme_css))
         .route("/api/board/themes/openvsx/search", get(openvsx_search))

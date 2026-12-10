@@ -17,6 +17,7 @@ use crate::sandbox::{self, Host, Limits, NoHost, Run};
 use crate::store::Store;
 use crate::t3::{BoxFut, T3Client};
 use crate::tailscale::{TailscaleCli, TailscaleRunner};
+use crate::theme::schema::ThemeFile;
 use crate::upstream::{T3_NAMESPACE, UpstreamManager, qualified, redact_json, split_qualified};
 use crate::wf::{LAST_PASS, Wf, join_target};
 use crate::{js, truncate};
@@ -593,6 +594,23 @@ impl App {
         self.wf
             .detached("ask", move |_| async move {
                 let v = app.wf.ask_inline(&question).await?;
+                app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
+                Ok(v)
+            })
+            .await
+    }
+
+    pub async fn theme_ask(
+        self: &Arc<Self>,
+        request: &str,
+        based_on: Option<&str>,
+        file: &ThemeFile,
+    ) -> anyhow::Result<Value> {
+        let (app, request, based_on, file) =
+            (self.clone(), request.to_string(), based_on.map(str::to_string), file.clone());
+        self.wf
+            .detached("theme ask", move |_| async move {
+                let v = app.wf.theme_ask_inline(&request, based_on.as_deref(), &file).await?;
                 app.spawn_ask_poll(v["seq"].as_i64().unwrap_or_default());
                 Ok(v)
             })
