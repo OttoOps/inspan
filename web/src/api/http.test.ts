@@ -115,6 +115,12 @@ describe("createHttpClient", () => {
     await expect(http.get("/api/state")).rejects.toMatchObject({ kind: "network", status: 0 });
   });
 
+  it("reports a reply cut off mid-body as a network error", async () => {
+    const res = { ok: true, status: 202, text: () => Promise.reject(new TypeError("network error")) } as unknown as Response;
+    const http = createHttpClient({ csrf: "tok", loopback: true, fetch: async () => res });
+    await expect(http.request("POST", "/api/update", { body: {} })).rejects.toMatchObject({ kind: "network", status: 0 });
+  });
+
   it("passes an abort through untouched", async () => {
     const f = fakeFetch(() => ({ throws: new DOMException("aborted", "AbortError") }));
     const http = createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch });

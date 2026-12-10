@@ -58,7 +58,13 @@ export function createHttpClient(options: HttpClientOptions): HttpClient {
       throw new ApiError("network", "The board could not reach inspan.", 0, null);
     }
 
-    const text = await res.text();
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (e) {
+      if (isAbort(e)) throw e;
+      throw new ApiError("network", "The board could not reach inspan.", 0, null);
+    }
     let data: unknown = null;
     let parsed = true;
     if (text) {
