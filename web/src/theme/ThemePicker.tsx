@@ -171,6 +171,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   }
   const editingNow = useRef<Editing | null>(null);
   editingNow.current = editing;
+  const editorBusy = useRef(false);
   const [library, setLibrary] = useState<readonly StoredTheme[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
@@ -345,6 +346,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
   );
 
   const repaintFromBoard = useCallback(async () => {
+    if (inflight.current > 0) return;
     const seen = writes.current;
     try {
       const fresh = await themes.list();
@@ -438,10 +440,12 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     async (deleted: ThemeDeleted, file: ThemeFile, session: Editing) => {
       writes.current += 1;
       setLibrary((lib) => (lib ? lib.filter((t) => t.id !== deleted.deleted) : lib));
-      if (editingNow.current !== session) return void repaintFromBoard();
-      setEditing(null);
-      close(true);
-      const paintError = await paintSaved(deleted);
+      const mine = editingNow.current === session;
+      if (mine) {
+        setEditing(null);
+        close(true);
+      }
+      const paintError = mine ? await paintSaved(deleted) : (void repaintFromBoard(), null);
       const undo = { choice: null, restore: { id: deleted.deleted, file, guard: { create: true as const } } };
       if (paintError) showToast({ text: `Deleted ${file.name}, but ${paintError}. Reload the page to see the board's theme.`, undo, fail: true });
       else showToast({ text: `Deleted ${file.name}.`, undo, fail: false });
@@ -567,7 +571,7 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
         onMouseDown={(e) => {
           if (open) e.preventDefault();
         }}
-        onClick={() => (open ? close(true) : onOpenChange(true))}
+        onClick={() => (!open ? onOpenChange(true) : editorBusy.current ? undefined : close(true))}
       />
       {open && editing ? (
         <ThemeEditor
@@ -579,6 +583,9 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
           onCancel={cancelEdit}
           onSaved={(saved) => void editorSaved(saved, editing)}
           onDeleted={(deleted, file) => void editorDeleted(deleted, file, editing)}
+          onBusy={(b) => {
+            editorBusy.current = b;
+          }}
         />
       ) : open ? (
         <div
