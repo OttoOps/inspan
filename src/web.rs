@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Extension, Path, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -32,6 +32,7 @@ use crate::launch_line::{self, LaunchLine};
 use crate::pairing::{self, CookieExtract};
 use crate::server::{RequestKind, SingleHeader, classify_request, is_own_loopback_host_str, single_header};
 use crate::settings::SettingsBody;
+use crate::theme::openvsx::{INSTALL_BODY_MAX as OPENVSX_BODY_LIMIT, OpenVsxError, OpenVsxInstallBody};
 
 mod app;
 mod voice;
@@ -1722,6 +1723,51 @@ async fn pick_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
     }
 }
 
+fn openvsx_failed(e: OpenVsxError) -> Response {
+    let status = match e {
+        OpenVsxError::Invalid(_) => StatusCode::BAD_REQUEST,
+        OpenVsxError::Missing(_) => StatusCode::NOT_FOUND,
+        OpenVsxError::Refused(_) => StatusCode::UNPROCESSABLE_ENTITY,
+        OpenVsxError::Upstream(_) => StatusCode::BAD_GATEWAY,
+        OpenVsxError::Timeout(_) => StatusCode::GATEWAY_TIMEOUT,
+    };
+    error(status, e.to_string())
+}
+
+async fn openvsx_search(State(web): State<Web>, headers: HeaderMap, RawQuery(raw): RawQuery) -> Response {
+    if let Some(refused) = web.check_csrf(&headers) {
+        return refused;
+    }
+    let mut query = String::new();
+    let mut offset = 0;
+    let parsed = reqwest::Url::parse(&format!("http://q/?{}", raw.unwrap_or_default()));
+    for (k, v) in parsed.iter().flat_map(|u| u.query_pairs().into_owned().collect::<Vec<_>>()) {
+        match k.as_str() {
+            "q" => query = v,
+            "offset" => match v.parse() {
+                Ok(n) => offset = n,
+                Err(_) => return error(StatusCode::BAD_REQUEST, format!("offset {v:?} is not a number")),
+            },
+            _ => {}
+        }
+    }
+    match web.app.openvsx.search(&query, offset).await {
+        Ok(found) => json_ok(StatusCode::OK, json!(found)),
+        Err(e) => openvsx_failed(e),
+    }
+}
+
+async fn openvsx_install(State(web): State<Web>, raw: Bytes) -> Response {
+    let wanted: OpenVsxInstallBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.openvsx.install(wanted).await {
+        Ok(installed) => json_ok(StatusCode::OK, json!(installed)),
+        Err(e) => openvsx_failed(e),
+    }
+}
+
 async fn get_models(State(web): State<Web>) -> Response {
     match web.app.wf.models_view().await {
         Ok(v) => json_ok(StatusCode::OK, v),
@@ -1951,6 +1997,11 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         )
         .route("/api/board/theme", put(pick_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
         .route("/api/board/theme.css", get(app::theme_css))
+        .route("/api/board/themes/openvsx/search", get(openvsx_search))
+        .route(
+            "/api/board/themes/openvsx/install",
+            post(openvsx_install).layer(DefaultBodyLimit::max(OPENVSX_BODY_LIMIT)),
+        )
         .route("/api/voice/status", get(voice::status))
         .route("/api/voice/stream-ticket", post(voice::stream_ticket))
         .route("/api/voice/stream", get(voice::stream))

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fakeFetch, headersOf } from "../test/fixtures";
 import { CSRF_HEADER } from "./csrf";
 import { createHttpClient } from "./http";
-import { createThemeClient } from "./themes";
+import { createOpenVsxClient, createThemeClient } from "./themes";
 
 function client(reply: Parameters<typeof fakeFetch>[0]) {
   const f = fakeFetch(reply);
@@ -60,5 +60,37 @@ describe("theme client", () => {
     const { themes, calls } = client(() => ({ status: 200, body: { deleted: "night", active: { light: null, dark: null }, rev: null } }));
     await themes.remove("night");
     expect([calls[0]?.url, calls[0]?.init.method]).toEqual(["/api/board/themes/night", "DELETE"]);
+  });
+});
+
+describe("Open VSX client", () => {
+  const openVsx = (reply: Parameters<typeof fakeFetch>[0]) => {
+    const f = fakeFetch(reply);
+    return { ovsx: createOpenVsxClient(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch })), calls: f.calls };
+  };
+
+  it("searches through the board with the query and offset only", async () => {
+    const { ovsx, calls } = openVsx(() => ({ status: 200, body: { query: "night owl", offset: 16, nextOffset: null, results: [] } }));
+    await ovsx.search("night owl & co", { offset: 16 });
+    await ovsx.search("");
+    expect(calls.map((c) => [c.url, c.init.method, headersOf(c)[CSRF_HEADER]])).toEqual([
+      ["/api/board/themes/openvsx/search?q=night+owl+%26+co&offset=16", "GET", "tok"],
+      ["/api/board/themes/openvsx/search?q=", "GET", "tok"],
+    ]);
+  });
+
+  it("installs by namespace, name and version, with the CSRF token and nothing else", async () => {
+    const { ovsx, calls } = openVsx(() => ({ status: 200, body: { namespace: "acme", name: "night", version: "1.0.0", themes: [] } }));
+    const extra = { namespace: "acme", name: "night", version: "1.0.0", url: "https://evil.example/x.vsix" };
+    await ovsx.install(extra);
+    expect(calls[0]?.url).toBe("/api/board/themes/openvsx/install");
+    expect(calls[0]?.init.method).toBe("POST");
+    expect(headersOf(calls[0])[CSRF_HEADER]).toBe("tok");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ namespace: "acme", name: "night", version: "1.0.0" });
+  });
+
+  it("passes a refusal through with its message", async () => {
+    const { ovsx } = openVsx(() => ({ status: 422, body: { error: "the extension's license \"GPL-3.0\" is not on the allowlist" } }));
+    await expect(ovsx.install({ namespace: "acme", name: "gpl", version: "1.0.0" })).rejects.toMatchObject({ status: 422, message: expect.stringContaining("GPL-3.0") });
   });
 });

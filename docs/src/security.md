@@ -123,7 +123,7 @@ input and changes nothing.
   board request must satisfy all of the following on both read routes (`/`,
   `/manifest.webmanifest`, `/icon.svg`, `/icon-192.png`, `/icon-512.png`,
   `/pcm-worklet.js`, `/api/state`, `/api/events`, `/api/msg/*`, `/api/contexts`,
-  `/api/board/layouts`, `/api/board/themes`, `/api/board/theme.css`, `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
+  `/api/board/layouts`, `/api/board/themes`, `/api/board/theme.css`, `/api/board/themes/openvsx/search`, `/api/new-issues`, `/api/flow`, `/api/usage-stats`, `/api/voice/status`,
   `/api/voice/stream`) and mutating routes:
   - `X-Forwarded-Proto`, when present, must be `https`.
   - `Host` must match the configured `origin`, or `Host` must be the service's
@@ -225,6 +225,64 @@ login. It sends one fixed read query, with each tracked pull request's owner,
 name and number as GraphQL variables, and the same two fixed mutations, only
 for a pull request someone approved through `wf.merge` and only at the head
 they approved.
+
+## Open VSX
+
+The board imports color themes from [Open VSX](https://open-vsx.org) through
+two routes, `GET /api/board/themes/openvsx/search` and
+`POST /api/board/themes/openvsx/install`, because the page's CSP keeps it to its
+own origin. They sit behind the same board guard as every other board route:
+remote requests need `board.remote` and a session, and the install needs
+`X-Inspan-CSRF`. The search needs `X-Inspan-CSRF` too, though it is a GET, so a
+page elsewhere cannot make the service search: a search without the token is
+refused with 403 before any request leaves. The service connects to Open VSX only while someone searches or
+installs, and
+[ADR 0049](https://github.com/OttoOps/inspan/blob/main/docs/adr/0049-adopt-a-role-based-theme-model.md)
+records the design.
+
+- **Fixed hosts.** Every URL starts at `https://open-vsx.org` and is built from
+  a namespace, name and version the service checked, so the page never supplies
+  a URL. The service follows redirects itself, at most 5, and only to
+  `https://openvsx.eclipsecontent.org` on the default port, with no user name.
+  It checks every hop before connecting, so a redirect anywhere else ends the
+  request with no connection to that host. The client ignores proxy settings
+  such as `HTTPS_PROXY`, so it connects only to `open-vsx.org` and
+  `openvsx.eclipsecontent.org`.
+- **Deadlines.** Each request has 10 seconds, the VSIX download 60, a whole
+  search 25 and a whole install 120.
+- **Size caps.** Each body is counted while it streams and dropped once it
+  passes its cap: 512 KiB for search results, 256 KiB for an extension's detail
+  or manifest, 256 bytes for a checksum, 128 KiB for an icon and 20 MiB for a
+  VSIX.
+- **Licenses.** An extension's license must be exactly one of `0BSD`,
+  `Apache-2.0`, `BSD-2-Clause`, `BSD-3-Clause`, `CC0-1.0`, `ISC`, `MIT`,
+  `MPL-2.0` or `Unlicense`. An install fetches the detail again rather than
+  trusting the search, and the detail's license, the fetched manifest's and the
+  one packaged in the VSIX must all match.
+- **Integrity.** The VSIX must match the SHA-256 that Open VSX lists for it, and
+  its packaged `package.json` must name the same publisher, name and version.
+  The checksum comes from the same host, so it shows the file arrived whole,
+  not who made it.
+- **The VSIX reader.** The service reads the ZIP in memory with the `zip` crate
+  and a pure-Rust inflate, and never writes it to disk. It refuses an archive
+  of more than 5,000 entries, more than 100 MiB unpacked, or with an entry that
+  unpacks to more than 200 times its packed size. It reads only the manifest,
+  `package.nls.json` and the theme files, each at most 256 KiB declared and
+  actually unpacked, and at most 320 files in all. Theme paths and `include`
+  paths must stay inside `extension/`, and includes nest at most 8 deep with no
+  cycle. An extension may contribute at most 40 themes, and one bad theme
+  refuses the whole extension. TextMate (`.tmTheme`) themes are refused.
+- **What the page gets.** Each theme reaches the page as its label, its
+  `uiTheme` and its hex colors under the keys the page's importer reads, with
+  no token colors or other fields. Icons are `data:` URLs, and only PNG, JPEG
+  or WebP by their leading bytes; an SVG icon is dropped.
+  An install also refuses an extension when a theme has no opaque
+  `editor.background` or `editorPane.background`, which the page needs for the
+  canvas.
+
+At most 2 installs run at once, each from its first request to its answer, ZIP
+reading included. Nothing an install returns is stored until the
+page saves a theme through `PUT /api/board/themes/{id}`, which checks it again.
 
 ## The T3 token
 

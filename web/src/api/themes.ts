@@ -3,6 +3,9 @@ import { checkTheme } from "../theme/resolve";
 import { MODE_IDS } from "../theme/schema";
 import { ApiError } from "./errors";
 import type { BoardThemes } from "./generated/BoardThemes";
+import type { OpenVsxInstall } from "./generated/OpenVsxInstall";
+import type { OpenVsxInstallBody } from "./generated/OpenVsxInstallBody";
+import type { OpenVsxSearch } from "./generated/OpenVsxSearch";
 import type { ThemeDeleted } from "./generated/ThemeDeleted";
 import type { ThemePickBody } from "./generated/ThemePickBody";
 import type { ThemePicked } from "./generated/ThemePicked";
@@ -49,6 +52,26 @@ export function createThemeClient(http: HttpClient): ThemeClient {
     pick(choice) {
       const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice };
       return http.request<ThemePicked>("PUT", "/api/board/theme", { body });
+    },
+  };
+}
+
+export interface OpenVsxClient {
+  search(query: string, options?: { offset?: number; signal?: AbortSignal }): Promise<OpenVsxSearch>;
+  install(extension: OpenVsxInstallBody, options?: { signal?: AbortSignal }): Promise<OpenVsxInstall>;
+}
+
+export function createOpenVsxClient(http: HttpClient): OpenVsxClient {
+  return {
+    search(query, { offset = 0, signal } = {}) {
+      const params = new URLSearchParams({ q: query });
+      if (offset > 0) params.set("offset", String(offset));
+      return http.get<OpenVsxSearch>(`/api/board/themes/openvsx/search?${params.toString()}`, signal ? { signal, csrf: true } : { csrf: true });
+    },
+
+    install({ namespace, name, version }, { signal } = {}) {
+      const body: OpenVsxInstallBody = { namespace, name, version };
+      return http.request<OpenVsxInstall>("POST", "/api/board/themes/openvsx/install", signal ? { body, signal } : { body });
     },
   };
 }

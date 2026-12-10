@@ -89,6 +89,14 @@ describe("createHttpClient", () => {
     await expect(http.request("POST", "/api/x", { body: {} })).rejects.toMatchObject({ kind: "http" });
   });
 
+  it("names a refused CSRF token on a remote read that carries it, without an auth refusal", async () => {
+    const onAuthFailure = vi.fn();
+    const f = fakeFetch(() => ({ status: 403, body: { error: "missing or wrong X-Inspan-CSRF token; reload the board" } }));
+    const http = createHttpClient({ csrf: "old", loopback: false, fetch: f.fetch, onAuthFailure });
+    await expect(http.get("/api/board/themes/openvsx/search?q=x", { csrf: true })).rejects.toMatchObject({ kind: "csrf", status: 403 });
+    expect(onAuthFailure).not.toHaveBeenCalled();
+  });
+
   it("treats a remote 403 mutation carrying auth details as an auth refusal", async () => {
     const f = fakeFetch(() => ({ status: 403, body: { error: "no", auth: { kind: "tailscale" } } }));
     const http = createHttpClient({ csrf: "tok", loopback: false, fetch: f.fetch });
