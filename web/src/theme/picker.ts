@@ -16,6 +16,8 @@ export interface ThemeEntry {
   detail: string;
   group: EntryGroup;
   theme: ResolvedTheme;
+  baseName: string;
+  file?: ThemeFile;
 }
 
 export const DEFAULT_KEY = "default";
@@ -26,16 +28,18 @@ export function entryKey(id: string | null): string {
 
 function libraryEntry(stored: StoredTheme): ThemeEntry | null {
   try {
-    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(stored.file as ThemeFile) };
+    const file = stored.file as ThemeFile;
+    return { key: entryKey(stored.id), id: stored.id, name: stored.name, detail: "", group: "library", theme: resolveTheme(file), baseName: stored.name, file };
   } catch {
     return null;
   }
 }
 
 export function themeEntries(skin: Skin, library: readonly StoredTheme[]): ThemeEntry[] {
+  const base = skinTheme(skin);
   return [
-    { key: DEFAULT_KEY, id: null, name: "Default", detail: SKIN_WORD[skin], group: "default", theme: skinTheme(skin).theme },
-    ...BUILTIN_THEMES.map((t) => ({ key: entryKey(t.id), id: t.id, name: t.name, detail: "", group: "builtin" as const, theme: t.theme })),
+    { key: DEFAULT_KEY, id: null, name: "Default", detail: SKIN_WORD[skin], group: "default", theme: base.theme, baseName: base.name, ...(base.file ? { file: base.file } : {}) },
+    ...BUILTIN_THEMES.map((t) => ({ key: entryKey(t.id), id: t.id, name: t.name, detail: "", group: "builtin" as const, theme: t.theme, baseName: t.name, ...(t.file ? { file: t.file } : {}) })),
     ...library.map(libraryEntry).filter((e): e is ThemeEntry => e !== null),
   ];
 }
@@ -68,9 +72,9 @@ export function currentModes(active: ActiveTheme, key: string): Mode[] {
   return MODES.filter((mode) => currentKey(active, mode === "dark") === key);
 }
 
-export function choiceFor(entry: ThemeEntry, target: PickTarget): ThemeChoice {
-  if (target === "both") return { theme: entry.id };
-  return target === "light" ? { light: entry.id } : { dark: entry.id };
+export function choiceFor(id: string | null, target: PickTarget): ThemeChoice {
+  if (target === "both") return { theme: id };
+  return target === "light" ? { light: id } : { dark: id };
 }
 
 export function pickWord(target: PickTarget): string {

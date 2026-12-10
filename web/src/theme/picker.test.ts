@@ -59,10 +59,10 @@ describe("theme picks", () => {
   it("picks one theme for both modes, or names only the mode being picked", () => {
     const [def, ...rest] = themeEntries("workspace", [NIGHT]);
     const night = rest.at(-1)!;
-    expect(choiceFor(night, "both")).toEqual({ theme: "quay-night" });
-    expect(choiceFor(def!, "both")).toEqual({ theme: null });
-    expect(choiceFor(night, "light")).toEqual({ light: "quay-night" });
-    expect(choiceFor(def!, "dark")).toEqual({ dark: null });
+    expect(choiceFor(night.id, "both")).toEqual({ theme: "quay-night" });
+    expect(choiceFor(def!.id, "both")).toEqual({ theme: null });
+    expect(choiceFor(night.id, "light")).toEqual({ light: "quay-night" });
+    expect(choiceFor(def!.id, "dark")).toEqual({ dark: null });
   });
 
   it("words the toast by the modes it changed", () => {

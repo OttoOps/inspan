@@ -53,7 +53,7 @@ function cleanName(raw: string, notes: string[]): string {
   return cut(flat, NAME_MAX);
 }
 
-function slug(name: string): string {
+function slug(name: string, fallback: string): string {
   const base = name
     .normalize("NFKD")
     .toLowerCase()
@@ -61,12 +61,12 @@ function slug(name: string): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48)
     .replace(/-+$/, "");
-  return base.length > 0 ? base : "imported-theme";
+  return base.length > 0 ? base : fallback;
 }
 
-function freeId(name: string, builtinIds: readonly string[], taken: readonly string[]): string {
+export function freeId(name: string, builtinIds: readonly string[], taken: readonly string[], fallback = "imported-theme"): string {
   const used = new Set([...MODE_IDS, ...builtinIds, ...taken]);
-  const base = slug(name);
+  const base = slug(name, fallback);
   if (!used.has(base)) return base;
   for (let n = 2; ; n++) {
     const tail = `-${n}`;
