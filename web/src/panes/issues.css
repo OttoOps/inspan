@@ -168,7 +168,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   color: var(--fg-2); font-size: 12.5px; line-height: 18px;
 }
 .ix-chip { flex: none; padding: 0 5px; border-radius: var(--r-sm); background: var(--code-bg); color: var(--fg-2); font: 500 11px/16px var(--mono); white-space: nowrap; }
-.ix-watch { color: var(--blue-text); }
+.ix-watch { background: linear-gradient(var(--blue-bg), var(--blue-bg)), var(--surface); box-shadow: inset 0 0 0 1px var(--blue-bd); color: var(--blue-text); }
 .ix-needs { color: var(--need); text-decoration-color: currentColor; }
 .ix-needs[data-tone="fail"] { color: var(--fail); }
 .ix-needs[data-tone="report"] { color: var(--accent); }
