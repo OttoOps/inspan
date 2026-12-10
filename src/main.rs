@@ -1864,6 +1864,9 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
             if operation != "get" || !github_app::agent_session() {
                 return Ok(ExitCode::SUCCESS);
             }
+            if let Some(note) = github_app::ignored_opt_out() {
+                eprintln!("{note}");
+            }
             let request = github_app::CredentialRequest::parse(&String::from_utf8_lossy(&input));
             let answer = match read {
                 Err(e) => Err(format!("reading git's request: {e}")),

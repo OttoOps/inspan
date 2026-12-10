@@ -263,7 +263,7 @@ impl GitHub for GhCli {
             let scope = call_scope(&variables);
             let body = serde_json::to_vec(&json!({"query": query, "variables": variables}))?;
             let mut cmd = tokio::process::Command::new(&self.program);
-            cmd.env(crate::github_app::OPT_OUT_ENV, "off");
+            cmd.env_remove(crate::github_app::THREAD_ENV);
             if let Some(scope) = scope
                 && let Some(token) = call_token(&scope, || self.identity.token(&scope)).await
             {

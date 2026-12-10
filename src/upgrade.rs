@@ -164,7 +164,7 @@ async fn quiet(cmd: &str, args: &[&str]) -> Option<std::process::Output> {
 
 async fn gh_like(cmd: &str, args: &[&str], token: Option<&Secret>) -> Option<std::process::Output> {
     let mut command = tokio::process::Command::new(cmd);
-    command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1").env(crate::github_app::OPT_OUT_ENV, "off");
+    command.args(args).stdin(Stdio::null()).env("GH_PROMPT_DISABLED", "1").env_remove(crate::github_app::THREAD_ENV);
     if let Some(token) = token {
         command.env("GH_TOKEN", token.expose());
     }
