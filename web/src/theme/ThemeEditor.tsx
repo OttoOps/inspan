@@ -131,6 +131,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   const titleId = `${uid}-title`;
   const nameRef = useRef<HTMLInputElement>(null);
   const issuesRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const check = useMemo(() => checkDraft(file), [file]);
   const values = modeValues(file, mode);
   const palette = check.theme?.[mode] ?? null;
@@ -155,6 +156,8 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      const other = e.target instanceof Element ? e.target.closest('dialog, [role="dialog"]') : null;
+      if (other && other !== rootRef.current) return;
       e.preventDefault();
       e.stopPropagation();
       if (busy === null) onCancel();
@@ -213,7 +216,8 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
       return await themes.save(newThemeId(draft.name, BUILTIN_IDS, takenIds), draft, { create: true });
     } catch (e) {
       if (!isApiError(e) || e.status !== 412) throw e;
-      const taken = (await themes.list()).themes.map((t) => t.id);
+      const fresh = await themes.list();
+      const taken = [...fresh.themes.map((t) => t.id), ...fresh.discarded, ...takenIds, newThemeId(draft.name, BUILTIN_IDS, takenIds)];
       return themes.save(newThemeId(draft.name, BUILTIN_IDS, taken), draft, { create: true });
     }
   };
@@ -231,7 +235,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   };
 
   const exportFile = () => {
-    if (!check.file || blocked) return;
+    if (!check.file || refused) return;
     downloadFile(`${target.id ?? newThemeId(check.file.name, BUILTIN_IDS, takenIds)}.json`, exportText(check.file));
   };
 
@@ -246,6 +250,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
     const shown = own ?? (seed === "accent" ? file.accent : (palette?.canvas ?? file.canvas));
     return (
       <ColorField
+        key={`${mode}-${seed}`}
         id={fieldId(seed)}
         label={label}
         value={shown}
@@ -269,7 +274,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   };
 
   return (
-    <div className="pop tp-pop te" role="dialog" aria-labelledby={titleId}>
+    <div ref={rootRef} className="pop tp-pop te" role="dialog" aria-labelledby={titleId}>
       <div className="te-head">
         <h2 id={titleId} className="te-title">
           {target.id ? `Edit ${target.baseName}` : `Customize ${target.baseName}`}
@@ -369,7 +374,7 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
               Delete
             </button>
           ) : null}
-          <button type="button" className="pbtn quiet" disabled={blocked} onClick={exportFile}>
+          <button type="button" className="pbtn quiet" disabled={refused} onClick={exportFile}>
             Export
           </button>
         </span>

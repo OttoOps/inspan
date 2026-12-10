@@ -27,6 +27,7 @@ const NIGHT = {
 function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   let pick = server;
   let library: StoredTheme[] = [NIGHT];
+  let hidden: StoredTheme[] = [];
   const known = (id: string | null | undefined) => (id && (library.some((t) => t.id === id) || BUILTIN_THEMES.some((t) => t.id === id)) ? id : null);
   const active = () => ({ light: known(pick?.light), dark: known(pick?.dark) });
   const picks: ThemeChoice[] = [];
@@ -43,14 +44,14 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
       pick,
       active: active(),
       rev: pick ? "r0" : null,
-      discarded: [],
+      discarded: hidden.map((t) => t.id),
     }),
   );
   const client: ThemeClient = {
     list,
     save: vi.fn(async (id: string, file: unknown, guard?: ThemeGuard) => {
       guards.push({ op: "save", id, guard });
-      if (guard && "create" in guard && library.some((t) => t.id === id)) throw new ApiError("http", `a theme "${id}" already exists; reload the themes and try again`, 412, null);
+      if (guard && "create" in guard && [...library, ...hidden].some((t) => t.id === id)) throw new ApiError("http", `a theme "${id}" already exists; reload the themes and try again`, 412, null);
       saves.push({ id, file });
       const f = file as StoredTheme["file"];
       const theme = { id, name: f.name, file: f, updatedAt: "2026-12-09T00:00:00Z", version: `v${saves.length + 1}` };
@@ -75,7 +76,10 @@ function fakeThemes(start: ThemePick | null, server: ThemePick | null = start) {
   const add = (theme: StoredTheme) => {
     library = [...library, theme];
   };
-  return { client, picks, list, saves, removes, guards, add };
+  const discard = (theme: StoredTheme) => {
+    hidden = [...hidden, theme];
+  };
+  return { client, picks, list, saves, removes, guards, add, discard };
 }
 
 function fakePainter() {
@@ -557,6 +561,7 @@ describe("ThemeEditor", () => {
     expect(await within(dialog).findByText("dark: text reaches 3.1:1 as text on surface, needs 4.5:1")).toBeInTheDocument();
     expect(within(dialog).getByRole("status")).toHaveTextContent("Save is blocked: 1 problem.");
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Export" })).toBeDisabled();
     expect(within(dialog).getByRole("list", { name: "Problems" }).parentElement).toHaveFocus();
     expect(picks).toEqual([]);
   });
@@ -718,10 +723,49 @@ describe("ThemeEditor", () => {
     expect(dialog).toBeInTheDocument();
     await user.click(button);
     expect(screen.queryByRole("dialog")).toBeNull();
-    const closed = log.length;
+    await user.click(button);
+    await user.click(await screen.findByRole("option", { name: "Fjord" }));
+    expect(picks).toEqual([{ theme: "fjord" }]);
     await act(async () => finish());
-    expect(picks).toEqual([]);
-    expect(log.slice(closed)).toContain("commit null null/null");
+    expect(picks).toEqual([{ theme: "fjord" }]);
+    expect(log.filter((l) => l.startsWith("commit")).at(-1)).toBe("commit r0 fjord/fjord");
+  });
+
+  it("leaves Escape to another dialog on top of the editor", async () => {
+    const { user, button } = setup();
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    const other = document.createElement("dialog");
+    other.setAttribute("open", "");
+    other.innerHTML = '<button type="button">Inside</button>';
+    document.body.append(other);
+    try {
+      other.querySelector("button")!.focus();
+      await user.keyboard("{Escape}");
+      expect(dialog).toBeInTheDocument();
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("skips an unreadable stored theme's id when a copy retries", async () => {
+    const { user, button, guards, discard } = setup();
+    const dialog = await customize(user, button, "linen", "Customize Linen…");
+    discard({ ...NIGHT, id: "linen-copy", name: "Linen copy" });
+    discard({ ...NIGHT, id: "linen-copy-2", name: "Linen copy" });
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(guards.map((g) => g.id)).toEqual(["linen-copy", "linen-copy-3"]);
+  });
+
+  it("keeps a half-typed seed in the mode it was typed in", async () => {
+    const { user, button } = setup();
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    const accent = within(dialog).getByRole("textbox", { name: "Accent" });
+    await user.clear(accent);
+    await user.type(accent, "#12");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Save is blocked: 1 problem.");
+    await user.click(within(dialog).getByRole("radio", { name: "Light" }));
+    expect(within(dialog).getByRole("textbox", { name: "Accent" })).toHaveValue(NIGHT.file.accent);
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Passes the contrast and signal checks.");
   });
 
   it("clears a role picked for one mode when the editing mode changes", async () => {
