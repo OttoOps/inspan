@@ -184,7 +184,8 @@ Each Collapse button reports its state with `aria-expanded`.
   with the same text and buttons, and your reply shows as a question with
   the thread's answer under it. In Finished, the earlier resolution reads
   `revived: <your reply>`. Only the card's own ticket or worker can revive
-  it, within 24 hours of your answer and while its gate is open. A revived
+  it, within 24 hours of your answer and while its gate is open. A newer
+  merge card for the same PR replaces a merge card's gate. A revived
   card resolves like any other once you pick.
   A worker's blocker, or any gate it opens other than `merge` and
   `delivery:<id>`, comes to the board past its ticket, as

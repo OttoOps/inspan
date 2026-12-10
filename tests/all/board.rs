@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use crate::common::*;
+use crate::merge_answer;
 use inspan::board::{BOARD, Tracker, card_text, parse_issue, parse_remote, reply_options};
 use inspan::config::Config;
 use inspan::fake::{Failure, LimitedHarness, Rule, project, pull_request, thread};
@@ -8151,6 +8152,53 @@ async fn a_card_behind_a_newer_gate_is_not_revived() {
     h.wf(WORKER, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
     let err = h.wf_err(TICKET, "reviveCard", json!({"card": relayed, "answer": EXPLAINED})).await;
     assert!(err.contains("replaced that gate"), "a same-named newer worker gate supersedes it: {err}");
+}
+
+#[tokio::test]
+async fn a_merge_card_replaced_by_a_newer_ready_is_not_revived() {
+    let h = merge_answer::setup(merge_answer::merge_only());
+    merge_answer::ticket_and_worker(&h, "1/1", Some("rebase")).await;
+    let linked = "**ACTION NEEDED:** decide the bootlog check: reply \"a\" or \"b\", here: https://github.com/acme/widgets/pull/7";
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": linked})).await;
+    let bootlog = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&bootlog, NOT_A_PICK).await.unwrap();
+    let row = h.app.store.waiting_resolved_by_id(BOARD, &bootlog).unwrap().remove(0).1.unwrap();
+    assert_eq!(row["pr"]["number"], 7, "the gate links the PR: {row}");
+    merge_answer::open_pr(&h, false);
+    let old = merge_answer::ready_card(&h).await;
+    h.app.wf.answer(&old, NOT_A_PICK).await.unwrap();
+    let newer = merge_answer::ready_card(&h).await;
+    let err = h.wf_err(TICKET, "reviveCard", json!({"card": old, "answer": EXPLAINED})).await;
+    assert!(err.contains("replaced that gate"), "{err}");
+    let open: Vec<Value> = cards(&h).into_iter().map(|c| c["id"].clone()).collect();
+    assert_eq!(open, vec![json!(newer)], "the newer merge card stays the only one");
+    let out = h.wf(TICKET, "reviveCard", json!({"card": bootlog, "answer": EXPLAINED})).await;
+    assert_eq!(out["card"], bootlog.as_str(), "a gate that only links the PR is not a merge card: {out}");
+}
+
+#[tokio::test]
+async fn unrevive_marks_only_unmarked_cards_answered_within_the_revive_window() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let old = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&old, NOT_A_PICK).await.unwrap();
+    h.clock.advance_minutes(24 * 60 + 1);
+    h.wf(TICKET, "send", json!({"kind": "gate", "gate": "bootlog", "body": BOOTLOG})).await;
+    let recent = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    h.app.wf.answer(&recent, NOT_A_PICK).await.unwrap();
+    let since = h.app.wf.revive_since();
+    assert_eq!(h.app.store.waiting_unrevive(BOARD, TICKET, &since).unwrap(), 1, "only the recent card");
+    assert_eq!(h.app.store.waiting_unrevive(BOARD, TICKET, &since).unwrap(), 0, "a marked card is not rewritten");
+    let moved = |id: &str| {
+        h.app.store.waiting_resolved_by_id(BOARD, id).unwrap()[0].1.as_ref().is_some_and(|d| d["gateMoved"] == true)
+    };
+    assert!(moved(&recent));
+    assert!(!moved(&old), "a card past the revive window is left as it was");
+    h.clock.set("2026-11-18T12:00:00.5Z");
+    assert_eq!(h.app.wf.revive_since(), "2026-11-17T12:00:01Z", "a row 24h and 0.5s old is past the window");
+    h.clock.set("2026-11-18T12:00:00Z");
+    assert_eq!(h.app.wf.revive_since(), "2026-11-17T12:00:00Z");
 }
 
 #[tokio::test]

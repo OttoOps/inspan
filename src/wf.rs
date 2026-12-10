@@ -1222,7 +1222,7 @@ impl Wf {
             };
             ln.gate = Some(name);
             ln.gate_since = Some(now.clone());
-            self.store.waiting_unrevive(BOARD, me)?;
+            self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &a.body, &now)?;
         ln.last_up = now.clone();
@@ -1500,7 +1500,7 @@ impl Wf {
             .ok_or_else(|| anyhow!("this thread has no open parent link to hold a gate on"))?;
         let was_merge = ln.gate.as_deref() == Some("merge");
         let prev_pr = ln.gate_pr.clone();
-        self.store.waiting_unrevive(BOARD, me)?;
+        self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         ln.gate = a.open.as_deref().map(gate_name);
         ln.gate_since = ln.gate.as_ref().map(|_| self.now());
         ln.gate_pr = None;

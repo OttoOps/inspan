@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::clock::{local_clock, parse_ts};
+use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::config::{Config, OpenLinks, parse_host_header};
 use crate::config_edit::{Document, Edit};
 use crate::contexts::ProjectFilter;
@@ -2319,9 +2319,24 @@ impl Wf {
         link: Option<String>,
         data: Option<&Value>,
     ) -> Result<String> {
+        self.alloc_waiting_replacing(owner, text, from, link, data, None)
+    }
+
+    fn alloc_waiting_replacing(
+        &self,
+        owner: &str,
+        text: &str,
+        from: Option<String>,
+        link: Option<String>,
+        data: Option<&Value>,
+        replaces: Option<(&str, u64)>,
+    ) -> Result<String> {
         let (idx, id) = self.next_waiting_id(owner)?;
         let item = crate::store::WaitingItem { id, text: text.into(), from, link, at: self.now() };
-        self.store.waiting_insert(owner, &item, data)?;
+        match replaces {
+            Some(pr) => self.store.waiting_insert_replacing(owner, &item, data, pr, &self.revive_since()).map(drop)?,
+            None => self.store.waiting_insert(owner, &item, data)?,
+        }
         self.store.meta_set(&format!("waiting_cursor:{owner}"), &idx.to_string())?;
         Ok(item.id)
     }
@@ -2413,6 +2428,10 @@ impl Wf {
     }
 
     pub(crate) fn card_add(&self, c: NewCard) -> Result<String> {
+        self.card_add_replacing(c, None)
+    }
+
+    pub(crate) fn card_add_replacing(&self, c: NewCard, replaces: Option<(&str, u64)>) -> Result<String> {
         let options = c.options.unwrap_or_else(|| reply_options(c.body));
         let pr = c.pr.or_else(|| card_pr(c.body, &self.config().forges));
         let mut data = json!({"kind": c.kind, "ticket": c.ticket, "handle": c.handle, "options": options, "pr": pr});
@@ -2428,12 +2447,13 @@ impl Wf {
         if let Some(e) = c.escalation {
             data["escalation"] = json!(e);
         }
-        let id = self.alloc_waiting(
+        let id = self.alloc_waiting_replacing(
             BOARD,
             &card_text(c.body),
             c.label.map(String::from),
             c.link.map(String::from),
             Some(&data),
+            replaces,
         )?;
         self.changed();
         Ok(id)
@@ -2754,6 +2774,12 @@ impl Wf {
         };
         self.changed();
         Ok(json!({"card": c.id, "question": question, "answered": true}))
+    }
+
+    pub fn revive_since(&self) -> String {
+        let t = plus_minutes(self.clock.now(), -REVIVE_WINDOW_MINS);
+        let up = i64::from(t.subsec_nanosecond() > 0);
+        iso(jiff::Timestamp::from_second(t.as_second() + up).unwrap_or(t))
     }
 
     pub(crate) async fn revive_card(&self, me: &str, card: &str, msg: Option<&str>, answer: &str) -> Result<Value> {
