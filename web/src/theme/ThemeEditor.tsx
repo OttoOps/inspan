@@ -121,10 +121,11 @@ export interface ThemeEditorProps {
   onDeleted: (deleted: ThemeDeleted, file: ThemeFile) => void;
   onBusy?: (busy: boolean) => void;
   onTouch?: () => void;
+  onWriting?: (writing: boolean) => void;
   describe?: (file: ThemeFile, mode: Appearance) => ReactNode;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, describe }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, describe }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -160,6 +161,12 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   useEffect(() => {
     onBusy?.(held);
   }, [held, onBusy]);
+
+  const writing = busy !== null;
+  useEffect(() => {
+    onWriting?.(writing);
+  }, [writing, onWriting]);
+  useEffect(() => () => onWriting?.(false), [onWriting]);
   useEffect(() => () => onBusy?.(false), [onBusy]);
 
   const onBad = useCallback((id: string, label: string, text: string | null) => {
