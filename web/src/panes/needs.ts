@@ -180,7 +180,7 @@ function namePrs(s: string, prs: Set<number>, issues: Set<number>, mrs: Set<numb
     .join("");
 }
 
-function cutAt(text: string, url: string): boolean {
+export function cutAt(text: string, url: string): boolean {
   return /(?:…|\.\.\.)$/.test(url) || (text.endsWith("...") && text.slice(0, -3).endsWith(url));
 }
 

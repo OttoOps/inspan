@@ -1930,6 +1930,137 @@ describe("Needs you pane", () => {
     expect(await lastOf(body, said)).toHaveTextContent("The thread's last message repeats the message above.");
   });
 
+  it("shows a thread message that reverses an instruction in the card", async () => {
+    const body = "Do not deploy the service before all checks are green.\n\nYour call: fix main first, or merge #46 past it.";
+    expect(await lastOf(body, "Deploy the service before all checks are green.")).toHaveTextContent("Deploy the service before all checks are green.");
+  });
+
+  it("keeps the review link from the evidence when the ask has none", async () => {
+    const body = "CI failed, here: https://github.com/acme/widgets/pull/81.\n\nRetry it now, or hold the release?";
+    const blocker = card({ kind: "blocker", text: "CI failed, here: https://github.com/acme/widgets/pull/81.", options: [], label: "widgets#43: release" });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Retry it now, or hold the release?");
+    expect(within(call).getByRole("link", { name: /PR #81/ })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+  });
+
+  const lead = "Main is red on the pools test again today, and the fix is tracked";
+  const ask = "\n\nYour call: fix main first, or merge #46 past it.";
+
+  it("shows a thread message that changes a reference kind", async () => {
+    const last = await lastOf(`${lead} in [[pr:acme/widgets#46]].${ask}`, `${lead} in [[issue:acme/widgets#46]].`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that moves a link to other words", async () => {
+    const pr = "https://github.com/acme/widgets/pull/1";
+    const last = await lastOf(`${lead} in [the fix](${pr}) and the revert.${ask}`, `${lead} in the fix and [the revert](${pr}).`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that trades destinations between look-alike labels", async () => {
+    const run = (a: string, b: string) => `${lead} in [${a}](https://github.com/acme/widgets/pull/1) and [${b}](https://github.com/acme/widgets/pull/2).`;
+    expect(await lastOf(run("release/v2.1", "release-v2-1") + ask, run("release-v2-1", "release/v2.1"))).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that changes spacing inside inline code", async () => {
+    const last = await lastOf(`${lead}; tag it \`"release  candidate"\` today.${ask}`, `${lead}; tag it \`"release candidate"\` today.`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that turns a done item into a failed one", async () => {
+    const item = "run the schema migration on the primary database";
+    const last = await lastOf(`${lead}.\n\n- ✓ ${item}${ask}`, `${lead}.\n\n- ✗ ${item}`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that moves a step under another parent", async () => {
+    const hold = "- Hold until the maintenance window";
+    const now = "- Approved to run immediately";
+    const step = "  - restart the primary database";
+    const last = await lastOf(`${lead}.\n\n${hold}\n${now}\n${step}${ask}`, `${lead}.\n\n${hold}\n${step}`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that trades destinations between labels that differ only in markup", async () => {
+    const run = (a: string, b: string) => `${lead} in [${a}](https://github.com/acme/widgets/pull/1) and [${b}](https://github.com/acme/widgets/pull/2).`;
+    expect(await lastOf(run("**pre**release", "pre release") + ask, run("pre release", "**pre**release"))).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that changes punctuation in a release name", async () => {
+    expect(await lastOf(`${lead}; deploy release v2.1 tonight.${ask}`, `${lead}; deploy release v2-1 tonight.`)).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that adds an item holding only inline code", async () => {
+    expect(await lastOf(`${lead}.${ask}`, `${lead}.\n\n- \`--\``)).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a thread message that changes an operator in inline code", async () => {
+    const last = await lastOf(`${lead}; only merge when \`failures <= 5\` holds.${ask}`, `${lead}; only merge when \`failures >= 5\` holds.`);
+    expect(last).toHaveTextContent("failures >= 5");
+  });
+
+  it("shows a thread message that reorders the steps", async () => {
+    const one = "disable writes on the primary database";
+    const two = "run the schema migration on the primary";
+    const last = await lastOf(`${lead}.\n\n1. ${one}\n2. ${two}${ask}`, `${lead}.\n\n1. ${two}\n2. ${one}`);
+    expect(last).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("shows a prose instruction that the card only had in a table", async () => {
+    const body = ["Main is red on the pools test again today.", "", "| Rejected options |", "| --- |", "| Deploy the service before the database migration finishes |", "", "Your call: fix main first, or merge #46 past it."].join("\n");
+    expect(await lastOf(body, "Deploy the service before the database migration finishes")).not.toHaveTextContent("repeats the message above");
+  });
+
+  it("links the card's own PR before a fenced log or stored metadata", async () => {
+    const text = "CI failed, here: https://github.com/acme/widgets/pull/81.";
+    const body = [text, "```", "see https://github.com/acme/widgets/pull/80", "```", "Retry it now, or hold the release?"].join("\n");
+    const blocker = card({ kind: "blocker", text, options: [], label: "widgets#43: release", prUrl: "https://github.com/acme/widgets/pull/80" });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByRole("link", { name: /PR #81/ })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+  });
+
+  it("keeps the card's PR when its text cut the link short and the body has no ask", async () => {
+    const url = "https://github.com/acme/widgets/pull/123";
+    const line = `${"Main stayed red on the pools test. ".repeat(11)}See ${url} for the run.`;
+    const text = line.slice(0, line.indexOf(url) + url.length - 2) + "...";
+    const blocker = card({ kind: "blocker", text, options: [], label: "widgets#43: release", prUrl: url });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body: line, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByRole("link", { name: /PR #123/ })).toHaveAttribute("href", url);
+  });
+
+  it("keeps the card's PR when the ask cut its link short", async () => {
+    const url = "https://github.com/acme/widgets/pull/123";
+    const text = "Merge https://github.com/acme/widgets/pull/12...";
+    const body = `Main is green again.\n\n**ACTION NEEDED:** ${text}`;
+    const blocker = card({ kind: "blocker", text, options: [], label: "widgets#43: release", prUrl: url });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(within(call).getByRole("link", { name: /PR #123/ })).toHaveAttribute("href", url);
+  });
+
+  it("leaves the Your call link out when the only URL is in a fenced log", async () => {
+    const text = "CI failed on the release branch.";
+    const body = [text, "```", "see https://github.com/acme/widgets/pull/80", "```", "Retry it now, or hold the release?"].join("\n");
+    const blocker = card({ kind: "blocker", text, options: [], label: "widgets#43: release" });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#43: release", "Full message for c1 widgets#43: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Retry it now, or hold the release?");
+    expect(within(call).queryByRole("link", { name: /PR #80/ })).toBeNull();
+  });
+
   it("shows a short thread message found inside the card", async () => {
     expect(await lastOf("Main is red.\n\nYour call: fix main first, or merge #46 past it.", "Main is red.")).toHaveTextContent("Main is red.");
   });

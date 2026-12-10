@@ -4,8 +4,8 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardOptions, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
-import { askAt, askCovered, type Block, gateBody, type Line, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
+import { cardName, cardOptions, cutAt, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
+import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
@@ -42,31 +42,14 @@ function within(part: string, whole: string): boolean {
   return whole.split("\n").some((l) => loose(l) === p) || (p.length >= 24 && loose(whole).includes(p));
 }
 
-function hrefs(line: Line): string[] {
-  return line.flatMap((n) => (n.t === "a" ? [n.href, ...hrefs(n.kids)] : n.t === "b" ? hrefs(n.kids) : []));
-}
-
-function linesOf(b: Block): Line[][] {
-  if (b.t === "table") return [b.head, ...b.rows];
-  if ("items" in b) return b.items;
-  return [b.lines];
-}
+const kept = (t: string) => t.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*\|/.test(l));
 
 function repeats(said: string, body: string): boolean {
   if (mdTooBig(said) || mdTooBig(body)) return false;
-  const known = mdBlocks(body).flatMap(linesOf);
-  const text = loose(known.map((ls) => ls.map(mdPlain).join(" ")).join(" "));
-  const links = new Set(known.flat().flatMap(hrefs));
-  const parts = mdBlocks(said)
-    .filter((x) => x.t !== "table")
-    .flatMap(linesOf)
-    .filter((ls) => loose(ls.map(mdPlain).join(" ")));
-  const words = parts.map((ls) => loose(ls.map(mdPlain).join(" ")));
-  return (
-    words.join(" ").length >= 40 &&
-    words.every((w) => text.includes(w)) &&
-    parts.every((ls) => ls.flatMap(hrefs).every((h) => links.has(h)))
-  );
+  const known = kept(body);
+  const parts = kept(said);
+  if (parts.map((l) => l.trim()).join(" ").length < 40) return false;
+  return known.some((_, i) => parts.every((l, j) => known[i + j] === l));
 }
 
 const STOP = new Set(["about", "after", "again", "before", "being", "could", "every", "first", "other", "should", "since", "still", "their", "there", "these", "thing", "those", "through", "under", "until", "where", "which", "while", "would"]);
@@ -207,11 +190,12 @@ function FullMessage({
   const shown = ok ? gateBody(msg.text, sought) : "";
   const parts = ok && !raw ? gateParts(options, shown) : { ask: null, why: [], subs: [], blocks: [] };
   const act = sought?.text ?? card.text;
-  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: card.prUrl }, true, false) : ask;
+  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: sought ? null : card.prUrl }, true, false) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
-  const here = full.link && safeUrl(full.link.href) ? full.link : null;
+  const fullLink = (full.link && !cutAt(act, full.link.href) ? full.link : null) ?? ask.link ?? full.link;
+  const here = fullLink && safeUrl(fullLink.href) ? fullLink : null;
   const shownAsk = parts.ask ? askNorm(parts.ask.map(mdPlain).join(" ")) : rows ? "" : askNorm(full.ask || "");
   const tileSaid = tile.said && !shownAsk.includes(askNorm(tile.said)) && !(ok && within(card.text, shown)) ? tile.said : "";
   const ref = named?.ref ?? (tile.heading && tileKey(card.label) ? card.label : null);

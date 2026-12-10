@@ -1505,6 +1505,7 @@ out for a quick read:
   Otherwise it is the body's ask, wherever it sits: the text after
   `ACTION NEEDED:` (bold or plain), else a `Your call:` sentence, read as a
   question when it names choices with "or", else the body's last question.
+  A plain marker or question inside a fenced code block does not count.
   Only a body with none of these falls back to the card's text. The rows
   replace the ask when every answer has a consequence.
 - An answer's consequence is a body bullet that starts with the quoted
@@ -1518,11 +1519,12 @@ out for a quick read:
   bullets leave the details, since **Your call** shows them. When the card's
   text is already in the details, **Your call** does not repeat it.
 - **Thread's last message** shows what the thread said last. It is hidden,
-  with a note, when it repeats the message: every paragraph and list item in
-  it, with its links, is already in the message, they add up to at least 40
-  characters, and only tables may be new. When it
-  shares few words with the message, a note says it is about something else,
-  since the thread moved on after the card.
+  with a note, when it repeats the message: leaving out blank lines and
+  table rows on both sides, its lines match a run of the message's lines
+  exactly, with the same indentation, punctuation, links and code, and add
+  up to at least 40 characters. When it shares few words with the message, a
+  note says it is about something else, since the thread moved on after the
+  card.
 - The title is the ticket's name, with its `owner#N` reference beside it.
 
 The `inspan-workflow` skill's `gate-bodies.md` gives the body shape that
