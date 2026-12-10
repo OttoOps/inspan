@@ -100,6 +100,21 @@ test("a touch long press opens a card's menu", async ({ page }, testInfo) => {
   await expect(page.getByRole("menu", { name: /^Actions for card/ })).toBeVisible();
 });
 
+test("answers a choice gate's overflowed option by touch from its +N chip", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const cards = gateCards(1);
+  cards[0] = { ...cards[0]!, options: ["ship as is", "pin the directory", "refuse group-writable"] };
+  await serveCards(page, cards);
+  const c0 = card(page, "c0");
+  const plus = c0.locator(".nc-plus");
+  await expect(plus).toBeVisible();
+  const [chip, tail] = await Promise.all([plus.boundingBox(), c0.locator(".nc-tail").boundingBox()]);
+  expect(Math.abs(chip!.y + chip!.height / 2 - (tail!.y + tail!.height / 2))).toBeLessThan(2);
+  await plus.tap();
+  await page.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" }).tap();
+  await expect(c0.getByText("Sending “refuse group-writable” to widgets#10")).toBeVisible();
+});
+
 test("opens the full message for a card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "Last thing the thread said." } }));
@@ -515,6 +530,7 @@ async function slot(page: Page, width: number) {
   await page.locator('[data-pane="needs"]').evaluate((el, w) => {
     (el as HTMLElement).style.width = `${w}px`;
   }, width);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
 
 test.describe("container reflow", () => {
@@ -581,17 +597,79 @@ test.describe("container reflow", () => {
     });
   }
 
-  test("keeps a short card at its own height beside a tall one", async ({ page }) => {
+  const choice = ["ship as is", "pin the directory", "refuse group-writable"];
+  const rows = (tiles: Locator) =>
+    tiles.evaluateAll((els) =>
+      els.map((el) => {
+        const top = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().top;
+        const r = el.getBoundingClientRect();
+        return { y: Math.round(r.top), h: r.height, title: top(".nc-title"), tail: el.querySelector(".nc-tail")!.getBoundingClientRect(), act: el.querySelector(".nc-act")!.getBoundingClientRect() };
+      }),
+    );
+
+  test("lines a long-answer choice gate up with the merge gates beside it at every width", async ({ page }) => {
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const cards = gateCards(4);
+    cards[1] = { ...cards[1]!, text: 'Reply "ship as is", "pin the directory" or "refuse group-writable" on the cache directory\'s mode.', options: choice };
+    await serveCards(page, cards);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(4);
+    const c1 = card(page, "c1");
+
+    for (const width of [1800, 1500, 1100, 760, 650, 520, 440, 398, 300]) {
+      await slot(page, width);
+      const boxes = await rows(tiles);
+      for (const b of boxes) {
+        expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
+        expect(b.act.height).toBeLessThan(48);
+        expect(b.tail.top).toBeGreaterThanOrEqual(b.act.top - 0.5);
+        expect(b.tail.bottom).toBeLessThanOrEqual(b.act.bottom + 0.5);
+      }
+      for (const y of new Set(boxes.map((b) => b.y))) {
+        const row = boxes.filter((b) => b.y === y);
+        for (const b of row) expect(b.title).toBeCloseTo(row[0]!.title, 0);
+      }
+
+      const shown = await c1.locator(".nc-opts > .nc-answer:visible").count();
+      expect(shown).toBeGreaterThanOrEqual(1);
+      if (shown > 1) {
+        const clipped = await c1.locator(".nc-opts > .nc-answer:visible .nc-opt-text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).length);
+        expect(clipped).toBe(0);
+      }
+      const plus = c1.locator(".nc-plus");
+      if (shown < choice.length) {
+        await expect(plus).toHaveText(`+${choice.length - shown}`);
+        await plus.click();
+        const menu = page.getByRole("menu", { name: "More for c1 widgets#11" });
+        for (const o of choice.slice(shown)) await expect(menu.getByRole("menuitem", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+      } else {
+        await expect(plus).toBeHidden();
+      }
+      for (const o of choice.slice(0, shown)) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
+    }
+  });
+
+  test("keeps a card with many long answers at the height of the cards beside it", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const cards = gateCards(3);
-    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running for a full day`) };
+    const long = Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running for a full day`);
+    cards[0] = { ...cards[0]!, options: long };
     await serveCards(page, cards);
     const tiles = page.locator('[data-pane="needs"] article.nc');
     await expect(tiles).toHaveCount(3);
-    const [tall, short, other] = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.top, h: r.height })));
+    const [tall, short, other] = await rows(tiles);
     expect(short!.y).toBeCloseTo(tall!.y, 0);
-    expect(short!.h).toBeCloseTo(other!.h, 0);
-    expect(tall!.h - short!.h).toBeGreaterThan(100);
+    expect(tall!.h).toBeCloseTo(short!.h, 0);
+    expect(tall!.title).toBeCloseTo(other!.title, 0);
+    const c0 = card(page, "c0");
+    const first = c0.getByRole("button", { name: `${long[0]}, reply to c0 widgets#10` });
+    await expect(first).toBeVisible();
+    await expect(first).toHaveAttribute("title", long[0]!);
+    await c0.getByRole("button", { name: "7 more answers for c0 widgets#10" }).click();
+    await page.getByRole("menuitem", { name: `${long[7]}, reply to c0 widgets#10` }).click();
+    await expect(c0.getByText(`Sending “${long[7]}” to widgets#10`)).toBeVisible();
   });
 
   test("gives cards one height whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
@@ -678,15 +756,218 @@ test.describe("container reflow", () => {
       await expect(more).toBeVisible();
       await expect(c0.locator(".nc-kind")).toBeVisible();
       await expect(c0.locator(".nc-num")).toBeVisible();
-      for (const name of ["East", "West"]) {
-        const option = c0.getByRole("button", { name: new RegExp(`running in the ${name}, reply to c0`) });
-        const fits = await option.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1);
-        expect(fits).toBe(true);
+      const visible = await c0.locator(".nc-opts > .nc-answer:visible").count();
+      const act = await c0.locator(".nc-act").boundingBox();
+      for (const el of await c0.locator(".nc-opts > .nc-answer:visible, .nc-tail").all()) {
+        const box = await el.boundingBox();
+        expect(box!.x + box!.width).toBeLessThanOrEqual(act!.x + act!.width + 1);
       }
+      await c0.locator(".nc-plus").click();
+      for (const name of ["East", "West"].slice(visible)) await expect(page.getByRole("menuitem", { name: new RegExp(`running in the ${name}, reply to c0`) })).toBeVisible();
+      await page.keyboard.press("Escape");
       const pane = await page.locator('[data-pane="needs"]').boundingBox();
       const box = await c0.boundingBox();
       expect(pane && box && box.x + box.width <= pane.x + pane.width + 1).toBe(true);
     }
+  });
+});
+
+test.describe("answers that overflow the row", () => {
+  test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
+  const choice = ["ship as is", "pin the directory", "refuse group-writable"];
+  const c0 = (page: Page) => card(page, "c0");
+  const chip = (page: Page) => c0(page).locator(".nc-plus");
+  const answer = (page: Page, n: number) => c0(page).locator(`[data-opt="${n}"]`);
+  const labels = (page: Page) => page.getByRole("button", { name: "Show text labels" }).click();
+  async function choiceGate(page: Page, extra: Record<string, unknown> = {}) {
+    await page.setViewportSize({ width: 1800, height: 900 });
+    const cards = gateCards(1);
+    cards[0] = { ...cards[0]!, options: choice, text: "Pick the cache policy.", ...extra };
+    const posts = await serveCards(page, cards);
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    return posts;
+  }
+
+  test("a number key for a hidden answer opens the menu on that answer, never sending another", async ({ page }) => {
+    const posts = await choiceGate(page);
+    await slot(page, 300);
+    await expect(chip(page)).toHaveText("+2");
+    await c0(page).focus();
+    await page.keyboard.press("1");
+    await expect(answer(page, 1)).toBeFocused();
+    await page.keyboard.press("3");
+    await expect(page.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" })).toBeFocused();
+    await expect(chip(page)).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Enter");
+    await expect(c0(page).getByText("Sending “refuse group-writable” to widgets#10")).toBeVisible();
+    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual(["refuse group-writable"]);
+  });
+
+  test("counts the +N chip's width the first time answers overflow", async ({ page }) => {
+    await choiceGate(page);
+    await slot(page, 650);
+    await expect(chip(page)).toBeHidden();
+    const at = await c0(page).evaluate((el) => {
+      const w = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().width;
+      const [a, b] = [...el.querySelectorAll(".nc-opts > .nc-answer")].map((x) => x.getBoundingClientRect().width);
+      return { act: w(".nc-act"), tail: w(".nc-tail"), two: a! + 8 + b! };
+    });
+    await slot(page, Math.round(650 - at.act + at.two + 10 + 8 + at.tail));
+    await expect(chip(page)).toBeVisible();
+    const clipped = await c0(page).locator(".nc-opts > .nc-answer:visible .nc-opt-text").evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).length);
+    expect(clipped).toBe(0);
+  });
+
+  test("the +N chip says it is open and takes focus back on Escape", async ({ page }) => {
+    await choiceGate(page);
+    await slot(page, 300);
+    await chip(page).focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await expect(chip(page)).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(chip(page)).toBeFocused();
+    await expect(chip(page)).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("moves focus to the +N chip when a narrowing pane hides the focused answer", async ({ page }) => {
+    await choiceGate(page);
+    await slot(page, 650);
+    await expect(answer(page, 3)).toBeVisible();
+    await answer(page, 3).focus();
+    await slot(page, 300);
+    await expect(answer(page, 3)).toBeHidden();
+    await expect(chip(page)).toBeFocused();
+  });
+
+  test("moves Preview run into More when the labelled row has no room for it", async ({ page }) => {
+    await choiceGate(page, { options: ["start run", "split serially"], run: { epic: "acme/widgets#10" } });
+    await labels(page);
+    await slot(page, 240);
+    await expect(c0(page).locator('[data-part="runbtn"]')).toBeHidden();
+    const sizes = await c0(page).evaluate((el) => {
+      const box = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
+      const plus = box(".nc-plus");
+      const hit = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2)?.closest("button");
+      return { act: box(".nc-act").right, tail: box(".nc-tail").right, hit: hit?.classList.contains("nc-plus") ?? false };
+    });
+    expect(sizes.tail).toBeLessThanOrEqual(sizes.act + 1);
+    expect(sizes.hit).toBe(true);
+    await c0(page).getByRole("button", { name: "More for c0 widgets#10" }).click();
+    await expect(page.getByRole("menuitem", { name: "Preview the run over widgets#10's sub-issues" })).toBeVisible();
+    await slot(page, 1200);
+    await expect(c0(page).locator('[data-part="runbtn"]')).toBeVisible();
+  });
+
+  test("gives a clipped thread option its whole text as a hover title", async ({ page }) => {
+    const base = gateCards(1)[0]!;
+    await choiceGate(page, {
+      kind: "blocker",
+      link: "https://app.t3.codes/threads/p/idle",
+      options: ["Open thread", "Nudge again", "Relaunch", "Close link"],
+      escalation: { reason: "idle", idleSince: base.at, nudges: 2, thread: base.ticket, recovered: false },
+    });
+    await slot(page, 240);
+    const open = c0(page).locator('a[data-opt="1"]');
+    await expect(open).toBeVisible();
+    expect(await open.locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(true);
+    await expect(open).toHaveAttribute("title", "Open thread");
+  });
+
+  test("a second number key inside the menu picks that hidden answer and never switches views", async ({ page }) => {
+    await choiceGate(page);
+    await slot(page, 300);
+    await expect(chip(page)).toHaveText("+2");
+    await c0(page).focus();
+    await page.keyboard.press("3");
+    const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
+    await expect(menu.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" })).toBeFocused();
+    await page.keyboard.press("2");
+    await expect(menu.getByRole("menuitem", { name: "pin the directory, reply to c0 widgets#10" })).toBeFocused();
+    await page.keyboard.press("1");
+    await expect(menu).toBeVisible();
+    await expect(c0(page)).toBeVisible();
+  });
+
+  test("hands focus from the +N chip to an answer when widening hides the chip", async ({ page }) => {
+    await choiceGate(page);
+    await slot(page, 300);
+    await chip(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(chip(page)).toBeFocused();
+    await slot(page, 650);
+    await expect(chip(page)).toBeHidden();
+    await expect(answer(page, 1)).toBeFocused();
+  });
+
+  test("returns focus to the card when Preview run moved into More while its dialog was open", async ({ page }) => {
+    await page.setViewportSize({ width: 1800, height: 900 });
+    const cards: unknown[] = gateCards(1);
+    cards[0] = { ...(cards[0] as object), options: ["start run", "split serially"], text: "Run the epic?", run: { epic: "acme/widgets#10" } };
+    const state = { ...boardState(cards), flow: true };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.route(/\/api\/flow$/, (route) =>
+      route.fulfill({ status: 200, json: { enabled: true, launch: "ask", maxTickets: 2, maxTicketsTotal: 4, free: 1, running: [], queue: [], blocked: [], skipped: [], graph: { nodes: [], edges: [], warnings: [] }, runs: [] } }),
+    );
+    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
+    await page.goto("./");
+    await labels(page);
+    await slot(page, 1200);
+    await c0(page).locator('[data-part="runbtn"]').click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await slot(page, 240);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(c0(page)).toBeFocused();
+  });
+
+  test("returns focus to the card when widening hides the +N chip that opened Preview run", async ({ page }) => {
+    await page.setViewportSize({ width: 1800, height: 900 });
+    const cards: unknown[] = gateCards(1);
+    cards[0] = { ...(cards[0] as object), options: ["start run", "split serially"], text: "Run the epic?", run: { epic: "acme/widgets#10" } };
+    const state = { ...boardState(cards), flow: true };
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.route(/\/api\/flow$/, (route) =>
+      route.fulfill({ status: 200, json: { enabled: true, launch: "ask", maxTickets: 2, maxTicketsTotal: 4, free: 1, running: [], queue: [], blocked: [], skipped: [], graph: { nodes: [], edges: [], warnings: [] }, runs: [] } }),
+    );
+    await page.route(/\/api\/flow\/runs\/preview$/, (route) => route.fulfill({ status: 200, json: { slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] } }));
+    await page.goto("./");
+    await labels(page);
+    await slot(page, 240);
+    await chip(page).click();
+    await page.getByRole("menuitem", { name: "Preview the run over widgets#10's sub-issues" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await slot(page, 650);
+    await expect(chip(page)).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(c0(page)).toBeFocused();
+  });
+
+  test("keeps an open More menu on screen when narrowing moves answers into it", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 350 });
+    const cards = gateCards(1);
+    cards[0] = { ...cards[0]!, options: ["AA", "BB", "CC", "DD", "EE", "FF", "GG", "HH"] };
+    await serveCards(page, cards);
+    await slot(page, 650);
+    await expect(answer(page, 8)).toBeVisible();
+    await c0(page).getByRole("button", { name: "More for c0 widgets#10" }).focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await slot(page, 240);
+    await expect(chip(page)).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "HH, reply to c0 widgets#10" })).toBeAttached();
+    await expect
+      .poll(() => menu.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && (el.scrollHeight > el.clientHeight || el.lastElementChild!.getBoundingClientRect().bottom <= window.innerHeight)))
+      .toBe(true);
   });
 });
 

@@ -26,7 +26,7 @@ import { loadShortcuts } from "./shortcuts";
 import { AuthScreen } from "./AuthScreen";
 import { DoneToasts } from "./DoneToasts";
 import { useBackStep } from "./backStep";
-import { CardGo, GoCheck, HELD_SAID, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
+import { CardGo, GoCheck, HELD_SAID, OPT_EVENT, REPLY_EVENT, TicketGo, type TicketWhere } from "../panes/RefChip";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 import { Telemetry } from "./Telemetry";
 import { NEXT_THEME, THEME_WORD, TopBar } from "./TopBar";
@@ -423,6 +423,7 @@ function Shell({ initialPrefs, storage, themes, reveal, canReveal, view, setView
         if (opt) {
           e.preventDefault();
           opt.focus();
+          if (document.activeElement !== opt) card.dispatchEvent(new CustomEvent(OPT_EVENT, { detail: e.key }));
         }
         return;
       }

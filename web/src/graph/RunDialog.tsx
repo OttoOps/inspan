@@ -3,6 +3,7 @@ import type { RunAsk, RunPreview } from "../api/board";
 import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunIssue } from "../api/generated/RunIssue";
 import type { RunTarget } from "../api/generated/RunTarget";
+import { focusFirst } from "../panes/focusBack";
 import { useInspector } from "../panes/inspect";
 import { Mark, type MarkState } from "../panes/Mark";
 import { safeUrl } from "../panes/needs";
@@ -317,8 +318,8 @@ export function RunProvider({ children }: { children: ReactNode }) {
       const back = a?.from;
       const epic = a?.target.kind === "epic" ? a.target.epic : null;
       requestAnimationFrame(() => {
-        if (back?.isConnected && !back.closest("[hidden]")) return back.focus({ preventScroll: true });
-        if (epic) [...document.querySelectorAll<HTMLElement>(".gnode")].find((b) => b.dataset.id === epic)?.focus({ preventScroll: true });
+        const node = epic ? [...document.querySelectorAll<HTMLElement>(".gnode")].find((b) => b.dataset.id === epic) : null;
+        focusFirst(back, back?.parentElement?.closest<HTMLElement>("[tabindex]"), node);
       });
       return null;
     });

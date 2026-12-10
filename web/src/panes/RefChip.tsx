@@ -32,6 +32,7 @@ export const TicketGo = createContext<((thread: string, label: string, where: Ti
 export const RefLeave = createContext<(() => void) | null>(null);
 
 export const REPLY_EVENT = "inspan:reply";
+export const OPT_EVENT = "inspan:opt";
 
 export const RefTab = createContext<-1 | undefined>(undefined);
 
