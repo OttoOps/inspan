@@ -837,22 +837,39 @@ test("moves a done notice below the phone tabs when Dispatch comes back", async 
   await docked(page, toast);
 });
 
-test("shows a new done notice at the top of a scrolled stack and leaves focus on the held one", async ({ page }) => {
+test("shows a new done notice at the top of a scrolled stack, keeps a focused one in view, and keeps the scroll when one goes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 400 });
-  await serveQuick(page, gateCards(4));
+  await serveQuick(page, gateCards(6));
   const toast = page.locator(".nc-toast");
+  const dock = page.locator(".done-dock");
+  const answer = (id: string) => card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
   for (const [i, id] of ["c0", "c1", "c2"].entries()) {
-    await card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
+    await answer(id);
     await expect(toast).toHaveCount(i + 1, { timeout: 8000 });
   }
-  const link = toast.last().getByRole("link", { name: "Activity & Settled" });
-  await link.focus();
-  const dock = page.locator(".done-dock");
-  expect(await dock.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
-  await card(page, "c3").getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
+  await dock.hover();
+  await dock.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await answer("c3");
   await expect(toast.first()).toHaveText(/widgets#13 answered: merge/, { timeout: 8000 });
   expect(await dock.evaluate((el) => el.scrollTop)).toBe(0);
+
+  const link = toast.last().getByRole("link", { name: "Activity & Settled" });
+  await link.focus();
+  await answer("c4");
+  await expect(toast.first()).toHaveText(/widgets#14 answered: merge/, { timeout: 8000 });
   await expect(link).toBeFocused();
+  const [frame, at] = await Promise.all([dock.boundingBox(), link.boundingBox()]);
+  expect(at!.y).toBeGreaterThanOrEqual(frame!.y);
+  expect(at!.y + at!.height).toBeLessThanOrEqual(frame!.y + frame!.height);
+
+  const kept = await dock.evaluate((el) => el.scrollTop);
+  expect(kept).toBeGreaterThan(0);
+  await toast.first().getByRole("button", { name: "Dismiss this notice" }).evaluate((el) => (el as HTMLButtonElement).click());
+  await expect(toast.first()).not.toHaveText(/widgets#14/);
+  await expect(link).toBeFocused();
+  const after = await Promise.all([dock.boundingBox(), link.boundingBox()]);
+  expect(after[1]!.y).toBeGreaterThanOrEqual(after[0]!.y);
+  expect(after[1]!.y + after[1]!.height).toBeLessThanOrEqual(after[0]!.y + after[0]!.height);
 });
 
 test("keeps Needs you held while a done notice appears under a still pointer", async ({ page, isMobile }) => {
