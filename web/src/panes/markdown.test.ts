@@ -125,6 +125,30 @@ describe("askAt", () => {
     expect(askAt("The deploy failed. Retry a safe step, e.g. the migration, or roll back?")).toMatchObject({ text: "Retry a safe step, e.g. the migration, or roll back?" });
   });
 
+  it("ignores a plain action marker in fenced output", () => {
+    const body = "The job printed:\n```\nACTION NEEDED: rotate fixtures\n```\nYour call: rerun it, or skip it.";
+    expect(askAt(body)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });
+  });
+
+  it("skips a fenced log nested in a list item", () => {
+    const body = "10. Collect the log:\n\n    ```\n    Your call: retry it, or skip it.\n    ```\n\nYour call: fix main first, or merge #46 past it.";
+    expect(askAt(body)).toMatchObject({ how: "call", text: "Fix main first, or merge #46 past it?" });
+  });
+
+  it("skips a fence that opens on a list marker or under a resumed parent item", () => {
+    const marker = "- ```\n  ACTION NEEDED: rotate fixtures\n  ```\n\nYour call: rerun it, or skip it.";
+    expect(askAt(marker)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });
+    const parent = "- Collect the log:\n  - first pass\n\n    ```\n    should we drop the cache?\n    ```\n\nNothing else changed.";
+    expect(askAt(parent)).toBeNull();
+  });
+
+  it("tracks fence length and indentation when it skips fenced output", () => {
+    const four = "Log:\n````\n```\nACTION NEEDED: rotate fixtures\n```\n````\nYour call: rerun it, or skip it.";
+    expect(askAt(four)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });
+    const indented = "Example:\n\n    ```\n\nACTION NEEDED: rerun the job";
+    expect(askAt(indented)).toMatchObject({ how: "action", text: "rerun the job" });
+  });
+
   it("ignores an action marker quoted in code", () => {
     const body = "The job printed `ACTION NEEDED: rotate fixtures` and stopped.\n\nYour call: rerun it, or skip it.";
     expect(askAt(body)).toMatchObject({ how: "call", text: "Rerun it, or skip it?" });

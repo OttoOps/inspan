@@ -230,6 +230,28 @@ const MARKS = [MARK, "**ACTION NEEDED**:", "__ACTION NEEDED:__"];
 const PLAIN_MARK = /\bACTION NEEDED:/;
 const masked = (l: string) => l.replace(/`[^`\n]*`|https?:\/\/\S*[^\s.,;:!?)\]*_]/g, (m) => "x".repeat(m.length));
 
+function fenced(lines: readonly string[]): boolean[] {
+  let open: { d: string; at: number } | null = null;
+  const items: number[] = [];
+  return lines.map((l) => {
+    const pad = l.length - l.trimStart().length;
+    if (open && l.trim() && pad < open.at) open = null;
+    if (open) {
+      const m = /^ *(`{3,}|~{3,})\s*$/.exec(l);
+      const d = m?.[1] ?? "";
+      if (m && pad - open.at <= 3 && d[0] === open.d[0] && d.length >= open.d.length) open = null;
+      return true;
+    }
+    if (l.trim()) while (items.length && pad < (items[items.length - 1] ?? 0)) items.pop();
+    const li = /^ *(?:[-*+]|\d{1,9}[.)]) +(?=\S)/.exec(l);
+    if (li) items.push(li[0].length);
+    const at = li ? li[0].length : (items[items.length - 1] ?? 0);
+    const m = /^ *(`{3,}|~{3,})(.*)$/.exec(li ? " ".repeat(at) + l.slice(at) : l);
+    if (m && (li || pad - at <= 3) && !(m[1]?.startsWith("`") && m[2]?.includes("`"))) open = { d: m[1] ?? "", at };
+    return open !== null;
+  });
+}
+
 function markAt(lines: readonly string[]): { i: number; at: number; len: number } | null {
   for (const [i, l] of lines.entries()) {
     for (const m of MARKS) {
@@ -237,8 +259,9 @@ function markAt(lines: readonly string[]): { i: number; at: number; len: number 
       if (at >= 0) return { i, at, len: m.length };
     }
   }
+  const code = fenced(lines);
   for (const [i, l] of lines.entries()) {
-    const m = PLAIN_MARK.exec(masked(l));
+    const m = code[i] ? null : PLAIN_MARK.exec(masked(l));
     if (m) return { i, at: m.index, len: m[0].length };
   }
   return null;
@@ -260,14 +283,14 @@ const ends = (m: string) => [...m.matchAll(new RegExp(SENT_END, "g"))];
 
 function paragraphs(text: string): { from: number; to: number; item: boolean }[] {
   const out: { from: number; to: number; item: boolean }[] = [];
-  let fence = false;
   let at = 0;
   let cur: { from: number; to: number; item: boolean } | null = null;
-  for (const l of text.split("\n")) {
+  const lines = text.split("\n");
+  const code = fenced(lines);
+  for (const [i, l] of lines.entries()) {
     const from = at;
     at += l.length + 1;
-    if (/^\s*(?:```|~~~)/.test(l)) fence = !fence;
-    const prose = !fence && !/^\s*(?:```|~~~)/.test(l) && /\S/.test(l) && !/^\s*(?:\||#{1,6}\s|>)/.test(l);
+    const prose = !code[i] && /\S/.test(l) && !/^\s*(?:\||#{1,6}\s|>)/.test(l);
     if (!prose) {
       cur = null;
       continue;
