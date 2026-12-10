@@ -448,6 +448,8 @@ pub struct Wf {
     pub(crate) routing: Mutex<Option<Value>>,
     pub(crate) reach: Arc<Reach>,
     pub(crate) sentinels: Sentinels,
+    pub(crate) updater: Mutex<Option<Arc<crate::board_update::Updater>>>,
+    pub(crate) update_watch: std::sync::atomic::AtomicBool,
     pub(crate) me: std::sync::Weak<Wf>,
 }
 
@@ -558,6 +560,8 @@ impl Wf {
             routing: Mutex::new(None),
             reach,
             sentinels: Sentinels::new(),
+            updater: Mutex::new(None),
+            update_watch: std::sync::atomic::AtomicBool::new(false),
         })
     }
 

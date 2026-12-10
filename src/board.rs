@@ -1844,7 +1844,7 @@ impl Wf {
     pub fn update_view(&self) -> Value {
         let latest = self.release.lock().unwrap().clone().filter(|_| self.config().update_check);
         let releases = crate::release::releases_url().unwrap_or_else(|_| crate::release::RELEASES.to_string());
-        crate::release::view(&crate::release::Version::current(), latest.as_ref(), &releases)
+        self.with_update_progress(crate::release::view(&crate::release::Version::current(), latest.as_ref(), &releases))
     }
 
     pub(crate) fn next_live_seq(&self) -> u64 {

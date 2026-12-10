@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
+use crate::board_update::{Reporter, UpdateJob, UpdateStage};
 use crate::github_app::Secret;
 use crate::release::{self, Checked, REPO, Version};
 use crate::{drift, platform, skills, steps};
 
 const HEALTH_WAIT: Duration = Duration::from_secs(45);
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(300);
+const LOCK_PATIENCE: Duration = Duration::from_secs(3);
 
 pub struct Opts {
     pub check: bool,
@@ -18,6 +20,14 @@ pub struct Opts {
     pub port: u16,
     pub restart: bool,
     pub state_dir: PathBuf,
+    pub progress: Option<Reporter>,
+    pub strict_provenance: bool,
+}
+
+pub const DEFAULT_PORT: u16 = 47731;
+
+fn task_port() -> u16 {
+    std::env::var("INSPAN_PORT").ok().and_then(|p| p.trim().parse().ok()).unwrap_or(DEFAULT_PORT)
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "musl"))]
@@ -132,11 +142,16 @@ impl Drop for Scratch {
 
 async fn fetch(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     let run = async {
-        let resp = client.get(url).send().await.with_context(|| format!("download failed: {url}"))?;
+        let resp = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| e.without_url())
+            .with_context(|| format!("download failed: {url}"))?;
         if !resp.status().is_success() {
             bail!("download failed: {url} answered {}", resp.status());
         }
-        Ok(resp.bytes().await.with_context(|| format!("download failed: {url}"))?.to_vec())
+        Ok(resp.bytes().await.map_err(|e| e.without_url()).with_context(|| format!("download failed: {url}"))?.to_vec())
     };
     tokio::time::timeout(DOWNLOAD_DEADLINE, run)
         .await
@@ -175,7 +190,7 @@ const OLD_GH: &str = "unknown command \"attestation\"";
 const OLD_GH_SKIP: &str =
     "gh has no attestation command (it came in gh 2.49.0); skipped the provenance check. Upgrade gh to check it.";
 
-async fn verify_provenance(file: &Path) -> Result<()> {
+async fn verify_provenance(file: &Path, strict: bool) -> Result<()> {
     let path = file.to_string_lossy();
     let verify = ["attestation", "verify", &path, "-R", REPO];
     let mut out = None;
@@ -186,6 +201,13 @@ async fn verify_provenance(file: &Path) -> Result<()> {
         if ok("gh", &["auth", "token", "--hostname", "github.com"]).await {
             out = quiet("gh", &verify).await;
         } else if out.is_none() {
+            if strict {
+                bail!(
+                    "the service's GitHub login is a GH_TOKEN or GITHUB_TOKEN, which a board update does not receive, \
+                     and gh has no login of its own, so the provenance check cannot run; run `{} update` in a terminal",
+                    platform::BIN
+                );
+            }
             println!("gh is missing or not signed in; skipped the provenance check (gh attestation verify).");
             return Ok(());
         }
@@ -194,6 +216,13 @@ async fn verify_provenance(file: &Path) -> Result<()> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         if err.contains(OLD_GH) {
+            if strict {
+                bail!(
+                    "gh has no attestation command (it came in gh 2.49.0), so the provenance check cannot run; \
+                     upgrade gh, or run `{} update` in a terminal",
+                    platform::BIN
+                );
+            }
             println!("{OLD_GH_SKIP}");
             return Ok(());
         }
@@ -696,7 +725,7 @@ fn save_unit(packaged: &Path, state_dir: &Path) -> Result<Option<PathBuf>> {
 }
 
 #[derive(Debug)]
-struct UpdateLock(std::fs::File);
+pub(crate) struct UpdateLock(std::fs::File);
 
 impl Drop for UpdateLock {
     fn drop(&mut self) {
@@ -706,9 +735,9 @@ impl Drop for UpdateLock {
     }
 }
 
-fn lock_updates(state_dir: &Path) -> Result<UpdateLock> {
+pub(crate) fn try_lock_updates(state_dir: &Path) -> Result<Option<UpdateLock>> {
     std::fs::create_dir_all(state_dir).with_context(|| format!("creating {}", state_dir.display()))?;
-    let path = state_dir.join("update.lock");
+    let path = update_lock_path(state_dir);
     let f = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -716,15 +745,37 @@ fn lock_updates(state_dir: &Path) -> Result<UpdateLock> {
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
     match f.try_lock() {
-        Ok(()) => Ok(UpdateLock(f)),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            bail!(
-                "another {} update is running (it holds {}); try again when it finishes",
-                platform::BIN,
-                path.display()
-            )
-        }
+        Ok(()) => Ok(Some(UpdateLock(f))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e).with_context(|| format!("locking {}", path.display())),
+    }
+}
+
+pub(crate) fn update_lock_held(state_dir: &Path) -> Result<bool> {
+    Ok(try_lock_updates(state_dir)?.is_none())
+}
+
+fn update_lock_path(state_dir: &Path) -> PathBuf {
+    state_dir.join("update.lock")
+}
+
+fn lock_updates(state_dir: &Path) -> Result<UpdateLock> {
+    try_lock_updates(state_dir)?.ok_or_else(|| {
+        anyhow!(
+            "another {} update is running (it holds {}); try again when it finishes",
+            platform::BIN,
+            update_lock_path(state_dir).display()
+        )
+    })
+}
+
+async fn lock_updates_patiently(state_dir: &Path) -> Result<UpdateLock> {
+    let started = Instant::now();
+    loop {
+        match lock_updates(state_dir) {
+            Err(_) if started.elapsed() < LOCK_PATIENCE => tokio::time::sleep(Duration::from_millis(100)).await,
+            r => return r,
+        }
     }
 }
 
@@ -1707,7 +1758,57 @@ async fn move_service(m: Manager, o: &Opts, current: &Version, exe: &Path) -> Re
     }
 }
 
+async fn board_is_the_service(port: u16, exe: &Path) -> Result<()> {
+    let elsewhere = || format!("run `{} update` in a terminal instead", platform::BIN);
+    if legacy_manager().await.is_some() {
+        bail!("this install still runs the legacy {LEGACY_UNIT} service; {}", elsewhere());
+    }
+    let m = match manager().await {
+        Some(m) if active(m).await => m,
+        _ => bail!("the board that asked for this update is not run by the {} service; {}", platform::BIN, elsewhere()),
+    };
+    if m == Manager::Task && port != task_port() {
+        bail!(
+            "the board on 127.0.0.1:{port} is not on the port the {} task serves ({}); {}",
+            platform::BIN,
+            task_port(),
+            elsewhere()
+        );
+    }
+    match listener_owner(m, port, exe).await {
+        ListenerOwner::Service => Ok(()),
+        ListenerOwner::Other => {
+            bail!("the board on 127.0.0.1:{port} is not the {} service; {}", platform::BIN, elsewhere())
+        }
+        ListenerOwner::Unknown => bail!(
+            "could not tell whether the board on 127.0.0.1:{port} is the {} service; {}",
+            platform::BIN,
+            elsewhere()
+        ),
+    }
+}
+
 pub async fn run(o: Opts) -> Result<()> {
+    let Some(progress) = &o.progress else { return update(&o, None).await };
+    let _lock = match lock_updates_patiently(&o.state_dir).await {
+        Ok(lock) => lock,
+        Err(e) => {
+            progress.fail_unclaimed(&e);
+            return Err(e);
+        }
+    };
+    if !progress.claim() {
+        println!(
+            "The board no longer waits for this update (a newer request replaced it, or it waited too long to start); nothing to do."
+        );
+        return Ok(());
+    }
+    let r = update(&o, Some(progress)).await;
+    progress.finish(&r);
+    r
+}
+
+async fn update(o: &Opts, progress: Option<&Reporter>) -> Result<()> {
     let releases = release::releases_url()?;
     let current = Version::current();
     let asked = match &o.tag {
@@ -1729,10 +1830,21 @@ pub async fn run(o: Opts) -> Result<()> {
         }
         return Ok(());
     }
-    let _lock = lock_updates(&o.state_dir)?;
+    let _lock = match progress {
+        Some(_) => None,
+        None => Some(lock_updates(&o.state_dir)?),
+    };
+    let default_dir = platform::state_dir();
+    let _install_lock = match canonical(default_dir.clone()) == canonical(o.state_dir.clone()) {
+        true => None,
+        false => Some(lock_updates(&default_dir)?),
+    };
     let mut exe = own_exe()?;
+    if progress.is_some() {
+        board_is_the_service(o.port, &exe).await?;
+    }
     if let Some(m) = legacy_manager().await {
-        move_service(m, &o, &current, &exe).await?;
+        move_service(m, o, &current, &exe).await?;
         exe = canonical(platform::installed_exe());
     } else if exe == canonical(platform::legacy_exe()) && exe != canonical(platform::installed_exe()) {
         place_binary(&exe)?.finish();
@@ -1741,8 +1853,11 @@ pub async fn run(o: Opts) -> Result<()> {
         println!("Installed {} and pointed {} at it.", exe.display(), platform::legacy_exe().display());
     }
     if want == current || (asked.is_none() && want < current) {
-        restart_stale(&o, &current, &exe).await?;
+        restart_stale(o, &current, &exe).await?;
         println!("{}", up_to_date(&current, &want));
+        if let Some(p) = progress {
+            p.note(up_to_date(&current, &want));
+        }
         if skills_managed()?.is_none() {
             mcp_update(&exe).await;
             if let Err(e) = offer_take_over() {
@@ -1771,6 +1886,9 @@ pub async fn run(o: Opts) -> Result<()> {
             exe.display()
         );
     }
+    if let Some(p) = progress {
+        p.stage(UpdateStage::Downloading, &want);
+    }
     let client = release::client(&releases, true)?;
     let tag = want.tag();
     let sums = String::from_utf8(fetch(&client, &format!("{releases}/download/{tag}/SHA256SUMS")).await?)
@@ -1783,7 +1901,7 @@ pub async fn run(o: Opts) -> Result<()> {
     let work = Scratch::new()?;
     let file = work.0.join(&name);
     std::fs::write(&file, &archive)?;
-    verify_provenance(&file).await?;
+    verify_provenance(&file, o.strict_provenance).await?;
     let unpacked = work.0.join("x");
     std::fs::create_dir_all(&unpacked)?;
     extract(&file, &unpacked).await?;
@@ -1839,6 +1957,27 @@ pub async fn run(o: Opts) -> Result<()> {
         }
     }
 
+    if progress.is_some() {
+        let elsewhere = format!("nothing was installed; run `{} update` in a terminal", platform::BIN);
+        let m = found.filter(|_| running).ok_or_else(|| {
+            anyhow!("the {} service stopped while the board update downloaded; {elsewhere}", platform::BIN)
+        })?;
+        let owned = (m != Manager::Task || o.port == task_port())
+            && matches!(listener_owner(m, o.port, &exe).await, ListenerOwner::Service);
+        if !owned {
+            bail!("the board on 127.0.0.1:{} is no longer the {} service; {elsewhere}", o.port, platform::BIN);
+        }
+        let configured = launch_exe(m).await.map(canonical);
+        if configured.as_ref() != Some(&canonical(exe.clone())) {
+            bail!(
+                "the {} service is now set to start {}, not {}; {elsewhere}",
+                platform::BIN,
+                configured.map_or_else(|| "a binary this update cannot tell".to_string(), |p| p.display().to_string()),
+                exe.display()
+            );
+        }
+    }
+
     let unit = match found {
         Some(Manager::Systemd) => save_unit(&dir.join(UNIT), &o.state_dir).unwrap_or_else(|e| {
             println!("Could not save this release's {UNIT}: {e:#}");
@@ -1886,6 +2025,9 @@ pub async fn run(o: Opts) -> Result<()> {
         return sync_skills(&exe, &want).await;
     };
 
+    if let Some(p) = progress {
+        p.stage(UpdateStage::Restarting, &want);
+    }
     if m.drains() {
         println!("Restarting the service; runs in flight finish first, and the board stays up until they do.");
     } else {
@@ -1898,6 +2040,9 @@ pub async fn run(o: Opts) -> Result<()> {
     match cutover {
         Ok(took) => {
             swap.finish();
+            if let Some(p) = progress {
+                p.stage(UpdateStage::Done, &want);
+            }
             refresh_shim();
             println!(
                 "inspan updated: {current} -> {want}. The service answered on the new version in {:.1}s.",
@@ -1928,6 +2073,136 @@ pub async fn run(o: Opts) -> Result<()> {
                 ),
             }
         }
+    }
+}
+
+const UPDATE_UNIT: &str = "inspan-update";
+const UPDATE_LABEL: &str = "com.ottoops.inspan.update";
+const UPDATE_TASK: &str = "inspan-update";
+
+pub fn systemd_run_args(job: &UpdateJob, unit: &str) -> Vec<String> {
+    let mut args = vec![
+        "--user".to_string(),
+        "--collect".to_string(),
+        "--quiet".to_string(),
+        "--property=Type=exec".to_string(),
+        format!("--unit={unit}"),
+        "--description=inspan update started from the board".to_string(),
+    ];
+    if let Some(cwd) = &job.cwd {
+        args.push(format!("--working-directory={}", plain(cwd)));
+    }
+    args.extend(job.env.iter().map(|(k, v)| format!("--setenv={k}={v}")));
+    args.push("--".to_string());
+    args.push(plain(&job.exe));
+    args.extend(job.args.iter().map(|a| a.replace('$', "$$")));
+    args
+}
+
+fn xml_text(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+pub fn render_update_plist(job: &UpdateJob, log: &Path) -> String {
+    let program = std::iter::once(plain(&job.exe))
+        .chain(job.args.iter().cloned())
+        .map(|a| format!("\t\t<string>{}</string>\n", xml_text(&a)))
+        .collect::<String>();
+    let env = job
+        .env
+        .iter()
+        .map(|(k, v)| format!("\t\t<key>{}</key>\n\t\t<string>{}</string>\n", xml_text(k), xml_text(v)))
+        .collect::<String>();
+    let log = xml_text(&plain(log));
+    let cwd = job
+        .cwd
+        .as_ref()
+        .map(|d| format!("\t<key>WorkingDirectory</key>\n\t<string>{}</string>\n", xml_text(&plain(d))))
+        .unwrap_or_default();
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n<dict>\n\
+         \t<key>Label</key>\n\t<string>{UPDATE_LABEL}</string>\n\
+         \t<key>ProgramArguments</key>\n\t<array>\n{program}\t</array>\n\
+         \t<key>EnvironmentVariables</key>\n\t<dict>\n{env}\t</dict>\n\
+         \t<key>RunAtLoad</key>\n\t<true/>\n\
+         \t<key>LaunchOnlyOnce</key>\n\t<true/>\n\
+         \t<key>KeepAlive</key>\n\t<false/>\n\
+         \t<key>AbandonProcessGroup</key>\n\t<true/>\n\
+         \t<key>StandardOutPath</key>\n\t<string>{log}</string>\n\
+         \t<key>StandardErrorPath</key>\n\t<string>{log}</string>\n\
+         {cwd}</dict>\n</plist>\n"
+    )
+}
+
+fn cmd_quote(s: &str) -> Result<String> {
+    if s.contains('"') {
+        bail!("the argument {s} has a double quote a scheduled task cannot carry");
+    }
+    Ok(format!("\"{s}\""))
+}
+
+pub fn update_task_script(job: &UpdateJob) -> Result<String> {
+    let exe = plain(&job.exe);
+    let args = job.args.iter().map(|a| cmd_quote(a)).collect::<Result<Vec<_>>>()?.join(" ");
+    let cwd = job.cwd.as_ref().map(|d| format!(" -WorkingDirectory {}", ps_quote(&plain(d)))).unwrap_or_default();
+    Ok(format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $user = \"$env:USERDOMAIN\\$env:USERNAME\"; \
+         $action = New-ScheduledTaskAction -Execute {} -Argument {}{cwd}; \
+         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited; \
+         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries \
+         -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew; \
+         Register-ScheduledTask -TaskName '{UPDATE_TASK}' -Action $action -Principal $principal -Settings $settings \
+         -Description 'inspan: update started from the board (inspan update)' -Force | Out-Null; \
+         Start-ScheduledTask -TaskName '{UPDATE_TASK}'",
+        ps_quote(&exe),
+        ps_quote(&args),
+    ))
+}
+
+async fn launched(cmd: &str, args: &[String]) -> Result<()> {
+    let out = tokio::process::Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .with_context(|| format!("running {cmd}"))?;
+    if !out.status.success() {
+        bail!("{cmd} failed ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+pub async fn launch_detached(job: &UpdateJob) -> Result<()> {
+    if cfg!(target_os = "linux") {
+        let unit = format!("{UPDATE_UNIT}-{}", jiff::Timestamp::now().as_millisecond());
+        launched("systemd-run", &systemd_run_args(job, &unit)).await
+    } else if cfg!(target_os = "macos") {
+        let domain = format!("gui/{}", uid());
+        let job_id = format!("{domain}/{UPDATE_LABEL}");
+        if let Some(out) = quiet("launchctl", &["print", &job_id]).await.filter(|o| o.status.success()) {
+            if launchd_running(&String::from_utf8_lossy(&out.stdout)) {
+                bail!("an earlier board update ({UPDATE_LABEL}) is still running");
+            }
+            let _ = quiet("launchctl", &["bootout", &job_id]).await;
+        }
+        let file = job.state_dir.join(format!("{UPDATE_LABEL}.plist"));
+        let logs = mac_logs();
+        std::fs::create_dir_all(&logs).with_context(|| format!("creating {}", logs.display()))?;
+        std::fs::write(&file, render_update_plist(job, &logs.join("update.log")))
+            .with_context(|| format!("writing {}", file.display()))?;
+        platform::private_file(&file)?;
+        let r = launched("launchctl", &["bootstrap".to_string(), domain, plain(&file)]).await;
+        let _ = std::fs::remove_file(&file);
+        r
+    } else if cfg!(windows) {
+        let (cmd, args) = powershell(&update_task_script(job)?);
+        launched(cmd, &args).await
+    } else {
+        bail!("this platform has no service manager to run the update outside the service")
     }
 }
 
@@ -2440,5 +2715,69 @@ mod tests {
         assert!(!cargo_build(Path::new("/home/u/.local/bin/inspan")));
         assert!(!cargo_build(Path::new("/opt/release/inspan")));
         assert!(!cargo_build(Path::new("/opt/dist/inspan")));
+    }
+
+    fn job() -> UpdateJob {
+        UpdateJob {
+            exe: PathBuf::from("/home/a/$bin/inspan"),
+            args: ["update", "--port", "47731", "--state-dir", "/home/a/$HOME & co", "--progress", "u1"]
+                .map(String::from)
+                .to_vec(),
+            env: vec![("PATH".into(), "/home/a/.local/bin:/usr/bin".into())],
+            state_dir: PathBuf::from("/home/a/$HOME & co"),
+            cwd: Some(PathBuf::from("/home/a/work")),
+        }
+    }
+
+    #[test]
+    fn the_board_update_runs_in_its_own_transient_unit() {
+        let args = systemd_run_args(&job(), "inspan-update-1");
+        assert_eq!(
+            args,
+            [
+                "--user",
+                "--collect",
+                "--quiet",
+                "--property=Type=exec",
+                "--unit=inspan-update-1",
+                "--description=inspan update started from the board",
+                "--working-directory=/home/a/work",
+                "--setenv=PATH=/home/a/.local/bin:/usr/bin",
+                "--",
+                "/home/a/$bin/inspan",
+                "update",
+                "--port",
+                "47731",
+                "--state-dir",
+                "/home/a/$$HOME & co",
+                "--progress",
+                "u1",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_board_update_job_plist_runs_once_outside_the_service() {
+        let plist = render_update_plist(&job(), Path::new("/home/a/Library/Logs/inspan/update.log"));
+        assert!(plist.contains("<string>com.ottoops.inspan.update</string>"), "{plist}");
+        assert!(plist.contains("<string>/home/a/$HOME &amp; co</string>"), "{plist}");
+        assert!(plist.contains("<key>WorkingDirectory</key>\n\t<string>/home/a/work</string>"), "{plist}");
+        assert!(plist.contains("<key>PATH</key>\n\t\t<string>/home/a/.local/bin:/usr/bin</string>"), "{plist}");
+        assert!(plist.contains("<key>KeepAlive</key>\n\t<false/>"), "{plist}");
+        assert!(plist.contains("<key>AbandonProcessGroup</key>\n\t<true/>"), "{plist}");
+    }
+
+    #[test]
+    fn the_board_update_task_is_separate_from_the_service_task() {
+        let script = update_task_script(&job()).unwrap();
+        assert!(script.contains("-TaskName 'inspan-update'"), "{script}");
+        assert!(!script.contains("-TaskName 'inspan' "), "{script}");
+        assert!(
+            script.contains(r#"-Argument '"update" "--port" "47731" "--state-dir" "/home/a/$HOME & co" "--progress" "u1"' -WorkingDirectory '/home/a/work'"#),
+            "{script}"
+        );
+        let mut quoted = job();
+        quoted.args.push("a\"b".into());
+        assert!(update_task_script(&quoted).is_err());
     }
 }

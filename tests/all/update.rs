@@ -367,6 +367,98 @@ async fn an_up_to_date_update_waits_for_a_running_update() {
     assert!(back, "the sync runs once the lock is free");
 }
 
+fn recorded(env: &Env) -> inspan::board_update::UpdateProgress {
+    inspan::board_update::read_progress(&env.state()).expect("the update recorded its progress")
+}
+
+fn board_started(env: &Env, id: &str) {
+    let p = inspan::board_update::UpdateProgress {
+        id: id.into(),
+        stage: inspan::board_update::UpdateStage::Started,
+        from: env!("CARGO_PKG_VERSION").into(),
+        to: None,
+        error: None,
+        note: None,
+        at: jiff::Timestamp::now().to_string(),
+    };
+    inspan::board_update::write_progress(&env.state(), &p).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_update_for_a_board_that_is_not_the_service_changes_nothing() {
+    let env = setup(NEW, false).await;
+    let before = std::fs::read(&env.bin).unwrap();
+    let (out, p, after) = tokio::task::spawn_blocking(move || {
+        board_started(&env, "b1");
+        let out = env.inspan(&["update", "--port", "9", "--progress", "b1"]);
+        (out, recorded(&env), std::fs::read(&env.bin).unwrap())
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+    assert!(p.error.as_deref().unwrap_or_default().contains("not run by the inspan service"), "{p:?}");
+    assert_eq!((p.id.as_str(), p.from.as_str()), ("b1", env!("CARGO_PKG_VERSION")));
+    assert!(after == before, "nothing is installed for a board the service does not run");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_update_that_finds_another_update_records_it() {
+    let env = setup(NEW, false).await;
+    let before = std::fs::read(&env.bin).unwrap();
+    let (out, p, after) = tokio::task::spawn_blocking(move || {
+        board_started(&env, "b1");
+        let lock = std::fs::File::create(env.state().join("update.lock")).unwrap();
+        lock.lock().unwrap();
+        let out = env.inspan(&["update", "--port", "9", "--progress", "b1"]);
+        lock.unlock().unwrap();
+        (out, recorded(&env), std::fs::read(&env.bin).unwrap())
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+    assert!(p.error.as_deref().unwrap_or_default().contains("another inspan update is running"), "{p:?}");
+    assert!(after == before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_superseded_board_update_leaves_the_newer_record_alone() {
+    let env = setup(NEW, false).await;
+    let before = std::fs::read(&env.bin).unwrap();
+    let (out, p, after) = tokio::task::spawn_blocking(move || {
+        board_started(&env, "newer");
+        let out = env.inspan(&["update", "--port", "9", "--progress", "older"]);
+        (out, recorded(&env), std::fs::read(&env.bin).unwrap())
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("no longer waits for this update"), "{}", text(&out));
+    assert_eq!((p.id.as_str(), p.stage), ("newer", inspan::board_update::UpdateStage::Started), "{p:?}");
+    assert!(after == before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_board_update_that_starts_after_the_board_gave_up_on_it_does_nothing() {
+    let env = setup(NEW, false).await;
+    let before = std::fs::read(&env.bin).unwrap();
+    let (out, p, after) = tokio::task::spawn_blocking(move || {
+        board_started(&env, "late");
+        let mut p = recorded(&env);
+        p.at = (jiff::Timestamp::now() - jiff::SignedDuration::from_mins(5)).to_string();
+        inspan::board_update::write_progress(&env.state(), &p).unwrap();
+        let out = env.inspan(&["update", "--port", "9", "--progress", "late"]);
+        (out, recorded(&env), std::fs::read(&env.bin).unwrap())
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("no longer waits for this update"), "{}", text(&out));
+    assert_eq!((p.id.as_str(), p.stage), ("late", inspan::board_update::UpdateStage::Started), "{p:?}");
+    assert!(after == before);
+}
+
 #[cfg(target_os = "linux")]
 mod service {
     use super::*;
@@ -472,7 +564,11 @@ esac
     }
 
     async fn installed(script: &str, unit: Option<&str>) -> Service {
-        let env = serve_release(script, unit, false, ".local/bin").await;
+        installed_from(script, unit, false).await
+    }
+
+    async fn installed_from(script: &str, unit: Option<&str>, corrupt: bool) -> Service {
+        let env = serve_release(script, unit, corrupt, ".local/bin").await;
         let svc = fake_systemd(env, "inspan.service");
         svc.restart();
         assert!(svc.serves(env!("CARGO_PKG_VERSION")), "the fake service never served the current inspan");
@@ -827,6 +923,194 @@ esac
         assert!(svc.serves(env!("CARGO_PKG_VERSION")));
         assert!(std::fs::read(&svc.env.bin).unwrap() == before);
         assert_eq!(leftovers(&svc.env.bin), ["inspan"], "a failed release leaves the shim alone");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_records_the_restart_onto_the_new_release() {
+        let svc = installed(STUB, None).await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Done, "{p:?}");
+        assert_eq!((p.to.as_deref(), p.error), (Some(NEW), None));
+        assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_records_a_checksum_failure() {
+        let svc = installed_from(STUB, None, true).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("checksum mismatch"), "{p:?}");
+        assert_eq!(p.to.as_deref(), Some(NEW), "{p:?}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_that_cannot_check_provenance_with_the_services_token_installs_nothing() {
+        let svc = installed(STUB, None).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        inspan::fake::write_executable(&svc.env.path().join("gh"), "#!/bin/sh\nexit 1\n");
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            let args = ["update", "--port", &svc.port.to_string(), "--progress", "b1", "--strict-provenance"];
+            (svc.env.inspan(&args), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("the provenance check cannot run"), "{p:?}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_stops_when_the_service_is_set_to_start_another_binary() {
+        let svc = installed(STUB, None).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let elsewhere = svc.env.dir.path().join("elsewhere/inspan");
+        std::fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
+        std::fs::copy(&svc.env.bin, &elsewhere).unwrap();
+        std::fs::write(svc.fake().join("inspan.exec"), elsewhere.display().to_string()).unwrap();
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("is now set to start"), "{p:?}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        assert_eq!(calls.matches("restart").count(), 1, "{calls}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_strict_board_update_with_a_gh_too_old_to_attest_installs_nothing() {
+        let svc = installed(STUB, None).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        fake_gh(&svc.env, r#"unknown command "attestation" for "gh""#);
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            let args = ["update", "--port", &svc.port.to_string(), "--progress", "b1", "--strict-provenance"];
+            (svc.env.inspan(&args), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("the provenance check cannot run"), "{p:?}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_leaves_a_legacy_service_for_the_terminal() {
+        let svc = legacy_installed().await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("legacy t3-codemode.service"), "{p:?}");
+        assert!(svc.units().join(LEGACY_UNIT).exists(), "the legacy unit stays in place");
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        assert!(!calls.contains("disable"), "{calls}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_whose_skills_sync_fails_still_reports_the_new_service() {
+        let svc = installed(&STUB.replace("--version)", "skills) exit 1 ;;\n  --version)"), None).await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            install_skills(&svc.env);
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Done, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("skills update failed"), "{p:?}");
+        assert_eq!(healthz(svc.port).as_deref(), Some(NEW));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_board_update_keeps_the_old_service_and_records_why() {
+        let svc = installed(CRASHES, None).await;
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &svc.port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        let error = p.error.unwrap_or_default();
+        assert!(error.contains("the service stopped before it reported 9.9.9"), "{error}");
+        assert!(error.contains(&format!("Rolled back to {}", env!("CARGO_PKG_VERSION"))), "{error}");
+        assert!(svc.serves(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_board_update_from_another_listener_leaves_the_service_alone() {
+        let svc = installed(STUB, None).await;
+        let before = std::fs::read(&svc.env.bin).unwrap();
+        let other_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (out, svc) = tokio::task::spawn_blocking(move || {
+            let _rogue = ChildGuard(
+                Command::new("python3")
+                    .args([
+                        "-c",
+                        &OLD_SERVER.replace(r#"\"0.0.1\""#, &format!(r#"\"{}\""#, env!("CARGO_PKG_VERSION"))),
+                        "--port",
+                        &other_port.to_string(),
+                    ])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            assert!(wait_for(other_port, env!("CARGO_PKG_VERSION")), "the separate listener never served");
+            board_started(&svc.env, "b1");
+            (svc.env.inspan(&["update", "--port", &other_port.to_string(), "--progress", "b1"]), svc)
+        })
+        .await
+        .unwrap();
+        assert!(!out.status.success(), "{}", text(&out));
+        let p = recorded(&svc.env);
+        assert_eq!(p.stage, inspan::board_update::UpdateStage::Failed, "{p:?}");
+        assert!(p.error.as_deref().unwrap_or_default().contains("is not the inspan service"), "{p:?}");
+        let calls = std::fs::read_to_string(svc.fake().join("calls")).unwrap();
+        assert_eq!(calls.matches("restart").count(), 1, "{calls}");
+        assert!(std::fs::read(&svc.env.bin).unwrap() == before);
+        assert_eq!(healthz(svc.port).as_deref(), Some(env!("CARGO_PKG_VERSION")));
     }
 
     #[tokio::test(flavor = "multi_thread")]

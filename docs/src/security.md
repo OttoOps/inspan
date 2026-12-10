@@ -33,7 +33,8 @@ which is a command the service runs after a restart, or change who may reach
 the remote board after a restart. The board's
 [settings routes](board.md#settings-api), `/api/settings`,
 `/api/settings/pools` and `/api/settings/workflow`, therefore answer only two
-kinds of request, for reads and writes alike:
+kinds of request, for reads and writes alike. `POST /api/update`, which
+installs a new release and restarts the service, answers the same two:
 
 - a direct loopback request;
 - a remote request in `board.remote.mode: "tailscale"` that passed the
@@ -158,6 +159,9 @@ input and changes nothing.
     `X-Forwarded-Proto: https`, as [Board settings](#board-settings)
     describes. Any other authenticated remote request receives 403, or 503
     when the host's Tailscale login cannot be read, as that section explains.
+  - `POST /api/update` answers a remote request only from the Tailscale
+    owner, as the settings routes do, so a remote viewer cannot update or
+    restart the service.
   - `POST /api/open` is strictly loopback-only: authenticated remote requests
     receive 403, while unauthenticated or disallowed remote requests receive
     the usual 401/403 guard refusal, so remote clients cannot trigger desktop

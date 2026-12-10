@@ -1,0 +1,340 @@
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::BoxFuture;
+use inspan::board_update::{Launcher, UpdateJob, UpdateProgress, UpdateStage, Updater, read_progress, write_progress};
+use serde_json::{Value, json};
+
+use crate::board::{Srv, start};
+use crate::common::*;
+
+const PORT: u16 = 47999;
+
+#[derive(Default)]
+pub(crate) struct FakeLauncher {
+    jobs: Mutex<Vec<UpdateJob>>,
+    refuse: Option<String>,
+}
+
+impl FakeLauncher {
+    pub(crate) fn jobs(&self) -> Vec<UpdateJob> {
+        self.jobs.lock().unwrap().clone()
+    }
+}
+
+impl Launcher for FakeLauncher {
+    fn launch<'a>(&'a self, job: &'a UpdateJob) -> BoxFuture<'a, anyhow::Result<()>> {
+        self.jobs.lock().unwrap().push(job.clone());
+        let refuse = self.refuse.clone();
+        Box::pin(async move {
+            match refuse {
+                Some(why) => Err(anyhow::anyhow!(why)),
+                None => Ok(()),
+            }
+        })
+    }
+}
+
+fn state_dir(h: &H) -> PathBuf {
+    h.dir.path().join("state")
+}
+
+pub(crate) fn with_updater(h: &H, dir: PathBuf, launcher: Arc<FakeLauncher>) {
+    h.app.wf.set_updater(Updater::new(dir, PORT, PathBuf::from("/opt/inspan/bin/inspan"), launcher));
+}
+
+async fn board(launcher: Arc<FakeLauncher>) -> Srv {
+    let s = start(H::new()).await;
+    with_updater(&s.h, state_dir(&s.h), launcher);
+    s
+}
+
+async fn update(s: &Srv) -> (u16, Value) {
+    let r = s.post("/api/update", json!({}), Some(&s.csrf()), None).await;
+    (r.status().as_u16(), r.json().await.unwrap())
+}
+
+async fn shown(s: &Srv) -> Value {
+    s.get("/api/state").await["service"]["update"]["progress"].clone()
+}
+
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.unlock().unwrap();
+    }
+}
+
+fn hold_lock(dir: &Path) -> Held {
+    std::fs::create_dir_all(dir).unwrap();
+    let f = std::fs::File::create(dir.join("update.lock")).unwrap();
+    f.lock().unwrap();
+    Held(f)
+}
+
+fn child_wrote(dir: &Path, stage: UpdateStage, error: Option<&str>) {
+    let mut p = read_progress(dir).expect("the service recorded the start");
+    p.stage = stage;
+    p.to = Some("9.9.9".into());
+    p.error = error.map(String::from);
+    p.at = jiff::Timestamp::now().to_string();
+    write_progress(dir, &p).unwrap();
+}
+
+fn progress_at(stage: UpdateStage, at: jiff::Timestamp, error: Option<&str>) -> UpdateProgress {
+    UpdateProgress {
+        id: "earlier".into(),
+        stage,
+        from: env!("CARGO_PKG_VERSION").into(),
+        to: Some("9.9.9".into()),
+        error: error.map(String::from),
+        note: None,
+        at: at.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn an_owner_request_starts_exactly_one_detached_update() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["progress"]["stage"], "started");
+    assert_eq!(body["progress"]["from"], env!("CARGO_PKG_VERSION"));
+    let jobs = launcher.jobs();
+    assert_eq!(jobs.len(), 1);
+    let dir = state_dir(&s.h).display().to_string();
+    assert_eq!(jobs[0].exe, PathBuf::from("/opt/inspan/bin/inspan"));
+    let id = body["progress"]["id"].as_str().unwrap();
+    let mut want: Vec<String> =
+        ["update", "--port", &PORT.to_string(), "--state-dir", &dir, "--progress", id].map(String::from).to_vec();
+    if ["GH_TOKEN", "GITHUB_TOKEN"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty())) {
+        want.push("--strict-provenance".into());
+    }
+    assert_eq!(jobs[0].args, want);
+    assert_eq!(shown(&s).await["stage"], "started");
+
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "already updating");
+    assert_eq!(body["progress"]["stage"], "started");
+    assert_eq!(launcher.jobs().len(), 1, "a second request starts nothing");
+}
+
+#[tokio::test]
+async fn the_progress_is_served_across_the_restart() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let shared = tempfile::tempdir().unwrap();
+    let dir = shared.path().join("state");
+    let s = start(H::new()).await;
+    with_updater(&s.h, dir.clone(), launcher.clone());
+    assert_eq!(update(&s).await.0, 202);
+    let lock = hold_lock(&dir);
+    child_wrote(&dir, UpdateStage::Downloading, None);
+    assert_eq!(shown(&s).await["stage"], "downloading");
+    child_wrote(&dir, UpdateStage::Restarting, None);
+    drop(s);
+
+    let restarted = start(H::new()).await;
+    with_updater(&restarted.h, dir.clone(), launcher.clone());
+    let p = shown(&restarted).await;
+    assert_eq!((p["stage"].as_str(), p["to"].as_str()), (Some("restarting"), Some("9.9.9")), "{p}");
+    assert_eq!(update(&restarted).await.0, 409, "the update still holds the lock");
+    child_wrote(&dir, UpdateStage::Done, None);
+    drop(lock);
+    let p = shown(&restarted).await;
+    assert_eq!((p["stage"].as_str(), p["to"].as_str()), (Some("done"), Some("9.9.9")), "{p}");
+    assert_eq!(launcher.jobs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_terminal_update_holding_the_lock_gets_already_updating() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    let lock = hold_lock(&state_dir(&s.h));
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "already updating");
+    assert!(launcher.jobs().is_empty());
+    assert!(read_progress(&state_dir(&s.h)).is_none(), "a refused request records nothing");
+    drop(lock);
+    assert_eq!(update(&s).await.0, 202, "the board can update once the terminal update ends");
+}
+
+#[tokio::test]
+async fn a_terminal_update_of_the_default_install_gets_already_updating() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = start(H::new()).await;
+    let install = s.h.dir.path().join("default-state");
+    let updater = Updater::new(state_dir(&s.h), PORT, PathBuf::from("/opt/inspan/bin/inspan"), launcher.clone());
+    s.h.app.wf.set_updater(updater.also_lock(install.clone()));
+    let lock = hold_lock(&install);
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "already updating");
+    assert!(launcher.jobs().is_empty());
+    drop(lock);
+    assert_eq!(update(&s).await.0, 202);
+}
+
+struct ClaimedThenLost;
+
+impl Launcher for ClaimedThenLost {
+    fn launch<'a>(&'a self, job: &'a UpdateJob) -> BoxFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let mut p = read_progress(&job.state_dir).expect("the service recorded the start");
+            p.stage = UpdateStage::Downloading;
+            p.note = Some("fetched https://u:hunter2@cdn.acme.example/a?sig=s3cr3t".into());
+            write_progress(&job.state_dir, &p).unwrap();
+            Err(anyhow::anyhow!("the service manager lost track of the job"))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_launch_error_after_the_update_claimed_its_record_reports_the_running_update() {
+    let s = start(H::new()).await;
+    let dir = state_dir(&s.h);
+    s.h.app.wf.set_updater(Updater::new(
+        dir.clone(),
+        PORT,
+        PathBuf::from("/opt/inspan/bin/inspan"),
+        Arc::new(ClaimedThenLost),
+    ));
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 202, "{body}");
+    assert_eq!(body["progress"]["stage"], "downloading", "{body}");
+    assert_eq!(body["progress"]["note"], "fetched https://cdn.acme.example/a", "{body}");
+    let p = read_progress(&dir).unwrap();
+    assert_eq!((p.stage, p.error), (UpdateStage::Downloading, None));
+}
+
+#[tokio::test]
+async fn a_failed_update_shows_its_error_and_can_be_tried_again() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    assert_eq!(update(&s).await.0, 202);
+    let dir = state_dir(&s.h);
+    let why = "the service stopped before it reported 9.9.9. Rolled back to 0.62.0, which is serving again.";
+    child_wrote(&dir, UpdateStage::Failed, Some(why));
+    let p = shown(&s).await;
+    assert_eq!((p["stage"].as_str(), p["error"].as_str()), (Some("failed"), Some(why)), "{p}");
+    assert_eq!(update(&s).await.0, 202, "a failed update does not block the next one");
+    assert_eq!(launcher.jobs().len(), 2);
+}
+
+#[tokio::test]
+async fn an_update_that_died_without_an_outcome_is_shown_failed() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    let dir = state_dir(&s.h);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_progress(&dir, &progress_at(UpdateStage::Downloading, jiff::Timestamp::now(), None)).unwrap();
+    let p = shown(&s).await;
+    assert_eq!(p["stage"], "failed", "{p}");
+    assert!(p["error"].as_str().unwrap().contains("stopped before it reported"), "{p}");
+    assert_eq!(update(&s).await.0, 202);
+
+    let long_ago = jiff::Timestamp::now() - jiff::SignedDuration::from_mins(10);
+    write_progress(&dir, &progress_at(UpdateStage::Started, long_ago, None)).unwrap();
+    assert_eq!(shown(&s).await["stage"], "failed", "a launch that never took the lock is over");
+    assert_eq!(update(&s).await.0, 202);
+    assert_eq!(launcher.jobs().len(), 2);
+}
+
+#[tokio::test]
+async fn a_launch_that_fails_leaves_its_error_and_starts_nothing() {
+    let launcher =
+        Arc::new(FakeLauncher { refuse: Some("systemd-run failed: no user bus".into()), ..Default::default() });
+    let s = board(launcher.clone()).await;
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 500, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("no user bus"), "{body}");
+    let p = shown(&s).await;
+    assert_eq!(p["stage"], "failed", "{p}");
+    assert!(p["error"].as_str().unwrap().contains("could not start the update: systemd-run failed"), "{p}");
+    assert_eq!(update(&s).await.0, 500, "a failed launch does not wedge the route");
+}
+
+#[tokio::test]
+async fn an_update_request_needs_the_csrf_token() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher.clone()).await;
+    assert_eq!(s.post("/api/update", json!({}), None, None).await.status(), 403);
+    assert_eq!(s.post("/api/update", json!({}), Some("nope"), None).await.status(), 403);
+    assert!(launcher.jobs().is_empty());
+}
+
+#[tokio::test]
+async fn a_service_without_an_updater_refuses() {
+    let s = start(H::new()).await;
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 503, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("inspan update"), "{body}");
+}
+
+struct SlowLauncher {
+    jobs: Mutex<usize>,
+    go: tokio::sync::Notify,
+}
+
+impl Launcher for SlowLauncher {
+    fn launch<'a>(&'a self, _job: &'a UpdateJob) -> BoxFuture<'a, anyhow::Result<()>> {
+        *self.jobs.lock().unwrap() += 1;
+        Box::pin(async move {
+            self.go.notified().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_request_during_a_launch_is_refused_at_once() {
+    let slow = Arc::new(SlowLauncher { jobs: Mutex::new(0), go: tokio::sync::Notify::new() });
+    let s = start(H::new()).await;
+    s.h.app.wf.set_updater(Updater::new(state_dir(&s.h), PORT, PathBuf::from("/opt/inspan/bin/inspan"), slow.clone()));
+    let first = tokio::spawn({
+        let (http, base, csrf) = (s.http.clone(), s.base.clone(), s.csrf());
+        async move {
+            let r = http.post(format!("{base}/api/update")).header("X-Inspan-CSRF", csrf).json(&json!({})).send();
+            r.await.unwrap().status().as_u16()
+        }
+    });
+    while *slow.jobs.lock().unwrap() == 0 {
+        tokio::task::yield_now().await;
+    }
+    let (status, body) = update(&s).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"], "already updating");
+    slow.go.notify_one();
+    assert_eq!(first.await.unwrap(), 202);
+    assert_eq!(*slow.jobs.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn the_board_shows_an_update_error_without_credentials_or_the_home_folder() {
+    let launcher = Arc::new(FakeLauncher::default());
+    let s = board(launcher).await;
+    let dir = state_dir(&s.h);
+    let home = std::env::var("HOME").unwrap_or_default();
+    let raw = format!(
+        "fetching https://alice:hunter2@releases.acme.example/x?X-Amz-Signature=s3cr3t&sig=abc failed; \
+         error sending request for url (https://cdn.acme.example/y?a=(b)&token=ghp_zzz&sig=after1); \
+         redirected to 'https://cdn.acme.example/z?name=o'brien&sig=after2'; \
+         gh said ghp_abc123; see {home}/.local/state/inspan/log"
+    );
+    write_progress(&dir, &progress_at(UpdateStage::Failed, jiff::Timestamp::now(), Some(&raw))).unwrap();
+    let error = shown(&s).await["error"].as_str().unwrap().to_string();
+    assert!(error.contains("https://releases.acme.example/x"), "{error}");
+    assert!(error.contains("https://releases.acme.example/x failed"), "{error}");
+    assert!(error.contains("for url (https://cdn.acme.example/y)"), "{error}");
+    assert!(error.contains("redirected to 'https://cdn.acme.example/z';"), "{error}");
+    for secret in ["hunter2", "ghp_abc123", "s3cr3t", "sig=abc", "ghp_zzz", "after1", "a=(b)", "brien", "after2"] {
+        assert!(!error.contains(secret), "{error}");
+    }
+    if home.len() > 1 {
+        assert!(error.contains("~/.local/state/inspan/log") && !error.contains(&home), "{error}");
+    }
+    assert_eq!(read_progress(&dir).unwrap().error.as_deref(), Some(raw.as_str()), "the file keeps the full error");
+}

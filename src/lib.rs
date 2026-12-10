@@ -7,6 +7,7 @@ mod bindings;
 pub mod board;
 pub mod board_layouts;
 pub mod board_themes;
+pub mod board_update;
 pub mod board_workflow;
 pub mod catalog;
 pub mod claude_usage;
