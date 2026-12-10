@@ -724,6 +724,12 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
 const LONG_ANSWER = 280;
 
+function heldAsks(kept: CardAsk[], now: CardAsk[], mine: ReadonlySet<string>): CardAsk[] {
+  const ids = new Set(kept.map((a) => a.id));
+  const own = now.filter((a) => !ids.has(a.id) && mine.has(a.text.trim()));
+  return [...kept, ...own.map((a) => (a.answer ? { ...a, answer: null } : a))];
+}
+
 const discussable = (card: PlacedCard) => !!card.ticket && !card.flow && !card.moveOffer;
 
 function AskedAnswer({ text }: { text: string }) {
@@ -970,12 +976,13 @@ export function NeedsYou() {
       if (old) swaps.delete(old.id);
       if (x) {
         const kept = last.current.get(k);
-        const grew = !talkShown.current && !!kept && JSON.stringify(kept.asked ?? []) !== JSON.stringify(x.card.asked ?? []);
+        const held = kept && !talkShown.current ? heldAsks(kept.asked ?? [], x.card.asked ?? [], store.askedHere(k)) : null;
+        const grew = !!held && JSON.stringify(held) !== JSON.stringify(x.card.asked ?? []);
         if (grew) {
           talk += 1;
           talkKey ??= k;
         }
-        slots.push({ key: k, ...x, card: grew ? { ...x.card, asked: kept.asked } : x.card });
+        slots.push({ key: k, ...x, card: grew ? { ...x.card, asked: held } : x.card });
         changes += swap.length;
         continue;
       }
