@@ -1294,27 +1294,30 @@ impl Wf {
             },
             "superseded by a newer merge gate",
         )?;
-        let card = self.card_add(NewCard {
-            kind: "gate",
-            label: Some(&t.label),
-            ticket: Some(&t.child),
-            link: t.link.as_deref(),
-            body: &body,
-            handle: Some(&h),
-            options: Some(plan.options.clone()),
-            pr: Some(CardPr {
-                repo: e.repo.clone(),
-                number: e.number,
-                head: Some(head.clone()),
-                ready: true,
-                after: Some(plan.after.clone()),
-                ..CardPr::default()
-            }),
-            approval: None,
-            offer: None,
-            worker: None,
-            escalation: None,
-        })?;
+        let card = self.card_add_replacing(
+            NewCard {
+                kind: "gate",
+                label: Some(&t.label),
+                ticket: Some(&t.child),
+                link: t.link.as_deref(),
+                body: &body,
+                handle: Some(&h),
+                options: Some(plan.options.clone()),
+                pr: Some(CardPr {
+                    repo: e.repo.clone(),
+                    number: e.number,
+                    head: Some(head.clone()),
+                    ready: true,
+                    after: Some(plan.after.clone()),
+                    ..CardPr::default()
+                }),
+                approval: None,
+                offer: None,
+                worker: None,
+                escalation: None,
+            },
+            Some((&e.repo, e.number)),
+        )?;
         if other_ready {
             self.reach.hit(ReachPoint::TwoReadyCardsOneTicket);
         }

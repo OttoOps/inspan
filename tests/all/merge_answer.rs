@@ -10,7 +10,7 @@ const MOVED: &str = "2222222222222222222222222222222222222222";
 const GOOD: &str = "## Summary\n\n```text\nwf.pr\n```\n\n## Evidence\n\n- **Before:** none\n  **After:** green\n\n\
 ## Merge Danger\n\n**Door:** two-way\n\n**Blast Radius:** board\n\nRefs #41\n";
 
-fn setup(steps: Value) -> H {
+pub(crate) fn setup(steps: Value) -> H {
     prepare(H::new(), steps)
 }
 
@@ -33,7 +33,7 @@ fn prepare(h: H, steps: Value) -> H {
     h
 }
 
-fn merge_only() -> Value {
+pub(crate) fn merge_only() -> Value {
     json!([{"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"}])
 }
 
@@ -44,7 +44,7 @@ fn merge_and_deploy() -> Value {
     ])
 }
 
-async fn ticket_and_worker(h: &H, part: &str, method: Option<&str>) {
+pub(crate) async fn ticket_and_worker(h: &H, part: &str, method: Option<&str>) {
     h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
     let mut pr = json!({"format": "pr"});
     if let Some(m) = method {
@@ -60,7 +60,7 @@ async fn ticket_and_worker(h: &H, part: &str, method: Option<&str>) {
     h.wf(WORKER, "join", json!({"parent": TICKET, "label": label, "role": "worker"})).await;
 }
 
-fn open_pr(h: &H, queue: bool) {
+pub(crate) fn open_pr(h: &H, queue: bool) {
     let mut pr = github_pr(HEAD, "CLEAN", queue);
     pr["body"] = json!(GOOD);
     pr["files"] = json!({"pageInfo": {"hasNextPage": false}, "nodes": [{"path": "src/lib.rs"}]});
@@ -68,7 +68,7 @@ fn open_pr(h: &H, queue: bool) {
     h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
 }
 
-async fn ready_card(h: &H) -> String {
+pub(crate) async fn ready_card(h: &H) -> String {
     let r = h.wf(WORKER, "pr", json!({"event": "ready", "repo": REPO, "pr": 7, "head": HEAD})).await;
     assert_eq!(r["status"], "gated", "{r}");
     r["card"].as_str().unwrap().to_string()

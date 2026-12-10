@@ -2468,17 +2468,42 @@ impl Store {
             .collect())
     }
 
-    pub fn waiting_unrevive(&self, owner: &str, thread: &str) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE waiting SET data = json_set(data, '$.gateMoved', json('true')) \
-                 WHERE owner = ?1 AND resolved_at IS NOT NULL AND json_extract(data, '$.reply') IS NOT NULL \
-                 AND json_extract(data, '$.kind') = 'gate' AND (json_extract(data, '$.worker.thread') = ?2 \
-                 OR (json_extract(data, '$.ticket') = ?2 AND json_extract(data, '$.worker.thread') IS NULL))",
-                params![owner, thread],
-            )
-        })?;
-        Ok(())
+    const UNREVIVE: &str = "UPDATE waiting SET data = json_set(data, '$.gateMoved', json('true')) \
+         WHERE owner = ?1 AND resolved_at >= ?2 AND json_extract(data, '$.reply') IS NOT NULL \
+         AND json_extract(data, '$.kind') = 'gate' AND json_extract(data, '$.gateMoved') IS NOT 1 AND ";
+
+    pub fn waiting_unrevive(&self, owner: &str, thread: &str, since: &str) -> Result<usize> {
+        let sql = format!(
+            "{}(json_extract(data, '$.worker.thread') = ?3 \
+             OR (json_extract(data, '$.ticket') = ?3 AND json_extract(data, '$.worker.thread') IS NULL))",
+            Self::UNREVIVE
+        );
+        self.with(|c| c.execute(&sql, params![owner, since, thread]))
+    }
+
+    pub fn waiting_insert_replacing(
+        &self,
+        owner: &str,
+        item: &WaitingItem,
+        data: Option<&Value>,
+        pr: (&str, u64),
+        since: &str,
+    ) -> Result<usize> {
+        let sql = format!(
+            "{}json_extract(data, '$.worker') IS NULL AND json_extract(data, '$.pr.ready') = 1 \
+             AND json_extract(data, '$.pr.repo') = ?3 AND json_extract(data, '$.pr.number') = ?4",
+            Self::UNREVIVE
+        );
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO waiting (owner, id, text, from_label, link, opened_at, data)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![owner, item.id, item.text, item.from, item.link, item.at, data.map(Value::to_string)],
+        )?;
+        let marked = tx.execute(&sql, params![owner, since, pr.0, pr.1 as i64])?;
+        self.commit(tx)?;
+        Ok(marked)
     }
 
     pub fn waiting_revive(
