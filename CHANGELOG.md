@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.62.0](https://github.com/OttoOps/inspan/compare/v0.61.0...v0.62.0) - 2026-12-10
+
+### Added
+
+- *(web)* edit review args in Settings
+- *(board)* add Discuss to Needs you cards
+- *(web)* add theme picker with previews
+- *(board)* return the replaced theme pick
+- *(web)* import VS Code, base16 and T3 themes
+
+### Fixed
+
+- *(board)* match own held questions by id
+- *(board)* show own question in a held pane
+- *(web)* close picker on window blur
+- *(board)* give idle escalations a human card
+
+### Other
+
+- describe the theme picker
+- [**breaking**] drop reviewer provider instances
+- run reviewers on main provider instances
+
 ## [0.61.0](https://github.com/OttoOps/inspan/compare/v0.60.1...v0.61.0) - 2026-12-10
 
 ### Added
