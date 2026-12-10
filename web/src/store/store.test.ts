@@ -39,6 +39,7 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
     runStart: vi.fn(async () => ({})),
     answerCard: vi.fn(async () => ({ ok: true })),
+    discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
@@ -1064,9 +1065,33 @@ describe("board store", () => {
       const done = store.answerCard(c, "merge");
       expect(store.getState().pending.map((p) => p.key)).toEqual([cardKey(c)]);
       await vi.advanceTimersByTimeAsync(5000);
-      await expect(done).resolves.toEqual({ status: "sent" });
+      await expect(done).resolves.toMatchObject({ status: "sent" });
       expect(api.answerCard).toHaveBeenCalledWith(c, { text: "merge" });
       expect(store.getState().pending).toEqual([]);
+    });
+
+    it("sends a question to the discuss route and keeps no sent state on the open card", async () => {
+      const { store, api, c } = await live();
+      store.setDraft(cardKey(c), "Why hold?", "", "discuss");
+      expect(store.draftMode(cardKey(c))).toBe("discuss");
+      void store.discussCard(c, "Why hold?");
+      expect(store.getState().sends).toMatchObject([{ id: c.id, kind: "discuss", text: "Why hold?", phase: "waiting" }]);
+      expect(store.getState().pending[0]?.label).toBe("Asking widgets#12 \u201cWhy hold?\u201d");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(api.discussCard).toHaveBeenCalledWith(c, { text: "Why hold?" });
+      expect(api.answerCard).not.toHaveBeenCalled();
+      expect(store.getState().sends).toEqual([]);
+      expect(store.draft(cardKey(c))).toBe("");
+      expect(store.getState().notices).toMatchObject([{ tone: "done", text: "widgets#12 asked: Why hold?" }]);
+      expect(store.draftMode(cardKey(c))).toBe("reply");
+    });
+
+    it("keeps no sent state when the service reads a typed reply as a question", async () => {
+      const { store } = await live({ answerCard: vi.fn(async () => ({ ok: true, asked: true })) });
+      void store.answerCard(store.getState().board!.cards[0]!, "Why hold?");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().sends).toEqual([]);
+      expect(store.getState().notices[0]?.text).toMatch(/^widgets#12 stays open: your reply reads as a question/);
     });
 
     it("tracks a reply from waiting to sent until the card resolves", async () => {
@@ -1169,7 +1194,7 @@ describe("board store", () => {
       s.sources.last().emit("state", boardState({ cards: [c], service: { ...boardState().service, undoSecs: 2 } }));
       const done = s.store.answerCard(c, "hold");
       await vi.advanceTimersByTimeAsync(2000);
-      await expect(done).resolves.toEqual({ status: "sent" });
+      await expect(done).resolves.toMatchObject({ status: "sent" });
     });
 
     it("drops waiting replies when the session is refused", async () => {

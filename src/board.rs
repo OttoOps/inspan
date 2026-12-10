@@ -691,6 +691,8 @@ pub struct Card {
     pub pr_url: Option<String>,
     #[serde(skip)]
     pub offer: Option<Offer>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub move_offer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowPick>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2357,6 +2359,7 @@ impl Wf {
                 };
                 let d = d.unwrap_or(Value::Null);
                 let s = |k: &str| d[k].as_str().map(String::from);
+                let offer: Option<Offer> = serde_json::from_value(d["move"].clone()).ok().flatten();
                 Card {
                     id: w.id,
                     kind: s("kind").unwrap_or_else(|| "item".into()),
@@ -2381,7 +2384,8 @@ impl Wf {
                     seq,
                     pr_url: d["pr"]["url"].as_str().map(String::from),
                     pr: serde_json::from_value(d["pr"].clone()).ok().flatten(),
-                    offer: serde_json::from_value(d["move"].clone()).ok().flatten(),
+                    move_offer: offer.is_some(),
+                    offer,
                     flow: serde_json::from_value(d["flow"].clone()).ok().flatten(),
                     run: serde_json::from_value(d["run"].clone()).ok().flatten(),
                     worker: serde_json::from_value(d["worker"].clone()).ok().flatten(),

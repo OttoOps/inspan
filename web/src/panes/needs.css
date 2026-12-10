@@ -53,6 +53,7 @@
 }
 .nc-new:hover { border-color: var(--blue); }
 .nc-notes { border-color: var(--red-bd); background: var(--red-bg); }
+.nc-new.nc-talk { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nc-notes:hover { border-color: var(--red); }
 .nc-new[data-urgent] { border-color: var(--red-bd); background: var(--red-bg); }
 
@@ -65,6 +66,32 @@
   color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap;
 }
 .nc-kind.is-fail { color: var(--red-text); font-weight: 700; }
+.nc-asktag {
+  display: inline-flex; flex: none; align-items: center; gap: 4px; align-self: center;
+  height: 20px; padding: 0 7px;
+  border: 1px solid var(--blue-bd); border-radius: var(--r-pill); background: var(--blue-bg);
+  color: var(--blue-text); font: 700 11.5px/1 var(--sans); white-space: nowrap;
+}
+
+.nc-asked { min-width: 0; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
+.nc-asked > ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.nc-ask { display: grid; gap: 2px; min-width: 0; }
+.nc-ask-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: 12px; line-height: 16px; }
+.nc-ask-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
+.nc-ask-at { flex: none; color: var(--fg-3); }
+.nc-ask-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden;
+  margin: 0; color: var(--fg); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.nc-ask-text[data-whole] { display: block; -webkit-line-clamp: none; line-clamp: none; }
+.nc-ask-q { font-weight: 600; }
+.nc-ans {
+  display: grid; gap: 2px; min-width: 0; margin-top: 4px; padding: 8px 10px;
+  border: 1px solid var(--blue-bd); border-radius: var(--r-md); background: var(--blue-bg);
+}
+.nc-ans .nc-ask-who { color: var(--blue-text); }
+.nc-btn.nc-ask-more { justify-self: start; height: 24px; margin-left: -6px; padding: 0 6px; font-size: 12.5px; }
+.nc-ask-wait { margin: 0; color: var(--fg-2); font-size: 12.5px; line-height: 18px; }
 .nc-title {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
   min-block-size: 2lh; max-block-size: 2lh; overflow: hidden; overflow-wrap: anywhere;
@@ -107,13 +134,13 @@
 .nc-btn.nc-dots { width: 32px; padding: 0; }
 :root[data-labels="on"] .nc-btn.nc-dots { width: auto; padding: 0 8px; }
 .nc-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; max-width: 100%; }
-.nc-btn.nc-full, .nc-btn.nc-rep { width: 32px; padding: 0; }
+.nc-btn.nc-full, .nc-btn.nc-rep, .nc-btn.nc-dis { width: 32px; padding: 0; }
 .nc-btn.nc-full { margin-left: -8px; }
 .nc-btn.nc-void { visibility: hidden; }
-:root[data-labels="on"] .nc-btn:is(.nc-full, .nc-rep) { width: auto; padding: 0 6px; }
+:root[data-labels="on"] .nc-btn:is(.nc-full, .nc-rep, .nc-dis) { width: auto; padding: 0 6px; }
 :root[data-labels="on"] .nc-btn.nc-full { margin-left: -6px; }
 @media (pointer: coarse) {
-  .nc-btn.nc-full, .nc-btn.nc-rep, .nc-btn.nc-dots, .nc-btn.nc-ic { min-width: 44px; min-height: 44px; }
+  .nc-btn.nc-full, .nc-btn.nc-rep, .nc-btn.nc-dis, .nc-btn.nc-dots, .nc-btn.nc-ic { min-width: 44px; min-height: 44px; }
 }
 .nc-menu {
   position: fixed; left: 0; top: 0; z-index: 70;

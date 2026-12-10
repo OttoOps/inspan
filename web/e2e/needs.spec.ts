@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, holdStream, liveStream, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, holdStream, liveStream, pane, serveBoard, watchCsp } from "./board";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -346,7 +346,7 @@ test("draws a card's More menu over the pane, upward near its bottom, with every
   expect(box.y + box.height).toBeLessThanOrEqual(btn!.y);
   expect(box.y).toBeGreaterThanOrEqual(0);
   const items = menu.getByRole("menuitem");
-  await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Dismiss"].map((t) => new RegExp(t)));
+  await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Discuss this card", "Dismiss"].map((t) => new RegExp(t)));
   for (const item of await items.all()) expect(await hitsItself(item)).toBe(true);
   await page.getByRole("menuitem", { name: "Dismiss c5 widgets#15" }).click();
   await expect(last.getByRole("button", { name: "Undo dismiss of c5" })).toBeVisible();
@@ -1328,4 +1328,88 @@ test("floats a done notice clear of the all-clear message, and keeps it when Nee
   await page.getByRole("button", { name: "Collapse Needs you" }).click();
   await expect(toast).toBeVisible();
   await docked(page, toast);
+});
+
+test("discusses a worker card from the icon, More menu and row menu, keeps it open as asked, and shows the thread's answer", async ({ page }) => {
+  const cards = gateCards(2).map((c) => ({ ...c, worker: { thread: `worker-${c.id}`, label: `${c.label} PR 3/3`, link: null, gate: "review" } }));
+  const state = { ...boardState(cards), service: { undoSecs: 1 } };
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  const posts: Request[] = [];
+  await page.route(/\/api\/cards\/[^/]+\/(answer|discuss|dismiss)$/, async (route) => {
+    posts.push(route.request());
+    await route.fulfill({ status: 200, json: { ok: true, asked: route.request().url().endsWith("/discuss") } });
+  });
+  await page.goto("./");
+  const c1 = card(page, "c1");
+  await c1.getByRole("button", { name: "More for c1 widgets#11" }).click();
+  await page.getByRole("menuitem", { name: "Discuss c1 widgets#11" }).click();
+  await expect(c1.getByRole("textbox", { name: "Ask about c1 widgets#11" })).toBeFocused();
+  await c1.getByRole("textbox").press("Escape");
+  await c1.locator(".nc-title").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Discuss c1 widgets#11" }).click();
+  await expect(c1.getByRole("textbox", { name: "Ask about c1 widgets#11" })).toBeFocused();
+  await c1.getByRole("textbox").press("Escape");
+
+  const c0 = card(page, "c0");
+  const question = "What's the purpose of the bootlog check?";
+
+  await c0.getByRole("button", { name: "Discuss c0 widgets#10" }).click();
+  const box = c0.getByRole("textbox", { name: "Ask about c0 widgets#10" });
+  await expect(box).toBeFocused();
+  await box.fill(question);
+  await box.press("Enter");
+  await expect(c0.getByText(`Asking widgets#10 “${question}”`)).toBeVisible();
+  await expect.poll(() => posts.length, { timeout: 8000 }).toBe(1);
+  expect(posts[0]?.url()).toMatch(/\/api\/cards\/c0\/discuss$/);
+  expect(posts[0]?.postDataJSON()).toEqual({ text: question, at: "2026-12-01T10:00:00Z", token: "tok-0" });
+  await expect(c0.getByRole("textbox")).toHaveCount(0);
+
+  const ask = { id: "a1", text: question, at: "2026-12-01T10:20:00Z", atLocal: "2026-12-01 03:20" };
+  await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [ask] }, cards[1]] });
+  await letGo(page);
+  await expect(c0).toHaveAttribute("data-asked", "waiting", { timeout: 10000 });
+  await expect(c0.locator(".nc-asktag")).toHaveText("Asked");
+  const thread = c0.getByRole("region", { name: "Your questions on this card" });
+  await expect(thread.getByText(question)).toBeVisible();
+  await expect(thread.getByText("Waiting for widgets#10 to answer")).toBeVisible();
+
+  const answer = "It proves the canary booted on the new head before the merge.";
+  await push({ ...state, rev: 3, cards: [{ ...cards[0], asked: [{ ...ask, answer: { text: answer, by: "widgets#10", at: "2026-12-01T10:25:00Z", atLocal: "2026-12-01 03:25" } }] }, cards[1]] });
+  await letGo(page);
+  await expect(c0.locator(".nc-asktag")).toHaveText("Answered", { timeout: 10000 });
+  await expect(thread.getByText("widgets#10 answered")).toBeVisible();
+  await expect(thread.getByText(answer)).toBeVisible();
+  await expect(thread.locator("time").first()).toHaveAttribute("datetime", "2026-12-01T10:20:00Z");
+
+  await c0.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
+  await expect.poll(() => posts.length, { timeout: 8000 }).toBe(2);
+  expect(posts[1]?.url()).toMatch(/\/api\/cards\/c0\/answer$/);
+  expect(posts[1]?.postDataJSON()).toMatchObject({ text: "merge" });
+});
+
+test("fits a held blocker and a card update in the strip of a 240 px Needs you pane", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time");
+  const cards = gateCards(2);
+  const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+  const first = boardState([{ ...cards[0], asked: [ask] }, cards[1]]);
+  const push = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await slot(page, 240);
+  await needs.locator('article[data-card="c0"] .nc-title').hover();
+  const blocker = { ...gateCards(3, 3)[2], kind: "blocker", options: [] };
+  const answer = { text: "The canary is still booting.", by: "widgets#10", at: "2026-12-01T10:25:00Z", atLocal: "" };
+  await push({ ...first, rev: 2, cards: [{ ...cards[0], asked: [{ ...ask, answer }] }, cards[1], blocker] });
+  const update = needs.getByRole("button", { name: "Show 1 card update in Needs you" });
+  await expect(update).toBeVisible();
+  await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+  const [u, strip] = await Promise.all([update.boundingBox(), needs.locator(".nc-strip").boundingBox()]);
+  expect(u!.x + u!.width).toBeLessThanOrEqual(strip!.x + strip!.width + 0.5);
+  await update.focus();
+  await page.keyboard.press("Enter");
+  await expect(needs.getByText("The canary is still booting.")).toBeVisible();
+  await expect(needs.locator('article[data-card="c0"]')).toBeFocused();
+  await expect(needs.locator('article[data-card="c2"]')).toHaveCount(0);
 });

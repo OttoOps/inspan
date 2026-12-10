@@ -51,6 +51,37 @@ describe("Needs you live updates", () => {
     expect(screen.queryByRole("button", { name: /new .*in Needs you/ })).toBeNull();
   });
 
+  it("holds a thread's answer on a card until the pane is idle, so cards do not grow under the pointer", async () => {
+    const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [card({ asked: [ask] }), c2] }));
+    fireEvent.pointerEnter(list());
+    await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...ask, answer: { text: "The canary is still booting.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] }), c2] }));
+    expect(screen.queryByText("The canary is still booting.")).toBeNull();
+    expect(screen.getByText("Waiting for widgets#12 to answer")).toBeInTheDocument();
+    fireEvent.pointerLeave(list());
+    await wait(IDLE_MS);
+    expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
+  });
+
+  it("offers the held answer from a button while focus keeps the pane held", async () => {
+    const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [card({ asked: [ask] }), c2] }));
+    act(() => screen.getAllByRole("article")[0]!.focus());
+    await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...ask, answer: { text: "The canary is still booting.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] }), c2] }));
+    await wait(IDLE_MS * 3);
+    expect(screen.queryByText("The canary is still booting.")).toBeNull();
+    await emit(boardState({ rev: 3, cards: [card({ asked: [{ ...ask, answer: { text: "The canary is still booting.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] }), c2, c3] }));
+    const show = screen.getByRole("button", { name: "Show 1 card update in Needs you" });
+    expect(show).toHaveTextContent("1 update");
+    act(() => show.focus());
+    fireEvent.click(show);
+    expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /card update/ })).toBeNull();
+    expect(screen.getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c1", "c2"]);
+    expect(screen.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getAllByRole("article")[0]);
+  });
+
   it("shows held cards one idle second after the pointer leaves", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
     fireEvent.pointerEnter(list());

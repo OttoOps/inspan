@@ -121,15 +121,17 @@ describe("createHttpClient", () => {
 });
 
 describe("createBoardApi", () => {
-  it("answers and dismisses a card with its instance stamp", async () => {
+  it("answers, discusses and dismisses a card with its instance stamp", async () => {
     const f = fakeFetch(() => ({ status: 200, body: { ok: true } }));
     const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
     const c = card({ id: "a/b 1" });
     await api.answerCard(c, { text: "merge" });
+    await api.discussCard(c, { text: "Why?" });
     await api.dismissCard(c);
-    expect(f.calls.map((x) => x.url)).toEqual(["/api/cards/a%2Fb%201/answer", "/api/cards/a%2Fb%201/dismiss"]);
+    expect(f.calls.map((x) => x.url)).toEqual(["/api/cards/a%2Fb%201/answer", "/api/cards/a%2Fb%201/discuss", "/api/cards/a%2Fb%201/dismiss"]);
     expect(JSON.parse(String(f.calls[0]?.init.body))).toEqual({ text: "merge", at: c.at, token: c.token });
-    expect(JSON.parse(String(f.calls[1]?.init.body))).toEqual({ at: c.at, token: c.token });
+    expect(JSON.parse(String(f.calls[1]?.init.body))).toEqual({ text: "Why?", at: c.at, token: c.token });
+    expect(JSON.parse(String(f.calls[2]?.init.body))).toEqual({ at: c.at, token: c.token });
   });
 
   it("reads the snapshots from their routes", async () => {

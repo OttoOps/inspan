@@ -1318,6 +1318,7 @@ mod tests {
             pr: None,
             pr_url: None,
             offer: None,
+            move_offer: false,
             flow: flow.map(|(repo, number)| FlowPick {
                 repo: repo.into(),
                 number,

@@ -70,7 +70,8 @@ const T3_THREAD = /^https:\/\/app\.t3\.codes\/threads\/[A-Za-z0-9._~%-]+\/[A-Za-
 
 export type Connection = "connecting" | "live" | "offline" | "auth";
 
-export type SendKind = "answer" | "dismiss";
+export type SendKind = "answer" | "discuss" | "dismiss";
+export type DraftMode = "reply" | "discuss";
 export type SendPhase = "waiting" | "sending" | "sent" | "failed";
 
 export interface CardSend {
@@ -239,12 +240,14 @@ export interface BoardStore {
   runStart(ask: RunAsk): Promise<RunStartReply>;
   refreshLayouts(): Promise<void>;
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
+  discussCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
   undo(key: string): boolean;
   dismissNotice(id: number): void;
   holdNotice(id: number, held: boolean): void;
   draft(key: string): string;
-  setDraft(key: string, value: string, about?: string): void;
+  setDraft(key: string, value: string, about?: string, mode?: DraftMode): void;
+  draftMode(key: string): DraftMode;
   keptDrafts(): KeptDraft[];
   openThread(href: string): boolean;
   readMessage(handle: string): Promise<CardMessage>;
@@ -289,6 +292,8 @@ function issueLanded(a: IssueAction, before: BoardState | null): (b: BoardState)
     return !open || open.coveredBy.length > covers;
   };
 }
+
+const keptOpen = (reply: unknown): boolean => typeof reply === "object" && reply !== null && (reply as { asked?: unknown }).asked === true;
 
 export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const now = options.now ?? Date.now;
@@ -347,6 +352,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   const settled = new Map<string, CardSend>();
   const drafts = new Map<string, string>();
   const draftAbout = new Map<string, string>();
+  const draftModes = new Map<string, DraftMode>();
   let noticeSeq = 0;
   const fading = new Map<number, ReturnType<typeof setTimeout>>();
   const holding = new Set<number>();
@@ -761,7 +767,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     const key = cardKey(card);
     if (state.connection === "auth" || undo.has(key)) return null;
     const who = card.label ?? card.id;
-    const label = kind === "dismiss" ? `Dismissing ${card.id}` : `Sending \u201c${text}\u201d to ${who}`;
+    const label = kind === "dismiss" ? `Dismissing ${card.id}` : kind === "discuss" ? `Asking ${who} \u201c${text}\u201d` : `Sending \u201c${text}\u201d to ${who}`;
     settled.delete(key);
     waiting.set(key, { id: card.id, inst: cardInstance(card), kind, text });
     const outcome = undo.schedule({ key, label, guard: cardGuard(card), run });
@@ -784,15 +790,19 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
   }
 
   function settle(key: string, meta: { id: string; inst: string; kind: SendKind; text: string }, o: UndoOutcome, name: string): void {
-    const reply = meta.kind === "answer" ? ` Your reply was \u201c${meta.text}\u201d.` : "";
+    const reply = meta.kind === "answer" ? ` Your reply was \u201c${meta.text}\u201d.` : meta.kind === "discuss" ? ` Your question was \u201c${meta.text}\u201d.` : "";
     const present = state.board?.cards.some((c) => cardKey(c) === key) ?? false;
     if (o.status === "sent") {
-      if (present) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
-      if (meta.kind === "answer" && drafts.get(key)?.trim() === meta.text) {
+      const asked = meta.kind === "discuss" || keptOpen(o.value);
+      if (present && !asked) settled.set(key, { key, ...meta, phase: "sent", ms: 0, until: 0, error: null });
+      if (meta.kind !== "dismiss" && drafts.get(key)?.trim() === meta.text) {
         drafts.delete(key);
         draftAbout.delete(key);
+        draftModes.delete(key);
       }
       if (meta.kind === "dismiss") notify("done", `${name} dismissed.`);
+      else if (meta.kind === "discuss") notify("done", `${name} asked: ${meta.text}`, `${name} asked:`);
+      else if (asked) notify("done", `${name} stays open: your reply reads as a question, so the ticket answers on the card.`, `${name} stays open:`);
       else notify("done", `${name} answered: ${meta.text}`, `${name} answered:`);
     } else if (o.status === "failed") {
       const error = isApiError(o.error) ? o.error.message : String(o.error);
@@ -931,6 +941,7 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     },
     refreshLayouts,
     answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
+    discussCard: (card, text) => sendLater(card, "discuss", text, () => options.api.discussCard(card, { text })),
     dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),
     undo: (key) => undo.cancel(key),
     dismissNotice: dropNotice,
@@ -944,14 +955,17 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       if (state.notices.some((n) => n.id === id && n.tone === "done")) fadeLater(id);
     },
     draft: (key) => drafts.get(key) ?? "",
-    setDraft(key, value, about) {
+    setDraft(key, value, about, mode) {
       if (about) draftAbout.set(key, about);
+      if (mode) draftModes.set(key, mode);
       if (value) drafts.set(key, value);
       else {
         drafts.delete(key);
         draftAbout.delete(key);
+        draftModes.delete(key);
       }
     },
+    draftMode: (key) => draftModes.get(key) ?? "reply",
     keptDrafts() {
       const live = new Set(state.board?.cards.map(cardKey) ?? []);
       return [...drafts]

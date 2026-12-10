@@ -102,6 +102,7 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     runPreview: vi.fn(async () => ({ slots: 1, free: 1, optIn: [], start: [], wait: [], skipped: [] })),
     runStart: vi.fn(async () => ({})),
     answerCard: vi.fn(async () => ({ ok: true })),
+    discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
     message: vi.fn(async () => ({ body: "Full body of the ask.\nSecond line.", from: "worker-1" })),
     cardContext: vi.fn(async () => ({ thread: "worker-1", message: "The thread said this last." })),
@@ -368,12 +369,12 @@ describe("Needs you pane", () => {
     await user.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Dismiss"]);
+    expect(items.map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card", "Dismiss"]);
     expect(items[0]).toHaveFocus();
     await user.keyboard("{ArrowDown}");
     expect(items[1]).toHaveFocus();
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(items[3]).toHaveFocus();
+    expect(items[4]).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(more).toHaveFocus();
@@ -567,6 +568,123 @@ describe("Needs you pane", () => {
     expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
   });
 
+  describe("discuss", () => {
+    const asked = (answer = true) => [
+      {
+        id: "a1",
+        text: "What's the purpose of the bootlog check?",
+        at: "2026-12-01T10:20:00Z",
+        atLocal: "2026-12-01 03:20",
+        answer: answer ? { text: "It proves the canary booted before the merge.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "2026-12-01 03:25" } : null,
+      },
+    ];
+
+    it("asks from the discuss icon, posts to the discuss route and leaves the card open to answer", async () => {
+      const { api, user } = await mount(boardState({ cards: [card()] }));
+      const c = screen.getByRole("article");
+      const discuss = within(c).getByRole("button", { name: "Discuss c1 widgets#12" });
+      expect(discuss.closest(".nc-quick")).toBe(within(c).getByRole("button", { name: "Reply in your own words to c1 widgets#12" }).closest(".nc-quick"));
+      await user.click(discuss);
+      const input = within(c).getByRole("textbox", { name: "Ask about c1 widgets#12" });
+      expect(input).toHaveFocus();
+      expect(input).toHaveAttribute("placeholder", "Ask about this card");
+      await user.type(input, "What's the purpose of the bootlog check?");
+      await user.click(within(c).getByRole("button", { name: "Send question about c1 widgets#12" }));
+      expect(screen.getByText("Asking widgets#12 “What's the purpose of the bootlog check?”")).toBeInTheDocument();
+      await tick(5000);
+      expect(api.discussCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "What's the purpose of the bootlog check?" });
+      expect(api.answerCard).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Waiting for the ticket/)).toBeNull();
+      expect(within(c).queryByRole("textbox")).toBeNull();
+      expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("opens the question box from the More menu and switches the reply box to a question", async () => {
+      const { user } = await mount(boardState({ cards: [card()] }));
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "why");
+      await pick(user, "c1 widgets#12", "Discuss c1 widgets#12");
+      const input = screen.getByRole("textbox", { name: "Ask about c1 widgets#12" });
+      expect(input).toHaveFocus();
+      expect(input).toHaveValue("why");
+      expect(screen.getByRole("button", { name: "Send question about c1 widgets#12" })).toHaveTextContent("Ask");
+    });
+
+    it("undoes a question before it is sent", async () => {
+      const { api, user } = await mount(boardState({ cards: [card()] }));
+      await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+      await user.type(screen.getByRole("textbox", { name: "Ask about c1 widgets#12" }), "Why hold?{Enter}");
+      await user.click(screen.getByRole("button", { name: "Undo question “Why hold?” to c1" }));
+      await tick(6000);
+      expect(api.discussCard).not.toHaveBeenCalled();
+    });
+
+    it("keeps a typed reply open when the service reads it as a question", async () => {
+      const { user } = await mount(boardState({ cards: [card()] }), { api: { answerCard: vi.fn(async () => ({ ok: true, asked: true })) } });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.type(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" }), "What's the bootlog check?{Enter}");
+      await tick(5000);
+      expect(screen.queryByText(/Waiting for the ticket/)).toBeNull();
+      expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("shows each question with its time and the thread's answer under it", async () => {
+      await mount(boardState({ cards: [card({ asked: asked() })] }));
+      const c = screen.getByRole("article");
+      expect(c).toHaveAttribute("data-asked", "answered");
+      expect(within(c).getByText("Answered")).toBeInTheDocument();
+      const thread = within(c).getByRole("region", { name: "Your questions on this card" });
+      expect(within(thread).getByText("You asked")).toBeInTheDocument();
+      expect(within(thread).getByText("10m")).toHaveAttribute("datetime", "2026-12-01T10:20:00Z");
+      expect(within(thread).getByText("What's the purpose of the bootlog check?")).toBeInTheDocument();
+      expect(within(thread).getByText("widgets#12 answered")).toBeInTheDocument();
+      expect(within(thread).getByText("5m")).toHaveAttribute("title", "2026-12-01 03:25");
+      expect(within(thread).getByText("It proves the canary booted before the merge.")).toBeInTheDocument();
+      expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
+    });
+
+    it("marks a card asked while the thread has not answered", async () => {
+      await mount(boardState({ cards: [card({ asked: asked(false) })] }));
+      const c = screen.getByRole("article");
+      expect(c).toHaveAttribute("data-asked", "waiting");
+      expect(within(c).getByText("Asked")).toBeInTheDocument();
+      expect(within(c).getByText("Waiting for widgets#12 to answer")).toBeInTheDocument();
+    });
+
+    it("folds a long answer and shows the whole of it on request", async () => {
+      const long = "The bootlog check reads the canary's boot log. ".repeat(10).trim();
+      const { user } = await mount(boardState({ cards: [card({ asked: [{ ...asked()[0]!, answer: { text: long, by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] })] }));
+      const more = screen.getByRole("button", { name: "Show the whole answer" });
+      expect(screen.getByText(long)).not.toHaveAttribute("data-whole");
+      await user.click(more);
+      expect(screen.getByText(long)).toHaveAttribute("data-whole");
+      expect(more).toHaveAttribute("aria-expanded", "true");
+      expect(more).toHaveTextContent("Show less");
+    });
+
+    it("opens an earlier question draft as a reply on a card that cannot be discussed", async () => {
+      const move = card({ kind: "report", options: ["move", "wait"], moveOffer: true });
+      const { store, user, emit } = await mount(boardState({ cards: [move] }));
+      act(() => store.setDraft(cardKey(card({ token: "tok-0" })), "Why move it?", "", "discuss"));
+      await emit(boardState({ rev: 2, cards: [move] }));
+      await user.click(screen.getByRole("button", { name: "Use your earlier draft for c1 widgets#12" }));
+      expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("Why move it?");
+    });
+
+    it("links a card the thread's answer names when it opened after the question's card", async () => {
+      const later = card({ id: "c2", token: "tok-2", label: "widgets#13", ticket: "thread-2", at: "2026-12-01T10:10:00Z" });
+      const answer = { text: "It waits on [[card:c2]].", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" };
+      await mount(boardState({ cards: [card({ asked: [{ ...asked()[0]!, answer }] }), later] }));
+      const thread = screen.getByRole("region", { name: "Your questions on this card" });
+      expect(within(thread).getByRole("button", { name: /^Go to card c2/ })).toBeInTheDocument();
+    });
+
+    it("offers no Discuss on a card with no ticket, a pool move card or a flow card", async () => {
+      await mount(boardState({ cards: [card({ ticket: null }), card({ id: "c3", token: "tok-3", kind: "report", options: ["move", "wait"], moveOffer: true }), card({ id: "c2", token: "tok-2", flow: { repo: "acme/widgets", number: 5, label: "widgets#5", url: "https://github.com/acme/widgets/issues/5", title: "Five", key: "acme/widgets#5" } })] }));
+      expect(screen.queryByRole("button", { name: /^Discuss/ })).toBeNull();
+    });
+  });
+
   describe("reply dictation", () => {
     const open = async (user: ReturnType<typeof userEvent.setup>) => {
       await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
@@ -590,6 +708,39 @@ describe("Needs you pane", () => {
       expect(screen.getByText("Sending “merge after the release” to widgets#12")).toBeInTheDocument();
       await tick(5000);
       expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
+    });
+
+    it("sends a question pressed while recording as a question even when Reply opens before the text is in", async () => {
+      const v = fakeDictation("merge after the bootlog check?");
+      const { api, user } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+      await user.click(screen.getByRole("button", { name: "Dictate a question about c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await user.click(screen.getByRole("button", { name: "Send question about c1 widgets#12" }));
+      await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+      await act(async () => v.flushed());
+      await tick(5000);
+      expect(api.discussCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the bootlog check?" });
+      expect(api.answerCard).not.toHaveBeenCalled();
+    });
+
+    it("brings a question dictated then switched to Reply back as a question on Undo", async () => {
+      const v = fakeDictation("merge after the bootlog check?");
+      const { api, user } = await mount(boardState({ cards: [card()] }), { dictation: v.d });
+      await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+      await user.click(screen.getByRole("button", { name: "Dictate a question about c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await user.click(screen.getByRole("button", { name: "Send question about c1 widgets#12" }));
+      await user.click(screen.getByRole("button", { name: "Reply in your own words to c1 widgets#12" }));
+      await act(async () => v.flushed());
+      await tick(0);
+      await user.click(screen.getByRole("button", { name: "Undo question “merge after the bootlog check?” to c1" }));
+      expect(screen.getByRole("textbox", { name: "Ask about c1 widgets#12" })).toHaveValue("merge after the bootlog check?");
+      await tick(6000);
+      expect(api.discussCard).not.toHaveBeenCalled();
+      expect(api.answerCard).not.toHaveBeenCalled();
     });
 
     it("keeps a card that changes mid-dictation, dimmed, and holds the reply back", async () => {
@@ -1037,6 +1188,31 @@ describe("Needs you pane", () => {
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Switch tab" }));
     expect(screen.getByRole("textbox", { name: "Reply to c1 widgets#12" })).toHaveValue("after the release");
+  });
+
+  it("keeps an unsent question a question when the pane unmounts and comes back", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+    await user.type(screen.getByRole("textbox"), "Merge after the bootlog check?");
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    const box = screen.getByRole("textbox", { name: "Ask about c1 widgets#12" });
+    expect(box).toHaveValue("Merge after the bootlog check?");
+    await user.type(box, "{Enter}");
+    await tick(5000);
+    expect(api.discussCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "Merge after the bootlog check?" });
+    expect(api.answerCard).not.toHaveBeenCalled();
+  });
+
+  it("clears a question sent while the pane was away from its box when the pane comes back", async () => {
+    const { api, user } = await mount(boardState({ cards: [card()] }));
+    await user.click(screen.getByRole("button", { name: "Discuss c1 widgets#12" }));
+    await user.type(screen.getByRole("textbox"), "Why hold?{Enter}");
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await user.click(screen.getByRole("button", { name: "Switch tab" }));
+    await tick(5000);
+    expect(api.discussCard).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("keeps the answers live when only the flow read fails", async () => {
