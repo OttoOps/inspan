@@ -1102,6 +1102,9 @@ reads the theme, writes a theme file, and proposes it. The service saves a
 passing proposal as a draft in the board's theme library, and the board
 changes only when the user picks the draft there
 ([ADR 0049](https://github.com/OttoOps/inspan/blob/main/docs/adr/0049-adopt-a-role-based-theme-model.md)).
+The board's [Describe a change](board.md#what-the-page-shows) box launches
+an agent with a brief to do exactly this, and shows the draft it proposes
+with Apply and Discard.
 
 `wf.theme.read()` returns what a model needs to write a theme file:
 
