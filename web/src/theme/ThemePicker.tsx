@@ -221,8 +221,11 @@ export function ThemePicker({ themes, prefs, setPrefs, open, onOpenChange, paint
     themes.list().then(
       (got) => {
         if (n !== loads.current) return;
+        if (during || inflight.current > 0 || asOf !== writes.current) {
+          setLibrary((lib) => lib ?? got.themes);
+          return repaintNow.current();
+        }
         setLibrary(got.themes);
-        if (during || inflight.current > 0 || asOf !== writes.current) return;
         if (got.rev === paintedRev(document)) return setActive(got.active);
         swapSheet(document, got.rev, got.active).then(
           (installed) => {
