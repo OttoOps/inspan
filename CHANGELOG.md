@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.65.0](https://github.com/OttoOps/inspan/compare/v0.64.0...v0.65.0) - 2026-12-10
+
+### Added
+
+- *(board)* guard theme writes with a version
+- *(web)* edit a theme by hand with live preview
+- *(board)* run inspan update from the service
+- warn when gh hosts.yml holds a token
+- *(slots)* add per-repo overrides to user config
+
+### Fixed
+
+- *(web)* drop a themes list older than a save
+- *(board)* honor HTTP precondition lists
+- *(web)* reconcile late editor writes safely
+- *(web)* let a stalled editor write be closed
+- *(web)* hold the editor open while it writes
+- *(web)* close editor gaps from review round 2
+- *(web)* guard editor writes and close its gaps
+- *(web)* keep focus in the editor after a refusal
+- *(setup)* refuse only this repo's ambiguous skill
+- *(board)* show top bottleneck as a tile badge
+- *(setup)* check skills in repo overrides
+- *(slots)* keep repo override data across cache
+- *(slots)* key repo overrides by host and path
+
+### Other
+
+- describe editor guards and per-mode Undo
+- describe the theme editor
+- *(web)* cover the theme editor end to end
+- keyring login and rulesets that hold the App
+- list the slots repoOverrides carries
+- narrow doctor's repo override labels
+- name the host in repo override keys
+- describe per-repo user overrides
+
 ## [0.64.0](https://github.com/OttoOps/inspan/compare/v0.63.0...v0.64.0) - 2026-12-10
 
 ### Added
