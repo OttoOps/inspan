@@ -176,6 +176,14 @@ function one<T>(list: readonly T[] | undefined, make: (x: T) => Ref | null): Ref
   return list?.length === 1 && list[0] !== undefined ? make(list[0]) : null;
 }
 
+export function tokPrs(ix: RefIndex, id: string): LivePr[] {
+  const m = PR_TOK.exec(id);
+  if (!m) return [];
+  const list = ix.prs.get(m[2] ?? "") ?? [];
+  const repo = m[1]?.toLowerCase();
+  return repo ? list.filter((pr) => prRepo(pr) === repo || prRepo(pr).split("/").pop() === repo) : list;
+}
+
 export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, until: number): Ref | null {
   if (tok.cut) return null;
   const k = refKey(tok.id);
@@ -191,12 +199,7 @@ export function resolveTok(ix: RefIndex, tok: Pick<Tok, "kind" | "id" | "cut">, 
     return it ? { kind: "issue", ref: it.ref, url: it.url, label: shortRef(it.ref) } : null;
   }
   if (tok.kind === "pr") {
-    const m = PR_TOK.exec(tok.id);
-    if (!m) return null;
-    let list = ix.prs.get(m[2] ?? "") ?? [];
-    const repo = m[1]?.toLowerCase();
-    if (repo) list = list.filter((pr) => prRepo(pr) === repo || prRepo(pr).split("/").pop() === repo);
-    return one(list, (pr) => {
+    return one(tokPrs(ix, tok.id), (pr) => {
       const chip = prChip(pr);
       return chip ? { kind: "pr", chip } : null;
     });

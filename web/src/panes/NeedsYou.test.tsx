@@ -434,6 +434,17 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
   });
 
+  it("links a GitLab MR through the board when another repo or host shares its name and number", async () => {
+    const gl = "https://gitlab.acme.example";
+    const tree = [
+      ticket(13, { repo: "other/widgets", issue: "other/widgets#13", label: "widgets#13", pr: pr(48, { url: `${gl}/other/widgets/-/merge_requests/48` }) }),
+      ticket(14, { repo: "group/widgets", issue: "group/widgets#14", label: "widgets#14", pr: pr(48, { url: "https://gitlab.other.example/group/widgets/-/merge_requests/48" }) }),
+      ticket(15, { repo: "group/widgets", issue: "group/widgets#15", label: "widgets#15", pr: pr(48, { url: `${gl}/group/widgets/-/merge_requests/48` }) }),
+    ];
+    await mount(boardState({ tree, cards: [card({ repo: "gitlab.acme.example/group/widgets", options: ["ok"], text: 'settle MR !48: reply "ok"' })] }));
+    expect(screen.getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", `${gl}/group/widgets/-/merge_requests/48`);
+  });
+
   it("keeps a card's own complete link in More over the PR it carries", async () => {
     const { user } = await mount(
       boardState({ cards: [card({ kind: "blocker", options: [], text: "CI failed on the build job, see https://ci.acme.example/runs/9 and retry", prUrl: "https://github.com/acme/widgets/pull/81" })] }),
