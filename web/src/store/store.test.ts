@@ -1161,6 +1161,21 @@ describe("board store", () => {
       expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: hold", "widgets#12 answered: merge"]);
     });
 
+    it("counts a repeat of a held notice once the notice above it is dismissed", async () => {
+      const { store, sources } = await live();
+      const cards = Array.from({ length: 3 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));
+      sources.last().emit("state", boardState({ rev: 2, cards }));
+      void store.answerCard(cards[0]!, "merge");
+      await vi.advanceTimersByTimeAsync(5000);
+      store.holdNotice(store.getState().notices[0]!.id, true);
+      void store.answerCard(cards[1]!, "hold");
+      await vi.advanceTimersByTimeAsync(5000);
+      store.dismissNotice(store.getState().notices[0]!.id);
+      void store.answerCard(cards[2]!, "merge");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(store.getState().notices.map((n) => n.text)).toEqual(["widgets#12 answered: merge (2)"]);
+    });
+
     it("keeps a held done notice when a fourth one arrives and drops the oldest free one", async () => {
       const { store, sources } = await live();
       const cards = Array.from({ length: 4 }, (_, i) => card({ id: `c${i}`, token: `t${i}` }));

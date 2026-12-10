@@ -823,6 +823,38 @@ test("keeps every stacked done notice's dismiss button reachable on a short scre
   await expect(toast).toHaveCount(2);
 });
 
+test("moves a done notice below the phone tabs when Dispatch comes back", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "uses the phone tab strip");
+  await serveQuick(page, gateCards(2));
+  await card(page, "c1").getByRole("button", { name: /^merge, reply to / }).click();
+  await page.locator("#vtab-activity").click();
+  const toast = page.locator(".nc-toast");
+  await expect(toast).toBeVisible({ timeout: 8000 });
+  await toast.hover();
+  await page.locator("#vtab-dispatch").press("Enter");
+  await expect(page.locator(".phone-bar")).toBeVisible();
+  await toast.hover();
+  await docked(page, toast);
+});
+
+test("shows a new done notice at the top of a scrolled stack and leaves focus on the held one", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 400 });
+  await serveQuick(page, gateCards(4));
+  const toast = page.locator(".nc-toast");
+  for (const [i, id] of ["c0", "c1", "c2"].entries()) {
+    await card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
+    await expect(toast).toHaveCount(i + 1, { timeout: 8000 });
+  }
+  const link = toast.last().getByRole("link", { name: "Activity & Settled" });
+  await link.focus();
+  const dock = page.locator(".done-dock");
+  expect(await dock.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await card(page, "c3").getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
+  await expect(toast.first()).toHaveText(/widgets#13 answered: merge/, { timeout: 8000 });
+  expect(await dock.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(link).toBeFocused();
+});
+
 test("keeps Needs you held while a done notice appears under a still pointer", async ({ page, isMobile }) => {
   test.skip(isMobile, "points a mouse at a desktop pane");
   const cards = gateCards(12);
