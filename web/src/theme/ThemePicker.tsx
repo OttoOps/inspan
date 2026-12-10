@@ -97,7 +97,10 @@ function useToast(): [Toast | null, (t: Omit<Toast, "seq"> | null) => void, (hel
   const show = useCallback(
     (t: Omit<Toast, "seq"> | null) => {
       window.clearTimeout(timer.current);
-      if (!t) return setToast(null);
+      if (!t) {
+        held.current = false;
+        return setToast(null);
+      }
       seq.current += 1;
       setToast({ ...t, seq: seq.current });
       arm();
@@ -196,8 +199,14 @@ export function ThemePicker({ themes, prefs, open, onOpenChange, painter: given 
     setQuery("");
     setHighlight(null);
     load();
-    return holdKeys(() => true);
-  }, [open, load]);
+    const away = () => close(false);
+    window.addEventListener("blur", away);
+    const release = holdKeys(() => true);
+    return () => {
+      window.removeEventListener("blur", away);
+      release();
+    };
+  }, [open, load, close]);
 
   useLayoutEffect(() => {
     if (!open) return;
