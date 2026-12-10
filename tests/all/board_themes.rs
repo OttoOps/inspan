@@ -319,7 +319,7 @@ async fn theme_routes_refuse_built_ins_and_failing_overrides() {
 
     for n in 0..MAX_THEMES {
         let body = json!({"version": 1, "name": format!("n{n}"), "appearance": "dark", "canvas": "#0e141b", "accent": "#4ea1e8"});
-        s.h.app.wf.put_board_theme(&format!("t{n}"), body.to_string().as_bytes(), &ThemeExpect::Any).unwrap();
+        s.h.app.wf.put_board_theme(&format!("t{n}"), body.to_string().as_bytes(), &ThemeExpect::any()).unwrap();
     }
     let (code, r) = theme(&s, Method::PUT, "one-more", Some(harbor_night()), Some(&csrf)).await;
     assert_eq!((code, &r["error"]), (400, &json!("the board keeps at most 50 themes")));
@@ -488,4 +488,56 @@ async fn theme_writes_honor_create_only_and_version_preconditions() {
     assert!(r["error"].as_str().unwrap().contains("was deleted"), "{r}");
     let (_, list) = call(&s, Method::GET, "/api/board/themes", None, None).await;
     assert_eq!(ids(&list["themes"]), Vec::<&str>::new());
+}
+
+#[tokio::test]
+async fn theme_preconditions_follow_wildcards_and_tag_lists() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let send = |method: Method, body: Option<Value>, guards: Vec<(&'static str, String)>| {
+        let mut req = s
+            .http
+            .request(method, format!("{}/api/board/themes/harbor-night", s.base))
+            .header("Origin", &s.base)
+            .header("X-Inspan-CSRF", &csrf);
+        if let Some(b) = body {
+            req = req.json(&b);
+        }
+        for (name, value) in guards {
+            req = req.header(name, value);
+        }
+        async move {
+            let r = req.send().await.unwrap();
+            (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+        }
+    };
+    let version = |v: &Value| v["theme"]["version"].as_str().unwrap().to_string();
+    let named = |name: &str| {
+        let mut file = harbor_night();
+        file["name"] = json!(name);
+        Some(file)
+    };
+
+    let (code, r) = send(Method::PUT, named("A"), vec![("If-Match", "*".into())]).await;
+    assert_eq!(code, 412, "{r}");
+    let (code, first) = send(Method::PUT, named("B"), vec![]).await;
+    assert_eq!(code, 201, "{first}");
+    let v1 = version(&first);
+
+    let (code, second) = send(Method::PUT, named("C"), vec![("If-Match", "*".into())]).await;
+    assert_eq!(code, 200, "{second}");
+    let v2 = version(&second);
+    let (code, r) = send(Method::PUT, named("D"), vec![("If-Match", format!("\"{v1}\", \"{v2}\""))]).await;
+    assert_eq!(code, 200, "{r}");
+    let v3 = version(&r);
+    let (code, r) = send(Method::PUT, named("E"), vec![("If-Match", format!("W/\"{v3}\""))]).await;
+    assert_eq!(code, 412, "{r}");
+
+    let (code, r) = send(Method::PUT, named("F"), vec![("If-None-Match", format!("\"{v1}\", W/\"{v3}\""))]).await;
+    assert_eq!(code, 412, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("excluded"), "{r}");
+    let (code, r) = send(Method::DELETE, None, vec![("If-None-Match", format!("\"{v3}\""))]).await;
+    assert_eq!(code, 412, "{r}");
+    let (code, r) = send(Method::DELETE, None, vec![("If-None-Match", format!("\"{v1}\""))]).await;
+    assert_eq!(code, 200, "{r}");
 }

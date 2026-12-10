@@ -145,30 +145,78 @@ pub enum ThemeError {
     Store(anyhow::Error),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ThemeExpect {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThemeExpect {
+    if_match: Option<EntityTags>,
+    if_none_match: Option<EntityTags>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EntityTags {
     Any,
-    Absent,
-    Version(String),
+    List(Vec<String>),
+}
+
+impl EntityTags {
+    fn parse(value: &str, weak: bool) -> Self {
+        if value.trim() == "*" {
+            return EntityTags::Any;
+        }
+        let tags = value
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| if weak { t.trim_start_matches("W/") } else { t })
+            .map(|t| t.trim_matches('"').to_string())
+            .collect();
+        EntityTags::List(tags)
+    }
+
+    fn matches(&self, current: Option<&str>) -> bool {
+        match (self, current) {
+            (_, None) => false,
+            (EntityTags::Any, Some(_)) => true,
+            (EntityTags::List(tags), Some(v)) => tags.iter().any(|t| t == v),
+        }
+    }
 }
 
 impl ThemeExpect {
-    fn check(&self, id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
-        let found = rows.iter().find(|r| r.kind == THEME && r.id == id);
-        match (self, found) {
-            (ThemeExpect::Absent, Some(_)) => {
-                Err(ThemeError::Conflict(format!("a theme {id:?} already exists; reload the themes and try again")))
-            }
-            (ThemeExpect::Version(_), None) => {
-                Err(ThemeError::Conflict(format!("the theme {id:?} was deleted since it was read")))
-            }
-            (ThemeExpect::Version(v), Some(row)) if row_version(&row.updated_at, &row.data) != *v => {
-                Err(ThemeError::Conflict(format!(
-                    "the theme {id:?} changed since it was read; reload the themes and try again"
-                )))
-            }
-            _ => Ok(()),
+    pub fn any() -> Self {
+        Self::default()
+    }
+
+    pub fn from_headers(if_match: Option<&str>, if_none_match: Option<&str>) -> Self {
+        Self {
+            if_match: if_match.map(|v| EntityTags::parse(v, false)),
+            if_none_match: if_none_match.map(|v| EntityTags::parse(v, true)),
         }
+    }
+
+    fn check(&self, id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
+        let current =
+            rows.iter().find(|r| r.kind == THEME && r.id == id).map(|row| row_version(&row.updated_at, &row.data));
+        if let Some(tags) = &self.if_match
+            && !tags.matches(current.as_deref())
+        {
+            return Err(ThemeError::Conflict(match current {
+                None => format!("the theme {id:?} was deleted since it was read"),
+                Some(_) => format!("the theme {id:?} changed since it was read; reload the themes and try again"),
+            }));
+        }
+        if let Some(tags) = &self.if_none_match
+            && tags.matches(current.as_deref())
+        {
+            return Err(ThemeError::Conflict(match tags {
+                EntityTags::Any => format!("a theme {id:?} already exists; reload the themes and try again"),
+                EntityTags::List(_) => {
+                    format!(
+                        "the theme {id:?} still has a version the request excluded; reload the themes and try again"
+                    )
+                }
+            }));
+        }
+        Ok(())
     }
 }
 

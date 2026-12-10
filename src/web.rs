@@ -1704,14 +1704,11 @@ async fn get_board_themes(State(web): State<Web>) -> Response {
 }
 
 fn theme_expect(headers: &HeaderMap) -> ThemeExpect {
-    let value = |name: header::HeaderName| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
-    if let Some(tag) = value(header::IF_MATCH) {
-        return ThemeExpect::Version(tag.trim_start_matches("W/").trim_matches('"').to_string());
-    }
-    match value(header::IF_NONE_MATCH) {
-        Some("*") => ThemeExpect::Absent,
-        _ => ThemeExpect::Any,
-    }
+    let value = |name: header::HeaderName| {
+        let parts: Vec<&str> = headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).collect();
+        (!parts.is_empty()).then(|| parts.join(","))
+    };
+    ThemeExpect::from_headers(value(header::IF_MATCH).as_deref(), value(header::IF_NONE_MATCH).as_deref())
 }
 
 async fn put_board_theme(State(web): State<Web>, Path(id): Path<String>, headers: HeaderMap, raw: Bytes) -> Response {
