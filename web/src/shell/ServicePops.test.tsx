@@ -126,8 +126,8 @@ describe("Update now", () => {
   it("asks first, and Cancel starts nothing", async () => {
     const startUpdate = vi.fn(async () => ({ progress: progress() }));
     const { user, pop } = await confirm({ startUpdate });
-    expect(pop).toHaveTextContent("Update to 0.36.0 now? Inspan restarts to install it.");
-    expect(pop).toHaveTextContent("runs in flight finish before the restart");
+    expect(pop).toHaveTextContent("Update now? Inspan installs the latest release (0.36.0 when it last checked) and restarts.");
+    expect(pop).toHaveTextContent("new tool calls are refused with a retry message");
     expect(within(pop).getByRole("button", { name: "Update and restart" })).toHaveFocus();
     await user.click(within(pop).getByRole("button", { name: "Cancel" }));
     expect(startUpdate).not.toHaveBeenCalled();
@@ -143,7 +143,7 @@ describe("Update now", () => {
     expect(screen.getByRole("button", { name: "Updating to 0.36.0" })).toBeInTheDocument();
     expect(within(pop).getByText("Start")).toHaveAttribute("aria-current", "step");
     await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
-    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking its checksum and provenance.");
+    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking it.");
     expect(within(pop).getByText("Start")).toHaveAttribute("data-state", "done");
     await emit({ update: { ...offer, progress: progress({ stage: "restarting" }) } });
     expect(pop).toHaveTextContent("Restarting the service on 0.36.0.");
@@ -173,7 +173,7 @@ describe("Update now", () => {
     });
     const { user, pop, emit } = await confirm({ startUpdate });
     await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
-    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking its checksum and provenance.");
+    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking it.");
     await emit({ update: { ...offer, progress: progress({ id: "u0", stage: "restarting" }) } });
     expect(pop).toHaveTextContent("Restarting the service on 0.36.0.");
   });
@@ -224,6 +224,77 @@ describe("Update now", () => {
     expect(within(pop).getByRole("button", { name: "Update now" })).toBeInTheDocument();
   });
 
+  it("asks for a reload when the service restarted since the page loaded (CSRF)", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw new ApiError("csrf", "missing or wrong X-Inspan-CSRF header", 403, { error: "missing or wrong X-Inspan-CSRF header" });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("The update did not start: the service restarted since this page loaded. Reload the page, then try again.");
+    expect(within(pop).getByRole("button", { name: "Reload the page" })).toBeInTheDocument();
+  });
+
+  it("shows the access check's own 503 as an error, not as a service that cannot update", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(503, { error: "could not read this host's Tailscale login to check board settings access; try again" });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("The update did not start: could not read this host's Tailscale login");
+    expect(pop).not.toHaveTextContent("cannot update itself");
+  });
+
+  it("follows the update when the reply was lost but the service started it", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw new ApiError("network", "The board could not reach inspan.");
+    });
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    expect(pop).toHaveTextContent("The update did not start: The board could not reach inspan.");
+    await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    expect(pop).toHaveTextContent("Downloading 0.36.0 and checking it.");
+  });
+
+  it("goes back to the offer from a running terminal update", async () => {
+    const startUpdate = vi.fn(async () => {
+      throw refused(409, { error: "already updating", progress: null });
+    });
+    const { user, pop } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await user.click(within(pop).getByRole("button", { name: "Back" }));
+    expect(within(pop).getByRole("button", { name: "Update now" })).toHaveFocus();
+  });
+
+  it("keeps the accepted update over a stale record from an earlier attempt", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress({ id: "u2" }) }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { ...offer, progress: progress({ id: "u1", stage: "downloading" }) } });
+    expect(pop).toHaveTextContent("Starting the update to 0.36.0.");
+    await emit({ update: { ...offer, progress: progress({ id: "u2", stage: "failed", error: "checksum mismatch" }) } });
+    expect(pop).toHaveTextContent("The update failed: checksum mismatch.");
+  });
+
+  it("keeps a tracked failure when the service has no release check to report", async () => {
+    const startUpdate = vi.fn(async () => ({ progress: progress() }));
+    const { user, pop, emit } = await confirm({ startUpdate });
+    await user.click(within(pop).getByRole("button", { name: "Update and restart" }));
+    await emit({ update: { progress: progress({ stage: "failed", error: "service did not come back" }) } });
+    const now = screen.getByRole("group", { name: "inspan update" });
+    expect(now).toHaveTextContent("The update failed: service did not come back. Inspan 0.35.0 keeps running.");
+    expect(within(now).getByText("inspan update", { selector: "code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update to 0.36.0 failed" })).toBeInTheDocument();
+  });
+
+  it("keeps the failure of an update another browser started", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderPops();
+    await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
+    await emit({ update: { ...offer, progress: progress({ stage: "failed", error: "checksum mismatch" }) } });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0 failed" }));
+    expect(screen.getByRole("group", { name: "inspan update" })).toHaveTextContent("The update failed: checksum mismatch.");
+  });
+
   it("shows an update another browser started", async () => {
     const { emit } = renderPops();
     await emit({ update: { ...offer, progress: progress({ stage: "downloading" }) } });
@@ -242,6 +313,7 @@ describe("update progress", () => {
   it("maps each refusal", () => {
     expect(updateRefusal(409, { error: "already updating", progress: null }, "already updating")).toEqual({ kind: "busy", progress: null });
     expect(updateRefusal(503, { error: "x", progress: null }, "x")).toEqual({ kind: "manual" });
+    expect(updateRefusal(503, { error: "try again" }, "try again")).toEqual({ kind: "error", message: "try again" });
     expect(updateRefusal(500, { error: "boom", progress: null }, "boom")).toEqual({ kind: "error", message: "boom" });
     expect(updateRefusal(403, { error: "owner only" }, "owner only")).toEqual({ kind: "error", message: "owner only" });
   });

@@ -1161,23 +1161,35 @@ loaded page, the button reads **Reload for vX.Y.Z**, and a click loads the new
 board.
 
 **Update now** asks first, because the update restarts the service: under
-systemd, runs in flight finish before the restart and new tool calls wait
-until the service is back, and on macOS and Windows the restart ends runs in
-flight. **Update and restart** sends `POST /api/update` (below), and the panel
-follows the update through each stage the service reports: start, download and
-check, restart, done. The header button reads **Updating to vX.Y.Z** meanwhile.
-While the service restarts, the board retries its connection every two seconds
-instead of backing off, so it sees the new version soon after it serves. Once
-it does, **Reload for vX.Y.Z** takes over. When another update is already
-running, the panel follows that update instead of starting one; when no board
-update record names it (a terminal `inspan update` holds the lock), the panel
-says another update is running. A failed update shows its error, with the
-`inspan update` command to run in a terminal and **Try again from the
-board**, and the header button reads **Update to vX.Y.Z failed**. When the
-service cannot update itself (503), or the request fails (500), the panel says
-so and shows the command to run in a terminal. Another browser's update in
-flight shows in this board too. The panel and its button stay hidden while the
-board needs a sign-in, as the rest of the update button does.
+systemd, runs in flight get until systemd's stop timeout to finish and new
+tool calls are refused with a retry message until the service is back, and on
+macOS and Windows the restart ends runs in flight. Like `inspan update`, it
+installs the latest release, which may be newer than the version the panel
+names if a release came out since the last check; the progress shows the
+version it installs. **Update and restart** sends `POST /api/update` (below),
+and the panel follows the update through each stage the service reports:
+start, download and check, restart, done. The header button reads **Updating
+to vX.Y.Z** meanwhile. While the service restarts, the board retries its
+connection every two seconds instead of backing off, so it sees the new
+version soon after it serves. Once it does, **Reload for vX.Y.Z** takes over.
+
+When another update is already running, the panel follows that update instead
+of starting one; when no board update record names it (a terminal `inspan
+update` holds the lock), the panel says another update is running, and
+**Back** returns to the offer. A failed update shows its error, with the
+`inspan update` command to run in a terminal and **Try again from the board**,
+and the header button reads **Update to vX.Y.Z failed**, even while the
+restarted service has no release check to report yet. When the service cannot
+update itself (503), or the request fails (500, or the access check's own
+503), the panel says so and shows the command to run in a terminal. When the
+service restarted since the page loaded, so the page's CSRF token is stale,
+the panel asks for a reload first. When the reply to the request is lost but
+the service started the update, the panel follows it once the board hears of
+it. Another browser's update in flight shows in this board too, and this board
+keeps its result. A failed sync of the workflow skills after a `done` update
+shows on the skills button once the board reconnects. The panel and its button
+stay hidden while the board needs a sign-in, as the rest of the update button
+does.
 
 Behind **Update now**, the service runs the update itself. `POST /api/update` answers only
 the requests the [settings API](#settings-api) answers: a loopback request,
