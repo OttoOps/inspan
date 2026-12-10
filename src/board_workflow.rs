@@ -473,7 +473,8 @@ impl Wf {
             .collect();
         {
             let _g = self.config_lock.lock().await;
-            let wrote = self.edit_workflow_config_locked(|_, merged| {
+            let wrote = off_worker(|| {
+                self.edit_workflow_config_locked(|_, merged| {
                 let before = merged.clone();
                 match &value {
                     Some(v) => {
@@ -497,6 +498,7 @@ impl Wf {
                     );
                 }
                 Ok(true)
+            })
             })?;
             if !wrote {
                 return Ok(());
@@ -713,7 +715,8 @@ impl Wf {
             let _g = self.config_lock.lock().await;
             self.sync_workflow_rev_locked();
             self.check_rev(rev)?;
-            self.repair_workflow_config_locked(|path, merged| {
+            off_worker(|| {
+                self.repair_workflow_config_locked(|path, merged| {
                 let before = (!roots.is_empty()).then(|| merged.clone());
                 let repos = merged.entry(slots::USER_REPOS_KEY).or_insert_with(|| json!({}));
                 let repos = entry_map(path, slots::USER_REPOS_KEY, repos)?;
@@ -750,6 +753,7 @@ impl Wf {
                     );
                 }
                 Ok(true)
+            })
             })?;
         }
         self.refresh_skills();
@@ -903,6 +907,13 @@ impl Wf {
         let key = if slot == REVIEWER_SLOT { format!("models.{REVIEWER_ROLE}") } else { slot.to_string() };
         self.write_workflow_slot(&key, None).await?;
         self.workflow_view().await
+    }
+}
+
+fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
     }
 }
 
