@@ -70,6 +70,7 @@ export class ThemeLibrary {
   private repaintAgain = false;
   private sent = 0;
   private shown = 0;
+  private failed = 0;
   private pickSeq = 0;
   private picking = 0;
   private readonly marks = new WeakMap<object, number>();
@@ -171,7 +172,9 @@ export class ThemeLibrary {
         return got.themes;
       },
       (e: unknown) => {
-        if (n === this.loads && ticket >= this.shown) this.set({ loadError: errorText(e) });
+        if (n !== this.loads || ticket < this.shown) return null;
+        this.failed = ticket;
+        this.set({ loadError: errorText(e) });
         return null;
       },
     );
@@ -256,7 +259,7 @@ export class ThemeLibrary {
       return;
     }
     if (!this.latest(ticket)) return;
-    this.set({ themes: fresh.themes, active: fresh.active });
+    this.set({ themes: fresh.themes, active: fresh.active, ...(ticket > this.failed ? { loadError: "" } : {}) });
     swapSheet(this.doc, fresh.rev, fresh.active).catch(() => false);
   }
 

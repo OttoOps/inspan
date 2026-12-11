@@ -591,6 +591,34 @@ describe("ThemeList", () => {
     expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
   });
 
+  it("clears a load's error once a recovery read sent after it succeeds", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.mocked(fake.client.list).mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null));
+    await library.load();
+    expect(library.snapshot().loadError).not.toBe("");
+    await fake.client.pick({ theme: "quay-night" });
+    await library.repaint();
+    expect(library.snapshot().loadError).toBe("");
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
+  it("keeps the error of a load sent after a recovery read that succeeds", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const realList = vi.mocked(fake.client.list).getMockImplementation()!;
+    let release = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(() => realList().then((v) => new Promise((resolve) => (release = () => resolve(v)))));
+    const recovering = library.repaint();
+    vi.mocked(fake.client.list).mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null));
+    await library.load();
+    release();
+    await recovering;
+    expect(library.snapshot().loadError).toBe("The board could not reach inspan.");
+  });
+
   it("does not hold the next recovery behind a stylesheet that never loads", async () => {
     const fake = fakeThemes({ light: "fjord", dark: "fjord" });
     const library = new ThemeLibrary(fake.client);
