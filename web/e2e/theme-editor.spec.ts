@@ -49,7 +49,7 @@ const body = (page: Page) => page.locator("body");
 const inline = (page: Page, name: string) => page.evaluate((n) => document.documentElement.style.getPropertyValue(n), name);
 const dispatchCanvas = () => rgb(builtinTheme("dispatch")!.theme.dark.canvas);
 
-test("customizes the current theme by hand in six steps, saves the copy and applies it with Undo", async ({ page }) => {
+test("customizes the current theme by hand in five steps, saves the copy and applies it with Undo", async ({ page }) => {
   const { themes, csp } = await openBoard(page, null);
   const steps = new Steps();
   await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
@@ -60,7 +60,6 @@ test("customizes the current theme by hand in six steps, saves the copy and appl
   const accent = editor.getByRole("textbox", { name: "Accent", exact: true });
   await expect(accent).not.toBeFocused();
   await steps.take(() => accent.click());
-  await steps.take(() => page.keyboard.press("ControlOrMeta+a"));
   await steps.take(() => page.keyboard.type("#3f8f5a"));
   await expect(accent).toHaveValue("#3f8f5a");
   const file = setSeed(editTarget(themeEntries("dispatch", [])[0]!, "dark").file, "dark", "accent", "#3f8f5a");
@@ -73,7 +72,7 @@ test("customizes the current theme by hand in six steps, saves the copy and appl
   expect(themes.picks).toEqual([{ version: 1, theme: "dispatch-copy", versions: { "dispatch-copy": "w1" } }]);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", "dispatch-copy");
   await expect(body(page)).toHaveCSS("background-color", rgb(theme.dark.canvas));
-  steps.measure("customize", 6);
+  steps.atOrUnderT3("customize", 5);
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
   const toast = page.getByRole("status").filter({ hasText: "Theme: Dispatch copy, saved to your themes." });
   await expect(toast).toBeVisible();
@@ -138,6 +137,22 @@ test("edits seeds and an override by keyboard alone with a live preview, and ref
   expect(themes.picks).toEqual([{ version: 1, theme: "quay-night", versions: { "quay-night": themes.versions.get("quay-night") } }]);
   await expect(body(page)).toHaveCSS("background-color", rgb("#14202c"));
   await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+});
+
+test("selects a hex field whole on the click that focuses it, and places the caret on a click once focused", async ({ page }) => {
+  await openBoard(page, null);
+  const editor = await editorFor(page, "linen", "Customize Linen…");
+  const canvas = editor.getByRole("textbox", { name: "Canvas", exact: true });
+  const value = await canvas.inputValue();
+  const selection = () => canvas.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]);
+  await canvas.click();
+  await expect(canvas).toBeFocused();
+  expect(await selection()).toEqual([0, value.length]);
+  await canvas.click();
+  const [start, end] = (await selection()) as [number, number];
+  expect(start).toBe(end);
+  await page.keyboard.type("0");
+  await expect(canvas).toHaveValue(`${value.slice(0, start)}0${value.slice(start)}`);
 });
 
 test("restores the page on Escape and on Cancel without saving", async ({ page }) => {

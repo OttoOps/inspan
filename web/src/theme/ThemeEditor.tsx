@@ -93,6 +93,12 @@ function ColorField({ id, label, value, invalid, note, onChange, onBad, onReset,
         autoComplete="off"
         aria-invalid={invalid || bad ? true : undefined}
         aria-describedby={note ? noteId : undefined}
+        onMouseDown={(e) => {
+          if (e.button !== 0 || e.currentTarget === document.activeElement) return;
+          e.preventDefault();
+          e.currentTarget.focus();
+        }}
+        onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => {
           setText(e.target.value);
           const next = e.target.value.trim();
