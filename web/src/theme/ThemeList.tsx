@@ -94,6 +94,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [fetched, setFetched] = useState<Readonly<Record<string, Fetched>>>({});
   const alive = useRef(true);
+  const fetches = useRef(new Map<string, AbortController>());
   const editorBusy = useRef(false);
   const editingNow = useRef<Editing | null>(null);
   editingNow.current = editing;
@@ -122,8 +123,11 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
 
   useEffect(() => {
     alive.current = true;
+    const running = fetches.current;
     return () => {
       alive.current = false;
+      for (const ctl of running.values()) ctl.abort();
+      running.clear();
     };
   }, []);
 
@@ -264,24 +268,20 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
   const fetchPack = async (group: PackGroup) => {
     const ext = splitExtension(group.extension);
     if (!openVsx || !ext) return;
+    fetches.current.get(group.key)?.abort();
+    const ctl = new AbortController();
+    fetches.current.set(group.key, ctl);
     setFetched((f) => ({ ...f, [group.key]: { state: "loading" } }));
     let got: Fetched;
     try {
-      const installed = await openVsx.install({
-        ...ext,
-        version: group.version,
-      });
-      got =
-        installed.version === group.version
-          ? { state: "ready", installed }
-          : {
-              state: "failed",
-              error: `Open VSX sent version ${installed.version}, not ${group.version}.`,
-            };
+      const installed = await openVsx.install({ ...ext, version: group.version }, { signal: ctl.signal });
+      got = installed.version === group.version ? { state: "ready", installed } : { state: "failed", error: `Open VSX sent version ${installed.version}, not ${group.version}.` };
     } catch (e) {
       got = { state: "failed", error: openVsxError(e, "install") };
+    } finally {
+      if (fetches.current.get(group.key) === ctl) fetches.current.delete(group.key);
     }
-    if (alive.current) setFetched((f) => ({ ...f, [group.key]: got }));
+    if (alive.current && !ctl.signal.aborted) setFetched((f) => ({ ...f, [group.key]: got }));
   };
 
   const addPalette = async (palette: Palette) => {
@@ -392,7 +392,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
     const shownOne = shownVariant(active, group, mode);
     const held = packModes(active, group).length > 0;
     const expanded = opened.has(group.key);
-    const subId = `${uid}-${group.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const subId = `${uid}-${[...group.key].map((c) => c.codePointAt(0)!.toString(16)).join("-")}`;
     const short = shortNames(group.variants.map((v) => v.name));
     return (
       <li key={group.key} className="tl-row tl-pack" data-pack-key={group.key} data-current={held ? "" : undefined}>
@@ -427,8 +427,8 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
                 className="tl-variant"
                 aria-label={v.name}
                 aria-pressed={v.key === pressed?.key}
-                disabled={busy}
-                onClick={() => (isApplied(active, v.key, as) ? undefined : void apply(v, as))}
+                aria-disabled={busy || undefined}
+                onClick={() => (busy || isApplied(active, v.key, as) ? undefined : void apply(v, as))}
               >
                 {short[i]}
               </button>

@@ -142,6 +142,14 @@ export function groupPacks(entries: readonly ThemeEntry[]): Listed[] {
   return out;
 }
 
+export function packIndex(entries: readonly ThemeEntry[]): Map<string, PackGroup> {
+  return new Map(
+    groupPacks(entries)
+      .filter(isPack)
+      .flatMap((g) => g.variants.map((v) => [v.key, g] as const)),
+  );
+}
+
 export function shortNames(names: readonly string[]): string[] {
   if (names.length < 2) return [...names];
   const words = names.map((n) => n.split(/\s+/));
