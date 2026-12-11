@@ -13,12 +13,12 @@ names the end-to-end test that proves each board count.
 - **Three tasks take more steps on the board than in T3 Code, and each blocks
   closing #839.** Customizing with AI takes 4 steps from a closed picker
   against T3 Code's 2 from a new thread, and 3 with the picker open against
-  T3 Code's 1 in an open thread
-  ([#971](https://github.com/OttoOps/inspan/issues/971)). Following the system
-  takes 2 steps from Dark against T3 Code's 1
-  ([#972](https://github.com/OttoOps/inspan/issues/972)). Customizing by hand
-  takes 6 steps against T3 Code's 5
-  ([#973](https://github.com/OttoOps/inspan/issues/973)).
+  T3 Code's 1 in an open thread, tracked in
+  [#971](https://github.com/OttoOps/inspan/issues/971). Following the system
+  takes 2 steps from Dark against T3 Code's 1, tracked in
+  [#972](https://github.com/OttoOps/inspan/issues/972). Customizing by hand
+  takes 6 steps against T3 Code's 5, tracked in
+  [#973](https://github.com/OttoOps/inspan/issues/973).
 - **Every other core task ties T3 Code or beats it.** Switching, reverting
   an unsaved edit, reverting to the default and importing
   one palette of several from Open VSX tie. Importing a VS Code file,
@@ -56,9 +56,9 @@ change, and the theme components changed in three places that add no step
 and remove none: the editor's role search folds accents, the import editor
 highlights JSON comments, and the Appearance panel lost a search target. The
 T3 Code Nightly installed on this machine, `0.1.15-nightly.20261206`, is
-older than both commits, and the one theme change between its build and
-`590b24ce` (`aa05ccdc`, custom theme names that differ only in Unicode form
-count as one) adds no step either. I did not drive T3 Code's interface,
+older than both commits. The one theme change between its build and
+`590b24ce` is `aa05ccdc`, which makes custom theme names that differ only in
+Unicode form count as one, and it adds no step either. I did not drive T3 Code's interface,
 because the running copy is the desktop app hosting live agent threads.
 
 **Time.** Board times are the wall time from the first step to the applied
@@ -116,10 +116,9 @@ Notes on the counts:
   T3 Code. The board's Accent swatch is the browser's own color input; the
   independent reviewer of this change found that in headed Chrome on Linux
   its picker stays open over Save and takes a click to close, so the swatch
-  path is 6 too. The test drives the hex path
-  instead, which a test can run for real: the editor opens with Name focused
-  and Accent holds the old value, so the new value takes a click, select-all
-  and typing.
+  path is 6 too. The test drives the hex path instead, because a test can
+  run it for real. The editor opens with Name focused and Accent holds the
+  old value, so the new value takes a click, select-all and typing.
 - **Revert to the previous theme.** T3 Code has no undo, so it means picking
   the old theme again by name: 2 steps by the palette, 3 when the name has to
   be typed. Every apply on the board shows a notice with Undo, which restores
