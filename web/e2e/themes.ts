@@ -1,4 +1,4 @@
-import type { Page, Route } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { themeProperties } from "../src/theme/apply";
 import { BUILTIN_IDS, builtinTheme } from "../src/theme/builtins";
 import { parseColor } from "../src/theme/color";
@@ -22,6 +22,44 @@ export interface DescribeAsk {
 export type FakeAgent = (ask: DescribeAsk) => ThemeFile | null;
 
 export const QUAY: ThemeFile = { version: 1, name: "Quay Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" };
+
+export const T3_STEPS = {
+  switchTheme: 2,
+  followSystem: 2,
+  importOpenVsx: 6,
+  importDroppedFile: 5,
+  importChosenFile: 6,
+  importPaste: 6,
+  customize: 5,
+  customizeWithAi: 1,
+  revertUnsavedEdit: 1,
+  revertToDefault: 2,
+  revertToPrevious: 2,
+} as const;
+
+export type ThemeTask = keyof typeof T3_STEPS;
+
+export class Steps {
+  count = 0;
+  private started = 0;
+
+  async take<T>(act: () => Promise<T>): Promise<T> {
+    if (this.count === 0) this.started = performance.now();
+    this.count += 1;
+    return act();
+  }
+
+  measure(task: ThemeTask, board: number): void {
+    expect(this.count).toBe(board);
+    const ms = Math.round(performance.now() - this.started);
+    test.info().annotations.push({ type: "theme-steps", description: `${task}: board ${board}, T3 ${T3_STEPS[task]}, ${ms} ms` });
+  }
+
+  atOrUnderT3(task: ThemeTask, board: number): void {
+    this.measure(task, board);
+    expect(board).toBeLessThanOrEqual(T3_STEPS[task]);
+  }
+}
 
 export function resolved(id: string, file: unknown): ResolvedTheme {
   const check = checkTheme(id, file, BUILTIN_IDS);

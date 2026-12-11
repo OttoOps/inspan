@@ -5,7 +5,7 @@ import { editTarget, setOverride, setSeed } from "../src/theme/editor";
 import { themeEntries } from "../src/theme/picker";
 import { boardState, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
-import { FakeThemes, QUAY, quayTheme, resolved, rgb, type Pick } from "./themes";
+import { FakeThemes, QUAY, quayTheme, resolved, rgb, Steps, type Pick } from "./themes";
 
 async function openBoard(page: Page, pick: Pick) {
   const csp = await watchCsp(page);
@@ -51,18 +51,20 @@ const dispatchCanvas = () => rgb(builtinTheme("dispatch")!.theme.dark.canvas);
 
 test("customizes the current theme by hand in four steps, saves the copy and applies it with Undo", async ({ page }) => {
   const { themes, csp } = await openBoard(page, null);
-  await page.getByRole("button", { name: "Themes" }).click();
-  await page.getByRole("dialog", { name: "Themes" }).getByRole("button", { name: "Customize Dispatch…" }).click();
+  const steps = new Steps();
+  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
+  await steps.take(() => page.getByRole("dialog", { name: "Themes" }).getByRole("button", { name: "Customize Dispatch…" }).click());
   const editor = page.getByRole("dialog", { name: "Customize Dispatch" });
   await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Dispatch copy");
   await fits(page, editor);
-  await editor.getByRole("textbox", { name: "Accent", exact: true }).fill("#3f8f5a");
+  await steps.take(() => editor.getByRole("textbox", { name: "Accent", exact: true }).fill("#3f8f5a"));
   const file = setSeed(editTarget(themeEntries("dispatch", [])[0]!, "dark").file, "dark", "accent", "#3f8f5a");
   const theme = resolved("dispatch-copy", file);
   await expect.poll(() => inline(page, "--theme-active-fill")).toBe(theme.dark["active-fill"]);
-  await editor.getByRole("button", { name: "Save" }).click();
+  await steps.take(() => editor.getByRole("button", { name: "Save" }).click());
 
   await expect(editor).toBeHidden();
+  steps.atOrUnderT3("customize", 4);
   expect(themes.saves).toEqual([{ id: "dispatch-copy", file }]);
   expect(themes.picks).toEqual([{ version: 1, theme: "dispatch-copy", versions: { "dispatch-copy": "w1" } }]);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", "dispatch-copy");
@@ -138,8 +140,10 @@ test("restores the page on Escape and on Cancel without saving", async ({ page }
   let editor = await editorFor(page, "linen", "Customize Linen…");
   await editor.getByRole("textbox", { name: "Canvas", exact: true }).fill("#202833");
   await expect(body(page)).toHaveCSS("background-color", rgb("#202833"));
-  await page.keyboard.press("Escape");
+  const steps = new Steps();
+  await steps.take(() => page.keyboard.press("Escape"));
   await expect(editor).toBeHidden();
+  steps.atOrUnderT3("revertUnsavedEdit", 1);
   await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
 
