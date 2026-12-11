@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.71.0](https://github.com/OttoOps/inspan/compare/v0.70.0...v0.71.0) - 2026-12-11
+
+### Added
+
+- *(themes)* switch a pack's variants in place
+
+### Fixed
+
+- *(themes)* keep a lone pack palette's button
+- *(themes)* keep the picker foot inside the picker
+- *(themes)* reach a pack's palettes off the list
+- *(themes)* switch a pack's slot from the full pack
+
+### Other
+
+- *(themes)* cover switching a pack's palettes
+
 ## [0.70.0](https://github.com/OttoOps/inspan/compare/v0.69.0...v0.70.0) - 2026-12-11
 
 ### Added
