@@ -35,6 +35,11 @@ function softened(theme: Record<string, unknown>, canvas: string): Record<string
 
 const BOARD_FILE = { version: 1, name: "Acme Slate", appearance: "dark", canvas: "#1c2128", accent: "#d29922" };
 
+function catppuccinVariant(name: string, canvas: string): Record<string, unknown> {
+  const mocha = catppuccin("catppuccin-mocha.base16.yaml");
+  return { ...mocha, name, colors: { ...(mocha.colors as Record<string, string>), "editor.background": canvas } };
+}
+
 function catppuccin(scheme: string): Record<string, unknown> {
   const base = Object.fromEntries(
     [...fixture(scheme).matchAll(/^\s*(base0[0-9A-F]):\s*"#?([0-9a-fA-F]{6})"/gm)].map(([, key, hex]) => [key!, `#${hex}`]),
@@ -64,9 +69,11 @@ const OPEN_VSX = {
     ],
   },
   catppuccin: {
-    result: { namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0", displayName: "Catppuccin for VSCode", description: "Soothing pastel theme", license: "MIT", downloads: 400000, themes: 2, icon: null },
+    result: { namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0", displayName: "Catppuccin for VSCode", description: "Soothing pastel theme", license: "MIT", downloads: 400000, themes: 4, icon: null },
     themes: [
       { label: "Catppuccin Latte", uiTheme: "vs", theme: catppuccin("catppuccin-latte.base16.yaml") },
+      { label: "Catppuccin Frappé", uiTheme: "vs-dark", theme: catppuccinVariant("Catppuccin Frappé", "#303446") },
+      { label: "Catppuccin Macchiato", uiTheme: "vs-dark", theme: catppuccinVariant("Catppuccin Macchiato", "#24273a") },
       { label: "Catppuccin Mocha", uiTheme: "vs-dark", theme: catppuccin("catppuccin-mocha.base16.yaml") },
     ],
   },
@@ -374,12 +381,52 @@ test("imports Catppuccin from Open VSX and applies one palette in six steps", as
   expect(board.saves).toEqual([]);
   const mocha = dlg.getByRole("button", { name: /Catppuccin Mocha/ });
   await mocha.hover();
-  await expect(page.locator("body")).toHaveCSS("background-color", canvasOf(JSON.stringify(OPEN_VSX.catppuccin.themes[1].theme)));
+  await expect(page.locator("body")).toHaveCSS("background-color", canvasOf(JSON.stringify(OPEN_VSX.catppuccin.themes[3].theme)));
   await steps.take(() => mocha.click());
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "catppuccin-mocha", "Catppuccin Mocha");
   expect(board.saves).toEqual(["catppuccin-mocha"]);
   steps.atOrUnderT3("importOpenVsx", 6);
+});
+
+const CATPPUCCIN_IDS = ["catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha"];
+const catppuccinPack = (palette: string) => ({ kind: "openvsx", label: "Catppuccin for VSCode", pack: { extension: "catppuccin.catppuccin-vsc", version: "3.17.0", palette } });
+
+test("saves all four Catppuccin palettes in one go, each with its pack identity", async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("catppuccin"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Catppuccin for VSCode" }).click());
+  await expect(dlg.getByRole("heading", { name: "Palettes in Catppuccin for VSCode" })).toBeVisible();
+  await steps.take(() => dlg.getByRole("button", { name: "Save all palettes" }).click());
+  await expect(dlg.getByRole("status").filter({ hasText: "Saved 4 palettes of Catppuccin for VSCode to your library." })).toBeVisible();
+  expect(board.saves).toEqual(CATPPUCCIN_IDS);
+  expect(board.preconditions).toEqual(CATPPUCCIN_IDS.map(() => ({ "if-none-match": "*" })));
+  expect(board.library.map((t) => (t.file as { source?: unknown }).source)).toEqual(OPEN_VSX.catppuccin.themes.map((t) => catppuccinPack(t.label)));
+  expect(board.picks).toEqual([]);
+  for (const t of OPEN_VSX.catppuccin.themes) await expect(dlg.getByRole("button", { name: `${t.label} In your library` })).toBeVisible();
+  await expect(dlg.getByRole("button", { name: "Save all palettes" })).toBeDisabled();
+  expect(steps.count).toBeLessThanOrEqual(5);
+});
+
+test("saves Catppuccin palettes one at a time from the same list without searching again", async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("catppuccin"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Catppuccin for VSCode" }).click());
+  for (const label of ["Catppuccin Mocha", "Catppuccin Latte"]) {
+    await steps.take(() => dlg.getByRole("button", { name: new RegExp(`^${label}`) }).click());
+    await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
+    await expect(dlg.getByRole("heading", { name: "Palettes in Catppuccin for VSCode" })).toBeVisible();
+    await expect(dlg.getByRole("button", { name: `${label} In your library` })).toBeVisible();
+  }
+  expect(board.saves).toEqual(["catppuccin-mocha", "catppuccin-latte"]);
+  expect(board.library.map((t) => (t.file as { source?: unknown }).source)).toEqual([catppuccinPack("Catppuccin Mocha"), catppuccinPack("Catppuccin Latte")]);
+  await steps.take(() => dlg.getByRole("button", { name: "Save the other 2 palettes" }).click());
+  await expect(dlg.getByRole("status").filter({ hasText: "Saved 2 palettes of Catppuccin for VSCode to your library." })).toBeVisible();
+  expect(board.saves).toEqual(["catppuccin-mocha", "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato"]);
+  expect(board.searches).toEqual(["catppuccin"]);
+  expect(board.installs).toHaveLength(1);
 });
 
 test("replaces a theme in the library and puts it back on Undo", async ({ page }) => {
