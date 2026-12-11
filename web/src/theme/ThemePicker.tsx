@@ -138,6 +138,11 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
+  useEffect(() => {
+    if (!own) return;
+    own.open();
+    return () => own.close();
+  }, [own]);
   const { themes: library, active, loadError, loaded } = useSyncExternalStore(store.subscribe, store.snapshot);
   const dark = resolveDark(prefs.theme, useSystemDark());
   const [target, setTarget] = useState<PickTarget>("both");

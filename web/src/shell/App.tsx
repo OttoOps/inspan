@@ -267,6 +267,11 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     [showSettings],
   );
   const library = useMemo(() => (themes ? new ThemeLibrary(themes) : undefined), [themes]);
+  useEffect(() => {
+    if (!library) return;
+    library.open();
+    return () => library.close();
+  }, [library]);
   const themeClients = useMemo(() => (themes && openVsx && library ? { themes, openVsx, library } : undefined), [themes, openVsx, library]);
   const prefsControl = useMemo(
     () => ({ prefs, setPrefs, openThemes: themes ? openThemes : undefined, themeClients }),
