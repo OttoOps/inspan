@@ -7,7 +7,7 @@ import { Icon } from "../layout/icons";
 import { IconButton } from "../layout/IconButton";
 import { useOutside } from "../shell/popover";
 import { holdKeys } from "../shell/keys";
-import { DescribeBox, type DescribeRequest } from "./DescribeBox";
+import { DescribeBox, type DescribeFocus, type DescribeRequest } from "./DescribeBox";
 import { editTarget, seedFile, type EditTarget } from "./editor";
 import type { Appearance } from "./generate";
 import { errorText, ThemeLibrary, type Notice, type Undo } from "./library";
@@ -105,6 +105,7 @@ export interface ThemePickerProps {
   setPrefs: (patch: PrefsPatch) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  focusDescribe?: boolean;
   onImport?: (from: HTMLElement | null) => void;
   painter?: ThemePainter;
   library?: ThemeLibrary;
@@ -112,7 +113,7 @@ export interface ThemePickerProps {
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
 
-export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, onImport, painter: given, library: shared }: ThemePickerProps) {
+export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, focusDescribe = false, onImport, painter: given, library: shared }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
@@ -148,6 +149,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const pop = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const describeFocus = useRef<DescribeFocus>(null);
   const listId = useId();
   const popId = useId();
   useEffect(
@@ -219,9 +221,10 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const isEditing = editing !== null;
   useLayoutEffect(() => {
     if (!open || isEditing) return;
-    if (coarsePointer()) list.current?.focus();
+    if (focusDescribe) describeFocus.current?.focus();
+    else if (coarsePointer()) list.current?.focus();
     else search.current?.focus();
-  }, [open, isEditing]);
+  }, [open, isEditing, focusDescribe]);
 
   useEffect(() => {
     if (isEditing) return;
@@ -335,8 +338,9 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     }
   };
 
-  const describeBox = (basedOn: string | null, file: () => ThemeFile | null, mode: Appearance) => (
+  const describeBox = (basedOn: string | null, file: () => ThemeFile | null, mode: Appearance, focusRef?: typeof describeFocus) => (
     <DescribeBox
+      focusRef={focusRef}
       request={request}
       draft={draft}
       dark={mode === "dark"}
@@ -587,7 +591,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
               </div>
             ) : null}
           </div>
-          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark))}
+          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark), describeFocus)}
           <div className="tp-foot">
             {onImport ? (
               <button

@@ -119,7 +119,7 @@ function fakePainter() {
   return { painter, log };
 }
 
-function Harness({ themes, painter, start = PREFS, onImport, asks }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs; onImport?: (from: HTMLElement | null) => void; asks?: readonly Ask[] }) {
+function Harness({ themes, painter, start = PREFS, onImport, asks, focusDescribe }: { themes: ThemeClient; painter: ThemePainter; start?: Prefs; onImport?: (from: HTMLElement | null) => void; asks?: readonly Ask[]; focusDescribe?: boolean }) {
   const [open, setOpen] = useState(false);
   const [prefs, setPrefs] = useState(start);
   const [shown, setShown] = useState(true);
@@ -133,6 +133,7 @@ function Harness({ themes, painter, start = PREFS, onImport, asks }: { themes: T
           setPrefs={(patch: PrefsPatch) => setPrefs((p) => ({ ...p, ...patch }))}
           open={open}
           onOpenChange={setOpen}
+          focusDescribe={focusDescribe}
           onImport={onImport}
           painter={painter}
         />
@@ -1061,6 +1062,25 @@ describe("Describe a change", () => {
       expect(screen.getByRole("textbox", { name: "Describe a change" })).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("opens on the Describe box when asked to, on a phone too, and on the open request once one is waiting", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)", addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      const user = userEvent.setup();
+      const themes = fakeThemes(null);
+      render(<Harness themes={themes.client} painter={fakePainter().painter} focusDescribe />);
+      const button = screen.getByRole("button", { name: "Themes" });
+      await user.click(button);
+      expect(screen.getByRole("textbox", { name: "Describe a change" })).toHaveFocus();
+      await user.keyboard("warmer{Enter}");
+      expect(await screen.findByRole("button", { name: "Stop waiting" })).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      await user.click(button);
+      expect(screen.getByRole("region", { name: "Describe a change" })).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

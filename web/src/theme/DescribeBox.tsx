@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import type { ThemeEntry } from "./picker";
 import { Wireframe } from "./Wireframe";
 
@@ -24,6 +24,11 @@ export interface DescribeBoxProps {
   onApply: (draft: ThemeEntry) => void;
   onDiscard: (draft: ThemeEntry) => void;
   onStop: () => void;
+  focusRef?: Ref<DescribeFocus>;
+}
+
+export interface DescribeFocus {
+  focus: () => void;
 }
 
 export const RECAP_MAX = 120;
@@ -58,10 +63,12 @@ function noticeText(drafts: readonly ThemeEntry[]): string {
   return `An agent proposed ${what}. Pick a draft in Your themes to apply it.`;
 }
 
-export function DescribeBox({ request, draft, dark, sending, busy, error, notice, answer, onSend, onApply, onDiscard, onStop }: DescribeBoxProps) {
+export function DescribeBox({ request, draft, dark, sending, busy, error, notice, answer, onSend, onApply, onDiscard, onStop, focusRef }: DescribeBoxProps) {
   const [text, setText] = useState("");
   const id = useId();
   const root = useRef<HTMLElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useImperativeHandle(focusRef, () => ({ focus: () => (field.current ?? root.current)?.focus() }), []);
   const stage = request ? `${request.id ?? request.at}:${draft?.key ?? ""}:${answer === null ? "" : "done"}` : "idle";
   useEffect(() => {
     const at = document.activeElement;
@@ -135,6 +142,7 @@ export function DescribeBox({ request, draft, dark, sending, busy, error, notice
           Describe a change
         </label>
         <input
+          ref={field}
           id={id}
           className="tp-search tp-ai-input"
           type="text"

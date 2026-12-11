@@ -18,6 +18,7 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["a", "Open Ask"],
   ["t", "Switch the mode: dark, light or system"],
   ["Shift+T", "Pick a theme; arrows preview, Enter applies, Esc cancels"],
+  ["Shift+D", "Describe a theme change for an agent; Enter asks"],
   ["[", "Fold the Workspace sidebar to icons, or open it again"],
   ["/", "Focus search; Esc clears it"],
   ["r", "Reply to the focused card"],
