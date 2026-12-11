@@ -2577,6 +2577,54 @@ async fn a_gate_with_no_buttons_comes_back_with_a_warning() {
 }
 
 #[tokio::test]
+async fn a_long_option_is_sent_with_a_warning_naming_it() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    let long = "make the task files an input instead";
+    let r =
+        h.wf(TICKET, "send", json!({"kind": "gate", "gate": "plan", "body": GATE, "options": ["approve", long]})).await;
+    assert_eq!(r["delivery"], "board", "{r}");
+    assert_eq!(r["options"], json!(["approve", long]));
+    assert_eq!(cards(&h)[0]["options"], r["options"]);
+    let w = r["warning"].as_str().unwrap();
+    assert!(w.contains(&format!("\"{long}\"")) && w.contains("24") && w.contains("<consequence>"), "{w}");
+    assert!(!w.contains("\"approve\""), "{w}");
+
+    let body = "**ACTION NEEDED:** reply \"ok\" or \"rebuild the whole index from scratch first\", here: https://github.com/o/widgets/pull/81";
+    let r = h.wf(TICKET, "send", json!({"kind": "blocker", "body": body})).await;
+    let w = r["warning"].as_str().unwrap();
+    assert!(w.contains("\"rebuild the whole index from scratch first\"") && !w.contains("\"ok\""), "{w}");
+
+    let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE, "options": ["approve", "x".repeat(24)]})).await;
+    assert!(r.get("warning").is_none(), "24 characters is short enough: {r}");
+}
+
+#[tokio::test]
+async fn delivery_answers_carry_no_long_option_warning() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    let chain = json!(["merge, deploy, verify and publish", "merge and deploy", "merge"]);
+    let r = h.wf(TICKET, "send", json!({"kind": "gate", "gate": "merge", "body": GATE, "options": chain})).await;
+    assert_eq!(r["options"], chain);
+    assert!(r.get("warning").is_none(), "{r}");
+    let later = json!(["deploy, verify and publish", "skip verify-production-build"]);
+    let r =
+        h.wf(TICKET, "send", json!({"kind": "gate", "gate": "delivery:deploy", "body": GATE, "options": later})).await;
+    assert!(r.get("warning").is_none(), "{r}");
+    let free = "hold until the downstream checks pass";
+    let r = h
+        .wf(TICKET, "send", json!({"kind": "gate", "gate": "merge", "body": GATE, "options": [chain[0].clone(), free]}))
+        .await;
+    let w = r["warning"].as_str().unwrap();
+    assert!(w.contains(&format!("\"{free}\"")) && !w.contains("publish"), "a free-form merge answer still warns: {w}");
+    let chained = "skip deploy and notify-operations";
+    let r = h
+        .wf(TICKET, "send", json!({"kind": "gate", "gate": "delivery:deploy", "body": GATE, "options": [chained]}))
+        .await;
+    assert!(r["warning"].as_str().unwrap().contains(chained), "skip takes one stage id: {r}");
+}
+
+#[tokio::test]
 async fn bad_options_are_rejected_and_nothing_is_sent() {
     let h = H::new();
     join_board(&h, TICKET, "widgets#41").await;

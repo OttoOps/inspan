@@ -55,6 +55,7 @@ const ASKS_SHOWN: usize = 8;
 const SETTLED_SHOWN: usize = 200;
 const MAX_OPTIONS: usize = 8;
 const MAX_OPTION_CHARS: usize = 60;
+const SHORT_OPTION_CHARS: usize = 24;
 pub(crate) const NO_BUTTONS: &str = "this gate's card has no reply buttons, so the user must type an answer; \
     send it again with options: [\"<answer>\", ...], or quote each answer after reply on its **ACTION NEEDED:** line";
 const MAX_TEXT: usize = 2000;
@@ -530,6 +531,20 @@ pub fn checked_options(opts: &[String]) -> Result<Vec<String>> {
         );
     }
     Ok(out)
+}
+
+pub(crate) fn long_options_warning(opts: &[String]) -> Option<String> {
+    let long: Vec<String> =
+        opts.iter().filter(|o| o.chars().count() > SHORT_OPTION_CHARS).map(|o| json!(o).to_string()).collect();
+    if long.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "the send went through, but a card's button can cut short an answer over {SHORT_OPTION_CHARS} characters: {}; \
+         keep each answer to 1-3 words and explain it on a - \"<answer>\": <consequence> line in the body, \
+         which Full message shows beside the answer's button",
+        long.join(", ")
+    ))
 }
 
 fn after_word_break(s: &str, i: usize) -> bool {

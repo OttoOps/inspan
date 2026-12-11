@@ -1543,6 +1543,21 @@ returns a `warning`: the user can still type an answer, but the sender should
 send it again with `options`, or quote each answer after `reply` on its action
 line.
 
+A button's face is meant for an answer of 1 to 3 words. A `wf.send` whose
+answers include one over 24 characters still goes through, and its result
+carries a `warning` that names each long answer and points at the
+`- "<answer>": <consequence>` line in the body. The full message shows that
+line beside the answer's button, and a cut-short button also shows it on
+hover, on keyboard focus and when tapped. The check covers answers given as
+`options` and, without them, the quoted answers the body offers, whether the
+send goes to the board or to a parent thread. On a `merge` or `delivery:<id>`
+gate, an answer shaped like a delivery answer gets no warning, because inspan
+matches those word for word: stage ids joined by commas and "and", such as
+`"merge, deploy, verify and publish"`, or `"skip <id>"`. The check goes by
+shape, not by the configured stages. An answer with a space inside a part,
+such as `"hold until the downstream checks pass"`, still warns there. The
+merge cards inspan opens itself carry no warning.
+
 ### The full message
 
 A card's **Open full message** button opens its whole message in a dialog, laid

@@ -247,6 +247,7 @@ async fn the_last_pr_chains_into_ticket_stages_and_stops_at_a_manual_one() {
     let r = pr_event(&h, ready(HEAD)).await;
 
     assert_eq!(r["options"], json!(["merge, deploy and publish", "merge and deploy", "merge"]), "{r}");
+    assert!(r.get("warning").is_none(), "inspan's own delivery answers never warn: {r}");
     let card = cards(&h).remove(0);
     let text = card["text"].as_str().unwrap().to_string();
     assert!(text.contains("\"merge, deploy and publish\" to merge and then run deploy and publish"), "{text}");
