@@ -95,6 +95,11 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
+  useEffect(() => {
+    if (!own) return;
+    own.open();
+    return () => own.close();
+  }, [own]);
   const { themes: library, loadError, active: boardActive } = useSyncExternalStore(store.subscribe, store.snapshot);
   const prefs = useOptionalPrefs()?.prefs;
   const systemDark = useSystemDark();

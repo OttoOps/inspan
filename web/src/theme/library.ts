@@ -43,6 +43,12 @@ export interface Applied extends Notice {
 }
 
 export const READ_GIVE_UP_MS = 10_000;
+export const RETRY_FIRST_MS = 1_000;
+export const RETRY_MAX_MS = 30_000;
+
+const CLOSED = "the theme library closed";
+
+export const retryDelay = (failures: number) => Math.min(RETRY_FIRST_MS * 2 ** Math.min(failures - 1, 15), RETRY_MAX_MS);
 
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -68,6 +74,10 @@ export class ThemeLibrary {
   private wantRepaint = false;
   private repainting: Promise<void> | null = null;
   private repaintAgain = false;
+  private failures = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private stopRead: AbortController | null = null;
+  private closed = false;
   private sent = 0;
   private shown = 0;
   private failed = 0;
@@ -146,7 +156,7 @@ export class ThemeLibrary {
       return await work();
     } finally {
       this.inflight -= 1;
-      if (this.inflight === 0 && this.wantRepaint) void this.repaint();
+      if (this.inflight === 0 && this.wantRepaint && this.retry === undefined) void this.repaint();
     }
   }
 
@@ -216,13 +226,38 @@ export class ThemeLibrary {
     if (this.state.themes === null && !this.state.loadError && !this.loading) void this.load();
   }
 
+  close(): void {
+    this.closed = true;
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    this.stopRead?.abort(CLOSED);
+  }
+
+  open(): void {
+    if (!this.closed) return;
+    this.closed = false;
+    if (this.wantRepaint) void this.repaint();
+  }
+
+  private retryLater(): void {
+    this.wantRepaint = true;
+    this.failures += 1;
+    if (this.closed || this.retry !== undefined) return;
+    this.retry = setTimeout(() => {
+      this.retry = undefined;
+      void this.repaint();
+    }, retryDelay(this.failures));
+  }
+
   repaint(): Promise<void> {
     this.wantRepaint = true;
-    if (this.inflight > 0) return Promise.resolve();
+    if (this.closed || this.inflight > 0) return Promise.resolve();
     if (this.repainting) {
       this.repaintAgain = true;
       return this.repainting;
     }
+    clearTimeout(this.retry);
+    this.retry = undefined;
     const run = this.reread().finally(() => {
       this.repainting = null;
       if (!this.repaintAgain) return;
@@ -238,22 +273,29 @@ export class ThemeLibrary {
     const seen = this.writes;
     const ticket = ++this.sent;
     const stop = new AbortController();
+    this.stopRead = stop;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gaveUp = new Promise<null>((done) => {
-      timer = setTimeout(() => {
-        stop.abort();
-        done(null);
-      }, READ_GIVE_UP_MS);
+      stop.signal.addEventListener("abort", () => done(null));
+      timer = setTimeout(() => stop.abort(), READ_GIVE_UP_MS);
     });
     let fresh;
     try {
       fresh = await Promise.race([this.client.list({ signal: stop.signal }), gaveUp]);
     } catch {
-      return;
+      fresh = null;
     } finally {
       clearTimeout(timer);
+      if (this.stopRead === stop) this.stopRead = null;
     }
-    if (!fresh) return;
+    if (!fresh || stop.signal.aborted) {
+      if (stop.signal.reason === CLOSED) {
+        this.wantRepaint = true;
+        if (!this.closed) this.repaintAgain = true;
+      } else if (!this.repaintAgain) this.retryLater();
+      return;
+    }
+    this.failures = 0;
     if (this.writes !== seen || this.inflight > 0 || this.repaintAgain) {
       this.repaintAgain = true;
       return;

@@ -12,7 +12,7 @@ import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api
 import { BUILTIN_THEMES } from "./builtins";
 import type { EditTarget } from "./editor";
 import { parseJsonc } from "./import/jsonc";
-import { READ_GIVE_UP_MS, ThemeLibrary } from "./library";
+import { READ_GIVE_UP_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryDelay, ThemeLibrary } from "./library";
 import { entryModes, themeEntries } from "./picker";
 import { checkTheme } from "./resolve";
 import type { ThemePainter } from "./paint";
@@ -657,6 +657,229 @@ describe("ThemeList", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("retries a failed recovery read, waiting longer each time, until it succeeds", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      const down = () => Promise.reject(new ApiError("network", "The board could not reach inspan.", 0, null));
+      vi.mocked(fake.client.list).mockImplementationOnce(down).mockImplementationOnce(down);
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      await fake.client.pick({ theme: "quay-night" });
+      await library.repaint();
+      expect(lists()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS - 1);
+      expect(lists()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "fjord", dark: "fjord" });
+      await vi.advanceTimersByTimeAsync(2 * RETRY_FIRST_MS - 1);
+      expect(lists()).toBe(before + 2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(lists()).toBe(before + 3);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+      await vi.advanceTimersByTimeAsync(4 * RETRY_MAX_MS);
+      expect(lists()).toBe(before + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a recovery read it gave up on", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockImplementationOnce(() => new Promise(() => undefined));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      await fake.client.pick({ theme: "quay-night" });
+      const stuck = library.repaint();
+      const signal = vi.mocked(fake.client.list).mock.lastCall?.[0]?.signal;
+      await vi.advanceTimersByTimeAsync(READ_GIVE_UP_MS);
+      await stuck;
+      expect(signal?.aborted).toBe(true);
+      expect(lists()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds a retry until the board writes in flight finish", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      await library.repaint();
+      let finish = () => undefined as void;
+      const writing = library.track(() => new Promise<void>((done) => (finish = done)));
+      await vi.advanceTimersByTimeAsync(4 * RETRY_MAX_MS);
+      expect(lists()).toBe(before + 1);
+      await fake.client.pick({ theme: "quay-night" });
+      finish();
+      await writing;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying once closed, aborting its read, and reads again when opened", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockImplementationOnce(() => new Promise(() => undefined));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      const stuck = library.repaint();
+      const signal = vi.mocked(fake.client.list).mock.lastCall?.[0]?.signal;
+      library.close();
+      expect(signal?.aborted).toBe(true);
+      await stuck;
+      await vi.advanceTimersByTimeAsync(4 * RETRY_MAX_MS);
+      expect(lists()).toBe(before + 1);
+      await library.repaint();
+      expect(lists()).toBe(before + 1);
+      await fake.client.pick({ theme: "quay-night" });
+      library.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps to the retry wait when board writes finish while a recovery read keeps failing", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockRejectedValue(new ApiError("network", "The board could not reach inspan.", 0, null));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      await library.repaint();
+      for (let i = 0; i < 4; i += 1) await library.track(async () => undefined);
+      await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS - 1);
+      expect(lists()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(lists()).toBe(before + 2);
+    } finally {
+      vi.mocked(fake.client.list).mockReset();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads again at once when reopened before its aborted read settles", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockImplementationOnce(() => new Promise(() => undefined));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      const stuck = library.repaint();
+      await fake.client.pick({ theme: "quay-night" });
+      library.close();
+      library.open();
+      await stuck;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads again once the write in flight finishes when reopened before its aborted read settles", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockImplementationOnce(() => new Promise(() => undefined));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      const stuck = library.repaint();
+      let finish = () => undefined as void;
+      const writing = library.track(() => new Promise<void>((done) => (finish = done)));
+      library.close();
+      library.open();
+      await stuck;
+      await fake.client.pick({ theme: "quay-night" });
+      finish();
+      await writing;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toBe(before + 2);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not count a read it closed as a failure when it next waits to retry", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list)
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null));
+      const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+      const before = lists();
+      const stuck = library.repaint();
+      library.close();
+      await stuck;
+      library.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lists()).toBe(before + 2);
+      await vi.advanceTimersByTimeAsync(RETRY_FIRST_MS);
+      expect(lists()).toBe(before + 3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not paint a recovery read that answers as it is closed, and reads again when opened", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const real = vi.mocked(fake.client.list).getMockImplementation()!;
+    await fake.client.pick({ theme: "quay-night" });
+    vi.mocked(fake.client.list).mockReturnValueOnce(Promise.resolve(await real()));
+    const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+    const before = lists();
+    const recovering = library.repaint();
+    library.close();
+    await recovering;
+    expect(library.snapshot().active).toEqual({ light: "fjord", dark: "fjord" });
+    expect(lists()).toBe(before + 1);
+    library.open();
+    await waitFor(() => expect(lists()).toBe(before + 2));
+    await waitFor(() => expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" }));
+  });
+
+  it("doubles the wait between retries up to a cap", () => {
+    expect([1, 2, 3, 5, 6, 50].map(retryDelay)).toEqual([RETRY_FIRST_MS, 2 * RETRY_FIRST_MS, 4 * RETRY_FIRST_MS, 16 * RETRY_FIRST_MS, RETRY_MAX_MS, RETRY_MAX_MS]);
   });
 
   it("reloads the board's pick when picks it gave up on answer late", async () => {
