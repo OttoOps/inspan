@@ -62,7 +62,8 @@ escalates.
 | Before launching a child | `const { brief } = await wf.openChild({ role: "ticket", label: "widgets#41" })`; paste `brief` at the end of the launch message |
 | Child starts | the `wf.join(...)` line from its brief |
 | Routine progress | `await wf.send({ kind: "note", body: "tests green at d4db97c" })` |
-| The parent must act | `await wf.send({ kind: "event", body })`, or `blocker`, `report` |
+| The parent must act | `await wf.send({ kind: "event", body })`, or `report` |
+| A stop only a person can clear | `await wf.send({ kind: "blocker", ask: "Sign in again, or stop here?", options: ["retry", "stop"], body })` |
 | Waiting on a person | `await wf.send({ kind: "gate", gate: "merge", body: actionLine })`; later `await wf.gate({ clear: true })` |
 | Merging a PR on the user's word | `await wf.merge({ repo: "acme/widgets", pr: 41, head: sha, method: "rebase" })` returns `queued`, `merged`, `waiting` or `refused` |
 | Done | `await wf.send({ kind: "handoff", body })` |
@@ -117,6 +118,11 @@ no ticket message lands in any model's context.
   gates, an answer shaped like a delivery answer never gets it: stage ids
   joined by commas and "and", such as `"merge, deploy and publish"`, or
   `"skip <id>"`. The check goes by that shape, not by the configured stages.
+- **Blocker asks.** A `blocker` takes `ask`, the decision as one question of
+  at most 300 characters with the choices named. inspan writes it as the
+  message's opening `**ACTION NEEDED:**` line, so the card shows it as the
+  ask; the evidence goes in `body`. A blocker with neither `ask` nor an
+  action line fails.
 - **Answers.** The user clicks a card's button or types an answer, or
   answers in a thread with `wf.answer("a3", "merge")`; the ticket gets one
   `[inspan reply]` and the card resolves. A ticket's own handoff, a cleared

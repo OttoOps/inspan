@@ -91,7 +91,8 @@ and each is joined the same way.
 | This thread starts with a link block in its brief | the block's `wf.join(...)` call |
 | Before you launch a child | `const { brief } = await wf.openChild({ role: "<child role>", label: "<label>" })`; put `brief` at the end of the launch message. Optional `issue` and `parentIssue` accept GitHub (`<owner>/<repo>#<n>`), Jira (`KEY-N`, `<host>/KEY-N`, or browse URL), and GitLab (`<host>/<scope>#<n>` or issue URL) refs; optional `part` is `n/N`. The child binds the link when it joins |
 | Progress worth knowing, nothing for the parent to do | `await wf.send({ kind: "note", body: "<one line>" })` |
-| The parent must act or decide | `await wf.send({ kind: "event", body })` (or `blocker`, `report`) |
+| The parent must act or decide | `await wf.send({ kind: "event", body })` (or `report`) |
+| A stop only a person can clear | `await wf.send({ kind: "blocker", ask: "<one question, choices named>?", options: ["<answer>", ...], body: "<evidence>" })` |
 | A message to a child | `await wf.reply({ to: "<child id or label>", body })` |
 | You start waiting on a person | `await wf.send({ kind: "gate", gate: "<name>", body: actionLine })`; later `await wf.gate({ clear: true })` |
 | You wait on something else for a long spell, with nothing to send | `await wf.gate({ open: "<what>" })`; `await wf.gate({ clear: true })` when it ends |
@@ -204,7 +205,16 @@ For example:
 A gate sent to the board can set its card's buttons with
 `wf.send({ kind: "gate", gate, body, options: ["merge", "hold"] })`. A
 thread parent gets only the body, so there the action line carries the
-answers. See
+answers.
+
+A blocker leads with `ask`, the decision as one short question with the
+choices named, and passes those choices as `options`:
+`wf.send({ kind: "blocker", ask: "Fix main first, or merge #946 past the failing check?", options: ["fix main first", "merge past it"], body })`.
+inspan writes `ask` as the message's opening action line, so the board
+shows it as the card's ask and a thread parent reads it first. The body
+holds the evidence, once. A blocker with neither `ask` nor an action line
+in its body fails. An answer that starts with "merge" goes to the ticket,
+which owns merges, not back to the worker. See
 [codemode.md](codemode.md#the-board-is-the-overseer).
 
 Only the root shows action lines to the user. A thread with a parent sends
