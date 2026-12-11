@@ -27,6 +27,14 @@
 .tp-opt[aria-selected="true"] { background: var(--surface-hover); border-color: var(--blue-bd); }
 .tp-name { display: flex; align-items: baseline; gap: 6px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tp-detail { color: var(--fg-2); font-weight: 400; }
+.tp-text { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
+.tp-variants { display: flex; flex-wrap: wrap; gap: 3px; }
+.tp-variant {
+  padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-sm);
+  color: var(--fg-2); font: 600 11px/16px var(--sans);
+}
+.tp-variant:hover { color: var(--fg); border-color: var(--border-strong); }
+.tp-variant[data-on] { color: var(--fg); border-color: var(--blue-bd); background: var(--blue-bg); }
 .tp-current { display: inline-flex; flex: none; gap: 2px; color: var(--fg); }
 .tp-modes { display: grid; gap: var(--sp-sm); }
 

@@ -3,7 +3,8 @@ import type { OpenVsxInstall } from "../../api/generated/OpenVsxInstall";
 import type { StoredTheme } from "../../api/generated/StoredTheme";
 import { BUILTIN_IDS } from "../builtins";
 import { resolveTheme, type ResolvedTheme } from "../resolve";
-import { LABEL_MAX, NAME_MAX, PACK_KIND, type Problem, type ThemeFile, type ThemePack, type ThemeSource } from "../schema";
+import { packOf, samePack } from "../pack";
+import { LABEL_MAX, NAME_MAX, PACK_KIND, type Problem, type ThemeFile, type ThemeSource } from "../schema";
 import { cut, flatten, importTheme, IMPORT_MAX_BYTES, type ImportFormat } from "./index";
 
 export interface ImportSource {
@@ -126,14 +127,7 @@ export function preparePalettes(installed: OpenVsxInstall, library: readonly Sto
   return installSources(installed).map((source, i) => ({ label: source.name ?? installed.themes[i]?.label ?? installed.displayName, source, prepared: prepare(source, library) }));
 }
 
-export const packOf = (file: unknown): ThemePack | null => {
-  const pack = (file as ThemeFile | null)?.source?.pack;
-  return pack && typeof pack.extension === "string" && typeof pack.palette === "string" ? pack : null;
-};
-
-export function samePack(a: ThemePack, b: ThemePack): boolean {
-  return a.extension.toLowerCase() === b.extension.toLowerCase() && a.version === b.version && a.palette === b.palette;
-}
+export { packOf, samePack };
 
 export function savedPalette(library: readonly StoredTheme[], source: Pick<ImportSource, "origin">): StoredTheme | null {
   const pack = source.origin?.pack;
