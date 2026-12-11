@@ -594,8 +594,9 @@ archived.
 Times show as ages (`36m`, `1h 32m`); hover one for the local time.
 
 The page starts dark. The mode button in the command bar, or `t`, switches
-it to Light, then System, which follows your system's setting, then back to
-Dark, and this browser remembers the choice. A browser that blocks storage
+it to System, which follows your system's setting, then Light, then back to
+Dark, the same order as T3 Code's mode shortcut, and this browser remembers
+the choice. A browser that blocks storage
 still switches, but goes back to Dark on reload. That mode stays with the
 browser. The service keeps the board's color theme in `store.db`, as one
 theme or as a light and a dark one, and the `/api/board/theme` route in
@@ -607,7 +608,8 @@ for. With no pick, each skin keeps its own colors.
 The Themes button in the command bar, or `Shift+T`, opens the theme picker: a
 popover on a wide screen and a sheet along the bottom of a phone. Its **Mode**
 row sets this browser's mode, System, Light or Dark, the same setting `t`
-cycles, so following the system takes two steps. Its **Theme for** row picks
+cycles, so following the system takes two steps there, against one `t` from
+Dark. Its **Theme for** row picks
 which modes the next theme applies to: **Both modes**, or **Light** or
 **Dark** alone. It starts on Both modes each time the picker opens, so going
 back to Default takes two steps from a split pick too. Below them, the picker

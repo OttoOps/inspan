@@ -19,15 +19,11 @@ names the end-to-end test that proves each board count.
   because ADR 0049 chose it. The loopback MCP endpoint cannot tell which
   thread a draft came from, so the click keeps any agent from changing the
   board's theme on its own.
-- **One task takes more steps on the board than in T3 Code, and it blocks
-  closing #839.** Following the system takes 2 steps from Dark against
-  T3 Code's 1, tracked in
-  [#972](https://github.com/OttoOps/inspan/issues/972).
-- **Every other core task ties T3 Code or beats it.** Switching,
-  customizing by hand, reverting an unsaved edit, reverting to the default and importing
-  one palette of several from Open VSX tie. Importing a VS Code file,
-  importing a one-palette Open VSX extension, going back to the previous
-  theme, and following the system from Light each take one step fewer.
+- **Every other core task ties T3 Code or beats it.** Switching, following
+  the system from Dark or Light, customizing by hand, reverting an unsaved
+  edit, reverting to the default and importing one palette of several from
+  Open VSX tie. Importing a VS Code file, importing a one-palette Open VSX
+  extension and going back to the previous theme each take one step fewer.
 - **The board imports a source T3 Code cannot.** Base16 and tinted-theming
   YAML, added in [#843](https://github.com/OttoOps/inspan/issues/843), import
   by paste, drop or file in the same steps as a VS Code file. T3 Code has no
@@ -50,8 +46,9 @@ button opened the picker. `Shift+D` opens the picker with that box focused.
 `web/e2e/themes.ts`. Every counted action goes through `Steps.take`.
 `atOrUnderT3(task, n)` asserts that the flow took exactly `n` steps and that
 `n` is at most T3 Code's count for the task. `measure(task, n)` asserts the
-count alone. The tests use it for the tasks that take more steps than in
-T3 Code and for sources T3 Code cannot import. Each test runs on the desktop and the phone project of the
+count alone. The tests use it for the Apply click in customizing with AI,
+for the picker's slower path to following the system, and for sources
+T3 Code cannot import. Each test runs on the desktop and the phone project of the
 Playwright config, with the same counts on both.
 
 **T3 Code.** I re-checked the survey's counts against T3 Code's source. The
@@ -81,8 +78,8 @@ T3 Code's counts are its fastest path from the survey.
 | Task | T3 Code steps | Board steps | Board path | Board time | Test that proves it |
 |---|---|---|---|---|---|
 | Switch theme | 2 | 2 | Themes, click the theme | 0.1 s | `theme-picker.spec.ts`: switches the theme in two clicks and goes back to the previous one in one |
-| Follow system, from Dark | 1 | **2** | `t`, `t`; or Themes, System | 0.1 s or less | `theme-picker.spec.ts`: follows the system in two steps from Dark and one from Light, and t and the picker stay in step |
-| Follow system, from Light | 2 | 1 | `t` | under 0.1 s | same test |
+| Follow system, from Dark | 1 | 1 | `t` | under 0.1 s | `theme-picker.spec.ts`: follows the system in one step from Dark and two from Light, and t and the picker stay in step |
+| Follow system, from Light | 2 | 2 | `t`, `t` | under 0.1 s | same test |
 | Import from Open VSX, one palette | 6 | 5 | `Shift+T`, Import a theme, type the query, Install, Save and apply | 2.8 s | `theme-import.spec.ts`: imports and applies Solarized from Open VSX in five steps |
 | Import from Open VSX, one palette of several | 6 | 6 | as above, plus click the palette | 2.9-3.5 s | `theme-import.spec.ts`: imports Dracula from Open VSX and applies one of its palettes in six steps; imports Catppuccin from Open VSX and applies one palette in six steps |
 | Import a VS Code file, dropped | 5 | 4 | `Shift+T`, Import a theme, drop the file, Save and apply | 1.3-1.4 s | `theme-import.spec.ts`: imports and applies Dracula from a dropped file in four steps; Solarized from a dropped file |
@@ -99,9 +96,10 @@ T3 Code's counts are its fastest path from the survey.
 Notes on the counts:
 
 - **Follow system.** T3 Code's `mod+alt+shift+a` cycles System, Light, Dark,
-  so it takes 1 step from Dark and 2 from Light. The board's `t` cycles Dark,
-  Light, System, so it takes 1 from Light and 2 from Dark. The picker's
-  System button takes 2 from any mode.
+  so it takes 1 step from Dark and 2 from Light. Since #972 the board's `t`
+  runs the same cycle, Dark to System to Light, so it takes the same 1 and 2.
+  The picker's System button takes 2 from any mode, so it is the slower path
+  from Dark.
 - **Open VSX.** The import panel opens with its search box focused, so the
   query needs no click. A click on a T3 Code collection card applies its
   first light and first dark variants, and a specific variant also takes 6.
@@ -138,20 +136,18 @@ Notes on the counts:
 
 ## Blockers for closing #839
 
-| Task | Gap | Issue |
-|---|---|---|
-| Follow system, from Dark | 1 step more than T3 Code | [#972](https://github.com/OttoOps/inspan/issues/972) |
-
-Customizing with AI no longer blocks closing #839, because
+None. Customizing with AI no longer blocks closing #839, because
 [#971](https://github.com/OttoOps/inspan/issues/971) removed the focus click
 and kept the Apply click, the one extra step ADR 0049 accepted, as the
-epic's accepted exception. The follow-system gap was not known when ADR 0049
-was written, so its issue asks for a fix or for the epic's acceptance line
-to record an exception. The tests
-assert these counts with `measure` rather than `atOrUnderT3`, so whatever
-each issue decides changes its test with it.
+epic's accepted exception. Its test asserts its counts with `measure` rather
+than `atOrUnderT3`.
 
 Customizing by hand took 6 steps until
 [#973](https://github.com/OttoOps/inspan/issues/973) made a hex field select
 its whole value on focus. It now ties T3 Code at 5, and its test asserts
 that with `atOrUnderT3`.
+
+Following the system from Dark took 2 steps until
+[#972](https://github.com/OttoOps/inspan/issues/972) put `t` in T3 Code's
+order, Dark, System, Light. It now ties T3 Code at 1 from Dark and 2 from
+Light, and its test asserts both with `atOrUnderT3`.

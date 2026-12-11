@@ -12,7 +12,7 @@ import { BrandMark } from "./Brand";
 import { NotifyButton } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
 
-export const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "light", light: "system", system: "dark" };
+export const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "system", system: "light", light: "dark" };
 export const THEME_WORD: Record<ThemePref, string> = { dark: "Dark", light: "Light", system: "System" };
 const THEME_ICON: Record<ThemePref, IconName> = { dark: "themeDark", light: "themeLight", system: "themeSystem" };
 
