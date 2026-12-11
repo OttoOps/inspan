@@ -162,5 +162,21 @@ describe("theme painter", () => {
     loadNewest();
     await done;
     expect(root.style.getPropertyValue(cssVar("canvas"))).toBe(linen.light.canvas);
+    painter.restore();
+  });
+
+  it("puts another painter's preview back when a commit finishes, and clears once it ends", async () => {
+    const harbor = builtinTheme("harbor")!.theme;
+    const importing = createPainter(document);
+    const applying = createPainter(document);
+    importing.preview(harbor, true);
+    applying.hold(linen, true);
+    expect(root.style.getPropertyValue(cssVar("canvas"))).toBe(linen.dark.canvas);
+    const done = applying.commit("gggg", { light: "linen", dark: "linen" });
+    loadNewest();
+    await done;
+    expect(root.style.getPropertyValue(cssVar("canvas"))).toBe(harbor.dark.canvas);
+    importing.restore();
+    expect(root.style.getPropertyValue(cssVar("canvas"))).toBe("");
   });
 });

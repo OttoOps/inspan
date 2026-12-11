@@ -14,6 +14,7 @@ import type { ThemeSaved } from "./generated/ThemeSaved";
 import type { HttpClient } from "./http";
 
 export const THEME_PICK_VERSION = 1;
+export const PICK_TIMEOUT_MS = 10_000;
 
 export type ThemeChoice = { theme: string | null } | { light: string | null; dark: string | null } | { light: string | null } | { dark: string | null };
 
@@ -74,7 +75,7 @@ export function createThemeClient(http: HttpClient): ThemeClient {
 
     pick(choice, versions) {
       const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice, ...(versions && Object.keys(versions).length > 0 ? { versions: { ...versions } } : {}) };
-      return http.request<ThemePicked>("PUT", "/api/board/theme", { body });
+      return http.request<ThemePicked>("PUT", "/api/board/theme", { body, signal: AbortSignal.timeout(PICK_TIMEOUT_MS) });
     },
 
     describe(body) {

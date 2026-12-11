@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import type { OpenVsxResult } from "../api/generated/OpenVsxResult";
 import type { OpenVsxSearch } from "../api/generated/OpenVsxSearch";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
@@ -7,6 +7,7 @@ import { isApiError } from "../api/errors";
 import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
 import type { ImportFormat } from "./import";
+import { errorText, ThemeLibrary } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
 import { undoChoice } from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
@@ -20,8 +21,6 @@ import "./import.css";
 
 export const SEARCH_DEBOUNCE_MS = 350;
 const PASTED = "the pasted text";
-
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 type Result =
   | { kind: "candidate"; source: ImportSource; name: string | null; back?: Result }
@@ -52,10 +51,7 @@ export interface ThemeImportProps {
   active: boolean;
   focusSeq?: number;
   painter?: ThemePainter;
-}
-
-function upsert(library: readonly StoredTheme[], theme: StoredTheme): StoredTheme[] {
-  return [...library.filter((t) => t.id !== theme.id), theme];
+  library?: ThemeLibrary;
 }
 
 function Problems({ problems }: { problems: readonly string[] }) {
@@ -83,13 +79,14 @@ function Wires({ theme }: { theme: ResolvedTheme }) {
   );
 }
 
-export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: given }: ThemeImportProps) {
+export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: given, library: shared }: ThemeImportProps) {
   const [painter] = useState(() => given ?? createPainter());
+  const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
+  const store = shared ?? own!;
+  const { themes: library, loadError } = useSyncExternalStore(store.subscribe, store.snapshot);
   const prefs = useOptionalPrefs()?.prefs;
   const systemDark = useSystemDark();
   const dark = prefs ? resolveDark(prefs.theme, systemDark) : systemDark;
-  const [library, setLibrary] = useState<StoredTheme[] | null>(null);
-  const [loadError, setLoadError] = useState("");
   const [result, setResult] = useState<Result | null>(null);
   const [hover, setHover] = useState<ResolvedTheme | null>(null);
   const [busy, setBusy] = useState(false);
@@ -124,23 +121,11 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
     setStatus({ seq: statusSeq.current, text, undo, fail });
   }, []);
 
-  const load = useCallback(async (): Promise<StoredTheme[] | null> => {
-    try {
-      const got = await themes.list();
-      if (alive.current) {
-        setLibrary(got.themes);
-        setLoadError("");
-      }
-      return got.themes;
-    } catch (e) {
-      if (alive.current) setLoadError(errorText(e));
-      return null;
-    }
-  }, [themes]);
+  const load = useCallback(() => store.load(), [store]);
 
   useEffect(() => {
-    if (active && library === null && !loadError) void load();
-  }, [active, library, loadError, load]);
+    if (active) store.ensure();
+  }, [active, library, loadError, store]);
 
   const focused = useRef(0);
   useEffect(() => {
@@ -162,7 +147,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   );
   const shown = hover ?? candidate?.theme ?? null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (active && shown && !busy) painter.preview(shown, dark);
     else painter.restore();
   }, [active, shown, busy, dark, painter]);
@@ -192,33 +177,29 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
 
   const repaint = useCallback(
     (saved: ThemeSaved) => {
-      painter.commit(saved.rev, saved.active).catch(() => {});
+      void store.paint(saved, painter);
     },
-    [painter],
+    [store, painter],
   );
 
   const apply = useCallback(
     async (saved: ThemeSaved, theme: ResolvedTheme, restore: Restore | null) => {
       const { id, name } = saved.theme;
       painter.hold(theme, dark);
-      let picked;
+      let settled;
       try {
-        picked = await themes.pick({ theme: id });
+        settled = await store.pick({ theme: id }, painter);
       } catch (e) {
         painter.release();
         repaint(saved);
         say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restore ? { choice: null, restore } : null, true);
         return;
       }
-      const undo = { choice: undoChoice(picked.previous, "both"), restore };
-      try {
-        await painter.commit(picked.rev, picked.active);
-        say(`Theme: ${name}.`, undo);
-      } catch (e) {
-        say(`Theme ${name} is saved, but ${errorText(e)}. Reload the page to see it.`, undo, true);
-      }
+      const undo = { choice: undoChoice(settled.saved.previous, "both"), restore };
+      if (settled.paintError) say(`Theme ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
+      else say(`Theme: ${name}.`, undo);
     },
-    [themes, painter, dark, say, repaint],
+    [store, painter, dark, say, repaint],
   );
 
   const saveAndApply = useCallback(
@@ -229,7 +210,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         const guard: ThemeGuard = replacing ? { version: replacing.version } : { create: true };
         let saved;
         try {
-          saved = await themes.save(chosen.id, chosen.file, guard);
+          saved = await store.track(() => themes.save(chosen.id, chosen.file, guard));
         } catch (e) {
           if (!alive.current) return;
           if (conflict(e)) {
@@ -239,11 +220,11 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
           } else say(`Could not save ${chosen.file.name}: ${errorText(e)}`, null, true);
           return;
         }
+        store.keep(saved.theme);
         if (!alive.current) {
           repaint(saved);
           return;
         }
-        setLibrary((lib) => upsert(lib ?? [], saved.theme));
         setPaste("");
         show(null);
         const restore = replacing ? { id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version } : null;
@@ -252,7 +233,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         if (alive.current) setBusy(false);
       }
     },
-    [themes, apply, load, say, show, repaint],
+    [themes, store, apply, load, say, show, repaint],
   );
 
   const commit = (how: "save" | "replace" | "keep") => {
@@ -272,13 +253,11 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
     let restored: ThemeSaved | null = null;
     try {
       if (u.restore) {
-        restored = await themes.save(u.restore.id, u.restore.file, { version: u.restore.version });
+        restored = await store.restore(u.restore.id, u.restore.file, { version: u.restore.version });
         if (!alive.current) {
           repaint(restored);
           return;
         }
-        const back = restored;
-        setLibrary((lib) => upsert(lib ?? [], back.theme));
         left = { choice: u.choice, restore: null };
       }
       if (!u.choice) {
@@ -286,21 +265,17 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         return;
       }
       painter.hold(null, dark);
-      let picked;
+      let settled;
       try {
-        picked = await themes.pick(u.choice);
+        settled = await store.pick(u.choice, painter);
       } catch (e) {
         painter.release();
         if (restored) repaint(restored);
         throw e;
       }
       const done = u.restore ? `Restored ${u.restore.name} and the previous theme.` : "Restored the previous theme.";
-      try {
-        await painter.commit(picked.rev, picked.active);
-        say(done);
-      } catch (e) {
-        say(`${done} ${errorText(e)}. Reload the page to see it.`, null, true);
-      }
+      if (settled.paintError) say(`${done} ${settled.paintError}. Reload the page to see it.`, null, true);
+      else say(done);
     } catch (e) {
       if (conflict(e) && left.restore) say(`Could not undo: ${left.restore.name} changed after the import replaced it, so the board keeps it as it is.`, null, true);
       else say(`Could not restore the previous theme: ${errorText(e)}`, left.choice || left.restore ? left : null, true);
