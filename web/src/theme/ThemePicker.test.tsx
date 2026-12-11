@@ -1084,6 +1084,58 @@ describe("Describe a change", () => {
     }
   });
 
+  it("says so and keeps the words when Enter comes before the current theme loads, and asks on the next Enter", async () => {
+    const { user, button, client, asks } = setup({ light: "quay-night", dark: "quay-night" });
+    let land: (v: BoardThemes) => void = () => undefined;
+    const fresh = vi.mocked(client.list).getMockImplementation()!;
+    vi.mocked(client.list).mockImplementationOnce(() => new Promise((r) => (land = r)));
+    await user.click(button);
+    const input = screen.getByRole("textbox", { name: "Describe a change" });
+    await user.type(input, "warmer{Enter}");
+    expect(asks).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Your themes have not loaded yet. Press Enter again once they show.");
+    expect(input).toHaveValue("warmer");
+    await act(async () => land(await fresh()));
+    await screen.findByRole("option", { name: /^Quay Night/ });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.type(input, "{Enter}");
+    expect(await screen.findByRole("button", { name: "Stop waiting" })).toBeInTheDocument();
+    expect(asks).toEqual([{ request: "warmer", basedOn: "quay-night", theme: NIGHT.file }]);
+  });
+
+  it("says the themes have not loaded and keeps the words when they fail to load", async () => {
+    const { user, button, client, asks } = setup({ light: "quay-night", dark: "quay-night" });
+    vi.mocked(client.list).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    await user.click(button);
+    await screen.findByText(/Could not load your themes/);
+    const input = screen.getByRole("textbox", { name: "Describe a change" });
+    await user.type(input, "warmer{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your themes have not loaded yet. Press Enter again once they show.");
+    expect(input).toHaveValue("warmer");
+    expect(asks).toEqual([]);
+  });
+
+  it("drops the not-loaded notice when the picker closes before the theme loads", async () => {
+    const { user, button, client } = setup({ light: "quay-night", dark: "quay-night" });
+    vi.mocked(client.list).mockImplementation(() => new Promise(() => undefined));
+    await user.click(button);
+    await user.type(screen.getByRole("textbox", { name: "Describe a change" }), "warmer{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Your themes have not loaded yet.");
+    await user.keyboard("{Escape}");
+    await user.click(button);
+    expect(screen.getByRole("textbox", { name: "Describe a change" })).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the load failure and Retry in view while the list is filtered", async () => {
+    const { user, button, client } = setup({ light: "quay-night", dark: "quay-night" });
+    vi.mocked(client.list).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    await user.click(button);
+    await user.keyboard("quay");
+    expect(await screen.findByText(/Could not load your themes: the board is busy/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
   it("names another thread that proposed the newest draft", async () => {
     const { user, button, add } = setup();
     add(draft("other", "Other Draft", "2026-12-10T10:01:00Z", "mcp:someone"));
