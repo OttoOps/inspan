@@ -880,6 +880,21 @@ describe("ThemeEditor", () => {
     expect(saves).toEqual([]);
   });
 
+  it("selects a hex field whole when a click focuses it, and places the caret on a click inside it once focused", async () => {
+    const { user, button } = setup();
+    const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    const accent = within(dialog).getByRole("textbox", { name: "Accent" }) as HTMLInputElement;
+    await user.pointer({ keys: "[MouseLeft]", target: accent, offset: 3 });
+    expect(accent).toHaveFocus();
+    expect([accent.selectionStart, accent.selectionEnd]).toEqual([0, NIGHT.file.accent.length]);
+    await user.pointer({ keys: "[MouseLeft]", target: accent, offset: 3 });
+    expect([accent.selectionStart, accent.selectionEnd]).toEqual([3, 3]);
+    await user.pointer({ keys: "[MouseLeft]", target: within(dialog).getByRole("textbox", { name: "Canvas" }), offset: 2 });
+    await user.pointer({ keys: "[MouseLeft]", target: accent, offset: 3 });
+    await user.keyboard("#3f8f5a");
+    expect(accent).toHaveValue("#3f8f5a");
+  });
+
   it("cancels on Escape after focus has left the editor", async () => {
     const { user, button, log } = setup();
     const dialog = await customize(user, button, "linen", "Customize Linen…");
