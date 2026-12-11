@@ -68,6 +68,8 @@ export class ThemeLibrary {
   private wantRepaint = false;
   private repainting: Promise<void> | null = null;
   private repaintAgain = false;
+  private sent = 0;
+  private shown = 0;
   private pickSeq = 0;
   private picking = 0;
   private readonly marks = new WeakMap<object, number>();
@@ -126,6 +128,12 @@ export class ThemeLibrary {
     this.set({ active });
   }
 
+  private latest(ticket: number): boolean {
+    if (ticket < this.shown) return false;
+    this.shown = ticket;
+    return true;
+  }
+
   touch(): void {
     this.writes += 1;
   }
@@ -145,12 +153,17 @@ export class ThemeLibrary {
     const n = ++this.loads;
     const asOf = this.writes;
     const during = this.inflight > 0;
+    const ticket = ++this.sent;
     const run = this.client.list().then(
       (got) => {
         if (n !== this.loads) return got.themes;
         if (during || this.inflight > 0 || asOf !== this.writes) {
           this.set({ themes: this.state.themes ?? got.themes, loadError: "" });
           void this.repaint();
+          return got.themes;
+        }
+        if (!this.latest(ticket)) {
+          this.set({ themes: this.state.themes ?? got.themes, loadError: "" });
           return got.themes;
         }
         this.set({ themes: got.themes, active: got.active, loadError: "", loaded: n });
@@ -220,6 +233,7 @@ export class ThemeLibrary {
   private async reread(): Promise<void> {
     this.wantRepaint = false;
     const seen = this.writes;
+    const ticket = ++this.sent;
     const stop = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gaveUp = new Promise<null>((done) => {
@@ -241,6 +255,7 @@ export class ThemeLibrary {
       this.repaintAgain = true;
       return;
     }
+    if (!this.latest(ticket)) return;
     this.set({ themes: fresh.themes, active: fresh.active });
     swapSheet(this.doc, fresh.rev, fresh.active).catch(() => false);
   }
