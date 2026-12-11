@@ -79,9 +79,11 @@ test("customizes with AI from the picker in four steps, or three with the picker
   await open.take(() => describeInput(page).click());
   await open.take(() => typeRequest(page, "warmer again"));
   await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
+  const second = [...themes.proposals.keys()][0]!;
   await open.take(() => box.getByRole("button", { name: "Apply" }).click());
   await expect(dialog).toBeHidden();
-  await expect(body(page)).toHaveCSS("background-color", rgb(resolved([...themes.library.keys()].at(-1)!, [...themes.library.values()].at(-1)).dark.canvas));
+  await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", second);
+  await expect(body(page)).toHaveCSS("background-color", rgb(resolved(second, themes.library.get(second)).dark.canvas));
   open.measure("customizeWithAiInPlace", 3);
   expect(themes.picks).toHaveLength(3);
   expect(await csp()).toEqual([]);

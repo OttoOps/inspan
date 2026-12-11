@@ -57,13 +57,10 @@ test("customizes the current theme by hand in five steps, saves the copy and app
   const editor = page.getByRole("dialog", { name: "Customize Dispatch" });
   await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Dispatch copy");
   await fits(page, editor);
-  const accent = editor.getByRole("textbox", { name: "Accent", exact: true });
-  await expect(accent).not.toBeFocused();
-  await steps.take(() => accent.click());
-  await steps.take(async () => {
-    await page.keyboard.press("ControlOrMeta+a");
-    await page.keyboard.type("#3f8f5a");
-  });
+  const swatch = editor.getByLabel("Accent color", { exact: true });
+  await steps.take(() => swatch.click());
+  await steps.take(() => swatch.fill("#3f8f5a"));
+  await expect(editor.getByRole("textbox", { name: "Accent", exact: true })).toHaveValue("#3f8f5a");
   const file = setSeed(editTarget(themeEntries("dispatch", [])[0]!, "dark").file, "dark", "accent", "#3f8f5a");
   const theme = resolved("dispatch-copy", file);
   await expect.poll(() => inline(page, "--theme-active-fill")).toBe(theme.dark["active-fill"]);
