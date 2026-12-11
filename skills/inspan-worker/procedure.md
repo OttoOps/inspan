@@ -37,7 +37,8 @@ orchestrator what it still has to see. The kinds this procedure sends with
 `wf.send`: `note` (routine progress that needs nothing from the
 orchestrator: built, review started, checks green, a skipped slot), `event`
 (work with its own issue, step 5), `gate` (review findings and step 7),
-`blocker` (a stop: wrong checkout, wrong identity), and `handoff` (step 6).
+`blocker` (a stop: wrong checkout, wrong identity; it leads with `ask`, below),
+and `handoff` (step 6).
 
 `inspan-workflow` asks each role for one thing. Yours is:
 
@@ -74,13 +75,21 @@ you. Clear a gate with `await wf.gate({ clear: true })` when the answer,
 
 When the orchestrator's ticket is on the board, inspan puts a `blocker`, or
 any gate other than `merge` and `delivery:<id>`, in front of the user as
-you wrote it. Open each one with an
+you wrote it. A blocker leads with `ask`: the decision as one short
+question with the choices named, such as
+`ask: "Fix main's red test first, or merge #946 past it?"`. inspan sends
+it as the message's opening action line, and the card shows it as the ask.
+The evidence (test names, SHAs, run ids) goes in `body`, once. A blocker
+with no `ask` and no action line fails. Open each gate with an
 action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
-command>`), write the rest in the
+command>`). Write the rest of a gate or blocker in the
 [gate body shape](../inspan-workflow/gate-bodies.md), and pass `options`
-with the answers that need no judgment, such as `["fix it", "ship as is"]`
-or `["retry"]`, each 1-3 words, with what it does in the body's
-`- "<answer>": <consequence>` line. A click on one of them comes straight back to you. Every `wf.send` body writes its PRs, commits, issues
+with the answers that need no judgment, such as `["fix it", "ship as is"]`,
+`["fix main first", "merge past it"]` or `["retry"]`, each 1-3 words, with
+what it does in the body's `- "<answer>": <consequence>` line. The card
+shows them as buttons, with a typed reply as the fallback. A click on one
+of them comes straight back to you, except an answer that starts with
+"merge", which goes to the ticket because it owns merges. Every `wf.send` body writes its PRs, commits, issues
 and cards as
 [board references](../inspan-workflow/SKILL.md#board-references).
 
@@ -581,8 +590,9 @@ says). When it returns a renewal skill that is not skipped, run it as its
 `how` says, then run the failed command again, once. When the renewal needs
 the user (a sign-in to approve), send its gate naming what the user does;
 when the renewal's own exit wakes you, retry then, without waiting for the
-orchestrator. When the retry fails too, send a `blocker` carrying the
-command and its output. When `wf.renewal` returns `null` or a skipped
+orchestrator. When the retry fails too, send a `blocker` whose `ask` names
+the choice (such as "Sign in again and retry, or stop here?"), with
+`options`, and the command and its output in `body`. When `wf.renewal` returns `null` or a skipped
 skill, go back to the step it came from, as it would with no renewal
 configured.
 

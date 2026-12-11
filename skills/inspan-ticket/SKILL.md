@@ -645,7 +645,9 @@ Under an overseer thread, or with `relay` set to `false` for workers in
 inspan's roles config, the worker's blocker or gate wakes this thread
 instead.
 Relay a blocker to the user as an action line with the command or link
-the worker named. When the user reports it cleared, tell the worker, then
+the worker named. Sent up as a `blocker`, its `ask` is the text after the
+marker on the worker's first `**ACTION NEEDED:**` line, cut to one question
+of at most 300 characters, and its `options` are the answers that ask names. When the user reports it cleared, tell the worker, then
 end the turn.
 
 Before it opens a PR, the worker runs the `review` slot's reviewer. When

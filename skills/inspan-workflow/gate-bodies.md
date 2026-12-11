@@ -11,7 +11,11 @@ in one look while keeping every fact.
 Write the parts in this order and leave out any part with nothing to say:
 
 1. **Action line**, as [SKILL.md](SKILL.md#action-lines) defines it. The
-   board shows it as the ask and drops it from the details.
+   board shows it as the ask and drops it from the details. A blocker
+   passes it as `ask` instead, one question with the choices named, and
+   its answers as `options`. inspan writes the action line, and the ask
+   is already the question, so a blocker's body starts at part 3, with one
+   bullet per option.
 2. **Decide line**: `**Decide:** <the question, in plain words>?`
 3. **Answers**: one bullet per quoted answer on the action line,
    `- "<answer>": <what that answer does>`, the answer spelled as on its
