@@ -141,7 +141,10 @@ parent and a child, and the service keeps every link and message in its store.
   delivery failed; the watcher retries), or `board` when the parent is the
   board. When the message opened a decision card, the result also carries the
   `card` id and the card's reply buttons as `options`, plus a `warning` when a
-  gate's card has no buttons. `gate` also opens a gate, which stops nudges
+  gate's card has no buttons. A send whose answers include one over 24
+  characters also returns a `warning` naming it, except a delivery-shaped
+  answer (stage ids joined by commas and "and", or `skip <id>`) on a `merge`
+  or `delivery:<id>` gate ([Reply buttons](board.md#reply-buttons)). `gate` also opens a gate, which stops nudges
   until the sender clears it. `handoff` and `closed` close the link. A
   worker's `blocker`, or any gate it opens other than `merge` and
   `delivery:<id>`, goes to the board past a board ticket, with `delivery: "board"`, as

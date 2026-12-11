@@ -376,9 +376,40 @@ const RELAY_GATE: &str = "relay:";
 const BLOCKER_GATE: &str = "relay:blocker";
 pub(crate) const REPORTED_AGAIN: &str = "the ticket reported again";
 
+fn is_delivery_gate(g: &str) -> bool {
+    g == "merge" || g.starts_with("delivery:")
+}
+
 fn relays(kind: &str, gate: Option<&str>) -> bool {
-    let ticket_owned = |g: &str| g == "merge" || g.starts_with("delivery:");
-    kind == "blocker" || (kind == "gate" && !gate.is_some_and(ticket_owned))
+    kind == "blocker" || (kind == "gate" && !gate.is_some_and(is_delivery_gate))
+}
+
+fn is_stage_answer(answer: &str) -> bool {
+    let is_id = |id: &str| !id.is_empty() && !id.contains(char::is_whitespace);
+    match answer.strip_prefix("skip ") {
+        Some(id) => is_id(id),
+        None => answer.replace(" and ", ", ").split(", ").all(is_id),
+    }
+}
+
+struct Asked {
+    kind: String,
+    gate: Option<String>,
+    body: String,
+    options: Option<Vec<String>>,
+}
+
+fn warn_long_options(out: &mut Value, a: Asked) {
+    let shown = out.get("options").and_then(|o| serde_json::from_value::<Vec<String>>(o.clone()).ok());
+    let given = || a.options.as_ref().map(|g| g.iter().map(|o| o.trim().to_string()).collect());
+    let parsed = || OPTION_KINDS.contains(&a.kind.as_str()).then(|| crate::board::reply_options(&a.body));
+    let mut opts = shown.or_else(given).or_else(parsed).unwrap_or_default();
+    if a.kind == "gate" && a.gate.as_deref().is_some_and(|g| is_delivery_gate(&gate_name(g))) {
+        opts.retain(|o| !is_stage_answer(o));
+    }
+    if let (Some(long), Some(o)) = (crate::board::long_options_warning(&opts), out.as_object_mut()) {
+        o.insert("warning".into(), json!(long));
+    }
 }
 
 fn release_hold(ln: &mut Link) {
@@ -884,7 +915,14 @@ impl Wf {
             "send" => {
                 let a: SendArgs = parse(method, args)?;
                 let closing = CLOSING.contains(&a.kind.as_str());
+                let asked = Asked {
+                    kind: a.kind.clone(),
+                    gate: a.gate.clone(),
+                    body: a.body.clone(),
+                    options: a.options.clone(),
+                };
                 let mut out = self.send(me, a).await?;
+                warn_long_options(&mut out, asked);
                 if closing
                     && out.is_object()
                     && let Some(v) = self.settle_ticket_status(me).await

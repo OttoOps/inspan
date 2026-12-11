@@ -225,6 +225,29 @@ async fn ticket_owned_gates_from_the_worker_still_wake_the_ticket() {
 }
 
 #[tokio::test]
+async fn a_workers_long_options_warn_on_every_path_but_delivery() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    let long = "open the PR without the independent review";
+    let opts = json!(["fix it", long]);
+    let r = h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": REVIEW, "options": opts})).await;
+    assert_eq!(r["delivery"], "board", "{r}");
+    assert!(r["warning"].as_str().unwrap().contains(&format!("\"{long}\"")), "{r}");
+    let r = h.wf(WORKER, "send", json!({"kind": "report", "body": "PR 1/1 status", "options": opts})).await;
+    assert_ne!(r["delivery"], "board", "{r}");
+    assert!(r["warning"].as_str().unwrap().contains(&format!("\"{long}\"")), "{r}");
+    let body =
+        format!("**ACTION NEEDED:** reply \"fix it\" or \"{long}\", here: https://github.com/acme/widgets/pull/7");
+    let r = h.wf(WORKER, "send", json!({"kind": "report", "body": body})).await;
+    assert_ne!(r["delivery"], "board", "{r}");
+    assert!(r["warning"].as_str().unwrap().contains(&format!("\"{long}\"")), "answers read from the body: {r}");
+    let chain = json!(["merge, deploy and publish", "merge"]);
+    let r =
+        h.wf(WORKER, "send", json!({"kind": "gate", "gate": "merge", "body": "PR 1/1 ready", "options": chain})).await;
+    assert!(r.get("warning").is_none(), "{r}");
+}
+
+#[tokio::test]
 async fn a_custom_worker_gate_is_raised_and_answered_on_the_board() {
     let h = H::new();
     board_ticket_with_worker(&h).await;
