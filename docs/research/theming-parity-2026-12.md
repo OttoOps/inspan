@@ -34,9 +34,9 @@ names the end-to-end test that proves each board count.
 
 A step is what the survey counts: one click, one key chord, one typed query
 with its Enter, or one pick in the system file dialog. Moving focus to a
-field counts as its own step when the field is not focused already. The paste
-box, the editor's Accent field and the picker's Describe a change box all
-take a click first.
+field counts as its own step when the field is not focused already, and so
+does a key chord such as select-all. The paste box and the picker's Describe
+a change box both take a click first.
 
 **Board.** Each board count is asserted in an end-to-end test under
 `web/e2e/`. The tests share the `Steps` helper and the `T3_STEPS` table in
@@ -82,12 +82,12 @@ T3 Code's counts are its fastest path from the survey.
 | Import a VS Code file, chosen | 6 | 5 | `Shift+T`, Import a theme, Choose a file, pick it, Save and apply | 1.3-1.4 s | `theme-import.spec.ts`: imports and applies Dracula from a chosen file in five steps; Solarized from a chosen file |
 | Import a VS Code theme, pasted | 6 | 5 | `Shift+T`, Import a theme, click the paste box, paste, Save and apply | 0.9-1.7 s | `theme-import.spec.ts`: imports and applies Dracula from pasted text in five steps; opens the import panel from Settings |
 | Import base16 or tinted-theming YAML | not supported | 4 dropped, 5 chosen or pasted | as for a VS Code file | 1.1-1.6 s | `theme-import.spec.ts`: imports and applies Catppuccin from pasted text, from a dropped file and from a chosen file; Solarized from pasted text; imports Solarized from a dropped file and resolves a name clash by keeping both |
-| Customize by hand (change the accent, keep it) | 5 | 5 | Themes, Customize, click Accent, type the color, Save | 0.3 s | `theme-editor.spec.ts`: customizes the current theme by hand in five steps, saves the copy and applies it with Undo |
+| Customize by hand (change the accent, keep it) | 5 | 5 | Themes, Customize, click the Accent swatch, pick the color, Save | 0.3 s | `theme-editor.spec.ts`: customizes the current theme by hand in five steps, saves the copy and applies it with Undo |
 | Customize with AI, from scratch | 2 | **4** | `Shift+T`, click Describe a change, type the request and press Enter, Apply | 3.5 s | `theme-ai.spec.ts`: customizes with AI from the picker in four steps, or three with the picker open |
-| Customize with AI, already in place | 1 | **3** | click Describe a change, type the request and press Enter, Apply | 3.4 s | same test |
+| Customize with AI, already in place | 1 | **3** | click Describe a change, type the request and press Enter, Apply | 3.5 s | same test |
 | Revert an unsaved edit | 1 | 1 | Escape in the editor | under 0.1 s | `theme-editor.spec.ts`: restores the page on Escape and on Cancel without saving |
 | Revert to the default | 2 | 2 | `Shift+T`, click Default | 0.1 s | `theme-picker.spec.ts`: reverts to the default in two steps |
-| Revert to the previous theme | 2-3 | 1 | Undo in the notice | 0.1-0.2 s | `theme-picker.spec.ts`: switches the theme in two clicks and goes back to the previous one in one |
+| Revert to the previous theme | 2-3 | 1 | Undo in the notice | 0.2 s | `theme-picker.spec.ts`: switches the theme in two clicks and goes back to the previous one in one |
 
 Notes on the counts:
 
@@ -107,10 +107,15 @@ Notes on the counts:
   Apply click that
   [ADR 0049](../adr/0049-adopt-a-role-based-theme-model.md#ai-customization)
   chose so that an agent cannot change the board on its own.
-- **Customize by hand.** The editor opens with its Name field focused, so
-  the accent takes a click into its field, as T3 Code's takes a click on its
-  swatch. T3 Code's 5 assumes the click on Create theme also closes the color
-  popover; the survey did not confirm it, so T3 Code may take 6.
+- **Customize by hand.** Both apps take the same path: open the editor,
+  click the Accent swatch, pick a color, save. T3 Code's swatch opens its own
+  popover and the board's opens the browser's color picker; the test sets
+  the picked value on the swatch, as a pick does. T3 Code's 5 assumes the
+  click on Create theme also closes its popover, which the survey did not
+  confirm, and the board's 5 assumes the same of Save and the browser's
+  picker, so each may take 6. Typing a hex value instead takes 6 on the
+  board: the editor opens with Name focused and Accent holds the old value,
+  so it takes a click, select-all and the new value.
 - **Revert to the previous theme.** T3 Code has no undo, so it means picking
   the old theme again by name: 2 steps by the palette, 3 when the name has to
   be typed. Every apply on the board shows a notice with Undo, which restores
