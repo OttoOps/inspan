@@ -909,7 +909,7 @@ impl Wf {
             body.push_str(x);
         }
         body.push_str(&format!("\n\ninspan left this to the ticket: {why}."));
-        let args = SendArgs { kind: kind.into(), body, gate, wake: None, options: None, expect_pr };
+        let args = SendArgs { kind: kind.into(), body, ask: None, gate, wake: None, options: None, expect_pr };
         let mut out = self.send(me, args).await?;
         if out["status"] == "superseded" {
             return Ok(out);
@@ -1314,6 +1314,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                ask: None,
                 escalation: None,
             },
             Some((&e.repo, e.number)),

@@ -476,6 +476,44 @@ pub fn card_text(body: &str) -> String {
     truncate_chars(&line, 400)
 }
 
+const MAX_ASK_CHARS: usize = 300;
+
+pub(crate) fn has_action_line(body: &str) -> bool {
+    body.lines()
+        .find_map(|l| l.find(ACTION_MARK).map(|i| !l[i + ACTION_MARK.len()..].trim().is_empty()))
+        .unwrap_or(false)
+}
+
+pub(crate) fn checked_ask(ask: &str) -> Result<String> {
+    let ask = ask.trim();
+    let fault = if ask.is_empty() {
+        Some("is empty".to_string())
+    } else if ask.contains(['\n', '\r']) {
+        Some("runs onto a second line".to_string())
+    } else if ask.chars().count() > MAX_ASK_CHARS {
+        Some(format!("is over {MAX_ASK_CHARS} characters"))
+    } else if ask.contains(ACTION_MARK) {
+        Some(format!("repeats the {ACTION_MARK} marker, which inspan adds itself"))
+    } else {
+        None
+    };
+    match fault {
+        Some(why) => bail!(
+            "wf.send: ask {why}; ask is the decision as one question of 1 to {MAX_ASK_CHARS} characters \
+             with the choices named, and the evidence goes in body"
+        ),
+        None => Ok(ask.to_string()),
+    }
+}
+
+pub(crate) fn with_ask(ask: &str, body: &str) -> String {
+    if body.trim().is_empty() {
+        format!("{ACTION_MARK} {ask}")
+    } else {
+        format!("{ACTION_MARK} {ask}\n\n{}", body.trim_start_matches(['\r', '\n']))
+    }
+}
+
 pub fn reply_options(body: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let action_lines: Vec<&str> =
@@ -720,6 +758,8 @@ pub struct Card {
     pub asked: Vec<CardAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub escalation: Option<CardEscalation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -769,6 +809,7 @@ pub struct NewCard<'a> {
     pub approval: Option<&'a str>,
     pub offer: Option<&'a Offer>,
     pub worker: Option<&'a CardWorker>,
+    pub ask: Option<&'a str>,
     pub escalation: Option<&'a CardEscalation>,
 }
 
@@ -2479,6 +2520,7 @@ impl Wf {
                     worker: serde_json::from_value(d["worker"].clone()).ok().flatten(),
                     asked: asked_of(&d["asked"]),
                     escalation: serde_json::from_value(d["escalation"].clone()).ok().flatten(),
+                    ask: s("ask"),
                 }
             })
             .map(|c| self.live_escalation(self.live_link(c)))
@@ -2541,6 +2583,9 @@ impl Wf {
         if let Some(e) = c.escalation {
             data["escalation"] = json!(e);
         }
+        if let Some(q) = c.ask {
+            data["ask"] = json!(q);
+        }
         let id = self.alloc_waiting_replacing(
             BOARD,
             &card_text(c.body),
@@ -2601,6 +2646,7 @@ impl Wf {
         handle: &str,
         body: &str,
         options: Option<Vec<String>>,
+        ask: Option<&str>,
     ) -> Result<Value> {
         if ln.closed {
             self.resolve_ticket_cards(&ln.child, "ticket finished")?;
@@ -2622,6 +2668,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                ask,
                 escalation: None,
             })?;
             let mut out = json!({"handle": handle, "delivery": "board", "card": id, "options": options,
@@ -3723,6 +3770,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
+            ask: None,
             escalation: None,
         })?;
         Ok(json!({"ok": false, "label": label, "error": text, "card": card}))

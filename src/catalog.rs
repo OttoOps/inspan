@@ -194,15 +194,23 @@ pub fn builtins() -> Vec<Entry> {
         builtin(
             "wf.send",
             "wf",
-            "Send to your parent. note: stored, never wakes, reaches the parent as a digest line at its next wake. event/gate/blocker/report wake it per link policy (overseer links turn events into notes). gate also opens a gate (no nudges until cleared). handoff/closed close the link. wake overrides the policy. With parent \"board\": note/event go to the board's feed, gate/blocker/report become a decision card (delivery \"board\", card id, and the card's reply buttons as options), handoff/closed mark the ticket done. options (gate/blocker/report only) sets the card's buttons in place of parsing the body: each one line, 1-60 chars, unique ignoring case, at most 8; a bad entry fails the send. A gate card with no buttons also returns a warning. When a ticket's handoff/closed closes its link and its GitHub issue is closed, in a repository with planning statuses, the issue's Status moves to Done, or Not planned when GitHub closed it as not planned, returned as issueStatus; a failed move never fails the send.",
+            "Send to your parent. note: stored, never wakes, reaches the parent as a digest line at its next wake. event/gate/blocker/report wake it per link policy (overseer links turn events into notes). gate also opens a gate (no nudges until cleared). handoff/closed close the link. wake overrides the policy. With parent \"board\": note/event go to the board's feed, gate/blocker/report become a decision card (delivery \"board\", card id, and the card's reply buttons as options), handoff/closed mark the ticket done. options (gate/blocker/report only) sets the card's buttons in place of parsing the body: each one line, 1-60 chars, unique ignoring case, at most 8; a bad entry fails the send. A blocker needs ask, the decision as one question of at most 300 chars with the choices named (pass its answers as options and the evidence as body, which may then be omitted), or an **ACTION NEEDED:** line in body; a blocker with neither fails. inspan stores and sends the blocker with ask as its opening **ACTION NEEDED:** line, so the board shows it as the card's ask, and a parent's bodyCap never cuts that line. ask applies only to blocker. A gate card with no buttons also returns a warning. When a ticket's handoff/closed closes its link and its GitHub issue is closed, in a repository with planning statuses, the issue's Status moves to Done, or Not planned when GitHub closed it as not planned, returned as issueStatus; a failed move never fails the send.",
             &format!(
-                "wf.send(input: {{ kind: \"note\" | \"event\" | \"gate\" | \"blocker\" | \"report\" | \"handoff\" | \"closed\"; body: string; gate?: string; wake?: boolean; options?: string[] }}): Promise<{WAKE_RESULT} & {{ issueStatus?: {ISSUE_STATUS} }}>;"
+                "wf.send(input: {{ kind: \"note\" | \"event\" | \"gate\" | \"blocker\" | \"report\" | \"handoff\" | \"closed\"; body: string; gate?: string; wake?: boolean; options?: string[] }} | {{ kind: \"blocker\"; ask: string; body?: string; wake?: boolean; options?: string[] }}): Promise<{WAKE_RESULT} & {{ issueStatus?: {ISSUE_STATUS} }}>;"
             ),
-            obj(
-                json!({"kind": {"enum": kinds}, "body": {"type": "string"}, "gate": {"type": "string"}, "wake": {"type": "boolean"},
-                    "options": {"type": "array", "items": {"type": "string"}, "maxItems": 8}}),
-                &["kind", "body"],
-            ),
+            {
+                let mut schema = obj(
+                    json!({"kind": {"enum": kinds}, "body": {"type": "string"}, "ask": {"type": "string", "maxLength": 300},
+                        "gate": {"type": "string"}, "wake": {"type": "boolean"},
+                        "options": {"type": "array", "items": {"type": "string"}, "maxItems": 8}}),
+                    &["kind"],
+                );
+                schema["anyOf"] = json!([
+                    {"required": ["body"], "not": {"required": ["ask"]}},
+                    {"required": ["ask"], "properties": {"kind": {"const": "blocker"}}}
+                ]);
+                schema
+            },
         ),
         builtin(
             "wf.reply",

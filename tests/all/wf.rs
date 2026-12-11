@@ -80,12 +80,13 @@ async fn a_big_body_travels_as_an_excerpt_plus_handle() {
     let h = H::new();
     link_ticket_worker(&h).await;
     let body = "x".repeat(5000);
-    h.wf(WORKER, "send", json!({"kind": "blocker", "body": body})).await;
+    h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "Retry with a new token?", "body": body})).await;
     let msg = h.last_message();
     assert!(msg.len() < 1800, "{}", msg.len());
     assert!(msg.contains("full: wf.show(\"m1\")"), "{msg}");
+    assert!(msg.contains("**ACTION NEEDED:** Retry with a new token?\n\nxxx"), "{msg}");
     let shown = result(&h.exec_as(TICKET, "async () => wf.show('m1')").await);
-    assert_eq!(shown["body"].as_str().unwrap(), body);
+    assert_eq!(shown["body"].as_str().unwrap(), format!("**ACTION NEEDED:** Retry with a new token?\n\n{body}"));
     assert_eq!(shown["kind"], "blocker");
 }
 
@@ -654,7 +655,7 @@ async fn a_failed_delivery_stays_queued_and_the_watcher_retries() {
     let h = H::new();
     link_ticket_worker(&h).await;
     h.fake.fail_tool("t3_thread_send");
-    let r = h.wf(WORKER, "send", json!({"kind": "blocker", "body": "need a token"})).await;
+    let r = h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "need a token"})).await;
     assert_eq!(r["delivery"], "queued");
     assert!(r["detail"].as_str().unwrap().contains("delivery failed"));
     h.fake.clear_faults_on("t3_thread_send");

@@ -139,6 +139,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
+            ask: None,
             escalation: Some(esc),
         })?;
         Ok(handle)

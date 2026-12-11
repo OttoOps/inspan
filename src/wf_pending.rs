@@ -326,6 +326,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                ask: None,
                 escalation: None,
             })?;
             self.flow_soon();
@@ -413,6 +414,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                ask: None,
                 escalation: None,
             })?;
         } else {

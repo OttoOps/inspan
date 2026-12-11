@@ -1331,6 +1331,7 @@ mod tests {
             worker: None,
             asked: Vec::new(),
             escalation: None,
+            ask: None,
         }
     }
 
