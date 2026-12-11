@@ -10,6 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::schema::{is_extension_name, is_extension_version, is_namespace};
 use super::vsix::{self, MAX_THEMES, VsixTheme};
 
 pub const ORIGIN: &str = "https://open-vsx.org";
@@ -120,38 +121,14 @@ pub struct OpenVsxInstall {
     pub themes: Vec<VsixTheme>,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Kind {
-    Namespace,
-    Name,
-}
-
-fn valid_name(s: &str, kind: Kind) -> bool {
-    let extra = |b: u8| match kind {
-        Kind::Namespace => b == b'-' || b == b'_',
-        Kind::Name => b == b'-' || b == b'_' || b == b'.',
-    };
-    (1..=128).contains(&s.len())
-        && s.as_bytes()[0].is_ascii_alphanumeric()
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || extra(b))
-        && !s.contains("..")
-}
-
-fn valid_version(s: &str) -> bool {
-    (1..=64).contains(&s.len())
-        && s.as_bytes()[0].is_ascii_digit()
-        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
-        && !s.contains("..")
-}
-
 pub fn check_install(body: &OpenVsxInstallBody) -> Result<(), OpenVsxError> {
-    if !valid_name(&body.namespace, Kind::Namespace) {
+    if !is_namespace(&body.namespace) {
         return Err(Invalid(format!("namespace {:?} is not an Open VSX namespace", body.namespace)));
     }
-    if !valid_name(&body.name, Kind::Name) {
+    if !is_extension_name(&body.name) {
         return Err(Invalid(format!("name {:?} is not an Open VSX extension name", body.name)));
     }
-    if !valid_version(&body.version) {
+    if !is_extension_version(&body.version) {
         return Err(Invalid(format!("version {:?} is not a version", body.version)));
     }
     Ok(())

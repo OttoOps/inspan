@@ -1,7 +1,7 @@
 import { parseColor } from "../color";
 import { isDarkCanvas, type Appearance } from "../generate";
 import { checkTheme } from "../resolve";
-import { ID_PATTERN, LABEL_MAX, MODE_IDS, NAME_MAX, validateThemeFile, validateThemeId, type Problem, type ThemeFile, type ThemeVariant } from "../schema";
+import { ID_PATTERN, LABEL_MAX, MODE_IDS, NAME_MAX, validateThemeFile, validateThemeId, type Problem, type ThemeFile, type ThemeSource, type ThemeVariant } from "../schema";
 import { looksLikeBase16, mapBase16 } from "./base16";
 import { isObject, otherMode, type Draft, type ImportFormat, type Mapped, type Origin } from "./draft";
 import { fit } from "./fit";
@@ -21,6 +21,7 @@ export interface ImportOptions {
   name?: string;
   builtinIds: readonly string[];
   takenIds?: readonly string[];
+  source?: ThemeSource;
 }
 
 export interface ThemeImport {
@@ -34,9 +35,9 @@ export type ImportResult = { ok: true; value: ThemeImport } | { ok: false; forma
 
 const refuse = (format: ImportFormat | null, problems: Problem[]): ImportResult => ({ ok: false, format, problems });
 
-const flatten = (raw: string): string => raw.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "").replace(/\s+/g, " ").trim();
+export const flatten = (raw: string): string => raw.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "").replace(/\s+/g, " ").trim();
 
-function cut(text: string, max: number): string {
+export function cut(text: string, max: number): string {
   let out = "";
   for (const ch of text) {
     if (out.length + ch.length > max) break;
@@ -104,7 +105,7 @@ function map(format: ImportFormat, raw: Record<string, unknown>): Mapped {
   return mapT3(raw);
 }
 
-function build(draft: Draft, name: string): { file: ThemeFile; origins: Record<Appearance, Origin> } {
+function build(draft: Draft, name: string, source: ThemeSource | undefined): { file: ThemeFile; origins: Record<Appearance, Origin> } {
   const { primary, second } = draft;
   const appearance: Appearance = isDarkCanvas(parseColor(primary.canvas)!) ? "dark" : "light";
   const other = otherMode(appearance);
@@ -121,7 +122,7 @@ function build(draft: Draft, name: string): { file: ThemeFile; origins: Record<A
     accent: primary.accent,
     ...(Object.keys(primary.colors).length > 0 ? { colors: primary.colors } : {}),
     ...(variant && Object.keys(variant).length > 0 ? { variants: { [other]: variant } } : {}),
-    source: { kind: draft.kind, ...(flatten(draft.name) ? { label: cut(flatten(draft.name), LABEL_MAX) } : {}) },
+    source: source ?? { kind: draft.kind, ...(flatten(draft.name) ? { label: cut(flatten(draft.name), LABEL_MAX) } : {}) },
   };
   return { file, origins: { [appearance]: primary.origin, [other]: second?.origin ?? {} } as Record<Appearance, Origin> };
 }
@@ -154,7 +155,7 @@ export function importTheme(text: string, options: ImportOptions): ImportResult 
     const mapped = map(format, raw);
     if (!mapped.ok) return refuse(format, mapped.problems);
     notes.push(...mapped.draft.notes);
-    const built = build(mapped.draft, cleanName(options.name ?? mapped.draft.name, notes));
+    const built = build(mapped.draft, cleanName(options.name ?? mapped.draft.name, notes), options.source);
     const checked = validateThemeFile(built.file);
     if (!checked.ok) {
       const { origins } = built;

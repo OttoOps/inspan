@@ -10566,6 +10566,406 @@
     ],
     "refusals": []
    }
+  },
+  {
+   "kind": "seeded",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#1e1e2e",
+    "accent": "#cba6f7",
+    "source": {
+     "kind": "openvsx",
+     "label": "Catppuccin for VSCode",
+     "pack": {
+      "extension": "Catppuccin.catppuccin-vsc",
+      "version": "3.16.0",
+      "palette": "Catppuccin Mocha"
+     }
+    }
+   },
+   "check": {
+    "ok": true,
+    "file": {
+     "version": 1,
+     "name": "Parity",
+     "appearance": "dark",
+     "canvas": "#1e1e2e",
+     "accent": "#cba6f7",
+     "source": {
+      "kind": "openvsx",
+      "label": "Catppuccin for VSCode",
+      "pack": {
+       "extension": "Catppuccin.catppuccin-vsc",
+       "version": "3.16.0",
+       "palette": "Catppuccin Mocha"
+      }
+     }
+    },
+    "cssSha256": "5b829e213528ca633469e65fbee695e759a0bf773fdd3bd53e3a26425ac97522"
+   }
+  },
+  {
+   "kind": "seeded",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#1e1e2e",
+    "accent": "#cba6f7",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "a_1.b.c-d",
+      "version": "1.0.0-beta+3",
+      "palette": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     }
+    }
+   },
+   "check": {
+    "ok": true,
+    "file": {
+     "version": 1,
+     "name": "Parity",
+     "appearance": "dark",
+     "canvas": "#1e1e2e",
+     "accent": "#cba6f7",
+     "source": {
+      "kind": "openvsx",
+      "pack": {
+       "extension": "a_1.b.c-d",
+       "version": "1.0.0-beta+3",
+       "palette": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      }
+     }
+    },
+    "cssSha256": "5b829e213528ca633469e65fbee695e759a0bf773fdd3bd53e3a26425ac97522"
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": "Catppuccin Mocha"
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack",
+      "message": "must be an object"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": null
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack",
+      "message": "must be an object"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "vscode",
+     "pack": {
+      "extension": "a.b",
+      "version": "1",
+      "palette": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack",
+      "message": "belongs only to a source of kind openvsx"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "nope",
+     "pack": {
+      "extension": "a.b",
+      "version": "1",
+      "palette": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.kind",
+      "message": "must be one of custom, board, vscode, openvsx, base16, base24, t3-code, ai"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "catppuccin",
+      "version": "v3",
+      "palette": "",
+      "url": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.url",
+      "message": "is not a theme field; a theme sets colors only"
+     },
+     {
+      "path": "source.pack.extension",
+      "message": "must be an Open VSX extension id, namespace.name"
+     },
+     {
+      "path": "source.pack.version",
+      "message": "must be an Open VSX extension version"
+     },
+     {
+      "path": "source.pack.palette",
+      "message": "must be 1 to 120 characters"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "a.b..c",
+      "version": "1..2",
+      "palette": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.extension",
+      "message": "must be an Open VSX extension id, namespace.name"
+     },
+     {
+      "path": "source.pack.version",
+      "message": "must be an Open VSX extension version"
+     },
+     {
+      "path": "source.pack.palette",
+      "message": "must be 1 to 120 characters"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": ".b",
+      "version": "1",
+      "palette": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.extension",
+      "message": "must be an Open VSX extension id, namespace.name"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "a.b",
+      "version": "10000000000000000000000000000000000000000000000000000000000000000",
+      "palette": 7
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.version",
+      "message": "must be an Open VSX extension version"
+     },
+     {
+      "path": "source.pack.palette",
+      "message": "must be 1 to 120 characters"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b",
+      "version": "1",
+      "palette": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.extension",
+      "message": "must be an Open VSX extension id, namespace.name"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "extension": "a.b",
+      "version": "1",
+      "palette": "Mocha \udbff"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.palette",
+      "message": "has a broken character (an unpaired surrogate)"
+     }
+    ],
+    "refusals": []
+   }
+  },
+  {
+   "kind": "schema",
+   "raw": {
+    "version": 1,
+    "name": "Parity",
+    "appearance": "dark",
+    "canvas": "#0e141b",
+    "accent": "#4ea1e8",
+    "source": {
+     "kind": "openvsx",
+     "pack": {
+      "version": "1",
+      "palette": "x"
+     }
+    }
+   },
+   "check": {
+    "ok": false,
+    "problems": [
+     {
+      "path": "source.pack.extension",
+      "message": "must be an Open VSX extension id, namespace.name"
+     }
+    ],
+    "refusals": []
+   }
   }
  ]
 }

@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "../../api/errors";
 import type { OpenVsxInstall } from "../../api/generated/OpenVsxInstall";
 import type { StoredTheme } from "../../api/generated/StoredTheme";
+import type { ThemeFile } from "../schema";
 import { parseJsonc } from "./jsonc";
-import { keepBoth, nextName, openVsxError, prepare, preparePalettes, rename, replaceInto, tooBig } from "./flow";
+import { installSources, keepBoth, nextName, openVsxError, prepare, preparePalettes, rename, replaceInto, savedPalette, tooBig } from "./flow";
 
 const TIMEOUT = 20_000;
 const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name), "utf8");
@@ -115,6 +116,48 @@ describe("Open VSX palettes", () => {
     expect(a?.ok && a.candidate.source.from).toBe("Acme Night on Open VSX");
     expect(a?.ok && a.candidate.clash?.id).toBe("night");
     expect(b?.ok).toBe(false);
+  });
+
+  it("stamps every palette with the extension, its version and the palette's own label", () => {
+    const theme = vscode(DRACULA);
+    const sources = installSources(
+      install([
+        { label: "Mocha", uiTheme: "vs-dark", theme },
+        { label: "Mocha", uiTheme: "vs-dark", theme },
+        { label: "  ", uiTheme: "vs-dark", theme: { ...theme, name: "Frappé\u200b" } },
+        { label: "", uiTheme: "vs-dark", theme: { colors: theme.colors } },
+        { label: "x".repeat(128), uiTheme: "vs-dark", theme },
+      ]),
+    );
+    const packs = sources.map((s) => s.origin?.pack?.palette);
+    expect(packs).toEqual(["Mocha", "Mocha 2", "Frappé", "Palette 4", "x".repeat(120)]);
+    expect(sources.map((s) => s.name)).toEqual(packs);
+    expect(sources[0]?.origin).toEqual({ kind: "openvsx", label: "Acme Night", pack: { extension: "acme.night", version: "1.0.0", palette: "Mocha" } });
+    const out = preparePalettes(install([{ label: "Mocha", uiTheme: "vs-dark", theme }]), []);
+    const file = out[0]?.prepared.ok ? out[0].prepared.candidate.file : null;
+    expect(file?.source).toEqual({ kind: "openvsx", label: "Acme Night", pack: { extension: "acme.night", version: "1.0.0", palette: "Mocha" } });
+    const kept = out[0]?.prepared.ok ? keepBoth(out[0].prepared.candidate, [stored("mocha", "Mocha")]) : null;
+    expect(kept?.ok && kept.candidate.file.source?.pack?.palette).toBe("Mocha");
+  });
+
+  it("bounds the pack label when the extension has no display name", () => {
+    const long = { ...install([{ label: "Mocha", uiTheme: "vs-dark", theme: vscode(DRACULA) }]), displayName: "\u00ad\u200b", name: "n".repeat(128) };
+    const [source] = installSources(long);
+    expect(source?.origin?.label).toBe(`acme.${"n".repeat(115)}`);
+    const out = preparePalettes(long, []);
+    expect(out[0]?.prepared.ok).toBe(true);
+  });
+
+  it("finds a saved palette by its pack identity from the same version, not by its name", () => {
+    const pack = { extension: "acme.night", version: "1.0.0", palette: "Mocha" };
+    const mine = (id: string, source: ThemeFile["source"]): StoredTheme => ({ ...stored(id, "Renamed"), file: { ...stored(id, "Renamed").file, ...(source ? { source } : {}) } });
+    const library = [stored("mocha", "Mocha"), mine("old", { kind: "vscode", label: "Mocha" }), mine("renamed", { kind: "openvsx", pack: { ...pack, extension: "Acme.Night" } })];
+    const from = (p: typeof pack) => ({ origin: { kind: "openvsx" as const, pack: p } });
+    expect(savedPalette(library, from(pack))?.id).toBe("renamed");
+    expect(savedPalette(library, from({ ...pack, palette: "Latte" }))).toBeNull();
+    expect(savedPalette(library, from({ ...pack, version: "1.1.0" }))).toBeNull();
+    expect(savedPalette(library.slice(0, 2), from(pack))).toBeNull();
+    expect(savedPalette(library, {})).toBeNull();
   });
 });
 
