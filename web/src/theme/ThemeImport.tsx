@@ -5,7 +5,7 @@ import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { isApiError } from "../api/errors";
 import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
-import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
+import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, savedPalette, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
 import type { ImportFormat } from "./import";
 import { errorText, restorable, ThemeLibrary } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
@@ -31,7 +31,7 @@ type Restore = Pick<StoredTheme, "id" | "name" | "file" | "version">;
 
 interface Undo {
   choice: ThemeChoice | null;
-  restore: Restore | null;
+  restores: Restore[];
 }
 
 interface Status {
@@ -44,6 +44,18 @@ interface Status {
 type Found = OpenVsxSearch & { more: boolean; asked: string };
 
 const conflict = (e: unknown) => isApiError(e) && e.status === 412;
+
+function joined(list: readonly string[]): string {
+  return list.length < 2 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`;
+}
+
+const names = (list: readonly string[]) => joined(list.map((n) => `“${n}”`));
+
+function keptAsIs(changed: readonly string[]): string {
+  if (changed.length === 0) return "";
+  const one = changed.length === 1;
+  return `${joined(changed)} changed after the import replaced ${one ? "it" : "them"}, so the board keeps ${one ? "it as it is" : "them as they are"}.`;
+}
 
 export interface ThemeImportProps {
   themes: ThemeClient;
@@ -83,7 +95,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
-  const { themes: library, loadError } = useSyncExternalStore(store.subscribe, store.snapshot);
+  const { themes: library, loadError, active: boardActive } = useSyncExternalStore(store.subscribe, store.snapshot);
   const prefs = useOptionalPrefs()?.prefs;
   const systemDark = useSystemDark();
   const dark = prefs ? resolveDark(prefs.theme, systemDark) : systemDark;
@@ -99,9 +111,12 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const [searchError, setSearchError] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  const [askingAll, setAskingAll] = useState(false);
   const keepRef = useRef<HTMLButtonElement>(null);
+  const keepAllRef = useRef<HTMLButtonElement>(null);
   const replaceRef = useRef<HTMLButtonElement>(null);
   const askBack = useRef(false);
+  const pointerArmed = useRef(true);
   const search = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultHead = useRef<HTMLHeadingElement>(null);
@@ -168,6 +183,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const show = useCallback((next: Result | null, focus = true) => {
     moveFocus.current = focus && next !== null;
     setHover(null);
+    setAskingAll(false);
     setResult(next);
   }, []);
 
@@ -187,7 +203,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   );
 
   const apply = useCallback(
-    async (saved: ThemeSaved, theme: ResolvedTheme, restore: Restore | null) => {
+    async (saved: ThemeSaved, theme: ResolvedTheme, restores: Restore[]) => {
       const { id, name } = saved.theme;
       painter.hold(theme, dark);
       let settled;
@@ -196,10 +212,10 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       } catch (e) {
         painter.release();
         repaint(saved);
-        say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restore ? { choice: null, restore } : null, true);
+        say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restores.length ? { choice: null, restores } : null, true);
         return;
       }
-      const undo = { choice: undoChoice(settled.saved.previous, "both"), restore };
+      const undo = { choice: undoChoice(settled.saved.previous, "both"), restores };
       if (settled.paintError) say(`Theme ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
       else say(`Theme: ${name}.`, undo);
     },
@@ -207,14 +223,14 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   );
 
   const saveAndApply = useCallback(
-    async (chosen: Candidate, replacing: StoredTheme | null) => {
+    async (chosen: Candidate, replacing: StoredTheme | null, back: Result | null) => {
       if (!alive.current) return;
       setBusy(true);
       try {
         const guard: ThemeGuard = replacing ? { version: replacing.version } : { create: true };
         let saved;
         try {
-          saved = await store.track(() => themes.save(chosen.id, chosen.file, guard));
+          saved = await store.track(() => store.writer.save(chosen.id, chosen.file, guard));
         } catch (e) {
           if (!alive.current) return;
           if (conflict(e)) {
@@ -230,15 +246,69 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
           return;
         }
         setPaste("");
-        show(null);
-        const restore = replacing && restorable(replacing.id, replacing.file) ? { id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version } : null;
-        await apply(saved, chosen.theme, restore);
+        if (back) pointerArmed.current = false;
+        show(back);
+        const restores = replacing && restorable(replacing.id, replacing.file) ? [{ id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version }] : [];
+        await apply(saved, chosen.theme, restores);
       } finally {
         if (alive.current) setBusy(false);
       }
     },
-    [themes, store, apply, load, say, show, repaint],
+    [store, apply, load, say, show, repaint],
   );
+
+  const saveAll = async (palettes: readonly Palette[], title: string, how: "save" | "replace" | "keep", approved: ReadonlyMap<string, StoredTheme> = new Map()) => {
+    if (busy || library === null) return;
+    setAskingAll(false);
+    setBusy(true);
+    const restores: Restore[] = [];
+    const mine = new Set<string>();
+    let count = 0;
+    let last: ThemeSaved | null = null;
+    let failure = "";
+    try {
+      for (const palette of palettes) {
+        if (!alive.current) break;
+        const now = store.snapshot().themes ?? [];
+        if (savedPalette(now, palette.source)) continue;
+        const first = prepare(palette.source, now);
+        if (!first.ok) continue;
+        const clash = first.candidate.clash;
+        const replacing = clash && how === "replace" && !mine.has(clash.id) ? (approved.get(clash.id) ?? null) : null;
+        const next = !clash ? first : replacing ? replaceInto({ ...first.candidate, clash: replacing }) : keepBoth(first.candidate, now);
+        if (!next.ok) {
+          failure = `Could not save ${first.candidate.file.name}: ${next.problems.map(problemLine).join("; ")}`;
+          break;
+        }
+        const chosen = next.candidate;
+        const guard: ThemeGuard = replacing ? { version: replacing.version } : { create: true };
+        let saved: ThemeSaved;
+        try {
+          saved = await store.track(() => store.writer.save(chosen.id, chosen.file, guard));
+        } catch (e) {
+          if (conflict(e)) {
+            const fresh = await load();
+            const reload = fresh ? "Your library is reloaded: check the list and save again." : "Your library could not be reloaded; retry it before saving.";
+            failure = `${chosen.file.name} was not saved, because ${errorText(e)}. ${reload}`;
+          } else failure = `Could not save ${chosen.file.name}: ${errorText(e)}`;
+          break;
+        }
+        store.keep(saved.theme);
+        mine.add(saved.theme.id);
+        last = saved;
+        count += 1;
+        if (replacing && restorable(replacing.id, replacing.file)) restores.push({ id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version });
+      }
+    } finally {
+      if (last) repaint(last);
+      if (alive.current) setBusy(false);
+    }
+    if (!alive.current) return;
+    const done = count === 0 ? "" : `Saved ${count === 1 ? "1 palette" : `${count} palettes`} of ${title} to your library.`;
+    const undo = restores.length ? { choice: null, restores } : null;
+    if (failure) say(done ? `${done} ${failure}` : failure, undo, true);
+    else say(done || `Every palette of ${title} is in your library.`, undo);
+  };
 
   const commit = (how: "save" | "replace" | "keep", sure = false) => {
     if (!candidate || busy || library === null) return;
@@ -252,25 +322,48 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       say(`Could not save ${candidate.file.name}: ${next.problems.map(problemLine).join("; ")}`, null, true);
       return;
     }
-    void saveAndApply(next.candidate, how === "replace" ? candidate.clash : null);
+    void saveAndApply(next.candidate, how === "replace" ? candidate.clash : null, result?.kind === "candidate" ? (result.back ?? null) : null);
   };
 
   const undo = async (u: Undo) => {
     if (busy) return;
     setBusy(true);
-    let left = u;
     let restored: ThemeSaved | null = null;
+    const back: string[] = [];
+    const changed: string[] = [];
     try {
-      if (u.restore) {
-        restored = await store.restore(u.restore.id, u.restore.file, { version: u.restore.version });
-        if (!alive.current) {
-          repaint(restored);
+      for (const [i, r] of u.restores.entries()) {
+        try {
+          restored = await store.restore(r.id, r.file, { version: r.version });
+          back.push(r.name);
+        } catch (e) {
+          if (conflict(e)) {
+            changed.push(r.name);
+            continue;
+          }
+          if (restored) repaint(restored);
+          const kept = keptAsIs(changed);
+          if (changed.length) void load();
+          if (alive.current) say(`Could not restore ${r.name}: ${errorText(e)}.${kept ? ` ${kept}` : ""}`, { choice: u.choice, restores: u.restores.slice(i) }, true);
           return;
         }
-        left = { choice: u.choice, restore: null };
       }
+      if (changed.length) void load();
+      if (!alive.current) {
+        if (restored) repaint(restored);
+        return;
+      }
+      const kept = keptAsIs(changed);
+      if (back.length === 0 && kept) {
+        say(`Could not undo: ${kept}`, null, true);
+        return;
+      }
+      const also = kept ? ` ${kept}` : "";
       if (!u.choice) {
-        say(`Restored ${u.restore?.name ?? "the theme"}.`);
+        const paintError = restored ? await store.paint(restored, painter) : null;
+        const done = `Restored ${joined(back) || "the theme"}.${also}`;
+        if (paintError) say(`${done} ${paintError}. Reload the page to see it.`, null, true);
+        else say(done, null, changed.length > 0);
         return;
       }
       painter.hold(null, dark);
@@ -280,14 +373,12 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       } catch (e) {
         painter.release();
         if (restored) repaint(restored);
-        throw e;
+        if (alive.current) say(`Could not restore the previous theme: ${errorText(e)}`, { choice: u.choice, restores: [] }, true);
+        return;
       }
-      const done = u.restore ? `Restored ${u.restore.name} and the previous theme.` : "Restored the previous theme.";
+      const done = `${back.length ? `Restored ${joined(back)} and the previous theme.` : "Restored the previous theme."}${also}`;
       if (settled.paintError) say(`${done} ${settled.paintError}. Reload the page to see it.`, null, true);
-      else say(done);
-    } catch (e) {
-      if (conflict(e) && left.restore) say(`Could not undo: ${left.restore.name} changed after the import replaced it, so the board keeps it as it is.`, null, true);
-      else say(`Could not restore the previous theme: ${errorText(e)}`, left.choice || left.restore ? left : null, true);
+      else say(done, null, changed.length > 0);
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -417,6 +508,10 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       replaceRef.current?.focus();
     }
   }, [confirming]);
+  const askAllOpen = askingAll && result?.kind === "palettes";
+  useLayoutEffect(() => {
+    if (askAllOpen) keepAllRef.current?.focus();
+  }, [askAllOpen]);
   const headId = `${uid}-result`;
 
   const resultView = () => {
@@ -437,23 +532,38 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       );
     }
     if (result.kind === "palettes") {
+      const have = library ?? [];
+      const pending = rows.filter((row) => row.prepared.ok && !savedPalette(have, row.source));
+      const savedCount = rows.filter((row) => savedPalette(have, row.source)).length;
+      const clashes = pending.flatMap((row) => (row.prepared.ok && row.prepared.candidate.clash ? [row.prepared.candidate.clash] : []));
+      const lossy = clashes.filter((t) => !restorable(t.id, t.file));
+      const painted = clashes.filter((t) => t.id === boardActive.light || t.id === boardActive.dark);
+      const askAll = askingAll && clashes.length > 0;
       return (
         <section className="ti-result" aria-labelledby={headId}>
           <h4 id={headId} ref={resultHead} tabIndex={-1}>
             Palettes in {result.title}
           </h4>
-          <p className="meta">Point at a palette to preview it on the board. Pick one to open it.</p>
+          <p className="meta">Point at a palette to preview it on the board. Pick one to open it, or save them all at once.</p>
           <ul className="ti-palettes">
             {rows.map((row, i) => {
               const theme = row.prepared.ok ? row.prepared.candidate.theme : null;
               const problems = row.prepared.ok ? [] : row.prepared.problems.map(problemLine);
+              const saved = savedPalette(have, row.source);
+              const name = row.prepared.ok ? row.prepared.candidate.file.name : row.label;
+              const detail = !theme ? "Refused" : saved ? (saved.name === name ? "In your library" : `In your library as ${saved.name}`) : row.prepared.ok && row.prepared.candidate.clash ? "Name in use" : "";
               return (
                 <li key={i}>
                   <button
                     type="button"
                     className="ti-palette"
                     disabled={!ready || !theme}
-                    onPointerEnter={() => theme && setHover(theme)}
+                    onPointerEnter={() => pointerArmed.current && theme && setHover(theme)}
+                    onPointerMove={() => {
+                      if (pointerArmed.current) return;
+                      pointerArmed.current = true;
+                      if (theme) setHover(theme);
+                    }}
                     onPointerLeave={() => setHover(null)}
                     onFocus={() => theme && setHover(theme)}
                     onBlur={() => setHover(null)}
@@ -462,7 +572,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
                     {theme ? <Wireframe palette={theme[dark ? "dark" : "light"]} /> : <span className="tp-wire ti-wire-none" aria-hidden="true" />}
                     <span className="ti-palette-name">
                       {row.label}
-                      <span className="tp-detail">{!theme ? "Refused" : row.prepared.ok && row.prepared.candidate.clash ? "Already in your library" : ""}</span>
+                      <span className="tp-detail">{detail}</span>
                     </span>
                   </button>
                   {problems.length ? <Problems problems={problems} /> : null}
@@ -470,7 +580,46 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
               );
             })}
           </ul>
+          {askAll ? (
+            <div className="ti-confirm" role="group" aria-label="Palettes whose names are in use">
+              <p className="ti-clash">
+                {clashes.length === 1 ? `Your library already has a theme named ${names(clashes.map((t) => t.name))}.` : `Your library already has themes named ${names(clashes.map((t) => t.name))}.`} Replace{" "}
+                {clashes.length === 1 ? "it" : "them"}, or keep both and save the palettes under new names.
+                {painted.length
+                  ? ` The board shows ${names(painted.map((t) => t.name))}, so replacing ${painted.length === 1 ? "it" : "them"} changes the board's colors to the new ${painted.length === 1 ? "palette" : "palettes"}.`
+                  : null}
+              </p>
+              {lossy.length ? (
+                <p className="ti-warn" role="alert">
+                  The saved {names(lossy.map((t) => t.name))} no longer {lossy.length === 1 ? "passes" : "pass"} the board's checks, so Undo cannot bring{" "}
+                  {lossy.length === 1 ? "it" : "them"} back after you replace {lossy.length === 1 ? "it" : "them"}. Export {lossy.length === 1 ? "it" : "them"} from Settings &gt; Themes first to keep a copy.
+                </p>
+              ) : null}
+              <div className="ti-acts">
+                <button type="button" ref={keepAllRef} className="pbtn" disabled={!ready} onClick={() => void saveAll(result.palettes, result.title, "keep")}>
+                  Keep both
+                </button>
+                <button type="button" className="pbtn conf-go" disabled={!ready} onClick={() => void saveAll(result.palettes, result.title, "replace", new Map(clashes.map((t) => [t.id, t])))}>
+                  {lossy.length ? "Replace for good" : "Replace them"}
+                </button>
+                <button type="button" className="pbtn quiet" onClick={() => setAskingAll(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {pending.length === 0 && rows.some((row) => row.prepared.ok) ? <p className="meta">Every palette that passes the board's checks is in your library.</p> : null}
           <div className="ti-acts">
+            {askAll ? null : (
+              <button
+                type="button"
+                className="pbtn conf-go"
+                disabled={!ready || pending.length === 0}
+                onClick={() => (clashes.length > 0 ? setAskingAll(true) : void saveAll(result.palettes, result.title, "save"))}
+              >
+                {pending.length > 0 && savedCount > 0 ? `Save the other ${pending.length === 1 ? "palette" : `${pending.length} palettes`}` : "Save all palettes"}
+              </button>
+            )}
             <button type="button" className="pbtn quiet" onClick={() => show(null)}>
               Done
             </button>

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
@@ -12,6 +12,7 @@ import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api
 import { parseJsonc } from "./import/jsonc";
 import type { ThemePainter } from "./paint";
 import type { ThemeFile } from "./schema";
+import { ThemeLibrary } from "./library";
 import { ThemeImport } from "./ThemeImport";
 
 const TIMEOUT = 20_000;
@@ -500,10 +501,229 @@ describe("ThemeImport from Open VSX", () => {
       await waitFor(() => expect(client.list).toHaveBeenCalled());
       await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
       await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
-      const night = await screen.findByRole("button", { name: /^Night\s*Already in your library/ });
+      const night = await screen.findByRole("button", { name: /^Night\s*Name in use/ });
       await user.click(night);
       expect(await screen.findByText(/A theme named “Night” is already in your library/)).toBeVisible();
       expect(saves).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  const PALETTES = ["Latte", "Frappe", "Macchiato", "Mocha"];
+  const packOf = (palette: string) => ({ kind: "openvsx", label: "Acme Night", pack: { extension: "acme.night", version: "1.2.0", palette } });
+
+  it(
+    "saves every palette of an extension at once with its pack identity, applying none",
+    async () => {
+      const user = userEvent.setup();
+      const { client, saves, picks } = fakeThemes();
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(PALETTES.map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      expect(await screen.findByText("Saved 4 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id, file, guard]) => [id, file.name, file.source, guard])).toEqual(PALETTES.map((p) => [p.toLowerCase(), p, packOf(p), { create: true }]));
+      expect(picks).toEqual([]);
+      expect(screen.getByRole("heading", { name: "Palettes in Acme Night" })).toBeVisible();
+      for (const p of PALETTES) expect(screen.getByRole("button", { name: new RegExp(`^${p}\\s*In your library$`) })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Save all palettes" })).toBeDisabled();
+      expect(screen.getByText("Every palette that passes the board's checks is in your library.")).toBeVisible();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps the palette list open after saving one, then saves only the others",
+    async () => {
+      const user = userEvent.setup();
+      const { client, saves, picks } = fakeThemes();
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(PALETTES.map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: /^Mocha/ }));
+      await user.click(await screen.findByRole("button", { name: "Save and apply" }));
+      expect(await screen.findByText("Theme: Mocha.")).toBeVisible();
+      expect(picks).toEqual([{ theme: "mocha" }]);
+      expect(screen.getByRole("heading", { name: "Palettes in Acme Night" })).toBeVisible();
+      expect(screen.getByRole("button", { name: /^Mocha\s*In your library$/ })).toBeVisible();
+      expect(ovsx.install).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "Save the other 3 palettes" }));
+      expect(await screen.findByText("Saved 3 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id]) => id)).toEqual(["mocha", "latte", "frappe", "macchiato"]);
+      expect(saves.map(([, file]) => file.source?.pack?.palette)).toEqual(["Mocha", "Latte", "Frappe", "Macchiato"]);
+      expect(picks).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "asks once about palettes whose names are taken, keeping both or replacing with Undo",
+    async () => {
+      const user = userEvent.setup();
+      const latte: StoredTheme = { ...MINE, id: "latte", name: "Latte", version: "old" };
+      const { client, saves } = fakeThemes([latte]);
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(["Latte", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      expect(await screen.findByRole("button", { name: /^Latte\s*Name in use$/ })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Save all palettes" }));
+      const ask = screen.getByRole("group", { name: "Palettes whose names are in use" });
+      expect(within(ask).getByText(/Your library already has a theme named “Latte”/)).toBeVisible();
+      expect(within(ask).getByRole("button", { name: "Keep both" })).toHaveFocus();
+      await user.click(within(ask).getByRole("button", { name: "Cancel" }));
+      expect(saves).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Save all palettes" }));
+      await user.click(screen.getByRole("button", { name: "Replace them" }));
+      expect(await screen.findByText("Saved 2 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id, file, guard]) => [id, file.name, guard])).toEqual([
+        ["latte", "Latte", { version: "old" }],
+        ["mocha", "Mocha", { create: true }],
+      ]);
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText("Restored Latte.")).toBeVisible();
+      expect(saves.at(-1)?.[1]).toEqual(MINE.file);
+      expect(saves.at(-1)?.[2]).toEqual({ version: "v1" });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "gives repeated palette names their own and replaces the taken one once",
+    async () => {
+      const user = userEvent.setup();
+      const mocha: StoredTheme = { ...MINE, id: "mocha", name: "Mocha", version: "old" };
+      const { client, saves } = fakeThemes([mocha]);
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(["Mocha", "MOCHA", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      await user.click(screen.getByRole("button", { name: "Replace them" }));
+      expect(await screen.findByText("Saved 3 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id, file, guard]) => [id, file.name, file.source?.pack?.palette, guard])).toEqual([
+        ["mocha", "Mocha", "Mocha", { version: "old" }],
+        ["mocha-2", "MOCHA 2", "MOCHA 2", { create: true }],
+        ["mocha-3", "Mocha 3", "Mocha 3", { create: true }],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "never replaces a theme the question did not name, keeping both instead",
+    async () => {
+      const user = userEvent.setup();
+      const latte: StoredTheme = { ...MINE, id: "latte", name: "Latte", version: "l0" };
+      const { client, saves } = fakeThemes([latte]);
+      const library = new ThemeLibrary(client);
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(["Latte", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      const save = client.save as ReturnType<typeof vi.fn>;
+      const real = save.getMockImplementation() as ThemeClient["save"];
+      let release: () => void = () => {};
+      save.mockImplementationOnce(async (...args: Parameters<ThemeClient["save"]>) => {
+        await new Promise<void>((done) => {
+          release = done;
+        });
+        return real(...args);
+      });
+      const { painter } = fakePainter();
+      render(<ThemeImport themes={client} openVsx={ovsx} library={library} active painter={painter} />);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      await user.click(screen.getByRole("button", { name: "Replace them" }));
+      await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+      act(() => library.keep({ ...MINE, id: "mocha", name: "Mocha", version: "m0" }));
+      release();
+      expect(await screen.findByText("Saved 2 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id, file, guard]) => [id, file.name, guard])).toEqual([
+        ["latte", "Latte", { version: "l0" }],
+        ["mocha-2", "Mocha 2", { create: true }],
+      ]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "undoes every replacement it still can, repaints the board and names the ones that changed",
+    async () => {
+      const user = userEvent.setup();
+      const latte: StoredTheme = { ...MINE, id: "latte", name: "Latte", version: "l0" };
+      const mocha: StoredTheme = { ...MINE, id: "mocha", name: "Mocha", version: "m0" };
+      const { client, saves, sneak } = fakeThemes([latte, mocha], { light: "mocha", dark: "mocha" });
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(["Latte", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      const { log } = mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      expect(screen.getByText(/The board shows “Mocha”, so replacing it changes the board's colors to the new palette\./)).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Replace them" }));
+      expect(await screen.findByText("Saved 2 palettes of Acme Night to your library.")).toBeVisible();
+      sneak({ ...latte, name: "Latte", version: "someone" });
+      const before = log.length;
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      expect(await screen.findByText("Restored Mocha. Latte changed after the import replaced it, so the board keeps it as it is.")).toBeVisible();
+      expect(saves.at(-1)?.[0]).toBe("mocha");
+      expect(saves.at(-1)?.[1]).toEqual(MINE.file);
+      expect(log.slice(before).some((l) => l.startsWith("commit"))).toBe(true);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "keeps both when a palette's name is taken, saving it under the next free name",
+    async () => {
+      const user = userEvent.setup();
+      const { client, saves } = fakeThemes([{ ...MINE, id: "latte", name: "Latte" }]);
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(["Latte", "Mocha"].map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      await user.click(screen.getByRole("button", { name: "Keep both" }));
+      expect(await screen.findByText("Saved 2 palettes of Acme Night to your library.")).toBeVisible();
+      expect(saves.map(([id, file]) => [id, file.name, file.source?.pack?.palette])).toEqual([
+        ["latte-2", "Latte 2", "Latte"],
+        ["mocha", "Mocha", "Mocha"],
+      ]);
+      expect(screen.getByRole("button", { name: /^Latte\s*In your library as Latte 2$/ })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "stops a save-all at a conflict and says how far it got",
+    async () => {
+      const user = userEvent.setup();
+      const { client, saves, sneak } = fakeThemes();
+      const theme = vscode(DRACULA);
+      const ovsx = fakeOpenVsx(PALETTES.map((label) => ({ label, uiTheme: "vs-dark", theme })));
+      mount(client, ovsx);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      await user.type(screen.getByRole("searchbox", { name: "Search Open VSX themes" }), "acme");
+      await user.click(await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 }));
+      sneak({ ...MINE, id: "frappe", name: "Someone else's" });
+      await user.click(await screen.findByRole("button", { name: "Save all palettes" }));
+      expect(await screen.findByText(/^Saved 1 palette of Acme Night to your library\. Frappe was not saved, because .*Your library is reloaded/)).toBeVisible();
+      expect(saves.map(([id]) => id)).toEqual(["latte", "frappe"]);
     },
     TIMEOUT,
   );
