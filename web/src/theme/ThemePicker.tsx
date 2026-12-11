@@ -26,6 +26,7 @@ import "./import.css";
 export const TOAST_MS = 8000;
 export const DRAFT_POLL_MS = 3000;
 const DARK_QUERY = "(prefers-color-scheme: dark)";
+const NOT_LOADED = "Your themes have not loaded yet. Press Enter again once they show.";
 
 export const TARGET_OPTIONS: readonly SegmentOption<PickTarget>[] = [
   { value: "both", label: "Both modes" },
@@ -338,7 +339,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     }
   };
 
-  const describeBox = (basedOn: string | null, file: () => ThemeFile | null, mode: Appearance, focusRef?: typeof describeFocus) => (
+  const describeBox = (basedOn: string | null, file: () => ThemeFile | null, mode: Appearance, focusRef?: typeof describeFocus, missing?: () => string) => (
     <DescribeBox
       focusRef={focusRef}
       request={request}
@@ -351,7 +352,9 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       answer={answered ? (asked?.answer ?? "") : null}
       onSend={async (text) => {
         const base = file();
-        return base ? ask(text, basedOn, base) : false;
+        if (base) return ask(text, basedOn, base);
+        if (missing) setAskError(missing());
+        return false;
       }}
       onApply={(shown) => void applyDraft(shown)}
       onDiscard={(shown) => void discardDraft(shown)}
@@ -500,6 +503,10 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     ) : null;
   const activeDescendant = lit ? optId(lit.key) : undefined;
   const base = lit ?? entries.find((e) => e.key === current) ?? null;
+  const noBase = () => (library === null ? NOT_LOADED : "Could not ask for the change: pick a theme to change first.");
+  useEffect(() => {
+    if ((base || !open) && askError === NOT_LOADED) setAskError("");
+  }, [base, open, askError]);
 
   return (
     <span className="tp" ref={wrap}>
@@ -584,14 +591,14 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
           <div className="tp-list" id={listId} ref={list} role="listbox" aria-label="Themes" tabIndex={-1} aria-activedescendant={activeDescendant}>
             {shown.filter((e) => e.key === DEFAULT_KEY).map(option)}
             {group("Built-in", builtins)}
-            {group("Your themes", mine, query.trim() ? null : libraryNote)}
+            {group("Your themes", mine, query.trim() && !loadError ? null : libraryNote)}
             {shown.length === 0 ? (
               <div role="presentation" className="tp-note">
                 No theme matches “{query.trim()}”.
               </div>
             ) : null}
           </div>
-          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark), describeFocus)}
+          {describeBox(base?.id ?? null, () => (base ? (base.file ?? seedFile(base.baseName, base.theme, targetMode(target, dark))) : null), targetMode(target, dark), describeFocus, noBase)}
           <div className="tp-foot">
             {onImport ? (
               <button

@@ -669,7 +669,10 @@ saved.
 the editor, asks an agent for a theme. `Shift+D` opens the picker with this
 box focused, on a phone too, and focuses the open request instead when one is
 waiting.
-Type what you want, such as "warmer" or "more contrast", and press Enter. The board sends your words and a theme file
+Type what you want, such as "warmer" or "more contrast", and press Enter. When the
+picker has not loaded the saved theme it would change yet, the box says so
+and keeps your words while the picker stays open, and Enter sends them once
+the theme shows. The board sends your words and a theme file
 to the agent that answers the [Ask box](#settings), with the same launch and
 model setting. From the picker it sends the highlighted theme's file, or the
 current theme's when the search matches nothing, and from the editor the file
