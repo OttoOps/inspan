@@ -111,7 +111,6 @@ test("edits seeds and an override by keyboard alone with a live preview, and ref
   await page.keyboard.press("Enter");
   const surface = editor.getByRole("textbox", { name: "surface", exact: true });
   await expect(surface).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("#1b2a38");
   await expect.poll(() => inline(page, "--theme-surface")).toBe("#1b2a38");
 
