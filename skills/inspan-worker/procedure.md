@@ -79,7 +79,8 @@ action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
 command>`), write the rest in the
 [gate body shape](../inspan-workflow/gate-bodies.md), and pass `options`
 with the answers that need no judgment, such as `["fix it", "ship as is"]`
-or `["retry"]`. A click on one of them comes straight back to you. Every `wf.send` body writes its PRs, commits, issues
+or `["retry"]`, each 1-3 words, with what it does in the body's
+`- "<answer>": <consequence>` line. A click on one of them comes straight back to you. Every `wf.send` body writes its PRs, commits, issues
 and cards as
 [board references](../inspan-workflow/SKILL.md#board-references).
 

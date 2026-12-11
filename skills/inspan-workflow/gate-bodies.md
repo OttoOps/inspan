@@ -14,8 +14,9 @@ Write the parts in this order and leave out any part with nothing to say:
    board shows it as the ask and drops it from the details.
 2. **Decide line**: `**Decide:** <the question, in plain words>?`
 3. **Answers**: one bullet per quoted answer on the action line,
-   `- "<answer>": <what that answer does>`. The board puts each one beside
-   its button.
+   `- "<answer>": <what that answer does>`, the answer spelled as on its
+   button. Full message shows each line beside its button, and a cut-short
+   button also shows it on hover, on keyboard focus and when tapped.
 4. `### At a glance`: two to four `- **Label:** value` bullets with the
    counts and verdicts (rounds run, findings resolved and open, checks).
    When a review ran past its configured rounds, its line names the
@@ -32,6 +33,17 @@ Write the parts in this order and leave out any part with nothing to say:
 
 - One idea per bullet, at most 15 words. Prose paragraphs belong in the
   thread, not the gate.
+- Keep each answer to 1-3 words, 24 characters at most: the button shows
+  the label, and a longer one is cut short on a narrow card. The
+  explanation goes in the answer's `- "<answer>": <consequence>` line, not
+  in the label. Write `"rework"` with the line
+  `- "rework": make the task files an input instead`, not the whole
+  sentence as the answer. `wf.send` returns a `warning` naming any answer
+  over 24 characters. Delivery answers inspan matches word for word, such
+  as `"merge and deploy"`, `"merge, deploy and publish"` or `"skip <id>"`,
+  keep their wording. On a `merge` or `delivery:<id>` gate, any answer in
+  that shape (stage ids joined by commas and "and", or `skip` and one id)
+  gets no warning, whether or not the stages are configured.
 - Each answer's line says its consequence, including what it skips or
   risks ("the S3 fix ships without a reviewer re-check").
 - Put two facts that compete for attention on separate labelled lines
