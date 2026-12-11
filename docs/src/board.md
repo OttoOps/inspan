@@ -95,6 +95,8 @@ Each Collapse button reports its state with `aria-expanded`.
 
 **Dispatch** is the first view, with three sections:
 
+![Inspan Dispatch board showing Needs you cards, Initiatives rollup, Issues in progress, and PRs in progress](screenshots/01-dispatch-board.png)
+
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
   wide as the pane fits, and a narrower pane shows one column at its full
@@ -449,6 +451,8 @@ dismissed, swaps the list for the dismissed issues, each with Restore.
 **Queue & Graph** is graph-first. Its panels, each the full width of the page,
 run top to bottom:
 
+![Dependency graph with critical-path trace and the Inspector drawer open on a blocked issue](screenshots/03-dependency-dag.png)
+
 - **Dependency graph,** which on arrival sums the graph up by initiative and
   opens one initiative's dependencies in a click, or draws every open ticket
   and flow issue in track lanes with the links between them, as
@@ -721,6 +725,8 @@ back a maximized pane and scrolls to the top one. The highlight follows the
 pane you went to last. `[` or the sidebar's own button shrinks the sidebar to
 a rail of icons. Both layouts render the same state and send the same
 answers, with the same undo, so switching loses nothing.
+
+![Workspace layout with left navigation sidebar](screenshots/04-workspace-layout.png)
 
 Addresses from older versions of the page still open the right place:
 `#decisions` and `#needs` open Needs you, `#prs` PRs in progress, `#tickets`
@@ -1350,6 +1356,8 @@ this platform's restart command, such as
 mismatch with the same command.
 
 ## Launch routing
+
+![Flow queue, active Flow runs, and Launch routing pool shares](screenshots/02-flow-and-routing.png)
 
 In the telemetry line, after the connection status, the board shows where
 ticket launches go. It follows the ticket model the board resolves: `models.ticket`
