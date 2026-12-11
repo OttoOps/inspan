@@ -361,6 +361,92 @@ describe("ThemeImport from a file or paste", () => {
   );
 
   it(
+    "leaves a newer pick on the page when the apply after a save is refused",
+    async () => {
+      const user = userEvent.setup();
+      const { client, picks } = fakeThemes([], { light: "quay", dark: "quay" });
+      const library = new ThemeLibrary(client);
+      const { painter, log } = fakePainter();
+      render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active painter={painter} library={library} />);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      const pick = client.pick as ReturnType<typeof vi.fn>;
+      const real = pick.getMockImplementation() as ThemeClient["pick"];
+      let land: () => void = () => {};
+      pick.mockImplementationOnce(async (choice: ThemeChoice) => {
+        await new Promise<void>((done) => {
+          land = done;
+        });
+        return real(choice);
+      });
+      pick.mockImplementationOnce(async () => {
+        throw new ApiError("http", "the board refused the pick", 500);
+      });
+      let finish: () => void = () => {};
+      pick.mockImplementationOnce(async (choice: ThemeChoice) => {
+        await new Promise<void>((done) => {
+          finish = done;
+        });
+        return real(choice);
+      });
+      const other = fakePainter().painter;
+      const older = library.pick({ theme: "linen" }, other);
+      fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+      await user.click(await screen.findByRole("button", { name: "Save and apply" }));
+      await waitFor(() => expect(log).toContain("hold #282a36"));
+      const newer = library.pick({ theme: "fjord" }, other);
+      const reads = (client.list as ReturnType<typeof vi.fn>).mock.calls.length;
+      land();
+      await older;
+      expect(await screen.findByRole("alert")).toHaveTextContent("could not apply it");
+      expect(log.some((l) => l.startsWith("commit s"))).toBe(false);
+      finish();
+      await newer;
+      await waitFor(() => expect((client.list as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads));
+      expect(picks).toEqual([{ theme: "linen" }, { theme: "fjord" }]);
+      expect(log).toContain("release");
+      expect(log.some((l) => l.startsWith("commit s"))).toBe(false);
+      expect(library.snapshot().active).toEqual({ light: "fjord", dark: "fjord" });
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "reads the board's pick when the apply is refused after another page changed it",
+    async () => {
+      const user = userEvent.setup();
+      const { client } = fakeThemes([], { light: "quay", dark: "quay" });
+      const library = new ThemeLibrary(client);
+      const { painter, log } = fakePainter();
+      render(<ThemeImport themes={client} openVsx={fakeOpenVsx([])} active painter={painter} library={library} />);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      const save = client.save as ReturnType<typeof vi.fn>;
+      const real = save.getMockImplementation() as ThemeClient["save"];
+      let finish: () => void = () => {};
+      save.mockImplementationOnce(async (...args: Parameters<ThemeClient["save"]>) => {
+        await new Promise<void>((done) => {
+          finish = done;
+        });
+        return real(...args);
+      });
+      const other = (client.pick as ReturnType<typeof vi.fn>).getMockImplementation() as ThemeClient["pick"];
+      (client.pick as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+        throw new ApiError("http", "the board refused the pick", 500);
+      });
+      fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+      await user.click(await screen.findByRole("button", { name: "Save and apply" }));
+      await waitFor(() => expect(save).toHaveBeenCalled());
+      const reads = (client.list as ReturnType<typeof vi.fn>).mock.calls.length;
+      await other({ theme: "fjord" });
+      finish();
+      expect(await screen.findByRole("alert")).toHaveTextContent("could not apply it");
+      await waitFor(() => expect((client.list as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads));
+      await waitFor(() => expect(library.snapshot().active).toEqual({ light: "fjord", dark: "fjord" }));
+      expect(log.some((l) => l.startsWith("commit s"))).toBe(false);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "puts the replaced theme back on Undo, unless it changed since",
     async () => {
       const user = userEvent.setup();
