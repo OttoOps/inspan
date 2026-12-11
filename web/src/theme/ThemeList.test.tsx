@@ -541,6 +541,39 @@ describe("ThemeList", () => {
     expect(library.snapshot().active).toEqual({ light: "linen", dark: "linen" });
   });
 
+  it("keeps a newer load's pick over a recovery read that answers after it", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const realList = vi.mocked(fake.client.list).getMockImplementation()!;
+    let release = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(() => realList().then((v) => new Promise((resolve) => (release = () => resolve(v)))));
+    const recovering = library.repaint();
+    await fake.client.pick({ theme: "quay-night" });
+    await library.load();
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    release();
+    await recovering;
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
+  it("keeps a recovery read's pick over an older load that answers after it", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const realList = vi.mocked(fake.client.list).getMockImplementation()!;
+    let release = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(() => realList().then((v) => new Promise((resolve) => (release = () => resolve(v)))));
+    const loading = library.load();
+    await fake.client.pick({ theme: "quay-night" });
+    await library.repaint();
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    release();
+    await loading;
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    expect(library.snapshot().loadError).toBe("");
+  });
+
   it("does not hold the next recovery behind a stylesheet that never loads", async () => {
     const fake = fakeThemes({ light: "fjord", dark: "fjord" });
     const library = new ThemeLibrary(fake.client);
