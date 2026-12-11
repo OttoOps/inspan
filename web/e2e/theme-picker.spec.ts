@@ -91,6 +91,10 @@ test("switches the theme in two clicks and goes back to the previous one in one"
   await back.take(() => page.getByRole("status").filter({ hasText: "Theme: Linen." }).getByRole("button", { name: "Undo" }).click());
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   expect(themes.picks.at(-1)).toEqual({ version: 1, light: "quay-night", dark: "quay-night", versions: { "quay-night": "v0" } });
+  expect(themes.orders).toEqual([
+    { page: themes.orders[0]!.page, seq: 1 },
+    { page: themes.orders[0]!.page, seq: 2 },
+  ]);
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
   back.atOrUnderT3("revertToPrevious", 1);
 });

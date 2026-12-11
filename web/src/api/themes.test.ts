@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeFetch, headersOf } from "../test/fixtures";
 import { CSRF_HEADER } from "./csrf";
 import { createHttpClient } from "./http";
-import { createOpenVsxClient, createThemeClient } from "./themes";
+import { ApiError } from "./errors";
+import { createOpenVsxClient, createThemeClient, PICK_TIMEOUT_MS, staleBoard } from "./themes";
 
 function client(reply: Parameters<typeof fakeFetch>[0]) {
   const f = fakeFetch(reply);
@@ -16,6 +17,9 @@ describe("theme client", () => {
     const { themes, calls } = client(() => ({ status: 200, body: { themes: [] } }));
     await themes.list();
     expect(calls[0]?.url).toBe("/api/board/themes");
+    const stop = new AbortController();
+    await themes.list({ signal: stop.signal });
+    expect(calls[1]?.init.signal).toBe(stop.signal);
   });
 
   it("checks a theme as the server does, then saves the cleaned file", async () => {
@@ -49,17 +53,64 @@ describe("theme client", () => {
     await themes.pick({ theme: "harbor" });
     await themes.pick({ light: "linen", dark: "harbor" });
     await themes.pick({ theme: null });
-    expect(calls.map((c) => [c.url, c.init.method, JSON.parse(String(c.init.body))])).toEqual([
-      ["/api/board/theme", "PUT", { version: 1, theme: "harbor" }],
-      ["/api/board/theme", "PUT", { version: 1, light: "linen", dark: "harbor" }],
-      ["/api/board/theme", "PUT", { version: 1, theme: null }],
+    const sent = calls.map((c) => [c.url, c.init.method, JSON.parse(String(c.init.body))] as const);
+    const page = sent[0]?.[2].order.page as string;
+    expect(page).toMatch(/^[0-9a-f]{32}$/);
+    expect(sent).toEqual([
+      ["/api/board/theme", "PUT", { version: 1, theme: "harbor", order: { page, seq: 1 } }],
+      ["/api/board/theme", "PUT", { version: 1, light: "linen", dark: "harbor", order: { page, seq: 2 } }],
+      ["/api/board/theme", "PUT", { version: 1, theme: null, order: { page, seq: 3 } }],
     ]);
   });
 
-  it("gives up on a pick the board does not answer in time", async () => {
-    const { themes, calls } = client(() => ({ throws: new DOMException("signal timed out", "TimeoutError") }));
-    await expect(themes.pick({ theme: "harbor" })).rejects.toMatchObject({ kind: "network" });
-    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
+  it("numbers picks per client so two pages never share an order", async () => {
+    const reply = () => ({ status: 200, body: { pick: null, previous: null, active: { light: null, dark: null }, rev: null } });
+    const a = client(reply);
+    const b = client(reply);
+    await a.themes.pick({ theme: "harbor" });
+    await b.themes.pick({ theme: "linen" });
+    const order = (calls: typeof a.calls) => JSON.parse(String(calls[0]?.init.body)).order;
+    expect(order(a.calls).seq).toBe(1);
+    expect(order(b.calls).seq).toBe(1);
+    expect(order(a.calls).page).not.toBe(order(b.calls).page);
+  });
+
+  it("reads the board's pick from a refusal of an older pick", async () => {
+    const board = { error: "a newer theme pick from this page reached the board first; the board keeps that pick", pick: { light: "linen", dark: "linen" }, active: { light: "linen", dark: "linen" }, rev: "r7" };
+    const { themes } = client(() => ({ status: 409, body: board }));
+    const err = await themes.pick({ theme: "harbor" }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 409, message: board.error });
+    expect(staleBoard(err)).toEqual(board);
+    expect(staleBoard(new ApiError("http", "the theme changed since it was read", 409, null))).toBeNull();
+    expect(staleBoard(new ApiError("http", "busy", 503, board))).toBeNull();
+  });
+
+  it("says when a pick cannot reach the board", async () => {
+    const { themes, calls } = client(() => ({ throws: new TypeError("Failed to fetch") }));
+    const late = vi.fn();
+    await expect(themes.pick({ theme: "harbor" }, undefined, late)).rejects.toMatchObject({ kind: "network" });
+    expect(calls[0]?.init.signal).toBeUndefined();
+    expect(late).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a pick the board does not answer in time and says when its answer comes late", async () => {
+    vi.useFakeTimers();
+    try {
+      let answer = (_: Response) => undefined as void;
+      const fetch = vi.fn(() => new Promise<Response>((resolve) => (answer = resolve)));
+      const themes = createThemeClient(createHttpClient({ csrf: "tok", loopback: true, fetch: fetch as unknown as typeof globalThis.fetch }));
+      const late = vi.fn();
+      const settled = themes.pick({ theme: "harbor" }, undefined, late).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(PICK_TIMEOUT_MS - 1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await settled).toMatchObject({ kind: "network" });
+      expect(late).not.toHaveBeenCalled();
+      answer(new Response(JSON.stringify({ error: "stale", pick: null, active: { light: null, dark: null }, rev: null }), { status: 409, headers: { "Content-Type": "application/json" } }));
+      await vi.waitFor(() => expect(late).toHaveBeenCalledTimes(1));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("deletes a library theme", async () => {

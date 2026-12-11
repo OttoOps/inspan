@@ -81,6 +81,7 @@ export function rgb(value: string): string {
 
 export class FakeThemes {
   picks: unknown[] = [];
+  orders: { page: string; seq: number }[] = [];
   saves: { id: string; file: unknown }[] = [];
   removes: string[] = [];
   library = new Map<string, ThemeFile>([["quay-night", QUAY]]);
@@ -228,13 +229,27 @@ export class FakeThemes {
   }
 
   private async put(route: Route): Promise<void> {
-    const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null; versions?: Record<string, string> };
+    const { order, ...body } = route.request().postDataJSON() as {
+      theme?: string | null;
+      light?: string | null;
+      dark?: string | null;
+      versions?: Record<string, string>;
+      order?: { page: string; seq: number };
+    };
+    if (order) {
+      const last = this.orders.filter((o) => o.page === order.page).at(-1);
+      if (last && order.seq <= last.seq) {
+        const error = "a newer theme pick from this page reached the board first; the board keeps that pick";
+        return route.fulfill({ status: 409, json: { error, pick: this.pick, active: this.active(), rev: this.rev() } });
+      }
+    }
     const named = [body.theme, body.light, body.dark].filter((id): id is string => typeof id === "string");
     for (const [id, version] of Object.entries(body.versions ?? {})) {
       if (!named.includes(id)) return route.fulfill({ status: 400, json: { error: `versions names "${id}", which the pick does not` } });
       if (this.versions.get(id) !== version) return route.fulfill({ status: 412, json: { error: `the theme "${id}" changed since it was previewed; reload the themes and try again` } });
     }
     this.picks.push(body);
+    if (order) this.orders.push(order);
     for (const id of [body.theme, body.light, body.dark]) if (id) this.proposals.delete(id);
     const previous = this.pick;
     const previousVersions = Object.fromEntries(
