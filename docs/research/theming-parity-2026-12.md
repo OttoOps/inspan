@@ -10,17 +10,15 @@ names the end-to-end test that proves each board count.
 
 ## Summary
 
-- **Three tasks take more steps on the board than in T3 Code, and each blocks
+- **Two tasks take more steps on the board than in T3 Code, and each blocks
   closing #839.** Customizing with AI takes 4 steps from a closed picker
   against T3 Code's 2 from a new thread, and 3 with the picker open against
   T3 Code's 1 in an open thread, tracked in
   [#971](https://github.com/OttoOps/inspan/issues/971). Following the system
   takes 2 steps from Dark against T3 Code's 1, tracked in
-  [#972](https://github.com/OttoOps/inspan/issues/972). Customizing by hand
-  takes 6 steps against T3 Code's 5, tracked in
-  [#973](https://github.com/OttoOps/inspan/issues/973).
-- **Every other core task ties T3 Code or beats it.** Switching, reverting
-  an unsaved edit, reverting to the default and importing
+  [#972](https://github.com/OttoOps/inspan/issues/972).
+- **Every other core task ties T3 Code or beats it.** Switching,
+  customizing by hand, reverting an unsaved edit, reverting to the default and importing
   one palette of several from Open VSX tie. Importing a VS Code file,
   importing a one-palette Open VSX extension, going back to the previous
   theme, and following the system from Light each take one step fewer.
@@ -84,7 +82,7 @@ T3 Code's counts are its fastest path from the survey.
 | Import a VS Code file, chosen | 6 | 5 | `Shift+T`, Import a theme, Choose a file, pick it, Save and apply | 1.3-1.4 s | `theme-import.spec.ts`: imports and applies Dracula from a chosen file in five steps; Solarized from a chosen file |
 | Import a VS Code theme, pasted | 6 | 5 | `Shift+T`, Import a theme, click the paste box, paste, Save and apply | 0.9-1.7 s | `theme-import.spec.ts`: imports and applies Dracula from pasted text in five steps; opens the import panel from Settings |
 | Import base16 or tinted-theming YAML | not supported | 4 dropped, 5 chosen or pasted | as for a VS Code file | 1.1-1.6 s | `theme-import.spec.ts`: imports and applies Catppuccin from pasted text, from a dropped file and from a chosen file; Solarized from pasted text; imports Solarized from a dropped file and resolves a name clash by keeping both |
-| Customize by hand (change the accent, keep it) | 5 | **6** | Themes, Customize, click Accent, select all, type the color, Save | 0.6 s | `theme-editor.spec.ts`: customizes the current theme by hand in six steps, saves the copy and applies it with Undo |
+| Customize by hand (change the accent, keep it) | 5 | 5 | Themes, Customize, click Accent, type the color, Save | 0.6 s | `theme-editor.spec.ts`: customizes the current theme by hand in five steps, saves the copy and applies it with Undo |
 | Customize with AI, from scratch | 2 | **4** | `Shift+T`, click Describe a change, type the request and press Enter, Apply | 3.5 s | `theme-ai.spec.ts`: customizes with AI from the picker in four steps, or three with the picker open |
 | Customize with AI, already in place | 1 | **3** | click Describe a change, type the request and press Enter, Apply | 3.5 s | same test |
 | Revert an unsaved edit | 1 | 1 | Escape in the editor | under 0.1 s | `theme-editor.spec.ts`: restores the page on Escape and on Cancel without saving |
@@ -116,9 +114,10 @@ Notes on the counts:
   T3 Code. The board's Accent swatch is the browser's own color input; the
   independent reviewer of this change found that in headed Chrome on Linux
   its picker stays open over Save and takes a click to close, so the swatch
-  path is 6 too. The test drives the hex path instead, because a test can
-  run it for real. The editor opens with Name focused and Accent holds the
-  old value, so the new value takes a click, select-all and typing.
+  path takes 6. The hex path takes 5, and the test drives it because a test
+  can run it for real. The editor opens with Name focused, and a click that
+  focuses a hex field selects its whole value, so typing replaces the old
+  value with no select-all.
 - **Revert to the previous theme.** T3 Code has no undo, so it means picking
   the old theme again by name: 2 steps by the palette, 3 when the name has to
   be typed. Every apply on the board shows a notice with Undo, which restores
@@ -133,11 +132,15 @@ Notes on the counts:
 |---|---|---|
 | Customize with AI | 2 steps more than T3 Code from either start | [#971](https://github.com/OttoOps/inspan/issues/971) |
 | Follow system, from Dark | 1 step more than T3 Code | [#972](https://github.com/OttoOps/inspan/issues/972) |
-| Customize by hand | 1 step more than T3 Code | [#973](https://github.com/OttoOps/inspan/issues/973) |
 
 ADR 0049 accepted one extra step for customizing with AI, the Apply click.
-The focus click and the other two gaps were not known when it was
+The focus click and the follow-system gap were not known when it was
 written. The epic's acceptance line names no exception, so each issue asks
 for a fix or for the acceptance line to record the exception. The tests
 assert these counts with `measure` rather than `atOrUnderT3`, so whatever
 each issue decides changes its test with it.
+
+Customizing by hand took 6 steps until
+[#973](https://github.com/OttoOps/inspan/issues/973) made a hex field select
+its whole value on focus. It now ties T3 Code at 5, and its test asserts
+that with `atOrUnderT3`.
