@@ -881,7 +881,7 @@ describe("ThemeList packs", () => {
     await screen.findByRole("list", { name: "Your themes" });
     await user.click(screen.getByRole("button", { name: `Manage the palettes of ${NAME}` }));
     await user.click(screen.getByRole("button", { name: `Find the other palettes of ${LABEL} 3.17.0` }));
-    expect(openVsx.install).toHaveBeenCalledWith({ namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0" });
+    expect(openVsx.install).toHaveBeenCalledWith({ namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0" }, { signal: expect.any(AbortSignal) });
     const missing = await screen.findByRole("list", { name: `Palettes of ${LABEL} 3.17.0 not saved yet` });
     expect(
       within(missing)
@@ -942,14 +942,90 @@ describe("ThemeList packs", () => {
     await waitFor(() => expect(packRow()).toHaveTextContent("Current for light mode: Catppuccin Frappé"));
   });
 
-  it("leaves the caret keys to the search box once it holds text", async () => {
+  it("lists each matching palette on its own while searching, and leaves the caret keys to the search box", async () => {
     const { user } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, true, PACK);
     await screen.findByRole("list", { name: "Your themes" });
     await user.click(screen.getByRole("button", { name: "Themes" }));
-    await user.type(screen.getByRole("combobox", { name: "Search themes" }), "catppuccin");
-    const option = screen.getAllByRole("option").find((o) => o.dataset.packKey)!;
-    const before = option.dataset.themeKey;
+    const search = screen.getByRole("combobox", { name: "Search themes" });
+    await user.type(search, "catppuccin");
+    const keys = () => screen.getAllByRole("option").map((o) => o.dataset.themeKey);
+    expect(keys()).toEqual(["theme:catppuccin-latte", "theme:catppuccin-frappe", "theme:catppuccin-mocha"]);
+    expect(screen.getAllByRole("option").filter((o) => o.dataset.packKey)).toEqual([]);
+    const lit = () => screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") === "true")?.dataset.themeKey;
+    const before = lit();
+    fireEvent.keyDown(search, { key: "ArrowRight" });
+    expect(lit()).toBe(before);
+  });
+
+  it("switches the mode the whole pack holds when a search hides its other palettes", async () => {
+    const { user, picks } = setup({ light: "linen", dark: "catppuccin-mocha" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    await user.type(screen.getByRole("combobox", { name: "Search themes" }), "latte");
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search themes" }), { key: "Enter" });
+    await waitFor(() => expect(picks).toEqual([{ dark: "catppuccin-latte" }]));
+    expect(row("Linen")).toHaveTextContent("Current for light mode");
+  });
+
+  it("forgets a palette moved to once Theme for changes, so Enter keeps the mode's own palette", async () => {
+    const { user, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-latte" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    const search = screen.getByRole("combobox", { name: "Search themes" });
+    fireEvent.keyDown(search, { key: "ArrowRight" });
+    expect(screen.getAllByRole("option").find((o) => o.dataset.packKey)).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
+    await user.click(within(screen.getByRole("group", { name: "Theme for" })).getByRole("radio", { name: "Light" }));
+    expect(screen.getAllByRole("option").find((o) => o.dataset.packKey)).toHaveAttribute("data-theme-key", "theme:catppuccin-mocha");
+    fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() => expect(picks).toEqual([{ light: "catppuccin-mocha" }]));
+  });
+
+  it("previews a palette in the mode the switch will change", async () => {
+    const fake = fakeThemes({ light: "catppuccin-latte", dark: null }, PACK);
+    const library = new ThemeLibrary(fake.client);
+    const previews: boolean[] = [];
+    const painter = { ...fakePainter(), preview: (_theme: unknown, dark: boolean) => void previews.push(dark) };
+    render(<ThemePicker themes={fake.client} library={library} prefs={PREFS} setPrefs={() => undefined} open onOpenChange={() => undefined} painter={painter} />);
+    await waitFor(() => expect(screen.getAllByRole("option").find((o) => o.dataset.packKey)).toBeTruthy());
+    fireEvent.pointerEnter(screen.getAllByRole("option").find((o) => o.dataset.packKey)!);
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Search themes" }), { key: "ArrowRight" });
-    expect(option.dataset.themeKey).toBe(before);
+    await waitFor(() => expect(previews.at(-1)).toBe(false));
+    expect(screen.getAllByRole("option").find((o) => o.dataset.packKey)).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
+  });
+
+  it("names the version on picker options whose palettes share a name", async () => {
+    const { user } = setup(null, true, [...PACK, palette("catppuccin-mocha-old", "Catppuccin Mocha", "dark", "#1e1e2e", "#4ea1e8", "3.16.0")]);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    await user.type(screen.getByRole("combobox", { name: "Search themes" }), "mocha");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Catppuccin Mocha3.17.0", "Catppuccin Mocha3.16.0"]);
+  });
+
+  it("keeps focus on a palette button switched from the keyboard", async () => {
+    const { user } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    const latte = within(switcher()).getByRole("button", { name: "Catppuccin Latte" });
+    latte.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("status")).toHaveTextContent("Theme: Catppuccin Latte.");
+    expect(latte).toHaveFocus();
+  });
+
+  it("drops a pack fetch still running when the list goes away", async () => {
+    const openVsx = fakeOpenVsx();
+    let signal: AbortSignal | undefined;
+    vi.mocked(openVsx.install).mockImplementationOnce((_ext, options) => {
+      signal = options?.signal;
+      return new Promise(() => undefined);
+    });
+    const fake = fakeThemes(null, PACK);
+    const library = new ThemeLibrary(fake.client);
+    const user = userEvent.setup();
+    const { unmount } = render(<ThemeList library={library} openVsx={openVsx} active painter={fakePainter()} />);
+    await user.click(await screen.findByRole("button", { name: `Manage the palettes of ${NAME}` }));
+    await user.click(screen.getByRole("button", { name: `Find the other palettes of ${NAME}` }));
+    expect(signal?.aborted).toBe(false);
+    unmount();
+    expect(signal?.aborted).toBe(true);
   });
 });

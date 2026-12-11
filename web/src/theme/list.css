@@ -31,7 +31,7 @@
 }
 .tl-variant:hover { color: var(--fg); border-color: var(--border-strong); }
 .tl-variant[aria-pressed="true"] { color: var(--fg); border-color: var(--blue-bd); background: var(--blue-bg); }
-.tl-variant:disabled { opacity: 0.55; cursor: not-allowed; }
+.tl-variant[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 .tl-variant:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tl-sub { display: grid; grid-column: 1 / -1; gap: var(--sp-sm); padding-left: var(--sp-md); }
 .tl-find { display: grid; gap: 4px; justify-items: start; margin: 0; }

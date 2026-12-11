@@ -618,9 +618,11 @@ pack of palettes from one Open VSX extension version, described under
 [Themes](#themes), shows as one entry with its palettes below its name.
 Pointing at a palette shows it, and a click applies it at once. Left and Right
 on the entry, while the search box is empty, move between its palettes and
-show each, and Enter applies the one shown. A palette applies in place of the
-pack's palette it replaces, by the Theme for row, as **Apply to** does in
-Settings. A check marks the current theme, beside a sun or a
+show each, and Enter applies the one shown. While the search box holds text,
+each matching palette is listed on its own, with the extension's version
+beside palettes that share a name. A palette applies in place of the pack's
+palette it replaces, by the Theme for row, as **Apply to** does in Settings,
+and the page shows it in that mode. A check marks the current theme, beside a sun or a
 moon when it is current for one mode only. Hovering a theme, or moving to it
 with the arrow keys, shows it on the whole page in the mode being picked. A
 click or Enter applies it at once, and Escape, a click outside or leaving the

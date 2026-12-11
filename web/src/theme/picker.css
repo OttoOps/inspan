@@ -34,6 +34,7 @@
   color: var(--fg-2); font: 600 11px/16px var(--sans);
 }
 .tp-variant:hover { color: var(--fg); border-color: var(--border-strong); }
+.tp-opt[data-pack-key] .tp-current { min-width: 30px; justify-content: flex-end; }
 .tp-variant[data-on] { color: var(--fg); border-color: var(--blue-bd); background: var(--blue-bg); }
 .tp-current { display: inline-flex; flex: none; gap: 2px; color: var(--fg); }
 .tp-modes { display: grid; gap: var(--sp-sm); }
