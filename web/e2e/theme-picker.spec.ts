@@ -181,11 +181,14 @@ test("follows the system in two steps from Dark and one from Light, and t and th
   await expect(page.getByRole("dialog", { name: "Themes" }).getByRole("group", { name: "Mode" }).getByRole("radio", { name: "Dark" })).toBeChecked();
   await page.keyboard.press("Escape");
 
+  await page.emulateMedia({ colorScheme: "light" });
   const cycle = new Steps();
   await cycle.take(() => page.keyboard.press("t"));
-  await cycle.take(() => page.keyboard.press("t"));
-  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await cycle.take(() => page.keyboard.press("t"));
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   cycle.measure("followSystemFromDark", 2);
 
   await page.keyboard.press("t");
@@ -194,6 +197,7 @@ test("follows the system in two steps from Dark and one from Light, and t and th
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("light");
   const fromLight = new Steps();
   await fromLight.take(() => page.keyboard.press("t"));
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   fromLight.atOrUnderT3("followSystemFromLight", 1);
 });
