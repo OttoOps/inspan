@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.68.0](https://github.com/OttoOps/inspan/compare/v0.67.0...v0.68.0) - 2026-12-11
+
+### Added
+
+- *(board)* show full answer text on hover, tap
+- *(themes)* list themes in Settings > Themes
+- *(web)* describe a theme change from the picker
+- describe a theme change to the Ask agent
+
+### Fixed
+
+- *(themes)* reload after a failed save apply
+- *(themes)* confirm a lossy import replace
+- *(board)* skip only table rows, keep CRLF asks
+- *(board)* point the PR pill at the ask's PR
+- *(board)* keep reworded thread messages visible
+- hold editor Save while a draft applies
+- hold draft actions while the editor saves
+- keep editor edits and recovered theme asks
+- harden theme undo, discard and asks
+- guard theme undo, discard and draft preview
+- *(board)* show the blocker's ask in Your call
+
+### Other
+
+- *(board)* describe the Settings theme list
+- *(themes)* cover the Settings theme list in e2e
+- *(themes)* share the theme library store
+- update board screenshots and social preview
+- *(web)* size the +N chip test by the answer floor
+- draft-only discard, undo versions, since
+- describe a theme change and versioned picks
+
 ## [0.67.0](https://github.com/OttoOps/inspan/compare/v0.66.0...v0.67.0) - 2026-12-10
 
 ### Added
