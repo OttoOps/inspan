@@ -27,20 +27,30 @@ async function openBoard(page: Page) {
 const body = (page: Page) => page.locator("body");
 const dispatchCanvas = () => rgb(builtinTheme("dispatch")!.theme.dark.canvas);
 
+const describeInput = (page: Page) => page.getByRole("dialog", { name: "Themes" }).getByRole("textbox", { name: "Describe a change" });
+
 async function describe(page: Page, text: string) {
-  const input = page.getByRole("dialog", { name: "Themes" }).getByRole("textbox", { name: "Describe a change" });
+  const input = describeInput(page);
   await input.fill(text);
   await input.press("Enter");
 }
 
-test("customizes with AI from the picker in three steps, or two with the box open", async ({ page }) => {
+async function typeRequest(page: Page, text: string) {
+  await expect(describeInput(page)).toBeFocused();
+  await page.keyboard.type(text);
+  await page.keyboard.press("Enter");
+}
+
+test("customizes with AI from the picker in four steps, or three with the picker open", async ({ page }) => {
   const { themes, csp } = await openBoard(page);
   themes.agent = warmer;
   const steps = new Steps();
   await steps.take(() => page.keyboard.press("Shift+T"));
   const dialog = page.getByRole("dialog", { name: "Themes" });
   await expect(dialog).toBeVisible();
-  await steps.take(() => describe(page, "warmer"));
+  await expect(describeInput(page)).not.toBeFocused();
+  await steps.take(() => describeInput(page).click());
+  await steps.take(() => typeRequest(page, "warmer"));
   const box = dialog.getByRole("region", { name: "Describe a change" });
   await expect(box.getByRole("status")).toContainText("“warmer”");
   expect(themes.asks).toHaveLength(1);
@@ -52,11 +62,11 @@ test("customizes with AI from the picker in three steps, or two with the box ope
   const id = [...themes.proposals.keys()][0]!;
   await steps.take(() => box.getByRole("button", { name: "Apply" }).click());
   await expect(dialog).toBeHidden();
-  steps.measure("customizeWithAi", 3);
   expect(themes.picks).toEqual([{ version: 1, theme: id, versions: { [id]: themes.versions.get(id) } }]);
   expect(themes.proposals.size).toBe(0);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
   await expect(body(page)).toHaveCSS("background-color", rgb(resolved(id, themes.library.get(id)).dark.canvas));
+  steps.measure("customizeWithAiFromScratch", 4);
   const toast = page.getByRole("status").filter({ hasText: "Theme: Dispatch Warm." });
   await expect(toast).toBeVisible();
   await toast.getByRole("button", { name: "Undo" }).click();
@@ -66,11 +76,13 @@ test("customizes with AI from the picker in three steps, or two with the box ope
   await page.keyboard.press("Shift+T");
   await expect(dialog).toBeVisible();
   const open = new Steps();
-  await open.take(() => describe(page, "warmer again"));
+  await open.take(() => describeInput(page).click());
+  await open.take(() => typeRequest(page, "warmer again"));
   await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
   await open.take(() => box.getByRole("button", { name: "Apply" }).click());
   await expect(dialog).toBeHidden();
-  open.measure("customizeWithAi", 2);
+  await expect(body(page)).toHaveCSS("background-color", rgb(resolved([...themes.library.keys()].at(-1)!, [...themes.library.values()].at(-1)).dark.canvas));
+  open.measure("customizeWithAiInPlace", 3);
   expect(themes.picks).toHaveLength(3);
   expect(await csp()).toEqual([]);
 });

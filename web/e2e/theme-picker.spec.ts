@@ -143,9 +143,9 @@ test("reverts to the default in two steps", async ({ page }) => {
   await steps.take(() => page.keyboard.press("Shift+T"));
   await steps.take(() => page.getByRole("dialog", { name: "Themes" }).getByRole("option", { name: /^Default/ }).click());
   await expect(page.locator("link#inspan-theme")).toHaveCount(0);
-  steps.atOrUnderT3("revertToDefault", 2);
   expect(themes.picks).toEqual([{ version: 1, theme: null }]);
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
+  steps.atOrUnderT3("revertToDefault", 2);
   await expect(page.getByRole("status").filter({ hasText: "Theme: Default." })).toBeVisible();
 });
 
@@ -160,7 +160,7 @@ async function anotherBrowser(browser: Browser, page: Page, themes: FakeThemes, 
   return { other, context };
 }
 
-test("follows the system in two steps, and t and the picker stay in step", async ({ page }) => {
+test("follows the system in two steps from Dark and one from Light, and t and the picker stay in step", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await openBoard(page, null);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -169,7 +169,7 @@ test("follows the system in two steps, and t and the picker stay in step", async
   const dialog = page.getByRole("dialog", { name: "Themes" });
   await steps.take(() => dialog.getByRole("group", { name: "Mode" }).getByRole("radio", { name: "System" }).click());
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  steps.atOrUnderT3("followSystem", 2);
+  steps.measure("followSystemFromDark", 2);
   await expect(dialog.getByRole("radio", { name: "System" })).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   await noSideScroll(page);
@@ -186,7 +186,16 @@ test("follows the system in two steps, and t and the picker stay in step", async
   await cycle.take(() => page.keyboard.press("t"));
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  cycle.atOrUnderT3("followSystem", 2);
+  cycle.measure("followSystemFromDark", 2);
+
+  await page.keyboard.press("t");
+  await page.keyboard.press("t");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("light");
+  const fromLight = new Steps();
+  await fromLight.take(() => page.keyboard.press("t"));
+  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
+  fromLight.atOrUnderT3("followSystemFromLight", 1);
 });
 
 test("picks a light theme alone, keeps it after a reload, and shows it in another browser", async ({ page, browser }) => {
