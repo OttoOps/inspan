@@ -1,0 +1,167 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { builtinTheme } from "../src/theme/builtins";
+import { boardState, serveBoard, watchCsp } from "./board";
+import { setPrefs } from "./parity";
+import { FakeThemes, QUAY, quayTheme, resolved, rgb, type Pick } from "./themes";
+
+async function openBoard(page: Page, pick: Pick) {
+  const csp = await watchCsp(page);
+  await setPrefs(page, "dark", "dispatch");
+  await serveBoard(page, boardState());
+  const themes = new FakeThemes(pick);
+  await themes.serve(page);
+  await page.goto("./");
+  await expect(page.locator(".top")).toBeVisible();
+  return { themes, csp };
+}
+
+async function openThemesTab(page: Page, isMobile: boolean): Promise<Locator> {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption("themes");
+  else await dlg.getByRole("tab", { name: "Themes", exact: true }).click();
+  await expect(dlg.getByRole("list", { name: "Built-in" })).toBeVisible();
+  return dlg;
+}
+
+async function closeSettings(page: Page) {
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
+}
+
+async function pickerOption(page: Page, name: string): Promise<Locator> {
+  await page.getByRole("button", { name: "Themes" }).click();
+  const picker = page.getByRole("dialog", { name: "Themes" });
+  await expect(picker).toBeVisible();
+  return picker.getByRole("option", { name: new RegExp(`^${name}`) });
+}
+
+const body = (page: Page) => page.locator("body");
+const row = (dlg: Locator, key: string) => dlg.locator(`li[data-theme-key="${key}"]`);
+
+test("lists every theme and marks the current pair", async ({ page, isMobile }) => {
+  const { csp } = await openBoard(page, { light: "linen", dark: "quay-night" });
+  const dlg = await openThemesTab(page, isMobile);
+  await expect(dlg.getByRole("list", { name: "Your themes" }).getByRole("listitem")).toHaveCount(1);
+  await expect(dlg.getByRole("list", { name: "Built-in" }).getByRole("listitem")).toHaveCount(7);
+  await expect(row(dlg, "theme:quay-night")).toContainText("Current for dark mode");
+  await expect(row(dlg, "theme:linen")).toContainText("Current for light mode");
+  await expect(row(dlg, "theme:quay-night")).toContainText(/Dark(?! and)/);
+  await expect(row(dlg, "theme:fjord")).toContainText("Light and dark");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  expect(await csp()).toEqual([]);
+});
+
+test("applies a theme from Settings and the picker shows it", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  await dlg.getByRole("button", { name: "Apply Fjord" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Theme: Fjord." })).toBeVisible();
+  await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("fjord")!.theme.dark.canvas));
+  await expect(row(dlg, "theme:fjord")).toContainText("Current");
+  await expect(dlg.getByRole("button", { name: "Apply Fjord" })).toBeDisabled();
+  expect(themes.picks).toEqual([{ version: 1, theme: "fjord" }]);
+  await dlg.getByRole("radio", { name: "Light" }).check();
+  await dlg.getByRole("button", { name: `Apply ${QUAY.name}` }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: `Light theme: ${QUAY.name}.` })).toBeVisible();
+  await expect(row(dlg, "theme:quay-night")).toContainText("Current for light mode");
+  await expect(row(dlg, "theme:fjord")).toContainText("Current for dark mode");
+  expect(themes.picks.at(-1)).toEqual({ version: 1, light: "quay-night", versions: { "quay-night": "v0" } });
+  await closeSettings(page);
+  await expect(await pickerOption(page, "Fjord")).toHaveAccessibleName(/current/);
+});
+
+test("edits a theme from Settings and the picker shows the new name", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  await dlg.getByRole("button", { name: `Edit ${QUAY.name}` }).click();
+  const editor = dlg.getByRole("dialog", { name: `Edit ${QUAY.name}` });
+  await expect(editor).toBeVisible();
+  await expect(dlg.getByRole("textbox", { name: "Or paste a theme" })).toBeHidden();
+  await editor.getByRole("textbox", { name: "Name" }).fill("Quay Dusk");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Theme: Quay Dusk, saved to your themes." })).toBeVisible();
+  await expect(dlg.getByRole("button", { name: "Edit Quay Dusk" })).toBeFocused();
+  await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
+  expect(themes.saves.map((s) => s.id)).toEqual(["quay-night"]);
+  await closeSettings(page);
+  await expect(await pickerOption(page, "Quay Dusk")).toHaveAccessibleName(/current/);
+});
+
+test("Escape in the editor leaves Settings open", async ({ page, isMobile }) => {
+  await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  await dlg.getByRole("button", { name: "Customize Linen" }).click();
+  const editor = dlg.getByRole("dialog", { name: "Customize Linen" });
+  await expect(editor).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole("button", { name: "Customize Linen" })).toBeFocused();
+});
+
+test("deletes a theme from Settings and drops it from the picker", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  await dlg.getByRole("button", { name: `Delete ${QUAY.name}` }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: `Deleted ${QUAY.name}.` })).toBeVisible();
+  await expect(dlg.getByText(/No themes of your own yet/)).toBeVisible();
+  expect(themes.removes).toEqual(["quay-night"]);
+  await closeSettings(page);
+  const gone = await pickerOption(page, "Fjord");
+  await expect(gone).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Themes" }).getByRole("option", { name: new RegExp(`^${QUAY.name}`) })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const again = await openThemesTab(page, isMobile);
+  await expect(again.getByText(/No themes of your own yet/)).toBeVisible();
+});
+
+test("Undo after a delete in Settings saves the theme back", async ({ page, isMobile }) => {
+  const { themes } = await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  await dlg.getByRole("button", { name: `Delete ${QUAY.name}` }).click();
+  await dlg.getByRole("button", { name: "Undo" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Restored the previous theme." })).toBeVisible();
+  await expect(row(dlg, "theme:quay-night")).toBeVisible();
+  expect(themes.guards.at(-1)).toMatchObject({ method: "PUT", id: "quay-night", ifNoneMatch: "*" });
+});
+
+test("exports a theme from Settings as its JSON file", async ({ page, isMobile }) => {
+  await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  const download = page.waitForEvent("download");
+  await dlg.getByRole("button", { name: `Export ${QUAY.name}` }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("quay-night.json");
+});
+
+test("keeps an import preview on the page after the editor is cancelled", async ({ page, isMobile }) => {
+  await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  const slate = { version: 1, name: "Acme Slate", appearance: "dark", canvas: "#1c2128", accent: "#d29922" };
+  const canvas = rgb(resolved("acme-slate", slate).dark.canvas);
+  await dlg.getByRole("textbox", { name: "Or paste a theme" }).fill(JSON.stringify(slate));
+  await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+  await expect(body(page)).toHaveCSS("background-color", canvas);
+  await dlg.getByRole("button", { name: "Customize Linen" }).click();
+  const editor = dlg.getByRole("dialog", { name: "Customize Linen" });
+  await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
+  await editor.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toBeHidden();
+  await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+  await expect(body(page)).toHaveCSS("background-color", canvas);
+});
+
+test("keeps an import preview on the page after the editor saves", async ({ page, isMobile }) => {
+  await openBoard(page, null);
+  const dlg = await openThemesTab(page, isMobile);
+  const slate = { version: 1, name: "Acme Slate", appearance: "dark", canvas: "#1c2128", accent: "#d29922" };
+  const canvas = rgb(resolved("acme-slate", slate).dark.canvas);
+  await dlg.getByRole("textbox", { name: "Or paste a theme" }).fill(JSON.stringify(slate));
+  await expect(body(page)).toHaveCSS("background-color", canvas);
+  await dlg.getByRole("button", { name: "Customize Linen" }).click();
+  await dlg.getByRole("dialog", { name: "Customize Linen" }).getByRole("button", { name: "Save" }).click();
+  await expect(dlg.getByRole("status").filter({ hasText: "Theme: Linen copy, saved to your themes." })).toBeVisible();
+  await expect(dlg.getByRole("heading", { name: "Preview" })).toBeVisible();
+  await expect(body(page)).toHaveCSS("background-color", canvas);
+});
