@@ -170,6 +170,33 @@ describe("ThemeImport from a file or paste", () => {
   );
 
   it(
+    "asks before replacing a theme that Undo could not save back",
+    async () => {
+      const user = userEvent.setup();
+      const muddy: StoredTheme = { ...MINE, file: { ...MINE.file, colors: { text: "#121a22" } } };
+      const { client, saves } = fakeThemes([muddy]);
+      mount(client);
+      await waitFor(() => expect(client.list).toHaveBeenCalled());
+      fireEvent.change(screen.getByLabelText("Or paste a theme"), { target: { value: DRACULA } });
+      await user.click(await screen.findByRole("button", { name: "Replace and apply" }));
+      expect(screen.getByRole("alert")).toHaveTextContent("The saved Dracula no longer passes the board's checks, so Undo cannot bring it back after you replace it.");
+      expect(screen.getByRole("button", { name: "Keep it" })).toHaveFocus();
+      expect(screen.queryByRole("button", { name: "Keep both and apply" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Keep it" }));
+      expect(screen.getByRole("button", { name: "Replace and apply" })).toHaveFocus();
+      expect(saves).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Replace and apply" }));
+      await user.click(screen.getByRole("button", { name: "Replace for good" }));
+      await screen.findByText("Theme: Dracula.");
+      expect(saves).toHaveLength(1);
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await screen.findByText("Restored the previous theme.");
+      expect(saves).toHaveLength(1);
+    },
+    TIMEOUT,
+  );
+
+  it(
     "reloads the library and saves nothing when another browser saved the same theme first",
     async () => {
       const user = userEvent.setup();
