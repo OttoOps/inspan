@@ -527,6 +527,7 @@ test("keeps a wrapped tooltip above the button in a short pane when it just fits
 });
 
 const READABLE = 95;
+const READABLE_ANSWER = 96;
 const narrowClipped = (tile: Locator) =>
   tile.locator(".nc-opts > .nc-answer:visible").evaluateAll((els, min) => els.filter((el) => {
     const text = el.querySelector(".nc-opt-text")!;
@@ -858,15 +859,20 @@ test.describe("answers that overflow the row", () => {
   });
 
   test("counts the +N chip's width the first time answers overflow", async ({ page }) => {
+    await page.clock.setFixedTime("2026-12-10T12:00:00Z");
     await choiceGate(page);
     await slot(page, 650);
     await expect(chip(page)).toBeHidden();
-    const at = await c0(page).evaluate((el) => {
+    const at = await c0(page).evaluate((el, floor) => {
       const w = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().width;
-      const [a, b] = [...el.querySelectorAll(".nc-opts > .nc-answer")].map((x) => x.getBoundingClientRect().width);
-      return { act: w(".nc-act"), tail: w(".nc-tail"), two: a! + 8 + b! };
-    });
-    await slot(page, Math.round(650 - at.act + at.two + 10 + 8 + at.tail));
+      const [a, b] = [...el.querySelectorAll(".nc-opts > .nc-answer")].map((x) => Math.min(x.getBoundingClientRect().width, floor));
+      const chip = el.querySelector<HTMLElement>(".nc-plus")!;
+      chip.hidden = false;
+      const plus = chip.getBoundingClientRect().width;
+      chip.hidden = true;
+      return { act: w(".nc-act"), tail: w(".nc-tail"), two: a! + 8 + b!, plus };
+    }, READABLE_ANSWER);
+    await slot(page, Math.ceil(650 - at.act + at.two + 8 + at.plus + 2 + 8 + at.tail));
     await expect(chip(page)).toBeVisible();
     await expect(chip(page)).toHaveText("+1");
     await expect(c0(page).locator(".nc-opts > .nc-answer:visible")).toHaveCount(2);
