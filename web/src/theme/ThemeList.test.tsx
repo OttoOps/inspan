@@ -957,6 +957,28 @@ describe("ThemeList packs", () => {
     expect(lit()).toBe(before);
   });
 
+  it("leaves the caret keys to a search box holding only spaces", async () => {
+    const { user } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    const search = screen.getByRole("combobox", { name: "Search themes" });
+    await user.type(search, "  ");
+    fireEvent.keyDown(search, { key: "ArrowLeft" });
+    expect(screen.getAllByRole("option").find((o) => o.dataset.packKey)).toHaveAttribute("data-theme-key", "theme:catppuccin-mocha");
+  });
+
+  it("moves to the next palette from a button outside the list, then applies it from its option", async () => {
+    const { user, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    await user.click(screen.getByRole("button", { name: `Show the next palette of ${LABEL}: Catppuccin Latte` }));
+    const option = screen.getAllByRole("option").find((o) => o.dataset.packKey)!;
+    expect(option).toHaveAttribute("data-theme-key", "theme:catppuccin-latte");
+    expect(screen.getByRole("button", { name: `Show the next palette of ${LABEL}: Catppuccin Frappé` })).toBeInTheDocument();
+    await user.click(option);
+    await waitFor(() => expect(picks).toEqual([{ theme: "catppuccin-latte" }]));
+  });
+
   it("switches the mode the whole pack holds when a search hides its other palettes", async () => {
     const { user, picks } = setup({ light: "linen", dark: "catppuccin-mocha" }, true, PACK);
     await screen.findByRole("list", { name: "Your themes" });
