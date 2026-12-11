@@ -418,23 +418,21 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
             {expanded ? "Done" : "Manage"}
           </button>
         </span>
-        {group.variants.length > 1 ? (
-          <span className="tl-variants" role="group" aria-label={`Switch ${packName(group)} palette${as === "both" ? "" : ` for ${as} mode`}`}>
-            {group.variants.map((v, i) => (
-              <button
-                key={v.key}
-                type="button"
-                className="tl-variant"
-                aria-label={v.name}
-                aria-pressed={v.key === pressed?.key}
-                aria-disabled={busy || undefined}
-                onClick={() => (busy || isApplied(active, v.key, as) ? undefined : void apply(v, as))}
-              >
-                {short[i]}
-              </button>
-            ))}
-          </span>
-        ) : null}
+        <span className="tl-variants" role="group" aria-label={`Switch ${packName(group)} palette${as === "both" ? "" : ` for ${as} mode`}`}>
+          {group.variants.map((v, i) => (
+            <button
+              key={v.key}
+              type="button"
+              className="tl-variant"
+              aria-label={v.name}
+              aria-pressed={v.key === pressed?.key}
+              aria-disabled={busy || undefined}
+              onClick={() => (busy || isApplied(active, v.key, as) ? undefined : void apply(v, as))}
+            >
+              {short[i]}
+            </button>
+          ))}
+        </span>
         {expanded ? (
           <div id={subId} className="tl-sub">
             <ul className="tl-list" aria-label={`Saved palettes of ${packName(group)}`}>

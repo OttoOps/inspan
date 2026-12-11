@@ -837,6 +837,17 @@ describe("ThemeList packs", () => {
     expect(picks).toEqual([{ theme: "catppuccin-latte" }, { theme: "catppuccin-frappe" }]);
   });
 
+  it("keeps a palette button on a pack with one saved palette", async () => {
+    const { user, picks } = setup({ light: "quay-night", dark: "quay-night" }, false, [NIGHT, MOCHA]);
+    await screen.findByRole("list", { name: "Your themes" });
+    const chip = within(switcher()).getByRole("button", { name: "Catppuccin Mocha" });
+    expect(chip).toHaveTextContent("Catppuccin Mocha");
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    await user.click(chip);
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current: Catppuccin Mocha"));
+    expect(picks).toEqual([{ theme: "catppuccin-mocha" }]);
+  });
+
   it("switches only the mode the pack holds, and the mode Apply to names", async () => {
     const { user, picks } = setup({ light: "linen", dark: "catppuccin-mocha" }, false, PACK);
     await screen.findByRole("list", { name: "Your themes" });
