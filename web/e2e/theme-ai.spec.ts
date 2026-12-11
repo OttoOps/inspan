@@ -41,15 +41,13 @@ async function typeRequest(page: Page, text: string) {
   await page.keyboard.press("Enter");
 }
 
-test("customizes with AI from the picker in four steps, or three with the picker open", async ({ page }) => {
+test("customizes with AI from Shift+D in three steps, or two with Describe a change open and focused", async ({ page }) => {
   const { themes, csp } = await openBoard(page);
   themes.agent = warmer;
   const steps = new Steps();
-  await steps.take(() => page.keyboard.press("Shift+T"));
+  await steps.take(() => page.keyboard.press("Shift+D"));
   const dialog = page.getByRole("dialog", { name: "Themes" });
   await expect(dialog).toBeVisible();
-  await expect(describeInput(page)).not.toBeFocused();
-  await steps.take(() => describeInput(page).click());
   await steps.take(() => typeRequest(page, "warmer"));
   const box = dialog.getByRole("region", { name: "Describe a change" });
   await expect(box.getByRole("status")).toContainText("“warmer”");
@@ -66,17 +64,16 @@ test("customizes with AI from the picker in four steps, or three with the picker
   expect(themes.proposals.size).toBe(0);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
   await expect(body(page)).toHaveCSS("background-color", rgb(resolved(id, themes.library.get(id)).dark.canvas));
-  steps.measure("customizeWithAiFromScratch", 4);
+  steps.measure("customizeWithAiFromScratch", 3);
   const toast = page.getByRole("status").filter({ hasText: "Theme: Dispatch Warm." });
   await expect(toast).toBeVisible();
   await toast.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Restored the previous theme.")).toBeVisible();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
 
-  await page.keyboard.press("Shift+T");
+  await page.keyboard.press("Shift+D");
   await expect(dialog).toBeVisible();
   const open = new Steps();
-  await open.take(() => describeInput(page).click());
   await open.take(() => typeRequest(page, "warmer again"));
   await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
   const second = [...themes.proposals.keys()][0]!;
@@ -84,7 +81,7 @@ test("customizes with AI from the picker in four steps, or three with the picker
   await expect(dialog).toBeHidden();
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", second);
   await expect(body(page)).toHaveCSS("background-color", rgb(resolved(second, themes.library.get(second)).dark.canvas));
-  open.measure("customizeWithAiInPlace", 3);
+  open.measure("customizeWithAiInPlace", 2);
   expect(themes.picks).toHaveLength(3);
   expect(await csp()).toEqual([]);
 });

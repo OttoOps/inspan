@@ -239,7 +239,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
   const inspector = useInspector();
   const [editingWanted, setEditing] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
-  const [themesOpen, setThemesOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState<boolean | "describe">(false);
   const canEdit = bucket !== "phone" && !auth && view === "dispatch";
   const editing = editingWanted && canEdit;
   const sidebar = prefs.skin === "workspace" && !auth && bucket !== "phone";
@@ -458,6 +458,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
       if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
       else if (e.key === "t") setPrefs({ theme: NEXT_THEME[prefs.theme] });
       else if (e.key === "T" && themes) setThemesOpen(true);
+      else if (e.shiftKey && e.key.toLowerCase() === "d" && themes) setThemesOpen("describe");
       else if (e.key === "?") setKeysOpen(true);
       else return;
       e.preventDefault();

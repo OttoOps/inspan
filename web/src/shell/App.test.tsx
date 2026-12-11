@@ -277,6 +277,31 @@ describe("App shell", () => {
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 
+  it("opens the theme picker from Shift+D with focus in Describe a change, whatever Caps Lock does, and Shift+T still opens it on the search box", async () => {
+    const user = userEvent.setup();
+    const themes: ThemeClient = {
+      list: vi.fn(async () => ({ version: 1, defaultTheme: "dispatch", maxThemes: 50, builtins: [], themes: [], pick: null, active: { light: null, dark: null }, rev: null, discarded: [] })),
+      save: vi.fn(),
+      remove: vi.fn(),
+      pick: vi.fn(),
+      describe: vi.fn(),
+    };
+    renderApp(undefined, { themes });
+    await user.keyboard("{Shift>}D{/Shift}");
+    const dialog = screen.getByRole("dialog", { name: "Themes" });
+    expect(within(dialog).getByRole("textbox", { name: "Describe a change" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Themes" })).toHaveFocus();
+    await user.keyboard("{Shift>}T{/Shift}");
+    expect(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("combobox", { name: "Search themes" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    fireEvent.keyDown(document.body, { key: "D" });
+    expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "d", shiftKey: true });
+    expect(within(screen.getByRole("dialog", { name: "Themes" })).getByRole("textbox", { name: "Describe a change" })).toHaveFocus();
+  });
+
   it("opens the theme picker from Settings and keeps the mode in step with t", async () => {
     const user = userEvent.setup();
     const themes: ThemeClient = {

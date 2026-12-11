@@ -28,7 +28,7 @@ export interface TopBarProps {
   settingsOpen?: boolean;
   themes?: ThemeClient;
   themeLibrary?: ThemeLibrary;
-  themesOpen?: boolean;
+  themesOpen?: boolean | "describe";
   onThemesOpen?: (open: boolean) => void;
   onThemesImport?: (from: HTMLElement | null) => void;
   children?: ReactNode;
@@ -84,7 +84,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} library={themeLibrary} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
+        {themes && onThemesOpen ? <ThemePicker themes={themes} library={themeLibrary} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen !== false} focusDescribe={themesOpen === "describe"} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}

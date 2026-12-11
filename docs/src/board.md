@@ -666,8 +666,10 @@ does for any theme, and you can export or delete a draft like any theme you
 saved.
 
 **Describe a change**, under the list in the picker and under the fields in
-the editor, asks an agent for a theme. Type what you want, such as "warmer" or
-"more contrast", and press Enter. The board sends your words and a theme file
+the editor, asks an agent for a theme. `Shift+D` opens the picker with this
+box focused, on a phone too, and focuses the open request instead when one is
+waiting.
+Type what you want, such as "warmer" or "more contrast", and press Enter. The board sends your words and a theme file
 to the agent that answers the [Ask box](#settings), with the same launch and
 model setting. From the picker it sends the highlighted theme's file, or the
 current theme's when the search matches nothing, and from the editor the file
@@ -743,7 +745,8 @@ fit.
 
 Single-key shortcuts work while no field has focus and no modifier key other
 than Shift is held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t`
-switches the mode, `Shift+T` opens the theme picker, `1` to `4` open Dispatch, New Issues, Queue &
+switches the mode, `Shift+T` opens the theme picker, `Shift+D` opens it
+with Describe a change focused, `1` to `4` open Dispatch, New Issues, Queue &
 Graph and Activity, `g` then `d`, `t`, `p`, `n`, `q` or `a` goes to Needs you,
 Issues in progress, PRs in progress, New Issues, Queue & Graph or Activity, `g`
 then `i`, `s` or `r` groups Issues in progress by Initiative, State or Repo, `j`
