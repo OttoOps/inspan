@@ -5,6 +5,7 @@ import { useOptionalComposer } from "../launch/ComposerProvider";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
 import type { ThemeClient } from "../api/themes";
+import type { ThemeLibrary } from "../theme/library";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
 import { ThemePicker } from "../theme/ThemePicker";
 import { BrandMark } from "./Brand";
@@ -26,13 +27,14 @@ export interface TopBarProps {
   onSettings?: (from: HTMLElement) => void;
   settingsOpen?: boolean;
   themes?: ThemeClient;
+  themeLibrary?: ThemeLibrary;
   themesOpen?: boolean;
   onThemesOpen?: (open: boolean) => void;
   onThemesImport?: (from: HTMLElement | null) => void;
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themeLibrary, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
   const theme = THEME_WORD[prefs.theme];
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
@@ -82,7 +84,7 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <DriftButton />
         <NotifyButton />
         <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
+        {themes && onThemesOpen ? <ThemePicker themes={themes} library={themeLibrary} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
         <IconButton
           icon={THEME_ICON[prefs.theme]}
           label={`Theme: ${theme}`}
