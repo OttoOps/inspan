@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.70.0](https://github.com/OttoOps/inspan/compare/v0.69.0...v0.70.0) - 2026-12-11
+
+### Added
+
+- *(web)* order theme picks and show refusals
+- *(themes)* refuse theme picks older than the board's
+- *(theme)* open Describe a change from Shift+D
+- *(web)* select hex color fields whole on focus
+- *(wf)* warn on gate answers over 24 chars
+
+### Fixed
+
+- *(web)* clear older load errors on recovery
+- *(web)* drop errors of overtaken library loads
+- *(web)* order library loads with recovery reads
+- *(theme)* say why an early ask did not send
+
+### Other
+
+- record the AI Apply click as an exception
+- *(web)* type over a new override unselected
+- count five steps for a hand edit
+- *(skills)* keep gate answers to 1-3 words
+
 ## [0.69.0](https://github.com/OttoOps/inspan/compare/v0.68.0...v0.69.0) - 2026-12-11
 
 ### Added
