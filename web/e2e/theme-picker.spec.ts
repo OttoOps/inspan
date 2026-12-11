@@ -164,7 +164,7 @@ async function anotherBrowser(browser: Browser, page: Page, themes: FakeThemes, 
   return { other, context };
 }
 
-test("follows the system in two steps from Dark and one from Light, and t and the picker stay in step", async ({ page }) => {
+test("follows the system in one step from Dark and two from Light, and t and the picker stay in step", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await openBoard(page, null);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -180,30 +180,34 @@ test("follows the system in two steps from Dark and one from Light, and t and th
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await page.keyboard.press("t");
+  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("light");
+  await page.keyboard.press("t");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.keyboard.press("Shift+T");
   await expect(page.getByRole("dialog", { name: "Themes" }).getByRole("group", { name: "Mode" }).getByRole("radio", { name: "Dark" })).toBeChecked();
   await page.keyboard.press("Escape");
 
-  await page.emulateMedia({ colorScheme: "light" });
-  const cycle = new Steps();
-  await cycle.take(() => page.keyboard.press("t"));
+  const fromDark = new Steps();
+  await fromDark.take(() => page.keyboard.press("t"));
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await page.emulateMedia({ colorScheme: "dark" });
-  await cycle.take(() => page.keyboard.press("t"));
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
-  cycle.measure("followSystemFromDark", 2);
+  fromDark.atOrUnderT3("followSystemFromDark", 1);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
-  await page.keyboard.press("t");
   await page.keyboard.press("t");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("light");
+  await page.emulateMedia({ colorScheme: "light" });
   const fromLight = new Steps();
   await fromLight.take(() => page.keyboard.press("t"));
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await fromLight.take(() => page.keyboard.press("t"));
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
-  fromLight.atOrUnderT3("followSystemFromLight", 1);
+  fromLight.atOrUnderT3("followSystemFromLight", 2);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
 test("picks a light theme alone, keeps it after a reload, and shows it in another browser", async ({ page, browser }) => {
@@ -235,6 +239,7 @@ test("picks a light theme alone, keeps it after a reload, and shows it in anothe
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
   await page.locator("body").evaluate((b) => b.focus());
   await page.keyboard.press("t");
+  await page.keyboard.press("t");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().light.canvas));
   await openPicker(page);
@@ -246,6 +251,7 @@ test("picks a light theme alone, keeps it after a reload, and shows it in anothe
   await expect(other.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(body(other)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
   await other.locator("body").evaluate((b) => b.focus());
+  await other.keyboard.press("t");
   await other.keyboard.press("t");
   await expect(body(other)).toHaveCSS("background-color", rgb(quayTheme().light.canvas));
   await context.close();

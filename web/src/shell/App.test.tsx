@@ -93,9 +93,10 @@ describe("App shell", () => {
     const user = userEvent.setup();
     renderApp();
     const root = document.documentElement;
-    await user.click(screen.getByRole("button", { name: "Theme: Dark. Switch to Light" }));
+    await user.click(screen.getByRole("button", { name: "Theme: Dark. Switch to System" }));
+    await user.click(screen.getByRole("button", { name: "Theme: System. Switch to Light" }));
     expect(root.dataset.theme).toBe("light");
-    expect(screen.getByRole("button", { name: "Theme: Light. Switch to System" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Theme: Light. Switch to Dark" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Compact rows" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Layout:/ })).not.toBeInTheDocument();
   });
@@ -237,7 +238,7 @@ describe("App shell", () => {
     const user = userEvent.setup();
     renderApp();
     const root = document.documentElement;
-    await user.keyboard("t");
+    await user.keyboard("tt");
     expect(root.dataset.theme).toBe("light");
     await user.keyboard("d");
     expect(root.hasAttribute("data-density")).toBe(false);
@@ -273,6 +274,8 @@ describe("App shell", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Themes" })).toBeNull();
     expect(screen.getByRole("button", { name: "Themes" })).toHaveFocus();
+    await user.keyboard("t");
+    expect(screen.getByRole("button", { name: "Theme: System. Switch to Light" })).toBeInTheDocument();
     await user.keyboard("t");
     expect(document.documentElement.dataset.theme).toBe("light");
   });
@@ -325,9 +328,9 @@ describe("App shell", () => {
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Themes" })).toHaveFocus();
     await user.keyboard("t");
-    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.theme).toBe("light");
     await user.keyboard("{Shift>}T{/Shift}");
-    expect(within(screen.getByRole("group", { name: "Mode" })).getByRole("radio", { name: "Dark" })).toBeChecked();
+    expect(within(screen.getByRole("group", { name: "Mode" })).getByRole("radio", { name: "Light" })).toBeChecked();
   });
 
   it("lists the shortcuts in a dialog that ? opens and Escape closes", async () => {
@@ -722,7 +725,7 @@ describe("shell parity with the full board", () => {
     await act(async () => sources.last().emit("state", boardState()));
     const said = () => document.querySelector('.app > p[role="status"]')?.textContent;
     await user.keyboard("t");
-    expect(said()).toBe("Theme: Light.");
+    expect(said()).toBe("Theme: System.");
     await user.click(screen.getByRole("button", { name: "Show text labels" }));
     expect(said()).toBe("Text labels shown.");
     await user.click(screen.getByRole("button", { name: "Settings" }));

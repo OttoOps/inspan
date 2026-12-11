@@ -320,7 +320,7 @@ test.describe("icon toolbar", () => {
     await page.keyboard.press("Tab");
     await expect(theme).toBeFocused();
     await page.keyboard.press("t");
-    const tip = page.locator(".top .icon-btn-tip", { hasText: "Theme: Light" });
+    const tip = page.locator(".top .icon-btn-tip", { hasText: "Theme: System" });
     await expect(tip).toBeVisible();
     const t = (await tip.boundingBox())!;
     expect(t.x + t.width).toBeLessThanOrEqual(1280);
