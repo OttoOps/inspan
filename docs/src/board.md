@@ -1236,7 +1236,11 @@ board kept its own color for. Nothing is saved until **Save and apply**. When
 the library already holds a theme of the same name, ignoring case, the preview
 says so and offers **Replace and apply**, which saves over that theme, and
 **Keep both and apply**, which saves this one as the next free name, such as
-"Dracula 2". Renaming it to a free name brings back **Save and apply**. An
+"Dracula 2". When the theme in the library no longer passes the board's
+checks, Undo could not save it back, so **Replace and apply** first asks you to
+choose **Keep it** or **Replace for good**, with Keep it focused, and the Undo
+after a replace like that only restores the previous pick. Renaming it to a
+free name brings back **Save and apply**. An
 import that cannot pass the board's checks lists each problem by the source
 field it came from, such as `colors["editor.background"]`, and saves nothing.
 

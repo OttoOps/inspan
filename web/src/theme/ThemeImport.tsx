@@ -7,7 +7,7 @@ import { isApiError } from "../api/errors";
 import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { FORMAT_WORD, keepBoth, openVsxError, preparePalettes, prepare, problemLine, replaceInto, tooBig, type Candidate, type ImportSource, type Palette } from "./import/flow";
 import type { ImportFormat } from "./import";
-import { errorText, ThemeLibrary } from "./library";
+import { errorText, restorable, ThemeLibrary } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
 import { undoChoice } from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
@@ -98,6 +98,10 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const replaceRef = useRef<HTMLButtonElement>(null);
+  const askBack = useRef(false);
   const search = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultHead = useRef<HTMLHeadingElement>(null);
@@ -227,7 +231,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         }
         setPaste("");
         show(null);
-        const restore = replacing ? { id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version } : null;
+        const restore = replacing && restorable(replacing.id, replacing.file) ? { id: replacing.id, name: replacing.name, file: replacing.file, version: saved.theme.version } : null;
         await apply(saved, chosen.theme, restore);
       } finally {
         if (alive.current) setBusy(false);
@@ -236,8 +240,13 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
     [themes, store, apply, load, say, show, repaint],
   );
 
-  const commit = (how: "save" | "replace" | "keep") => {
+  const commit = (how: "save" | "replace" | "keep", sure = false) => {
     if (!candidate || busy || library === null) return;
+    if (how === "replace" && candidate.clash && !sure && !restorable(candidate.clash.id, candidate.clash.file)) {
+      setAsking(candidate.clash.id);
+      return;
+    }
+    setAsking(null);
     const next = how === "replace" ? replaceInto(candidate) : how === "keep" ? keepBoth(candidate, library) : { ok: true as const, candidate };
     if (!next.ok) {
       say(`Could not save ${candidate.file.name}: ${next.problems.map(problemLine).join("; ")}`, null, true);
@@ -399,7 +408,15 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
   };
 
   const clashing = candidate?.clash ?? null;
+  const confirming = clashing !== null && asking === clashing.id && !restorable(clashing.id, clashing.file);
   const ready = library !== null && !busy && !loadError;
+  useLayoutEffect(() => {
+    if (confirming) keepRef.current?.focus();
+    else if (askBack.current) {
+      askBack.current = false;
+      replaceRef.current?.focus();
+    }
+  }, [confirming]);
   const headId = `${uid}-result`;
 
   const resultView = () => {
@@ -507,10 +524,33 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         ) : library === null ? (
           <p className="meta">Loading your themes…</p>
         ) : null}
+        {confirming ? (
+          <div className="ti-confirm" role="group" aria-label={`Replace ${clashing.name} for good?`}>
+            <p className="ti-warn" role="alert">
+              The saved {clashing.name} no longer passes the board's checks, so Undo cannot bring it back after you replace it. Export it from Settings &gt; Themes first to keep a copy.
+            </p>
+            <div className="ti-acts">
+              <button
+                type="button"
+                ref={keepRef}
+                className="pbtn"
+                onClick={() => {
+                  askBack.current = true;
+                  setAsking(null);
+                }}
+              >
+                Keep it
+              </button>
+              <button type="button" className="pbtn conf-go" disabled={!ready || !candidate} onClick={() => commit("replace", true)}>
+                Replace for good
+              </button>
+            </div>
+          </div>
+        ) : null}
         <div className="ti-acts">
-          {clashing ? (
+          {confirming ? null : clashing ? (
             <>
-              <button type="button" className="pbtn conf-go" disabled={!ready || !candidate} onClick={() => commit("replace")}>
+              <button type="button" ref={replaceRef} className="pbtn conf-go" disabled={!ready || !candidate} onClick={() => commit("replace")}>
                 Replace and apply
               </button>
               <button type="button" className="pbtn" disabled={!ready || !candidate} onClick={() => commit("keep")}>

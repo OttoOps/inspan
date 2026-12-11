@@ -16,6 +16,8 @@
 .ti-problems { margin: 0; padding-left: 18px; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .ti-result.is-fail .ti-problems { color: var(--red-text); }
 .ti-clash { margin: 0; font-size: 13px; line-height: 18px; color: var(--fg); }
+.ti-confirm { display: grid; gap: 6px; }
+.ti-warn { margin: 0; color: var(--red-text); font-size: 12.5px; line-height: 17px; }
 .ti-notes summary { cursor: pointer; color: var(--fg-2); font-size: 13px; }
 .ti-acts { display: flex; flex-wrap: wrap; gap: var(--sp-sm); }
 .ti-acts .pbtn:disabled, .ti .pbtn:disabled { opacity: 0.55; cursor: not-allowed; }
