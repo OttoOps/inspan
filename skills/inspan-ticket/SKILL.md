@@ -120,7 +120,7 @@ workers, PRs, issues, cards and commits as
 parent (the board or an overseer), three more rules hold:
 
 - While an action line waits on the user, send it up with
-  `wf.send({ kind: "gate", gate: "<phase>", body: "<action line>", options })`,
+  `wf.send({ kind: "gate", gate: "<phase>", body: "<action line and answer lines>", options })`,
   which opens the gate on the parent link, and `wf.gate({ clear: true })`
   once the user acts. For delivery gates, keep `gate: "merge"` for the
   builtin merge stage (the reconcile relies on it) and use
@@ -129,10 +129,14 @@ parent (the board or an overseer), three more rules hold:
   `["merge, deploy and verify", "merge and deploy", "merge"]` or
   `["deploy", "skip deploy"]`. Without `options`, the board makes a button
   of each quoted answer after `reply` on the action line. When the send
-  comes back with a `warning`, the card has no buttons: send it again with
-  `options`.
-- Send each action line up as one line, with no steps, commands or logs.
-  The detail stays in this thread, where the user opens it from the
+  comes back with a `warning` that the card has no reply buttons, send it
+  again with `options`. One that names an answer over 24 characters means
+  the answer is too long for its button: next time, keep it to 1-3 words
+  and put the rest in its `- "<answer>": <consequence>` line
+  ([gate bodies](../inspan-workflow/gate-bodies.md#rules)).
+- Send each action line up as one line, followed only by one
+  `- "<answer>": <consequence>` line per answer, with no steps, commands or
+  logs. The detail stays in this thread, where the user opens it from the
   overseer's waiting list.
 - The user may answer here, on the board, or through the overseer. A
   `reply` from the parent that relays the user's answer is the user's word,

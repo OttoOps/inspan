@@ -109,7 +109,14 @@ no ticket message lands in any model's context.
   the first `reply`, `answer` or `say` on each `**ACTION NEEDED:**` line,
   and a body with no action line gets one button per `reply "X"` anywhere
   in it. A send that opens a card returns its buttons as `options`, and a gate with
-  none also returns a `warning`: send it again with `options`.
+  none also returns a `warning`: send it again with `options`. Keep each
+  answer to 1-3 words: a send with an answer over 24 characters still goes
+  through, and returns a `warning` naming it. Move its explanation into the
+  body's `- "<answer>": <consequence>` line
+  ([gate bodies](gate-bodies.md#rules)). On merge and `delivery:<id>`
+  gates, an answer shaped like a delivery answer never gets it: stage ids
+  joined by commas and "and", such as `"merge, deploy and publish"`, or
+  `"skip <id>"`. The check goes by that shape, not by the configured stages.
 - **Answers.** The user clicks a card's button or types an answer, or
   answers in a thread with `wf.answer("a3", "merge")`; the ticket gets one
   `[inspan reply]` and the card resolves. A ticket's own handoff, a cleared

@@ -190,7 +190,9 @@ For example:
 - When the user answers by replying, quote each answer they can give after
   `reply`, `answer` or `say` on the action line, as in the example. The
   board turns each such quoted answer into a button, up to 8, and drops any
-  answer over 60 characters. Quoted text elsewhere in a message with an
+  answer over 60 characters. Keep each answer to 1-3 words, and say what it
+  does in the body's `- "<answer>": <consequence>` line
+  ([gate bodies](gate-bodies.md#rules)). Quoted text elsewhere in a message with an
   action line makes no button. Keep file and branch names out of quotes on
   that line, or they become buttons too.
 - Context, timings, and evidence come after the action lines. In a gate or
