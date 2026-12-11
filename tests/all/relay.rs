@@ -119,6 +119,97 @@ async fn a_blocker_on_hold_reaches_the_worker_without_a_ticket_turn() {
 }
 
 #[tokio::test]
+async fn a_blocker_with_no_ask_is_refused_and_nothing_reaches_the_board() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    let evidence = "check (ubuntu-latest) fails on pools::the_default_claude_instance on #946 and on main.";
+    let out =
+        h.exec_as(WORKER, &format!("async () => wf.send({{ kind: 'blocker', body: {} }})", json!(evidence))).await;
+    let err = err_text(&out);
+    assert!(err.contains("a blocker needs an ask"), "{err}");
+    assert!(err.contains("**ACTION NEEDED:**"), "{err}");
+    assert!(open_cards(&h).is_empty());
+    assert!(h.sent().is_empty());
+    assert_eq!(gate_of(&h, WORKER), None);
+    let r = h.wf(WORKER, "send", json!({"kind": "blocker", "body": BLOCKED})).await;
+    assert_eq!(open_cards(&h)[0].get("ask"), None, "{r}");
+    assert_eq!(
+        h.wf_err(WORKER, "send", json!({"kind": "gate", "ask": "Merge?", "body": "x"})).await,
+        "wf.send: ask applies only to kind blocker"
+    );
+    for bad in ["", "Fix main first?\nOr merge?", "**ACTION NEEDED:** fix main?"] {
+        let err = h.wf_err(WORKER, "send", json!({"kind": "blocker", "ask": bad, "body": evidence})).await;
+        assert!(err.starts_with("wf.send: ask "), "{bad:?}: {err}");
+    }
+    let empty_first = "**ACTION NEEDED:**\nlater: **ACTION NEEDED:** sign in";
+    let err = h.wf_err(WORKER, "send", json!({"kind": "blocker", "body": empty_first})).await;
+    assert!(err.contains("a blocker needs an ask"), "{err}");
+    let long = "x".repeat(301);
+    assert!(h.wf_err(WORKER, "send", json!({"kind": "blocker", "ask": long})).await.contains("over 300 characters"));
+}
+
+#[tokio::test]
+async fn a_blocker_ask_leads_its_card_and_its_options_are_the_buttons() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    let ask = "Fix main's red pools test first, or merge #946 past the failing check?";
+    let evidence = "check (ubuntu-latest) fails on pools::the_default_claude_instance on #946 and on main.";
+    let r = result(
+        &h.exec_as(
+            WORKER,
+            &format!(
+                "async () => wf.send({{ kind: 'blocker', ask: {}, body: {}, options: ['fix main first', 'skip the check'] }})",
+                json!(ask),
+                json!(evidence)
+            ),
+        )
+        .await,
+    );
+    assert_eq!(r["delivery"], "board");
+    assert_eq!(r["options"], json!(["fix main first", "skip the check"]));
+    let card = open_cards(&h).remove(0);
+    assert_eq!(card["kind"], "blocker");
+    assert_eq!(card["text"], ask);
+    assert_eq!(card["ask"], ask);
+    assert_eq!(card["options"], json!(["fix main first", "skip the check"]));
+    let shown = result(&h.exec_as(TICKET, &format!("async () => wf.show({})", json!(r["handle"]))).await);
+    assert_eq!(shown["body"], format!("**ACTION NEEDED:** {ask}\n\n{evidence}"));
+    let id = card["id"].as_str().unwrap();
+    h.app.wf.answer(id, "fix main first").await.unwrap();
+    let worker = to(&h, WORKER);
+    assert!(worker[0].contains(&format!("The user says \"fix main first\" about {id}: {ask}")), "{}", worker[0]);
+}
+
+#[tokio::test]
+async fn a_blocker_ask_to_a_thread_parent_opens_the_message() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": "mcp:boss", "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let evidence = "\n    raise TokenExpired()\n";
+    let r =
+        h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "Sign in again, or stop here?", "body": evidence})).await;
+    let msg = &to(&h, TICKET)[0];
+    let body = msg.split_once('\n').unwrap().1;
+    assert!(body.starts_with("**ACTION NEEDED:** Sign in again, or stop here?\n\n    raise"), "{msg}");
+    let shown = result(&h.exec_as(TICKET, &format!("async () => wf.show({})", r["handle"])).await);
+    assert_eq!(shown["body"], "**ACTION NEEDED:** Sign in again, or stop here?\n\n    raise TokenExpired()\n");
+}
+
+#[tokio::test]
+async fn a_small_body_cap_never_cuts_the_blocker_ask() {
+    let config = Config::from_value(json!({"roles": {"ticket": {"children": {"worker": {"bodyCap": 200}}}}})).unwrap();
+    let h = H::build(Vec::new(), config);
+    h.wf(TICKET, "join", json!({"parent": "mcp:boss", "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let ask = format!("{}, or stop here?", "Sign in again ".repeat(20).trim_end());
+    assert!(ask.chars().count() > 200 && ask.chars().count() <= 300);
+    h.wf(WORKER, "send", json!({"kind": "blocker", "ask": ask, "body": "y".repeat(1000)})).await;
+    let msg = &to(&h, TICKET)[0];
+    assert!(msg.contains(&format!("**ACTION NEEDED:** {ask}")), "{msg}");
+    assert!(msg.contains("more chars; full: wf.show("), "{msg}");
+}
+
+#[tokio::test]
 async fn a_free_text_answer_goes_to_the_ticket_with_the_relay_in_its_digest() {
     let h = H::new();
     board_ticket_with_worker(&h).await;

@@ -9,8 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::board::{
-    BOARD, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, checked_identity, checked_options, identity_args,
-    reply_options,
+    BOARD, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, checked_ask, checked_identity, checked_options,
+    has_action_line, identity_args, reply_options, with_ask,
 };
 use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
@@ -89,7 +89,10 @@ struct JoinArgs {
 #[serde(deny_unknown_fields)]
 pub(crate) struct SendArgs {
     pub(crate) kind: String,
+    #[serde(default)]
     pub(crate) body: String,
+    #[serde(default)]
+    pub(crate) ask: Option<String>,
     pub(crate) gate: Option<String>,
     pub(crate) wake: Option<bool>,
     pub(crate) options: Option<Vec<String>>,
@@ -378,6 +381,10 @@ pub(crate) const REPORTED_AGAIN: &str = "the ticket reported again";
 
 fn is_delivery_gate(g: &str) -> bool {
     g == "merge" || g.starts_with("delivery:")
+}
+
+fn ask_line(body: &str, asked: bool) -> usize {
+    if asked { body.lines().next().map_or(0, |l| l.chars().count()) } else { 0 }
 }
 
 fn relays(kind: &str, gate: Option<&str>) -> bool {
@@ -1244,9 +1251,25 @@ impl Wf {
         if !UP_KINDS.contains(&a.kind.as_str()) {
             bail!("wf.send: kind must be one of {}", UP_KINDS.join(", "));
         }
-        if a.body.trim().is_empty() {
+        let ask = match &a.ask {
+            Some(_) if a.kind != "blocker" => bail!("wf.send: ask applies only to kind blocker"),
+            Some(q) => Some(checked_ask(q)?),
+            None => None,
+        };
+        if a.kind == "blocker" && ask.is_none() && !has_action_line(&a.body) {
+            bail!(
+                "wf.send: a blocker needs an ask: pass ask, the decision as one short question with the choices named \
+                 (such as \"Fix main's red test first, or merge #946 past it?\"), with options for the answers and \
+                 the evidence in body; or open body with an **ACTION NEEDED:** line"
+            );
+        }
+        if ask.is_none() && a.body.trim().is_empty() {
             bail!("wf.send: empty body");
         }
+        let body = match &ask {
+            Some(q) => with_ask(q, &a.body),
+            None => a.body.clone(),
+        };
         let options = match &a.options {
             Some(_) if !OPTION_KINDS.contains(&a.kind.as_str()) => {
                 bail!("wf.send: options apply only to kinds {}", OPTION_KINDS.join(", "))
@@ -1283,7 +1306,7 @@ impl Wf {
         if a.kind == "gate" {
             let name = gate_name(a.gate.as_deref().unwrap_or("user"));
             ln.gate_pr = if ln.parent == BOARD && name == "merge" {
-                crate::reconcile::card_pr(&a.body, &self.config().forges).map(|p| (p.repo, p.number))
+                crate::reconcile::card_pr(&body, &self.config().forges).map(|p| (p.repo, p.number))
             } else {
                 None
             };
@@ -1291,7 +1314,7 @@ impl Wf {
             ln.gate_since = Some(now.clone());
             self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
-        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &a.body, &now)?;
+        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &body, &now)?;
         ln.last_up = now.clone();
         ln.nudges = 0;
         ln.escalated = false;
@@ -1322,7 +1345,7 @@ impl Wf {
             && relays(&a.kind, ln.gate.as_deref())
             && let Some(ticket) = self.store.link_get(&ln.parent)?.filter(|t| !t.closed && t.parent == BOARD)
         {
-            return self.relay_up(ln, ticket, &a.kind, &handle, &a.body, options);
+            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, ask.as_deref());
         }
         if closing {
             ln.closed = true;
@@ -1344,7 +1367,7 @@ impl Wf {
             if closing && !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
                 self.reach.hit(ReachPoint::OutboxHeldThenClosed);
             }
-            return self.board_receive(&ln, &a.kind, &handle, &a.body, options);
+            return self.board_receive(&ln, &a.kind, &handle, &body, options, ask.as_deref());
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -1355,7 +1378,7 @@ impl Wf {
         let text = format!(
             "{}\n{}",
             header(&a.kind, &ln.label, &handle, ln.gate.as_deref()),
-            capped(&a.body, &handle, policy.body_cap)
+            capped(&body, &handle, policy.body_cap.max(ask_line(&body, ask.is_some())))
         );
         if !closing {
             self.store.link_save(&ln)?;
@@ -1372,6 +1395,7 @@ impl Wf {
         Ok(out)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn relay_up(
         &self,
         mut ln: Link,
@@ -1380,6 +1404,7 @@ impl Wf {
         handle: &str,
         body: &str,
         options: Option<Vec<String>>,
+        ask: Option<&str>,
     ) -> Result<Value> {
         let now = self.now();
         let gate = ln.gate.clone().filter(|_| kind == "gate").unwrap_or_else(|| kind.to_string());
@@ -1397,6 +1422,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: Some(&worker),
+            ask,
             escalation: None,
         })?;
         let what = if kind == "gate" { format!("{} gate", worker.gate) } else { kind.to_string() };
@@ -2076,6 +2102,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
+                ask: None,
                 escalation: None,
             })?;
             return Ok(());

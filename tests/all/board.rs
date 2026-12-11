@@ -149,13 +149,15 @@ async fn a_gate_to_the_board_becomes_a_card_with_its_reply_buttons() {
 async fn blockers_and_reports_become_cards_and_events_only_feed() {
     let h = H::new();
     join_board(&h, TICKET, "widgets#41").await;
-    h.wf(TICKET, "send", json!({"kind": "blocker", "body": "Need an AWS SSO login"})).await;
+    h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "Need an AWS SSO login"})).await;
     h.wf(TICKET, "send", json!({"kind": "report", "body": "Worker 2 died twice"})).await;
     let r = h.wf(TICKET, "send", json!({"kind": "event", "body": "PR 1/2 merged", "wake": true})).await;
     assert_eq!(r["delivery"], "noted");
     h.wf(TICKET, "send", json!({"kind": "note", "body": "starting PR 2/2"})).await;
     let kinds: Vec<Value> = cards(&h).iter().map(|c| c["kind"].clone()).collect();
     assert_eq!(kinds, [json!("blocker"), json!("report")]);
+    assert_eq!(cards(&h)[0]["ask"], "Need an AWS SSO login");
+    assert_eq!(cards(&h)[0]["text"], "Need an AWS SSO login");
     let feed = h.wf(TICKET, "feed", json!({})).await;
     let heads: Vec<&str> = feed.as_array().unwrap().iter().map(|f| f["head"].as_str().unwrap()).collect();
     assert_eq!(heads, ["starting PR 2/2", "PR 1/2 merged"]);
@@ -170,8 +172,8 @@ async fn a_handoff_resolves_the_tickets_cards_and_marks_it_done() {
     join_board(&h, TICKET, "widgets#41").await;
     join_board(&h, WORKER, "widgets#42").await;
     h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
-    h.wf(TICKET, "send", json!({"kind": "blocker", "body": "stuck"})).await;
-    h.wf(WORKER, "send", json!({"kind": "blocker", "body": "other ticket"})).await;
+    h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "stuck"})).await;
+    h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "other ticket"})).await;
     let r = h.wf(TICKET, "send", json!({"kind": "handoff", "body": "merged and deployed"})).await;
     assert_eq!(r["closed"], true);
     let left = cards(&h);
@@ -216,7 +218,7 @@ async fn clearing_the_gate_in_the_ticket_resolves_its_gate_card() {
     let h = H::new();
     join_board(&h, TICKET, "widgets#41").await;
     h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
-    h.wf(TICKET, "send", json!({"kind": "blocker", "body": "also this"})).await;
+    h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "also this"})).await;
     h.wf(TICKET, "gate", json!({"clear": true})).await;
     let left = cards(&h);
     assert_eq!(left.len(), 1);
@@ -1114,7 +1116,7 @@ async fn posts_need_the_csrf_token_and_the_boards_own_origin() {
 async fn dismiss_resolves_without_messaging() {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
-    s.h.wf(TICKET, "send", json!({"kind": "blocker", "body": "stuck"})).await;
+    s.h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "stuck"})).await;
     let r = s.post("/api/cards/a1/dismiss", json!({}), Some(&s.csrf()), Some(&s.base)).await;
     assert_eq!(r.status(), 200);
     assert!(cards(&s.h).is_empty());
@@ -1153,7 +1155,7 @@ async fn a_cards_context_is_the_asking_threads_last_message_read_only() {
     join_board(&s.h, TICKET, "widgets#41").await;
     join_board(&s.h, "mcp:quiet", "widgets#42").await;
     s.h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
-    s.h.wf("mcp:quiet", "send", json!({"kind": "blocker", "body": "stuck"})).await;
+    s.h.wf("mcp:quiet", "send", json!({"kind": "blocker", "ask": "stuck"})).await;
     let checklist = "Windows signing checklist:\n- [ ] pick Azure Artifact Signing, an OV cert or SignPath\n- [ ] store the identity";
     s.h.fake.set_items(
         TICKET,
@@ -2556,7 +2558,7 @@ async fn a_board_send_reports_the_parsed_buttons() {
     let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
     assert_eq!(r["options"], json!(["merge", "merge and deploy"]));
     assert!(r.get("warning").is_none(), "{r}");
-    let r = h.wf(TICKET, "send", json!({"kind": "blocker", "body": "Need an AWS SSO login"})).await;
+    let r = h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "Need an AWS SSO login"})).await;
     assert_eq!(r["options"], json!([]));
     assert!(r.get("warning").is_none(), "a blocker needs no buttons: {r}");
 }

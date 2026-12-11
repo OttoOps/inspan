@@ -439,7 +439,7 @@ export interface GateParts {
   blocks: Block[];
 }
 
-export function gateParts(options: readonly string[], body: string): GateParts {
+export function gateParts(options: readonly string[], body: string, decide = true): GateParts {
   const keys = options.map(optKey);
   const want: Want = {
     exact: new Map(options.map((o, i) => [unquote(o), i])),
@@ -463,7 +463,7 @@ export function gateParts(options: readonly string[], body: string): GateParts {
     owner = -1;
     const l = b.t === "p" ? (b.lines[0] ?? []) : [];
     const f = l[0];
-    if (!ask && b.t === "p" && f?.t === "b" && /^decide:?$/i.test(mdPlain(f.kids).trim())) {
+    if (decide && !ask && b.t === "p" && f?.t === "b" && /^decide:?$/i.test(mdPlain(f.kids).trim())) {
       const r = l[1];
       ask = [r?.t === "text" ? [{ t: "text", s: r.s.replace(/^\s*:?\s*/, "") }, ...l.slice(2)] : l.slice(1), ...b.lines.slice(1)];
       continue;

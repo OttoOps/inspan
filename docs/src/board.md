@@ -1572,7 +1572,11 @@ out for a quick read:
   question when it names choices with "or", else the body's last question.
   A plain marker or question inside a fenced code block does not count.
   Only a body with none of these falls back to the card's text. The rows
-  replace the ask when every answer has a consequence.
+  replace the ask when every answer has a consequence. A blocker sent with
+  `ask` is the exception: **Your call** always shows that ask, a
+  `**Decide:**` line stays in **Details**, and for an oversized message the
+  plain-text **Details** leaves the ask line out
+  ([Blocker asks](#blocker-asks)).
 - An answer's consequence is a body bullet that starts with the quoted
   answer, as in `- "merge": ships #81 now`. Without one, the board takes the
   words after that answer on the action line.
@@ -1693,6 +1697,32 @@ the ticket open. Under `closeAfter: "all"`, each remaining `post-handoff`
 stage opens a `delivery:<id>` gate before the ticket closes.
 [ADR 0007](https://github.com/OttoOps/inspan/blob/main/docs/adr/0007-composable-delivery.md)
 records the composable delivery design.
+
+### Blocker asks
+
+A `blocker` leads with `ask`, the decision as one question with the choices
+named, and passes those choices as `options`:
+
+```js
+async () => wf.send({
+  kind: "blocker",
+  ask: "Fix main's red pools test first, or merge #946 past the failing check?",
+  options: ["fix main first", "merge past it"],
+  body: "check (ubuntu-latest) fails on `pools::the_default_claude_instance` on #946 and on main.",
+})
+```
+
+inspan stores the blocker as `**ACTION NEEDED:** <ask>`, a blank line, then
+`body`. The tile under **Needs you** and the full message's **Your call**
+show the ask, the details show the body, and the options are the card's
+buttons, with a typed reply as the fallback. The card also carries the ask
+as its `ask` field, and **Your call** shows it ahead of any `**Decide:**`
+paragraph in the body; a blocker sent without `ask` keeps the Decide
+precedence above. On a worker's relayed blocker, a click comes back to the
+worker, except an answer that starts with "merge", such as "merge past it"
+above, which goes to the ticket because it owns merges. A thread parent
+reads the ask first, whatever its `bodyCap`. A blocker with no `ask` and no `**ACTION NEEDED:**` line in its
+body fails, so its ask is never left to be picked out of the evidence.
 
 ## Filtering the page
 

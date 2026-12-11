@@ -135,7 +135,7 @@ parent and a child, and the service keeps every link and message in its store.
   brief may give it with no `format`. With it,
   the service merges the PR on the board's answer to its merge card
   ([The board's merge answer](#the-boards-merge-answer)).
-- `wf.send({kind, body, gate?, wake?, options?})`, kinds `note | event | gate |
+- `wf.send({kind, body, ask?, gate?, wake?, options?})`, kinds `note | event | gate |
   blocker | report | handoff | closed`, to the caller's parent. Returns
   `{handle, delivery}`: `noted`, `sent`, `queued` (the parent is mid-turn, or
   delivery failed; the watcher retries), or `board` when the parent is the
@@ -153,6 +153,15 @@ parent and a child, and the service keeps every link and message in its store.
   board card's buttons in place of the ones parsed from the body. The limits
   and the parsing rules are in [Reply buttons](board.md#reply-buttons). A bad
   entry fails the send. A thread parent gets only the body.
+- `ask`, on a `blocker` only, is the decision as one question of 1 to 300
+  characters on one line, with the choices named. inspan stores and sends
+  the blocker with `**ACTION NEEDED:** <ask>` as its first line, then a
+  blank line and `body`, so the board card and a thread parent show the ask
+  ahead of the evidence. A parent's `bodyCap` never cuts the ask line. `body` may be left out when `ask` says it all. A
+  blocker needs `ask` or an `**ACTION NEEDED:**` line in `body`: one with
+  neither fails, as does an `ask` on any other kind, or one that is empty,
+  runs onto a second line, is over 300 characters or carries the marker
+  itself. See [Blocker asks](board.md#blocker-asks).
 - `wf.reply`, `wf.gate`, `wf.close`, `wf.inbox`, `wf.show`, `wf.board`,
   `wf.adopt` and `wf.sweep` cover the rest of a link's life.
 - `wf.pause({ child?, paused? })` pauses a link that is parked on purpose:

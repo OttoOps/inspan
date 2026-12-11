@@ -195,12 +195,13 @@ function FullMessage({
   const found = ok && !esc ? askAt(msg.text) : null;
   const sought = found && (found.how === "action" || tone !== "report") ? found : null;
   const shown = ok ? gateBody(msg.text, sought) : "";
-  const parts = ok && !raw ? gateParts(options, shown) : { ask: null, why: [], subs: [], blocks: [] };
+  const led = !!card.ask && sought?.how === "action" && sought.i === 0;
+  const parts = ok && !raw ? gateParts(options, shown, !led) : { ask: null, why: [], subs: [], blocks: [] };
   const act = sought?.text ?? card.text;
   const full = ok ? parseAsk({ text: act, label: card.label, prUrl: sought ? null : card.prUrl }, true, false) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
-  const rows = options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
+  const rows = !led && options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);
   const fullLink = (full.link && !cutAt(act, full.link.href) ? full.link : null) ?? ask.link ?? full.link;
   const here = fullLink && safeUrl(fullLink.href) ? fullLink : null;
   const shownAsk = parts.ask ? askNorm(parts.ask.map(mdPlain).join(" ")) : rows ? "" : askNorm(full.ask || "");
@@ -318,7 +319,7 @@ function FullMessage({
           <section>
             <h3>Details</h3>
             {raw ? (
-              <pre className="nc-raw">{untok(msg.text)}</pre>
+              <pre className="nc-raw">{untok(led ? shown : msg.text)}</pre>
             ) : ok ? (
               <Markdown blocks={parts.blocks} kv className="md nc-md" />
             ) : (

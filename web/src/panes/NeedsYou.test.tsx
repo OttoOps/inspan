@@ -1866,6 +1866,75 @@ describe("Needs you pane", () => {
     expect(within(dialog).getByText("The thread's last message repeats the message above.")).toBeInTheDocument();
   });
 
+  it("leads a blocker sent with ask and options with that ask and those buttons", async () => {
+    const ask = "Fix main's red pools test first, or merge #46 past the failing check?";
+    const shown = "Fix main's red pools test first, or merge PR #46 past the failing check?";
+    const blocker = card({ kind: "blocker", text: ask, ask, options: ["fix main first", "merge past it"], label: "widgets#43: pools test" });
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body: `**ACTION NEEDED:** ${ask}\n\n${redMain}`, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: "" })) },
+    });
+    const tile = screen.getByTitle(ask).closest("article") as HTMLElement;
+    expect(tile.querySelector(".nc-q")).toHaveTextContent(shown);
+    expect(tile).not.toHaveTextContent("ubuntu-latest");
+    expect(within(tile).getByRole("button", { name: "fix main first, reply to c1 widgets#43: pools test" })).toBeInTheDocument();
+    expect(within(tile).getByRole("button", { name: "merge past it, reply to c1 widgets#43: pools test" })).toBeInTheDocument();
+    await pick(user, "c1 widgets#43: pools test", "Full message for c1 widgets#43: pools test");
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent(shown);
+    expect(call).not.toHaveTextContent("ubuntu-latest");
+    expect(within(call).getAllByRole("button").map((b) => b.textContent)).toEqual(["fix main first", "merge past it"]);
+    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    expect(details).toHaveTextContent("ubuntu-latest");
+    expect(details).not.toHaveTextContent("ACTION NEEDED");
+    expect(details).not.toHaveTextContent("past the failing check");
+  });
+
+  it("keeps a blocker's own ask over a Decide line and answer rows", async () => {
+    const ask = 'Either "retry" the build, or "stop" the release?';
+    const blocker = card({ kind: "blocker", text: ask, ask, options: ["retry", "stop"], label: "widgets#44: release" });
+    const body = `**ACTION NEEDED:** ${ask}\n\n**Decide:** Roll back production?\n\nThe deploy job timed out twice.`;
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: "" })) },
+    });
+    await pick(user, "c1 widgets#44: release", "Full message for c1 widgets#44: release");
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    const call = within(dialog).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent('Either "retry" the build, or "stop" the release?');
+    expect(call).not.toHaveTextContent("Roll back");
+    expect(within(call).getAllByRole("button").map((b) => b.textContent)).toEqual(["retry", "stop"]);
+    const details = within(dialog).getByRole("heading", { name: "Details" }).parentElement as HTMLElement;
+    expect(details).toHaveTextContent("Roll back production?");
+    expect(details).toHaveTextContent("timed out twice");
+  });
+
+  it("keeps a Decide line first on a blocker that did not send an ask", async () => {
+    const line = "Review the failed release run";
+    const blocker = card({ kind: "blocker", text: line, options: ["retry", "stop"], label: "widgets#46: release" });
+    const body = `**ACTION NEEDED:** ${line}\n**Decide:** Retry the release, or stop it?\n- "retry": run it again\n- "stop": leave it for today`;
+    const { user } = await mount(boardState({ cards: [blocker] }), {
+      api: { message: vi.fn(async () => ({ body, from: "thread-1" })), cardContext: vi.fn(async () => ({ thread: "thread-1", message: "" })) },
+    });
+    await pick(user, "c1 widgets#46: release", "Full message for c1 widgets#46: release");
+    await tick(0);
+    const call = within(screen.getByRole("dialog")).getByRole("region", { name: "Your call" });
+    expect(call.querySelector(".nc-dlg-ask")).toHaveTextContent("Retry the release, or stop it?");
+  });
+
+  it("shows an oversized blocker's evidence as plain text without its ask", async () => {
+    const ask = "Rerun the release, or stop it?";
+    const body = `**ACTION NEEDED:** ${ask}\n\n` + "- x\n".repeat(5000);
+    const blocker = card({ kind: "blocker", text: ask, ask, options: ["rerun", "stop"], label: "widgets#45: release" });
+    const { user } = await mount(boardState({ cards: [blocker] }), { api: { message: vi.fn(async () => ({ body, from: "thread-1" })) } });
+    await pick(user, "c1 widgets#45: release", "Full message for c1 widgets#45: release");
+    await tick(0);
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("region", { name: "Your call" }).querySelector(".nc-dlg-ask")).toHaveTextContent(ask);
+    expect(dialog.querySelector("pre.nc-raw")?.textContent).toBe("- x\n".repeat(5000));
+  });
+
   it("leads a blocker with a plain ACTION NEEDED line and labels an unrelated thread message", async () => {
     const head = "#44 at 524c83b is held by two required checks that this PR does not cause";
     const body = [
