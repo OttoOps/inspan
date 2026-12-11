@@ -171,7 +171,7 @@ export class ThemeLibrary {
         return got.themes;
       },
       (e: unknown) => {
-        if (n === this.loads) this.set({ loadError: errorText(e) });
+        if (n === this.loads && ticket >= this.shown) this.set({ loadError: errorText(e) });
         return null;
       },
     );
