@@ -1186,10 +1186,32 @@ its own mode, density and layout.
 
 ### Themes
 
-**Themes** in Settings imports a theme into the board's library. The theme
-picker's **Import a theme…** opens it too. Like a pick, an imported theme is
-saved on the board for every browser, and nothing here touches `config.json`
-or **Save settings**.
+**Themes** in Settings lists the board's themes and imports new ones into its
+library. The theme picker's **Import a theme…** opens it too. Like a pick, an
+imported theme is saved on the board for every browser, and nothing here
+touches `config.json` or **Save settings**.
+
+The list comes first, in two groups: **Your themes**, the themes saved to the
+board, imported or made in the editor, and **Built-in**, Default and the
+built-in themes. Each theme shows a small preview of the board, the modes it
+sets its own colors for (Light, Dark, or Light and dark), and, when it is the
+board's theme, **Current** or **Current for light mode** or **Current for
+dark mode**. Its **Apply to** row works like the picker's Theme for row:
+**Apply** sets the theme for both modes, or for Light or Dark alone, and is
+disabled where the theme already applies. Each theme also has **Edit** (yours)
+or **Customize** (built-in), which opens the picker's editor in place of the
+list and goes back to the list after Save or Cancel, **Export**, which
+downloads its theme file (Dispatch and Workspace have none), and, for your
+themes, **Delete**. The service refuses to delete the board's current theme.
+Apply, Save and Delete each show a notice with Undo, as the picker does. A
+theme saved before a newer check that it no longer passes cannot be saved back,
+so Delete, here or in the editor, first asks you to choose **Keep it** or
+**Delete for good**, with Keep it focused, and offers no Undo; export it first
+to keep a copy. Saving an edit over such a theme asks the same way, with
+**Keep editing** and **Save over it**, and its Undo can switch the theme back
+but cannot restore the earlier version. The
+list and the picker share one copy of the board's themes, so a change made in
+either shows in the other without a reload.
 
 - **Open VSX.** Type in the search box to search Open VSX through the service,
   as the [Open VSX routes](#http-routes) describe. Each result shows its id,
