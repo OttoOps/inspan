@@ -11,8 +11,9 @@ pub const ID_MAX: usize = 48;
 pub const NAME_MAX: usize = 48;
 pub const LABEL_MAX: usize = 120;
 pub const ILL_FORMED: &str = "has a broken character (an unpaired surrogate)";
-pub const TEXT_FIELDS: [&str; 2] = ["/name", "/source/label"];
+pub const TEXT_FIELDS: [&str; 3] = ["/name", "/source/label", "/source/pack/palette"];
 pub const MODE_IDS: [&str; 4] = ["system", "light", "dark", "t3-code"];
+pub const PACK_KIND: &str = "openvsx";
 pub const SOURCE_KINDS: [&str; 8] = ["custom", "board", "vscode", "openvsx", "base16", "base24", "t3-code", "ai"];
 
 pub type RoleColors = std::collections::BTreeMap<String, String>;
@@ -61,6 +62,44 @@ pub struct ThemeSource {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub pack: Option<ThemePack>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ThemePack {
+    pub extension: String,
+    pub version: String,
+    pub palette: String,
+}
+
+fn openvsx_part(s: &str, dot: bool) -> bool {
+    (1..=128).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || (dot && b == b'.'))
+        && !s.contains("..")
+}
+
+pub fn is_namespace(s: &str) -> bool {
+    openvsx_part(s, false)
+}
+
+pub fn is_extension_name(s: &str) -> bool {
+    openvsx_part(s, true)
+}
+
+pub fn is_extension_id(s: &str) -> bool {
+    s.split_once('.').is_some_and(|(namespace, name)| is_namespace(namespace) && is_extension_name(name))
+}
+
+pub fn is_extension_version(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.as_bytes()[0].is_ascii_digit()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        && !s.contains("..")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -163,6 +202,37 @@ fn variant_field(value: &Value, path: &str, problems: &mut Vec<Problem>) -> Opti
     Some(ThemeVariant { canvas, accent, colors })
 }
 
+fn pack_field(
+    value: &Value,
+    kind: Option<&str>,
+    ill_formed: &impl Fn(&str) -> bool,
+    problems: &mut Vec<Problem>,
+) -> Option<ThemePack> {
+    let Some(map) = value.as_object() else {
+        problems.push(problem("source.pack", "must be an object"));
+        return None;
+    };
+    if kind.is_some_and(|k| k != PACK_KIND) {
+        problems.push(problem("source.pack", format!("belongs only to a source of kind {PACK_KIND}")));
+    }
+    unknown_keys(map, &["extension", "version", "palette"], "source.pack", problems);
+    let extension = map.get("extension").and_then(Value::as_str).filter(|s| is_extension_id(s));
+    if extension.is_none() {
+        problems.push(problem("source.pack.extension", "must be an Open VSX extension id, namespace.name"));
+    }
+    let version = map.get("version").and_then(Value::as_str).filter(|s| is_extension_version(s));
+    if version.is_none() {
+        problems.push(problem("source.pack.version", "must be an Open VSX extension version"));
+    }
+    let palette = map.get("palette").and_then(Value::as_str).filter(|s| (1..=LABEL_MAX).contains(&js_len(s)));
+    if palette.is_none() {
+        problems.push(problem("source.pack.palette", format!("must be 1 to {LABEL_MAX} characters")));
+    } else if ill_formed("/source/pack/palette") {
+        problems.push(problem("source.pack.palette", ILL_FORMED));
+    }
+    Some(ThemePack { extension: extension?.to_string(), version: version?.to_string(), palette: palette?.to_string() })
+}
+
 fn js_trim(s: &str) -> &str {
     let space = |c: char| {
         matches!(
@@ -241,7 +311,7 @@ pub fn validate_theme_file(raw: &Value, lone_surrogates: &[String]) -> Result<Th
         match v.as_object() {
             None => problems.push(problem("source", "must be an object")),
             Some(map) => {
-                unknown_keys(map, &["kind", "label"], "source", &mut problems);
+                unknown_keys(map, &["kind", "label", "pack"], "source", &mut problems);
                 let kind = map.get("kind").and_then(Value::as_str).filter(|k| SOURCE_KINDS.contains(k));
                 if kind.is_none() {
                     problems.push(problem("source.kind", format!("must be one of {}", SOURCE_KINDS.join(", "))));
@@ -252,9 +322,11 @@ pub fn validate_theme_file(raw: &Value, lone_surrogates: &[String]) -> Result<Th
                 } else if ill_formed("/source/label") {
                     problems.push(problem("source.label", ILL_FORMED));
                 }
+                let pack = map.get("pack").and_then(|p| pack_field(p, kind, &ill_formed, &mut problems));
                 source = Some(ThemeSource {
                     kind: kind.unwrap_or_default().to_string(),
                     label: label.and_then(Value::as_str).map(str::to_string),
+                    pack,
                 });
             }
         }

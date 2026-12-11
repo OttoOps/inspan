@@ -1134,7 +1134,9 @@ with Apply and Discard.
 - `rules`: the checks a proposal must pass, one sentence each.
 
 `wf.theme.propose({ theme, basedOn? })` takes a whole theme file, `{ version:
-1, name, appearance, canvas, accent, colors?, variants?, source? }`, and
+1, name, appearance, canvas, accent, colors?, variants?, source? }`, where
+`source` is `{ kind, label?, pack? }` and `pack`, on an `openvsx` source
+only, is `{ extension, version, palette }`, and
 `basedOn`, the id of the theme it changes. The service checks the file as
 it checks a theme the board saves through
 [`PUT /api/board/themes/{id}`](board.md#http-routes), in both modes.

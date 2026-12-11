@@ -17,8 +17,8 @@ use crate::theme::roles::{
     SLOTS, holds_interrupt_band,
 };
 use crate::theme::schema::{
-    MODE_IDS, NAME_MAX, Problem, SOURCE_KINDS, TEXT_FIELDS, THEME_VERSION, ThemeFile, validate_theme_file,
-    validate_theme_id,
+    LABEL_MAX, MODE_IDS, NAME_MAX, PACK_KIND, Problem, SOURCE_KINDS, TEXT_FIELDS, THEME_VERSION, ThemeFile,
+    validate_theme_file, validate_theme_id,
 };
 use crate::theme::theme_css;
 use crate::wf::Wf;
@@ -697,6 +697,11 @@ fn rules() -> Vec<String> {
         "a theme file is {version: 1, name, appearance, canvas, accent, colors?, variants?, source?} and sets colors only"
             .into(),
         format!("name is 1 to {NAME_MAX} characters; colors are hex or rgb() values"),
+        format!(
+            "source is {{kind, label?, pack?}}: kind is one of sourceKinds and label 1 to {LABEL_MAX} characters; pack \
+             is {{extension, version, palette}}, the Open VSX extension id (namespace.name), its version and the \
+             palette's label in it, and only a source of kind {PACK_KIND} has one"
+        ),
         format!("{} must be opaque", OPAQUE_ROLES.join(", ")),
         "canvas must read as the theme's appearance, and variants.light or variants.dark holds the other mode's \
          canvas, accent and colors"

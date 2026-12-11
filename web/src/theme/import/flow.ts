@@ -3,14 +3,15 @@ import type { OpenVsxInstall } from "../../api/generated/OpenVsxInstall";
 import type { StoredTheme } from "../../api/generated/StoredTheme";
 import { BUILTIN_IDS } from "../builtins";
 import { resolveTheme, type ResolvedTheme } from "../resolve";
-import { NAME_MAX, type Problem, type ThemeFile } from "../schema";
-import { importTheme, IMPORT_MAX_BYTES, type ImportFormat } from "./index";
+import { LABEL_MAX, NAME_MAX, PACK_KIND, type Problem, type ThemeFile, type ThemePack, type ThemeSource } from "../schema";
+import { cut, flatten, importTheme, IMPORT_MAX_BYTES, type ImportFormat } from "./index";
 
 export interface ImportSource {
   text: string;
   from: string;
   name?: string;
   format?: ImportFormat;
+  origin?: ThemeSource;
 }
 
 export interface Candidate {
@@ -46,6 +47,7 @@ function run(source: ImportSource, extra: { id?: string; name?: string; takenIds
     ...(name !== undefined ? { name } : {}),
     ...(extra.id !== undefined ? { id: extra.id } : {}),
     ...(source.format ? { format: source.format } : {}),
+    ...(source.origin ? { source: source.origin } : {}),
   });
 }
 
@@ -94,18 +96,52 @@ export interface Palette {
   prepared: Prepared;
 }
 
+export function extensionId(installed: Pick<OpenVsxInstall, "namespace" | "name">): string {
+  return `${installed.namespace}.${installed.name}`;
+}
+
+const label = (raw: string) => cut(flatten(raw), LABEL_MAX);
+
 export function installSources(installed: OpenVsxInstall): ImportSource[] {
   const from = `${installed.displayName} on Open VSX`;
-  return installed.themes.map((t) => ({
-    text: JSON.stringify(t.theme),
-    from,
-    format: "vscode" as const,
-    ...(t.label.trim() ? { name: t.label } : t.theme.name ? { name: t.theme.name } : {}),
-  }));
+  const extension = extensionId(installed);
+  const packLabel = label(installed.displayName) || label(extension);
+  const seen = new Set<string>();
+  return installed.themes.map((t, i) => {
+    const base = label(t.label) || label(t.theme.name ?? "") || `Palette ${i + 1}`;
+    let palette = base;
+    for (let n = 2; seen.has(fold(palette)); n++) palette = `${cut(base, LABEL_MAX - ` ${n}`.length)} ${n}`;
+    seen.add(fold(palette));
+    return {
+      text: JSON.stringify(t.theme),
+      from,
+      format: "vscode" as const,
+      name: palette,
+      origin: { kind: PACK_KIND, label: packLabel, pack: { extension, version: installed.version, palette } },
+    };
+  });
 }
 
 export function preparePalettes(installed: OpenVsxInstall, library: readonly StoredTheme[]): Palette[] {
   return installSources(installed).map((source, i) => ({ label: source.name ?? installed.themes[i]?.label ?? installed.displayName, source, prepared: prepare(source, library) }));
+}
+
+export const packOf = (file: unknown): ThemePack | null => {
+  const pack = (file as ThemeFile | null)?.source?.pack;
+  return pack && typeof pack.extension === "string" && typeof pack.palette === "string" ? pack : null;
+};
+
+export function samePack(a: ThemePack, b: ThemePack): boolean {
+  return a.extension.toLowerCase() === b.extension.toLowerCase() && a.version === b.version && a.palette === b.palette;
+}
+
+export function savedPalette(library: readonly StoredTheme[], source: Pick<ImportSource, "origin">): StoredTheme | null {
+  const pack = source.origin?.pack;
+  if (!pack) return null;
+  return library.find((t) => {
+    const have = packOf(t.file);
+    return have !== null && samePack(have, pack);
+  }) ?? null;
 }
 
 export function tooBig(size: number): Problem | null {

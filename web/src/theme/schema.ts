@@ -12,6 +12,7 @@ const LONE_SURROGATE = /\p{Cs}/u;
 export const MODE_IDS = ["system", "light", "dark", "t3-code"] as const;
 export const SOURCE_KINDS = ["custom", "board", "vscode", "openvsx", "base16", "base24", "t3-code", "ai"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
+export const PACK_KIND = "openvsx";
 
 export type RoleColors = Partial<Record<Role, string>>;
 
@@ -21,9 +22,16 @@ export interface ThemeVariant {
   colors?: RoleColors;
 }
 
+export interface ThemePack {
+  extension: string;
+  version: string;
+  palette: string;
+}
+
 export interface ThemeSource {
   kind: SourceKind;
   label?: string;
+  pack?: ThemePack;
 }
 
 export interface ThemeFile {
@@ -44,7 +52,11 @@ export interface Problem {
 
 const TOP_KEYS = new Set(["version", "name", "appearance", "canvas", "accent", "colors", "variants", "source"]);
 const VARIANT_KEYS = new Set(["canvas", "accent", "colors"]);
-const SOURCE_KEYS = new Set(["kind", "label"]);
+const SOURCE_KEYS = new Set(["kind", "label", "pack"]);
+const PACK_KEYS = new Set(["extension", "version", "palette"]);
+const NAMESPACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const VERSION = /^[0-9][A-Za-z0-9.+-]{0,63}$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -108,6 +120,37 @@ function variantField(value: unknown, path: string, problems: Problem[]): ThemeV
   return out;
 }
 
+export function isExtensionId(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  const dot = id.indexOf(".");
+  if (dot < 0) return false;
+  const name = id.slice(dot + 1);
+  return NAMESPACE.test(id.slice(0, dot)) && EXTENSION_NAME.test(name) && !name.includes("..");
+}
+
+export function isExtensionVersion(version: unknown): version is string {
+  return typeof version === "string" && VERSION.test(version) && !version.includes("..");
+}
+
+function packField(value: unknown, kind: unknown, problems: Problem[]): ThemePack | undefined {
+  if (!isObject(value)) {
+    problems.push({ path: "source.pack", message: "must be an object" });
+    return undefined;
+  }
+  if (typeof kind === "string" && (SOURCE_KINDS as readonly string[]).includes(kind) && kind !== PACK_KIND) {
+    problems.push({ path: "source.pack", message: `belongs only to a source of kind ${PACK_KIND}` });
+  }
+  unknownKeys(value, PACK_KEYS, "source.pack", problems);
+  const { extension, version, palette } = value;
+  if (!isExtensionId(extension)) problems.push({ path: "source.pack.extension", message: "must be an Open VSX extension id, namespace.name" });
+  if (!isExtensionVersion(version)) problems.push({ path: "source.pack.version", message: "must be an Open VSX extension version" });
+  const fits = typeof palette === "string" && palette.length >= 1 && palette.length <= LABEL_MAX;
+  if (!fits) problems.push({ path: "source.pack.palette", message: `must be 1 to ${LABEL_MAX} characters` });
+  else if (LONE_SURROGATE.test(palette)) problems.push({ path: "source.pack.palette", message: ILL_FORMED });
+  if (!isExtensionId(extension) || !isExtensionVersion(version) || !fits) return undefined;
+  return { extension, version, palette };
+}
+
 export type Validated<T> = { ok: true; value: T } | { ok: false; problems: Problem[] };
 
 export function validateThemeFile(raw: unknown): Validated<ThemeFile> {
@@ -158,7 +201,8 @@ export function validateThemeFile(raw: unknown): Validated<ThemeFile> {
       } else if (typeof label === "string" && LONE_SURROGATE.test(label)) {
         problems.push({ path: "source.label", message: ILL_FORMED });
       }
-      source = { kind: kind as SourceKind, ...(typeof label === "string" ? { label } : {}) };
+      const pack = raw.source.pack === undefined ? undefined : packField(raw.source.pack, kind, problems);
+      source = { kind: kind as SourceKind, ...(typeof label === "string" ? { label } : {}), ...(pack ? { pack } : {}) };
     }
   }
 

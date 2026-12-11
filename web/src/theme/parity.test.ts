@@ -83,6 +83,19 @@ const CASES: [string, unknown][] = [
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "vscode", label: "Harbor \udbff" } }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), name: "\ud800", source: { kind: "ai\ud800", label: "\udfff" }, canvas: "#000\ud800" }],
   ["schema", { ...theme("#0e141b", "#4ea1e8"), source: "ai" }],
+  ["seeded", theme("#1e1e2e", "#cba6f7", { source: { kind: "openvsx", label: "Catppuccin for VSCode", pack: { extension: "Catppuccin.catppuccin-vsc", version: "3.16.0", palette: "Catppuccin Mocha" } } })],
+  ["seeded", theme("#1e1e2e", "#cba6f7", { source: { kind: "openvsx", pack: { extension: "a_1.b.c-d", version: "1.0.0-beta+3", palette: "\u{1f600}".repeat(60) } } })],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: "Catppuccin Mocha" } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: null } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "vscode", pack: { extension: "a.b", version: "1", palette: "x" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "nope", pack: { extension: "a.b", version: "1", palette: "x" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: "catppuccin", version: "v3", palette: "", url: "x" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: "a.b..c", version: "1..2", palette: "z".repeat(121) } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: ".b", version: "1", palette: "x" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: "a.b", version: `1${"0".repeat(64)}`, palette: 7 } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: `${"a".repeat(129)}.b`, version: "1", palette: "x" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { extension: "a.b", version: "1", palette: "Mocha \udbff" } } }],
+  ["schema", { ...theme("#0e141b", "#4ea1e8"), source: { kind: "openvsx", pack: { version: "1", palette: "x" } } }],
 ];
 
 const IDS = ["parity", "x", "a".repeat(48), "a".repeat(49), "Bad", "-x", "x_y", "system", "light", "dark", "t3-code", "dispatch", "harbor", "", "9-9"];

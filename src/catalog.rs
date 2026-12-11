@@ -47,7 +47,7 @@ const RUN_ENTRY: &str = "{ id: string; repo: string; number: number; label: stri
 const RUN_STATE: &str = "\"active\" | \"paused\" | \"cancelled\" | \"done\"";
 const RUN_ARGS: &str = "{ lane?: string; epic?: string; slots?: number }";
 
-const THEME_FILE: &str = "{ version: 1; name: string; appearance: \"light\" | \"dark\"; canvas: string; accent: string; colors?: Record<string, string>; variants?: { light?: { canvas?: string; accent?: string; colors?: Record<string, string> }; dark?: { canvas?: string; accent?: string; colors?: Record<string, string> } }; source?: { kind: string; label?: string } }";
+const THEME_FILE: &str = "{ version: 1; name: string; appearance: \"light\" | \"dark\"; canvas: string; accent: string; colors?: Record<string, string>; variants?: { light?: { canvas?: string; accent?: string; colors?: Record<string, string> }; dark?: { canvas?: string; accent?: string; colors?: Record<string, string> } }; source?: { kind: string; label?: string; pack?: { extension: string; version: string; palette: string } } }";
 const STORED_THEME: &str = "{ id: string; name: string; file: THEME_FILE; updatedAt: string; version: string; proposal?: { thread: string | null; basedOn: string | null; at: string } }";
 const THEME_MODE: &str =
     "{ id: string; name: string; picked: boolean; file: THEME_FILE | null; palette: Record<string, string> }";

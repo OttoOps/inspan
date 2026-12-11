@@ -139,6 +139,52 @@ async fn a_picked_theme_persists_and_serves_its_stylesheet_across_a_restart() {
 }
 
 #[tokio::test]
+async fn an_open_vsx_pack_identity_survives_a_save_and_a_restart_beside_older_themes() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let older = json!({"version": 1, "name": "Mocha", "appearance": "dark", "canvas": "#1e1e2e", "accent": "#cba6f7",
+        "source": {"kind": "vscode", "label": "Catppuccin Mocha"}});
+    s.h.app.wf.put_board_theme("mocha", older.to_string().as_bytes(), &ThemeExpect::any()).unwrap();
+    let pack = json!({"extension": "Catppuccin.catppuccin-vsc", "version": "3.16.0", "palette": "Catppuccin Latte"});
+    let latte = json!({"version": 1, "name": "Catppuccin Latte", "appearance": "light", "canvas": "#eff1f5",
+        "accent": "#8839ef", "source": {"kind": "openvsx", "label": "Catppuccin for VSCode", "pack": pack}});
+    let (code, saved) = theme(&s, Method::PUT, "catppuccin-latte", Some(latte), Some(&csrf)).await;
+    assert_eq!(code, 201, "{saved}");
+    assert_eq!(saved["theme"]["file"]["source"]["pack"], pack);
+
+    let s = s.restart().await;
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(ids(&v["themes"]), ["catppuccin-latte", "mocha"]);
+    assert_eq!(v["themes"][0]["file"]["source"]["pack"], pack);
+    assert_eq!(v["themes"][1]["file"]["source"], json!({"kind": "vscode", "label": "Catppuccin Mocha"}));
+    assert_eq!(v["discarded"], json!([]));
+    let (code, picked) = pick(&s, json!({"version": 1, "light": "catppuccin-latte", "dark": "mocha"})).await;
+    assert_eq!((code, &picked["active"]), (200, &json!({"light": "catppuccin-latte", "dark": "mocha"})), "{picked}");
+
+    let mixed = json!({"version": 1, "name": "x", "appearance": "dark", "canvas": "#1e1e2e", "accent": "#cba6f7",
+        "source": {"kind": "vscode", "pack": pack}});
+    let (code, r) = theme(&s, Method::PUT, "mixed", Some(mixed), Some(&s.csrf())).await;
+    assert_eq!(code, 400, "{r}");
+    assert_eq!(r["problems"], json!([{"path": "source.pack", "message": "belongs only to a source of kind openvsx"}]));
+    let body = r##"{"version": 1, "name": "x", "appearance": "dark", "canvas": "#1e1e2e", "accent": "#cba6f7",
+        "source": {"kind": "openvsx", "pack": {"extension": "a.b", "version": "1", "palette": "Mocha \udbff"}}}"##;
+    let r = s
+        .http
+        .put(format!("{}/api/board/themes/broken", s.base))
+        .header("Origin", &s.base)
+        .header("X-Inspan-CSRF", s.csrf())
+        .header("Content-Type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    let r: Value = r.json().await.unwrap();
+    let message = "has a broken character (an unpaired surrogate)";
+    assert_eq!(r["problems"], json!([{"path": "source.pack.palette", "message": message}]), "{r}");
+}
+
+#[tokio::test]
 async fn a_one_mode_pick_keeps_the_other_mode_and_null_follows_the_layout() {
     let s = start(H::new()).await;
     let (code, r) = pick(&s, json!({"version": 1, "light": "linen"})).await;
