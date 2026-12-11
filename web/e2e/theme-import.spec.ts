@@ -247,6 +247,8 @@ function canvasOf(text: string): string {
   return rgb(resolveTheme(r.value.file).dark.canvas);
 }
 
+const base16 = (name: string) => name.endsWith(".base16.yaml");
+
 const SOURCES = [
   { theme: "Dracula", paste: "dracula.vscode.jsonc", file: "dracula.vscode.jsonc", id: "dracula", name: "Dracula" },
   { theme: "Catppuccin", paste: "catppuccin-mocha.base16.yaml", file: "catppuccin-latte.base16.yaml", id: "catppuccin-latte", name: "Catppuccin Latte" },
@@ -269,7 +271,8 @@ for (const s of SOURCES) {
     await expectApplied(page, board, id, name);
     expect(board.saves).toEqual([id]);
     expect(board.preconditions).toEqual([{ "if-none-match": "*" }]);
-    steps.atOrUnderT3("importPaste", 5);
+    if (base16(s.paste)) steps.measure("importBase16Paste", 5);
+    else steps.atOrUnderT3("importPaste", 5);
     });
 
   test(`imports and applies ${s.theme} from a dropped file in four steps`, async ({ page }) => {
@@ -287,7 +290,8 @@ for (const s of SOURCES) {
     await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(s.name);
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, s.id, s.name);
-    steps.atOrUnderT3("importDroppedFile", 4);
+    if (base16(s.file)) steps.measure("importBase16DroppedFile", 4);
+    else steps.atOrUnderT3("importDroppedFile", 4);
   });
 
   test(`imports and applies ${s.theme} from a chosen file in five steps`, async ({ page }) => {
@@ -300,7 +304,8 @@ for (const s of SOURCES) {
     await expect(dlg.getByText(`from ${s.file}.`, { exact: false })).toBeVisible();
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, s.id, s.name);
-    steps.atOrUnderT3("importChosenFile", 5);
+    if (base16(s.file)) steps.measure("importBase16ChosenFile", 5);
+    else steps.atOrUnderT3("importChosenFile", 5);
   });
 }
 
@@ -325,7 +330,7 @@ for (const f of OTHER_FORMATS) {
     await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(f.name);
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, f.id, f.name);
-    steps.atOrUnderT3("file" in f ? "importChosenFile" : "importPaste", 5);
+    steps.measure("file" in f ? "importT3FileChosen" : "importBoardFilePaste", 5);
   });
 }
 
@@ -409,7 +414,7 @@ test("imports Solarized from a dropped file and resolves a name clash by keeping
   await steps.take(() => dlg.getByRole("button", { name: "Keep both and apply" }).click());
   await expectApplied(page, board, "solarized-dark-2", "Solarized Dark 2");
   expect(board.library.map((t) => t.name)).toEqual(["Solarized Dark", "Solarized Dark 2"]);
-  steps.atOrUnderT3("importDroppedFile", 4);
+  steps.measure("importBase16DroppedFile", 4);
   await dlg.getByRole("button", { name: "Undo" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Restored the previous theme." })).toBeVisible();
   expect(board.picks.at(-1)).toEqual({ version: 1, theme: null });

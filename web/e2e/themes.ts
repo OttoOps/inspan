@@ -25,13 +25,15 @@ export const QUAY: ThemeFile = { version: 1, name: "Quay Night", appearance: "da
 
 export const T3_STEPS = {
   switchTheme: 2,
-  followSystem: 2,
+  followSystemFromDark: 1,
+  followSystemFromLight: 2,
   importOpenVsx: 6,
   importDroppedFile: 5,
   importChosenFile: 6,
   importPaste: 6,
   customize: 5,
-  customizeWithAi: 1,
+  customizeWithAiInPlace: 1,
+  customizeWithAiFromScratch: 2,
   revertUnsavedEdit: 1,
   revertToDefault: 2,
   revertToPrevious: 2,
@@ -49,10 +51,11 @@ export class Steps {
     return act();
   }
 
-  measure(task: ThemeTask, board: number): void {
+  measure(task: string, board: number): void {
     expect(this.count).toBe(board);
     const ms = Math.round(performance.now() - this.started);
-    test.info().annotations.push({ type: "theme-steps", description: `${task}: board ${board}, T3 ${T3_STEPS[task]}, ${ms} ms` });
+    const t3 = task in T3_STEPS ? T3_STEPS[task as ThemeTask] : "none";
+    test.info().annotations.push({ type: "theme-steps", description: `${task}: board ${board}, T3 ${t3}, ${ms} ms` });
   }
 
   atOrUnderT3(task: ThemeTask, board: number): void {

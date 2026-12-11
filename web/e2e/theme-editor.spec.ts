@@ -49,7 +49,7 @@ const body = (page: Page) => page.locator("body");
 const inline = (page: Page, name: string) => page.evaluate((n) => document.documentElement.style.getPropertyValue(n), name);
 const dispatchCanvas = () => rgb(builtinTheme("dispatch")!.theme.dark.canvas);
 
-test("customizes the current theme by hand in four steps, saves the copy and applies it with Undo", async ({ page }) => {
+test("customizes the current theme by hand in five steps, saves the copy and applies it with Undo", async ({ page }) => {
   const { themes, csp } = await openBoard(page, null);
   const steps = new Steps();
   await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
@@ -57,18 +57,24 @@ test("customizes the current theme by hand in four steps, saves the copy and app
   const editor = page.getByRole("dialog", { name: "Customize Dispatch" });
   await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Dispatch copy");
   await fits(page, editor);
-  await steps.take(() => editor.getByRole("textbox", { name: "Accent", exact: true }).fill("#3f8f5a"));
+  const accent = editor.getByRole("textbox", { name: "Accent", exact: true });
+  await expect(accent).not.toBeFocused();
+  await steps.take(() => accent.click());
+  await steps.take(async () => {
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("#3f8f5a");
+  });
   const file = setSeed(editTarget(themeEntries("dispatch", [])[0]!, "dark").file, "dark", "accent", "#3f8f5a");
   const theme = resolved("dispatch-copy", file);
   await expect.poll(() => inline(page, "--theme-active-fill")).toBe(theme.dark["active-fill"]);
   await steps.take(() => editor.getByRole("button", { name: "Save" }).click());
 
   await expect(editor).toBeHidden();
-  steps.atOrUnderT3("customize", 4);
   expect(themes.saves).toEqual([{ id: "dispatch-copy", file }]);
   expect(themes.picks).toEqual([{ version: 1, theme: "dispatch-copy", versions: { "dispatch-copy": "w1" } }]);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", "dispatch-copy");
   await expect(body(page)).toHaveCSS("background-color", rgb(theme.dark.canvas));
+  steps.atOrUnderT3("customize", 5);
   expect(await page.evaluate(() => document.documentElement.getAttribute("style") ?? "")).not.toContain("--theme-");
   const toast = page.getByRole("status").filter({ hasText: "Theme: Dispatch copy, saved to your themes." });
   await expect(toast).toBeVisible();
@@ -143,9 +149,9 @@ test("restores the page on Escape and on Cancel without saving", async ({ page }
   const steps = new Steps();
   await steps.take(() => page.keyboard.press("Escape"));
   await expect(editor).toBeHidden();
-  steps.atOrUnderT3("revertUnsavedEdit", 1);
   await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
+  steps.atOrUnderT3("revertUnsavedEdit", 1);
 
   editor = await editorFor(page, "linen", "Customize Linen…");
   await editor.getByRole("textbox", { name: "Canvas", exact: true }).fill("#202833");
