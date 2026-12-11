@@ -216,7 +216,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
         settled = await store.pick({ theme: id }, painter);
       } catch (e) {
         painter.release();
-        repaint(saved);
+        void store.repaint();
         say(`${name} is in your library, but the board could not apply it: ${errorText(e)}`, restores.length ? { choice: null, restores } : null, true);
         return;
       }
@@ -224,7 +224,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       if (settled.paintError) say(`Theme ${name} is saved, but ${settled.paintError}. Reload the page to see it.`, undo, true);
       else say(`Theme: ${name}.`, undo);
     },
-    [store, painter, dark, say, repaint],
+    [store, painter, dark, say],
   );
 
   const saveAndApply = useCallback(
