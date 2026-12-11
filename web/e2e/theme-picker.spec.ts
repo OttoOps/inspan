@@ -2,7 +2,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { builtinTheme } from "../src/theme/builtins";
 import { boardState, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
-import { FakeThemes, QUAY, quayTheme, rgb, type Pick } from "./themes";
+import { FakeThemes, QUAY, quayTheme, rgb, Steps, type Pick } from "./themes";
 
 async function seedMode(page: Page, mode: "dark" | "light") {
   await page.addInitScript((m) => {
@@ -75,6 +75,26 @@ test("switches the theme in two keyboard steps and paints from the new pick", as
   expect(await csp()).toEqual([]);
 });
 
+test("switches the theme in two clicks and goes back to the previous one in one", async ({ page }) => {
+  const { themes } = await openBoard(page, { light: "quay-night", dark: "quay-night" });
+  await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
+  const steps = new Steps();
+  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
+  const dialog = page.getByRole("dialog", { name: "Themes" });
+  await steps.take(() => dialog.getByRole("option", { name: /^Linen/ }).click());
+  await expect(dialog).toBeHidden();
+  expect(themes.picks).toEqual([{ version: 1, theme: "linen" }]);
+  await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
+  steps.atOrUnderT3("switchTheme", 2);
+
+  const back = new Steps();
+  await back.take(() => page.getByRole("status").filter({ hasText: "Theme: Linen." }).getByRole("button", { name: "Undo" }).click());
+  await expect(page.getByText("Restored the previous theme.")).toBeVisible();
+  expect(themes.picks.at(-1)).toEqual({ version: 1, light: "quay-night", dark: "quay-night", versions: { "quay-night": "v0" } });
+  await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
+  back.atOrUnderT3("revertToPrevious", 1);
+});
+
 test("previews the highlighted theme and restores the current one on Escape", async ({ page }) => {
   const { themes } = await openBoard(page, null, "light");
   await openPicker(page);
@@ -119,10 +139,11 @@ test("Undo in one step restores a per-mode pick", async ({ page }) => {
 test("reverts to the default in two steps", async ({ page }) => {
   const { themes } = await openBoard(page, { light: "linen", dark: "linen" });
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
-  await openPicker(page);
-  await highlight(page, "Default");
-  await page.keyboard.press("Enter");
+  const steps = new Steps();
+  await steps.take(() => page.keyboard.press("Shift+T"));
+  await steps.take(() => page.getByRole("dialog", { name: "Themes" }).getByRole("option", { name: /^Default/ }).click());
   await expect(page.locator("link#inspan-theme")).toHaveCount(0);
+  steps.atOrUnderT3("revertToDefault", 2);
   expect(themes.picks).toEqual([{ version: 1, theme: null }]);
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
   await expect(page.getByRole("status").filter({ hasText: "Theme: Default." })).toBeVisible();
@@ -143,10 +164,12 @@ test("follows the system in two steps, and t and the picker stay in step", async
   await page.emulateMedia({ colorScheme: "light" });
   await openBoard(page, null);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.getByRole("button", { name: "Themes" }).click();
+  const steps = new Steps();
+  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
   const dialog = page.getByRole("dialog", { name: "Themes" });
-  await dialog.getByRole("group", { name: "Mode" }).getByRole("radio", { name: "System" }).click();
+  await steps.take(() => dialog.getByRole("group", { name: "Mode" }).getByRole("radio", { name: "System" }).click());
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  steps.atOrUnderT3("followSystem", 2);
   await expect(dialog.getByRole("radio", { name: "System" })).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   await noSideScroll(page);
@@ -156,6 +179,14 @@ test("follows the system in two steps, and t and the picker stay in step", async
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.keyboard.press("Shift+T");
   await expect(page.getByRole("dialog", { name: "Themes" }).getByRole("group", { name: "Mode" }).getByRole("radio", { name: "Dark" })).toBeChecked();
+  await page.keyboard.press("Escape");
+
+  const cycle = new Steps();
+  await cycle.take(() => page.keyboard.press("t"));
+  await cycle.take(() => page.keyboard.press("t"));
+  expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  cycle.atOrUnderT3("followSystem", 2);
 });
 
 test("picks a light theme alone, keeps it after a reload, and shows it in another browser", async ({ page, browser }) => {

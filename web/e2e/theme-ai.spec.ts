@@ -3,15 +3,7 @@ import { builtinTheme } from "../src/theme/builtins";
 import type { ThemeFile } from "../src/theme/schema";
 import { boardState, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
-import { FakeThemes, resolved, rgb, type DescribeAsk } from "./themes";
-
-class Steps {
-  count = 0;
-  async take<T>(act: () => Promise<T>): Promise<T> {
-    this.count += 1;
-    return act();
-  }
-}
+import { FakeThemes, resolved, rgb, Steps, type DescribeAsk } from "./themes";
 
 const WARM_CANVAS = "#1c1714";
 
@@ -60,7 +52,7 @@ test("customizes with AI from the picker in three steps, or two with the box ope
   const id = [...themes.proposals.keys()][0]!;
   await steps.take(() => box.getByRole("button", { name: "Apply" }).click());
   await expect(dialog).toBeHidden();
-  expect(steps.count).toBeLessThanOrEqual(3);
+  steps.measure("customizeWithAi", 3);
   expect(themes.picks).toEqual([{ version: 1, theme: id, versions: { [id]: themes.versions.get(id) } }]);
   expect(themes.proposals.size).toBe(0);
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
@@ -78,7 +70,7 @@ test("customizes with AI from the picker in three steps, or two with the box ope
   await expect(box.getByText("Dispatch Warm", { exact: true })).toBeVisible({ timeout: 10_000 });
   await open.take(() => box.getByRole("button", { name: "Apply" }).click());
   await expect(dialog).toBeHidden();
-  expect(open.count).toBeLessThanOrEqual(2);
+  open.measure("customizeWithAi", 2);
   expect(themes.picks).toHaveLength(3);
   expect(await csp()).toEqual([]);
 });

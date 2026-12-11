@@ -9,6 +9,7 @@ import { parseJsonc } from "../src/theme/import/jsonc";
 import { checkTheme, resolveTheme, type ResolvedTheme } from "../src/theme/resolve";
 import { boardState, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
+import { Steps } from "./themes";
 
 const FIXTURES = join(import.meta.dirname, "..", "src", "theme", "import", "fixtures");
 const fixturePath = (name: string) => join(FIXTURES, name);
@@ -16,10 +17,6 @@ const fixture = (name: string) => readFileSync(fixturePath(name), "utf8");
 
 type Stored = { id: string; name: string; file: unknown; updatedAt: string; version: string };
 type Pick = { light: string | null; dark: string | null } | null;
-
-const FILE_LIMIT = 5;
-const ONE_PALETTE_LIMIT = 5;
-const SEVERAL_PALETTES_LIMIT = 6;
 
 function rgb(value: string): string {
   const c = parseColor(value)!;
@@ -198,14 +195,6 @@ const DEFAULTS = {
 const SETTINGS = { path: "/home/me/.config/inspan/config.json", revision: "r1", file: {}, values: {}, defaults: DEFAULTS, running: {}, restart: null, errors: [] };
 const WORKFLOW = { configPath: "/home/me/.config/inspan/config.json", configError: null, configProblems: [], slots: {}, skills: [], repoOverrides: [] };
 
-class Steps {
-  count = 0;
-  async take<T>(act: () => Promise<T>): Promise<T> {
-    this.count += 1;
-    return act();
-  }
-}
-
 let violations: (() => Promise<string[]>) | null = null;
 
 test.beforeEach(async ({ page }) => {
@@ -265,7 +254,7 @@ const SOURCES = [
 ] as const;
 
 for (const s of SOURCES) {
-  test(`imports and applies ${s.theme} from pasted text within ${FILE_LIMIT} steps`, async ({ page }) => {
+  test(`imports and applies ${s.theme} from pasted text in five steps`, async ({ page }) => {
     const { board, steps } = await openBoard(page);
     const dlg = await openImport(page, steps);
     const paste = dlg.getByRole("textbox", { name: "Or paste a theme" });
@@ -280,10 +269,10 @@ for (const s of SOURCES) {
     await expectApplied(page, board, id, name);
     expect(board.saves).toEqual([id]);
     expect(board.preconditions).toEqual([{ "if-none-match": "*" }]);
-    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+    steps.atOrUnderT3("importPaste", 5);
     });
 
-  test(`imports and applies ${s.theme} from a dropped file within ${FILE_LIMIT} steps`, async ({ page }) => {
+  test(`imports and applies ${s.theme} from a dropped file in four steps`, async ({ page }) => {
     const { board, steps } = await openBoard(page);
     const dlg = await openImport(page, steps);
     const drop = await page.evaluateHandle(
@@ -298,10 +287,10 @@ for (const s of SOURCES) {
     await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(s.name);
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, s.id, s.name);
-    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+    steps.atOrUnderT3("importDroppedFile", 4);
   });
 
-  test(`imports and applies ${s.theme} from a chosen file within ${FILE_LIMIT} steps`, async ({ page }) => {
+  test(`imports and applies ${s.theme} from a chosen file in five steps`, async ({ page }) => {
     const { board, steps } = await openBoard(page);
     const dlg = await openImport(page, steps);
     const chooser = page.waitForEvent("filechooser");
@@ -311,7 +300,7 @@ for (const s of SOURCES) {
     await expect(dlg.getByText(`from ${s.file}.`, { exact: false })).toBeVisible();
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, s.id, s.name);
-    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+    steps.atOrUnderT3("importChosenFile", 5);
   });
 }
 
@@ -321,7 +310,7 @@ const OTHER_FORMATS = [
 ] as const;
 
 for (const f of OTHER_FORMATS) {
-  test(`imports and applies ${f.what} within ${FILE_LIMIT} steps`, async ({ page }) => {
+  test(`imports and applies ${f.what} in five steps`, async ({ page }) => {
     const { board, steps } = await openBoard(page);
     const dlg = await openImport(page, steps);
     if ("file" in f) {
@@ -336,11 +325,11 @@ for (const f of OTHER_FORMATS) {
     await expect(dlg.getByRole("textbox", { name: "Name" })).toHaveValue(f.name);
     await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
     await expectApplied(page, board, f.id, f.name);
-    expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+    steps.atOrUnderT3("file" in f ? "importChosenFile" : "importPaste", 5);
   });
 }
 
-test(`imports Dracula from Open VSX and applies one of its palettes within ${SEVERAL_PALETTES_LIMIT} steps`, async ({ page }) => {
+test("imports Dracula from Open VSX and applies one of its palettes in six steps", async ({ page }) => {
   const { board, steps } = await openBoard(page);
   const dlg = await openImport(page, steps);
   await steps.take(() => page.keyboard.type("dracula"));
@@ -355,10 +344,10 @@ test(`imports Dracula from Open VSX and applies one of its palettes within ${SEV
   expect(board.saves).toEqual(["dracula"]);
   expect(board.installs).toEqual([{ namespace: "dracula-theme", name: "theme-dracula", version: "2.25.1" }]);
   expect(board.searches).toEqual(["dracula"]);
-  expect(steps.count).toBeLessThanOrEqual(SEVERAL_PALETTES_LIMIT);
+  steps.atOrUnderT3("importOpenVsx", 6);
 });
 
-test(`imports and applies Solarized from Open VSX within ${ONE_PALETTE_LIMIT} steps`, async ({ page }) => {
+test("imports and applies Solarized from Open VSX in five steps", async ({ page }) => {
   const { board, steps } = await openBoard(page);
   const dlg = await openImport(page, steps);
   await steps.take(() => page.keyboard.type("solarized"));
@@ -368,10 +357,10 @@ test(`imports and applies Solarized from Open VSX within ${ONE_PALETTE_LIMIT} st
   expect(board.saves).toEqual([]);
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "solarized-light", "Solarized Light");
-  expect(steps.count).toBeLessThanOrEqual(ONE_PALETTE_LIMIT);
+  steps.atOrUnderT3("importOpenVsx", 5);
 });
 
-test(`imports Catppuccin from Open VSX and applies one palette within ${SEVERAL_PALETTES_LIMIT} steps`, async ({ page }) => {
+test("imports Catppuccin from Open VSX and applies one palette in six steps", async ({ page }) => {
   const { board, steps } = await openBoard(page);
   const dlg = await openImport(page, steps);
   await steps.take(() => page.keyboard.type("catppuccin"));
@@ -385,7 +374,7 @@ test(`imports Catppuccin from Open VSX and applies one palette within ${SEVERAL_
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "catppuccin-mocha", "Catppuccin Mocha");
   expect(board.saves).toEqual(["catppuccin-mocha"]);
-  expect(steps.count).toBeLessThanOrEqual(SEVERAL_PALETTES_LIMIT);
+  steps.atOrUnderT3("importOpenVsx", 6);
 });
 
 test("replaces a theme in the library and puts it back on Undo", async ({ page }) => {
@@ -420,7 +409,7 @@ test("imports Solarized from a dropped file and resolves a name clash by keeping
   await steps.take(() => dlg.getByRole("button", { name: "Keep both and apply" }).click());
   await expectApplied(page, board, "solarized-dark-2", "Solarized Dark 2");
   expect(board.library.map((t) => t.name)).toEqual(["Solarized Dark", "Solarized Dark 2"]);
-  expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  steps.atOrUnderT3("importDroppedFile", 4);
   await dlg.getByRole("button", { name: "Undo" }).click();
   await expect(dlg.getByRole("status").filter({ hasText: "Restored the previous theme." })).toBeVisible();
   expect(board.picks.at(-1)).toEqual({ version: 1, theme: null });
@@ -437,5 +426,5 @@ test("opens the import panel from Settings", async ({ page, isMobile }) => {
   await steps.take(() => paste.fill(fixture("dracula.vscode.jsonc")));
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "dracula", "Dracula");
-  expect(steps.count).toBeLessThanOrEqual(FILE_LIMIT);
+  steps.atOrUnderT3("importPaste", 5);
 });
