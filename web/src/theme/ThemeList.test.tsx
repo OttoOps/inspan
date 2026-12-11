@@ -8,7 +8,7 @@ import type { ThemePick } from "../api/generated/ThemePick";
 import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { BUILTIN_THEMES } from "./builtins";
 import type { EditTarget } from "./editor";
-import { ThemeLibrary } from "./library";
+import { READ_GIVE_UP_MS, ThemeLibrary } from "./library";
 import { entryModes, themeEntries } from "./picker";
 import { checkTheme } from "./resolve";
 import type { ThemePainter } from "./paint";
@@ -70,6 +70,12 @@ function fakeThemes(start: ThemePick | null = null, stored: StoredTheme[] = [NIG
     describe: vi.fn(async () => ({})),
   };
   return { client, picks, saves, removes };
+}
+
+function stale(pick: ThemePick | null, rev: string | null = null): ApiError {
+  const active = { light: pick?.light ?? null, dark: pick?.dark ?? null };
+  const error = "a newer theme pick from this page reached the board first; the board keeps that pick";
+  return new ApiError("http", error, 409, { error, pick, active, rev });
 }
 
 function fakePainter(): ThemePainter {
@@ -423,6 +429,173 @@ describe("ThemeList", () => {
     await Promise.all([first, second]);
     expect(fake.picks).toEqual([{ theme: "fjord" }, { theme: "quay-night" }]);
     expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
+  it("shows the board's pick when the board refuses a pick a newer one beat", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const mine = new ThemeLibrary(fake.client);
+    const other = new ThemeLibrary(fake.client);
+    await mine.load();
+    let refuse = () => undefined as void;
+    vi.mocked(fake.client.pick).mockImplementationOnce((choice) => {
+      fake.picks.push(choice);
+      return new Promise((_, reject) => (refuse = () => reject(stale({ light: "quay-night", dark: "quay-night" }))));
+    });
+    const entry = themeEntries("dispatch", [NIGHT]).find((e) => e.id === "linen")!;
+    const applying = mine.apply(entry, "both", fakePainter(), true, "fjord");
+    await waitFor(() => expect(fake.picks).toHaveLength(1));
+    await other.pick({ theme: "quay-night" }, fakePainter());
+    const lists = vi.mocked(fake.client.list).mock.calls.length;
+    refuse();
+    const notice = await applying;
+    expect(notice).toMatchObject({ ok: false, fail: true, text: expect.stringContaining("a newer theme pick from this page reached the board first") });
+    expect(mine.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists);
+  });
+
+  it("reloads the board's pick after a refusal when a newer pick of its own follows", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    let refuse = () => undefined as void;
+    vi.mocked(fake.client.pick).mockImplementationOnce((choice) => {
+      fake.picks.push(choice);
+      return new Promise((_, reject) => (refuse = () => reject(stale({ light: "linen", dark: "linen" }))));
+    });
+    const first = library.pick({ theme: "linen" }, fakePainter()).catch((e: unknown) => e);
+    const second = library.pick({ theme: "quay-night" }, fakePainter());
+    await waitFor(() => expect(fake.picks).toHaveLength(1));
+    const lists = vi.mocked(fake.client.list).mock.calls.length;
+    refuse();
+    expect(await first).toBeInstanceOf(ApiError);
+    await second;
+    expect(fake.picks).toEqual([{ theme: "linen" }, { theme: "quay-night" }]);
+    await waitFor(() => expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists + 1));
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
+  it("reads the board again when the refused pick's stylesheet does not load", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.mocked(fake.client.pick).mockRejectedValueOnce(stale({ light: "quay-night", dark: "quay-night" }, "r7"));
+    const lists = vi.mocked(fake.client.list).mock.calls.length;
+    await expect(library.pick({ theme: "linen" }, fakePainter())).rejects.toBeInstanceOf(ApiError);
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    const link = document.head.querySelector<HTMLLinkElement>('link[href="/api/board/theme.css?rev=r7"]')!;
+    expect(link).not.toBeNull();
+    link.dispatchEvent(new Event("error"));
+    await waitFor(() => expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists + 1));
+    expect(document.head.querySelector('link[href="/api/board/theme.css?rev=r7"]')).toBeNull();
+  });
+
+  it("reads the board one recovery at a time and paints only the newest read", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const real = vi.mocked(fake.client.list).getMockImplementation()!;
+    let answer = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(() => real().then((v) => new Promise((resolve) => (answer = () => resolve(v)))));
+    const shown: (string | null)[] = [];
+    library.subscribe(() => shown.push(library.snapshot().active.dark));
+    const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+    const before = lists();
+    await fake.client.pick({ theme: "linen" });
+    const first = library.repaint();
+    await fake.client.pick({ theme: "quay-night" });
+    const second = library.repaint();
+    expect(lists()).toBe(before + 1);
+    answer();
+    await Promise.all([first, second]);
+    await waitFor(() => expect(lists()).toBe(before + 2));
+    await waitFor(() => expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" }));
+    expect(shown).not.toContain("linen");
+  });
+
+  it("keeps the board's pick from a late answer over an older load", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const realPick = vi.mocked(fake.client.pick).getMockImplementation()!;
+    const realList = vi.mocked(fake.client.list).getMockImplementation()!;
+    let late = () => undefined as void;
+    vi.mocked(fake.client.pick).mockImplementationOnce(async (choice, _versions, landed) => {
+      fake.picks.push(choice);
+      if (landed) late = landed;
+      throw new ApiError("network", "The board could not reach inspan.", 0, null);
+    });
+    const lists = () => vi.mocked(fake.client.list).mock.calls.length;
+    const before = lists();
+    await library.pick({ theme: "linen" }, fakePainter()).catch(() => null);
+    await waitFor(() => expect(lists()).toBe(before + 1));
+    let release = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(() => realList().then((v) => new Promise((resolve) => (release = () => resolve(v)))));
+    const loading = library.load();
+    await realPick({ theme: "linen" });
+    late();
+    await waitFor(() => expect(library.snapshot().active).toEqual({ light: "linen", dark: "linen" }));
+    release();
+    await loading;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(library.snapshot().active).toEqual({ light: "linen", dark: "linen" });
+  });
+
+  it("does not hold the next recovery behind a stylesheet that never loads", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const real = vi.mocked(fake.client.list).getMockImplementation()!;
+    vi.mocked(fake.client.list).mockImplementationOnce(async () => ({ ...(await real()), rev: "stalled" }));
+    const done = await Promise.race([library.repaint().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 50))]);
+    expect(done).toBe(true);
+    await fake.client.pick({ theme: "quay-night" });
+    await library.repaint();
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    document.head.querySelectorAll('link[href*="rev=stalled"]').forEach((l) => l.remove());
+  });
+
+  it("gives up on a recovery read the board does not answer so the next one runs", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    vi.useFakeTimers();
+    try {
+      vi.mocked(fake.client.list).mockImplementationOnce(() => new Promise(() => undefined));
+      const stuck = library.repaint();
+      const signal = vi.mocked(fake.client.list).mock.lastCall?.[0]?.signal;
+      await fake.client.pick({ theme: "quay-night" });
+      void library.repaint();
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(READ_GIVE_UP_MS);
+      expect(signal?.aborted).toBe(true);
+      await stuck;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reloads the board's pick when picks it gave up on answer late", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const real = vi.mocked(fake.client.pick).getMockImplementation()!;
+    const lates: (() => void)[] = [];
+    vi.mocked(fake.client.pick).mockImplementation(async (choice, _versions, late) => {
+      fake.picks.push(choice);
+      if (late) lates.push(late);
+      throw new ApiError("network", "The board could not reach inspan.", 0, null);
+    });
+    const lists = vi.mocked(fake.client.list).mock.calls.length;
+    await Promise.all([library.pick({ theme: "linen" }, fakePainter()).catch(() => null), library.pick({ theme: "quay-night" }, fakePainter()).catch(() => null)]);
+    await waitFor(() => expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists + 1));
+    expect(library.snapshot().active).toEqual({ light: "fjord", dark: "fjord" });
+    await real({ theme: "quay-night" });
+    lates[1]?.();
+    lates[0]?.();
+    await waitFor(() => expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" }));
   });
 
   it("keeps picks in order after one the board did not answer, then reloads the board's pick", async () => {

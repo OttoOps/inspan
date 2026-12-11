@@ -178,7 +178,7 @@ class FakeBoard {
   }
 
   private async put(route: Route): Promise<void> {
-    const body = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null };
+    const { order: _order, ...body } = route.request().postDataJSON() as { theme?: string | null; light?: string | null; dark?: string | null; order?: unknown };
     this.picks.push(body);
     const previous = this.pick;
     const next =

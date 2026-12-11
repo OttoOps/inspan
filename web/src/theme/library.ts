@@ -4,7 +4,8 @@ import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemePicked } from "../api/generated/ThemePicked";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
-import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
+import type { ThemeStale } from "../api/generated/ThemeStale";
+import { staleBoard, type ThemeChoice, type ThemeClient, type ThemeGuard, type ThemeVersions } from "../api/themes";
 import { BUILTIN_IDS } from "./builtins";
 import type { EditTarget } from "./editor";
 import { swapSheet, type ThemePainter } from "./paint";
@@ -65,6 +66,8 @@ export class ThemeLibrary {
   private queue: Promise<unknown> = Promise.resolve();
   private inflight = 0;
   private wantRepaint = false;
+  private repainting: Promise<void> | null = null;
+  private repaintAgain = false;
   private pickSeq = 0;
   private picking = 0;
   private readonly marks = new WeakMap<object, number>();
@@ -76,7 +79,7 @@ export class ThemeLibrary {
   ) {
     this.state = { themes: null, active: serverTheme(doc), loadError: "", loaded: 0 };
     this.writer = {
-      list: () => client.list(),
+      list: (options) => client.list(options),
       pick: (choice, versions) => client.pick(choice, versions),
       save: (id, file, guard) => this.marked(() => client.save(id, file, guard)),
       remove: (id, guard, only) => this.marked(() => client.remove(id, guard, only)),
@@ -197,32 +200,68 @@ export class ThemeLibrary {
     if (this.state.themes === null && !this.state.loadError && !this.loading) void this.load();
   }
 
-  async repaint(): Promise<void> {
+  repaint(): Promise<void> {
     this.wantRepaint = true;
-    if (this.inflight > 0) return;
+    if (this.inflight > 0) return Promise.resolve();
+    if (this.repainting) {
+      this.repaintAgain = true;
+      return this.repainting;
+    }
+    const run = this.reread().finally(() => {
+      this.repainting = null;
+      if (!this.repaintAgain) return;
+      this.repaintAgain = false;
+      void this.repaint();
+    });
+    this.repainting = run;
+    return run;
+  }
+
+  private async reread(): Promise<void> {
     this.wantRepaint = false;
     const seen = this.writes;
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<null>((done) => {
+      timer = setTimeout(() => {
+        stop.abort();
+        done(null);
+      }, READ_GIVE_UP_MS);
+    });
     let fresh;
     try {
-      fresh = await this.client.list();
+      fresh = await Promise.race([this.client.list({ signal: stop.signal }), gaveUp]);
     } catch {
       return;
+    } finally {
+      clearTimeout(timer);
     }
-    if (this.writes !== seen || this.inflight > 0) return this.repaint();
+    if (!fresh) return;
+    if (this.writes !== seen || this.inflight > 0 || this.repaintAgain) {
+      this.repaintAgain = true;
+      return;
+    }
     this.set({ themes: fresh.themes, active: fresh.active });
-    await swapSheet(this.doc, fresh.rev, fresh.active).catch(() => false);
+    swapSheet(this.doc, fresh.rev, fresh.active).catch(() => false);
+  }
+
+  private landed(): void {
+    this.writes += 1;
+    void this.repaint();
   }
 
   pick(choice: ThemeChoice, painter: ThemePainter, versions?: ThemeVersions): Promise<Settled> {
     const n = ++this.picks;
     return this.track(async () => {
-      const turn = this.queue.then(() => this.client.pick(choice, versions));
+      const turn = this.queue.then(() => this.client.pick(choice, versions, () => this.landed()));
       this.queue = turn.catch(() => undefined);
       this.pickSeq += 1;
       this.picking += 1;
       const saved = await turn
         .catch((e: unknown) => {
           if (isApiError(e) && e.kind === "network") this.wantRepaint = true;
+          const board = staleBoard(e);
+          if (board) this.showBoard(board, n);
           throw e;
         })
         .finally(() => {
@@ -242,6 +281,15 @@ export class ThemeLibrary {
         return { saved, paintError: errorText(e) };
       }
     });
+  }
+
+  private showBoard(board: ThemeStale, n: number): void {
+    if (n !== this.picks || this.inflight > 1) {
+      this.wantRepaint = true;
+      return;
+    }
+    this.setActive(board.active);
+    swapSheet(this.doc, board.rev, board.active).catch(() => this.repaint());
   }
 
   restore(id: string, file: unknown, guard: ThemeGuard): Promise<ThemeSaved> {

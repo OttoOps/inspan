@@ -1,7 +1,7 @@
 import { BUILTIN_IDS } from "../theme/builtins";
 import { checkTheme } from "../theme/resolve";
 import { MODE_IDS } from "../theme/schema";
-import { ApiError } from "./errors";
+import { ApiError, isApiError } from "./errors";
 import type { BoardThemes } from "./generated/BoardThemes";
 import type { OpenVsxInstall } from "./generated/OpenVsxInstall";
 import type { OpenVsxInstallBody } from "./generated/OpenVsxInstallBody";
@@ -11,6 +11,7 @@ import type { ThemeDescribeBody } from "./generated/ThemeDescribeBody";
 import type { ThemePickBody } from "./generated/ThemePickBody";
 import type { ThemePicked } from "./generated/ThemePicked";
 import type { ThemeSaved } from "./generated/ThemeSaved";
+import type { ThemeStale } from "./generated/ThemeStale";
 import type { HttpClient } from "./http";
 
 export const THEME_PICK_VERSION = 1;
@@ -33,16 +34,26 @@ export interface ThemeAsk {
 }
 
 export interface ThemeClient {
-  list(): Promise<BoardThemes>;
+  list(options?: { signal?: AbortSignal }): Promise<BoardThemes>;
   save(id: string, file: unknown, guard?: ThemeGuard): Promise<ThemeSaved>;
   remove(id: string, guard?: ThemeGuard, only?: { draft: true }): Promise<ThemeDeleted>;
-  pick(choice: ThemeChoice, versions?: ThemeVersions): Promise<ThemePicked>;
+  pick(choice: ThemeChoice, versions?: ThemeVersions, late?: () => void): Promise<ThemePicked>;
   describe(body: ThemeDescribeBody): Promise<ThemeAsk>;
 }
 
 function refuseReserved(id: string, verb: "changed" | "deleted"): void {
   if (BUILTIN_IDS.includes(id)) throw new ApiError("http", `${id} is a built-in theme and cannot be ${verb}.`, 403, null);
   if ((MODE_IDS as readonly string[]).includes(id)) throw new ApiError("http", `${id} is a reserved theme id and cannot be ${verb}.`, 403, null);
+}
+
+export function staleBoard(e: unknown): ThemeStale | null {
+  if (!isApiError(e) || e.status !== 409) return null;
+  const data = e.data as Partial<ThemeStale> | null;
+  return data && typeof data === "object" && data.active && typeof data.active === "object" ? (data as ThemeStale) : null;
+}
+
+function pageId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function guardHeaders(guard: ThemeGuard | undefined): Record<string, string> | undefined {
@@ -52,8 +63,10 @@ function guardHeaders(guard: ThemeGuard | undefined): Record<string, string> | u
 
 export function createThemeClient(http: HttpClient): ThemeClient {
   const path = (id: string) => `/api/board/themes/${encodeURIComponent(id)}`;
+  const page = pageId();
+  let seq = 0;
   return {
-    list: () => http.get<BoardThemes>("/api/board/themes"),
+    list: (options) => http.get<BoardThemes>("/api/board/themes", options?.signal ? { signal: options.signal } : undefined),
 
     async save(id, file, guard) {
       refuseReserved(id, "changed");
@@ -73,9 +86,31 @@ export function createThemeClient(http: HttpClient): ThemeClient {
       return http.request<ThemeDeleted>("DELETE", only?.draft ? `${path(id)}?draft` : path(id), headers ? { headers } : {});
     },
 
-    pick(choice, versions) {
-      const body: ThemePickBody = { version: THEME_PICK_VERSION, ...choice, ...(versions && Object.keys(versions).length > 0 ? { versions: { ...versions } } : {}) };
-      return http.request<ThemePicked>("PUT", "/api/board/theme", { body, signal: AbortSignal.timeout(PICK_TIMEOUT_MS) });
+    pick(choice, versions, late) {
+      seq += 1;
+      const body: ThemePickBody = {
+        version: THEME_PICK_VERSION,
+        ...choice,
+        ...(versions && Object.keys(versions).length > 0 ? { versions: { ...versions } } : {}),
+        order: { page, seq },
+      };
+      const sent = http.request<ThemePicked>("PUT", "/api/board/theme", { body });
+      return new Promise<ThemePicked>((resolve, reject) => {
+        let gaveUp = false;
+        const timer = setTimeout(() => {
+          gaveUp = true;
+          reject(new ApiError("network", "The board could not reach inspan.", 0, null));
+        }, PICK_TIMEOUT_MS);
+        const settle = (done: () => void) => {
+          clearTimeout(timer);
+          if (gaveUp) late?.();
+          else done();
+        };
+        sent.then(
+          (picked) => settle(() => resolve(picked)),
+          (e: unknown) => settle(() => reject(e)),
+        );
+      });
     },
 
     describe(body) {
