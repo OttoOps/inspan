@@ -574,6 +574,23 @@ describe("ThemeList", () => {
     expect(library.snapshot().loadError).toBe("");
   });
 
+  it("drops the error of a load that a newer recovery read overtook", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" });
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    let fail = () => undefined as void;
+    vi.mocked(fake.client.list).mockImplementationOnce(
+      () => new Promise((_, reject) => (fail = () => reject(new ApiError("network", "The board could not reach inspan.", 0, null)))),
+    );
+    const loading = library.load();
+    await fake.client.pick({ theme: "quay-night" });
+    await library.repaint();
+    fail();
+    await loading;
+    expect(library.snapshot().loadError).toBe("");
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
   it("does not hold the next recovery behind a stylesheet that never loads", async () => {
     const fake = fakeThemes({ light: "fjord", dark: "fjord" });
     const library = new ThemeLibrary(fake.client);
