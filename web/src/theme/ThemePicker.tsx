@@ -12,7 +12,25 @@ import { editTarget, seedFile, type EditTarget } from "./editor";
 import type { Appearance } from "./generate";
 import { errorText, ThemeLibrary, type Notice, type Undo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
-import { currentKey, currentModes, DEFAULT_KEY, draftsOf, draftSince, filterEntries, moveHighlight, targetMode, themeEntries, type PickTarget, type ThemeEntry } from "./picker";
+import {
+  currentKey,
+  currentModes,
+  DEFAULT_KEY,
+  draftsOf,
+  draftSince,
+  filterEntries,
+  groupPacks,
+  isPack,
+  moveHighlight,
+  shortNames,
+  shownVariant,
+  switchTarget,
+  targetMode,
+  themeEntries,
+  type PackGroup,
+  type PickTarget,
+  type ThemeEntry,
+} from "./picker";
 import { resolveDark, type Prefs, type PrefsPatch } from "./prefs";
 import type { ThemeFile } from "./schema";
 import { MODE_OPTIONS, Segmented, type SegmentOption } from "./Segmented";
@@ -113,6 +131,7 @@ export interface ThemePickerProps {
 }
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
+const SWITCH_KEYS = new Set(["ArrowLeft", "ArrowRight"]);
 
 export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, focusDescribe = false, onImport, painter: given, library: shared }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
@@ -140,6 +159,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   }, []);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const [busy, setBusy] = useState(false);
   const [toast, showToast, holdToast] = useToast();
   const [request, setRequest] = useState<DescribeRequest | null>(null);
@@ -164,10 +184,20 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const draftNow = useRef<string | null>(null);
 
   const entries = useMemo(() => themeEntries(prefs.skin, library ?? []), [prefs.skin, library]);
-  const shown = useMemo(() => filterEntries(entries, query), [entries, query]);
   const pickDark = targetMode(target, dark) === "dark";
   const current = currentKey(active, pickDark);
+  const listed = useMemo(() => groupPacks(filterEntries(entries, query)), [entries, query]);
+  const packOfKey = useMemo(() => new Map(listed.filter(isPack).flatMap((g) => g.variants.map((v) => [v.key, g] as const))), [listed]);
+  const shown = listed.map((item) => {
+    if (!isPack(item)) return item;
+    const pick = item.variants.some((v) => v.key === highlight) ? highlight : chosen[item.key];
+    return shownVariant(active, item, pickDark ? "dark" : "light", pick);
+  });
   const lit = shown.find((e) => e.key === highlight) ?? (query.trim() ? shown[0] : shown.find((e) => e.key === current)) ?? null;
+  const pickFor = (entry: ThemeEntry): PickTarget => {
+    const group = packOfKey.get(entry.key);
+    return group ? switchTarget(active, group, target) : target;
+  };
   const draft = request ? draftSince(entries, request.at) : null;
   const notice = useMemo(() => (request ? [] : draftsOf(entries)), [request, entries]);
   draftNow.current = draft?.key ?? null;
@@ -194,6 +224,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     shownDraft.current = null;
     setQuery("");
     setHighlight(null);
+    setChosen({});
   }, [open]);
 
   const draftKey = draft?.key ?? null;
@@ -258,11 +289,11 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   useOutside(open && !isEditing, wrap, () => close(false));
 
   const apply = useCallback(
-    async (entry: ThemeEntry, stay = false): Promise<boolean> => {
+    async (entry: ThemeEntry, stay = false, as: PickTarget = target): Promise<boolean> => {
       const touched = editorTouched.current;
       if (busy) return false;
       setBusy(true);
-      const done = store.apply(entry, target, painter, dark, current, stay);
+      const done = store.apply(entry, as, painter, dark, currentKey(active, targetMode(as, dark) === "dark"), stay);
       if (!stay) close(true);
       try {
         const { ok, ...notice } = await done;
@@ -274,7 +305,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
         setBusy(false);
       }
     },
-    [busy, target, dark, current, painter, close, store, showToast],
+    [busy, target, dark, active, painter, close, store, showToast],
   );
 
   const refocus = useCallback(() => {
@@ -409,6 +440,16 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       return;
     }
     const inSearch = e.target === search.current;
+    if (SWITCH_KEYS.has(e.key) && lit && (!inSearch || query === "") && (inSearch || e.target === list.current || e.target === pop.current)) {
+      const group = packOfKey.get(lit.key);
+      if (!group || group.variants.length < 2) return;
+      e.preventDefault();
+      const at = group.variants.findIndex((v) => v.key === lit.key);
+      const next = group.variants[(at + (e.key === "ArrowRight" ? 1 : group.variants.length - 1)) % group.variants.length]!;
+      setChosen((c) => ({ ...c, [group.key]: next.key }));
+      setHighlight(next.key);
+      return;
+    }
     if (!NAV_KEYS.has(e.key) || !(inSearch || e.target === list.current || e.target === pop.current)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -425,29 +466,70 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     }
     e.preventDefault();
     const target = lit ?? shown[0];
-    if (target) void apply(target);
+    if (target) void apply(target, false, pickFor(target));
+  };
+
+  const variants = (entry: ThemeEntry, group: PackGroup) => {
+    const short = shortNames(group.variants.map((v) => v.name));
+    const at = group.variants.findIndex((v) => v.key === entry.key);
+    return (
+      <>
+        <span className="tp-variants" aria-hidden="true">
+          {group.variants.map((v, i) => (
+            <span
+              key={v.key}
+              className="tp-variant"
+              data-palette-key={v.key}
+              data-on={v.key === entry.key ? "" : undefined}
+              onPointerEnter={() => setHighlight(v.key)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setChosen((c) => ({ ...c, [group.key]: v.key }));
+                void apply(v, false, switchTarget(active, group, target));
+              }}
+            >
+              {short[i]}
+            </span>
+          ))}
+        </span>
+        <span className="sr">{`, palette ${at + 1} of ${group.variants.length} of ${group.label}, Left and Right arrows switch`}</span>
+      </>
+    );
   };
 
   const option = (entry: ThemeEntry) => {
     const modes = currentModes(active, entry.key);
+    const group = packOfKey.get(entry.key);
+    const multi = group && group.variants.length > 1 ? group : null;
+    const name = (
+      <span className="tp-name">
+        {entry.name}
+        {entry.detail ? <span className="tp-detail">{entry.detail}</span> : null}
+      </span>
+    );
     return (
       <div
-        key={`${entry.key}@${entry.version ?? ""}`}
+        key={group ? group.key : `${entry.key}@${entry.version ?? ""}`}
         id={optId(entry.key)}
         role="option"
         className="tp-opt"
         aria-selected={entry.key === lit?.key}
         data-current={entry.key === current ? "" : undefined}
         data-theme-key={entry.key}
-        onPointerEnter={() => setHighlight(entry.key)}
+        data-pack-key={group?.key}
+        onPointerEnter={() => setHighlight((h) => (group?.variants.some((v) => v.key === h) ? h : entry.key))}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => void apply(entry)}
+        onClick={() => void apply(entry, false, pickFor(entry))}
       >
         <Wireframe palette={entry.theme[pickDark ? "dark" : "light"]} />
-        <span className="tp-name">
-          {entry.name}
-          {entry.detail ? <span className="tp-detail">{entry.detail}</span> : null}
-        </span>
+        {multi ? (
+          <span className="tp-text">
+            {name}
+            {variants(entry, multi)}
+          </span>
+        ) : (
+          name
+        )}
         {modes.length === 2 ? (
           <span className="tp-current">
             <Icon name="clear" small />

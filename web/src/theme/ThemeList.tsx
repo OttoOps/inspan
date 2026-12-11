@@ -1,11 +1,36 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isApiError } from "../api/errors";
+import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
+import type { ActiveTheme } from "../api/generated/ActiveTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
+import type { OpenVsxClient } from "../api/themes";
 import { Icon } from "../layout/icons";
 import { downloadFile, editTarget, exportText } from "./editor";
+import { keepBoth, nextName, openVsxError, preparePalettes, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
 import { errorText, restorable, type Notice, type ThemeLibrary, type Undo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
-import { currentKey, currentModes, entryModes, isApplied, MODES, targetMode, themeEntries, type Mode, type PickTarget, type ThemeEntry } from "./picker";
+import { splitExtension } from "./pack";
+import {
+  currentKey,
+  currentModes,
+  entryModes,
+  groupPacks,
+  heldVariant,
+  isApplied,
+  isPack,
+  MODES,
+  packModes,
+  shortNames,
+  shownVariant,
+  switchTarget,
+  targetMode,
+  themeEntries,
+  type Mode,
+  type PackGroup,
+  type PickTarget,
+  type ThemeEntry,
+} from "./picker";
 import { useOptionalPrefs } from "./PrefsContext";
 import { resolveDark } from "./prefs";
 import type { ThemeFile } from "./schema";
@@ -28,18 +53,31 @@ function currentWord(modes: readonly Mode[]): string {
   return `Current for ${modes[0]} mode`;
 }
 
+function packCurrentWord(active: ActiveTheme, group: PackGroup): string {
+  const held = packModes(active, group).map((m) => [m, heldVariant(active, group, m)!.name] as const);
+  if (held.length === MODES.length && held[0]![1] === held[1]![1]) return `Current: ${held[0]![1]}`;
+  return held.map(([m, name]) => `Current for ${m} mode: ${name}`).join(", ");
+}
+
+const paletteWord = (n: number) => (n === 1 ? "1 palette saved" : `${n} palettes saved`);
+
+const conflict = (e: unknown) => isApiError(e) && e.status === 412;
+
 interface Shown extends Notice {
   seq: number;
 }
 
+type Fetched = { state: "loading" } | { state: "failed"; error: string } | { state: "ready"; installed: OpenVsxInstall };
+
 export interface ThemeListProps {
   library: ThemeLibrary;
+  openVsx?: OpenVsxClient;
   active: boolean;
   painter?: ThemePainter;
   children?: (suspended: boolean) => ReactNode;
 }
 
-export function ThemeList({ library, active: shown, painter: given, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
   const prefsControl = useOptionalPrefs();
   const skin = prefsControl?.prefs.skin ?? "dispatch";
@@ -51,6 +89,9 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Shown | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const [fetched, setFetched] = useState<Readonly<Record<string, Fetched>>>({});
+  const alive = useRef(true);
   const editorBusy = useRef(false);
   const editingNow = useRef<Editing | null>(null);
   editingNow.current = editing;
@@ -77,6 +118,13 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
     [painter],
   );
 
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const key = back.current;
     if (editing || !key) return;
@@ -100,13 +148,12 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
 
   const entries = themeEntries(skin, stored ?? []);
   const mode = targetMode(target, dark);
-  const current = currentKey(active, mode === "dark");
 
-  const apply = async (entry: ThemeEntry) => {
+  const apply = async (entry: ThemeEntry, as: PickTarget = target) => {
     if (busy) return;
     setBusy(true);
     try {
-      say(await library.apply(entry, target, painter, dark, current));
+      say(await library.apply(entry, as, painter, dark, currentKey(active, targetMode(as, dark) === "dark")));
     } finally {
       setBusy(false);
     }
@@ -142,7 +189,11 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
       say(await library.deleted(deleted, file, painter));
       root.current?.querySelector<HTMLElement>(".tl-head")?.focus();
     } catch (e) {
-      say({ text: `Could not delete ${entry.name}: ${errorText(e)}`, undo: null, fail: true });
+      say({
+        text: `Could not delete ${entry.name}: ${errorText(e)}`,
+        undo: null,
+        fail: true,
+      });
     } finally {
       setBusy(false);
     }
@@ -151,7 +202,12 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
   const edit = (entry: ThemeEntry) => {
     back.current = entry.key;
     setNotice(null);
-    setEditing({ target: editTarget(entry, mode), mode, pick: target, from: entry.id });
+    setEditing({
+      target: editTarget(entry, mode),
+      mode,
+      pick: target,
+      from: entry.id,
+    });
   };
 
   const exportEntry = (entry: ThemeEntry) => {
@@ -180,6 +236,198 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
     }
     say(await library.deleted(deleted, file, mine ? painter : null));
     if (mine) root.current?.querySelector<HTMLElement>(".tl-head")?.focus();
+  };
+
+  const toggle = (key: string) => {
+    setOpened((was) => {
+      const next = new Set(was);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
+
+  const fetchPack = async (group: PackGroup) => {
+    const ext = splitExtension(group.extension);
+    if (!openVsx || !ext) return;
+    setFetched((f) => ({ ...f, [group.key]: { state: "loading" } }));
+    let got: Fetched;
+    try {
+      const installed = await openVsx.install({
+        ...ext,
+        version: group.version,
+      });
+      got =
+        installed.version === group.version
+          ? { state: "ready", installed }
+          : {
+              state: "failed",
+              error: `Open VSX sent version ${installed.version}, not ${group.version}.`,
+            };
+    } catch (e) {
+      got = { state: "failed", error: openVsxError(e, "install") };
+    }
+    if (alive.current) setFetched((f) => ({ ...f, [group.key]: got }));
+  };
+
+  const addPalette = async (palette: Palette) => {
+    if (busy) return;
+    const now = library.snapshot().themes;
+    if (now === null || savedPalette(now, palette.source)) return;
+    const first = prepare(palette.source, now);
+    const next = first.ok && first.candidate.clash ? keepBoth(first.candidate, now) : first;
+    if (!next.ok) {
+      say({
+        text: `Could not save ${palette.label}: ${next.problems.map(problemLine).join("; ")}`,
+        undo: null,
+        fail: true,
+      });
+      return;
+    }
+    const { id, file } = next.candidate;
+    setBusy(true);
+    try {
+      const saved = await library.track(() => library.writer.save(id, file, { create: true }));
+      library.keep(saved.theme);
+      const paintError = await library.paint(saved, painter);
+      if (paintError)
+        say({
+          text: `Saved ${saved.theme.name} to your themes, but ${paintError}. Reload the page to see the board's theme.`,
+          undo: null,
+          fail: true,
+        });
+      else
+        say({
+          text: `Saved ${saved.theme.name} to your themes.`,
+          undo: null,
+          fail: false,
+        });
+    } catch (e) {
+      if (conflict(e)) {
+        const fresh = await library.load();
+        const reload = fresh ? "Your themes are reloaded: try again." : "Your themes could not be reloaded; retry them before saving.";
+        say({
+          text: `${file.name} was not saved, because ${errorText(e)}. ${reload}`,
+          undo: null,
+          fail: true,
+        });
+      } else
+        say({
+          text: `Could not save ${file.name}: ${errorText(e)}`,
+          undo: null,
+          fail: true,
+        });
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+
+  const unsaved = (group: PackGroup) => {
+    const state = fetched[group.key];
+    const ext = splitExtension(group.extension);
+    if (!openVsx || !ext) return null;
+    const what = `${group.label} ${group.version}`;
+    if (!state || state.state === "failed") {
+      return (
+        <div className="tl-find">
+          {state ? (
+            <p className="ti-status is-fail" role="alert">
+              {state.error}
+            </p>
+          ) : null}
+          <button type="button" className="pbtn quiet" aria-label={`Find the other palettes of ${what}`} onClick={() => void fetchPack(group)}>
+            {state ? "Try again" : "Find the other palettes"}
+          </button>
+        </div>
+      );
+    }
+    if (state.state === "loading") return <p className="meta tl-find">Getting {what} from Open VSX…</p>;
+    const themes = stored ?? [];
+    const palettes = preparePalettes(state.installed, themes).filter((p) => !savedPalette(themes, p.source));
+    if (palettes.length === 0) return <p className="meta tl-find">Every palette of {what} is in your themes.</p>;
+    return (
+      <ul className="tl-list" aria-label={`Palettes of ${what} not saved yet`}>
+        {palettes.map((p) => {
+          const ok = p.prepared.ok ? p.prepared.candidate : null;
+          const note = !p.prepared.ok ? `Refused: ${p.prepared.problems.map(problemLine).join("; ")}` : ok?.clash ? `Name in use, saved as ${nextName(ok.file.name, themes)}` : "Not saved yet";
+          return (
+            <li key={p.label} className="tl-row" data-palette={p.label}>
+              {ok ? <Wireframe palette={ok.theme[mode]} /> : <span />}
+              <span className="tl-text">
+                <span className="tl-name">{p.label}</span>
+                <span className="tl-tags">
+                  <span className="tl-tag">{note}</span>
+                </span>
+              </span>
+              <span className="tl-acts">
+                <button type="button" className="pbtn" aria-label={`Save ${p.label}`} disabled={busy || !ok} onClick={() => void addPalette(p)}>
+                  Save
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+
+  const packRow = (group: PackGroup) => {
+    const as = switchTarget(active, group, target);
+    const asMode = targetMode(as, dark);
+    const pressed = heldVariant(active, group, asMode);
+    const shownOne = shownVariant(active, group, mode);
+    const held = packModes(active, group).length > 0;
+    const expanded = opened.has(group.key);
+    const subId = `${uid}-${group.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const short = shortNames(group.variants.map((v) => v.name));
+    return (
+      <li key={group.key} className="tl-row tl-pack" data-pack-key={group.key} data-current={held ? "" : undefined}>
+        <Wireframe palette={shownOne.theme[mode]} />
+        <span className="tl-text">
+          <span className="tl-name">
+            {group.label}
+            <span className="tp-detail">{paletteWord(group.variants.length)}</span>
+          </span>
+          <span className="tl-tags">
+            {held ? (
+              <span className="tl-tag is-current">
+                <Icon name="clear" small />
+                {packCurrentWord(active, group)}
+              </span>
+            ) : null}
+          </span>
+        </span>
+        <span className="tl-acts">
+          <button type="button" className="pbtn quiet" aria-expanded={expanded} aria-controls={subId} aria-label={`Manage the palettes of ${group.label}`} onClick={() => toggle(group.key)}>
+            {expanded ? "Done" : "Manage"}
+          </button>
+        </span>
+        {group.variants.length > 1 ? (
+          <span className="tl-variants" role="group" aria-label={`Switch ${group.label} palette${as === "both" ? "" : ` for ${as} mode`}`}>
+            {group.variants.map((v, i) => (
+              <button
+                key={v.key}
+                type="button"
+                className="tl-variant"
+                aria-label={v.name}
+                aria-pressed={v.key === pressed?.key}
+                disabled={busy}
+                onClick={() => (isApplied(active, v.key, as) ? undefined : void apply(v, as))}
+              >
+                {short[i]}
+              </button>
+            ))}
+          </span>
+        ) : null}
+        {expanded ? (
+          <div id={subId} className="tl-sub">
+            <ul className="tl-list" aria-label={`Saved palettes of ${group.label}`}>
+              {group.variants.map(row)}
+            </ul>
+            {unsaved(group)}
+          </div>
+        ) : null}
+      </li>
+    );
   };
 
   const row = (entry: ThemeEntry) => {
@@ -243,6 +491,7 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
   };
 
   const mine = entries.filter((e) => e.group === "library");
+  const listed = groupPacks(mine);
   const builtins = entries.filter((e) => e.group !== "library");
   const mineHead = `${uid}-mine`;
   const builtinHead = `${uid}-builtin`;
@@ -299,7 +548,7 @@ export function ThemeList({ library, active: shown, painter: given, children }: 
             {stored !== null && mine.length === 0 ? <p className="meta">No themes of your own yet. Import one below, or customize a built-in theme.</p> : null}
             {mine.length ? (
               <ul className="tl-list" aria-labelledby={mineHead}>
-                {mine.map(row)}
+                {listed.map((item) => (isPack(item) ? packRow(item) : row(item)))}
               </ul>
             ) : null}
           </section>
