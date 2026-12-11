@@ -7,6 +7,7 @@ import { CONF_POOL_POLL_MS, CONF_SECTIONS, errorWords, paintProblems, problemLin
 import { FieldErrors } from "./fields";
 import { useOptionalPrefs } from "../theme/PrefsContext";
 import { ThemeImport } from "../theme/ThemeImport";
+import { ThemeList } from "../theme/ThemeList";
 import { BrowserPrefs } from "./BrowserPrefs";
 import { Items } from "./items";
 import { ConfModel, type SettingsModels } from "./model";
@@ -226,7 +227,9 @@ export function SettingsDialog() {
   const importFocus = settings.section === "themes" ? settings.sectionSeq : 0;
   const themesPanel = (shown: boolean) =>
     clients ? (
-      <ThemeImport themes={clients.themes} openVsx={clients.openVsx} active={shown} focusSeq={importFocus} />
+      <ThemeList library={clients.library} active={shown}>
+        {(suspended) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} focusSeq={importFocus} />}
+      </ThemeList>
     ) : (
       <p className="meta">Themes cannot be imported here.</p>
     );

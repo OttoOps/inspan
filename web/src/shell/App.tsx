@@ -18,6 +18,7 @@ import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import type { OpenVsxClient, ThemeClient } from "../api/themes";
 import { useBoard, useBoardStore } from "../store/react";
 import { SKIN_WORD, type PrefStorage, type Prefs, type PrefsPatch } from "../theme/prefs";
+import { ThemeLibrary } from "../theme/library";
 import { PrefsContext } from "../theme/PrefsContext";
 import { singleKey } from "./keys";
 import { lazyPart, PartGuard } from "./lazy";
@@ -265,7 +266,8 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     },
     [showSettings],
   );
-  const themeClients = useMemo(() => (themes && openVsx ? { themes, openVsx } : undefined), [themes, openVsx]);
+  const library = useMemo(() => (themes ? new ThemeLibrary(themes) : undefined), [themes]);
+  const themeClients = useMemo(() => (themes && openVsx && library ? { themes, openVsx, library } : undefined), [themes, openVsx, library]);
   const prefsControl = useMemo(
     () => ({ prefs, setPrefs, openThemes: themes ? openThemes : undefined, themeClients }),
     [prefs, setPrefs, themes, openThemes, themeClients],
@@ -589,6 +591,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
           onSettings={(from) => settings.show(null, from)}
           settingsOpen={settings.open}
           themes={themes}
+          themeLibrary={library}
           themesOpen={themesOpen}
           onThemesOpen={setThemesOpen}
           onThemesImport={themeClients ? importThemes : undefined}

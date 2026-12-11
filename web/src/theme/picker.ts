@@ -76,6 +76,21 @@ export function currentModes(active: ActiveTheme, key: string): Mode[] {
   return MODES.filter((mode) => currentKey(active, mode === "dark") === key);
 }
 
+export function entryModes(entry: ThemeEntry): Mode[] {
+  if (!entry.file) return [...MODES];
+  const sets = (m: Mode) => {
+    const v = entry.file?.variants?.[m];
+    return !!v && (!!v.canvas || !!v.accent || Object.keys(v.colors ?? {}).length > 0);
+  };
+  const own = new Set<Mode>([entry.file.appearance, ...MODES.filter(sets)]);
+  return MODES.filter((m) => own.has(m));
+}
+
+export function isApplied(active: ActiveTheme, key: string, target: PickTarget): boolean {
+  const modes = currentModes(active, key);
+  return target === "both" ? modes.length === MODES.length : modes.includes(target);
+}
+
 export function choiceFor(id: string | null, target: PickTarget): ThemeChoice {
   if (target === "both") return { theme: id };
   return target === "light" ? { light: id } : { dark: id };

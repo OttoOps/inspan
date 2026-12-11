@@ -8,6 +8,7 @@ import { BUILTIN_IDS } from "./builtins";
 import { isColor } from "./color";
 import { checkDraft, downloadFile, exportText, fieldPath, modeValues, newThemeId, otherMode, OVERRIDE_GROUPS, rename, setOverride, setSeed, swatch, type EditTarget, type Seed } from "./editor";
 import type { Appearance } from "./generate";
+import { restorable } from "./library";
 import type { ThemePainter } from "./paint";
 import type { Refusal } from "./resolve";
 import type { Role } from "./roles";
@@ -124,9 +125,10 @@ export interface ThemeEditorProps {
   onWriting?: (writing: boolean) => void;
   locked?: boolean;
   describe?: (file: ThemeFile, mode: Appearance) => ReactNode;
+  paused?: boolean;
 }
 
-export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe }: ThemeEditorProps) {
+export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCancel, onSaved, onDeleted, onBusy, onTouch, onWriting, locked = false, describe, paused = false }: ThemeEditorProps) {
   const [file, setFile] = useState<ThemeFile>(target.file);
   const [mode, setMode] = useState<Appearance>(startMode);
   const [busy, setBusy] = useState<"save" | "delete" | null>(null);
@@ -135,12 +137,19 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   const [focusRole, setFocusRole] = useState<Role | null>(null);
   const [bad, setBad] = useState<Record<string, { label: string; text: string }>>({});
   const [stalled, setStalled] = useState(false);
+  const [confirm, setConfirm] = useState<"delete" | "save" | null>(null);
+  const keepable = useMemo(() => !target.id || restorable(target.id, target.file), [target]);
   const held = busy !== null && !stalled;
   const uid = useId();
   const titleId = `${uid}-title`;
   const nameRef = useRef<HTMLInputElement>(null);
   const issuesRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
+  const backTo = useRef<"delete" | "save" | null>(null);
+  const lastGood = useRef<{ theme: NonNullable<ReturnType<typeof checkDraft>["theme"]>; dark: boolean } | null>(null);
   const check = useMemo(() => checkDraft(file), [file]);
   const values = modeValues(file, mode);
   const palette = check.theme?.[mode] ?? null;
@@ -149,8 +158,17 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   useLayoutEffect(() => nameRef.current?.focus(), []);
 
   useEffect(() => {
-    if (check.theme && check.refusals.length === 0) painter.preview(check.theme, mode === "dark");
-  }, [check.theme, check.refusals.length, mode, painter]);
+    if (check.theme && check.refusals.length === 0) lastGood.current = { theme: check.theme, dark: mode === "dark" };
+    const last = lastGood.current;
+    if (paused) painter.restore();
+    else if (last) painter.preview(last.theme, last.dark);
+  }, [paused, check.theme, check.refusals.length, mode, painter]);
+
+  useLayoutEffect(() => {
+    if (confirm) keepRef.current?.focus();
+    else if (backTo.current) (backTo.current === "save" ? saveRef : deleteRef).current?.focus();
+    backTo.current = null;
+  }, [confirm]);
 
   useEffect(() => {
     setStalled(false);
@@ -224,8 +242,13 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
   const refused = blocked || (failure !== null && failure.problems.length + failure.refusals.length > 0);
   const canSave = !refused && busy === null && !locked;
 
-  const save = async () => {
+  const save = async (sure: boolean) => {
     if (!canSave || !check.file) return;
+    if (target.id && !keepable && !sure) {
+      setConfirm("save");
+      return;
+    }
+    setConfirm(null);
     setBusy("save");
     setFailure(null);
     const draft = check.file;
@@ -249,8 +272,18 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
     }
   };
 
-  const remove = async () => {
+  const keep = () => {
+    backTo.current = confirm;
+    setConfirm(null);
+  };
+
+  const remove = async (sure: boolean) => {
     if (!target.id || busy !== null || locked) return;
+    if (!keepable && !sure) {
+      setConfirm("delete");
+      return;
+    }
+    setConfirm(null);
     setBusy("delete");
     setFailure(null);
     try {
@@ -398,9 +431,38 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
         {describe ? describe(check.file ?? file, mode) : null}
       </div>
       <div className="te-foot">
+        {confirm === "delete" ? (
+          <div className="te-confirm" role="group" aria-label={`Delete ${target.baseName} for good?`}>
+            <p className="te-warn" role="alert">
+              {target.baseName} no longer passes the board's checks, so Undo cannot bring it back. Export it from Settings &gt; Themes first to keep a copy.
+            </p>
+            <span className="te-side">
+              <button type="button" ref={keepRef} className="pbtn" onClick={keep}>
+                Keep it
+              </button>
+              <button type="button" className="pbtn quiet te-delete" disabled={busy !== null || locked} onClick={() => void remove(true)}>
+                Delete for good
+              </button>
+            </span>
+          </div>
+        ) : confirm === "save" ? (
+          <div className="te-confirm" role="group" aria-label={`Save over ${target.baseName}?`}>
+            <p className="te-warn" role="alert">
+              The saved {target.baseName} no longer passes the board's checks, so Undo cannot bring it back after you save over it. Export it from Settings &gt; Themes first to keep a copy.
+            </p>
+            <span className="te-side">
+              <button type="button" ref={keepRef} className="pbtn" onClick={keep}>
+                Keep editing
+              </button>
+              <button type="button" className="pbtn te-save" disabled={!canSave} onClick={() => void save(true)}>
+                Save over it
+              </button>
+            </span>
+          </div>
+        ) : null}
         <span className="te-side">
-          {target.id ? (
-            <button type="button" className="pbtn quiet te-delete" disabled={busy !== null || locked} onClick={() => void remove()}>
+          {target.id && confirm !== "delete" ? (
+            <button type="button" ref={deleteRef} className="pbtn quiet te-delete" disabled={busy !== null || locked} onClick={() => void remove(false)}>
               Delete
             </button>
           ) : null}
@@ -412,9 +474,11 @@ export function ThemeEditor({ target, startMode, takenIds, themes, painter, onCa
           <button type="button" className="pbtn" disabled={held} onClick={onCancel}>
             Cancel
           </button>
-          <button type="button" className="pbtn te-save" disabled={!canSave} onClick={() => void save()}>
-            Save
-          </button>
+          {confirm !== "save" ? (
+            <button type="button" ref={saveRef} className="pbtn te-save" disabled={!canSave} onClick={() => void save(false)}>
+              Save
+            </button>
+          ) : null}
         </span>
       </div>
     </div>
