@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.69.0](https://github.com/OttoOps/inspan/compare/v0.68.0...v0.69.0) - 2026-12-11
+
+### Added
+
+- *(themes)* save all palettes of an extension
+- *(themes)* keep Open VSX pack identity on import
+
+### Other
+
+- tighten theming parity prose
+- name the hand-edit parity gap
+- *(web)* count six steps for a hand edit
+- count the swatch path for hand edits
+- *(web)* end theme timings on visible results
+- name both theming parity gaps
+- *(web)* count focus steps and split parity starts
+- record theming parity with T3 Code
+- *(web)* assert theme step counts against T3
+
 ## [0.68.0](https://github.com/OttoOps/inspan/compare/v0.67.0...v0.68.0) - 2026-12-11
 
 ### Added
