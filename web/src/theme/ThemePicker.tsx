@@ -446,14 +446,11 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       return;
     }
     const inSearch = e.target === search.current;
-    if (SWITCH_KEYS.has(e.key) && lit && !searching && (inSearch || e.target === list.current || e.target === pop.current)) {
-      const group = packOfKey.get(lit.key);
-      if (!group || group.variants.length < 2) return;
+    if (SWITCH_KEYS.has(e.key) && lit && !searching && (inSearch ? query === "" : e.target === list.current || e.target === pop.current)) {
+      const next = sibling(lit, e.key === "ArrowRight" ? 1 : -1);
+      if (!next) return;
       e.preventDefault();
-      const at = group.variants.findIndex((v) => v.key === lit.key);
-      const next = group.variants[(at + (e.key === "ArrowRight" ? 1 : group.variants.length - 1)) % group.variants.length]!;
-      setChosen((c) => ({ ...c, [group.key]: next.key }));
-      setHighlight(next.key);
+      moveTo(next);
       return;
     }
     if (!NAV_KEYS.has(e.key) || !(inSearch || e.target === list.current || e.target === pop.current)) return;
@@ -473,6 +470,19 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     e.preventDefault();
     const target = lit ?? shown[0];
     if (target) void apply(target, false, pickFor(target));
+  };
+
+  const sibling = (entry: ThemeEntry, step: number): ThemeEntry | null => {
+    const group = searching ? undefined : packOfKey.get(entry.key);
+    if (!group || group.variants.length < 2) return null;
+    const at = group.variants.findIndex((v) => v.key === entry.key);
+    return group.variants[(at + step + group.variants.length) % group.variants.length]!;
+  };
+
+  const moveTo = (next: ThemeEntry) => {
+    const group = packOfKey.get(next.key);
+    if (group) setChosen((c) => ({ ...c, [group.key]: next.key }));
+    setHighlight(next.key);
   };
 
   const variants = (entry: ThemeEntry, group: PackGroup) => {
@@ -510,7 +520,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     const detail = entry.detail || (twins.has(entry.key) && entry.pack ? entry.pack.version : "");
     const name = (
       <span className="tp-name">
-        {entry.name}
+        <span className="tp-label">{entry.name}</span>
         {detail ? <span className="tp-detail">{detail}</span> : null}
       </span>
     );
@@ -593,6 +603,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
       </div>
     ) : null;
   const activeDescendant = lit ? optId(lit.key) : undefined;
+  const litNext = lit ? sibling(lit, 1) : null;
   const base = lit ?? entries.find((e) => e.key === current) ?? null;
   const noBase = () => (library === null ? NOT_LOADED : "Could not ask for the change: pick a theme to change first.");
   useEffect(() => {
@@ -702,6 +713,11 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
                 }}
               >
                 Import a theme…
+              </button>
+            ) : null}
+            {litNext && lit?.pack ? (
+              <button type="button" className="pbtn quiet tp-next" aria-label={`Show the next palette of ${lit.pack.label}: ${litNext.name}`} onClick={() => moveTo(litNext)}>
+                Next palette
               </button>
             ) : null}
             <button type="button" className="pbtn" disabled={!lit || busy} onClick={customize}>

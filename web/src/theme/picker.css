@@ -26,7 +26,8 @@
 }
 .tp-opt[aria-selected="true"] { background: var(--surface-hover); border-color: var(--blue-bd); }
 .tp-name { display: flex; align-items: baseline; gap: 6px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.tp-detail { color: var(--fg-2); font-weight: 400; }
+.tp-detail { flex: none; color: var(--fg-2); font-weight: 400; }
+.tp-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tp-text { display: grid; gap: 2px; flex: 1 1 auto; min-width: 0; }
 .tp-variants { display: flex; flex-wrap: wrap; gap: 3px; }
 .tp-variant {
