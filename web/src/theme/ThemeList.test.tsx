@@ -1,13 +1,17 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemePick } from "../api/generated/ThemePick";
-import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
+import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
+import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { BUILTIN_THEMES } from "./builtins";
 import type { EditTarget } from "./editor";
+import { parseJsonc } from "./import/jsonc";
 import { READ_GIVE_UP_MS, ThemeLibrary } from "./library";
 import { entryModes, themeEntries } from "./picker";
 import { checkTheme } from "./resolve";
@@ -82,24 +86,24 @@ function fakePainter(): ThemePainter {
   return { preview: () => undefined, restore: () => undefined, hold: () => undefined, release: () => undefined, commit: async () => undefined };
 }
 
-function Host({ library, picker = false }: { library: ThemeLibrary; picker?: boolean }) {
+function Host({ library, picker = false, openVsx }: { library: ThemeLibrary; picker?: boolean; openVsx?: OpenVsxClient }) {
   const [prefs, setPrefs] = useState(PREFS);
   const [open, setOpen] = useState(false);
   return (
     <PrefsContext.Provider value={{ prefs, setPrefs: (patch) => setPrefs((p) => ({ ...p, ...patch })) }}>
       {picker ? <ThemePicker themes={library.client} library={library} prefs={prefs} setPrefs={() => undefined} open={open} onOpenChange={setOpen} painter={fakePainter()} /> : null}
-      <ThemeList library={library} active painter={fakePainter()}>
+      <ThemeList library={library} openVsx={openVsx} active painter={fakePainter()}>
         {(suspended) => <p data-suspended={suspended ? "" : undefined}>Import controls</p>}
       </ThemeList>
     </PrefsContext.Provider>
   );
 }
 
-function setup(start: ThemePick | null = null, picker = false, stored?: StoredTheme[]) {
+function setup(start: ThemePick | null = null, picker = false, stored?: StoredTheme[], openVsx?: OpenVsxClient) {
   const user = userEvent.setup();
   const fake = fakeThemes(start, stored);
   const library = new ThemeLibrary(fake.client);
-  render(<Host library={library} picker={picker} />);
+  render(<Host library={library} picker={picker} openVsx={openVsx} />);
   return { user, library, ...fake };
 }
 
@@ -765,5 +769,187 @@ describe("ThemeList", () => {
     rerender(<ThemeList library={library} active={false} painter={fakePainter()} />);
     await act(async () => rerender(<ThemeList library={library} active painter={fakePainter()} />));
     expect(fake.client.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+const EXTENSION = "catppuccin.catppuccin-vsc";
+const LABEL = "Catppuccin for VSCode";
+const NAME = `${LABEL} 3.17.0`;
+
+function palette(id: string, name: string, appearance: "light" | "dark", canvas: string, accent: string, version = "3.17.0"): StoredTheme {
+  const source = { kind: "openvsx" as const, label: LABEL, pack: { extension: EXTENSION, version, palette: name } };
+  return { id, name, updatedAt: "2026-12-01T00:00:00Z", version: "v1", file: { version: 1, name, appearance, canvas, accent, source } };
+}
+
+const LATTE = palette("catppuccin-latte", "Catppuccin Latte", "light", "#eff1f5", "#1e66f5");
+const FRAPPE = palette("catppuccin-frappe", "Catppuccin Frappé", "dark", "#303446", "#4ea1e8");
+const MOCHA = palette("catppuccin-mocha", "Catppuccin Mocha", "dark", "#1e1e2e", "#4ea1e8");
+const OLD_MOCHA = palette("catppuccin-mocha-old", "Catppuccin Mocha 2", "dark", "#1e1e2e", "#4ea1e8", "3.16.0");
+const PACK = [NIGHT, LATTE, FRAPPE, MOCHA];
+
+function vsixTheme(name: string): OpenVsxInstall["themes"][number]["theme"] {
+  const parsed = parseJsonc(readFileSync(join(__dirname, "import", "fixtures", "dracula.vscode.jsonc"), "utf8"));
+  if (!parsed.ok) throw new Error(parsed.message);
+  return { ...(parsed.value as object), name } as OpenVsxInstall["themes"][number]["theme"];
+}
+
+function fakeOpenVsx(fail?: ApiError): OpenVsxClient {
+  const labels = ["Catppuccin Latte", "Catppuccin Frappé", "Catppuccin Macchiato", "Catppuccin Mocha"];
+  return {
+    search: vi.fn(async () => {
+      throw new Error("no search here");
+    }),
+    install: vi.fn(async (ext) => {
+      if (fail) throw fail;
+      return { ...ext, displayName: LABEL, license: "MIT", icon: null, themes: labels.map((label) => ({ label, uiTheme: "vs-dark", theme: vsixTheme(label) })) };
+    }),
+  };
+}
+
+const packRow = () => screen.getByRole("button", { name: `Manage the palettes of ${NAME}` }).closest("li")!;
+const switcher = (mode?: "light" | "dark") => screen.getByRole("group", { name: `Switch ${NAME} palette${mode ? ` for ${mode} mode` : ""}` });
+
+describe("ThemeList packs", () => {
+  it("shows the saved palettes of one extension version as one entry with a switcher", async () => {
+    setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, [...PACK, OLD_MOCHA]);
+    await screen.findByRole("list", { name: "Your themes" });
+    const items = within(group("Your themes")).getAllByRole("listitem");
+    expect(items.map((li) => li.dataset.packKey ?? li.dataset.themeKey)).toEqual(["theme:quay-night", `pack:${EXTENSION}@3.17.0`, `pack:${EXTENSION}@3.16.0`]);
+    expect(packRow()).toHaveTextContent("3.17.0, 3 palettes saved");
+    expect(packRow()).toHaveTextContent("Current: Catppuccin Mocha");
+    const chips = within(switcher()).getAllByRole("button");
+    expect(chips.map((b) => [b.textContent, b.getAttribute("aria-label"), b.getAttribute("aria-pressed")])).toEqual([
+      ["Latte", "Catppuccin Latte", "false"],
+      ["Frappé", "Catppuccin Frappé", "false"],
+      ["Mocha", "Catppuccin Mocha", "true"],
+    ]);
+    expect(screen.queryByRole("button", { name: "Apply Catppuccin Latte" })).toBeNull();
+  });
+
+  it("switches palettes at once for both modes when the pack holds both", async () => {
+    const { user, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(within(switcher()).getByRole("button", { name: "Catppuccin Latte" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Theme: Catppuccin Latte.");
+    expect(within(switcher()).getByRole("button", { name: "Catppuccin Latte" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(within(switcher()).getByRole("button", { name: "Catppuccin Frappé" }));
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current: Catppuccin Frappé"));
+    expect(picks).toEqual([{ theme: "catppuccin-latte" }, { theme: "catppuccin-frappe" }]);
+  });
+
+  it("switches only the mode the pack holds, and the mode Apply to names", async () => {
+    const { user, picks } = setup({ light: "linen", dark: "catppuccin-mocha" }, false, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(within(switcher("dark")).getByRole("button", { name: "Catppuccin Frappé" }));
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current for dark mode: Catppuccin Frappé"));
+    expect(row("Linen")).toHaveTextContent("Current for light mode");
+    await user.click(screen.getByRole("radio", { name: "Light" }));
+    await user.click(within(switcher("light")).getByRole("button", { name: "Catppuccin Latte" }));
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current for light mode: Catppuccin Latte, Current for dark mode: Catppuccin Frappé"));
+    expect(picks).toEqual([{ dark: "catppuccin-frappe" }, { light: "catppuccin-latte" }]);
+  });
+
+  it("lists each saved palette under Manage, with Apply, Edit, Export and Delete", async () => {
+    const { user, removes } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    const manage = screen.getByRole("button", { name: `Manage the palettes of ${NAME}` });
+    expect(manage).toHaveAttribute("aria-expanded", "false");
+    await user.click(manage);
+    expect(manage).toHaveAttribute("aria-expanded", "true");
+    const saved = screen.getByRole("list", { name: `Saved palettes of ${NAME}` });
+    expect(
+      within(saved)
+        .getAllByRole("listitem")
+        .map((li) => li.dataset.themeKey),
+    ).toEqual(["theme:catppuccin-latte", "theme:catppuccin-frappe", "theme:catppuccin-mocha"]);
+    expect(within(saved).getByRole("button", { name: "Edit Catppuccin Frappé" })).toBeInTheDocument();
+    expect(within(saved).getByRole("button", { name: "Export Catppuccin Frappé" })).toBeInTheDocument();
+    await user.click(within(saved).getByRole("button", { name: "Delete Catppuccin Frappé" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Deleted Catppuccin Frappé.");
+    expect(removes.map((r) => r.id)).toEqual(["catppuccin-frappe"]);
+    expect(
+      within(switcher())
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Latte", "Mocha"]);
+    expect(screen.queryByRole("button", { name: /Find the other palettes/ })).toBeNull();
+  });
+
+  it("fetches the pack's version again and saves a palette not saved yet, applying none", async () => {
+    const openVsx = fakeOpenVsx();
+    const { user, saves, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, false, PACK, openVsx);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: `Manage the palettes of ${NAME}` }));
+    await user.click(screen.getByRole("button", { name: `Find the other palettes of ${LABEL} 3.17.0` }));
+    expect(openVsx.install).toHaveBeenCalledWith({ namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0" });
+    const missing = await screen.findByRole("list", { name: `Palettes of ${LABEL} 3.17.0 not saved yet` });
+    expect(
+      within(missing)
+        .getAllByRole("listitem")
+        .map((li) => li.dataset.palette),
+    ).toEqual(["Catppuccin Macchiato"]);
+    await user.click(within(missing).getByRole("button", { name: "Save Catppuccin Macchiato" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved Catppuccin Macchiato to your themes.");
+    expect(saves.map((x) => [x.id, x.file.source, x.guard])).toEqual([
+      ["catppuccin-macchiato", { kind: "openvsx", label: LABEL, pack: { extension: EXTENSION, version: "3.17.0", palette: "Catppuccin Macchiato" } }, { create: true }],
+    ]);
+    expect(picks).toEqual([]);
+    expect(
+      within(switcher())
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Latte", "Frappé", "Mocha", "Macchiato"]);
+    expect(screen.getByText(`Every palette of ${LABEL} 3.17.0 is in your themes.`)).toBeInTheDocument();
+    expect(openVsx.install).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why the pack could not be fetched and offers to try again", async () => {
+    const openVsx = fakeOpenVsx(new ApiError("http", "no such version", 404, null));
+    const { user } = setup(null, false, PACK, openVsx);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: `Manage the palettes of ${NAME}` }));
+    await user.click(screen.getByRole("button", { name: `Find the other palettes of ${LABEL} 3.17.0` }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not install the extension: Open VSX has no such extension or version. no such version");
+    expect(screen.getByRole("button", { name: `Find the other palettes of ${LABEL} 3.17.0` })).toHaveTextContent("Try again");
+  });
+
+  it("shows a pack as one option in the top-bar picker and switches palettes with the arrow keys", async () => {
+    const { user, picks } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    const options = () => screen.getAllByRole("option").filter((o) => o.dataset.packKey);
+    expect(options()).toHaveLength(1);
+    expect(options()[0]).toHaveAccessibleName(/^Catppuccin Mocha, palette 3 of 3 of Catppuccin for VSCode/);
+    const search = screen.getByRole("combobox", { name: "Search themes" });
+    fireEvent.keyDown(search, { key: "ArrowRight" });
+    expect(options()[0]).toHaveAttribute("data-theme-key", "theme:catppuccin-latte");
+    expect(options()[0]).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(search, { key: "ArrowLeft" });
+    fireEvent.keyDown(search, { key: "ArrowLeft" });
+    expect(options()[0]).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
+    fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current: Catppuccin Frappé"));
+    expect(picks).toEqual([{ theme: "catppuccin-frappe" }]);
+  });
+
+  it("switches the mode the pack holds from a palette chip in the picker", async () => {
+    const { user, picks } = setup({ light: "catppuccin-latte", dark: null }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    const chip = document.querySelector<HTMLElement>('[data-palette-key="theme:catppuccin-frappe"]')!;
+    await user.click(chip);
+    await waitFor(() => expect(picks).toEqual([{ light: "catppuccin-frappe" }]));
+    await waitFor(() => expect(packRow()).toHaveTextContent("Current for light mode: Catppuccin Frappé"));
+  });
+
+  it("leaves the caret keys to the search box once it holds text", async () => {
+    const { user } = setup({ light: "catppuccin-mocha", dark: "catppuccin-mocha" }, true, PACK);
+    await screen.findByRole("list", { name: "Your themes" });
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    await user.type(screen.getByRole("combobox", { name: "Search themes" }), "catppuccin");
+    const option = screen.getAllByRole("option").find((o) => o.dataset.packKey)!;
+    const before = option.dataset.themeKey;
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search themes" }), { key: "ArrowRight" });
+    expect(option.dataset.themeKey).toBe(before);
   });
 });

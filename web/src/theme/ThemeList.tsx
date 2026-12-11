@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isApiError } from "../api/errors";
 import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
@@ -7,7 +7,7 @@ import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { OpenVsxClient } from "../api/themes";
 import { Icon } from "../layout/icons";
 import { downloadFile, editTarget, exportText } from "./editor";
-import { keepBoth, nextName, openVsxError, preparePalettes, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
+import { installSources, keepBoth, nextName, openVsxError, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
 import { errorText, restorable, type Notice, type ThemeLibrary, type Undo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
 import { splitExtension } from "./pack";
@@ -60,6 +60,8 @@ function packCurrentWord(active: ActiveTheme, group: PackGroup): string {
 }
 
 const paletteWord = (n: number) => (n === 1 ? "1 palette saved" : `${n} palettes saved`);
+
+const packName = (group: PackGroup) => `${group.label} ${group.version}`;
 
 const conflict = (e: unknown) => isApiError(e) && e.status === 412;
 
@@ -147,6 +149,19 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
   }, []);
 
   const entries = themeEntries(skin, stored ?? []);
+  const pending = useMemo(() => {
+    const themes = stored ?? [];
+    const out = new Map<string, Palette[]>();
+    for (const [key, got] of Object.entries(fetched)) {
+      if (got.state !== "ready") continue;
+      const sources = installSources(got.installed).filter((source) => !savedPalette(themes, source));
+      out.set(
+        key,
+        sources.map((source) => ({ label: source.name ?? got.installed.displayName, source, prepared: prepare(source, themes) })),
+      );
+    }
+    return out;
+  }, [fetched, stored]);
   const mode = targetMode(target, dark);
 
   const apply = async (entry: ThemeEntry, as: PickTarget = target) => {
@@ -325,7 +340,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
     const state = fetched[group.key];
     const ext = splitExtension(group.extension);
     if (!openVsx || !ext) return null;
-    const what = `${group.label} ${group.version}`;
+    const what = packName(group);
     if (!state || state.state === "failed") {
       return (
         <div className="tl-find">
@@ -342,7 +357,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
     }
     if (state.state === "loading") return <p className="meta tl-find">Getting {what} from Open VSX…</p>;
     const themes = stored ?? [];
-    const palettes = preparePalettes(state.installed, themes).filter((p) => !savedPalette(themes, p.source));
+    const palettes = pending.get(group.key) ?? [];
     if (palettes.length === 0) return <p className="meta tl-find">Every palette of {what} is in your themes.</p>;
     return (
       <ul className="tl-list" aria-label={`Palettes of ${what} not saved yet`}>
@@ -385,7 +400,9 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
         <span className="tl-text">
           <span className="tl-name">
             {group.label}
-            <span className="tp-detail">{paletteWord(group.variants.length)}</span>
+            <span className="tp-detail">
+              {group.version}, {paletteWord(group.variants.length)}
+            </span>
           </span>
           <span className="tl-tags">
             {held ? (
@@ -397,12 +414,12 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
           </span>
         </span>
         <span className="tl-acts">
-          <button type="button" className="pbtn quiet" aria-expanded={expanded} aria-controls={subId} aria-label={`Manage the palettes of ${group.label}`} onClick={() => toggle(group.key)}>
+          <button type="button" className="pbtn quiet" aria-expanded={expanded} aria-controls={subId} aria-label={`Manage the palettes of ${packName(group)}`} onClick={() => toggle(group.key)}>
             {expanded ? "Done" : "Manage"}
           </button>
         </span>
         {group.variants.length > 1 ? (
-          <span className="tl-variants" role="group" aria-label={`Switch ${group.label} palette${as === "both" ? "" : ` for ${as} mode`}`}>
+          <span className="tl-variants" role="group" aria-label={`Switch ${packName(group)} palette${as === "both" ? "" : ` for ${as} mode`}`}>
             {group.variants.map((v, i) => (
               <button
                 key={v.key}
@@ -420,7 +437,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
         ) : null}
         {expanded ? (
           <div id={subId} className="tl-sub">
-            <ul className="tl-list" aria-label={`Saved palettes of ${group.label}`}>
+            <ul className="tl-list" aria-label={`Saved palettes of ${packName(group)}`}>
               {group.variants.map(row)}
             </ul>
             {unsaved(group)}

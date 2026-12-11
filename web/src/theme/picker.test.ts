@@ -1,7 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { BUILTIN_THEMES } from "./builtins";
-import { choiceFor, currentKey, currentModes, DEFAULT_KEY, entryKey, filterEntries, moveHighlight, pickWord, themeEntries, undoChoice, undoFor } from "./picker";
+import {
+  choiceFor,
+  currentKey,
+  currentModes,
+  DEFAULT_KEY,
+  entryKey,
+  filterEntries,
+  groupPacks,
+  isPack,
+  moveHighlight,
+  pickWord,
+  shortNames,
+  shownVariant,
+  switchTarget,
+  themeEntries,
+  undoChoice,
+  undoFor,
+  type PackGroup,
+} from "./picker";
 
 const NIGHT: StoredTheme = {
   id: "quay-night",
@@ -93,5 +111,55 @@ describe("theme picks", () => {
     expect(moveHighlight(keys, null, 1)).toBe("a");
     expect(moveHighlight(keys, null, -1)).toBe("c");
     expect(moveHighlight([], null, 1)).toBeNull();
+  });
+});
+
+function palette(id: string, name: string, extension: string, version: string): StoredTheme {
+  const source = { kind: "openvsx" as const, label: "Acme Pack", pack: { extension, version, palette: name } };
+  return { id, name, updatedAt: "2026-12-01T00:00:00Z", version: "v1", file: { version: 1, name, appearance: "dark", canvas: "#101820", accent: "#4ea1e8", source } };
+}
+
+describe("theme packs", () => {
+  const DAY = palette("acme-day", "Acme Day", "acme.pack", "1.0.0");
+  const DUSK = palette("acme-dusk", "Acme Dusk", "Acme.Pack", "1.0.0");
+  const OLD = palette("acme-old", "Acme Day 2", "acme.pack", "0.9.0");
+  const library = () => themeEntries("dispatch", [DAY, NIGHT, DUSK, OLD]).filter((e) => e.group === "library");
+  const packs = () => groupPacks(library()).filter(isPack);
+
+  it("groups a pack's palettes by extension, ignoring case, and exact version, where the first one sits", () => {
+    const items = groupPacks(library());
+    expect(items.map((i) => i.key)).toEqual(["pack:acme.pack@1.0.0", "theme:quay-night", "pack:acme.pack@0.9.0"]);
+    const [pack] = packs();
+    expect(pack).toMatchObject({ label: "Acme Pack", extension: "acme.pack", version: "1.0.0" });
+    expect(pack!.variants.map((v) => v.id)).toEqual(["acme-day", "acme-dusk"]);
+  });
+
+  it("finds pack themes by the pack's label too", () => {
+    expect(filterEntries(library(), "acme pack").map((e) => e.id)).toEqual(["acme-day", "acme-dusk", "acme-old"]);
+  });
+
+  it("switches the modes the pack holds, or the mode asked for", () => {
+    const pack = packs()[0] as PackGroup;
+    expect(switchTarget({ light: "acme-day", dark: "acme-day" }, pack, "both")).toBe("both");
+    expect(switchTarget({ light: "linen", dark: "acme-dusk" }, pack, "both")).toBe("dark");
+    expect(switchTarget({ light: "acme-day", dark: null }, pack, "both")).toBe("light");
+    expect(switchTarget({ light: "acme-day", dark: "acme-dusk" }, pack, "both")).toBe("both");
+    expect(switchTarget({ light: null, dark: null }, pack, "both")).toBe("both");
+    expect(switchTarget({ light: "acme-day", dark: null }, pack, "dark")).toBe("dark");
+  });
+
+  it("shows the chosen palette, else the one the mode holds, else any held, else the first", () => {
+    const pack = packs()[0] as PackGroup;
+    expect(shownVariant({ light: "acme-day", dark: "acme-dusk" }, pack, "dark").id).toBe("acme-dusk");
+    expect(shownVariant({ light: "acme-dusk", dark: null }, pack, "dark").id).toBe("acme-dusk");
+    expect(shownVariant({ light: null, dark: null }, pack, "dark").id).toBe("acme-day");
+    expect(shownVariant({ light: null, dark: "acme-dusk" }, pack, "dark", "theme:acme-day").id).toBe("acme-day");
+  });
+
+  it("shortens palette names by the words they all start with", () => {
+    expect(shortNames(["Catppuccin Latte", "Catppuccin Frappé", "Catppuccin Mocha"])).toEqual(["Latte", "Frappé", "Mocha"]);
+    expect(shortNames(["Acme Day", "Acme"])).toEqual(["Acme Day", "Acme"]);
+    expect(shortNames(["Day", "Night"])).toEqual(["Day", "Night"]);
+    expect(shortNames(["Solo One"])).toEqual(["Solo One"]);
   });
 });

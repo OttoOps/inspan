@@ -480,3 +480,75 @@ test("opens the import panel from Settings", async ({ page, isMobile }) => {
   await expectApplied(page, board, "dracula", "Dracula");
   steps.atOrUnderT3("importPaste", 5);
 });
+
+async function expectSwitched(page: Page, board: FakeBoard, id: string, name: string) {
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await expect(dlg.getByRole("status").filter({ hasText: `Theme: ${name}.` })).toBeVisible();
+  expect(board.picks.at(-1)).toEqual({ version: 1, theme: id, versions: { [id]: board.library.find((t) => t.id === id)!.version } });
+  await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", id);
+  await expect(page.locator("body")).toHaveCSS("background-color", rgb(board.resolved(id).dark.canvas));
+}
+
+test("switches Catppuccin palettes from Settings and the top-bar picker, and saves one more from its entry", async ({ page, isMobile }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  await steps.take(() => page.keyboard.type("catppuccin"));
+  await steps.take(() => dlg.getByRole("button", { name: "Install Catppuccin for VSCode" }).click());
+  for (const label of ["Catppuccin Mocha", "Catppuccin Latte"]) {
+    await dlg.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    await dlg.getByRole("button", { name: "Save and apply" }).click();
+    await expect(dlg.getByRole("button", { name: `${label} In your library` })).toBeVisible();
+  }
+  await dlg.getByRole("button", { name: "Done" }).click();
+  const pack = "Catppuccin for VSCode 3.17.0";
+  const switcher = dlg.getByRole("group", { name: `Switch ${pack} palette` });
+  await expect(switcher.getByRole("button", { name: "Catppuccin Latte" })).toHaveAttribute("aria-pressed", "true");
+  const searches = board.searches.length;
+
+  await steps.take(() => switcher.getByRole("button", { name: "Catppuccin Mocha" }).click());
+  await expectSwitched(page, board, "catppuccin-mocha", "Catppuccin Mocha");
+  await expect(switcher.getByRole("button", { name: "Catppuccin Mocha" })).toHaveAttribute("aria-pressed", "true");
+
+  await steps.take(() => dlg.getByRole("button", { name: `Manage the palettes of ${pack}` }).click());
+  await steps.take(() => dlg.getByRole("button", { name: `Find the other palettes of ${pack}` }).click());
+  const missing = dlg.getByRole("list", { name: `Palettes of ${pack} not saved yet` });
+  await expect(missing.getByRole("listitem")).toHaveCount(2);
+  await steps.take(() => missing.getByRole("button", { name: "Save Catppuccin Frappé" }).click());
+  await expect(dlg.getByRole("status").filter({ hasText: "Saved Catppuccin Frappé to your themes." })).toBeVisible();
+  expect(board.installs.at(-1)).toEqual({ namespace: "catppuccin", name: "catppuccin-vsc", version: "3.17.0" });
+  expect(board.searches).toHaveLength(searches);
+  await steps.take(() => switcher.getByRole("button", { name: "Catppuccin Frappé" }).click());
+  await expectSwitched(page, board, "catppuccin-frappe", "Catppuccin Frappé");
+
+  await page.keyboard.press("Escape");
+  await expect(dlg).toBeHidden();
+  await steps.take(() => page.keyboard.press("Shift+T"));
+  const picker = page.getByRole("dialog", { name: "Themes" });
+  const option = picker.locator('[role="option"][data-pack-key]');
+  await expect(option).toHaveCount(1);
+  await expect(option).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
+  if (isMobile) await steps.take(() => option.locator('[data-palette-key="theme:catppuccin-latte"]').click());
+  else {
+    await steps.take(() => page.keyboard.press("ArrowLeft"));
+    await expect(option).toHaveAttribute("data-theme-key", "theme:catppuccin-latte");
+    await expect(page.locator("body")).toHaveCSS("background-color", rgb(board.resolved("catppuccin-latte").dark.canvas));
+    await steps.take(() => page.keyboard.press("Enter"));
+  }
+  await expect.poll(() => board.picks.at(-1)).toMatchObject({ version: 1, theme: "catppuccin-latte" });
+  await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-dark", "catppuccin-latte");
+
+  const other = await page.context().newPage();
+  await setPrefs(other, "dark", "dispatch");
+  await serveBoard(other, boardState());
+  await board.serve(other);
+  await other.goto("./");
+  await expect(other.locator(".top")).toBeVisible();
+  await other.getByRole("button", { name: "Themes" }).click();
+  const there = other.getByRole("dialog", { name: "Themes" }).locator('[role="option"][data-pack-key]');
+  await expect(there).toHaveAttribute("data-theme-key", "theme:catppuccin-latte");
+  await expect(there).toHaveAttribute("data-current", "");
+  await other.keyboard.press("Escape");
+  await expect(other.locator("link#inspan-theme")).toHaveAttribute("data-dark", "catppuccin-latte");
+  await expect(other.locator("body")).toHaveCSS("background-color", rgb(board.resolved("catppuccin-latte").dark.canvas));
+  await other.close();
+});

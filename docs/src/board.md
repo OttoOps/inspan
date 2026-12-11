@@ -613,7 +613,14 @@ which modes the next theme applies to: **Both modes**, or **Light** or
 back to Default takes two steps from a split pick too. Below them, the picker
 lists Default, the built-in themes and the themes saved to the board, each
 with a small preview of the board in the mode being picked, and a search box
-that filters them by name. A check marks the current theme, beside a sun or a
+that filters them by name, or a pack's palettes by the extension's name. A
+pack of palettes from one Open VSX extension version, described under
+[Themes](#themes), shows as one entry with its palettes below its name.
+Pointing at a palette shows it, and a click applies it at once. Left and Right
+on the entry, while the search box is empty, move between its palettes and
+show each, and Enter applies the one shown. A palette applies in place of the
+pack's palette it replaces, by the Theme for row, as **Apply to** does in
+Settings. A check marks the current theme, beside a sun or a
 moon when it is current for one mode only. Hovering a theme, or moving to it
 with the arrow keys, shows it on the whole page in the mode being picked. A
 click or Enter applies it at once, and Escape, a click outside or leaving the
@@ -1218,6 +1225,23 @@ to keep a copy. Saving an edit over such a theme asks the same way, with
 but cannot restore the earlier version. The
 list and the picker share one copy of the board's themes, so a change made in
 either shows in the other without a reload.
+
+Themes saved from the same Open VSX extension at the same version, such as
+Catppuccin's Latte, Frappé, Macchiato and Mocha, form a pack (`source.pack`
+below; the extension id ignores case, the version must match exactly). Your
+themes show a pack as one entry: the extension's name and version, how many
+of its palettes are saved, which of them is current, and a button for each
+palette. A click on a palette applies it at once, in place of the pack's
+palette it replaces: for the mode a palette of the pack holds when it holds
+only one, for both modes when it holds both or none, and for Light or Dark
+alone when **Apply to** names that mode. **Manage** lists the pack's saved
+palettes, each with Apply, Edit, Export and Delete as above. When the board
+can reach Open VSX, **Find the other palettes** fetches the extension again at
+the pack's version, through the install route, with no search, and lists the
+palettes not saved yet. **Save** saves one without applying it, under the next
+free name when another theme has its name, and it joins the pack's buttons. A
+palette saved from another version of the extension forms a pack of its own.
+Themes with no pack show as before.
 
 - **Open VSX.** Type in the search box to search Open VSX through the service,
   as the [Open VSX routes](#http-routes) describe. Each result shows its id,
