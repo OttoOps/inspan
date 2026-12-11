@@ -527,6 +527,13 @@ test("switches Catppuccin palettes from Settings and the top-bar picker, and sav
   const option = picker.locator('[role="option"][data-pack-key]');
   await expect(option).toHaveCount(1);
   await expect(option).toHaveAttribute("data-theme-key", "theme:catppuccin-frappe");
+  await option.dispatchEvent("pointerover");
+  await expect(picker.getByRole("button", { name: "Show the next palette of Catppuccin for VSCode: Catppuccin Mocha" })).toBeVisible();
+  const box = (await picker.boundingBox())!;
+  for (const b of await picker.locator(".tp-foot .pbtn").all()) {
+    const r = (await b.boundingBox())!;
+    expect(r.x + r.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+  }
   if (isMobile) await steps.take(() => option.locator('[data-palette-key="theme:catppuccin-latte"]').click());
   else {
     await steps.take(() => page.keyboard.press("ArrowLeft"));

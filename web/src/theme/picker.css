@@ -1,6 +1,7 @@
 .tp { position: relative; display: inline-flex; }
 .pop.tp-pop {
   left: auto; right: 0; width: 340px;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   max-height: min(70vh, 540px); padding: var(--sp-sm);
 }
