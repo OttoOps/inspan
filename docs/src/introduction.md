@@ -17,9 +17,13 @@ Beyond T3 Code's tools, the sandbox carries:
   gates, wakes and a watcher that nudges stalled threads,
 - a local web board that acts as the root overseer for ticket threads.
 
-Status: prototype. It builds and passes its tests on Linux, macOS and Windows,
-and installs as a per-user service on each: a systemd user unit, a launchd
-agent, or a logon task.
+![Inspan Dispatch board showing Needs you decision cards, Initiatives rollup, Issues in progress, and PRs in progress](screenshots/01-dispatch-board.png)
+
+Status: prototype. It builds and passes its tests on Linux and macOS, and
+installs as a per-user service on Linux, macOS and Windows. Windows CI and
+Windows release binaries are paused until we have a code-signing certificate,
+so v0.6.0 is the last release with a Windows archive
+([#123](https://github.com/OttoOps/inspan/issues/123)).
 
 ## Where to go next
 

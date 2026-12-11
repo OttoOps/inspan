@@ -26,6 +26,19 @@ so v0.6.0 is the last release with a Windows archive
 
 Documentation: https://ottoops.com/inspan/
 
+![Inspan Dispatch board showing Needs you decision cards, Initiatives rollup, Issues in progress, and PRs in progress](docs/src/screenshots/01-dispatch-board.png)
+
+<details>
+<summary>More board views: Dependency graph &amp; Inspector, Flow queue &amp; Launch routing, Workspace layout</summary>
+
+![Dependency graph with critical-path trace and Inspector drawer](docs/src/screenshots/03-dependency-dag.png)
+
+![Flow queue, active Flow runs, and Launch routing pool shares](docs/src/screenshots/02-flow-and-routing.png)
+
+![Workspace layout with left navigation sidebar](docs/src/screenshots/04-workspace-layout.png)
+
+</details>
+
 ## Install the service
 
 With T3 Code running, on Linux or macOS:
