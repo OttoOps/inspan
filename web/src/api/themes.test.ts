@@ -56,6 +56,12 @@ describe("theme client", () => {
     ]);
   });
 
+  it("gives up on a pick the board does not answer in time", async () => {
+    const { themes, calls } = client(() => ({ throws: new DOMException("signal timed out", "TimeoutError") }));
+    await expect(themes.pick({ theme: "harbor" })).rejects.toMatchObject({ kind: "network" });
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("deletes a library theme", async () => {
     const { themes, calls } = client(() => ({ status: 200, body: { deleted: "night", active: { light: null, dark: null }, rev: null } }));
     await themes.remove("night");

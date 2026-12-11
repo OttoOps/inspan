@@ -17,6 +17,16 @@ function label(link: HTMLLinkElement, active: ActiveTheme): void {
 }
 
 const generations = new WeakMap<Document, number>();
+const previews = new WeakMap<Document, Map<object, { theme: ResolvedTheme; dark: boolean }>>();
+
+function previewsOf(doc: Document): Map<object, { theme: ResolvedTheme; dark: boolean }> {
+  let shown = previews.get(doc);
+  if (!shown) {
+    shown = new Map();
+    previews.set(doc, shown);
+  }
+  return shown;
+}
 
 function nextGeneration(doc: Document): number {
   const n = (generations.get(doc) ?? 0) + 1;
@@ -83,12 +93,16 @@ export interface ThemePainter {
 
 export function createPainter(doc: Document = document): ThemePainter {
   const root = doc.documentElement;
+  const me = {};
+  const others = previewsOf(doc);
   let previewing = false;
   let held = 0;
   let pending: { theme: ResolvedTheme; dark: boolean } | null = null;
   const settle = () => {
     if (previewing) return;
+    const other = [...others.values()].at(-1);
     if (pending) applyTheme(root, pending.theme, pending.dark);
+    else if (other) applyTheme(root, other.theme, other.dark);
     else clearTheme(root);
   };
   const drop = () => {
@@ -99,17 +113,21 @@ export function createPainter(doc: Document = document): ThemePainter {
   return {
     preview(theme, dark) {
       previewing = true;
+      others.delete(me);
+      others.set(me, { theme, dark });
       applyTheme(root, theme, dark);
     },
     restore() {
       if (!previewing) return;
       previewing = false;
+      others.delete(me);
       settle();
     },
     hold(theme, dark) {
       held += 1;
       if (theme) pending = { theme, dark };
       previewing = false;
+      others.delete(me);
       settle();
     },
     release: drop,

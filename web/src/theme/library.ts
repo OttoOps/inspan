@@ -1,0 +1,336 @@
+import { isApiError } from "../api/errors";
+import type { ActiveTheme } from "../api/generated/ActiveTheme";
+import type { StoredTheme } from "../api/generated/StoredTheme";
+import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
+import type { ThemePicked } from "../api/generated/ThemePicked";
+import type { ThemeSaved } from "../api/generated/ThemeSaved";
+import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeVersions } from "../api/themes";
+import { BUILTIN_IDS } from "./builtins";
+import type { EditTarget } from "./editor";
+import { swapSheet, type ThemePainter } from "./paint";
+import { choiceFor, modeOf, ownVersion, pickWord, targetMode, undoFor, versionsOf, type PickTarget, type ThemeEntry } from "./picker";
+import { serverTheme } from "./prefs";
+import { checkTheme, resolveTheme } from "./resolve";
+import type { ThemeFile } from "./schema";
+
+export interface LibraryState {
+  themes: readonly StoredTheme[] | null;
+  active: ActiveTheme;
+  loadError: string;
+  loaded: number;
+}
+
+export interface Undo {
+  choice: ThemeChoice | null;
+  versions?: ThemeVersions;
+  restore?: { id: string; file: ThemeFile; guard: ThemeGuard };
+}
+
+export interface Notice {
+  text: string;
+  undo: Undo | null;
+  fail: boolean;
+}
+
+export interface Settled {
+  saved: ThemePicked;
+  paintError: string | null;
+}
+
+export interface Applied extends Notice {
+  ok: boolean;
+}
+
+export const READ_GIVE_UP_MS = 10_000;
+
+export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+export function upsert(themes: readonly StoredTheme[] | null, theme: StoredTheme): StoredTheme[] {
+  return [...(themes ?? []).filter((t) => t.id !== theme.id), theme];
+}
+
+export function restorable(id: string, file: unknown): boolean {
+  return checkTheme(id, file, BUILTIN_IDS).ok;
+}
+
+export class ThemeLibrary {
+  private state: LibraryState;
+  private readonly subs = new Set<() => void>();
+  private loads = 0;
+  private loading: Promise<readonly StoredTheme[] | null> | null = null;
+  private reading: Promise<void> | null = null;
+  private readAgain = false;
+  private writes = 0;
+  private picks = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private inflight = 0;
+  private wantRepaint = false;
+  private pickSeq = 0;
+  private picking = 0;
+  private readonly marks = new WeakMap<object, number>();
+  readonly writer: ThemeClient;
+
+  constructor(
+    readonly client: ThemeClient,
+    private readonly doc: Document = document,
+  ) {
+    this.state = { themes: null, active: serverTheme(doc), loadError: "", loaded: 0 };
+    this.writer = {
+      list: () => client.list(),
+      pick: (choice, versions) => client.pick(choice, versions),
+      save: (id, file, guard) => this.marked(() => client.save(id, file, guard)),
+      remove: (id, guard, only) => this.marked(() => client.remove(id, guard, only)),
+      describe: (body) => client.describe(body),
+    };
+  }
+
+  private mark(): number {
+    return this.picking > 0 ? -1 : this.pickSeq;
+  }
+
+  private async marked<T extends object>(work: () => Promise<T>): Promise<T> {
+    const since = this.mark();
+    const got = await work();
+    this.marks.set(got, since);
+    return got;
+  }
+
+  subscribe = (fn: () => void): (() => void) => {
+    this.subs.add(fn);
+    return () => void this.subs.delete(fn);
+  };
+
+  snapshot = (): LibraryState => this.state;
+
+  get reads(): number {
+    return this.loads;
+  }
+
+  private set(patch: Partial<LibraryState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const fn of this.subs) fn();
+  }
+
+  keep(theme: StoredTheme): void {
+    this.set({ themes: upsert(this.state.themes, theme) });
+  }
+
+  drop(id: string): void {
+    if (this.state.themes) this.set({ themes: this.state.themes.filter((t) => t.id !== id) });
+  }
+
+  setActive(active: ActiveTheme): void {
+    this.set({ active });
+  }
+
+  touch(): void {
+    this.writes += 1;
+  }
+
+  async track<T>(work: () => Promise<T>): Promise<T> {
+    this.writes += 1;
+    this.inflight += 1;
+    try {
+      return await work();
+    } finally {
+      this.inflight -= 1;
+      if (this.inflight === 0 && this.wantRepaint) void this.repaint();
+    }
+  }
+
+  load(): Promise<readonly StoredTheme[] | null> {
+    const n = ++this.loads;
+    const asOf = this.writes;
+    const during = this.inflight > 0;
+    const run = this.client.list().then(
+      (got) => {
+        if (n !== this.loads) return got.themes;
+        if (during || this.inflight > 0 || asOf !== this.writes) {
+          this.set({ themes: this.state.themes ?? got.themes, loadError: "" });
+          void this.repaint();
+          return got.themes;
+        }
+        this.set({ themes: got.themes, active: got.active, loadError: "", loaded: n });
+        swapSheet(this.doc, got.rev, got.active).catch(() => undefined);
+        return got.themes;
+      },
+      (e: unknown) => {
+        if (n === this.loads) this.set({ loadError: errorText(e) });
+        return null;
+      },
+    );
+    this.loading = run;
+    void run.finally(() => {
+      if (this.loading === run) this.loading = null;
+    });
+    return run;
+  }
+
+  refresh = (): void => {
+    if (this.reading) {
+      this.readAgain = true;
+      return;
+    }
+    const run = (): Promise<void> => {
+      const read = this.load();
+      const n = this.loads;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const gaveUp = new Promise<void>((done) => {
+        timer = setTimeout(() => {
+          if (this.loads === n) this.loads += 1;
+          done();
+        }, READ_GIVE_UP_MS);
+      });
+      return Promise.race([read.finally(() => clearTimeout(timer)), gaveUp]).then(() => {
+        if (!this.readAgain) {
+          this.reading = null;
+          return;
+        }
+        this.readAgain = false;
+        return run();
+      });
+    };
+    this.reading = run();
+  };
+
+  ensure(): void {
+    if (this.state.themes === null && !this.state.loadError && !this.loading) void this.load();
+  }
+
+  async repaint(): Promise<void> {
+    this.wantRepaint = true;
+    if (this.inflight > 0) return;
+    this.wantRepaint = false;
+    const seen = this.writes;
+    let fresh;
+    try {
+      fresh = await this.client.list();
+    } catch {
+      return;
+    }
+    if (this.writes !== seen || this.inflight > 0) return this.repaint();
+    this.set({ themes: fresh.themes, active: fresh.active });
+    await swapSheet(this.doc, fresh.rev, fresh.active).catch(() => false);
+  }
+
+  pick(choice: ThemeChoice, painter: ThemePainter, versions?: ThemeVersions): Promise<Settled> {
+    const n = ++this.picks;
+    return this.track(async () => {
+      const turn = this.queue.then(() => this.client.pick(choice, versions));
+      this.queue = turn.catch(() => undefined);
+      this.pickSeq += 1;
+      this.picking += 1;
+      const saved = await turn
+        .catch((e: unknown) => {
+          if (isApiError(e) && e.kind === "network") this.wantRepaint = true;
+          throw e;
+        })
+        .finally(() => {
+          this.pickSeq += 1;
+          this.picking -= 1;
+        });
+      if (n !== this.picks) {
+        painter.release();
+        this.wantRepaint = true;
+        return { saved, paintError: null };
+      }
+      this.setActive(saved.active);
+      try {
+        await painter.commit(saved.rev, saved.active);
+        return { saved, paintError: null };
+      } catch (e) {
+        return { saved, paintError: errorText(e) };
+      }
+    });
+  }
+
+  restore(id: string, file: unknown, guard: ThemeGuard): Promise<ThemeSaved> {
+    return this.track(async () => {
+      const saved = await this.marked(() => this.client.save(id, file, guard));
+      this.keep(saved.theme);
+      return saved;
+    });
+  }
+
+  async paint(saved: { active: ActiveTheme; rev: string | null }, painter: ThemePainter): Promise<string | null> {
+    const since = this.marks.get(saved);
+    if (since !== undefined && since !== this.mark()) {
+      painter.release();
+      void this.repaint();
+      return null;
+    }
+    this.setActive(saved.active);
+    try {
+      await painter.commit(saved.rev, saved.active);
+      return null;
+    } catch (e) {
+      return errorText(e);
+    }
+  }
+
+  async apply(entry: ThemeEntry, target: PickTarget, painter: ThemePainter, dark: boolean, current: string, stay = false): Promise<Applied> {
+    if (!stay) painter.hold(targetMode(target, dark) === modeOf(dark) && entry.key !== current ? entry.theme : null, dark);
+    const word = pickWord(target);
+    try {
+      const { saved, paintError } = await this.pick(choiceFor(entry.id, target), painter, versionsOf(entry));
+      const undo = undoFor(saved.previous, target, saved.previousVersions);
+      if (paintError) return { text: `${word} ${entry.name} is saved, but ${paintError}. Reload the page to see it.`, undo, fail: true, ok: true };
+      return { text: `${word}: ${entry.name}.`, undo, fail: false, ok: true };
+    } catch (e) {
+      if (!stay) painter.release();
+      return { text: `Could not switch the theme: ${errorText(e)}`, undo: null, fail: true, ok: false };
+    }
+  }
+
+  async discard(id: string, guard: ThemeGuard | undefined): Promise<void> {
+    await this.track(() => this.client.remove(id, guard, { draft: true }));
+    this.drop(id);
+  }
+
+  async saved(saved: ThemeSaved, edited: EditTarget, pick: PickTarget, painter: ThemePainter, dark: boolean): Promise<Notice> {
+    this.keep(saved.theme);
+    const before = edited.id && restorable(edited.id, edited.file) ? { id: edited.id, file: edited.file, guard: { version: saved.theme.version } } : undefined;
+    const lost = edited.id && !before ? " The earlier version no longer passes the board's checks, so Undo cannot bring it back." : "";
+    const name = saved.theme.name;
+    painter.hold(targetMode(pick, dark) === modeOf(dark) ? resolveTheme(saved.theme.file as ThemeFile) : null, dark);
+    const word = pickWord(pick);
+    try {
+      const { saved: picked, paintError } = await this.pick(choiceFor(saved.theme.id, pick), painter, { [saved.theme.id]: saved.theme.version });
+      const undo = { ...undoFor(picked.previous, pick, picked.previousVersions), ...(before ? { restore: before } : {}) };
+      if (paintError) return { text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.${lost}`, undo, fail: true };
+      return { text: `${word}: ${name}, saved to your themes.${lost}`, undo, fail: false };
+    } catch (e) {
+      this.marks.delete(saved);
+      const paintError = await this.paint(saved, painter);
+      const tail = paintError ? ` Reload the page to see it: ${paintError}.` : "";
+      return { text: `${name} is saved, but could not switch to it: ${errorText(e)}.${tail}${lost}`, undo: before ? { choice: null, restore: before } : null, fail: true };
+    }
+  }
+
+  async deleted(deleted: ThemeDeleted, file: ThemeFile, painter: ThemePainter | null): Promise<Notice> {
+    this.drop(deleted.deleted);
+    const paintError = painter ? await this.paint(deleted, painter) : (void this.repaint(), null);
+    const undo = restorable(deleted.deleted, file) ? { choice: null, restore: { id: deleted.deleted, file, guard: { create: true as const } } } : null;
+    const lost = undo ? "" : " It no longer passes the board's checks, so it cannot be restored.";
+    if (paintError) return { text: `Deleted ${file.name}, but ${paintError}. Reload the page to see the board's theme.${lost}`, undo, fail: true };
+    return { text: `Deleted ${file.name}.${lost}`, undo, fail: false };
+  }
+
+  async undo(action: Undo, painter: ThemePainter, dark: boolean): Promise<Notice> {
+    painter.hold(null, dark);
+    let restored: ThemeSaved | null = null;
+    let versions = action.versions;
+    try {
+      if (action.restore) restored = await this.restore(action.restore.id, action.restore.file, action.restore.guard);
+      const back = restored;
+      if (back && ownVersion(versions, back.theme.id) !== undefined) versions = { ...versions, [back.theme.id]: back.theme.version };
+      const paintError = action.choice ? (await this.pick(action.choice, painter, versions)).paintError : back ? await this.paint(back, painter) : null;
+      if (paintError) return { text: `The previous theme is saved, but ${paintError}. Reload the page to see it.`, undo: null, fail: true };
+      return { text: "Restored the previous theme.", undo: null, fail: false };
+    } catch (e) {
+      painter.release();
+      const again = restored ? { choice: action.choice, ...(versions ? { versions } : {}) } : action;
+      return { text: `Could not restore the previous theme: ${errorText(e)}`, undo: again, fail: true };
+    }
+  }
+}
