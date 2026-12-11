@@ -28,6 +28,9 @@ pub const MAX_BODY_BYTES: usize = 32 * 1024;
 const THEME: &str = "theme";
 const PICK: &str = "pick";
 const PICK_ID: &str = "active";
+const ORDER_ID: &str = "order";
+pub const PICK_ORDER_KEEP_MINUTES: f64 = 24.0 * 60.0;
+const PAGE_MAX: usize = 64;
 const PROPOSAL: &str = "proposal";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -47,6 +50,60 @@ pub struct ThemePickBody {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(test, ts(as = "Option<BTreeMap<String, String>>", optional))]
     pub versions: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub order: Option<PickOrder>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct PickOrder {
+    pub page: String,
+    pub seq: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageOrder {
+    page: String,
+    seq: u32,
+    at: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickOrders {
+    pages: Vec<PageOrder>,
+}
+
+impl PickOrders {
+    fn read(rows: &[LayoutRow], fresh: impl Fn(&str) -> bool) -> Self {
+        let mut orders: Self = rows
+            .iter()
+            .find(|r| r.kind == PICK && r.id == ORDER_ID)
+            .and_then(|r| serde_json::from_str(&r.data).ok())
+            .unwrap_or_default();
+        orders.pages.retain(|p| fresh(&p.at));
+        orders
+    }
+
+    fn last(&self, page: &str) -> Option<u32> {
+        self.pages.iter().find(|p| p.page == page).map(|p| p.seq)
+    }
+
+    fn record(mut self, order: PickOrder, at: &str) -> Self {
+        self.pages.retain(|p| p.page != order.page);
+        self.pages.push(PageOrder { page: order.page, seq: order.seq, at: at.to_string() });
+        self
+    }
+}
+
+fn check_page(page: &str) -> Result<(), ThemeError> {
+    let ok = !page.is_empty()
+        && page.len() <= PAGE_MAX
+        && page.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then_some(()).ok_or_else(|| invalid(format!("order.page is 1 to {PAGE_MAX} letters, digits, '-' or '_'")))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -203,10 +260,20 @@ pub struct ThemeRefused {
     pub refusals: Vec<Refusal>,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ThemeStale {
+    pub error: String,
+    pub pick: Option<ThemePick>,
+    pub active: ActiveTheme,
+    pub rev: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum ThemeError {
     Invalid(String),
     Refused(ThemeRefused),
+    Stale(Box<ThemeStale>),
     Missing(String),
     Protected(String),
     Conflict(String),
@@ -305,6 +372,7 @@ impl fmt::Display for ThemeError {
                 f.write_str(m)
             }
             ThemeError::Refused(r) => f.write_str(&r.error),
+            ThemeError::Stale(s) => f.write_str(&s.error),
             ThemeError::Store(e) => write!(f, "{e:#}"),
         }
     }
@@ -432,6 +500,7 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
                 None => discarded.push(row.id.clone()),
             },
             PICK if row.id == PICK_ID && read_pick(rows).is_some() => {}
+            PICK if row.id == ORDER_ID => {}
             PROPOSAL if rows.iter().any(|r| r.kind == THEME && r.id == row.id) => {}
             _ => discarded.push(row.id.clone()),
         }
@@ -551,6 +620,10 @@ impl Wf {
             )));
         }
         let versions = body.versions.clone();
+        let order = body.order.clone();
+        if let Some(order) = &order {
+            check_page(&order.page)?;
+        }
         let write = pick_write(raw, body)?;
         let asked: Vec<String> = match &write {
             PickWrite::Both(one) | PickWrite::Light(one) | PickWrite::Dark(one) => one.iter().cloned().collect(),
@@ -564,6 +637,19 @@ impl Wf {
         let mut pick = None;
         let at = self.now();
         let rows = self.store.board_theme_batch(&at, |rows| {
+            let orders = PickOrders::read(rows, |at| self.mins(Some(at)).is_some_and(|m| m < PICK_ORDER_KEEP_MINUTES));
+            if let Some(order) = &order
+                && orders.last(&order.page).is_some_and(|last| order.seq <= last)
+            {
+                let sheet = sheet(rows);
+                return Err(ThemeError::Stale(Box::new(ThemeStale {
+                    error: "a newer theme pick from this page reached the board first; the board keeps that pick"
+                        .into(),
+                    pick: read_pick(rows),
+                    active: sheet.active,
+                    rev: sheet.rev,
+                })));
+            }
             previous = read_pick(rows);
             for id in previous.iter().flat_map(|p| p.light.iter().chain(&p.dark)) {
                 if let Some(row) = rows.iter().find(|r| r.kind == THEME && r.id == *id) {
@@ -612,11 +698,20 @@ impl Wf {
                     light: light.clone(),
                     dark: dark.clone(),
                     versions: BTreeMap::new(),
+                    order: None,
                 };
                 pick = Some(ThemePick { light, dark });
                 Some(serde_json::to_string(&doc).map_err(anyhow::Error::from)?)
             };
-            Ok(std::iter::once((PICK.to_string(), PICK_ID.to_string(), data)).chain(applied).collect())
+            let ordered = match order {
+                Some(order) => Some((
+                    PICK.to_string(),
+                    ORDER_ID.to_string(),
+                    Some(serde_json::to_string(&orders.record(order, &at)).map_err(anyhow::Error::from)?),
+                )),
+                None => None,
+            };
+            Ok(std::iter::once((PICK.to_string(), PICK_ID.to_string(), data)).chain(applied).chain(ordered).collect())
         })??;
         let sheet = sheet(&rows);
         Ok(ThemePicked { pick, previous, previous_versions, active: sheet.active, rev: sheet.rev })

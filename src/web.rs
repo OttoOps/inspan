@@ -1688,10 +1688,12 @@ fn theme_failed(app: &App, e: ThemeError) -> Response {
         ThemeError::Missing(_) => StatusCode::NOT_FOUND,
         ThemeError::Protected(_) => StatusCode::FORBIDDEN,
         ThemeError::Conflict(_) => StatusCode::PRECONDITION_FAILED,
+        ThemeError::Stale(_) => StatusCode::CONFLICT,
         ThemeError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     match e {
         ThemeError::Refused(r) => json_ok(status, json!(r)),
+        ThemeError::Stale(s) => json_ok(status, json!(s)),
         e => error(status, app.t3.redact(e.to_string())),
     }
 }

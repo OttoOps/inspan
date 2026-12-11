@@ -1,4 +1,4 @@
-use inspan::board_themes::{MAX_THEMES, ThemeExpect};
+use inspan::board_themes::{MAX_THEMES, PICK_ORDER_KEEP_MINUTES, ThemeExpect};
 use inspan::config::Config;
 use inspan::fake::{Failure, Rule};
 use reqwest::Method;
@@ -858,6 +858,88 @@ async fn a_failing_proposal_is_refused_with_each_role_pair_and_ratio() {
     let repair = propose(&s, "mcp:agent", json!({"theme": harbor_night(), "basedOn": "legacy"})).await;
     assert_eq!(repair["status"], "proposed", "a listed theme that fails a newer check can still be a base: {repair}");
     assert_eq!(repair["theme"]["proposal"]["basedOn"], "legacy");
+}
+
+fn ordered(theme: &str, page: &str, seq: u32) -> Value {
+    json!({"version": 1, "theme": theme, "order": {"page": page, "seq": seq}})
+}
+
+fn both(id: &str) -> Value {
+    json!({"light": id, "dark": id})
+}
+
+#[tokio::test]
+async fn an_ordered_pick_that_lands_before_a_newer_one_is_kept_until_the_newer_one() {
+    let s = start(H::new()).await;
+    let (code, r) = pick(&s, ordered("fjord", "tab-a", 1)).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(s.get("/api/board/themes").await["pick"], both("fjord"));
+    let (code, r) = pick(&s, ordered("linen", "tab-a", 2)).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(r["previous"], both("fjord"));
+    let v = s.get("/api/board/themes").await;
+    assert_eq!(v["pick"], both("linen"));
+    assert_eq!(v["discarded"], json!([]), "the order record is not a discarded row");
+}
+
+#[tokio::test]
+async fn an_ordered_pick_that_lands_after_a_newer_one_is_refused_with_the_boards_pick() {
+    let s = start(H::new()).await;
+    let (code, r) = pick(&s, ordered("linen", "tab-a", 2)).await;
+    assert_eq!(code, 200, "{r}");
+    let (code, r) = pick(&s, ordered("fjord", "tab-a", 1)).await;
+    assert_eq!(code, 409, "{r}");
+    assert!(r["error"].as_str().unwrap().contains("newer theme pick"), "{r}");
+    let v = s.get("/api/board/themes").await;
+    assert_eq!((&r["pick"], &r["active"], &r["rev"]), (&both("linen"), &both("linen"), &v["rev"]));
+    assert_eq!(v["pick"], both("linen"));
+    let (code, _) = pick(&s, ordered("fjord", "tab-a", 2)).await;
+    assert_eq!(code, 409, "a pick repeating the last sequence number is not newer");
+
+    let s = s.restart().await;
+    let (code, _) = pick(&s, ordered("fjord", "tab-a", 1)).await;
+    assert_eq!(code, 409, "the order survives a restart");
+    assert_eq!(s.get("/api/board/themes").await["pick"], both("linen"));
+}
+
+#[tokio::test]
+async fn pick_order_is_kept_per_page_and_an_unordered_pick_always_lands() {
+    let s = start(H::new()).await;
+    assert_eq!(pick(&s, ordered("linen", "tab-a", 5)).await.0, 200);
+    let (code, r) = pick(&s, ordered("harbor", "tab-b", 1)).await;
+    assert_eq!(code, 200, "another page's lower number is not stale: {r}");
+    let (code, r) = pick(&s, ordered("fjord", "tab-a", 4)).await;
+    assert_eq!(code, 409, "a page's late pick stays stale after another page picks: {r}");
+    assert_eq!(r["pick"], both("harbor"));
+    let (code, r) = pick(&s, json!({"version": 1, "theme": "graphite"})).await;
+    assert_eq!(code, 200, "{r}");
+    let (code, r) = pick(&s, ordered("fjord", "tab-a", 6)).await;
+    assert_eq!(code, 200, "{r}");
+    assert_eq!(s.get("/api/board/themes").await["pick"], both("fjord"));
+
+    for bad in
+        [json!({"page": "", "seq": 1}), json!({"page": "a b", "seq": 1}), json!({"page": "x".repeat(65), "seq": 1})]
+    {
+        let (code, r) = pick(&s, json!({"version": 1, "theme": "linen", "order": bad})).await;
+        assert_eq!(code, 400, "{r}");
+    }
+    let (code, _) = pick(&s, json!({"version": 1, "theme": "linen", "order": {"page": "tab-a"}})).await;
+    assert_eq!(code, 400);
+}
+
+#[tokio::test]
+async fn pick_order_holds_for_a_day_after_a_pages_last_pick_however_many_pages_pick() {
+    let s = start(H::new()).await;
+    assert_eq!(pick(&s, ordered("linen", "tab-a", 2)).await.0, 200);
+    for n in 0..100 {
+        assert_eq!(pick(&s, ordered("linen", &format!("tab-{n}"), 1)).await.0, 200);
+    }
+    let day = PICK_ORDER_KEEP_MINUTES as i64;
+    s.h.clock.advance_minutes(day - 1);
+    assert_eq!(pick(&s, ordered("fjord", "tab-a", 1)).await.0, 409, "a page's order outlasts other pages' picks");
+    s.h.clock.advance_minutes(1);
+    let (code, r) = pick(&s, ordered("fjord", "tab-a", 1)).await;
+    assert_eq!(code, 200, "a day after its last pick a page's order is let go: {r}");
 }
 
 #[tokio::test]
