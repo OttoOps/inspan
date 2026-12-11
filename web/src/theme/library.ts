@@ -300,10 +300,9 @@ export class ThemeLibrary {
       if (paintError) return { text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.${lost}`, undo, fail: true };
       return { text: `${word}: ${name}, saved to your themes.${lost}`, undo, fail: false };
     } catch (e) {
-      this.marks.delete(saved);
-      const paintError = await this.paint(saved, painter);
-      const tail = paintError ? ` Reload the page to see it: ${paintError}.` : "";
-      return { text: `${name} is saved, but could not switch to it: ${errorText(e)}.${tail}${lost}`, undo: before ? { choice: null, restore: before } : null, fail: true };
+      painter.release();
+      void this.repaint();
+      return { text: `${name} is saved, but could not switch to it: ${errorText(e)}.${lost}`, undo: before ? { choice: null, restore: before } : null, fail: true };
     }
   }
 

@@ -890,13 +890,16 @@ describe("ThemeEditor", () => {
     expect(lastPreview(log)).toBe("restore");
   });
 
-  it("repaints from the save when the pick after it fails", async () => {
+  it("reloads the board's theme when the pick after a save fails", async () => {
     const { user, button, client, log } = setup({ light: "quay-night", dark: "quay-night" });
     vi.mocked(client.pick).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
     const dialog = await customize(user, button, "quay", "Edit Quay Night…");
+    const reads = vi.mocked(client.list).mock.calls.length;
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Quay Night is saved, but could not switch to it: the board is busy.")).toBeInTheDocument();
-    expect(log.at(-1)).toBe("commit s1 quay-night/quay-night");
+    expect(log).toContain("release");
+    expect(log.some((l) => l.startsWith("commit s1"))).toBe(false);
+    await waitFor(() => expect(vi.mocked(client.list).mock.calls.length).toBeGreaterThan(reads));
   });
 
   it("previews only a draft that passes, and keeps previewing while only the name is refused", async () => {

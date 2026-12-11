@@ -7,6 +7,7 @@ import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemePick } from "../api/generated/ThemePick";
 import type { ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
 import { BUILTIN_THEMES } from "./builtins";
+import type { EditTarget } from "./editor";
 import { ThemeLibrary } from "./library";
 import { entryModes, themeEntries } from "./picker";
 import { checkTheme } from "./resolve";
@@ -287,6 +288,28 @@ describe("ThemeList", () => {
     land();
     const lists = vi.mocked(fake.client.list).mock.calls.length;
     await library.deleted(await removing, MUDDY.file as ThemeFile, fakePainter());
+    await waitFor(() => expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists + 1));
+    expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
+  });
+
+  it("reloads the board's pick when a save answers after a newer pick and its apply fails", async () => {
+    const fake = fakeThemes({ light: "fjord", dark: "fjord" }, [NIGHT]);
+    const library = new ThemeLibrary(fake.client);
+    await library.load();
+    const real = vi.mocked(fake.client.save).getMockImplementation()!;
+    let land = () => undefined as void;
+    vi.mocked(fake.client.save).mockImplementationOnce((id, file, guard) => real(id, file, guard).then((v) => new Promise((resolve) => (land = () => resolve(v)))));
+    const saving = library.writer.save(NIGHT.id, NIGHT.file, { version: NIGHT.version });
+    await waitFor(() => expect(fake.saves).toHaveLength(1));
+    await library.pick({ theme: "quay-night" }, fakePainter());
+    land();
+    const saved = await saving;
+    expect(saved.active).toEqual({ light: "fjord", dark: "fjord" });
+    vi.mocked(fake.client.pick).mockRejectedValueOnce(new ApiError("http", "the theme changed since it was read", 409, null));
+    const lists = vi.mocked(fake.client.list).mock.calls.length;
+    const edited: EditTarget = { id: NIGHT.id, version: NIGHT.version, baseName: NIGHT.name, file: NIGHT.file as ThemeFile, seeded: false };
+    const notice = await library.saved(saved, edited, "both", fakePainter(), true);
+    expect(notice.fail).toBe(true);
     await waitFor(() => expect(vi.mocked(fake.client.list).mock.calls.length).toBe(lists + 1));
     expect(library.snapshot().active).toEqual({ light: "quay-night", dark: "quay-night" });
   });
