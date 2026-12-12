@@ -9,6 +9,7 @@
 .fb-facets { display: flex; flex-wrap: nowrap; gap: 4px; }
 .fb-ctls .fb-facet > .fb-btn .fb-lbl { max-width: 10em; }
 .fb-ctls > .fb-facets { flex-shrink: 1; min-width: 0; max-width: 100%; }
+.fb-ctls > .fb-search { flex: 1 1 160px; max-width: 260px; }
 @media (min-width: 641px) {
   .fb-ctls > .fb-ctx > .fb-pop { left: auto; right: 0; }
 }
