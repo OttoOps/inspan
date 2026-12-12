@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type CSSProperties, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { cardInstance, cardKey } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
@@ -17,7 +17,7 @@ import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
-import { useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
+import { textClipped, useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
 import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
@@ -362,60 +362,47 @@ export function CauseLine({ group }: { group: SameCause }) {
   );
 }
 
-const MIN_ANSWER = 64;
-const READABLE_ANSWER = 96;
+const ANSWER_LINES = 4;
 
-type RowCap = { px: number; clip: number[] };
-type RowFit = { answers: number; run: boolean; cap: RowCap | null };
-const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true, cap: null };
+type RowFit = { answers: number; run: boolean; clamp: number[] };
+const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true, clamp: [] };
 
-function capFor(widths: number[], budget: number): RowCap | null {
-  let left = budget;
-  const sorted = [...widths].sort((a, b) => a - b);
-  for (let i = 0; i < sorted.length; i++) {
-    const level = left / (sorted.length - i);
-    if (sorted[i]! > level) return { px: Math.max(0, Math.floor(level * 100) / 100), clip: widths.flatMap((w, at) => (w > level ? [at] : [])) };
-    left -= sorted[i]!;
-  }
-  return null;
-}
-
-const sameCap = (a: RowCap | null, b: RowCap | null) => a === b || (!!a && !!b && a.px === b.px && a.clip.join() === b.clip.join());
+const sameFit = (a: RowFit, b: RowFit) => a.answers === b.answers && a.run === b.run && a.clamp.join() === b.clamp.join();
 
 function fitRow(act: HTMLElement): RowFit {
   const opts = act.querySelector<HTMLElement>(":scope > .nc-opts");
   const tail = act.querySelector<HTMLElement>(":scope > .nc-tail");
-  if (!tail) return ALL_FIT;
-  const room = act.getBoundingClientRect().width;
-  if (room <= 0) return ALL_FIT;
+  if (!tail || act.getBoundingClientRect().width <= 0) return ALL_FIT;
   const answers = opts ? [...opts.querySelectorAll<HTMLElement>(":scope > .nc-answer")] : [];
   const chip = opts?.querySelector<HTMLElement>(":scope > .nc-plus") ?? null;
   const run = tail.querySelector<HTMLElement>(':scope > [data-part="runbtn"]');
-  const width = (el: Element | null) => el?.getBoundingClientRect().width ?? 0;
-  const gap = (el: Element | null) => (el ? parseFloat(getComputedStyle(el).columnGap) || 0 : 0);
+  const n = answers.length;
   const hid = chip?.hidden ?? false;
   if (chip) chip.hidden = false;
   act.classList.add("nc-measure");
-  const widths = answers.map(width);
-  const plus = width(chip);
-  const tailW = width(tail);
-  const runW = width(run);
+  const show = (el: HTMLElement | null, on: boolean) => {
+    if (el) el.style.display = on ? "" : "none";
+  };
+  const lay = (k: number, withRun: boolean) => {
+    show(run, withRun);
+    answers.forEach((a, i) => show(a, i < k));
+    show(chip, k < n);
+    const shown = [...answers.slice(0, k), ...(k < n && chip ? [chip] : [])];
+    const lines = new Set(shown.map((el) => Math.round(el.getBoundingClientRect().top))).size;
+    const box = act.getBoundingClientRect();
+    return { fits: lines <= ANSWER_LINES && tail.getBoundingClientRect().right <= box.right + 0.5, height: box.height };
+  };
+  let k = n;
+  while (k > 1 && !lay(k, false).fits) k--;
+  const bare = lay(k, false);
+  const full = run ? lay(k, true) : bare;
+  const withRun = !run || (full.fits && full.height <= bare.height + 0.5);
+  if (run && !withRun) lay(k, false);
+  const clamp = answers.flatMap((a, i) => (i < k && textClipped(a.querySelector(".nc-opt-text")) ? [i] : []));
+  for (const el of [...answers, chip, run]) show(el, true);
   act.classList.remove("nc-measure");
   if (chip) chip.hidden = hid;
-  const n = answers.length;
-  const g = gap(opts);
-  const ag = gap(act);
-  const need = n > 1 ? plus + ag : n === 1 ? Math.min(widths[0]!, MIN_ANSWER) + ag : 0;
-  const runFits = !run || tailW + need <= room + 0.5;
-  const space = room - (runFits ? tailW : tailW - runW - gap(tail)) - ag;
-  if (n < 2) return { answers: n, run: runFits, cap: null };
-  const budget = (k: number, chipped: boolean) => space - (k - 1) * g - (chipped ? g + plus : 0);
-  let floor = 0;
-  const floors = widths.map((w) => (floor += Math.min(w, READABLE_ANSWER)));
-  const shown = (k: number, chipped: boolean) => ({ answers: k, run: runFits, cap: capFor(widths.slice(0, k), budget(k, chipped)) });
-  if (floors[n - 1]! <= budget(n, false) + 0.5) return shown(n, false);
-  for (let k = n - 1; k > 1; k--) if (floors[k - 1]! <= budget(k, true) + 0.5) return shown(k, true);
-  return Math.min(widths[0]!, MIN_ANSWER) <= budget(1, true) + 0.5 ? shown(1, true) : { answers: 0, run: runFits, cap: null };
+  return { answers: k, run: withRun, clamp };
 }
 
 function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit {
@@ -427,7 +414,7 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
     const measure = () => {
       if (!live) return;
       const next = fitRow(row);
-      setFit((was) => (was.answers === next.answers && was.run === next.run && sameCap(was.cap, next.cap) ? was : next));
+      setFit((was) => (sameFit(was, next) ? was : next));
     };
     measure();
     const now = () => flushSync(measure);
@@ -504,9 +491,9 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     onSend: (o) => start("answer", o),
   });
   useEffect(() => {
-    if (rowFit.cap && !waiting) optWhys.prefetch();
+    if (rowFit.clamp.length && !waiting) optWhys.prefetch();
   });
-  const answerClass = (i: number) => `nc-btn nc-answer${i >= fit ? " nc-over" : rowFit.cap?.clip.includes(i) ? " nc-cap" : ""}`;
+  const answerClass = (i: number) => `nc-btn nc-answer${i >= fit ? " nc-over" : rowFit.clamp.includes(i) ? " nc-clamp" : ""}`;
   const over = options.slice(fit);
   const runOver = !rowFit.run && !!card.run?.epic;
   const [whole, setWhole] = useState(false);
@@ -570,7 +557,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
 
   const start = (kind: TileSend, text: string) => {
     if (blocked) return;
-    actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.offsetHeight ?? 0;
+    actHeight.current = root.current?.querySelector<HTMLElement>(".nc-act")?.getBoundingClientRect().height ?? 0;
     setWhole(false);
     const pending = kind === "answer" ? store.answerCard(card, text) : kind === "discuss" ? store.discussCard(card, text) : store.dismissCard(card);
     if (!pending) return;
@@ -828,7 +815,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       ) : (
         <div className="nc-act" ref={actBox}>
           {options.length || primary ? (
-            <span className="nc-opts" style={rowFit.cap === null ? undefined : ({ "--nc-cap": `${rowFit.cap.px}px` } as CSSProperties)}>
+            <span className="nc-opts">
               {options.map((o, i) =>
                 opensThread(card, o) && link ? (
                   <ThreadLink key={o} href={link} label={`${o}, ${name}`} className={answerClass(i)} opt={optNo(card, o)} detail={detail.handlers(o)}>

@@ -13,10 +13,12 @@ export const WHY_WAIT_MS = 4000;
 
 const stop = (e: SyntheticEvent) => e.stopPropagation();
 
+export function textClipped(text: Element | null): boolean {
+  return !!text && (text.scrollHeight > text.clientHeight + 1 || text.scrollWidth > text.clientWidth + 1);
+}
+
 export function clipped(el: HTMLElement): boolean {
-  if (el.classList.contains("nc-cap")) return true;
-  const text = el.querySelector<HTMLElement>(".nc-opt-text");
-  return !!text && text.scrollWidth > text.clientWidth;
+  return el.classList.contains("nc-clamp") || textClipped(el.querySelector(".nc-opt-text"));
 }
 
 function coarse(): boolean {
