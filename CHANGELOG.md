@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.78.0](https://github.com/OttoOps/inspan/compare/v0.77.0...v0.78.0) - 2026-12-12
+
+### Added
+
+- *(board)* add statusAt, readyWait, watch
+
 ## [0.77.0](https://github.com/OttoOps/inspan/compare/v0.76.0...v0.77.0) - 2026-12-12
 
 ### Added
