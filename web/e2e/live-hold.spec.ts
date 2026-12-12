@@ -190,4 +190,27 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
   });
+
+  test("keeps the board still while the Keyboard shortcuts dialog is open, then fits", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("?");
+    const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+    await expect(dialog).toBeVisible();
+    await frames(page);
+    const before = await top(page, "issues");
+    await emit({ ...first, rev: 2, cards: gateCards(2) });
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+    await frames(page);
+    expect(await top(page, "issues")).toBe(before);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
+  });
 });
