@@ -74,6 +74,7 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
     <div
       role="listitem"
       className="pr-row"
+      data-fit-row=""
       data-key={r.key}
       data-kind={r.s.kind}
       data-thread={r.t.thread ?? undefined}
@@ -127,6 +128,7 @@ function Group({ g, open, onToggle, now, jump }: { g: PrGroup; open: boolean; on
       <button
         type="button"
         className="pr-hd"
+        data-fit-row="head"
         aria-expanded={open}
         aria-controls={id}
         aria-label={`${g.name}, ${tally}${open ? "" : `, collapsed: ${keys}`}`}
@@ -238,6 +240,7 @@ export function PrsInProgress() {
     <div
       ref={pane}
       className="pr-pane"
+      data-fit=""
       data-filter={mode}
       data-short={short ? "" : undefined}
       onFocus={track}
@@ -269,7 +272,7 @@ export function PrsInProgress() {
           ))}
         </div>
       ) : (
-        <p className="pane-note pr-empty">{empty}</p>
+        <p className="pane-note pr-empty" data-fit-row="">{empty}</p>
       )}
       {menu}
     </div>

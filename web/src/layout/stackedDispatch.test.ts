@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ROOM_EVENT, fitHeight, setRoom } from "./stackedDispatch";
+import { ROOM_EVENT, fitHeight, planStack, setRoom } from "./stackedDispatch";
 
 describe("fitHeight", () => {
   it("takes the whole content when it fits the room", () => {
@@ -35,5 +35,31 @@ describe("setRoom", () => {
     expect(heard).toHaveBeenCalledTimes(2);
     setRoom(body, null);
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("planStack", () => {
+  const needs = { natural: 600, rows: [356, 600], first: 356 };
+  const initiatives = { measured: { natural: 179, rows: [139, 179], first: 139 }, min: 96, max: 320 };
+
+  it("gives every pane its first row before Needs you takes a second row", () => {
+    expect(planStack({ height: 747, needs, initiatives, work: 224 })).toEqual({ needs: 356, initiatives: 139 });
+  });
+
+  it("grows Needs you by whole rows once the panes below have their first rows", () => {
+    expect(planStack({ height: 1000, needs, initiatives, work: 224 })).toEqual({ needs: 600, initiatives: 139 });
+  });
+
+  it("fits Initiatives to whole rows up to its preferred height", () => {
+    const short = { measured: { natural: 120, rows: [110, 120], first: 110 }, min: 96, max: 320 };
+    expect(planStack({ height: 927, needs: { natural: 398, rows: [356], first: 356 }, initiatives: short, work: 205 })).toEqual({ needs: 398, initiatives: 120 });
+  });
+
+  it("keeps Needs you and the work row whole and gives Initiatives what is left when the dock is short", () => {
+    expect(planStack({ height: 647, needs, initiatives, work: 224 })).toEqual({ needs: 356, initiatives: 96 });
+  });
+
+  it("sizes Needs you alone when Initiatives is hidden", () => {
+    expect(planStack({ height: 747, needs, initiatives: null, work: 224 })).toEqual({ needs: 356, initiatives: 0 });
   });
 });

@@ -341,6 +341,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
     <div
       role="listitem"
       className="ix-row"
+      data-fit-row=""
       data-key={r.key}
       data-thread={t.thread ?? undefined}
       data-state={st}
@@ -520,6 +521,7 @@ function Group({
       <button
         type="button"
         className="ix-hd"
+        data-fit-row="head"
         aria-expanded={open}
         aria-controls={id}
         aria-label={`${g.name}, ${tally}${stall ? `, stalled ${stall}` : ""}${open ? "" : `, collapsed ${keys}`}`}
@@ -825,7 +827,7 @@ export function IssuesInProgress() {
   const unmatched = !!view?.filter.on;
 
   return (
-    <div ref={pane} className="ix-pane" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
+    <div ref={pane} className="ix-pane" data-fit="" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -888,7 +890,7 @@ export function IssuesInProgress() {
           ))}
         </div>
       ) : (
-        <p className="pane-note ix-empty">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
+        <p className="pane-note ix-empty" data-fit-row="">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
       )}
       {menu}
     </div>
