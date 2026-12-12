@@ -607,7 +607,7 @@ describe("Needs investigation", () => {
 
   it("lists a busy stall the watcher raised, timed from its start, but not an agent's report or a wait on an answer", async () => {
     const tree = [
-      ticket(12, { status: "running", upAt: minsAgo(300), lastProgressAt: minsAgo(60) }),
+      ticket(12, { status: "running", busySince: minsAgo(300), upAt: minsAgo(400), lastProgressAt: minsAgo(60) }),
       ticket(13, { lastProgressAt: minsAgo(600) }),
       ticket(14, { lastProgressAt: minsAgo(600) }),
     ];
@@ -626,13 +626,15 @@ describe("Needs investigation", () => {
     expect(document.querySelector('[data-inv="stalled:th-12"]')).toHaveAttribute("data-inspected", "true");
   });
 
-  it("times a stall from its newest busy spell and drops one the ticket has since spoken past", async () => {
-    const tree = [ticket(12, { status: "running", upAt: minsAgo(400), lastProgressAt: minsAgo(60) }), ticket(13, { status: "running", upAt: minsAgo(30), lastProgressAt: minsAgo(30) })];
-    const cards = [
-      card({ id: "s12a", kind: "report", ticket: "th-12", label: "widgets#12", at: minsAgo(200), watch: { cause: "busyStall", since: minsAgo(400) } }),
-      card({ id: "s12b", kind: "report", ticket: "th-12", label: "widgets#12", at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(180) } }),
-      card({ id: "s13", kind: "report", ticket: "th-13", label: "widgets#13", at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(300) } }),
+  it("lists a stall only for the busy spell it reports, not one the ticket ended, spoke past or started again", async () => {
+    const tree = [
+      ticket(12, { status: "running", busySince: minsAgo(180), upAt: minsAgo(400), lastProgressAt: minsAgo(60) }),
+      ticket(13, { status: "running", busySince: minsAgo(300), upAt: minsAgo(30), lastProgressAt: minsAgo(30) }),
+      ticket(14, { status: "running", busySince: minsAgo(5), upAt: minsAgo(400), lastProgressAt: minsAgo(5) }),
+      ticket(15, { upAt: minsAgo(400), lastProgressAt: minsAgo(60) }),
     ];
+    const stall = (id: string, n: number, since: number) => card({ id, kind: "report", ticket: `th-${n}`, label: `widgets#${n}`, at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(since) } });
+    const cards = [stall("s12a", 12, 400), stall("s12b", 12, 180), stall("s13", 13, 300), stall("s14", 14, 400), stall("s15", 15, 400)];
     await mount({ tree, cards })();
     expect(items()).toEqual([["stalled:th-12", "Stalled · 3h", "acme/widgets", "widgets#12"]]);
   });
