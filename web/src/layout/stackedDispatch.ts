@@ -2,11 +2,13 @@ import type { DockviewApi, DockviewGroupPanel } from "dockview-react";
 import { groupConstraints } from "./controller";
 import type { PaneSpec } from "./registry";
 
+export type FitResult = "fitted" | "same" | "held";
+
 export interface Arrangement {
   place(api: DockviewApi, panes: readonly PaneSpec[]): void;
   size(api: DockviewApi): void;
   fits?: string;
-  fit?(api: DockviewApi): boolean;
+  fit?(api: DockviewApi, allow: (from: number, to: number) => boolean): FitResult;
 }
 
 export interface Slot {
@@ -40,45 +42,54 @@ export interface Fit {
   natural: number;
   rows: readonly number[];
   room: number;
-  whole: number;
 }
 
-export function fitHeight({ natural, rows, room, whole }: Fit): number {
+export function fitHeight({ natural, rows, room }: Fit): number {
   if (natural <= room) return natural;
   const cuts = rows.filter((r) => r <= room);
-  return Math.max(cuts.length ? Math.max(...cuts) : (rows[0] ?? room), Math.min(whole, room));
+  return cuts.length ? Math.max(...cuts) : (rows[0] ?? room);
 }
 
-export function measureFit(body: HTMLElement): Pick<Fit, "natural" | "rows"> | null {
+function layoutTop(el: HTMLElement): number {
+  let y = 0;
+  for (let n: Element | null = el; n instanceof HTMLElement; n = n.offsetParent) y += n.offsetTop;
+  return y;
+}
+
+export function measureFit(body: HTMLElement): Omit<Fit, "room"> | null {
   const content = body.querySelector<HTMLElement>(":scope > [data-fit]");
   if (!content || body.hidden) return null;
   const style = getComputedStyle(body);
   const inset = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-  const top = content.getBoundingClientRect().top;
-  const rows = Array.from(content.querySelectorAll("[data-fit-row]"), (row) => Math.ceil(row.getBoundingClientRect().bottom - top + inset));
-  return { natural: Math.ceil(content.getBoundingClientRect().height + inset), rows: [...new Set(rows)].sort((a, b) => a - b) };
+  const top = layoutTop(content);
+  const rows = new Map<number, number>();
+  for (const row of content.querySelectorAll<HTMLElement>("[data-fit-row]")) {
+    const at = layoutTop(row) - top;
+    rows.set(at, Math.max(rows.get(at) ?? 0, at + row.offsetHeight + inset));
+  }
+  let floor = 0;
+  const cuts = [...rows.keys()].sort((a, b) => a - b).map((at) => (floor = Math.max(floor, rows.get(at) ?? 0)));
+  return { natural: Math.ceil(content.getBoundingClientRect().height + inset), rows: [...new Set(cuts)] };
 }
 
 function workRoom(api: DockviewApi): number {
-  const initiatives = api.getPanel("initiatives") ? INITIATIVES_HEIGHT : 0;
-  const work = api.getPanel("issues") || api.getPanel("prs") ? Math.max(WORK_MIN, Math.round(api.height * WORK_SHARE)) : 0;
-  return api.height - initiatives - work;
+  return api.getPanel("issues") || api.getPanel("prs") ? Math.max(WORK_MIN, Math.round(api.height * WORK_SHARE)) : 0;
 }
 
-const wholeFit = new WeakMap<DockviewApi, number>();
-
-function fitNeeds(api: DockviewApi, group: DockviewGroupPanel): boolean | null {
+function fitNeeds(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: number, to: number) => boolean): FitResult | null {
   const body = group.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
   const measured = body ? measureFit(body) : null;
   if (!body || !measured) return null;
   const chrome = group.api.height - body.clientHeight;
-  const room = workRoom(api) - chrome;
-  if (measured.natural <= room) wholeFit.set(api, measured.natural);
-  const height = chrome + fitHeight({ ...measured, room, whole: wholeFit.get(api) ?? 0 });
-  if (Math.abs(height - group.api.height) < 1) return false;
+  const below = api.getPanel("initiatives")?.group;
+  const free = api.height - workRoom(api) - chrome;
+  const height = chrome + fitHeight({ ...measured, room: free - (below ? INITIATIVES_HEIGHT : 0) });
+  const initiatives = below ? Math.max(below.minimumHeight, Math.min(INITIATIVES_HEIGHT, api.height - workRoom(api) - height)) : 0;
+  if (Math.abs(height - group.api.height) < 1 && (!below || Math.abs(initiatives - below.api.height) < 1)) return "same";
+  if (allow && !allow(group.api.height, height)) return "held";
   group.api.setSize({ height });
-  api.getPanel("initiatives")?.group.api.setSize({ height: INITIATIVES_HEIGHT });
-  return true;
+  below?.api.setSize({ height: initiatives });
+  return "fitted";
 }
 
 const STACKED: readonly Slot[] = [
@@ -90,18 +101,19 @@ const STACKED: readonly Slot[] = [
 
 export const stackedDispatch: Arrangement = {
   place(api, panes) {
-    wholeFit.delete(api);
     placeSlots(api, panes, STACKED);
   },
   size(api) {
     const needs = api.getPanel("needs")?.group;
-    if (needs && fitNeeds(api, needs) === null) needs.api.setSize({ height: Math.round(api.height * NEEDS_SHARE) });
-    api.getPanel("initiatives")?.group.api.setSize({ height: INITIATIVES_HEIGHT });
+    if (!needs || fitNeeds(api, needs) === null) {
+      needs?.api.setSize({ height: Math.round(api.height * NEEDS_SHARE) });
+      api.getPanel("initiatives")?.group.api.setSize({ height: INITIATIVES_HEIGHT });
+    }
     api.getPanel("issues")?.group.api.setSize({ width: Math.round(api.width * ISSUES_SHARE) });
   },
   fits: "needs",
-  fit(api) {
+  fit(api, allow) {
     const needs = api.getPanel("needs")?.group;
-    return needs?.panels.length === 1 && fitNeeds(api, needs) === true;
+    return (needs?.panels.length === 1 && fitNeeds(api, needs, allow)) || "same";
   },
 };

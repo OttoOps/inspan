@@ -467,6 +467,67 @@ test.describe("Needs you fits its asks", () => {
     await expect.poll(async () => Math.round((await box(group(page, "needs"))).height)).toBe(Math.round(short));
   });
 
+  const asked = [{ id: "ask-1", text: "Do we need a second pass?\nPlease check the batch.\nAny concerns?", at: "2026-12-01T10:20:00Z", atLocal: "", answer: null }];
+
+  test("keeps a taller tile whole when it shares the first row with a shorter one", async ({ page }) => {
+    const [tall, short] = gateCards(2);
+    await openLive(page, 1440, 900, [{ ...tall, asked }, short]);
+    await page.mouse.move(0, 0);
+    await expect(pane(page, "needs").locator(".nc-asked")).toBeVisible();
+    await expect.poll(() => firstRowWhole(page)).toBe(true);
+    await expect.poll(() => needsFits(page)).toBe(true);
+  });
+
+  test("fits again when a live update moves a taller tile into the first row", async ({ page }) => {
+    const cards = gateCards(7);
+    const emit = await openLive(page, 1920, 1080, [...cards.slice(0, 5), { ...cards[5], asked }]);
+    await pane(page, "needs").getByRole("button", { name: "Show all 6" }).click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.mouse.move(0, 0);
+    await expect.poll(() => firstRowWhole(page)).toBe(true);
+    await emit([...cards.slice(1, 5), { ...cards[5], asked }, cards[6]]);
+    await expect(pane(page, "needs").locator('article[data-card="c6"]')).toBeAttached();
+    await expect.poll(() => firstRowWhole(page)).toBe(true);
+  });
+
+  test("lets Initiatives give up room so a narrow dock shows the first row whole", async ({ page }) => {
+    await openLive(page, 850, 800, gateCards(2));
+    await page.mouse.move(0, 0);
+    await expect.poll(() => firstRowWhole(page)).toBe(true);
+    expect((await box(group(page, "issues"))).height).toBeGreaterThanOrEqual(120);
+  });
+
+  test("a preset saved while asks arrive keeps the height it was saved with", async ({ page }) => {
+    const emit = await openLive(page, 1440, 900, []);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => needsFits(page)).toBe(true);
+    const saved = Math.round((await box(group(page, "needs"))).height);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(/\/api\/board\/layouts\/quiet-/, async (route) => {
+      await held;
+      await layouts.handle(route);
+    });
+    await editLayout(page);
+    await page.getByRole("button", { name: "Save preset" }).click();
+    await page.getByLabel("Preset name").fill("Quiet");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.mouse.move(0, 0);
+    await emit(gateCards(2));
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+    await settled(page);
+    expect(Math.round((await box(group(page, "needs"))).height)).toBe(saved);
+    release();
+    await expect.poll(() => [...layouts.presets.values()].find((p) => p.name === "Quiet")?.id).toBeTruthy();
+    const id = [...layouts.presets.values()].find((p) => p.name === "Quiet")?.id;
+    await expect.poll(() => savedDesktop()?.active).toBe(id);
+    await page.reload();
+    await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+    await settled(page);
+    expect((await box(group(page, "needs"))).height).toBeLessThan(saved + 40);
+  });
+
   test("a resized Needs you keeps its height when asks arrive", async ({ page }) => {
     const emit = await openLive(page, 1440, 900, gateCards(1));
     await page.mouse.move(0, 0);
