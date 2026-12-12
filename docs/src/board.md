@@ -276,7 +276,10 @@ Each Collapse button reports its state with `aria-expanded`.
   is hidden, every held change lands together: cards slide to their new
   places over at most 200 ms, or jump there when the system asks for reduced
   motion, and a click on a card that moved or arrived is ignored for 400 ms
-  so that it cannot land on a card you did not aim at. "N new" applies the
+  so that it cannot land on a card you did not aim at. The same 400 ms guard
+  covers every card when the pane moves on screen, such as when a status
+  change makes the header taller or shorter. Neither guard holds a card's
+  Undo, so a pending reply can always be cancelled. "N new" applies the
   held changes at once and focuses the first card. A changed card's dashed
   line has "Show the new card". A reply draft stays with the card it was
   written for, so the new version of that card offers "Use your earlier
@@ -940,10 +943,39 @@ views to their own panes. A screen reader hears each group-by switch and each
 group you fold or open. When a live update folds a group whose row has focus,
 focus moves to that group's header.
 
-At 720 px and below, Dispatch shows one pane at a time. A row of tabs under
-the view tabs picks Needs you, Initiatives, Issues in progress or PRs in
-progress, each with its count. There is no tab that shows them all at once.
-The Workspace sidebar and Edit layout are not offered at this width. In a
+At 720 px and below, and on a touch screen 500 px tall or less and no more
+than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
+the view tabs picks Needs you, Initiatives, Issues or PRs, each with its
+count when it is not zero, shown as 99+ past 99, and all four fit the screen
+from 320 px. When larger text leaves no room, the tabs wrap onto a second row
+rather than scroll sideways. While a filter is on, a tab shows how many of its
+rows match, and its accessible name says how many of how many, even when none
+match. There is no tab that shows them all at once. The
+Workspace sidebar and Edit layout are not offered there, and the desktop
+layout, sidebar and preferences come back as they were when the window
+widens again.
+
+The header shrinks to fit too. The view tabs drop their icons, and wrap onto
+a second row rather than overlap their counts when larger text leaves no
+room. The telemetry
+line keeps to one row: a dot for a live board, or the connection problem in
+words, without the time of the last data while offline but with the T3 and
+checks details the Workspace layout gives a live board with a problem, then capacity and the launch pool,
+with Waiting moved into the capacity details and a full ticket cap shown as
+"cap full". Search and the filters fold behind one search button, which
+shows how many filters are on. Selecting it, or pressing `/`, opens them with
+the search box focused. A search with text in it, the search box while you
+are typing in it, and each filter that is on stay in view while the rest are
+folded, with Clear filters beside them. Sideways, the view tabs
+share the top row with the command bar. At 390 by 844 the first decision
+starts under 200 px from the top, with its answers in view. To keep it
+there and keep a held card still, a phone shows no "N new" line above the
+cards: a dot on the Needs you tab marks held new cards and card updates, red
+for a blocker, and its accessible name says what waits. Selecting the Needs
+you tab while it is open shows them, as "N new" or "N updates" does. A
+reply that was not sent turns the dot red too, and when nothing new is held
+selecting the tab opens the notices. The "Order updates when you move away"
+note is left out. In a
 narrow pane, a ticket row moves its status and buttons to a line under its
 title. On a touch screen, a long press opens a row's
 [menu](#context-menus), which also has Pause and Close.
@@ -3533,9 +3565,9 @@ without changing direct loopback behavior:
   or desktop Chromium, use the browser's **Install app** or **Add to Home
   screen** menu.
 - **Phone layout and notifications.** At 1149 px and below the view tabs
-  move to their own row under the command bar. At 720 px and below Dispatch
-  shows one pane per tab, as [What the page shows](#what-the-page-shows)
-  describes, and at 640 px and below Launch and Ask take the full width of the
+  move to their own row under the command bar. At 720 px and below, and on a
+  short touch screen held sideways, Dispatch shows one pane per tab under a
+  shorter header, as [What the page shows](#what-the-page-shows) describes, and at 640 px and below Launch and Ask take the full width of the
   screen. Touch screens get larger controls.
   Because the remote board runs over HTTPS, browser notifications (**Notify
   me**) work on browsers that support direct page notifications (`new

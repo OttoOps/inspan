@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { setPaneNews } from "./paneNews";
 import { cardInstance, cardKey } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
@@ -1339,6 +1340,7 @@ export function NeedsYou() {
   const asked = useRef(false);
   const firsts = useRef<Map<string, Box> | null>(null);
   const guard = useRef(new Map<string, number>());
+  const shifted = useRef(0);
   const fullIds = useRef(new Set<number>());
   const bnKept = useRef<{ cardId: string; text: string; target: InspectTarget } | null>(null);
   if (sig.current !== filter.sig) {
@@ -1480,6 +1482,16 @@ export function NeedsYou() {
     const first = counted[0];
     if (first) request(first.id);
   };
+  const showNews = useRef<() => void>(() => {});
+  showNews.current = heldWord ? showHeld : talkWord ? showTalk : showNotices;
+  const refusedWord = counted.length ? `${plural(counted.length, "reply", "replies")} not sent` : "";
+  const newsLabel = [heldWord && `${heldWord} waiting`, talkWord && `${talkWord} waiting`, refusedWord].filter(Boolean).join(", ");
+  const newsUrgent = urgent > 0 || counted.length > 0;
+  useEffect(() => {
+    if (!newsLabel) return;
+    setPaneNews("needs", { label: newsLabel, urgent: newsUrgent, show: () => showNews.current() });
+    return () => setPaneNews("needs", null);
+  }, [newsLabel, newsUrgent]);
   const toggleAll = () => {
     const next = whole ? undefined : slots.find((x) => "card" in x && unlistedKey(x.key));
     if (next) land.current = { key: next.key };
@@ -1539,11 +1551,26 @@ export function NeedsYou() {
       }
     }
   });
+  const hasList = slots.length > 0;
+  useEffect(() => {
+    const box = hold.list.el()?.closest<HTMLElement>(".pane-body");
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const place = () => (box.getClientRects().length ? box.getBoundingClientRect().top : null);
+    let top = place();
+    const check = () => {
+      const now = place();
+      if (top !== null && now !== null && Math.abs(now - top) >= 1) shifted.current = Date.now() + GUARD_MS;
+      top = now;
+    };
+    const watch = new ResizeObserver(check);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [hasList]);
   const guardClick = (e: MouseEvent<HTMLUListElement>) => {
     menuOn.onClickCapture(e);
     if (e.detail === 0 || e.isPropagationStopped()) return;
     const k = (e.target as Element).closest<HTMLElement>(".nc-item")?.dataset.key;
-    if (!k || (guard.current.get(k) ?? 0) <= Date.now()) return;
+    if (!k || (e.target as Element).closest(".nc-undo") || Math.max(guard.current.get(k) ?? 0, shifted.current) <= Date.now()) return;
     e.preventDefault();
     e.stopPropagation();
   };

@@ -214,6 +214,16 @@ export async function liveStream(page: Page, state: unknown): Promise<(next: unk
 
 export const pane = (page: Page, id: string) => page.locator(`[data-pane="${id}"]`);
 
+export async function openFilters(page: Page): Promise<void> {
+  const toggle = page.getByRole("button", { name: /^Search and filters/ });
+  if ((await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+}
+
+export async function searchBox(page: Page): Promise<Locator> {
+  await openFilters(page);
+  return page.getByRole("searchbox", { name: "Search the board" });
+}
+
 export async function slot(page: Page, id: string, width: number) {
   await pane(page, id).evaluate((el, w) => {
     (el as HTMLElement).style.width = `${w}px`;

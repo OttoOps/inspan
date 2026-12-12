@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { contrast, pane, watchCsp } from "./board";
+import { contrast, openFilters, pane, watchCsp } from "./board";
 import { filterBoard, serveFiltered } from "./filter-helpers";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -27,6 +27,8 @@ const search = (page: Page) => page.getByRole("searchbox", { name: "Search the b
 
 async function open(page: Page) {
   await page.goto("./");
+  await expect(pane(page, "needs").or(page.getByRole("tablist", { name: "Board sections" })).first()).toBeVisible();
+  await openFilters(page);
   await expect(search(page)).toBeVisible();
   await expect(pane(page, "needs").locator("article.nc").first()).toBeVisible();
 }
@@ -116,6 +118,7 @@ test("saves, restores and deletes a context", async ({ page }) => {
   await page.reload();
   await expect(btn).toHaveText("Context: Gizmo");
   await expect(search(page)).toHaveValue("gizmo");
+  await openFilters(page);
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
 
   await btn.click();

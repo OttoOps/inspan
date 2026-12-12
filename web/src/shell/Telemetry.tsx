@@ -137,7 +137,7 @@ export function Capacity({ board, routing, onQueue }: { board: BoardState; routi
           {capFull ? (
             <>
               {" "}
-              <span className="t-full">· ticket cap full</span>
+              <span className="t-full">· <span className="t-long">ticket</span> cap full</span>
             </>
           ) : null}
         </span>

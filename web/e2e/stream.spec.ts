@@ -79,7 +79,7 @@ async function openLive(page: Page): Promise<void> {
   await page.evaluate(() => ((window as unknown as StreamWindow).__page = "same"));
 }
 
-test("goes offline when an open stream falls silent, and reconnects when the network returns", async ({ page }) => {
+test("goes offline when an open stream falls silent, and reconnects when the network returns", async ({ page, isMobile }) => {
   const violations = await watchCsp(page);
   await openLive(page);
   const grey = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--fg-3").trim()).then(hexToRgb);
@@ -91,7 +91,7 @@ test("goes offline when an open stream falls silent, and reconnects when the net
   await page.clock.runFor(1000);
   await expect(status(page)).toHaveText("Offline, reconnecting");
   await expect(page.locator(".conn")).toHaveAttribute("title", /^Disconnected\. Reconnecting; showing data from \d{1,2}:\d{2}\.$/);
-  await expect(page.locator(".conn-facts")).toBeVisible();
+  await expect(page.locator(".conn-facts")).toBeVisible({ visible: !isMobile });
   await expect(page.locator(".conn-facts")).toHaveText(/^Data from \d{1,2}:\d{2}$/);
   await expect(page.locator(".app")).toHaveAttribute("data-offline", "");
   expect(await page.locator(".pane").first().evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed");
