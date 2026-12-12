@@ -12,7 +12,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import { DictBox, MicButton, useDictation, useDictSlot } from "../voice/Voice";
 import { hasNonGithub, launchPayload, launchSaid, SLOTS, useComposer, type ComposerMode, type OutRow } from "./ComposerProvider";
 import { launchBadges, type Badge, type LaunchRole } from "./badges";
-import { askModelLine, instanceName, launchEntries, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
+import { askModelLine, instanceName, launchEntries, launchRef, projectOptions, sourceLabel, unresolvedRefs, type ModelPart, type ModelState } from "./refs";
 import "./composer.css";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -377,7 +377,8 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     setBusy("launching");
     let refresh = false;
     try {
-      const r = await store.launch(payload);
+      const sent = await store.launch(payload);
+      const r = { ...sent, results: sent.results.map((x, i) => (issues[i] !== undefined && x.issue === launchRef(issues[i]) ? { ...x, issue: issues[i] } : x)) };
       c.launched(r);
       const said = launchSaid(r.results);
       if (said.ok) c.announce(said.ok);

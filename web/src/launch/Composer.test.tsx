@@ -155,6 +155,18 @@ describe("Launch and Ask drawer", () => {
     expect(launch).toHaveBeenCalledWith([{ issue: sent, project: "p-docs" }]);
   });
 
+  it("shows a failed lowercase Jira key as typed", async () => {
+    const user = userEvent.setup();
+    const launch = vi.fn(async () => ({ results: [{ issue: "C3-38035", ok: false, error: "already running", resolution: "ref" }] }));
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "c3-38035");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Project for C3-38035" }), "p-docs");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith([{ issue: "C3-38035", project: "p-docs" }]);
+    expect(await within(drawer()).findByText("c3-38035: already running")).toBeInTheDocument();
+  });
+
   it("answers a clarifying question with one of its projects", async () => {
     const user = userEvent.setup();
     const launch = vi
