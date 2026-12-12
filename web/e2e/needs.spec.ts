@@ -878,7 +878,7 @@ test.describe("complete reply options", () => {
 
   test("shows every answer in a maximized Needs you, and fits again on Restore", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses the desktop Dispatch layout");
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1280, height: 740 });
     const cards = gateCards(3);
     cards[0] = { ...cards[0]!, options: [...onCall] };
     await serveCards(page, cards);

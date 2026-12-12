@@ -234,3 +234,4 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   .ix-row { grid-template-columns: minmax(0, 1fr); }
   .ix-ws { flex-basis: 100%; }
 }
+.pane-slot > .ix-ctl { flex-wrap: nowrap; }

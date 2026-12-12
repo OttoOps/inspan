@@ -85,6 +85,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
           <span className="pane-title-text">{spec.title}</span>
         </h2>
         <SummaryView summary={summary} folded={folded !== null} />
+        <div className="pane-slot" />
         {Tools ? <Tools /> : null}
         <div className="pane-actions">
           <button

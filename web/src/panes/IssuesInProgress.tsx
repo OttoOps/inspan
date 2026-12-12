@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { usePaneSlot } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { launchAgainFailed } from "../api/board";
 import { forgeTag } from "../forge";
@@ -601,6 +603,7 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
+  const slot = usePaneSlot(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
@@ -758,7 +761,7 @@ export function IssuesInProgress() {
     const row = was.key ? [...root.querySelectorAll<HTMLElement>(".ix-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
     const group = was.group ? [...root.querySelectorAll<HTMLElement>("[data-group]")].find((g) => g.dataset.group === was.group) : undefined;
     const pick = (sel: string) => {
-      const el = root.querySelector(sel);
+      const el = (root.closest(".pane") ?? root).querySelector(sel);
       return shownEl(el) ? el : null;
     };
     const next =
@@ -826,35 +829,38 @@ export function IssuesInProgress() {
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at };
   const unmatched = !!view?.filter.on;
 
+  const ctl = (
+    <div className="ix-ctl">
+      <div className="ix-seg" role="group" aria-label="Group issues by">
+        {TIX_BY.map((b) => (
+          <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
+            {BY_WORD[b]}
+          </button>
+        ))}
+      </div>
+      {L.groups.length ? (
+        <button
+          type="button"
+          className="ix-fold"
+          aria-label={allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress"}
+          onClick={foldAll}
+        >
+          {allOpen ? "Fold healthy" : "Expand all"}
+        </button>
+      ) : null}
+      {held.length ? (
+        <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
+          {held.length} new
+        </button>
+      ) : null}
+    </div>
+  );
   return (
     <div ref={pane} className="ix-pane" data-fit="" data-by={by} data-short={short ? "" : undefined} onFocus={track} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <div className="ix-ctl">
-        <div className="ix-seg" role="group" aria-label="Group issues by">
-          {TIX_BY.map((b) => (
-            <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
-              {BY_WORD[b]}
-            </button>
-          ))}
-        </div>
-        {L.groups.length ? (
-          <button
-            type="button"
-            className="ix-fold"
-            aria-label={allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress"}
-            onClick={foldAll}
-          >
-            {allOpen ? "Fold healthy" : "Expand all"}
-          </button>
-        ) : null}
-        {held.length ? (
-          <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
-            {held.length} new
-          </button>
-        ) : null}
-      </div>
+      {slot ? createPortal(ctl, slot) : ctl}
       {err ? (
         <p className="ix-err" role="alert">
           <span className="ix-err-text">{err}</span>
