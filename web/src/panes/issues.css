@@ -22,8 +22,11 @@
   color: var(--fg-2); font: 600 12px/1 var(--sans); white-space: nowrap; cursor: pointer;
 }
 .ix-fold:hover { background: var(--surface-hover); color: var(--fg); }
+.ix-fold { display: inline-grid; align-items: center; justify-items: center; }
+.ix-fold > span { grid-area: 1 / 1; }
+.ix-fold > span[data-off] { visibility: hidden; }
 .ix-fold[data-off] { display: none; }
-.pane-slot .ix-fold[data-off] { display: inline-block; visibility: hidden; }
+.pane-slot .ix-fold[data-off] { display: inline-grid; visibility: hidden; }
 
 .ix-err {
   flex: none; display: flex; align-items: center; gap: 8px;
