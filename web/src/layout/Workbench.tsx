@@ -118,7 +118,7 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
       wanted = false;
       return;
     }
-    const busy = pressed || controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
+    const busy = pressed || !!doc.querySelector("dialog:modal") || controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
     wanted = busy || !still(under, home) || !still(doc.activeElement, home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
   };
   const request = () => {
@@ -170,6 +170,7 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
   doc.addEventListener("pointercancel", up);
   doc.addEventListener("focusin", retry);
   doc.addEventListener("focusout", retry);
+  doc.addEventListener("close", retry, true);
   root.addEventListener("scroll", retry, true);
   const unsubscribe = controller.subscribe(retry);
   return {
@@ -186,6 +187,7 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
       doc.removeEventListener("pointercancel", up);
       doc.removeEventListener("focusin", retry);
       doc.removeEventListener("focusout", retry);
+      doc.removeEventListener("close", retry, true);
       root.removeEventListener("scroll", retry, true);
       unsubscribe();
     },

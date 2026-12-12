@@ -202,6 +202,7 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     await page.keyboard.press("?");
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await frames(page);
     const before = await top(page, "issues");
     await emit({ ...first, rev: 2, cards: gateCards(2) });
