@@ -229,6 +229,39 @@ test("keeps every filter control clickable with a long saved context and a searc
   }
 });
 
+test("keeps the filter controls and the context menu inside the viewport with every facet saved in a context", async ({ page, isMobile }) => {
+  const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
+  const name = "W".repeat(60);
+  const state = board(2);
+  state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: long, issue: `${long}#12` } : t));
+  const contexts = [{ id: "c-all", name, spec: { projects: [long], statuses: ["external"], kinds: ["escalate"] }, createdAt: "", updatedAt: "" }];
+  const width = isMobile ? 390 : 1181;
+  await openLive(page, width, isMobile ? 844 : 800, { ...state, contexts } as typeof state);
+  const ctx = page.getByRole("button", { name: /^Context:/ });
+  await ctx.click();
+  await page.getByRole("group", { name: "Contexts" }).getByRole("button", { name }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Card kind filter, 1 selected" })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
+  await expect(page.locator(".fb-miss")).toBeVisible();
+  const outside = () =>
+    page.evaluate(
+      (vw) =>
+        [...document.querySelectorAll<HTMLElement>(".fb-ctls .fb-btn, .fb-ctls .fb-q, .fb-ctls .fb-pop:not([hidden])")]
+          .filter((el) => el.offsetParent)
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            return r.left < -0.5 || r.right > vw + 0.5;
+          })
+          .map((el) => el.getAttribute("aria-label") ?? el.className),
+      width,
+    );
+  expect(await outside()).toEqual([]);
+  await ctx.click();
+  await expect(page.getByRole("group", { name: "Contexts" })).toBeVisible();
+  expect(await outside()).toEqual([]);
+});
+
 test("keeps the toolbar on one line with a long project picked at 1280 by 800", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone toolbar wraps by design");
   const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
