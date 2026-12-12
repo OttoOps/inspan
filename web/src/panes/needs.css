@@ -183,8 +183,8 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-menu > [role="menuitem"][aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
 
 .nc-sending {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "what secs undo" "track track track";
-  align-items: center; gap: 4px 12px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(32px, auto) 4px; grid-template-areas: "what secs undo" "track track track";
+  align-content: center; align-items: center; gap: 4px 12px;
   min-width: 0; min-height: 44px;
   font: 600 13px/18px var(--sans);
 }
