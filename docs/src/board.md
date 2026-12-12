@@ -901,8 +901,8 @@ Dispatch, wider than 720 px, it adds a Workspace sidebar on the left:
 Overview, then Needs you, Initiatives, Issues in progress and PRs in progress,
 each with its count, then any pane you [docked](#dispatch-layouts) there.
 Picking a pane brings it forward and opens it if it was folded. Overview puts
-back a maximized pane and scrolls to the top one. The highlight follows the
-pane you went to last. `[` or the sidebar's own button shrinks the sidebar to
+back a maximized pane, ends [Focus](#focus), and scrolls to the top one. The
+highlight follows the pane you went to last. `[` or the sidebar's own button shrinks the sidebar to
 a rail of icons. Both layouts render the same state and send the same
 answers, with the same undo, so switching loses nothing.
 
@@ -921,7 +921,7 @@ fit.
 
 Single-key shortcuts work while no field has focus and no modifier key other
 than Shift is held: `/` focuses search, `a` opens Ask, `l` opens Launch, `t`
-switches the mode, `Shift+T` opens the theme picker, `Shift+D` opens it
+switches the mode, `f` turns Focus on or off, `Shift+T` opens the theme picker, `Shift+D` opens it
 with Describe a change focused, `1` to `4` open Dispatch, New Issues, Queue &
 Graph and Activity, `g` then `d`, `t`, `p`, `n`, `q` or `a` goes to Needs you,
 Issues in progress, PRs in progress, New Issues, Queue & Graph or Activity, `g`
@@ -934,7 +934,8 @@ PRs in progress, Enter or Space on a header folds or opens its group. `j` and
 or row, a flow queue row included, opens it in [the inspector](#the-inspector),
 and Escape closes it and puts focus back on that row. While a card has focus, `1` to `9` pick its
 options instead of switching views. While a drawer is open, the single-key
-shortcuts stay off, except the `g` keys, which close it first. While you
+shortcuts stay off, except the `g` keys, which close it first, and `f`,
+which docks the open inspector in Focus. While you
 [dictate](#dictation), they stay off and `Esc` cancels the dictation.
 
 Skip links lead the page and show when focused. On Dispatch they go to Needs
@@ -984,6 +985,33 @@ title. On a touch screen, a long press opens a row's
 depends on who opened the board.
 
 A `handoff` or `closed` message marks a ticket done.
+
+### Focus
+
+Focus is for working through the queue. The Focus button in the Needs you
+header, or `f`, fills Dispatch with Needs you and docks
+[the inspector](#the-inspector) beside it, with the selected item's details.
+The selected item is the one open in the inspector, else the card with focus
+or the one you focused last, even behind **Show all**, else the first card. Pick another card with a
+click, or with `j`, `k` and Enter, and the details beside the queue follow it
+while keyboard focus stays on the card. The docked inspector is not modal: the
+queue stays usable, the single-key shortcuts stay on, and nothing dims. When
+the selected card is answered elsewhere, the dock says so, or keeps showing
+its ticket while that ticket runs. With no card
+waiting, or a filter that hides them all, it says that too, and it shows the
+selection again once a card is back in the queue. The
+Focus button or `f` again, `Esc`, **Back to overview** in the dock, or the
+browser's Back puts back the layout you had in one step: the same pane sizes,
+the pane that was maximized before, the same folds, and the inspector open
+only if it was open before. Selection, keyboard focus, reply drafts, each
+pane's scroll and the filter carry over both ways, and Focus never saves or
+changes a layout, the Workspace layout's sidebar or a preset of your own. New
+asks and asks answered elsewhere update the queue in place but never switch
+Focus on or off. Restoring Needs you, Overview in the Workspace sidebar, a
+jump to another pane such as a `g` key, Edit layout or another view ends
+Focus where that action leaves things. A reload starts in the overview. Focus
+is not offered where Dispatch already shows one pane at a time, at 720 px and
+below or on a short touch screen such as a phone held sideways.
 
 ### Dispatch layouts
 
@@ -2065,7 +2093,9 @@ card, row or issue, or a flow queue row,
 and the inspector slides in from the right edge with that item's details, 540
 px wide, or the full width of the screen when that is narrower. It is a modal
 dialog: the board behind it dims, Tab and Shift+Tab cycle through its own
-controls, and a click on the dimmed board closes it. The view stays where it
+controls, and a click on the dimmed board closes it. In
+[Focus](#focus) it docks beside Needs you instead, as a region that is not
+modal, and **Back to overview** takes the place of Close. The view stays where it
 was, and the lists keep their scroll and keep updating behind it. The row or
 card it shows gets the hover shade in place, with nothing redrawn, so you find
 it again when the inspector closes.
