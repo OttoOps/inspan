@@ -93,13 +93,22 @@ flow launch offers, never below zero. Its tooltip says the same.
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
 [Dispatch layouts](#dispatch-layouts) describes. The default, Stacked
-Dispatch, sizes Needs you to what it holds, puts Initiatives under it at
-168 px, at most 320 px, and sets Issues in progress and PRs in progress side
-by side below, Issues in progress a little wider. Needs you takes the height
-of its tiles, or one line when nothing waits. When the tiles need more room
-than Initiatives and a fifth of the height, at least 120 px, for the panes
-below leave, it shows as many whole rows as fit. It keeps the whole first row
-when the window allows, and Initiatives gives up room down to 96 px for it.
+Dispatch, sizes Needs you to what it holds, puts Initiatives under it, and
+sets Issues in progress and PRs in progress side by side below, Issues in
+progress a little wider. Each pane first gets the height of its first row:
+Needs you's first row of tiles, or one line when nothing waits; Initiatives'
+first initiative, or the first item or notice under Needs investigation; and
+the first ticket and pull request below, at least 120 px. Needs you then
+takes more whole rows while the room lasts, and Initiatives fits whole rows
+up to 168 px, so no pane shows a row cut in half. When the window is too short
+for every first row, Needs you and the panes below keep theirs and
+Initiatives gives up room down to 96 px. At 1280 by 800 and larger, every
+first row and the target of every ask on the first row of tiles show without
+resizing. To make that room, a pane puts its own controls in its title bar
+when the bar has space for them: the Needs you line for held cards, the
+Initiative, State and Repo buttons, and the Active, Merged and All buttons.
+In a narrow pane they stay in a line above the list. They move only when the
+pane's width changes, never on a live update.
 As asks arrive and resolve, Needs you grows or shrinks to match, but not
 while the pointer or focus is in a pane below it, on a border between panes,
 or in a menu or dialog, so nothing moves under you. It fits once you move
@@ -249,7 +258,8 @@ Each Collapse button reports its state with `aria-expanded`.
   opened, while an answer waits out its Undo, while a reply is being
   dictated, for 5 seconds after a touch or a scroll in it, and while its list
   is scrolled away from the top. A new card waits behind an "N new" button on
-  a line of its own above the cards, which also counts a held blocker. A card
+  a line of its own, in the pane's title bar when it has room or else above
+  the cards, which also counts a held blocker. A card
   that resolves or changes leaves a dashed line of its own height in its
   place, a card whose rank changes keeps its slot, and a new question or
   answer on a card waits behind an "N updates" button on that line, which
