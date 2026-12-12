@@ -167,6 +167,23 @@ describe("Launch and Ask drawer", () => {
     expect(await within(drawer()).findByText("c3-38035: already running")).toBeInTheDocument();
   });
 
+  it("shows each spelling of a failed Jira key as typed", async () => {
+    const user = userEvent.setup();
+    const bad = { issue: "C3-38035", ok: false, error: "already running", resolution: "ref" };
+    const launch = vi.fn(async () => ({ results: [bad, bad] }));
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), "c3-38035 C3-38035");
+    for (const raw of ["c3-38035", "C3-38035"]) await user.selectOptions(screen.getByRole("combobox", { name: `Project for ${raw}` }), "p-docs");
+    await user.click(go());
+    expect(launch).toHaveBeenCalledWith([
+      { issue: "C3-38035", project: "p-docs" },
+      { issue: "C3-38035", project: "p-docs" },
+    ]);
+    expect(await within(drawer()).findByText("c3-38035: already running")).toBeInTheDocument();
+    expect(within(drawer()).getByText("C3-38035: already running")).toBeInTheDocument();
+  });
+
   it("answers a clarifying question with one of its projects", async () => {
     const user = userEvent.setup();
     const launch = vi
