@@ -284,10 +284,12 @@ function offerOf(g: TicketGroup, ctx: HealthContext): PlacedCard | null {
   );
 }
 
+export function looseReports(t: Ticket, cards: readonly PlacedCard[]): PlacedCard[] {
+  return t.status !== "stuck" ? [] : cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && c.label === t.label);
+}
+
 export function healthOf(g: TicketGroup, ctx: HealthContext): Health {
-  const loose = (t: Ticket) =>
-    t.status !== "stuck" ? [] : ctx.cards.filter((c) => c.kind === "report" && !c.resolved && !c.ticket && !c.flow && c.label === t.label);
-  const held = g.rows.map((r) => (r.cards.length ? r.cards : loose(r.t)));
+  const held = g.rows.map((r) => (r.cards.length ? r.cards : looseReports(r.t, ctx.cards)));
   if (held.some((cs) => cs.some((c) => FAIL_KINDS.has(c.kind)))) return { state: "blocked_on_operator", mins: null };
   if (held.some((cs) => cs.length)) return { state: "needs_you", mins: null };
   if (offerOf(g, ctx)) return { state: "needs_you", mins: null };

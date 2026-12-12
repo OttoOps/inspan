@@ -1,6 +1,36 @@
 .ini-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ini-fresh { align-self: flex-end; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
+.ini-inv { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--border-strong); padding-bottom: 4px; }
+.ini-inv-hd { display: flex; align-items: center; gap: 6px; margin: 0; padding: 3px 8px; color: var(--fg); font-size: 12px; line-height: 16px; font-weight: 700; }
+.ini-inv-n { padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); color: var(--fg-2); font-size: 11px; line-height: 14px; font-weight: 600; }
+.ini-inv-note { margin: 0; padding: 0 8px 2px; color: var(--fg-2); font-size: 11px; line-height: 15px; }
+.ini-inv-list {
+  display: grid; grid-template-columns: max-content minmax(0, 0.8fr) minmax(0, 1.4fr) auto;
+  margin: 0; padding: 0; list-style: none;
+}
+.ini-inv-row {
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center;
+  column-gap: 8px; padding: 3px 8px; font-size: 12px; line-height: 16px;
+  border-top: 1px solid var(--border);
+}
+.ini-inv-row:first-child { border-top: 0; }
+.ini-inv-row[data-inspected] { background: var(--surface-hover); }
+.ini-inv-why { white-space: nowrap; font-weight: 600; color: var(--fg-2); }
+.ini-inv-why.a-blk { color: var(--fail); }
+.ini-inv-why.a-stall { color: var(--pause); }
+.ini-inv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--fg); }
+.ini-inv-work { min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); }
+.ini-inv-ref { color: var(--fg); }
+.ini-inv-acts { display: flex; justify-content: flex-end; gap: 2px; }
+.ini-inv-btn {
+  min-height: 24px; padding: 0 6px;
+  border: 0; border-radius: var(--r-md);
+  background: transparent; color: var(--fg-2);
+  font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+}
+.ini-inv-btn:hover, .ini-inv-btn[aria-pressed="true"] { background: var(--code-bg); color: var(--fg); }
+
 .ini-tab {
   width: 100%; border-collapse: collapse; table-layout: fixed;
   font-size: 12px; line-height: 16px;
@@ -77,6 +107,13 @@
 
 @container pane (max-width: 640px) {
   .ini-meta { display: none; }
+  .ini-inv-list { display: block; }
+  .ini-inv-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; padding: 6px 0 6px 8px; }
+  .ini-inv-name { grid-column: 1; grid-row: 1; }
+  .ini-inv-why { grid-column: 2; grid-row: 1; padding-right: 8px; }
+  .ini-inv-work { grid-column: 1 / span 2; grid-row: 2; padding-right: 8px; }
+  .ini-inv-acts { grid-column: 1 / span 2; grid-row: 3; justify-content: flex-start; flex-wrap: wrap; margin-left: -6px; }
+  .ini-inv-btn { min-height: 32px; }
   .ini-tab, .ini-tab tbody, .ini-tab tfoot { display: block; }
   .ini-tab thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ini-tab tr[data-init] {

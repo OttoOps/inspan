@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FlowView } from "../api/generated/FlowView";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
-import { flowWith, minsAgo, mountPane, node, NOW, rollup, ticket, worker } from "../test/tickets";
+import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
@@ -106,7 +108,7 @@ describe("Initiatives pane", () => {
     expect(within(r).getByText("Stalled 5h")).toBeInTheDocument();
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-c-att")).toHaveClass("a-stall");
-    expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active · 1 stalled");
+    expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active · 1 to investigate");
   });
 
   it.each([
@@ -336,5 +338,256 @@ describe("Initiatives pane", () => {
     expect(blocks.get("max-width: 960px")).toMatch(/\.ini-tab :is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] \{[^}]*display: grid/);
     expect(blocks.get("max-width: 640px")).toMatch(/\.ini-tab tr\[data-init\] > td:is\(\.ini-c-open, \.ini-c-slots\) \{ display: none; \}/);
+  });
+});
+
+describe("Needs investigation", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const group = () => screen.queryByRole("region", { name: /^Needs investigation/ });
+  const items = () => [...document.querySelectorAll<HTMLElement>(".ini-inv-row")].map((li) => [li.dataset.inv, li.querySelector(".ini-inv-why")?.textContent, li.querySelector(".ini-inv-name")?.textContent, li.querySelector(".ini-inv-work")?.textContent]);
+
+  it("lists an initiative silent for hours with no card, but not a healthy watcher, a paused ticket, a gated one or advancing work", async () => {
+    const tree = [
+      ticket(20, { isEpicWatcher: true, lastProgressAt: minsAgo(600) }),
+      ticket(21, { parentIssue: "acme/widgets#20", lastProgressAt: minsAgo(42 * 60) }),
+      ticket(22, { parentIssue: "acme/widgets#20", lastProgressAt: minsAgo(50 * 60), paused: true, status: "paused" }),
+      ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30", lastProgressAt: minsAgo(600), gate: "review" }),
+      ticket(40, { repo: "acme/ledger", issue: "acme/ledger#40", label: "ledger#40", status: "running", lastProgressAt: minsAgo(600) }),
+      ticket(50, { repo: "acme/spool", issue: "acme/spool#50", label: "spool#50", isEpicWatcher: true, lastProgressAt: minsAgo(900) }),
+    ];
+    await mount({ tree })();
+    expect(group()).toBeInTheDocument();
+    expect(items()).toEqual([["silent:epic:acme/widgets#20", "Silent 42h", "Ticket 20", "widgets#21"]]);
+    expect(within(group()!).getByText("Silent 42h")).toHaveAttribute("title", "No progress and no open card for 42h");
+    expect(row("repo:acme/ledger")).toBeInTheDocument();
+    expect(cells("repo:acme/ledger")[1]).toBe("Advancing");
+    expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active · 1 to investigate");
+  });
+
+  it("collapses when everything is clear", async () => {
+    await mount({ tree: [ticket(12, { status: "running" }), ticket(13, { lastProgressAt: minsAgo(30) })] })();
+    expect(group()).toBeNull();
+    expect(document.querySelector(".ini-inv")).toBeNull();
+    expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active");
+  });
+
+  it("shows failed, stuck and high-impact blocker signals once each, with impact, and leaves a contained blocker to Needs you", async () => {
+    const tree = [
+      ticket(12, { status: "failed", lastProgressAt: minsAgo(180) }),
+      ticket(13, { lastProgressAt: minsAgo(5) }),
+      ticket(14, { thread: null, status: "stuck", lastProgressAt: minsAgo(90) }),
+      ticket(15, { status: "failed", lastProgressAt: minsAgo(60) }),
+      ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30" }),
+    ];
+    const cards = [
+      card({ id: "r14", kind: "report", text: "never joined", ticket: null, label: "widgets#14" }),
+      card({ id: "b13", kind: "blocker", text: "Sign in again", ticket: "th-13", label: "widgets#13" }),
+      card({ id: "b15", kind: "escalate", text: "Tests fail", ticket: "th-15", label: "widgets#15" }),
+      card({ id: "b30", kind: "blocker", text: "Sign in again", ticket: "th-30", label: "gizmo#30" }),
+    ];
+    const flow = flowWith(
+      [rollup("run-1"), rollup("run-2", { name: "Storefront" })],
+      [
+        node(12, "run-1", { unlocks: ["acme/widgets#16"] }),
+        node(13, "run-1", { unlocks: ["acme/widgets#62", "acme/widgets#63"] }),
+        node(14, "run-1"),
+        node(15, "run-1"),
+        node(16, "run-1", { ticket: null }),
+        node(62, "run-1", { ticket: null, unlocks: ["acme/widgets#60"] }),
+        node(63, "run-1", { ticket: null, state: "closed", unlocks: ["acme/widgets#61"] }),
+        node(60, "run-2", { ticket: null }),
+        node(61, "run-2", { ticket: null }),
+        node(30, null, { id: "acme/gizmo#30", repo: "acme/gizmo", unlocks: ["acme/gizmo#31"] }),
+        node(31, null, { id: "acme/gizmo#31", repo: "acme/gizmo", ticket: null, state: "closed" }),
+      ],
+    );
+    await mount({ flow: true, tree, cards })({ flow });
+    expect(items()).toEqual([
+      ["blocker:th-13", "Blocker · 30m", "Initiative run-1", "widgets#13 · Holds 2 issues · reaches Storefront"],
+      ["failed:th-12", "Failed · 3h", "Initiative run-1", "widgets#12 · Holds 1 issue"],
+      ["stuck:pending:widgets#14", "Launch stuck · 1h", "Initiative run-1", "widgets#14 · Nothing waits on it"],
+      ["failed:th-15", "Failed · 1h", "Initiative run-1", "widgets#15 · Nothing waits on it"],
+    ]);
+    const blocker = document.querySelector<HTMLElement>('[data-inv="blocker:th-13"]')!;
+    expect(within(blocker).getByRole("button", { name: "Open the ask on widgets#13" })).toBeInTheDocument();
+    expect(within(blocker).getByRole("button", { name: "Trace widgets#13 on the dependency graph" })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>('[data-inv="failed:th-12"]')!).queryByRole("button", { name: /^Open the ask/ })).toBeNull();
+    expect(document.querySelector('[data-inv^="silent:"]')).toBeNull();
+  });
+
+  it("opens the ask, the ticket or the initiative from the keyboard", async () => {
+    const tree = [
+      ticket(12, { status: "failed", lastProgressAt: minsAgo(180), workers: [] }),
+      ticket(14, { thread: null, status: "stuck", lastProgressAt: minsAgo(90) }),
+      ticket(20, { repo: "acme/ledger", issue: "acme/ledger#20", label: "ledger#20", lastProgressAt: minsAgo(300) }),
+      ticket(21, { repo: "acme/ledger", issue: "acme/ledger#21", label: "ledger#21", lastProgressAt: minsAgo(400) }),
+    ];
+    const cards = [card({ id: "r14", kind: "report", text: "never joined", ticket: null, label: "widgets#14" })];
+    const { user, inspected } = await mount({ tree, cards })();
+    const ask = screen.getByRole("button", { name: "Open the ask on widgets#14" });
+    ask.focus();
+    await user.keyboard("{Enter}");
+    expect(inspected.at(-1)).toEqual({ kind: "card", key: "r14" });
+    screen.getByRole("button", { name: "Inspect widgets#12 in acme/widgets" }).focus();
+    await user.keyboard(" ");
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: null, card: null });
+    await user.click(screen.getByRole("button", { name: "Inspect ledger#20/#21 in acme/ledger" }));
+    expect(inspected.at(-1)).toEqual({ kind: "init", key: "repo:acme/ledger" });
+    expect(document.querySelector('[data-inv="silent:repo:acme/ledger"]')).toHaveAttribute("data-inspected", "true");
+  });
+
+  it("names a failed worker beside a live one and inspects that worker", async () => {
+    const workers = [worker("w-1", { status: "failed", label: "widgets#12 PR 1/2", upAt: minsAgo(300) }), worker("w-2", { status: "running", upAt: minsAgo(3), gate: "review" })];
+    const cards = [
+      card({ id: "g2", kind: "gate", ticket: "th-12", label: "widgets#12", worker: { thread: "w-2", label: "widgets#12 PR 2/2", link: null, gate: "review" } }),
+      card({ id: "g0", kind: "gate", ticket: "th-12", label: "widgets#12", text: "Release widgets?" }),
+    ];
+    const { user, inspected } = await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(3), workers })], cards })();
+    expect(items()).toEqual([["failed:th-12", "Worker failed · 5h", "acme/widgets", "widgets#12 PR 1/2"]]);
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#12 PR 1/2 in acme/widgets" }));
+    expect(inspected.at(-1)).toEqual({ kind: "ticket", key: "th-12", worker: "w-1", card: null });
+    expect(screen.queryByRole("button", { name: /^Open the ask/ })).toBeNull();
+  });
+
+  it("does not take an unread thread's missing state for silence, and shows no impact or trace without graph data", async () => {
+    await mount({ tree: [ticket(12, { status: "unknown", lastProgressAt: minsAgo(600) })] })();
+    expect(group()).toBeNull();
+    await mount({ tree: [ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30", lastProgressAt: minsAgo(600) })] })();
+    expect(items()).toEqual([["silent:repo:acme/gizmo", "Silent 10h", "acme/gizmo", "gizmo#30"]]);
+    expect(screen.queryByRole("button", { name: /^Trace / })).toBeNull();
+  });
+
+  it("drops an item when its work recovers", async () => {
+    const tree = [ticket(12, { lastProgressAt: minsAgo(300) })];
+    const { emit } = await mount({ tree })();
+    expect(items()).toHaveLength(1);
+    await emit(boardState({ tree: [ticket(12, { status: "running", lastProgressAt: minsAgo(0) })], rev: 2 }));
+    expect(group()).toBeNull();
+    expect(cells("repo:acme/widgets")[1]).toBe("Advancing");
+  });
+
+  it("stops the clock at the last read while the board is offline", async () => {
+    const { sources } = await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(300) })] })();
+    await act(async () => {
+      sources.last().fail();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(2 * 3600_000)));
+    expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 5h", "acme/widgets", "widgets#12"]]);
+    expect(within(group()!).getByText("Board offline · times as of 2h ago")).toBeInTheDocument();
+    expect(cells("repo:acme/widgets")[1]).toBe("Stalled 7h");
+  });
+
+  it("lists an idle escalation with its ask, but not a recovered one or an agent's report", async () => {
+    const tree = [ticket(12, { status: "running", lastProgressAt: minsAgo(40) }), ticket(13, { lastProgressAt: minsAgo(20) }), ticket(14, { lastProgressAt: minsAgo(20) })];
+    const cards = [
+      card({ id: "r12", kind: "report", text: "Progress: 3 of 5 merged", ticket: "th-12", label: "widgets#12", at: minsAgo(20) }),
+      card({ id: "e13", kind: "escalate", text: "widgets#13 sat idle", ticket: "th-13", label: "widgets#13", at: minsAgo(30), escalation: { reason: "idle", idleSince: minsAgo(400), nudges: 2, thread: null, recovered: false } }),
+      card({ id: "e14", kind: "escalate", text: "widgets#14 sat idle", ticket: "th-14", label: "widgets#14", escalation: { reason: "idle", idleSince: minsAgo(400), nudges: 2, thread: null, recovered: true } }),
+    ];
+    const flow = flowWith([], [node(14, null, { unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false });
+    await mount({ tree, cards })({ flow });
+    expect(items()).toEqual([["escalated:th-13", "Idle, escalated · 6h", "acme/widgets", "widgets#13"]]);
+    expect(within(group()!).getByText("Idle, escalated · 6h")).toHaveAttribute("title", "Idle for 6h in total, and the watcher escalated it");
+    expect(screen.getByRole("button", { name: "Open the ask on widgets#13" })).toBeInTheDocument();
+  });
+
+  it("lists no Silent row beside live work, even when that work has a card", async () => {
+    const tree = [ticket(12, { lastProgressAt: minsAgo(600) }), ticket(13, { status: "running", gate: "review", lastProgressAt: minsAgo(5) })];
+    await mount({ tree, cards: [card({ id: "g13", kind: "gate", ticket: "th-13", label: "widgets#13" })] })();
+    expect(group()).toBeNull();
+  });
+
+  it("keeps a blocker whose own issue closed, and a flow-off graph's initiatives, out of the impact", async () => {
+    const tree = [ticket(13), ticket(14)];
+    const cards = [
+      card({ id: "b13", kind: "blocker", text: "Sign in again", ticket: "th-13", label: "widgets#13" }),
+      card({ id: "b14", kind: "blocker", text: "Sign in again", ticket: "th-14", label: "widgets#14" }),
+    ];
+    const flow = flowWith(
+      [rollup("run-9", { name: "Delivery" })],
+      [node(13, "run-9", { state: "closed", unlocks: ["acme/widgets#20"] }), node(14, "run-9", { unlocks: ["acme/widgets#20"] }), node(20, "run-9", { ticket: null })],
+      { enabled: false },
+    );
+    await mount({ tree, cards })({ flow });
+    expect(items()).toEqual([["blocker:th-14", "Blocker · 30m", "acme/widgets", "widgets#14 · Holds 1 issue"]]);
+  });
+
+  it("keeps Trace for a failed ticket whose issue closed", async () => {
+    const flow = flowWith([], [node(12, null, { state: "closed", unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false });
+    await mount({ tree: [ticket(12, { status: "failed", lastProgressAt: minsAgo(60) })] })({ flow });
+    expect(items()).toEqual([["failed:th-12", "Failed · 1h", "acme/widgets", "widgets#12 · Nothing waits on it"]]);
+    expect(screen.getByRole("button", { name: "Trace widgets#12 on the dependency graph" })).toBeInTheDocument();
+  });
+
+  it("times silence from silent tickets alone, past a sibling that paused or waits on CI", async () => {
+    const tree = [
+      ticket(12, { lastProgressAt: minsAgo(42 * 60) }),
+      ticket(13, { status: "paused", paused: true, lastProgressAt: minsAgo(2) }),
+      ticket(14, { lastProgressAt: minsAgo(500), workers: [worker("w-14", { pr: pr(80, { readiness: { checks: "pending" } }) })] }),
+      ticket(17, { lastProgressAt: minsAgo(500), pr: pr(81, { state: "queued" }) }),
+      ticket(18, { lastProgressAt: minsAgo(500), otherPrs: [pr(82, { readiness: { checks: "pending" } })] }),
+      ticket(15, { thread: null, status: "idle", launch: "joining", lastProgressAt: minsAgo(500) }),
+      ticket(16, { lastProgressAt: minsAgo(500), workers: [worker("w-16", { status: "unknown" })] }),
+    ];
+    await mount({ tree })();
+    expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 42h", "acme/widgets", "widgets#12"]]);
+  });
+
+  it("does not judge silence while T3 is disconnected, and says so", async () => {
+    const base = boardState();
+    await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(600) })], service: { ...base.service, t3: { connected: false, lastError: "refused" } } })();
+    expect(items()).toEqual([]);
+    expect(within(group()!).getByText("T3 is not connected, so thread states may be stale and silence is not judged")).toBeInTheDocument();
+  });
+
+  it("takes impact from the graph with flow off and marks a stale graph as last known", async () => {
+    const tree = [ticket(13), ticket(12, { lastProgressAt: minsAgo(600) })];
+    const cards = [card({ id: "b13", kind: "blocker", text: "Sign in again", ticket: "th-13", label: "widgets#13" })];
+    const flow = flowWith([], [node(13, null, { unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false, stale: true });
+    await mount({ tree, cards })({ flow });
+    expect(items()[0]).toEqual(["blocker:th-13", "Blocker · 30m", "acme/widgets", "widgets#13 · Last known: holds 1 issue"]);
+    expect(screen.getByRole("button", { name: "Trace widgets#13 on the dependency graph" })).toBeInTheDocument();
+  });
+
+  it("inspects a threadless stuck launch as its pending launch", async () => {
+    const { user, inspected } = await mount({ tree: [ticket(14, { thread: null, status: "stuck", lastProgressAt: minsAgo(90) })] })();
+    await user.click(screen.getByRole("button", { name: "Inspect widgets#14 in acme/widgets" }));
+    expect(inspected.at(-1)).toEqual({ kind: "issue", key: "pending:widgets#14" });
+  });
+
+  it("keeps the investigation count in the summary beside a decision", async () => {
+    const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30" })];
+    await mount({ tree, cards: [card({ id: "g1", kind: "gate", ticket: "th-30", label: "gizmo#30" })] })();
+    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 needs you · 1 to investigate gate");
+  });
+
+  it("narrows the group with the board filter", async () => {
+    const tree = [
+      ticket(12, { lastProgressAt: minsAgo(300) }),
+      ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30", title: "Gizmo crash", status: "failed", lastProgressAt: minsAgo(60) }),
+    ];
+    const { user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <Summary />
+        <Initiatives />
+      </FilterProvider>,
+      boardState({ tree }),
+    );
+    expect(items().map((x) => x[0])).toEqual(["failed:th-30", "silent:repo:acme/widgets"]);
+    const box = screen.getByRole("searchbox", { name: "Search the board" });
+    await user.type(box, "gizmo");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
+    expect(items().map((x) => x[0])).toEqual(["failed:th-30"]);
+    expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 active · 1 to investigate");
   });
 });

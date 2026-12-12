@@ -1,5 +1,6 @@
 export const ROW_STOPS = [
   "article.nc:not([data-stale])",
+  ".ini-inv-row[data-inv]",
   "tr[data-init]",
   ".ix-row[data-key]",
   ".ix-hd",
@@ -17,6 +18,7 @@ export const ROW_OPENERS: ReadonlyArray<readonly [string, string]> = [
   [".ix-row", ".ix-t"],
   [".pr-row", ".pr-t"],
   ["tr[data-init]", ".ini-go"],
+  [".ini-inv-row", ".ini-inv-go"],
   [".ni-row", ".ni-t"],
   [".fq-row", ".fq-t"],
   [".fin-row", "button.fin-t"],
