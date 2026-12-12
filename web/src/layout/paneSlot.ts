@@ -42,6 +42,7 @@ export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, 
   useLayoutEffect(() => {
     if (!slot) return;
     const check = () => {
+      if (slot.offsetParent === null) return;
       const content = slot.firstElementChild;
       if (measure && content instanceof HTMLElement) need.current = Math.ceil(content.getBoundingClientRect().width);
       setRoom(headerRoom(slot) >= need.current + reserve);
