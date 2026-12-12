@@ -101,8 +101,9 @@ first initiative, or the first item or notice under Needs investigation; and
 the first ticket and pull request below, at least 120 px. Needs you then
 takes more whole rows while the room lasts, and Initiatives fits whole rows
 up to 168 px, so no pane shows a row cut in half. When the window is too short
-for every first row, Needs you and the panes below keep theirs and
-Initiatives gives up room down to 96 px. At 1280 by 800 and larger, every
+for every first row, Needs you gives up room first, down to the bottom of
+the answers on its first row of tiles, and scrolls for the rest, such as a
+long question thread; then Initiatives gives up room down to 96 px. At 1280 by 800 and larger, every
 first row and the target of every ask on the first row of tiles show without
 resizing. To make that room, a pane puts its own controls in its title bar
 when the bar has space for them: the Needs you line for held cards, the
