@@ -381,7 +381,8 @@ function roomFor(act: HTMLElement): number {
   if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
   const s = getComputedStyle(body);
   const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
-  const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height;
+  const thread = item.querySelector<HTMLElement>(".nc-asked")?.getBoundingClientRect().height ?? 0;
+  const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height - thread;
   return Number(body.dataset.room) - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0) - above - rest - 1;
 }
 
