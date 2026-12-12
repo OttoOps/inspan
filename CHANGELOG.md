@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.72.0](https://github.com/OttoOps/inspan/compare/v0.71.0...v0.72.0) - 2026-12-12
+
+### Added
+
+- *(wf)* require a short ask on blocker sends
+
+### Fixed
+
+- *(board)* cycle t in T3 Code's order
+- *(web)* reload the board's pick on a refused import
+- *(web)* retry a failed theme recovery read
+
+### Other
+
+- *(skills)* lead blockers with ask and options
+
 ## [0.71.0](https://github.com/OttoOps/inspan/compare/v0.70.0...v0.71.0) - 2026-12-11
 
 ### Added
