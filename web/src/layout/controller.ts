@@ -10,6 +10,8 @@ interface Folded {
   row?: boolean;
 }
 
+export type FoldState = { id: string; fold: Folded; width: number; height: number }[];
+
 interface Rect {
   x: number;
   y: number;
@@ -222,12 +224,39 @@ export class WorkbenchController {
     return this.maximizedGroup !== null;
   }
 
+  activate(id: string): void {
+    this.api?.getPanel(id)?.api.setActive();
+  }
+
+  maximizedPane(): string | null {
+    if (this.maximizedGroup === null) return null;
+    return this.api?.groups.find((g) => g.id === this.maximizedGroup)?.activePanel?.id ?? null;
+  }
+
   foldedSizes(): { id: string; size: number; row: boolean }[] {
     const out: { id: string; size: number; row: boolean }[] = [];
     for (const [id, outer] of this.folded) {
       for (let fold: Folded | undefined = outer; fold; fold = fold.prior) out.push({ id, size: fold.size, row: fold.row === true });
     }
     return out;
+  }
+
+  foldState(id: string): FoldState | null {
+    const group = this.api?.getPanel(id)?.group;
+    const fold = this.folded.get(id);
+    if (!group || !fold) return null;
+    const members = fold.row ? (this.rowOf(group)?.members ?? [id]) : [id];
+    return members.flatMap((member) => {
+      const api = this.api?.getPanel(member)?.group.api;
+      const f = this.folded.get(member);
+      return api && f ? [{ id: member, fold: f, width: api.width, height: api.height }] : [];
+    });
+  }
+
+  refold(state: FoldState): void {
+    for (const s of state) this.fold(s.id, s.fold, this.railConstraints(s.id, s.fold.axis), null);
+    for (const s of state) this.api?.getPanel(s.id)?.group.api.setSize({ width: s.width, height: s.height });
+    this.emit();
   }
 
   private fold(id: string, fold: Folded, constraints: object, size: { width?: number; height?: number } | null): void {

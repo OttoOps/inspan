@@ -1,4 +1,5 @@
 import { Component, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useTriageFocus } from "../layout/triageFocus";
 import { cardInstance, cardKey } from "../api/board";
 import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -411,6 +412,7 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
   const auth = useBoard((s) => s.auth);
   const cardGo = useContext(CardGo);
   const { close: closeInspector } = useInspector();
+  const focus = useTriageFocus();
   const [want, setWant] = useState<Want | null>(null);
   const gen = useRef(0);
   const after = useRef<After | null>(null);
@@ -448,7 +450,7 @@ export function FullProvider({ children, backRef }: { children: ReactNode; backR
     if (!want || !card) return;
     after.current = { kind: "answer", id: card.id, key: want.key, n, option, from: want.from };
     setWant(null);
-    closeInspector(false);
+    if (!focus.on) closeInspector(false);
   };
 
   useLayoutEffect(() => {

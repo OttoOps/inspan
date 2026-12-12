@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import { Icon, type IconName } from "./icons";
 import type { PaneSpec, PaneSummary, Urgency } from "./registry";
 import { useWorkbench, useWorkbenchValue } from "./context";
+import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import "dockview-react/dist/styles/dockview.css";
 import "./workbench.css";
 
@@ -41,9 +42,12 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
   const anyMaximized = useWorkbenchValue((c) => c.anyMaximized());
   const canCollapse = useWorkbenchValue((c) => c.canCollapse(spec.id));
   const editing = useWorkbenchValue((c) => c.isEditing());
+  const focus = useTriageFocus();
+  const focusable = spec.id === FOCUS_PANE && (focus.can || focus.on);
   const summary = spec.useSummary();
   const body = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(0);
+  const settling = useRef(0);
   const { Body, Tools } = spec;
   const headingId = `pane-${spec.id}-title`;
   const bodyId = `pane-${spec.id}-body`;
@@ -53,12 +57,27 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
     if (el && el.scrollTop !== scrollTop.current) el.scrollTop = scrollTop.current;
   };
 
-  const trackScroll = (e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    if (el.clientHeight >= MIN_TRACKED_HEIGHT && panel.isVisible) scrollTop.current = el.scrollTop;
+  const settle = () => {
+    cancelAnimationFrame(settling.current);
+    settling.current = requestAnimationFrame(() => {
+      settling.current = requestAnimationFrame(() => {
+        settling.current = 0;
+        restoreScroll();
+      });
+    });
   };
 
-  useLayoutEffect(restoreScroll, [folded, anyMaximized]);
+  const trackScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (el.clientHeight >= MIN_TRACKED_HEIGHT && panel.isVisible && settling.current === 0) scrollTop.current = el.scrollTop;
+  };
+
+  useLayoutEffect(() => {
+    restoreScroll();
+    settle();
+  }, [folded, anyMaximized, focus.on]);
+
+  useEffect(() => () => cancelAnimationFrame(settling.current), []);
 
   useEffect(() => {
     const visibility = panel.onDidVisibilityChange((e) => {
@@ -88,6 +107,20 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
         <div className="pane-slot" />
         {Tools ? <Tools /> : null}
         <div className="pane-actions">
+          {focusable ? (
+            <button
+              type="button"
+              className="pane-btn"
+              aria-label={`Focus on ${spec.title}`}
+              title={focus.on ? "Back to the overview (F or Esc)" : `Focus on ${spec.title} and details (F)`}
+              aria-pressed={focus.on}
+              aria-keyshortcuts="f"
+              disabled={editing}
+              onClick={focus.toggle}
+            >
+              <Icon name="focus" />
+            </button>
+          ) : null}
           <button
             type="button"
             className="pane-btn"

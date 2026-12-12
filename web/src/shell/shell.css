@@ -1,4 +1,8 @@
 .app { display: grid; grid-template-rows: var(--topbar-h) auto minmax(0, 1fr); height: 100%; }
+.app[data-focus] { --focus-w: min(540px, 42vw); grid-template-columns: minmax(0, 1fr) var(--focus-w); }
+.app[data-focus] > :is(.top, .tele) { grid-column: 1 / -1; }
+.app[data-focus] > .main { grid-column: 1 / -1; grid-row: 3; }
+.app[data-focus] .pane[data-maximized] { margin-right: var(--focus-w); }
 
 .top {
   display: flex; align-items: center; gap: var(--sp-lg); min-width: 0;

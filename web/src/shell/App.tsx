@@ -9,7 +9,8 @@ import { firstRow, focusStop, openerOf as rowOpener, stopsIn } from "../layout/r
 import { useRowNav } from "../layout/useRowNav";
 import { BUILTIN_ARRANGEMENTS } from "../layout/presets";
 import { FullProvider } from "../panes/FullMessage";
-import { InspectProvider, useInspector } from "../panes/inspect";
+import { InspectProvider, subjectElement, useInspector } from "../panes/inspect";
+import { FOCUS_KEY, TriageFocusContext, type TriageFocus } from "../layout/triageFocus";
 import { useShowFinished } from "../panes/Finished";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
 import { REPLY_SLOT, showAllFor } from "../panes/NeedsYou";
@@ -142,6 +143,19 @@ const itemKey = (card: Element) => card.closest<HTMLElement>(".nc-item")?.datase
 
 function shownCard(el: Element | null): el is HTMLElement {
   return el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [aria-hidden='true']");
+}
+
+function onScreen(el: Element | null | undefined): el is HTMLElement {
+  if (!(el instanceof HTMLElement) || el === document.body || !el.isConnected || el.getClientRects().length === 0) return false;
+  return typeof el.checkVisibility !== "function" || el.checkVisibility({ visibilityProperty: true });
+}
+
+interface FocusEntry {
+  open: boolean;
+  active: HTMLElement | null;
+  moved: HTMLElement | null;
+  navigated: boolean;
+  stop: () => void;
 }
 
 function landIn(view: ViewId) {
@@ -321,10 +335,24 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
   if (drawerOpen && !wasOpen.current) openedOn.current = view;
   wasOpen.current = drawerOpen;
   const fullBack = useRef<() => boolean>(() => false);
+  const [focusOn, setFocusOn] = useState(false);
+  const focusOnRef = useRef(false);
+  focusOnRef.current = focusOn;
+  const focusEntry = useRef<FocusEntry | null>(null);
+  const leaveRef = useRef<(layout: boolean) => void>(() => {});
   useBackStep(
-    drawerOpen,
+    drawerOpen || focusOn,
     () => {
       if (fullBack.current()) return true;
+      if (composer.open && focusOnRef.current) {
+        closeComposer(true);
+        return true;
+      }
+      if (focusOnRef.current) {
+        const stays = !!focusEntry.current?.open && inspector.current !== null;
+        leaveRef.current(true);
+        return stays ? true : undefined;
+      }
       closeInspector(true);
       closeComposer(true);
     },
@@ -347,7 +375,8 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
   const goView = useCallback(
     (id: ViewId, focus = false) => {
       if (id === view) {
-        closeInspector(true);
+        if (focusOnRef.current) leaveRef.current(true);
+        else closeInspector(true);
         return true;
       }
       if (!setView(id)) return false;
@@ -413,6 +442,88 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     return cards[0] ?? null;
   }, []);
 
+  const canFocus = view === "dispatch" && bucket !== "phone" && !auth;
+  const inspected = inspector.current;
+  const inspectedRef = useRef(inspected);
+  inspectedRef.current = inspected;
+  const inspectNow = inspector.inspect;
+  const enterFocus = useCallback(() => {
+    if (!canFocus || editing || focusOnRef.current) return;
+    const active = document.activeElement;
+    const from = onScreen(active) ? active : null;
+    const entry: FocusEntry = { open: inspectedRef.current !== null, active: from, moved: null, navigated: false, stop: () => {} };
+    const onIn = (e: FocusEvent) => {
+      if (e.target instanceof Element && e.target !== entry.moved && e.target.closest(LIVE_CARD)) entry.navigated = true;
+    };
+    document.addEventListener("focusin", onIn);
+    entry.stop = () => document.removeEventListener("focusin", onIn);
+    focusEntry.current = entry;
+    focusOnRef.current = true;
+    setFocusOn(true);
+    setSaid("Focused on Needs you and details. Escape goes back to the overview.");
+    const remembered = lastCard.current?.id ?? null;
+    requestAnimationFrame(() => {
+      if (!focusOnRef.current) return;
+      let picked: HTMLElement | null = null;
+      if (inspectedRef.current === null) {
+        const target = replyCard(from);
+        picked = target instanceof HTMLElement ? target : null;
+        const live = (boardStore.getState().board?.cards ?? []).some((c) => c.id === remembered);
+        const id = picked?.dataset.card ?? (target && live ? remembered : null);
+        if (id) inspectNow({ kind: "card", key: id }, picked);
+      }
+      if (onScreen(document.activeElement)) return;
+      const sel = inspectedRef.current;
+      const back = [picked, sel ? subjectElement(sel) : null].find(onScreen);
+      const needs = paneEl("needs");
+      entry.moved = back ?? null;
+      if (back) focusStop(back);
+      else if (needs) focusPane(needs);
+      entry.moved = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    });
+  }, [canFocus, editing, replyCard, inspectNow, boardStore]);
+  const leaveFocus = useCallback(
+    (layout: boolean) => {
+      if (!focusOnRef.current) return;
+      const entry = focusEntry.current;
+      focusEntry.current = null;
+      entry?.stop();
+      focusOnRef.current = false;
+      setFocusOn(false);
+      const sel = inspectedRef.current;
+      const keep = !!entry?.open && sel !== null;
+      if (!keep) closeInspector(false);
+      if (layout) setSaid("Back to the overview.");
+      else if (!paneEl("needs")) setSaid("Focus needs the Needs you pane. Show it in Edit layout.");
+      requestAnimationFrame(() => {
+        const active = document.activeElement;
+        const auto = !!entry && !entry.navigated && active === entry.moved;
+        if (!auto && onScreen(active) && (keep || !active.closest(".insp"))) return;
+        const needs = paneEl("needs");
+        const card = sel ? subjectElement(sel) : null;
+        const back = (entry?.navigated ? [card, entry.active] : [entry?.active, card]).find(onScreen);
+        if (back) focusStop(back);
+        else if (needs) focusPane(needs);
+      });
+    },
+    [closeInspector],
+  );
+  leaveRef.current = leaveFocus;
+  useEffect(() => {
+    if (focusOn && (!canFocus || editing)) leaveFocus(false);
+  }, [focusOn, canFocus, editing, leaveFocus]);
+  const triageFocus = useMemo<TriageFocus>(
+    () => ({
+      on: focusOn,
+      can: canFocus,
+      toggle: () => (focusOnRef.current ? leaveFocus(true) : enterFocus()),
+      leave: () => leaveFocus(true),
+      lost: () => leaveFocus(false),
+    }),
+    [focusOn, canFocus, enterFocus, leaveFocus],
+  );
+  const toggleFocus = triageFocus.toggle;
+
   const gWait = useRef(0);
   const replySeek = useRef(0);
   useEffect(() => {
@@ -442,6 +553,11 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
       if (e.key === "g") {
         window.clearTimeout(gWait.current);
         gWait.current = window.setTimeout(() => (gWait.current = 0), G_MS);
+        return;
+      }
+      if (e.key === FOCUS_KEY && (canFocus || focusOnRef.current) && singleKey(e, ".insp")) {
+        e.preventDefault();
+        toggleFocus();
         return;
       }
       if (!plain) return;
@@ -499,7 +615,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [prefs.theme, setPrefs, themes, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer]);
+  }, [prefs.theme, setPrefs, themes, goView, showComposer, closeInspector, skipTo, groupTixBy, replyCard, composerOpen, closeComposer, canFocus, toggleFocus]);
   useEffect(() => () => window.clearTimeout(gWait.current), []);
 
   const store = useBoardStore();
@@ -597,8 +713,15 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     <CardGo.Provider value={goToCard}>
       <GoCheck.Provider value={canReveal}>
       <TicketGo.Provider value={goToTicket}>
+      <TriageFocusContext.Provider value={triageFocus}>
       <FullProvider backRef={fullBack}>
-      <div className="app" data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined} data-view={view} data-offline={paneOffline ? "" : undefined}>
+      <div
+        className="app"
+        data-sidebar={sidebar && !solo && !spec.stack && !spec.pair ? "" : undefined}
+        data-view={view}
+        data-offline={paneOffline ? "" : undefined}
+        data-focus={focusOn ? "" : undefined}
+      >
         <nav className="skips" aria-label="Skip links">
           {SKIPS[view].map(([id, name]) => (
             <a
@@ -666,7 +789,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
         </main>
         <DoneToasts onActivity={() => (view === "activity" ? landIn(view) : goView("activity", true))} />
         <PartGuard name="Details">
-          <Suspense fallback={null}>{inspectorSeen ? <InspectorDrawer onGoToCard={goToCard} /> : null}</Suspense>
+          <Suspense fallback={null}>{inspectorSeen || focusOn ? <InspectorDrawer onGoToCard={goToCard} docked={focusOn} onLeave={triageFocus.leave} /> : null}</Suspense>
         </PartGuard>
         <PartGuard name="Launch and Ask">
           <Suspense fallback={null}>{composerSeen ? <Composer /> : null}</Suspense>
@@ -679,6 +802,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
         <ShortcutsDialog open={keysOpen} onClose={() => setKeysOpen(false)} />
       </div>
       </FullProvider>
+      </TriageFocusContext.Provider>
       </TicketGo.Provider>
       </GoCheck.Provider>
     </CardGo.Provider>

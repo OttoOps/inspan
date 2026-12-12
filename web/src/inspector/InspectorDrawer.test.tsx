@@ -34,7 +34,7 @@ function scrollable(el: HTMLElement, start: number) {
   });
 }
 
-async function mount(state: Partial<BoardState>, opts: { flow?: FlowView; openers?: [InspectTarget, string][] } = {}) {
+async function mount(state: Partial<BoardState>, opts: { flow?: FlowView; openers?: [InspectTarget, string][]; docked?: () => void } = {}) {
   return mountPane(
     <>
       <div className="pane-body" data-testid="issues-body">
@@ -46,7 +46,7 @@ async function mount(state: Partial<BoardState>, opts: { flow?: FlowView; opener
       {(opts.openers ?? []).map(([t, name]) => (
         <Opener key={name} target={t} name={name} />
       ))}
-      <InspectorDrawer onGoToCard={goToCard} />
+      <InspectorDrawer onGoToCard={goToCard} docked={!!opts.docked} onLeave={opts.docked} />
     </>,
     boardState(state),
     { flow: opts.flow },
@@ -142,6 +142,50 @@ describe("Inspector drawer", () => {
     expect(body.scrollTop).toBe(120);
     expect(announced()).toContain("Details closed.");
     expect(document.querySelector('.ix-row[data-thread="th-12"]')).not.toHaveAttribute("data-inspected");
+  });
+
+  describe("docked beside Needs you", () => {
+    it("shows the selection as a region that leaves focus where it is and keeps shortcuts on", async () => {
+      const leave = vi.fn();
+      const { tree, flow } = epic();
+      const { user } = await mount({ flow: true, tree, cards: [card({ ticket: "th-99", label: "widgets#99" })] }, { flow, docked: leave });
+      const opener = await rowButton(user);
+      await user.click(opener);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector(".insp-scrim")).toBeNull();
+      expect(modalOpen()).toBe(false);
+      const region = document.querySelector<HTMLElement>(".insp[data-docked]");
+      expect(region).toHaveAttribute("role", "region");
+      expect(region).not.toHaveAttribute("aria-modal");
+      expect(within(region!).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+      expect(opener).toHaveFocus();
+      expect(within(region!).queryByRole("button", { name: "Close details" })).toBeNull();
+      await user.click(within(region!).getByRole("button", { name: "Back to overview" }));
+      expect(leave).toHaveBeenCalledTimes(1);
+      within(region!).getByRole("heading", { level: 2 }).focus();
+      await user.keyboard("{Escape}");
+      expect(leave).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("heading", { level: 2, name: "Ticket 12" })).toBeInTheDocument();
+    });
+
+    it("says what to do with nothing selected", async () => {
+      const leave = vi.fn();
+      await mount({ tree: [ticket(12)], cards: [card()] }, { docked: leave });
+      const region = screen.getByRole("region", { name: "Details" });
+      expect(region).toHaveTextContent("Pick a card in Needs you to see its details here.");
+      await mount({ tree: [] }, { docked: leave });
+      expect(screen.getAllByRole("region", { name: "Details" }).at(-1)).toHaveTextContent("Nothing needs you right now.");
+    });
+
+    it("keeps an item that is not a card and says the queue is empty", async () => {
+      const { tree, flow } = epic();
+      const { user } = await mount({ flow: true, tree }, { flow, docked: vi.fn() });
+      await user.click(await rowButton(user));
+      const d = document.querySelector(".insp[data-docked]");
+      expect(d).not.toHaveAttribute("data-empty");
+      expect(d).toHaveTextContent("Nothing needs you right now.");
+      expect(within(d as HTMLElement).getByRole("heading", { level: 2 })).toBeInTheDocument();
+    });
   });
 
   it("stops Escape at the dialog so document handlers never see it", async () => {
