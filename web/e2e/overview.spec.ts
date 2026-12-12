@@ -160,6 +160,17 @@ test.describe("the default Overview at desktop sizes", () => {
   }
 });
 
+test("keeps the first rows in view at 1280 by 800 with a 201-character title", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Stacked Dispatch runs at desktop width");
+  const state = board(2);
+  const title = `${"A title that runs on and on ".repeat(8)}to the end`.slice(0, 201);
+  state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, title } : t));
+  await openLive(page, 1280, 800, state);
+  await expect(pane(page, "prs").getByText(title.slice(0, 20)).first()).toBeVisible();
+  await blur(page);
+  await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+});
+
 test("keeps the toolbar on one line with a long project picked at 1280 by 800", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone toolbar wraps by design");
   const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
