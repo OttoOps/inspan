@@ -171,8 +171,21 @@ test("keeps the first rows in view at 1280 by 800 with a 201-character title", a
   await openLive(page, 1280, 800, state);
   await expect(pane(page, "prs").getByText(title.slice(0, 20)).first()).toBeVisible();
   await blur(page);
-  await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+  await expect.poll(() => clipped(page, ["initiatives", "issues", "prs"])).toEqual([]);
+  await expect.poll(() => answersOut(page)).toEqual([]);
 });
+
+async function answersOut(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const body = document.querySelector('[data-pane="needs"] .pane-body')!.getBoundingClientRect();
+    return [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] article.nc :is(.nc-target, .nc-act)')]
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.top < body.top - 0.5 || r.bottom > body.bottom + 0.5;
+      })
+      .map((el) => el.closest<HTMLElement>(".nc-item")?.dataset.key + " " + el.className);
+  });
+}
 
 test("keeps the first rows in view at 1280 by 800 with an answered follow-up", async ({ page, isMobile }) => {
   test.skip(isMobile, "Stacked Dispatch runs at desktop width");
@@ -183,17 +196,12 @@ test("keeps the first rows in view at 1280 by 800 with an answered follow-up", a
   await expect(pane(page, "needs").getByText(answer.text)).toBeVisible();
   await blur(page);
   await expect.poll(() => clipped(page, ["initiatives", "issues", "prs"])).toEqual([]);
-  const body = (await pane(page, "needs").locator(".pane-body").boundingBox())!;
   for (const answer of ["merge", "hold"]) {
     const buttons = pane(page, "needs").getByRole("button", { name: new RegExp(`^${answer}, reply to`) });
     await expect(buttons).toHaveCount(2);
     for (const b of await buttons.all()) await expect(b).toBeVisible();
   }
-  for (const part of await pane(page, "needs").locator("article.nc").locator(".nc-target, .nc-act").all()) {
-    const r = (await part.boundingBox())!;
-    expect(r.y).toBeGreaterThanOrEqual(body.y - 0.5);
-    expect(r.y + r.height).toBeLessThanOrEqual(body.y + body.height + 0.5);
-  }
+  expect(await answersOut(page)).toEqual([]);
 });
 
 async function blockedControls(page: Page): Promise<string[]> {
