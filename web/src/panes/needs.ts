@@ -5,7 +5,7 @@ import type { CardEscalation } from "../api/generated/CardEscalation";
 import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { changeRef, forgeTag, GITLAB, onForge } from "../forge";
+import { changeRef, forgeLabel, forgeTag, GITLAB, onForge } from "../forge";
 import { askAt, gateBody, type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
@@ -191,7 +191,21 @@ export interface Ask {
   link: AskLink | null;
 }
 
-export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, keepToks = false, find = true): Ask {
+function awayRepo(url: string, home: string): string | null {
+  const m = /^https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests|issues)\/\d+/i.exec(url);
+  const repo = m?.[1] ?? "";
+  const h = home.toLowerCase();
+  const r = repo.toLowerCase();
+  return !repo || !h || r === h || h.endsWith(`/${r}`) || (!h.includes("/") && r.endsWith(`/${h}`)) ? null : repo;
+}
+
+function homeOf(repo: unknown, label?: string | null): string {
+  const home = typeof repo === "string" ? repo : "";
+  const name = /^([\w.-]+)#\d+$/.exec(label ?? "")?.[1];
+  return name && home.split("/").pop()?.toLowerCase() !== name.toLowerCase() ? name : home;
+}
+
+export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl"> & Partial<Pick<PlacedCard, "repo">>, keepToks = false, find = true): Ask {
   const { pre, line, links } = actionOf(card.text, find);
   const code: string[] = [];
   const keep = (t: string) =>
@@ -222,19 +236,37 @@ export function parseAsk(card: Pick<PlacedCard, "text" | "label" | "prUrl">, kee
   }
   s = s.replace(/,? (?:or review it first|or reply with changes)$/, "");
   const said = unquoted(card.text);
+  const home = homeOf(card.repo, card.label);
   const prs = new Set(prRefs(said).map(([, n]) => n));
   const issues = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?issues\/(\d+)/g)].map((m) => Number(m[1])));
   const pulls = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/pull\/(\d+)/g)].map((m) => Number(m[1])));
   const mrs = new Set([...said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/merge_requests\/(\d+)/g)].map((m) => Number(m[1])).filter((n) => !pulls.has(n)));
   const typed = s
     .replace(new RegExp(QUOTED, "gu"), (q) => "" + (code.push(back(q)) - 1) + "")
-    .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (_, k: string, n: string) => (k === "pull" ? "PR #" : "issue #") + n)
-    .replace(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => (k === "issues" ? `issue #${n}` : changeRef({ url: u, number: n })));
+    .replace(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(pull|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => `${k === "pull" ? "PR" : "issue"} ${awayRepo(u, home) ?? ""}#${n}`)
+    .replace(/https?:\/\/[^\s/]+\/[^\s]+?\/-\/(merge_requests|issues)\/(\d+)[^\s,;)]*/g, (u: string, k: string, n: string) => {
+      const away = awayRepo(u, home);
+      if (k === "issues") return `issue ${away ?? ""}#${n}`;
+      return away ? `${GITLAB.change} ${away}${GITLAB.sigil}${n}` : changeRef({ url: u, number: n });
+    });
+  const owners = new Map<number, Set<string>>();
+  for (const m of said.matchAll(/https?:\/\/[^\s/]+\/[^\s]+?\/pull\/(\d+)/g)) owners.set(Number(m[1]), (owners.get(Number(m[1])) ?? new Set<string>()).add(awayRepo(m[0], home) ?? ""));
+  const aim = safeUrl(card.prUrl) ?? links.map(hereIn).find((u): u is string => !!u) ?? null;
+  const aimAt = aim ? /\/(pull|merge_requests)\/(\d+)/.exec(aim) : null;
+  const aimed = aimAt?.[2];
+  const aimAway = aim && aimed ? awayRepo(aim, home) : null;
+  const owned = (m: string, n: string) => {
+    if (aimed === n && aimAt?.[1] === "pull") return aimAway ? `PR ${aimAway}#${n}` : m;
+    const o = owners.get(Number(n));
+    const away = o?.size === 1 ? [...o][0] : "";
+    return away ? `PR ${away}#${n}` : m;
+  };
+  const ownedMr = (m: string, n: string) => (aimed === n && aimAt?.[1] === "merge_requests" && aimAway ? `${GITLAB.change} ${aimAway}${GITLAB.sigil}${n} on ${GITLAB.name}` : m);
   const pr = card.prUrl && /^https?:\/\//.test(card.prUrl) ? card.prUrl : null;
   const whole = (l: AskLink | null) => (l && !cutAt(card.text, l.href) ? l : null);
   const cands = links.flatMap(linksIn);
   return {
-    ask: done(back(namePrs(tidy(typed), prs, issues, mrs))),
+    ask: done(back(namePrs(tidy(typed), prs, issues, mrs).replace(/\bPR #(\d+)\b/g, owned).replace(/\bMR !(\d+) on GitLab\b/g, ownedMr))),
     detail: done(back(detail)),
     link: cands.map(whole).find((l) => l) ?? (pr ? linkOf(pr) : null) ?? cands.find((l) => l) ?? null,
   };
@@ -524,7 +556,7 @@ const TILE_FAIL_WORD: Readonly<Record<string, string>> = { blocker: "Blocker", e
 
 const CHANGE_URL = /https?:\/\/[^\s/]+\/[^\s]+?\/(?:-\/)?(?:pull|merge_requests)\/\d+/;
 
-function mergeTarget(card: Pick<PlacedCard, "kind" | "text">): { number: number; url: string | null } | null {
+export function mergeTarget(card: Pick<PlacedCard, "kind" | "text">): { number: number; url: string | null } | null {
   if (!isMergeGate(card)) return null;
   for (const part of actionOf(card.text).links) {
     const at = hereIn(part) ?? CHANGE_URL.exec(unquoted(part))?.[0] ?? "";
@@ -598,6 +630,13 @@ export function pillTakes(pill: TilePr, url: string): boolean {
 }
 
 const pillOf = (c: Change) => prPill(c.n, c.url ?? null);
+
+export function awayPill(pill: TilePr | null, home: unknown, label?: string | null): TilePr | null {
+  const away = pill?.url ? awayRepo(pill.url, homeOf(home, label)) : null;
+  if (!pill?.url || !away) return pill;
+  const f = forgeLabel(pill.url);
+  return { ...pill, text: `${f.change} ${away}${f.sigil}${pill.n}${forgeTag(pill.url)}` };
+}
 
 export function tilePr(card: Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo">>): TilePr | null {
   const known = safeUrl(card.prUrl);

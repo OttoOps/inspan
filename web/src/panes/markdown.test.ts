@@ -221,6 +221,29 @@ describe("parseAsk on a card whose ask is not its first sentence", () => {
   });
 });
 
+describe("parseAsk on a pull request in another repository", () => {
+  it("names the repository on a bare number its link points away", () => {
+    const a = parseAsk({ text: "Merge #807 at head abc1234?, here: https://github.com/acme/storefront/pull/807", label: "catalog#48", prUrl: null, repo: "acme/catalog" });
+    expect(a.ask).toContain("PR acme/storefront#807");
+    expect(a.ask).not.toContain("PR #807");
+  });
+
+  it("names the merge target's repository even when a prerequisite elsewhere shares its number", () => {
+    const a = parseAsk({ text: "After https://github.com/acme/catalog/pull/807 lands: merge #807 at head abc1234, here: https://github.com/acme/storefront/pull/807", label: "catalog#48", prUrl: null, repo: "acme/catalog" });
+    expect(a.ask).toContain("merge PR acme/storefront#807");
+  });
+
+  it("names the repository of a merge request in another GitLab project", () => {
+    const a = parseAsk({ text: "merge #807 at head abc1234, here: https://gitlab.example/acme/storefront/-/merge_requests/807", label: "catalog#48", prUrl: null, repo: "gitlab.example/acme/catalog" });
+    expect(a.ask).toContain("MR acme/storefront!807 on GitLab");
+  });
+
+  it("names the repository when the card's project is the pull request's but its ticket is another repository's", () => {
+    const a = parseAsk({ text: "Merge https://github.com/acme/storefront/pull/807 at abc1234?", label: "catalog#48", prUrl: null, repo: "acme/storefront" });
+    expect(a.ask).toContain("PR acme/storefront#807");
+  });
+});
+
 describe("gateParts option consequences", () => {
   it("matches each of two options that differ only by a trailing colon to its own quoted item", () => {
     const parts = gateParts(["approve", "approve:", "hold"], '- "approve": merge as is\n- "approve:": merge with a note\n- "hold": wait');

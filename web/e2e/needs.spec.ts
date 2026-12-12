@@ -904,7 +904,7 @@ test.describe("container reflow", () => {
       await expect(more).toBeVisible();
       await expect(c0.locator(".nc-pr")).toBeVisible();
       await expect(c0.locator(".nc-num")).toBeVisible();
-      await expect(c1.locator(".nc-pr")).toHaveText("MR !48 on GitLab");
+      await expect(c1.locator(".nc-pr")).toHaveText("MR group/gizmo!48 on GitLab");
       const [tile, tags] = await Promise.all([c1.boundingBox(), c1.locator(".nc-tags").boundingBox()]);
       expect(tile && tags && tags.x >= tile.x && tags.x + tags.width <= tile.x + tile.width + 1).toBe(true);
       const visible = await c0.locator(".nc-opts > .nc-answer:visible").count();

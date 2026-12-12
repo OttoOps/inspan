@@ -58,7 +58,7 @@
   padding: 0 6px; border-radius: var(--r-sm);
   background: var(--code-bg); color: var(--code-fg);
   font: 700 12px/20px var(--mono); letter-spacing: 0.02em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .pr-b a { color: inherit; }
 .pr-t {
@@ -74,6 +74,7 @@
 }
 .pr-p { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-age { flex: none; margin-left: auto; }
+.pr-ask { flex: none; }
 
 @container pane (min-width: 640px) {
   .pr-1, .pr-2 { flex-wrap: nowrap; }

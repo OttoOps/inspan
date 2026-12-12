@@ -157,6 +157,29 @@ export function parityBoard() {
   };
 }
 
+export function crossRepoBoard(epic: string | null = null) {
+  const base = parityBoard();
+  const gate = { ...card("c9", "gate", 48, `Checks are green.\n**ACTION NEEDED:** merge #807 at head abc1234: reply "merge", or review it first, here: https://github.com/acme/storefront/pull/807`, ["merge", "hold"]), repo: "acme/catalog", label: "catalog#48" };
+  const away = { ...pr(807, "open", "ready"), url: "https://github.com/acme/storefront/pull/807" };
+  const t48 = ticket(48, {
+    label: "catalog#48",
+    issue: "acme/catalog#48",
+    repo: "acme/catalog",
+    title: "Move pricing rules into the storefront",
+    status: "running",
+    parentIssue: epic,
+    progress: { step: 7, of: 8, merged: 6 },
+    workers: [{ thread: "w-48", label: "catalog#48 PR 7/8", status: "idle", gate: true, pr: away, upAt: ago(3), step: { n: 7, of: 8 } }],
+  });
+  const cards = [gate, ...base.cards];
+  return { ...base, cards, tree: [t48, ...base.tree], counts: { ...base.counts, cards: cards.length, tickets: base.counts.tickets + 1 }, openTickets: base.openTickets + 1 };
+}
+
+export async function serveCrossRepo(page: Page, epic: string | null = null): Promise<void> {
+  await serveParity(page);
+  await serveBoard(page, crossRepoBoard(epic));
+}
+
 export async function serveParity(page: Page): Promise<void> {
   await serveBoard(page, parityBoard());
   await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: parityFlow() }));

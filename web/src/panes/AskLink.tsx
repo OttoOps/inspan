@@ -1,0 +1,160 @@
+import { useCallback, useContext, type MouseEvent } from "react";
+import { cardKey } from "../api/board";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { useBoardFilter } from "../filter/FilterProvider";
+import { WorkbenchContext } from "../layout/context";
+import type { WorkbenchController } from "../layout/controller";
+import { PaneNavHostContext, useRevealPane, type RevealPane } from "../layout/nav";
+import { BACK_MARK } from "../shell/backStep";
+import { focusFirst, rowIn } from "./focusBack";
+import { FAIL_KINDS } from "./needs";
+import { showAllFor } from "./NeedsYou";
+import "./askLink.css";
+
+const JUMP_FRAMES = 30;
+const ASK_MARK = "inspanAsk";
+
+export type AskTone = "fail" | "report" | "gate";
+
+export function askTone(c: Pick<PlacedCard, "kind">): AskTone {
+  return FAIL_KINDS.has(c.kind) ? "fail" : c.kind === "report" ? "report" : "gate";
+}
+
+const WORD: Record<AskTone, string> = { fail: "blocker", report: "report", gate: "decision" };
+
+export function askWord(c: Pick<PlacedCard, "kind">): string {
+  return WORD[askTone(c)];
+}
+
+interface Origin {
+  token: string;
+  pane: string;
+  ask: string;
+  el: HTMLElement;
+  root: HTMLElement;
+  reveal: RevealPane;
+  max: WorkbenchController | null;
+}
+
+let origin: Origin | null = null;
+let listening = false;
+let seq = 0;
+
+const shown = (el: Element | null | undefined): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
+
+function stateOf(): Record<string, unknown> {
+  const s: unknown = window.history.state;
+  return s && typeof s === "object" ? { ...(s as Record<string, unknown>) } : {};
+}
+
+function returnTo(o: Origin): void {
+  o.reveal(o.pane);
+  if (o.root.isConnected) o.max?.maximize(o.pane);
+  let left = JUMP_FRAMES;
+  const land = () => {
+    const pane = document.querySelector(`[data-pane="${o.pane}"]`);
+    const same = pane ? [...pane.querySelectorAll<HTMLElement>("[data-ask]")].find((x) => x.dataset.ask === o.ask) : undefined;
+    const to = [o.el, same].find(shown);
+    if (to && focusFirst(to)) {
+      to.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    if (left-- > 0) requestAnimationFrame(land);
+    else focusFirst(rowIn(pane));
+  };
+  requestAnimationFrame(land);
+}
+
+function onPop(): void {
+  const o = origin;
+  if (!o || stateOf()[ASK_MARK] === o.token) return;
+  origin = null;
+  returnTo(o);
+}
+
+function remember(o: Omit<Origin, "token">): void {
+  if (!listening) {
+    window.addEventListener("popstate", onPop);
+    listening = true;
+  }
+  const token = `ask-${++seq}`;
+  const s = stateOf();
+  const again = typeof s[ASK_MARK] === "string" && origin !== null;
+  delete s[BACK_MARK];
+  try {
+    if (again) window.history.replaceState({ ...s, [ASK_MARK]: token }, "");
+    else window.history.pushState({ ...s, [ASK_MARK]: token }, "");
+    origin = { ...o, token };
+  } catch {
+    origin = null;
+  }
+}
+
+export function useAskJump(say?: (text: string) => void): (card: PlacedCard, from: HTMLElement | null) => void {
+  const reveal = useRevealPane();
+  const host = useContext(PaneNavHostContext);
+  const wb = useContext(WorkbenchContext);
+  const filter = useBoardFilter();
+  return useCallback(
+    (card: PlacedCard, from: HTMLElement | null) => {
+      if (!filter.card(card)) {
+        say?.(`The filter hides the ${askWord(card)} for ${card.label ?? card.id} in Needs you. Clear the filter to answer it.`);
+        document.querySelector<HTMLElement>(".fbar .fb-clear")?.focus();
+        return;
+      }
+      const root = from?.closest<HTMLElement>("[data-pane]");
+      const pane = root?.dataset.pane;
+      if (from && root && pane && pane !== "needs") remember({ pane, ask: card.id, el: from, root, reveal: host?.reveal ?? reveal, max: wb?.isMaximized(pane) ? wb : null });
+      const key = cardKey(card);
+      reveal("needs");
+      let left = JUMP_FRAMES;
+      const seek = () => {
+        const el = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] [data-card]`)].find((x) => x.dataset.card === card.id && x.closest<HTMLElement>("[data-key]")?.dataset.key === key);
+        if (el && shown(el)) {
+          el.scrollIntoView?.({ block: "nearest" });
+          el.focus({ preventScroll: true });
+        } else if (left-- > 0) {
+          const more = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] [data-reveal]')].find((x) => x.dataset.reveal === card.id);
+          const needs = document.querySelector('[data-pane="needs"]');
+          (more ?? needs?.querySelector<HTMLElement>(".nc-new") ?? (needs ? showAllFor(needs, cardKey(card)) : null))?.click();
+          requestAnimationFrame(seek);
+        } else say?.(`${card.id} is no longer waiting in Needs you.`);
+      };
+      requestAnimationFrame(seek);
+    },
+    [reveal, say, wb, filter, host],
+  );
+}
+
+export function AskLink({
+  card,
+  target,
+  text,
+  className,
+  jump,
+}: {
+  card: PlacedCard;
+  target: string;
+  text?: string;
+  className?: string;
+  jump: (card: PlacedCard, from: HTMLElement | null) => void;
+}) {
+  const word = askWord(card);
+  const click = (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    jump(card, e.currentTarget);
+  };
+  return (
+    <button
+      type="button"
+      className={`ask-link${className ? ` ${className}` : ""}`}
+      data-ask={card.id}
+      data-tone={askTone(card)}
+      aria-label={`View the ${word} for ${target} in Needs you`}
+      title="Answer it in Needs you"
+      onClick={click}
+    >
+      {text ?? `View ${word}`}
+    </button>
+  );
+}

@@ -188,7 +188,7 @@ describe("Workbench", () => {
     await emit([card()], [ticket(12, { thread: "thread-1" })]);
     await user.click(screen.getByRole("button", { name: "Collapse Needs you" }));
     expect(pane("needs")).toHaveAttribute("data-folded");
-    await user.click(within(pane("issues")).getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" }));
+    await user.click(within(pane("issues")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" }));
     await waitFor(() => expect(document.querySelector('[data-card="c1"]')).toHaveFocus());
     expect(pane("needs")).not.toHaveAttribute("data-folded");
   });
@@ -708,7 +708,7 @@ describe("phone tab bar", () => {
     const { emit } = renderWorkbench({ bucket: "phone" });
     await emit([card()], [ticket(12, { thread: "thread-1" })]);
     await user.click(screen.getByRole("tab", { name: /Issues in progress/ }));
-    await user.click(screen.getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" }));
+    await user.click(screen.getByRole("button", { name: "View the decision for widgets#12 in Needs you" }));
     expect(screen.getByRole("tabpanel")).toHaveAttribute("data-pane", "needs");
     await waitFor(() => expect(document.querySelector('[data-card="c1"]')).toHaveFocus());
   });

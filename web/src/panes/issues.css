@@ -129,7 +129,10 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ix-t-bare { flex: none; color: var(--fg-2); font-weight: 600; font-size: 12px; }
 .ix-tag { flex: none; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .ix-tag[data-stuck] { color: var(--fail); }
-.ix-pr { flex: none; display: inline-flex; text-decoration: none; }
+.ix-pr { flex: 0 1 auto; min-width: 0; max-width: 100%; display: inline-flex; text-decoration: none; }
+.ix-pr .mark { white-space: normal; }
+.ix-pr .mark.spill { height: auto; min-height: 18px; }
+.ix-pr .mark-w { overflow-wrap: anywhere; }
 .ix-pr:hover .mark-w { text-decoration: underline; }
 
 .ix-side { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; min-width: 0; }

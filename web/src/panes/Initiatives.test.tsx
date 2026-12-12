@@ -96,9 +96,37 @@ describe("Initiatives pane", () => {
     const ids = [...document.querySelectorAll<HTMLElement>("tbody tr[data-init]")].map((r) => r.dataset.init);
     expect(ids).toEqual(["repo:acme/gizmo", "repo:acme/widgets"]);
     expect(within(row("repo:acme/gizmo")).getByText("Blocked on you")).toBeInTheDocument();
-    expect(row("repo:acme/gizmo").querySelector(".ini-c-att")).toHaveClass("a-blk");
-    expect(row("repo:acme/gizmo").querySelector(".ini-c-att")).toHaveTextContent("gizmo#30 blocked");
+    const ask = within(row("repo:acme/gizmo")).getByRole("button", { name: "View the blocker for gizmo#30 in Needs you" });
+    expect(ask).toHaveTextContent("gizmo#30 blocker");
+    expect(ask).toHaveAttribute("data-tone", "fail");
+    expect(row("repo:acme/gizmo").querySelector(".ini-c-att")).not.toHaveTextContent("Sign in again");
     expect(screen.getByTestId("summary")).toHaveTextContent("2 1 needs you blocker");
+  });
+
+  it("links each ask on one initiative back to Needs you without repeating its prompt", async () => {
+    const tree = [ticket(12), ticket(14)];
+    const cards = [
+      card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" }),
+      card({ id: "c2", ticket: "th-14", label: "widgets#14", text: "Which export format should ship?", options: ["csv", "json"] }),
+    ];
+    await mount({ tree, cards })();
+    const att = row("repo:acme/widgets").querySelector<HTMLElement>(".ini-c-att")!;
+    const links = within(att).getAllByRole("button");
+    expect(links.map((b) => b.getAttribute("aria-label"))).toEqual(["View the decision for widgets#12 in Needs you", "View the decision for widgets#14 in Needs you"]);
+    expect(links.map((b) => b.dataset.ask)).toEqual(["c1", "c2"]);
+    expect(att).not.toHaveTextContent("Merge");
+    expect(att).not.toHaveTextContent("export format");
+  });
+
+  it("numbers two asks on one ticket so each link names its own card", async () => {
+    const cards = [
+      card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" }),
+      card({ id: "c2", ticket: "th-12", label: "widgets#12", text: "Which export format should ship?", options: ["csv", "json"] }),
+    ];
+    await mount({ tree: [ticket(12)], cards })();
+    const links = within(row("repo:acme/widgets").querySelector<HTMLElement>(".ini-c-att")!).getAllByRole("button");
+    expect(links.map((b) => b.getAttribute("aria-label"))).toEqual(["View the decision for widgets#12 (1) in Needs you", "View the decision for widgets#12 (2) in Needs you"]);
+    expect(links.map((b) => b.textContent)).toEqual(["widgets#12 decision 1", "widgets#12 decision 2"]);
   });
 
   it("shows a stall badge once every ticket has been silent past the threshold", async () => {
@@ -107,7 +135,7 @@ describe("Initiatives pane", () => {
     const r = row("epic:acme/widgets#12");
     expect(within(r).getByText("Stalled 5h")).toBeInTheDocument();
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
-    expect(r.querySelector(".ini-c-att")).toHaveClass("a-stall");
+    expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
     expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active · 1 to investigate");
   });
 

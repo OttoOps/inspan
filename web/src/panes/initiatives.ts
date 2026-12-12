@@ -69,7 +69,15 @@ export interface InitRow {
   slots: number;
   watchers: number;
   attention: { text: string; tone: "" | "a-blk" | "a-stall" };
+  aside: { text: string; tone: "" | "a-blk" | "a-stall" };
+  asks: InitAsk[];
   foot: boolean;
+}
+
+export interface InitAsk {
+  card: PlacedCard;
+  target: string;
+  nth: number;
 }
 
 export type InitContext = HealthContext;
@@ -151,15 +159,22 @@ function joinRefs(refs: string[]): string {
   return refs.map((x, i) => (i ? rootTail(refs[i - 1] ?? "", x) : shortRef(x))).join("/");
 }
 
-function attentionOf(g: TicketGroup, health: Health, ctx: InitContext): InitRow["attention"] {
+function asksOf(g: TicketGroup): InitAsk[] {
+  const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
+  return carded.flatMap((r) => r.cards.map((card, i) => ({ card, target: r.t.label, nth: r.cards.length > 1 ? i + 1 : 0 })));
+}
+
+function attentionOf(g: TicketGroup, health: Health, ctx: InitContext, asks: readonly InitAsk[] | null = null): InitRow["attention"] {
   const facts: string[] = [];
   let tone: InitRow["attention"]["tone"] = "";
   const carded = g.rows.filter((r) => r.cards.length).sort((a, b) => Number(b.st === "blocked") - Number(a.st === "blocked"));
-  for (const r of carded) {
-    const first = r.cards[0];
-    facts.push(`${r.t.label} ${(first ? (knownCardWord(first) ?? "card") : "card").toLowerCase()}`);
+  if (!asks) {
+    for (const r of carded) {
+      const first = r.cards[0];
+      facts.push(`${r.t.label} ${(first ? (knownCardWord(first) ?? "card") : "card").toLowerCase()}`);
+    }
+    if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   }
-  if (carded.some((r) => r.st === "blocked")) tone = "a-blk";
   if (health.state === "stalled") {
     const quiet = g.rows.filter((r) => !r.watcher && (r.st === "idle" || r.st === "pause")).map((r) => r.t.issue || r.t.label);
     facts.push(`Silent ${minsText(health.mins ?? 0)}${quiet.length ? ` (${joinRefs(quiet)})` : ""} · no card`);
@@ -176,8 +191,9 @@ function attentionOf(g: TicketGroup, health: Health, ctx: InitContext): InitRow[
       facts.push(`${r.t.label} ${TALLY[r.st] ?? r.st}${m !== null ? ` ${minsText(m)}` : ""}`);
     }
   }
-  if (!facts.length) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(`${r.t.label} running`);
-  return { text: [...new Set(facts)].slice(0, 2).join(" · "), tone };
+  const asked = !!asks?.length;
+  if (!facts.length && !asked) for (const r of g.rows) if (!r.watcher && r.st === "run") facts.push(`${r.t.label} running`);
+  return { text: [...new Set(facts)].slice(0, asked ? 1 : 2).join(" · "), tone };
 }
 
 function clashes(open: readonly Ticket[]): Set<string> {
@@ -224,6 +240,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
     const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
     const adHoc = g.kind === AD_HOC;
     const n = g.rows.length;
+    const asks = asksOf(g);
     return {
       id: g.id,
       name: adHoc ? "Standalone" : g.name,
@@ -236,6 +253,8 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
       watchers: g.rows.filter((r) => r.watcher).length,
       attention: attentionOf(g, health, ctx),
+      aside: attentionOf(g, health, ctx, asks),
+      asks,
       foot: adHoc,
     };
   };

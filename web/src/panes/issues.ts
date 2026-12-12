@@ -4,8 +4,8 @@ import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { countsOf, progressOf, trackerOf } from "./initiatives";
 import type { MarkState } from "./Mark";
-import { answeredText, FAIL_KINDS, knownCardWord, parseAsk, prRefs, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
-import { livePr, prExec, prRepo, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
+import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
+import { livePr, prExec, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
 import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
 export type TixBy = "initiative" | "state" | "repo";
@@ -344,24 +344,6 @@ export function canClose(t: Ticket): boolean {
   return !!t.thread && t.joined !== false && !t.done && (own === "idle" || own === "pause" || own === "fail");
 }
 
-export function needsLink(cards: readonly PlacedCard[]): { text: string; tone: "fail" | "report" | "gate" } {
-  const c = cards[0];
-  const where = cards.length > 1 ? `${cards.length} cards in Needs you` : "in Needs you";
-  const word = c ? knownCardWord(c) : null;
-  return {
-    text: word ? `${word} · ${where}` : cards.length > 1 ? where : `Reply ${where}`,
-    tone: c && FAIL_KINDS.has(c.kind) ? "fail" : c?.kind === "report" ? "report" : "gate",
-  };
-}
-
-export function namesPr(c: PlacedCard, pr: LivePr): boolean {
-  const repo = prRepo(pr);
-  const same = prRefs(c.text).filter(([, n]) => n === pr.number);
-  if (same.length) return same.some(([r]) => !repo || r === repo);
-  const p = parseAsk(c);
-  return new RegExp(`\\bPR #${pr.number}\\b`).test([p.ask, p.detail, p.link ? p.link.text : ""].join(" "));
-}
-
 export interface PrChip {
   pr: LivePr;
   mark: MarkState;
@@ -394,11 +376,6 @@ export function prChip(raw: TreePr | null | undefined): PrChip | null {
   return { pr, mark: exec ?? (`pr-${prState(pr)}` as MarkState), word, said: PR_SAID[exec ?? ""] ?? word };
 }
 
-export function ticketPr(t: Ticket, cards: readonly PlacedCard[]): PrChip | null {
-  const chip = prChip(t.pr);
-  return chip && cards.some((c) => namesPr(c, chip.pr)) ? null : chip;
-}
-
 export const WORKERS_SHOWN = 1;
 
 export interface WorkerView {
@@ -409,7 +386,7 @@ export interface WorkerView {
 }
 
 export function workersOf(t: Ticket, cards: readonly PlacedCard[], open: boolean): WorkerView {
-  const all = cards.length ? [] : (t.workers ?? []);
+  const all = t.workers ?? [];
   const live = all.filter((w) => !w.done);
   const done = all.filter((w) => w.done);
   const extra = Math.max(0, live.length - WORKERS_SHOWN);

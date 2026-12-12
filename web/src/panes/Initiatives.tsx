@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
 import type { PaneSummary } from "../layout/registry";
 import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
+import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { initRows, investigations, type InitRow, type Investigation } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
@@ -132,8 +134,14 @@ function slotsText(x: InitRow): string {
   return `${x.slots} ${x.slots === 1 ? "slot" : "slots"}${x.watchers ? " + watcher" : ""}`;
 }
 
-function Row({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onInspect: (id: string, from: HTMLElement) => void }) {
+const ASKS_SHOWN = 2;
+
+type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
+
+function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean; onInspect: (id: string, from: HTMLElement) => void; jump: Jump }) {
   const { progress: p } = x;
+  const filter = useBoardFilter();
+  const asks = [...x.asks].sort((a, b) => Number(!filter.card(a.card)) - Number(!filter.card(b.card)));
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
   const click = (e: MouseEvent<HTMLTableRowElement>) => {
     const t = e.target as HTMLElement;
@@ -177,8 +185,16 @@ function Row({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onIn
         <b>{x.slots}</b>
         {x.watchers ? <span className="ini-w"> +w</span> : null}
       </td>
-      <td className={`ini-c-att${x.attention.tone ? ` ${x.attention.tone}` : ""}`} title={x.attention.text || undefined}>
-        {x.attention.text}
+      <td className="ini-c-att">
+        {asks.slice(0, ASKS_SHOWN).map((a) => (
+          <AskLink key={a.card.id} card={a.card} target={a.nth ? `${a.target} (${a.nth})` : a.target} text={`${a.target} ${askWord(a.card)}${a.nth ? ` ${a.nth}` : ""}`} className="ini-ask" jump={jump} />
+        ))}
+        {x.asks.length > ASKS_SHOWN ? <span className="ini-ask-more num">+{x.asks.length - ASKS_SHOWN} in Needs you</span> : null}
+        {x.aside.text ? (
+          <span className={`ini-att${x.aside.tone ? ` ${x.aside.tone}` : ""}`} title={x.aside.text}>
+            {x.aside.text}
+          </span>
+        ) : null}
       </td>
       <td className="ini-c-go">
         <button
@@ -203,6 +219,8 @@ export function Initiatives() {
   const shown = useInitRows(now);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
+  const [said, setSaid] = useState("");
+  const jump = useAskJump(setSaid);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const { rows, inv, asOf } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
@@ -210,9 +228,12 @@ export function Initiatives() {
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
   const body = rows.filter((x) => !x.foot);
   const foot = rows.filter((x) => x.foot);
-  const row = (x: InitRow) => <Row key={x.id} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} />;
+  const row = (x: InitRow) => <Row key={x.id} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
   return (
     <div className="ini-pane">
+      <p className="sr" role="status" aria-live="polite">
+        {said}
+      </p>
       {fresh ? (
         <p className="ini-fresh" title={v?.syncedAt ? `Last ${FLOW_FORGE.name} sync ${stamp(v.syncedAt) ?? v.syncedAt}. Live ticket state is current.` : undefined}>
           {fresh}

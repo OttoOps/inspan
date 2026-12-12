@@ -236,9 +236,19 @@ describe("Issues in progress pane", () => {
     expect(row("th-12")).toHaveAttribute("data-step");
     expect(within(row("th-41")).getByText("Holds 2/5")).toBeInTheDocument();
     expect(within(row("th-41")).getByText("Failed")).toBeInTheDocument();
-    const jump = within(row("th-40")).getByRole("button", { name: "Blocked · in Needs you: go to the card for ledger#40" });
+    const jump = within(row("th-40")).getByRole("button", { name: "View the blocker for ledger#40 in Needs you" });
+    expect(jump).toHaveTextContent("View blocker");
     expect(jump).toHaveAttribute("data-tone", "fail");
     expect(row("th-40").querySelector(".mark.spill")).toBeNull();
+  });
+
+  it("gives each of two cards on one ticket its own numbered link", async () => {
+    const gate = card({ id: "c8", token: "t8", ticket: "th-40", label: "ledger#40", text: "Merge https://github.com/acme/ledger/pull/95 at d4db97c?" });
+    await mount({ tree: [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger" })], cards: [blocker, gate] });
+    const links = within(row("th-40")).getAllByRole("button", { name: /^View the / });
+    expect(links.map((b) => b.dataset.ask).sort()).toEqual(["c8", "c9"]);
+    expect(new Set(links.map((b) => b.getAttribute("aria-label"))).size).toBe(2);
+    expect(links.map((b) => b.textContent?.replace(/^View \w+ /, "")).sort()).toEqual(["1", "2"]);
   });
 
   it("shows one worker, then every worker on request", async () => {
@@ -358,13 +368,25 @@ describe("Issues in progress pane", () => {
     ]);
   });
 
-  it("hides the ticket's PR chip when a card already names it and shows its last message otherwise", async () => {
+  it("keeps the ticket's PR chip beside a merge card, links back to the card, and shows its last message otherwise", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     const tree = [ticket(12, { pr: pr(81) }), ticket(14, { last: { kind: "report", head: "Built the pane, see https://github.com/acme/widgets/pull/90" } })];
     await mount({ tree, cards: [gate] });
-    expect(within(row("th-12")).queryByRole("link", { name: /^PR #81/ })).toBeNull();
-    expect(within(row("th-12")).getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#12" })).toBeInTheDocument();
+    expect(within(row("th-12")).getByRole("link", { name: /^PR #81/ })).toBeInTheDocument();
+    expect(within(row("th-12")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" })).toHaveTextContent("View decision");
+    expect(row("th-12")).not.toHaveTextContent("d4db97c");
     expect(within(row("th-14")).getByText("Built the pane, see #90")).toBeInTheDocument();
+  });
+
+  it("names another repository's pull request with its owner and repository", async () => {
+    const gate = card({ ticket: "th-48", text: "Merge https://github.com/acme/storefront/pull/807 at d4db97c?", label: "catalog#48" });
+    const tree = [ticket(48, { issue: "acme/catalog#48", label: "catalog#48", repo: "acme/catalog", status: "running", pr: pr(807, { url: "https://github.com/acme/storefront/pull/807" }), progress: { step: 7, of: 8, merged: 6 } })];
+    await mount({ tree, cards: [gate] });
+    const r = row("th-48");
+    expect(within(r).getByRole("link", { name: /^PR acme\/storefront#807/ })).toHaveTextContent("acme/storefront#807");
+    expect(within(r).getByText("Step 7/8")).toBeInTheDocument();
+    expect(within(r).getByText("Running")).toBeInTheDocument();
+    expect(within(r).getByRole("button", { name: "View the decision for catalog#48 in Needs you" })).toBeInTheDocument();
   });
 
   it("moves focus to the group header when a live update folds the focused row away", async () => {
