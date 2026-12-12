@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.75.0](https://github.com/OttoOps/inspan/compare/v0.74.0...v0.75.0) - 2026-12-12
+
+### Added
+
+- *(web)* size Dispatch's Needs you pane to content
+- *(web)* name capacity budgets in telemetry
+
+### Fixed
+
+- *(web)* hold the Needs you fit under modals
+- *(web)* hold the Needs you fit under dialogs
+- *(web)* fit Needs you by whole rows, guard shifts
+
 ## [0.74.0](https://github.com/OttoOps/inspan/compare/v0.73.0...v0.74.0) - 2026-12-12
 
 ### Added
