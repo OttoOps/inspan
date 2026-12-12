@@ -12,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, awayPill, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -485,7 +485,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const kind = tileKind(card);
   const pill = tilePr(card);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
-  const pr = pill && pillUrl ? prPill(pill.n, pillUrl) : pill;
+  const pr = awayPill(pill && pillUrl ? prPill(pill.n, pillUrl) : pill, card.repo, card.label);
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);

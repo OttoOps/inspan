@@ -124,8 +124,61 @@ describe("PRs in progress pane", () => {
     expect(groupIds()[0]).toBe("repo:acme/widgets");
     const first = rowKeys(document.querySelector(".pr-list")!)[0];
     expect(first).toBe(url(81));
-    expect(within(group("repo:acme/widgets")).getByText("Merge gate")).toBeInTheDocument();
+    const gated = document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
+    expect(within(gated).getByText("Ready")).toBeInTheDocument();
+    expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
+    expect(within(gated).queryByText("Merge gate")).toBeNull();
+    expect(gated).not.toHaveTextContent("d4db97c");
     expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active · 1 merge gate gate");
+  });
+
+  it("names another repository's pull request with its owner and repository beside the ticket", async () => {
+    const away = pr(807, { url: "https://github.com/acme/storefront/pull/807", verdict: "ready" });
+    const gate = card({ ticket: "th-48", label: "catalog#48", text: "Merge https://github.com/acme/storefront/pull/807 at d4db97c?" });
+    const { user } = await mount({ tree: [ticket(48, { issue: "acme/catalog#48", label: "catalog#48", repo: "acme/catalog", pr: away })], cards: [gate] });
+    const r = document.querySelector<HTMLElement>('[data-key="pr:https://github.com/acme/storefront/pull/807"]')!;
+    expect(r.querySelector(".pr-b")).toHaveTextContent("PR acme/storefront#807");
+    expect(r.querySelector(".pr-p")).toHaveTextContent("catalog#48");
+    expect(within(r).getByRole("button", { name: "View the decision for PR acme/storefront#807 in Needs you" })).toBeInTheDocument();
+    await user.click(head("repo:acme/catalog"));
+    expect(head("repo:acme/catalog")).toHaveAttribute("aria-label", expect.stringContaining("PR acme/storefront#807 (catalog#48)"));
+  });
+
+  it("qualifies a pull request in the ticket's project when the ticket's issue lives in another repository", async () => {
+    const here = pr(807, { url: "https://github.com/acme/storefront/pull/807", verdict: "ready" });
+    await mount({ tree: [ticket(48, { issue: "acme/catalog#48", label: "catalog#48", repo: "acme/storefront", pr: here })] });
+    const r = document.querySelector<HTMLElement>('[data-key="pr:https://github.com/acme/storefront/pull/807"]')!;
+    expect(r.querySelector(".pr-b")).toHaveTextContent("PR acme/storefront#807");
+  });
+
+  it("links each pull request to the merge card that targets it, not one that only mentions it", async () => {
+    const other = pr(82, { url: "https://github.com/acme/widgets/pull/82", verdict: "ready" });
+    const gate = card({
+      ticket: null,
+      text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c? It needs https://github.com/acme/widgets/pull/82 first.",
+      prUrl: "https://github.com/acme/widgets/pull/81",
+    });
+    await mount({ tree: [ticket(12, { pr: pr(81, { verdict: "ready" }), workers: [] }), ticket(13, { pr: other })], cards: [gate] });
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(82)}"]`)!).queryByRole("button", { name: /View the decision/ })).toBeNull();
+  });
+
+  it("links only the pull request a merge ask's action line names, when the card has no target URL", async () => {
+    const other = pr(82, { url: "https://github.com/acme/widgets/pull/82", verdict: "ready" });
+    const gate = card({
+      ticket: null,
+      text: "Merge #81 only after https://github.com/acme/widgets/pull/82 lands.\n**ACTION NEEDED:** merge #81 at head d4db97c: reply \"merge\", or review it first, here: https://github.com/acme/widgets/pull/81",
+    });
+    await mount({ tree: [ticket(12, { pr: pr(81, { verdict: "ready" }), workers: [] }), ticket(13, { pr: other })], cards: [gate] });
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(82)}"]`)!).queryByRole("button", { name: /View the decision/ })).toBeNull();
+  });
+
+  it("links no other pull request when a merge ask names its target only by number", async () => {
+    const gate = card({ ticket: null, text: "Please merge #81 after https://github.com/acme/widgets/pull/82 lands." });
+    await mount({ tree: [ticket(12, { pr: pr(81, { verdict: "ready" }), workers: [] }), ticket(13, { pr: pr(82, { url: "https://github.com/acme/widgets/pull/82", verdict: "ready" }) })], cards: [gate] });
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /View the decision/ })).toBeInTheDocument();
+    expect(within(document.querySelector<HTMLElement>(`[data-key="${url(82)}"]`)!).queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
   it("keeps the active total and gate in the summary while another filter is picked", async () => {
@@ -144,7 +197,7 @@ describe("PRs in progress pane", () => {
   it("treats www.github.com and github.com as one forge", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://www.github.com/acme/widgets/pull/81 at d4db97c?" });
     await mount({ tree: tree(), cards: [gate] });
-    expect(within(group("repo:acme/widgets")).getByText("Merge gate")).toBeInTheDocument();
+    expect(within(group("repo:acme/widgets")).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toBeInTheDocument();
   });
 
   it("folds quiet groups in Active, names their members, and remembers a fold per filter", async () => {
@@ -225,7 +278,7 @@ describe("PRs in progress pane", () => {
     const gate = card({ ticket: "th-40", text: "Merge https://github.com/acme/widgets/pull/95 at d4db97c?" });
     const { emit } = await mount({ tree: quiet([pr(95, { verdict: "ready" })]), cards: [gate] });
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
-    const title = screen.getByRole("button", { name: /^Inspect PR #95/ });
+    const title = screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ });
     act(() => title.focus());
     await emit(boardState({ rev: 2, tree: quiet([pr(95, { verdict: "ready" })]), cards: [] }));
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
@@ -236,8 +289,8 @@ describe("PRs in progress pane", () => {
     const tree = [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", workers: [worker("w-0", { pr: pr(95, { verdict: "ready" }) }), worker("w-1", { pr: pr(96) })] })];
     const cards = [card({ ticket: "th-40", text: "Merge https://github.com/acme/widgets/pull/95 at d4db97c?" })];
     const { push } = await mount({ tree, cards });
-    const from = screen.getByRole("button", { name: /^Inspect PR #95/ });
-    const to = screen.getByRole("button", { name: /^Inspect PR #96/ });
+    const from = screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ });
+    const to = screen.getByRole("button", { name: /^Inspect PR acme\/widgets#96/ });
     act(() => from.focus());
     const landed: Element[] = [];
     const onIn = (e: FocusEvent) => landed.push(e.target as Element);
@@ -256,9 +309,10 @@ describe("PRs in progress pane", () => {
     const t = ticket(12, { workers: [worker("w-lab", { pr: lab }), worker("w-hub", { pr: hub })] });
     await mount({ tree: [t], cards: [card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" })] });
     const rows = group("repo:acme/widgets");
-    expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByText("Merge gate")).toBeInTheDocument();
+    expect(within(rows.querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!).getByRole("button", { name: /^View the decision/ })).toBeInTheDocument();
     const other = rows.querySelector<HTMLElement>('[data-key="pr:https://gitlab.example/acme/widgets/-/merge_requests/81"]')!;
     expect(within(other).getByText("Ready")).toBeInTheDocument();
+    expect(within(other).queryByRole("button", { name: /^View the decision/ })).toBeNull();
   });
 
   it("reflows rows by container width", () => {

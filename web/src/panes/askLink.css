@@ -1,0 +1,8 @@
+.ask-link {
+  flex: none; padding: 0; border: 0; background: none;
+  color: var(--need); font: 600 12px/18px var(--sans); white-space: nowrap; cursor: pointer;
+  text-decoration: underline; text-decoration-color: currentColor; text-underline-offset: 3px;
+}
+.ask-link[data-tone="fail"] { color: var(--fail); }
+.ask-link[data-tone="report"] { color: var(--accent); }
+.ask-link:hover { text-decoration-thickness: 2px; }

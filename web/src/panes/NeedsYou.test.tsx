@@ -420,6 +420,18 @@ describe("Needs you pane", () => {
     for (const a of screen.getAllByRole("article")) expect(a.querySelector(".nc-pr")).toBeNull();
   });
 
+  it("keeps the owner and repository on another repository's pull request", async () => {
+    await mount(
+      boardState({
+        cards: [card({ id: "c1", repo: "acme/catalog", label: "catalog#48", ticket: "th-48", text: "Merge https://github.com/acme/storefront/pull/807 at abc1234?" })],
+      }),
+    );
+    const c = document.querySelector<HTMLElement>('article[data-card="c1"]')!;
+    expect(within(c).getByRole("link", { name: "Open PR acme/storefront#807" })).toHaveAttribute("href", "https://github.com/acme/storefront/pull/807");
+    expect(c).toHaveTextContent("Merge PR acme/storefront#807 at abc1234?");
+    expect(c).not.toHaveTextContent(/PR #807/);
+  });
+
   it("names the PR a qualified token or MR names, never a different change the card carries", async () => {
     const tree = [ticket(13, { repo: "acme/gizmo", issue: "acme/gizmo#13", label: "gizmo#13", pr: pr(48, { url: "https://github.com/acme/gizmo/pull/48" }) })];
     const widgets48 = "https://github.com/acme/widgets/pull/48";
@@ -435,7 +447,7 @@ describe("Needs you pane", () => {
     );
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByRole("link", { name: "Open PR #48" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/48");
+      expect(within(c).getByRole("link", { name: "Open PR acme/gizmo#48" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/48");
     }
     const mr = document.querySelector<HTMLElement>('article[data-card="c3"]')!;
     expect(within(mr).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
@@ -496,8 +508,8 @@ describe("Needs you pane", () => {
     expect(within(tile("c4")).queryByRole("link")).toBeNull();
     expect(within(tile("c5")).getByText("PR #152")).toHaveClass("nc-pr");
     expect(within(tile("c5")).queryByRole("link", { name: "Open PR #152" })).toBeNull();
-    expect(within(tile("c6")).getByRole("link", { name: "Open PR #49" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/49");
-    expect(within(tile("c7")).getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", `${gl}/group/gizmo/-/merge_requests/48`);
+    expect(within(tile("c6")).getByRole("link", { name: "Open PR acme/gizmo#49" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/49");
+    expect(within(tile("c7")).getByRole("link", { name: "Open MR group/gizmo!48 on GitLab" })).toHaveAttribute("href", `${gl}/group/gizmo/-/merge_requests/48`);
   });
 
   it("opens the PR a card carries from More when the text's own PR link is cut short", async () => {

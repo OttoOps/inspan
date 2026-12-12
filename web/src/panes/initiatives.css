@@ -86,8 +86,10 @@
 .ini-c-slots b { font-weight: 600; }
 .ini-w { color: var(--fg-2); font-size: 11px; }
 .ini-c-att { color: var(--fg-2); }
-.ini-c-att.a-blk { color: var(--fail); font-weight: 600; }
-.ini-c-att.a-stall { color: var(--pause); font-weight: 600; }
+.ini-ask { margin-right: 8px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.ini-ask-more { margin-right: 8px; }
+.ini-att.a-blk { color: var(--fail); font-weight: 600; }
+.ini-att.a-stall { color: var(--pause); font-weight: 600; }
 
 .ini-go {
   display: inline-grid; place-items: center;

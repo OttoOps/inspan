@@ -160,8 +160,11 @@ Each Collapse button reports its state with `aria-expanded`.
   whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
-  commit on the line below. Its ticket row and pull request row call a gate
-  that asks to merge a pull request a `Merge gate`. Then come the ticket, its issue title and how long
+  commit on the line below. A pill or ask that names a pull request in
+  another repository than the card's keeps its owner and repository, such
+  as `PR acme/storefront#807` on a `catalog#48` card. Needs you is the one
+  place an ask appears: Initiatives, Issues in progress and PRs in progress
+  each show a short link back to the card instead. Then come the ticket, its issue title and how long
   the card has waited. When nothing waits, the pane shows one green line,
   "All clear. Nothing is waiting on you.", and when a filter hides every card
   it says so instead.
@@ -275,8 +278,8 @@ Each Collapse button reports its state with `aria-expanded`.
   worker delegated, gets no card and is never moved.
 - **Issues in progress.** Each open ticket leads with its human title, the
   `humanTitle` in `/api/state`, beside its label as a code badge, and a status
-  pill read from its workers: Needs you, Blocked, Paused, Failed, Stuck,
-  Running, Launching, Ready, Attention, In review, Waiting or Idle. Pause (or
+  pill read from its workers: Paused, Failed, Stuck, Running, Launching,
+  Ready, Attention, In review, Waiting or Idle. Pause (or
   Resume) and Close sit beside the pill as icon buttons, and a launch that has
   not joined yet shows Retry and Drop there ([stuck launches](#stuck-launches)).
   Each one's tooltip and accessible name say what it acts on, such as
@@ -339,11 +342,13 @@ Each Collapse button reports its state with `aria-expanded`.
   holds other issues shows `Holds 5/6`: the issues it blocks directly, then in
   all.
 
-  A ticket with an open card shows its card's kind and where to answer it,
-  such as `Blocked · in Needs you` or `Merge gate · in Needs you`, in place of
-  the card's question, and selecting it moves focus to that card. The card
-  carries the rest, so the row shows no status pill, `Holds`, step or workers,
-  and no pull request pill when the card names that pull request.
+  A ticket with an open card keeps its execution: its step, `Holds`, pull
+  request pill and workers, and a status pill when its work is running, in
+  review, ready or failing. In place of the card's question it shows a link
+  back to it, `View decision`, `View blocker` or `View report`, one link
+  per card, numbered when there are two, such as `View decision 1` and
+  `View decision 2`. Selecting it moves focus to the card, and the
+  browser's Back returns to the row.
   Other rows show the last message, and a gate already answered reads "Answered:
   ...", or "Dismissed: ..." when you dismissed its card. The workers sit at
   the end of
@@ -368,7 +373,20 @@ Each Collapse button reports its state with `aria-expanded`.
   repository and step, such as `ledger#40 · Step 2/3`, its title when it
   differs, and its age. The title is the worker's `humanTitle` or
   `issueTitle`, else the ticket's, so it names the issue the pull request
-  closes. A pull request waiting on a merge gate reads `Merge gate`.
+  closes. A pull request waiting on a merge gate keeps its readiness pill
+  and adds a `View decision` link back to the card. A pull request in
+  another repository than its ticket's names its owner and repository, such
+  as `PR acme/storefront#807` beside `catalog#48`, here, in a folded group's
+  header and on the ticket's row in Issues in progress.
+
+  A link back to Needs you, here and in the other panes, names the card's
+  kind and its target in its accessible name, such as "View the decision for
+  catalog#48 in Needs you". Selecting it
+  expands Needs you, or switches to its tab on a phone, and moves focus to
+  the card. The browser's Back then returns focus to the link you came from,
+  on the same pane and tab, maximized again if it was, and leaves the board
+  where it was. When the board's filter hides the card, the link says so and
+  moves focus to Clear filters instead.
 
   A pull request from a thread inspan did not launch shows here too, when
   that thread reported an issue to [New issues](#new-issues) with
@@ -2848,6 +2866,13 @@ The top level gains:
     and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
+  - The Initiatives table's attention column links each open card on the
+    initiative back to Needs you by its ticket, such as `widgets#12
+    decision` and `widgets#14 blocker`, so two asks stay apart. Two cards
+    on one ticket are numbered, `widgets#12 decision 1` and `widgets#12
+    decision 2`. It shows two
+    links and counts the rest, then one more fact such as a silence. The
+    graph's initiative notes keep naming the cards.
   - A **Needs investigation** group above the Initiatives table lists the
     work that has stopped. A ticket or worker that failed, is stuck or whose
     thread is gone gets a row, as does a ticket whose escalation card has

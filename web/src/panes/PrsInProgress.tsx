@@ -1,7 +1,9 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
+import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
@@ -46,7 +48,9 @@ function targetOf(r: PrRow): InspectTarget | null {
   return r.t.thread ? { kind: "ticket", key: r.t.thread, worker: r.w ? (r.w.thread ?? r.w.label ?? null) : null, pr: r.pr?.url ?? null } : null;
 }
 
-function Row({ r, now }: { r: PrRow; now: number }) {
+type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
+
+function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
   const badge = prBadge(r);
@@ -94,14 +98,17 @@ function Row({ r, now }: { r: PrRow; now: number }) {
         ) : (
           <span className="pr-t">{title}</span>
         )}
-        <span className="pr-v">
-          <Mark state={r.s.mark} word={cap(r.s.word)} pill />
-        </span>
+        {r.pr || !r.s.card ? (
+          <span className="pr-v">
+            <Mark state={r.s.mark} word={cap(r.s.word)} pill />
+          </span>
+        ) : null}
       </div>
       <div className="pr-2">
         <span className="pr-p" title={r.t.issue ?? r.t.label}>
           {parent + (pt && pt !== title ? ` ${pt}` : "")}
         </span>
+        {r.s.card ? <AskLink card={r.s.card} target={`${badge}${tag}`} jump={jump} className="pr-ask" /> : null}
         <span className="pr-age num" title={at ?? src.lastUp ?? undefined}>
           {at ? age(at, now) : (src.lastUp ?? "")}
         </span>
@@ -110,7 +117,7 @@ function Row({ r, now }: { r: PrRow; now: number }) {
   );
 }
 
-function Group({ g, open, onToggle, now }: { g: PrGroup; open: boolean; onToggle: () => void; now: number }) {
+function Group({ g, open, onToggle, now, jump }: { g: PrGroup; open: boolean; onToggle: () => void; now: number; jump: Jump }) {
   const id = useId();
   const tally = prTally(g.rows);
   const keys = open ? "" : prKeys(g.rows);
@@ -136,7 +143,7 @@ function Group({ g, open, onToggle, now }: { g: PrGroup; open: boolean; onToggle
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
         {g.rows.map((r) => (
-          <Row key={r.key} r={r} now={now} />
+          <Row key={r.key} r={r} now={now} jump={jump} />
         ))}
       </div>
     </div>
@@ -156,6 +163,7 @@ export function PrsInProgress() {
   const [short, setShort] = useState(false);
   const loaded = v !== null;
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
+  const jump = useAskJump(setSaid);
 
   useLayoutEffect(() => {
     const body = pane.current?.parentElement;
@@ -256,7 +264,7 @@ export function PrsInProgress() {
       {v.shown.length ? (
         <div className="pr-list" role="list" aria-label="Pull requests">
           {v.groups.map((g) => (
-            <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} />
+            <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} />
           ))}
         </div>
       ) : (

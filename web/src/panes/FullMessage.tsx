@@ -200,7 +200,7 @@ function FullMessage({
   const led = !!card.ask && sought?.how === "action" && sought.i === 0;
   const parts = ok && !raw ? gateParts(options, shown, !led) : { ask: null, why: [], subs: [], blocks: [] };
   const act = sought?.text ?? card.text;
-  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: sought ? null : card.prUrl }, true, false) : ask;
+  const full = ok ? parseAsk({ text: act, label: card.label, prUrl: sought ? null : card.prUrl, repo: card.repo }, true, false) : ask;
   const said = optWhy(act, options);
   const why = options.map((_, i) => parts.why[i] ?? said[i] ?? null);
   const rows = !led && options.length >= 2 && options.every((_, i) => !parts.why[i] && !parts.subs[i]?.length && said[i]) && askCovered(untok(act), options);

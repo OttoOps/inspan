@@ -161,7 +161,7 @@ test.describe("desktop", () => {
     await open(page);
     await page.getByRole("button", { name: "Collapse Needs you" }).click();
     await expect(pane(page, "needs")).toHaveAttribute("data-folded", /.+/);
-    await row(page, "th-widgets-13").getByRole("button", { name: "Merge gate · in Needs you: go to the card for widgets#13" }).click();
+    await row(page, "th-widgets-13").getByRole("button", { name: "View the decision for widgets#13 in Needs you" }).click();
     await expect(pane(page, "needs")).not.toHaveAttribute("data-folded");
     await expect(page.locator('[data-card="c1"]')).toBeFocused();
     await expect(page.locator('[data-card="c1"]')).toBeInViewport();
@@ -263,7 +263,7 @@ test.describe("phone", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.getByRole("button", { name: "Expand every group in Issues in progress" }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await r.getByRole("button", { name: /go to the card for widgets#13/ }).click();
+    await r.getByRole("button", { name: "View the decision for widgets#13 in Needs you" }).click();
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
     await expect(page.locator('[data-card="c1"]')).toBeFocused();
   });

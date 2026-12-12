@@ -1,8 +1,8 @@
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { MarkState } from "./Mark";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { changeRef } from "../forge";
-import { isMergeGate, MERGE_GATE, prRefs, refKey, safeUrl, shortRef } from "./needs";
+import { changeNum, forgeLabel } from "../forge";
+import { isMergeGate, mergeTarget, refKey, safeUrl, shortRef } from "./needs";
 import { AD_HOC, ownState, tixKey, titleOf, workerState, type Dispatch, type Ticket, type TreePr, type TreeWorker } from "./tickets";
 
 type PrMark = MarkState;
@@ -69,8 +69,26 @@ export function prVerdict(pr: TreePr): string {
 }
 
 export function prRepo(pr: TreePr): string {
-  const ref = prRefs(pr.url ?? "")[0];
-  return (pr.repository || (ref ? ref[0] : "")).toLowerCase();
+  return prRepoName(pr).toLowerCase();
+}
+
+function prRepoName(pr: TreePr): string {
+  const m = /^https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?(?:pull|merge_requests)\/\d+/.exec(pr.url ?? "");
+  return pr.repository || (m?.[1] ?? "");
+}
+
+export function ticketRepo(t: Ticket): string {
+  const m = /^([^\s#]+\/[^\s#]+)#\d+$/.exec(t.issue ?? "") ?? /^https?:\/\/[^\s/]+\/([^\s]+?)\/(?:-\/)?issues\/\d+/.exec(t.issue ?? "");
+  return (m?.[1] || t.repo || "").toLowerCase();
+}
+
+export function prNumIn(pr: TreePr & { number: number | string }, t: Ticket | null): string {
+  const repo = prRepoName(pr);
+  return !repo || (t && repo.toLowerCase() === ticketRepo(t)) ? changeNum(pr) : `${repo}${changeNum(pr)}`;
+}
+
+export function prRefIn(pr: TreePr & { number: number | string }, t: Ticket | null): string {
+  return `${forgeLabel(pr.url).change} ${prNumIn(pr, t)}`;
 }
 
 function hostRefs(text: string): [string, string, number][] {
@@ -86,8 +104,12 @@ export function gateFor(pr: LivePr, t: Ticket | null, cards: readonly PlacedCard
   const repo = prRepo(pr);
   const host = hostRefs(pr.url)[0]?.[0] ?? "";
   const mine = (c: PlacedCard) => {
-    const refs = hostRefs(c.text);
-    return refs.length ? refs.some(([h, r, n]) => n === pr.number && (!repo || r === repo) && (!host || h === host)) : re.test(c.text);
+    const at = mergeTarget(c);
+    const named = /\bmerge (?:PR |MR )?[#!](\d+)\b/i.exec(c.text);
+    const num = named ? Number(named[1]) : at?.number;
+    const aim = c.prUrl ?? (at?.url && hostRefs(at.url)[0]?.[2] === num ? at.url : null);
+    const refs = hostRefs(aim ?? "");
+    return refs.length ? refs.some(([h, r, n]) => n === pr.number && (!repo || r === repo) && (!host || h === host)) : num !== undefined ? num === pr.number : re.test(c.text);
   };
   return cards.find((c) => isMergeGate(c) && (!t || !c.ticket || c.ticket === t.thread) && mine(c)) ?? null;
 }
@@ -96,22 +118,27 @@ export interface Station {
   kind: StationKind;
   mark: PrMark;
   word: string;
+  card: PlacedCard | null;
 }
 
 function stationOf(w: TreeWorker | null, pr: LivePr | null, t: Ticket, cards: readonly PlacedCard[]): Station {
   if (pr) {
     const v = prVerdict(pr);
-    if (v !== "merged" && v !== "closed" && gateFor(pr, t, cards)) return { kind: "gate", mark: "need", word: MERGE_GATE };
     const [kind, mark, word] = PR_KIND[v] ?? PR_KIND.open ?? ["review", "pr-review", "open"];
-    return { kind, mark, word };
+    const gate = v !== "merged" && v !== "closed" ? gateFor(pr, t, cards) : null;
+    return gate ? { kind: "gate", mark, word, card: gate } : { kind, mark, word, card: null };
   }
-  if (!w || w.done) return { kind: "done", mark: "done", word: "done" };
+  if (!w || w.done) return { kind: "done", mark: "done", word: "done", card: null };
   const st = workerState(w, cards);
-  if (st === "pause") return { kind: "paused", mark: "pause", word: "paused" };
-  if (st === "need") return { kind: "gate", mark: "need", word: "needs you" };
-  if (st === "fail") return { kind: "blocked", mark: "fail", word: "failed" };
-  if (st === "run") return { kind: "running", mark: "run", word: "building" };
-  return { kind: "remaining", mark: st === "done" ? "idle" : st, word: WORDS[st] ?? st };
+  if (st === "pause") return { kind: "paused", mark: "pause", word: "paused", card: null };
+  if (st === "need") {
+    const live = cards.filter((c) => c.kind === "gate" && !c.resolved);
+    const card = live.find((c) => !!w.thread && c.worker?.thread === w.thread) ?? live.find((c) => !!t.thread && c.ticket === t.thread) ?? null;
+    return { kind: "gate", mark: "need", word: "needs you", card };
+  }
+  if (st === "fail") return { kind: "blocked", mark: "fail", word: "failed", card: null };
+  if (st === "run") return { kind: "running", mark: "run", word: "building", card: null };
+  return { kind: "remaining", mark: st === "done" ? "idle" : st, word: WORDS[st] ?? st, card: null };
 }
 
 export function stepText(w: TreeWorker | null, of: number): string {
@@ -234,11 +261,11 @@ export function prParent(r: PrRow): string {
 }
 
 export function prBadge(r: PrRow): string {
-  return r.pr ? changeRef(r.pr) : `WIP ${stepText(r.w, r.of).replace("Step ", "") || "branch"}`;
+  return r.pr ? prRefIn(r.pr, r.t) : `WIP ${stepText(r.w, r.of).replace("Step ", "") || "branch"}`;
 }
 
 export function prKeys(rows: readonly PrRow[]): string {
-  return rows.map((r) => `${r.pr ? changeRef(r.pr) : "WIP"} (${prKey(r.t)})`).join(", ");
+  return rows.map((r) => `${r.pr ? prRefIn(r.pr, r.t) : "WIP"} (${prKey(r.t)})`).join(", ");
 }
 
 export function prTally(rows: readonly PrRow[]): string {
@@ -320,6 +347,6 @@ export function prView(d: Dispatch, cards: readonly PlacedCard[], mode: PrFilter
     groups: prGroups(shown, d, opts.order),
     counts: { active: active.length, merged: merged.length, all: all.length },
     total: pick(every, mode).length,
-    gates: active.filter((r) => r.s.word === MERGE_GATE).length,
+    gates: active.filter((r) => r.pr && r.s.card && isMergeGate(r.s.card)).length,
   };
 }

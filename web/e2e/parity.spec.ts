@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fromMenu, pane, watchCsp } from "./board";
-import { contrastMisses, overflow, overlaps, serveParity, setPrefs } from "./parity";
+import { contrastMisses, overflow, overlaps, serveCrossRepo, serveParity, setPrefs } from "./parity";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -113,4 +113,85 @@ test("every shortcut on the full board has a key here", async ({ page, isMobile 
   for (const key of ["j / k", "1 to 4", "g t, g p", "g i, g s, g r", "Arrows", "Home, End", "l", "a", "t", "/", "r", "1 to 9 on a card", "Enter, Space", "Shift+F10", "Esc", "Esc while dictating", "?"]) {
     expect(terms).toContain(key);
   }
+});
+
+for (const [by, epic] of [
+  ["initiative", "acme/catalog#40"],
+  ["state", null],
+] as const) {
+  test(`a cross-repo merge gate asks once and links back from every other pane, ${epic ? "grouped under an epic" : "ungrouped"}, issues by ${by}`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "the four panes sit side by side on a desktop");
+    violations = await watchCsp(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setPrefs(page, "dark", "dispatch");
+    await page.addInitScript((b) => {
+      try {
+        localStorage.setItem("t3board.tixBy", b);
+      } catch {
+        return;
+      }
+    }, by);
+    await serveCrossRepo(page, epic);
+    await page.goto("./");
+
+    const needs = pane(page, "needs");
+    await expect(needs.locator('[data-card="c9"]')).toHaveCount(1);
+    await expect(needs.locator('[data-card="c9"]')).toContainText("Merge PR acme/storefront#807");
+    await expect(needs.locator('[data-card="c9"]')).not.toContainText("PR #807");
+    await expect(page.locator("[data-pane]").filter({ hasText: "abc1234" })).toHaveCount(1);
+    await expect(page.locator('[data-pane]:not([data-pane="needs"])').getByText(/Merge PR|Merge gate/)).toHaveCount(0);
+
+    const name = (target: string) => `View the decision for ${target} in Needs you`;
+    const init = pane(page, "initiatives").locator(`tr[data-init="${epic ? `epic:${epic}` : "repo:acme/catalog"}"]`);
+    const fromInit = init.getByRole("button", { name: name("catalog#48") });
+    await expect(fromInit).toBeVisible();
+    const widgets = pane(page, "initiatives").locator('tr[data-init="repo:acme/widgets"] .ask-link');
+    await expect(widgets).toHaveCount(2);
+    expect(new Set(await widgets.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.ask))).size).toBe(2);
+
+    const issue = pane(page, "issues").locator('.ix-row[data-key="th-48"]');
+    await expect(issue.getByText("Step 7/8")).toBeVisible();
+    await expect(issue.locator(".ix-pr")).toContainText("acme/storefront#807");
+    const fromIssue = issue.getByRole("button", { name: name("catalog#48") });
+    await expect(fromIssue).toHaveText("View decision");
+
+    const pr = pane(page, "prs").locator('[data-key="pr:https://github.com/acme/storefront/pull/807"]');
+    await expect(pr.locator(".pr-b")).toHaveText("PR acme/storefront#807");
+    await expect(pr.locator(".pr-p")).toContainText("catalog#48");
+    const fromPr = pr.getByRole("button", { name: name("PR acme/storefront#807") });
+    await expect(fromPr).toBeVisible();
+
+    for (const from of [fromInit, fromIssue, fromPr]) {
+      const url = page.url();
+      await from.click();
+      await expect(needs.locator('[data-card="c9"]')).toBeFocused();
+      await page.goBack();
+      await expect(from).toBeFocused();
+      expect(page.url()).toBe(url);
+    }
+
+    await page.getByRole("button", { name: "Maximize PRs in progress" }).click();
+    await fromPr.click();
+    await expect(needs.locator('[data-card="c9"]')).toBeFocused();
+    await page.goBack();
+    await expect(fromPr).toBeFocused();
+    await expect(page.getByRole("button", { name: "Restore PRs in progress" })).toHaveAttribute("aria-pressed", "true");
+  });
+}
+
+test("a link back on the phone switches to Needs you, and Back returns to the row", async ({ page, isMobile }) => {
+  test.skip(!isMobile, "the phone tab bar runs at 390 px");
+  violations = await watchCsp(page);
+  await setPrefs(page, "dark", "dispatch");
+  await serveCrossRepo(page);
+  await page.goto("./");
+  await page.getByRole("tab", { name: /PRs in progress/ }).click();
+  const from = pane(page, "prs").getByRole("button", { name: "View the decision for PR acme/storefront#807 in Needs you" });
+  await from.click();
+  await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "needs");
+  await expect(page.locator('[data-card="c9"]')).toBeFocused();
+  await page.goBack();
+  await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "prs");
+  await expect(from).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

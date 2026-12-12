@@ -1,16 +1,16 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
-import { cardKey, launchAgainFailed } from "../api/board";
-import { changeNum, changeRef, forgeTag } from "../forge";
+import { launchAgainFailed } from "../api/board";
+import { forgeTag } from "../forge";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
-import { useRevealPane } from "../layout/nav";
 import { focusStop } from "../layout/rowNav";
 import type { PaneSummary } from "../layout/registry";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
+import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import {
@@ -21,13 +21,11 @@ import {
   joinTag,
   lastAt,
   markOf,
-  needsLink,
   noteOf,
   pendingActs,
   prChip,
   stateWord,
   ticketPill,
-  ticketPr,
   TIX_BY,
   TIX_BY_WORD,
   tixTally,
@@ -42,12 +40,12 @@ import {
   type TixBy,
 } from "./issues";
 import { GONE_MS, useLiveEdge } from "./liveEdge";
-import { Mark } from "./Mark";
+import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
-import { showAllFor, ThreadLink } from "./NeedsYou";
+import { ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
-import { routeOf } from "./prs";
+import { prNumIn, prRefIn, routeOf } from "./prs";
 import { ctlItem, linkItem, openChange } from "./rowItems";
 import { minsText, ticketState, titleOf, workerState, type Ticket, type TreeWorker } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
@@ -56,7 +54,6 @@ import "./issues.css";
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
-const JUMP_FRAMES = 30;
 
 interface Hold {
   open: boolean;
@@ -155,7 +152,7 @@ interface RowCtx {
   now: number;
   busy: ReadonlySet<string>;
   act: Act;
-  jump: (card: PlacedCard) => void;
+  jump: (card: PlacedCard, from: HTMLElement | null) => void;
   wopen: ReadonlySet<string>;
   flipWorkers: (key: string) => void;
   external: ReadonlySet<string>;
@@ -230,8 +227,8 @@ function PauseBtn({ x, label, ctx }: { x: TreeWorker; label: string; ctx: RowCtx
   );
 }
 
-function PrLink({ chip, owner, withState, onInspect }: { chip: PrChip; owner: string; withState: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
-  const name = `${changeRef(chip.pr)} ${chip.said}`;
+function PrLink({ chip, t, owner, withState, onInspect }: { chip: PrChip; t: Ticket; owner: string; withState: boolean; onInspect: ((from: HTMLElement) => void) | null }) {
+  const name = `${prRefIn(chip.pr, t)} ${chip.said}`;
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!onInspect || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
@@ -247,7 +244,7 @@ function PrLink({ chip, owner, withState, onInspect }: { chip: PrChip; owner: st
       title={withState ? undefined : name}
       onClick={click}
     >
-      <Mark state={chip.mark} word={`${changeNum(chip.pr)}${withState ? ` ${chip.word}` : ""}`} pill />
+      <Mark state={chip.mark} word={`${prNumIn(chip.pr, t)}${withState ? ` ${chip.word}` : ""}`} pill />
     </a>
   );
 }
@@ -280,7 +277,7 @@ function Worker({
     open(e.currentTarget);
   };
   return (
-    <span className="ix-w" data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, ${changeRef(chip.pr)} ${chip.word}` : ""}`} onClick={click}>
+    <span className="ix-w" data-worker={id ?? undefined} title={`${w.label ?? ""}, ${WORDS[st]}${chip ? `, ${prRefIn(chip.pr, t)} ${chip.word}` : ""}`} onClick={click}>
       {open ? (
         <button type="button" className="ix-wi" aria-label={`Inspect worker ${w.label ?? name}, ${WORDS[st]}`} onClick={(e) => open(e.currentTarget)}>
           <Mark state={st} word={WORDS[st]} />
@@ -295,11 +292,16 @@ function Worker({
       ) : (
         <span className="ix-wn">{name}</span>
       )}
-      {chip && !same ? <PrLink chip={chip} owner={w.label ?? name} withState={false} onInspect={open} /> : null}
+      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={false} onInspect={open} /> : null}
       {w.paused && canPause(w) ? <Mark state="pause" word="paused" pill /> : null}
       <PauseBtn x={w} label={w.label ?? name} ctx={ctx} />
     </span>
   );
+}
+
+function execPill(t: Ticket): [MarkState, string] | null {
+  const p = ticketPill(t, [], ticketState(t, []));
+  return p[0] === "idle" || p[0] === "wait" ? null : p;
 }
 
 function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidden: boolean; ctx: RowCtx }) {
@@ -309,10 +311,10 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const target: InspectTarget | null = t.thread ? { kind: "ticket", key: t.thread, worker: null } : null;
   const title = titleOf(t);
   const tag = joinTag(t);
-  const chip = ticketPr(t, cards);
+  const chip = prChip(t.pr);
   const carded = cards.length > 0;
-  const [pmark, pword] = d?.inherit ?? ticketPill(t, cards, st);
-  const route = carded ? null : routeOf(t);
+  const pill = d?.inherit ?? (carded ? execPill(t) : ticketPill(t, cards, st));
+  const route = routeOf(t);
   const pa = pendingActs(t);
   const at = lastAt(t, cards);
   const wv = workersOf(t, cards, ctx.wopen.has(r.key));
@@ -330,7 +332,6 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   };
   const tlink = safeUrl(t.link);
   const note = d?.run ?? noteOf(t);
-  const nl = carded ? needsLink(cards) : null;
   const first = cards[0];
   return (
     <div
@@ -381,7 +382,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             {tag}
           </span>
         ) : null}
-        {chip ? <PrLink chip={chip} owner={label} withState onInspect={target ? (from) => open(from) : null} /> : null}
+        {chip ? <PrLink chip={chip} t={t} owner={label} withState onInspect={target ? (from) => open(from) : null} /> : null}
       </div>
       <div className="ix-side">
         {route ? (
@@ -389,8 +390,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             Step {route.step}/{route.of}
           </span>
         ) : null}
-        {!carded ? <Mark state={pmark} word={pword} pill /> : null}
-        {!carded && d?.holds ? (
+        {pill ? <Mark state={pill[0]} word={pill[1]} pill /> : null}
+        {d?.holds ? (
           <span className="ix-holds num" title={`${label} holds ${d.holds[0]} issues directly and ${d.holds[1]} in all`}>
             Holds {d.holds[0]}/{d.holds[1]}
           </span>
@@ -419,10 +420,17 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
           </span>
         ) : null}
         {d?.watch ? <span className="ix-chip ix-watch">{d.watch}</span> : null}
-        {nl && first ? (
-          <button type="button" className="ix-needs" data-tone={nl.tone} aria-label={`${nl.text}: go to the card for ${label}`} onClick={() => ctx.jump(first)}>
-            {nl.text}
-          </button>
+        {first ? (
+          cards.map((c, i) => (
+            <AskLink
+              key={c.id}
+              card={c}
+              target={cards.length > 1 ? `${label} (${i + 1})` : label}
+              text={cards.length > 1 ? `View ${askWord(c)} ${i + 1}` : undefined}
+              className="ix-needs"
+              jump={ctx.jump}
+            />
+          ))
         ) : (
           <span className="ix-note" data-run={d?.run ? "" : undefined} title={note}>
             {note}
@@ -577,7 +585,6 @@ export function IssuesInProgress() {
   const now = useNow(AGE_TICK_MS);
   const view = useShownDispatch(now);
   const store = useBoardStore();
-  const reveal = useRevealPane();
   const [by, pickBy] = useTixBy();
   const [folds, setFolds] = usePaneMemory("issues:folds", NO_FOLDS);
   const [quiet, setQuiet] = usePaneMemory("issues:quiet", NO_QUIET);
@@ -714,26 +721,7 @@ export function IssuesInProgress() {
     [store, setBusy, setErr],
   );
 
-  const jump = useCallback(
-    (card: PlacedCard) => {
-      reveal("needs");
-      let left = JUMP_FRAMES;
-      const seek = () => {
-        const el = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] [data-card]`)].find((x) => x.dataset.card === card.id);
-        if (el && shownEl(el)) {
-          el.scrollIntoView?.({ block: "nearest" });
-          el.focus({ preventScroll: true });
-        } else if (left-- > 0) {
-          const more = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] [data-reveal]')].find((x) => x.dataset.reveal === card.id);
-          const needs = document.querySelector('[data-pane="needs"]');
-          (more ?? needs?.querySelector<HTMLElement>(".nc-new") ?? (needs ? showAllFor(needs, cardKey(card)) : null))?.click();
-          requestAnimationFrame(seek);
-        } else setSaid(`${card.id} is no longer waiting in Needs you.`);
-      };
-      requestAnimationFrame(seek);
-    },
-    [reveal],
-  );
+  const jump = useAskJump(setSaid);
 
   const flipWorkers = useCallback(
     (key: string) => {
