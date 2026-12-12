@@ -56,6 +56,7 @@ import "./issues.css";
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
+const NEW_ROOM = 72;
 
 interface Hold {
   open: boolean;
@@ -603,7 +604,7 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
-  const slot = usePaneSlot(pane);
+  const slot = usePaneSlot(pane, NEW_ROOM);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
@@ -831,6 +832,11 @@ export function IssuesInProgress() {
 
   const ctl = (
     <div className="ix-ctl">
+      {held.length ? (
+        <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
+          {held.length} new
+        </button>
+      ) : null}
       <div className="ix-seg" role="group" aria-label="Group issues by">
         {TIX_BY.map((b) => (
           <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
@@ -838,21 +844,17 @@ export function IssuesInProgress() {
           </button>
         ))}
       </div>
-      {L.groups.length ? (
-        <button
-          type="button"
-          className="ix-fold"
-          aria-label={allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress"}
-          onClick={foldAll}
-        >
-          {allOpen ? "Fold healthy" : "Expand all"}
-        </button>
-      ) : null}
-      {held.length ? (
-        <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
-          {held.length} new
-        </button>
-      ) : null}
+      <button
+        type="button"
+        className="ix-fold"
+        aria-label={allOpen ? "Fold healthy groups in Issues in progress" : "Expand every group in Issues in progress"}
+        aria-hidden={L.groups.length ? undefined : true}
+        disabled={!L.groups.length}
+        data-off={L.groups.length ? undefined : ""}
+        onClick={foldAll}
+      >
+        {allOpen ? "Fold healthy" : "Expand all"}
+      </button>
     </div>
   );
   return (

@@ -22,6 +22,8 @@
   color: var(--fg-2); font: 600 12px/1 var(--sans); white-space: nowrap; cursor: pointer;
 }
 .ix-fold:hover { background: var(--surface-hover); color: var(--fg); }
+.ix-fold[data-off] { display: none; }
+.pane-slot .ix-fold[data-off] { display: inline-block; visibility: hidden; }
 
 .ix-err {
   flex: none; display: flex; align-items: center; gap: 8px;
