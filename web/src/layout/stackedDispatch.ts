@@ -111,7 +111,9 @@ export interface Sizes {
 export function planStack({ height, needs, initiatives, work }: Plan): Sizes {
   const below = initiatives ? Math.min(initiatives.max, Math.max(initiatives.min, initiatives.measured?.first ?? initiatives.min)) : 0;
   if (needs.first + below + work > height) {
-    return { needs: needs.first, initiatives: initiatives ? Math.max(initiatives.min, height - needs.first - work) : 0 };
+    const least = initiatives?.min ?? 0;
+    const top = Math.min(needs.first, height - least - WORK_MIN);
+    return { needs: top, initiatives: initiatives ? Math.max(least, Math.min(height - top - work, height - top - WORK_MIN)) : 0 };
   }
   const needsHeight = Math.max(needs.first, fitHeight({ natural: needs.natural, rows: needs.rows, room: height - below - work }));
   if (!initiatives) return { needs: needsHeight, initiatives: 0 };
@@ -150,7 +152,10 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const chrome = chromeOf(group, body);
   const below = api.getPanel("initiatives")?.group;
   const work = workFloor(api);
-  setRoom(body, api.height - work - chrome - (below?.minimumHeight ?? 0));
+  const room = api.height - work - chrome - (below?.minimumHeight ?? 0);
+  const was = body.dataset.room;
+  if (allow && was !== undefined && room < Number(was) && !allow(group.api.height, chrome)) return "held";
+  setRoom(body, room);
   const measured = measureFit(body);
   if (!measured) return null;
   const initBody = below ? bodyOf(below, "initiatives") : null;

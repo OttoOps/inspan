@@ -65,6 +65,7 @@
   flex: 1 1 200px; min-width: 0; padding: 0;
   border: 0; background: none; color: var(--fg);
   font: 700 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-v { flex: none; display: inline-flex; }
@@ -78,7 +79,7 @@
 
 @container pane (min-width: 640px) {
   .pr-1, .pr-2 { flex-wrap: nowrap; }
-  .pr-group .pr-t { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pr-group .pr-t { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 @container pane (max-width: 420px) {
@@ -89,7 +90,6 @@
   .pr-row { padding: var(--row-pad) 10px; }
   .pr-1 { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; }
   .pr-t { grid-column: 1 / -1; grid-row: 2; }
-  .pr-group .pr-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .pr-v { grid-column: 2; grid-row: 1; justify-self: end; max-width: 100%; }
 }
 

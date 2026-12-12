@@ -59,6 +59,10 @@ describe("planStack", () => {
     expect(planStack({ height: 647, needs, initiatives, work: 224 })).toEqual({ needs: 356, initiatives: 96 });
   });
 
+  it("never asks for more than the dock holds when the first rows cannot all fit", () => {
+    expect(planStack({ height: 520, needs, initiatives, work: 224 })).toEqual({ needs: 304, initiatives: 96 });
+  });
+
   it("sizes Needs you alone when Initiatives is hidden", () => {
     expect(planStack({ height: 747, needs, initiatives: null, work: 224 })).toEqual({ needs: 356, initiatives: 0 });
   });
