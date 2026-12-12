@@ -27,6 +27,7 @@ import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT } from "../layout/stackedDispatch";
+import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -34,6 +35,7 @@ export const REPLY_SLOT = "reply:";
 const GONE = "gone";
 
 const UNDO_TICK_MS = 100;
+const STRIP_ROOM = 240;
 export const TILE_LIMIT = 4;
 
 export function showAllFor(root: ParentNode, key: string): HTMLElement | null {
@@ -1478,6 +1480,7 @@ export function NeedsYou() {
     setWhole(!whole);
   };
   const pane = useRef<HTMLDivElement>(null);
+  const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
   useLevelTargets(pane);
   useLayoutEffect(() => {
     if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus();
@@ -1589,11 +1592,34 @@ export function NeedsYou() {
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(all.map((c) => c.id));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
+  const stripHold = { onPointerEnter: hold.body.onPointerEnter, onPointerLeave: hold.body.onPointerLeave, onPointerDown: hold.body.onPointerDown };
+  const strip =
+    slots.length || heldWord ? (
+      <div className="nc-strip" {...(stripSlot ? stripHold : {})}>
+        {heldWord ? (
+          <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
+            {heldWord}
+          </button>
+        ) : null}
+        {talkWord ? (
+          <button type="button" className="nc-new nc-talk" aria-label={`Show ${plural(talk, "card update", "card updates")} in Needs you`} onClick={showTalk}>
+            {talkWord}
+          </button>
+        ) : null}
+        {counted.length ? (
+          <button type="button" className="nc-notes" aria-label={`Show ${plural(counted.length, "reply", "replies")} not sent`} onClick={showNotices}>
+            {plural(counted.length, "reply", "replies")} not sent
+          </button>
+        ) : null}
+        {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
+      </div>
+    ) : null;
   return (
     <div ref={pane} className="nc-pane" data-fit="" onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
+      {strip && stripSlot ? createPortal(strip, stripSlot) : null}
       <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown}>
         {fails.map((n) => {
           const shownFull = full.includes(n);
@@ -1605,26 +1631,7 @@ export function NeedsYou() {
             </p>
           );
         })}
-        {slots.length || heldWord ? (
-            <div className="nc-strip">
-              {heldWord ? (
-                <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
-                  {heldWord}
-                </button>
-              ) : null}
-              {talkWord ? (
-                <button type="button" className="nc-new nc-talk" aria-label={`Show ${plural(talk, "card update", "card updates")} in Needs you`} onClick={showTalk}>
-                  {talkWord}
-                </button>
-              ) : null}
-              {counted.length ? (
-                <button type="button" className="nc-notes" aria-label={`Show ${plural(counted.length, "reply", "replies")} not sent`} onClick={showNotices}>
-                  {plural(counted.length, "reply", "replies")} not sent
-                </button>
-              ) : null}
-              {reorder && !heldWord ? <span className="nc-wait">Order updates when you move away</span> : null}
-            </div>
-        ) : null}
+        {strip && !stripSlot ? strip : null}
         {slots.length ? (
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
               {listed.map((x) => {

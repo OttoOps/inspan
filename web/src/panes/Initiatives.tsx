@@ -89,8 +89,8 @@ function Investigate({
       <h3 className="ini-inv-hd" id={head}>
         Needs investigation <span className="ini-inv-n num">{items.length}</span>
       </h3>
-      {asOf !== null ? <p className="ini-inv-note">{`Board offline · times as of ${minsText(Math.floor((now - asOf) / 60000))} ago`}</p> : null}
-      {t3Down ? <p className="ini-inv-note">T3 is not connected, so thread states may be stale and silence is not judged</p> : null}
+      {asOf !== null ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{`Board offline · times as of ${minsText(Math.floor((now - asOf) / 60000))} ago`}</p> : null}
+      {t3Down ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>T3 is not connected, so thread states may be stale and silence is not judged</p> : null}
       <ul className="ini-inv-list">
         {items.map((x) => {
           const target = targetOf(x);

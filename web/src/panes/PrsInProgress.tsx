@@ -1,4 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
+import { usePaneSlot } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
 import type { PaneSummary } from "../layout/registry";
@@ -160,6 +162,7 @@ export function PrsInProgress() {
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
+  const slot = usePaneSlot(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
@@ -185,7 +188,7 @@ export function PrsInProgress() {
     if (!was || !root || (a && a !== document.body && !(root.contains(a) && !shownEl(a)))) return;
     if (shownEl(toward.current)) return;
     const pick = (sel: string) => {
-      const el = root.querySelector(sel);
+      const el = (root.closest(".pane") ?? root).querySelector(sel);
       return shownEl(el) ? el : null;
     };
     const row = was.key ? [...root.querySelectorAll<HTMLElement>(".pr-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
@@ -236,6 +239,23 @@ export function PrsInProgress() {
           ? "No pull requests in this filter."
           : "No pull requests in progress.";
 
+  const seg = (
+    <div className="pr-seg" role="group" aria-label="Which pull requests">
+      {PR_FILTERS.map((f) => (
+        <button
+          key={f}
+          type="button"
+          className="pr-seg-btn"
+          aria-pressed={mode === f}
+          aria-label={`${FILTER_WORD[f]}, ${plural(v.counts[f])}`}
+          onClick={() => setMode(f)}
+        >
+          {FILTER_WORD[f]}
+          {f === mode ? null : <span className="pr-seg-n num">{v.counts[f]}</span>}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div
       ref={pane}
@@ -250,21 +270,7 @@ export function PrsInProgress() {
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
-      <div className="pr-seg" role="group" aria-label="Which pull requests">
-        {PR_FILTERS.map((f) => (
-          <button
-            key={f}
-            type="button"
-            className="pr-seg-btn"
-            aria-pressed={mode === f}
-            aria-label={`${FILTER_WORD[f]}, ${plural(v.counts[f])}`}
-            onClick={() => setMode(f)}
-          >
-            {FILTER_WORD[f]}
-            {f === mode ? null : <span className="pr-seg-n num">{v.counts[f]}</span>}
-          </button>
-        ))}
-      </div>
+      {slot ? createPortal(seg, slot) : seg}
       {v.shown.length ? (
         <div className="pr-list" role="list" aria-label="Pull requests">
           {v.groups.map((g) => (
