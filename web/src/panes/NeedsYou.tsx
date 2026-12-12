@@ -33,6 +33,12 @@ export const REPLY_SLOT = "reply:";
 const GONE = "gone";
 
 const UNDO_TICK_MS = 100;
+export const TILE_LIMIT = 4;
+
+export function showAllFor(root: ParentNode, key: string): HTMLElement | null {
+  const btn = root.querySelector<HTMLElement>('.nc-all[aria-expanded="false"]');
+  return btn && (JSON.parse(btn.dataset.hidden ?? "[]") as string[]).includes(key) ? btn : null;
+}
 
 type Announce = (text: string) => void;
 
@@ -1128,8 +1134,8 @@ export function NeedsYou() {
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
   const dictSnap = useOptionalDictSnapshot();
   const seen = useRef(new Map<string, { card: PlacedCard; at: number }>());
+  const holding = useMemo(() => new Set([dictSnap.session?.slot, ...Object.keys(dictSnap.notes)].filter((x): x is string => !!x?.startsWith(REPLY_SLOT)).map((x) => x.slice(REPLY_SLOT.length))), [dictSnap]);
   const shown = useMemo(() => {
-    const holding = new Set([dictSnap.session?.slot, ...Object.keys(dictSnap.notes)].filter((x): x is string => !!x?.startsWith(REPLY_SLOT)).map((x) => x.slice(REPLY_SLOT.length)));
     const keys = new Set(sorted.map(cardKey));
     const live = new Map(all.map((c) => [cardKey(c), c]));
     const out: { card: PlacedCard; stale: boolean }[] = sorted.map((card) => ({ card, stale: false }));
@@ -1141,7 +1147,7 @@ export function NeedsYou() {
     }
     out.forEach((x, at) => seen.current.set(cardKey(x.card), { card: x.card, at }));
     return out;
-  }, [all, sorted, dictSnap]);
+  }, [all, sorted, holding]);
   const asks = useMemo(() => new Map(shown.map(({ card: c }) => [cardKey(c), parseAsk(c, true)])), [shown]);
   const tileActs = useRef<ActsMap>(new Map()).current;
   const { inspect } = useInspector();
@@ -1182,6 +1188,12 @@ export function NeedsYou() {
   };
   const [menuOn, menu] = useRowMenu("article.nc", build);
   const [cardMenus, setCardMenus] = useState(0);
+  const [whole, setWhole] = useState(false);
+  const listId = useId();
+  const allBtn = useRef<HTMLButtonElement>(null);
+  const fewer = useRef(false);
+  const listedKeys = useRef(new Set<string>());
+  const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
   const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
   const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
@@ -1206,6 +1218,7 @@ export function NeedsYou() {
   if (sig.current !== filter.sig) {
     sig.current = filter.sig;
     prior.current = null;
+    allOn.current = false;
     seenKeys.current = null;
   }
   if ((wasHeld.current && !held) || asked.current) firsts.current = boxesOf(hold.list.el());
@@ -1221,7 +1234,7 @@ export function NeedsYou() {
   const arrivals: PlacedCard[] = [];
   let changes = 0;
   let talk = 0;
-  let talkKey: string | undefined;
+  const talkKeys: string[] = [];
   const slots: Slot[] = [];
   if (!held || !prior.current) {
     reveal.current.clear();
@@ -1250,7 +1263,7 @@ export function NeedsYou() {
         const grew = !!held && JSON.stringify(held) !== JSON.stringify(x.card.asked ?? []);
         if (grew) {
           talk += 1;
-          talkKey ??= k;
+          talkKeys.push(k);
         }
         slots.push({ key: k, ...x, card: grew ? { ...x.card, asked: held } : x.card });
         changes += swap.length;
@@ -1270,6 +1283,16 @@ export function NeedsYou() {
     for (const n of fullIds.current) if (!fails.some((f) => f.id === n)) fullIds.current.delete(n);
   }
   const keyed = new Set(slots.map((x) => x.key));
+  const pinned = (x: Slot) => "card" in x && (x.stale || holding.has(x.key) || store.draft(x.key) !== "" || sends.some((s) => s.id === x.card.id && s.inst === cardInstance(x.card)));
+  const wasListed = listedKeys.current;
+  const short = slots.length > TILE_LIMIT ? slots.filter((x, i) => i < TILE_LIMIT || pinned(x) || ("gone" in x && wasListed.has(x.key))) : slots;
+  const listed = whole ? slots : short;
+  const hidden = slots.filter((x) => !listed.includes(x)).flatMap((x) => ("card" in x ? [x.key] : x.changed ? shown.filter((y) => y.card.id === x.id && !keyed.has(cardKey(y.card))).map((y) => cardKey(y.card)) : []));
+  const canFold = short.length < slots.length;
+  allOn.current = canFold || (held && allOn.current);
+  const allLeaves = !allOn.current && !!allBtn.current && allBtn.current === document.activeElement;
+  listedKeys.current = new Set(listed.map((x) => x.key));
+  const unlistedKey = (k: string) => hidden.includes(k);
   for (const k of sizes.current.keys()) if (!keyed.has(k)) sizes.current.delete(k);
   prior.current = slots.map((x) => x.key);
   for (const x of slots) if ("card" in x) last.current.set(x.key, x.card);
@@ -1315,20 +1338,37 @@ export function NeedsYou() {
     bump();
   };
   const showHeld = () => {
+    const next = shown.map((x) => cardKey(x.card));
+    if (arrivals.some((c) => next.indexOf(cardKey(c)) >= TILE_LIMIT)) setWhole(true);
     hold.list.toTop();
     request("card");
   };
   const showTalk = () => {
+    if (talkKeys.some(unlistedKey)) setWhole(true);
     talkShown.current = true;
     asked.current = true;
-    if (talkKey) land.current = { key: talkKey };
+    if (talkKeys[0]) land.current = { key: talkKeys[0] };
     bump();
   };
   const showNotices = () => {
     const first = counted[0];
     if (first) request(first.id);
   };
+  const toggleAll = () => {
+    const next = whole ? undefined : slots.find((x) => "card" in x && unlistedKey(x.key));
+    if (next) land.current = { key: next.key };
+    fewer.current = whole;
+    setWhole(!whole);
+  };
   const pane = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus();
+  });
+  useLayoutEffect(() => {
+    if (!fewer.current) return;
+    fewer.current = false;
+    allBtn.current?.scrollIntoView?.({ block: "nearest" });
+  });
   useLayoutEffect(() => {
     const to = land.current;
     if (to === null) return;
@@ -1468,8 +1508,8 @@ export function NeedsYou() {
             </div>
         ) : null}
         {slots.length ? (
-            <ul ref={hold.list.ref} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
-              {slots.map((x) => {
+            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
+              {listed.map((x) => {
                 if ("gone" in x) {
                   const h = sizes.current.get(x.key);
                   const text = store.draft(x.key);
@@ -1533,6 +1573,11 @@ export function NeedsYou() {
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>
         )}
+        {allOn.current ? (
+          <button ref={allBtn} type="button" className="nc-btn nc-quiet nc-all" aria-expanded={whole} aria-controls={listId} aria-disabled={canFold ? undefined : true} data-hidden={JSON.stringify(hidden)} onClick={canFold ? toggleAll : undefined}>
+            {whole ? "Show fewer" : `Show all ${slots.length}`}
+          </button>
+        ) : null}
         {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
         {kept.length ? (
           <ul className="nc-kept-list" aria-label="Kept drafts">

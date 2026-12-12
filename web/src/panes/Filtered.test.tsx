@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BoardState } from "../api/generated/BoardState";
 import type { FlowView } from "../api/generated/FlowView";
@@ -101,6 +101,19 @@ describe("panes under the board filter", () => {
     await find("#70");
     expect(within(pane("prs")).getByText("No active pull requests match the filter. Merged has 1 that does.")).toBeInTheDocument();
     expect(within(pane("prs")).queryByText("Recently merged")).toBeNull();
+  });
+
+  it.each([
+    ["zzzqqq", 0],
+    ["widgets#22", 1],
+  ])("drops the Needs you show-all control held under the pointer when a search for %s leaves nothing to fold", async (q, n) => {
+    const many = Array.from({ length: 6 }, (_, i) => card({ id: `c${i + 1}`, token: `t${i + 1}`, label: `widgets#${21 + i}`, ticket: `th-${21 + i}`, at: `2026-12-01T10:0${i}:00Z` }));
+    const { find } = await mount({ cards: many });
+    expect(within(pane("needs")).getByRole("button", { name: "Show all 6" })).toBeInTheDocument();
+    fireEvent.pointerEnter(pane("needs").querySelector(".nc-list")!);
+    await find(q);
+    expect(pane("needs").querySelectorAll("article.nc")).toHaveLength(n);
+    expect(within(pane("needs")).queryByRole("button", { name: /^Show (all|fewer)/ })).toBeNull();
   });
 
   it("gives every pane its own no-match text and a visible/total count when a search empties it", async () => {

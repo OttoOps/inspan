@@ -12,7 +12,7 @@ import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, useInspector } from "../panes/inspect";
 import { useShowFinished } from "../panes/Finished";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
-import { REPLY_SLOT } from "../panes/NeedsYou";
+import { REPLY_SLOT, showAllFor } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import type { OpenVsxClient, ThemeClient } from "../api/themes";
@@ -138,6 +138,7 @@ const GO_PANES: Readonly<Record<string, readonly [string, string]>> = {
 const GROUP_KEYS: Readonly<Record<string, TixBy>> = { i: "initiative", s: "state", r: "repo" };
 
 const LIVE_CARD = "article.nc[data-card]";
+const itemKey = (card: Element) => card.closest<HTMLElement>(".nc-item")?.dataset.key ?? null;
 
 function shownCard(el: Element | null): el is HTMLElement {
   return el instanceof HTMLElement && el.isConnected && !el.closest("[hidden], [aria-hidden='true']");
@@ -390,23 +391,30 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     },
     [closeInspector, reveal, pickTixBy],
   );
-  const lastCard = useRef<string | null>(null);
+  const lastCard = useRef<{ id: string; key: string | null } | null>(null);
   useEffect(() => {
     const onFocus = (e: FocusEvent) => {
       const card = e.target instanceof Element ? e.target.closest<HTMLElement>(LIVE_CARD) : null;
-      if (card?.dataset.card) lastCard.current = card.dataset.card;
+      if (card?.dataset.card) lastCard.current = { id: card.dataset.card, key: itemKey(card) };
     };
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
-  const replyCard = useCallback((from: EventTarget | null): HTMLElement | null => {
+  const replyCard = useCallback((from: EventTarget | null): HTMLElement | { more: HTMLElement; key: string } | null => {
     const inCard = from instanceof Element ? from.closest<HTMLElement>(LIVE_CARD) : null;
     if (inCard) return inCard;
     const cards = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].filter(shownCard);
-    return cards.find((c) => c.dataset.card === lastCard.current) ?? cards[0] ?? null;
+    const last = lastCard.current;
+    const kept = last && cards.find((c) => (last.key ? itemKey(c) === last.key : c.dataset.card === last.id));
+    if (kept) return kept;
+    const needs = document.querySelector('[data-pane="needs"]');
+    const more = last?.key && needs ? showAllFor(needs, last.key) : null;
+    if (more && last?.key) return { more, key: last.key };
+    return cards[0] ?? null;
   }, []);
 
   const gWait = useRef(0);
+  const replySeek = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const plain = singleKey(e);
@@ -457,7 +465,28 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
         const target = replyCard(e.target);
         if (!target) return;
         e.preventDefault();
-        target.dispatchEvent(new CustomEvent(REPLY_EVENT));
+        const n = ++replySeek.current;
+        if (target instanceof HTMLElement) target.dispatchEvent(new CustomEvent(REPLY_EVENT));
+        else {
+          target.more.click();
+          const from = document.activeElement;
+          const moved = () => {
+            const now = document.activeElement;
+            return n !== replySeek.current || (!!now && now !== from && now !== document.body && !now.matches('[data-pane="needs"] :is(article.nc, .nc-gone)'));
+          };
+          whenPane(
+            "needs",
+            (pane) => {
+              if (moved()) return true;
+              const card = [...pane.querySelectorAll<HTMLElement>(LIVE_CARD)].find((c) => itemKey(c) === target.key);
+              card?.dispatchEvent(new CustomEvent(REPLY_EVENT));
+              return !!card;
+            },
+            () => {
+              if (!moved()) [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].find(shownCard)?.dispatchEvent(new CustomEvent(REPLY_EVENT));
+            },
+          );
+        }
         return;
       }
       if (e.key === "l" || e.key === "a") showComposer(e.key === "l" ? "launch" : "ask");
@@ -494,7 +523,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
             then?.(card);
             return true;
           }
-          const more = key ? ([...pane.querySelectorAll<HTMLElement>("[data-reveal]")].find((el) => el.dataset.reveal === id) ?? pane.querySelector<HTMLElement>(".nc-new")) : null;
+          const more = key ? ([...pane.querySelectorAll<HTMLElement>("[data-reveal]")].find((el) => el.dataset.reveal === id) ?? pane.querySelector<HTMLElement>(".nc-new") ?? showAllFor(pane, key)) : null;
           if (more) {
             more.click();
             return false;

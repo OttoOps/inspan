@@ -148,6 +148,7 @@ test("a side-by-side pane collapses to a rail", async ({ page }) => {
 });
 
 test("a pane maximizes in place and Esc restores it with its scroll kept", async ({ page }) => {
+  await pane(page, "needs").getByRole("button", { name: "Show all 40" }).click();
   const body = pane(page, "needs").locator(".pane-body");
   await body.evaluate((el) => {
     el.scrollTop = 240;

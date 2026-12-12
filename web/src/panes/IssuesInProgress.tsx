@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
-import { launchAgainFailed } from "../api/board";
+import { cardKey, launchAgainFailed } from "../api/board";
 import { changeNum, changeRef, forgeTag } from "../forge";
 import { IconButton } from "../layout/IconButton";
 import type { IconName } from "../layout/icons";
@@ -45,7 +45,7 @@ import { GONE_MS, useLiveEdge } from "./liveEdge";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
-import { ThreadLink } from "./NeedsYou";
+import { showAllFor, ThreadLink } from "./NeedsYou";
 import { flashMs } from "./NewIssues";
 import { routeOf } from "./prs";
 import { ctlItem, linkItem, openChange } from "./rowItems";
@@ -725,7 +725,8 @@ export function IssuesInProgress() {
           el.focus({ preventScroll: true });
         } else if (left-- > 0) {
           const more = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] [data-reveal]')].find((x) => x.dataset.reveal === card.id);
-          (more ?? document.querySelector<HTMLElement>('[data-pane="needs"] .nc-new'))?.click();
+          const needs = document.querySelector('[data-pane="needs"]');
+          (more ?? needs?.querySelector<HTMLElement>(".nc-new") ?? (needs ? showAllFor(needs, cardKey(card)) : null))?.click();
           requestAnimationFrame(seek);
         } else setSaid(`${card.id} is no longer waiting in Needs you.`);
       };
