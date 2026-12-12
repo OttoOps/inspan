@@ -160,10 +160,10 @@ describe("Launch and Ask drawer", () => {
     const launch = vi.fn(async () => ({ results: [{ issue: "C3-38035", ok: false, error: "already running", resolution: "ref" }] }));
     await setup({ launch });
     await user.click(top("launch"));
-    await user.type(issues(), "c3-38035");
+    await user.type(issues(), ",,,{Enter}c3-38035");
     await user.selectOptions(screen.getByRole("combobox", { name: "Project for C3-38035" }), "p-docs");
     await user.click(go());
-    expect(launch).toHaveBeenCalledWith([{ issue: "C3-38035", project: "p-docs" }]);
+    expect(launch).toHaveBeenCalledWith(["", { issue: "C3-38035", project: "p-docs" }]);
     expect(await within(drawer()).findByText("c3-38035: already running")).toBeInTheDocument();
   });
 

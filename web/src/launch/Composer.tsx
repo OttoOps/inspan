@@ -378,7 +378,8 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
     let refresh = false;
     try {
       const sent = await store.launch(payload);
-      const r = { ...sent, results: sent.results.map((x, i) => (issues[i] !== undefined && x.issue === launchRef(issues[i]) ? { ...x, issue: issues[i] } : x)) };
+      const typed = new Map(issues.map((raw) => [launchRef(raw), raw]));
+      const r = { ...sent, results: sent.results.map((x) => ({ ...x, issue: typed.get(x.issue) ?? x.issue })) };
       c.launched(r);
       const said = launchSaid(r.results);
       if (said.ok) c.announce(said.ok);
