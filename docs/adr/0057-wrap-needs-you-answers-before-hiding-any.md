@@ -51,10 +51,12 @@ The age and `⋯` follow the last answer, at the right of its line, or on a
 line of their own when that line is full. An answer is cut short only past
 five lines of text, which is where the tooltip and the touch confirm still
 apply. The answers may take four rows of one-line answers, or one answer cut
-at five lines and a row beside it, whichever is taller, so a tile stays
-inside Needs you's fitted height at 1280 by 800. Only a set taller than that
-moves the rest behind `+N`, whose menu lists each in full; the number keys
-open the menu on a hidden answer as before. **Preview run** moves into `⋯` when it,
+at five lines and a row beside it, whichever is taller. In Stacked Dispatch
+the whole band, the age and `⋯` included, is also no taller than leaves the
+tile's row inside the most height Needs you can take, which the fit publishes
+on the pane as `data-room`. Only a set taller than that moves the rest behind
+`+N`, whose menu lists each in full; the number keys open the menu on a
+hidden answer as before. **Preview run** moves into `⋯` when it,
 the age and `⋯` leave no room for a short answer beside them, as before.
 
 This ADR amends ADR 0037's one-row band. Tiles in a row still start their

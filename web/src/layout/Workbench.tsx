@@ -20,6 +20,7 @@ import type { BuiltinPreset } from "./presets";
 import type { PaneSpec } from "./registry";
 import { refreshSashes, watchSashes } from "./sashes";
 import { Sidebar } from "./Sidebar";
+import { setRoom } from "./stackedDispatch";
 import { useLayoutStore, type LayoutStore } from "./useLayoutStore";
 
 const THEME = { name: "inspan", className: "dockview-theme-inspan" };
@@ -115,6 +116,7 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
     const id = layout().fitting();
     const home = id ? root.querySelector(`[data-pane="${id}"]`) : null;
     if (!home || api.width === 0 || api.height === 0) {
+      if (!id) for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
       wanted = false;
       return;
     }

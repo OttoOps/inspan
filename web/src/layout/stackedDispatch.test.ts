@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { fitHeight } from "./stackedDispatch";
+import { describe, expect, it, vi } from "vitest";
+import { ROOM_EVENT, fitHeight, setRoom } from "./stackedDispatch";
 
 describe("fitHeight", () => {
   it("takes the whole content when it fits the room", () => {
@@ -18,5 +18,22 @@ describe("fitHeight", () => {
 
   it("fills the room when there are no rows to cut at", () => {
     expect(fitHeight({ natural: 500, rows: [], room: 320 })).toBe(320);
+  });
+});
+
+describe("setRoom", () => {
+  it("publishes the room on the pane and tells the tiles only when it changes", () => {
+    const body = document.createElement("div");
+    const heard = vi.fn();
+    body.addEventListener(ROOM_EVENT, heard);
+    setRoom(body, 452.6);
+    expect(body.dataset.room).toBe("452");
+    setRoom(body, 452.2);
+    expect(heard).toHaveBeenCalledTimes(1);
+    setRoom(body, null);
+    expect(body.dataset.room).toBeUndefined();
+    expect(heard).toHaveBeenCalledTimes(2);
+    setRoom(body, null);
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 });
