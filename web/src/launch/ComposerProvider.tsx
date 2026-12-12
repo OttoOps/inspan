@@ -5,7 +5,7 @@ import { useInspector } from "../panes/inspect";
 import { plain, untok } from "../panes/needs";
 import { useBoard, useBoardStore } from "../store/react";
 import { useDictation } from "../voice/Voice";
-import { launchEntries, LAUNCH_FORMS, parseIssueRef } from "./refs";
+import { launchEntries, LAUNCH_FORMS, launchRef, parseIssueRef } from "./refs";
 
 export type ComposerMode = "launch" | "ask";
 
@@ -368,7 +368,8 @@ export function ComposerProvider({ children }: { children: ReactNode }) {
 export function launchPayload(issues: readonly string[], picks: ReadonlyMap<string, string>): LaunchItem[] {
   return issues.map((ref) => {
     const project = picks.get(ref);
-    return project ? { issue: ref, project } : ref;
+    const issue = launchRef(ref);
+    return project ? { issue, project } : issue;
   });
 }
 

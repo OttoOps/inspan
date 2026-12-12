@@ -1,6 +1,7 @@
 use crate::common::*;
 use inspan::board::{
-    BOARD, Issue, Remote, Tracker, parse_github_issue_only, parse_issue, parse_issue_only, parse_remote,
+    BOARD, Issue, Remote, Tracker, parse_github_issue_only, parse_issue, parse_issue_only, parse_launch_issue,
+    parse_remote,
 };
 use inspan::config::Config;
 use inspan::fake::{github_issue, project};
@@ -673,6 +674,62 @@ async fn api_launch_accepts_optional_project_per_ref_and_keeps_string_refs() {
     let too_many: Vec<Value> = (1..=21).map(|n| json!({"issue": format!("PROJ-{n}"), "project": "p-gl"})).collect();
     let over = s.post("/api/launch", json!({"issues": too_many}), Some(&s.csrf()), None).await;
     assert_eq!(over.status(), 400);
+}
+
+#[test]
+fn launch_refs_read_jira_keys_in_any_case() {
+    let bare = Issue { tracker: Tracker::Jira, host: None, scope: "C3".into(), key: "C3-38035".into(), url: None };
+    assert_eq!(parse_launch_issue("c3-38035"), Some(bare.clone()));
+    assert_eq!(parse_launch_issue("C3-38035"), Some(bare));
+    let hosted = parse_launch_issue("Jira.Example.com/c3-38035").unwrap();
+    assert_eq!(hosted.url(), Some("https://jira.example.com/browse/C3-38035"));
+    assert_eq!(hosted.slug(), "jira.example.com/C3-38035");
+    assert_eq!(parse_launch_issue("acme/widgets#4"), parse_issue("acme/widgets#4"));
+    for bad in ["3c-1", "c-1", "c3-0", "c3-01", "fix the docs"] {
+        assert!(parse_launch_issue(bad).is_none(), "{bad}");
+    }
+    for word in ["utf-8", "c3-38035", "jira.example.com/c3-38035"] {
+        assert!(parse_issue(word).is_none() && parse_issue_only(word).is_none(), "{word}");
+    }
+}
+
+#[tokio::test]
+async fn api_launch_reads_a_jira_key_in_any_case() {
+    let h = with_trackers(json!({ "jira": { "C3": "p-eng" } }));
+    let s = crate::board::start(h).await;
+    s.h.fake.set_projects(vec![project("p-gl", "/src/gl-service"), project("p-eng", "/src/eng")]);
+
+    let r = s
+        .post(
+            "/api/launch",
+            json!({
+                "issues": [
+                    "c3-38035",
+                    { "issue": "c3-38036", "project": "p-gl" },
+                    { "issue": "jira.example.com/c3-38037", "project": "p-gl" },
+                    "C3-38038"
+                ]
+            }),
+            Some(&s.csrf()),
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let body: Value = r.json().await.unwrap();
+    let got: Vec<_> = body["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| (x["ok"].clone(), x["resolution"].clone(), x["label"].clone(), x["projectId"].clone()))
+        .collect();
+    let want = |label: &str, project: &str| (json!(true), json!("ref"), json!(label), json!(project));
+    assert_eq!(
+        got,
+        [want("C3-38035", "p-eng"), want("C3-38036", "p-gl"), want("C3-38037", "p-gl"), want("C3-38038", "p-eng")],
+        "{body}"
+    );
+    let issues: Vec<Value> = body["results"].as_array().unwrap().iter().map(|x| x["issue"].clone()).collect();
+    assert_eq!(issues, [json!("c3-38035"), json!("c3-38036"), json!("jira.example.com/c3-38037"), json!("C3-38038")]);
 }
 
 #[tokio::test]

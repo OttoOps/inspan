@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use crate::app::App;
-use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue};
+use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue, parse_launch_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
 use crate::board_workflow::{RepoOverrideBody, RepoOverrideClearBody, StaleRev, WorkflowSlotBody};
@@ -1121,7 +1121,8 @@ async fn launch(State(web): State<Web>, raw: Bytes) -> Response {
 
 async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
     let wf = &web.app.wf;
-    let line = e.issue.as_str();
+    let canonical = parse_issue(&e.issue).is_none().then(|| parse_launch_issue(&e.issue)).flatten().map(|i| i.slug());
+    let line = canonical.as_deref().unwrap_or(&e.issue);
     let (issue, project, resolution) = if e.project.is_some() || (e.answer.is_none() && parse_issue(line).is_some()) {
         (line.to_string(), e.project.clone(), "ref")
     } else {
