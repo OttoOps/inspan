@@ -196,6 +196,39 @@ test("keeps the first rows in view at 1280 by 800 with an answered follow-up", a
   }
 });
 
+async function blockedControls(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>(".fb-ctls .fb-btn, .fb-ctls .fb-q")]
+      .filter((el) => el.offsetParent && !el.closest(".fb-pop"))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.right > window.innerWidth || !hit || !el.contains(hit);
+      })
+      .map((el) => el.getAttribute("aria-label") ?? el.className),
+  );
+}
+
+test("keeps every filter control clickable with a long saved context and a search that misses", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone toolbar wraps by design");
+  const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
+  const name = "W".repeat(60);
+  const state = board(2);
+  state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: long, issue: `${long}#12` } : t));
+  const contexts = [{ id: "c-long", name, spec: { projects: [long] }, createdAt: "", updatedAt: "" }];
+  await openLive(page, 1280, 800, { ...state, contexts } as typeof state);
+  await page.getByRole("button", { name: /^Context:/ }).click();
+  await page.getByRole("group", { name: "Contexts" }).getByRole("button", { name }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Project filter, 1 selected" })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
+  await expect(page.locator(".fb-miss")).toBeVisible();
+  for (const width of [1181, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => blockedControls(page), { message: `at ${width} px` }).toEqual([]);
+  }
+});
+
 test("keeps the toolbar on one line with a long project picked at 1280 by 800", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone toolbar wraps by design");
   const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";

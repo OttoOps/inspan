@@ -430,7 +430,7 @@ export function FilterBar() {
 
   return (
     <div ref={root} className="fbar" role="search" aria-label="Filter the board">
-      <div className="fb-row">
+      <div className="fb-ctls">
         <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
         <span className="fb-facets">
           {FACETS.map((f) => (

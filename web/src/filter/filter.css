@@ -4,11 +4,10 @@
   min-width: 0; margin-left: auto; flex: 0 1 auto;
   font: 600 13px/18px var(--sans);
 }
-.fb-row { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; flex: 0 1 auto; }
-.fb-row > * { flex-shrink: 0; }
+.fb-ctls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; flex: 0 1 auto; }
+.fb-ctls > * { flex-shrink: 0; }
 .fb-facets { display: flex; flex-wrap: nowrap; gap: 4px; }
-.fb-row > .fb-facets { flex-shrink: 1; min-width: 0; }
-.fb-facets > .fb-facet:not(:has(> .fb-btn[data-on])) { flex-shrink: 0; }
+.fb-ctls .fb-facet > .fb-btn .fb-lbl { max-width: 10em; }
 .fb-facet { position: relative; min-width: 0; max-width: 100%; }
 .fb-facet > .fb-btn { max-width: 100%; }
 
@@ -98,7 +97,7 @@
 
 @media (max-width: 640px) {
   .fbar { flex: 1 1 100%; margin-left: 0; justify-content: flex-start; }
-  .fb-row { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .fb-ctls { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; }
   .fb-facets { flex-wrap: wrap; }
   .fb-facet { position: static; }
   .fb-pop, .fb-facets .fb-facet:last-child .fb-pop { left: 0; right: 0; width: auto; }
