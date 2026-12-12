@@ -96,12 +96,14 @@ async function clipped(page: Page, panes: readonly string[]): Promise<Clip[]> {
       const visible = (el: HTMLElement) => el.offsetParent !== null;
       const rows = [...body.querySelectorAll<HTMLElement>("[data-fit-row]")].filter(visible);
       const first = rows.find((r) => r.dataset.fitRow !== "head") ?? rows[0] ?? body.querySelector(".all-clear, .nc-none");
-      if (!first) out.push({ pane: id, what: "no first row", top: 0, bottom: 0, viewTop: view.top, viewBottom: view.bottom });
-      else within(id, "first row", first, view);
-      if (id !== "needs") continue;
       const tiles = [...body.querySelectorAll<HTMLElement>(".nc-list > .nc-item")].filter(visible);
       const top = Math.min(...tiles.map((t) => t.getBoundingClientRect().top));
-      const shown = tiles.length <= 2 ? tiles : tiles.filter((t) => Math.abs(t.getBoundingClientRect().top - top) < 1);
+      const lead = tiles.filter((t) => Math.abs(t.getBoundingClientRect().top - top) < 1);
+      if (!first) out.push({ pane: id, what: "no first row", top: 0, bottom: 0, viewTop: view.top, viewBottom: view.bottom });
+      else if (id === "needs" && lead.length) for (const t of lead) within(id, `tile ${t.dataset.key}`, t, view);
+      else within(id, "first row", first, view);
+      if (id !== "needs") continue;
+      const shown = tiles.length <= 2 ? tiles : lead;
       for (const t of shown) {
         const target = t.querySelector(".nc-target");
         if (target) within(id, `target of ${t.dataset.key}`, target, view);
@@ -182,6 +184,11 @@ test("keeps the first rows in view at 1280 by 800 with an answered follow-up", a
   await blur(page);
   await expect.poll(() => clipped(page, ["initiatives", "issues", "prs"])).toEqual([]);
   const body = (await pane(page, "needs").locator(".pane-body").boundingBox())!;
+  for (const answer of ["merge", "hold"]) {
+    const buttons = pane(page, "needs").getByRole("button", { name: new RegExp(`^${answer}, reply to`) });
+    await expect(buttons).toHaveCount(2);
+    for (const b of await buttons.all()) await expect(b).toBeVisible();
+  }
   for (const part of await pane(page, "needs").locator("article.nc").locator(".nc-target, .nc-act").all()) {
     const r = (await part.boundingBox())!;
     expect(r.y).toBeGreaterThanOrEqual(body.y - 0.5);
@@ -202,6 +209,15 @@ test("keeps the toolbar on one line with a long project picked at 1280 by 800", 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Project filter, 1 selected" })).toBeVisible();
   expect((await bar.boundingBox())!.height).toBe(before);
+  const search = page.getByRole("searchbox", { name: "Search the board" });
+  await search.fill("zzzqqq");
+  await expect(page.locator(".fb-miss")).toBeVisible();
+  const middle = async (l: ReturnType<typeof page.locator>) => {
+    const r = (await l.boundingBox())!;
+    return r.y + r.height / 2;
+  };
+  expect(Math.abs((await middle(search)) - (await middle(page.getByRole("button", { name: "Project filter, 1 selected" }))))).toBeLessThan(2);
+  await search.fill("");
   await blur(page);
   await expect.poll(() => clipped(page, DOCK)).toEqual([]);
 });
