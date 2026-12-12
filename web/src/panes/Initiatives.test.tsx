@@ -607,7 +607,7 @@ describe("Needs investigation", () => {
 
   it("lists a busy stall the watcher raised, timed from its start, but not an agent's report or a wait on an answer", async () => {
     const tree = [
-      ticket(12, { status: "running", lastProgressAt: minsAgo(300) }),
+      ticket(12, { status: "running", upAt: minsAgo(300), lastProgressAt: minsAgo(60) }),
       ticket(13, { lastProgressAt: minsAgo(600) }),
       ticket(14, { lastProgressAt: minsAgo(600) }),
     ];
@@ -624,6 +624,17 @@ describe("Needs investigation", () => {
     expect(screen.getByRole("button", { name: "Open the ask on widgets#12" })).toBeInTheDocument();
     await act(async () => void screen.getByRole("button", { name: "Inspect widgets#12 in acme/widgets" }).click());
     expect(document.querySelector('[data-inv="stalled:th-12"]')).toHaveAttribute("data-inspected", "true");
+  });
+
+  it("times a stall from its newest busy spell and drops one the ticket has since spoken past", async () => {
+    const tree = [ticket(12, { status: "running", upAt: minsAgo(400), lastProgressAt: minsAgo(60) }), ticket(13, { status: "running", upAt: minsAgo(30), lastProgressAt: minsAgo(30) })];
+    const cards = [
+      card({ id: "s12a", kind: "report", ticket: "th-12", label: "widgets#12", at: minsAgo(200), watch: { cause: "busyStall", since: minsAgo(400) } }),
+      card({ id: "s12b", kind: "report", ticket: "th-12", label: "widgets#12", at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(180) } }),
+      card({ id: "s13", kind: "report", ticket: "th-13", label: "widgets#13", at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(300) } }),
+    ];
+    await mount({ tree, cards })();
+    expect(items()).toEqual([["stalled:th-12", "Stalled · 3h", "acme/widgets", "widgets#12"]]);
   });
 
   it("does not judge silence while T3 is disconnected, and says so", async () => {
