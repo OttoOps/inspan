@@ -75,7 +75,7 @@ describe("the listed keys reach a handler", () => {
   const single = KEYS.flatMap(([k]) => (k === "j / k" ? ["j", "k"] : k.length === 1 ? [k] : []));
 
   it("covers the single keys", () => {
-    expect(single).toEqual(["j", "k", "l", "a", "t", "[", "/", "r", "?"]);
+    expect(single).toEqual(["j", "k", "l", "a", "t", "f", "[", "/", "r", "?"]);
   });
 
   it("leaves d unhandled now that density lives in Settings", async () => {

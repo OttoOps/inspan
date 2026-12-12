@@ -19,6 +19,7 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["t", "Switch the mode: dark, system or light"],
   ["Shift+T", "Pick a theme; arrows preview, Enter applies, Esc cancels"],
   ["Shift+D", "Describe a theme change for an agent; Enter asks"],
+  ["f", "Focus on Needs you and the selected card's details, or go back"],
   ["[", "Fold the Workspace sidebar to icons, or open it again"],
   ["/", "Focus search; Esc clears it"],
   ["r", "Reply to the focused card"],
@@ -29,7 +30,7 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ["x, Shift+x on a graph issue", "Select or unselect the focused graph issue, or add the issues of its lane from the last one picked"],
   ["Ctrl+Enter in Launch", "Launch the issues you typed"],
   ["Enter in Ask", "Ask; Shift+Enter adds a line"],
-  ["Esc", "Close details, Launch or Ask, restore a maximized pane, leave Edit layout, go from a field back to its list, clear the graph's selection, then clear search"],
+  ["Esc", "Close details, Launch or Ask, leave focus, restore a maximized pane, leave Edit layout, go from a field back to its list, clear the graph's selection, then clear search"],
   ["Esc while dictating", "Cancel the dictation; your text stays"],
   ["?", "This list"],
 ];

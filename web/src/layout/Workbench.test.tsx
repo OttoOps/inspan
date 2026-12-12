@@ -21,6 +21,7 @@ import type { PrefStorage } from "../theme/prefs";
 import { CACHE_PREFIX } from "./document";
 import { PaneNavContext } from "./nav";
 import { SummaryView } from "./PaneFrame";
+import { TriageFocusContext } from "./triageFocus";
 import { Workbench, type WorkbenchProps } from "./Workbench";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 
@@ -32,21 +33,34 @@ interface Setup {
   layouts?: Partial<LayoutClient>;
   dock?: boolean;
   reveal?: (id: string) => void;
+  lost?: () => void;
 }
 
-function Harness({ initial, ...props }: Omit<WorkbenchProps, "editing" | "onEditingChange"> & { initial: boolean }) {
+function Harness({ initial, lost, ...props }: Omit<WorkbenchProps, "editing" | "onEditingChange"> & { initial: boolean; lost: () => void }) {
   const [editing, setEditing] = useState(initial);
+  const [on, setOn] = useState(false);
+  const focus = {
+    on,
+    can: true,
+    toggle: () => setOn((was) => !was),
+    leave: () => setOn(false),
+    lost: () => {
+      lost();
+      setOn(false);
+    },
+  };
   return (
-    <>
+    <TriageFocusContext.Provider value={focus}>
       <button type="button" onClick={() => setEditing(true)}>
         Start editing
       </button>
+      <button type="button" data-testid="focus-toggle" onClick={focus.toggle} />
       <Workbench {...props} editing={editing} onEditingChange={setEditing} />
-    </>
+    </TriageFocusContext.Provider>
   );
 }
 
-function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {}, dock = false, reveal = () => {} }: Setup = {}) {
+function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false, storage = null, layouts: client = {}, dock = false, reveal = () => {}, lost = () => {} }: Setup = {}) {
   const sources = fakeEventSources();
   const api: BoardApi = {
     state: vi.fn(() => new Promise<never>(() => {})),
@@ -95,7 +109,7 @@ function renderWorkbench({ sidebar = false, bucket = "desktop", editing = false,
     <BoardStoreProvider store={store}>
       <input aria-label="Search" />
       <PaneNavContext.Provider value={reveal}>
-        <Harness panes={DISPATCH_PANES} dock={dock ? DOCKABLE_PANES : undefined} presets={BUILTIN_ARRANGEMENTS} sidebar={sidebar} bucket={b} initial={editing} storage={storage} />
+        <Harness panes={DISPATCH_PANES} dock={dock ? DOCKABLE_PANES : undefined} presets={BUILTIN_ARRANGEMENTS} sidebar={sidebar} bucket={b} initial={editing} storage={storage} lost={lost} />
       </PaneNavContext.Provider>
     </BoardStoreProvider>
   );
@@ -227,6 +241,68 @@ describe("Workbench", () => {
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: "Maximize Initiatives" })).toHaveAttribute("aria-pressed", "false");
     expect(pane("initiatives")).not.toHaveAttribute("data-maximized");
+  });
+
+  describe("triage focus", () => {
+    it("maximizes Needs you and puts the layout back when focus ends", async () => {
+      const user = userEvent.setup();
+      const { layouts } = renderWorkbench();
+      const focus = screen.getByRole("button", { name: "Focus on Needs you" });
+      expect(focus).toHaveAttribute("aria-pressed", "false");
+      expect(within(pane("initiatives")).queryByRole("button", { name: /^Focus on/ })).toBeNull();
+      await user.click(focus);
+      expect(focus).toHaveAttribute("aria-pressed", "true");
+      expect(pane("needs")).toHaveAttribute("data-maximized");
+      await user.keyboard("{Escape}");
+      expect(focus).toHaveAttribute("aria-pressed", "false");
+      expect(pane("needs")).not.toHaveAttribute("data-maximized");
+      expect(layouts.saveBucket).not.toHaveBeenCalled();
+    });
+
+    it("brings back the pane that was maximized before", async () => {
+      const user = userEvent.setup();
+      renderWorkbench();
+      await user.click(screen.getByRole("button", { name: "Maximize Issues in progress" }));
+      await user.click(screen.getByRole("button", { name: "Focus on Needs you" }));
+      expect(pane("needs")).toHaveAttribute("data-maximized");
+      await user.click(screen.getByRole("button", { name: "Focus on Needs you" }));
+      expect(pane("issues")).toHaveAttribute("data-maximized");
+      expect(pane("needs")).not.toHaveAttribute("data-maximized");
+    });
+
+    it("ends focus without moving anything when the user restores Needs you", async () => {
+      const user = userEvent.setup();
+      const lost = vi.fn();
+      renderWorkbench({ lost });
+      await user.click(screen.getByRole("button", { name: "Focus on Needs you" }));
+      await user.click(screen.getByRole("button", { name: "Restore Needs you" }));
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Focus on Needs you" })).toHaveAttribute("aria-pressed", "false");
+      expect(document.querySelector("[data-maximized]")).toBeNull();
+    });
+
+    it("refuses focus while Needs you is hidden", async () => {
+      const user = userEvent.setup();
+      const lost = vi.fn();
+      renderWorkbench({ lost, editing: true });
+      await user.click(within(screen.getByRole("group", { name: "Panes on the board" })).getByRole("button", { name: "Needs you" }));
+      await user.keyboard("{Escape}");
+      expect(document.querySelector('[data-pane="needs"]')).toBeNull();
+      expect(screen.queryByRole("button", { name: "Focus on Needs you" })).toBeNull();
+      act(() => screen.getByTestId("focus-toggle").click());
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(document.querySelector("[data-maximized]")).toBeNull();
+    });
+
+    it("ends focus when editing starts and keeps the control off while editing", async () => {
+      const user = userEvent.setup();
+      const lost = vi.fn();
+      renderWorkbench({ lost });
+      await user.click(screen.getByRole("button", { name: "Focus on Needs you" }));
+      await user.click(screen.getByRole("button", { name: "Start editing" }));
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("button", { name: "Focus on Needs you" })).toBeDisabled();
+    });
   });
 
   it("expands a collapsed pane before maximizing it", async () => {

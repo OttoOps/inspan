@@ -8,6 +8,7 @@ const PATHS = {
   collapse: "M4 10 8 6l4 4",
   expand: "M4 6l4 4 4-4",
   maximize: "M9.5 2.5h4v4 M13.5 2.5 9 7 M6.5 13.5h-4v-4 M2.5 13.5 7 9",
+  focus: "M2.5 5.5v-3h3 M10.5 2.5h3v3 M13.5 10.5v3h-3 M5.5 13.5h-3v-3 M6 6h4v4H6Z",
   restore: "M13.5 6.5h-4v-4 M9.5 6.5 14 2 M2.5 9.5h4v4 M6.5 9.5 2 14",
   rail: "M2.5 3h11v10h-11Z M6 3v10",
   reply: "M2.5 3.5h11v7.5h-6l-3 2.5V11h-2Z",

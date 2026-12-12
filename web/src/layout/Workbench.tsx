@@ -8,10 +8,10 @@ import {
 } from "dockview-react";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
 import type { Bucket } from "../api/layouts";
-import { singleKey, typingInto } from "../shell/keys";
+import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
 import { WorkbenchContext } from "./context";
-import { WorkbenchController } from "./controller";
+import { WorkbenchController, type FoldState } from "./controller";
 import { EditBar } from "./EditBar";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import { PaneFrame } from "./PaneFrame";
@@ -21,6 +21,7 @@ import type { PaneSpec } from "./registry";
 import { refreshSashes, watchSashes } from "./sashes";
 import { Sidebar } from "./Sidebar";
 import { setRoom } from "./stackedDispatch";
+import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import { useLayoutStore, type LayoutStore } from "./useLayoutStore";
 
 const THEME = { name: "inspan", className: "dockview-theme-inspan" };
@@ -90,6 +91,10 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
     doc.removeEventListener("pointercancel", cancel);
     mutate.dispose();
   };
+}
+
+function inFocus(controller: WorkbenchController): boolean {
+  return controller.isMaximized(FOCUS_PANE) && controller.frontOf(FOCUS_PANE) === FOCUS_PANE;
 }
 
 const POPUP = '[role="menu"], [role="dialog"], [role="listbox"], dialog[open]';
@@ -214,6 +219,11 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   const layout = useLayoutStore({ panes, base, builtins: presets, bucket, storage, controller });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  const focus = useTriageFocus();
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  const prior = useRef<{ max: string | null; front: string | null; folded: FoldState | null } | null>(null);
+  const applying = useRef(false);
 
   const components = useMemo(() => {
     const entries = panes.map((spec): [string, FunctionComponent<IDockviewPanelProps>] => [spec.id, (props) => <PaneFrame spec={spec} panel={props.api} />]);
@@ -249,6 +259,42 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   useEffect(() => {
     controller.setEditing(editing);
   }, [controller, editing, api]);
+
+  useEffect(() => {
+    if (!api) return;
+    if (focus.on) {
+      if (prior.current) return;
+      if (!controller.isShown(FOCUS_PANE)) return focusRef.current.lost();
+      const max = controller.maximizedPane();
+      applying.current = true;
+      try {
+        if (max && max !== FOCUS_PANE) controller.restore();
+        prior.current = { max, front: controller.frontOf(FOCUS_PANE), folded: controller.foldState(FOCUS_PANE) };
+        controller.activate(FOCUS_PANE);
+        if (!controller.isMaximized(FOCUS_PANE)) controller.maximize(FOCUS_PANE);
+      } finally {
+        applying.current = false;
+      }
+      return;
+    }
+    const was = prior.current;
+    prior.current = null;
+    if (!was || was.max === FOCUS_PANE || !inFocus(controller)) return;
+    controller.restore();
+    if (was.front && was.front !== FOCUS_PANE) controller.activate(was.front);
+    if (was.folded) controller.refold(was.folded);
+    if (was.max) controller.maximize(was.max);
+  }, [api, controller, focus.on]);
+
+  useEffect(
+    () =>
+      controller.subscribe(() => {
+        if (applying.current || !prior.current || !focusRef.current.on || inFocus(controller)) return;
+        prior.current = null;
+        focusRef.current.lost();
+      }),
+    [controller],
+  );
 
   useEffect(() => {
     const root = dock.current;
@@ -287,6 +333,12 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      if (e.key === "Escape" && focusRef.current.on) {
+        if (typingInto(e.target) || modalOpen()) return;
+        e.preventDefault();
+        focusRef.current.leave();
+        return;
+      }
       if (e.key === "Escape" && controller.restore()) {
         e.preventDefault();
         return;

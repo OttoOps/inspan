@@ -87,6 +87,8 @@ import "./inspector.css";
 
 export interface InspectorDrawerProps {
   onGoToCard(cardId: string | null): void;
+  docked?: boolean;
+  onLeave?: () => void;
 }
 
 type Msg = { state: "loading" } | { state: "ok"; body: string } | { state: "error"; error: string };
@@ -981,12 +983,14 @@ function openedSaid(hit: Hit, sub: InspectTarget, ctx: Ctx): string {
   return `${sub.kind === "init" ? "Initiative opened: " : "Details opened: "}${headOf(hit, ctx)}.`;
 }
 
-export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
+export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: InspectorDrawerProps) {
   const { current, inspect, close } = useInspector();
   const store = useBoardStore();
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
   const needs = useNeedsYouCount();
+  const cards = useBoard((s) => s.board?.cards);
+  const waiting = cards?.length ?? 0;
   const uid = useId();
   const titleId = `${uid}-title`;
   const [said, setSaid] = useState("");
@@ -1003,6 +1007,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   const body = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
   const liveKey = useRef("");
+  const dockedRef = useRef(docked);
+  dockedRef.current = docked;
 
   const flowData = useBoard((s) => s.flow.data);
   const graphFx = useMemo(() => new FlowIndex(flowData), [flowData]);
@@ -1051,7 +1057,8 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     setErr(null);
     for (const [k, v] of msgs.current) if (v.state === "error") msgs.current.delete(k);
     if (body.current) body.current.scrollTop = 0;
-    title.current?.focus();
+    const a = document.activeElement;
+    if (!dockedRef.current || !a || a === document.body || !!dialog.current?.contains(a)) title.current?.focus();
     dialog.current?.querySelector<HTMLElement>(".insp-w[data-inspected]")?.scrollIntoView?.({ block: "nearest" });
     setSaid(opened);
   }, [fresh]);
@@ -1066,14 +1073,14 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
 
   useLayoutEffect(() => {
     const d = dialog.current;
-    if (!d) return;
+    if (!d || docked) return;
     const a = document.activeElement;
     if (a?.closest("dialog[open]")) return;
     if (!a || a === document.body || !d.contains(a) || a.closest("[hidden]")) title.current?.focus();
   });
 
   useLayoutEffect(() => {
-    if (!current) return;
+    if (!current || docked) return;
     const trap = (e: FocusEvent) => {
       const d = dialog.current;
       if (e.target instanceof Element && e.target.closest("dialog[open]")) return;
@@ -1081,7 +1088,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     };
     document.addEventListener("focusin", trap);
     return () => document.removeEventListener("focusin", trap);
-  }, [current]);
+  }, [current, docked]);
 
   const handle = shownHit?.kind === "ticket" && isCut(shownHit.t.last as Last | null) ? ((shownHit.t.last as Last).handle ?? null) : null;
 
@@ -1159,7 +1166,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
 
   const goCard = useCallback(
     (id: string | null) => {
-      close(false);
+      if (!dockedRef.current) close(false);
       onGoToCard(id);
     },
     [close, onGoToCard],
@@ -1184,7 +1191,53 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     </p>
   );
 
-  if (!current || !sub || !shownHit || !shownCtx) return region;
+  const cardId = sub?.kind === "card" ? sub.key : sub?.kind === "ticket" ? sub.card : null;
+  const hidden = !!cardId && !!cards?.some((c) => c.id === cardId);
+  const queueText = waiting > 0 ? "No card in Needs you matches the filter." : "Nothing needs you right now.";
+  const leave = onLeave ?? (() => close(true));
+  const dismiss = docked
+    ? () => {
+        close(false);
+        requestAnimationFrame(() => dialog.current?.querySelector<HTMLElement>(".insp-leave")?.focus());
+      }
+    : () => close(true);
+  const leaveBtn = (
+    <button type="button" className="insp-btn insp-leave" title="Back to the overview (Esc)" onClick={leave}>
+      Back to overview
+    </button>
+  );
+
+  if (!current || !sub || !shownHit || !shownCtx || (docked && needs === 0 && !gone && hidden)) {
+    if (!docked) return region;
+    return (
+      <>
+        {region}
+        {null}
+        <div
+          ref={dialog}
+          className="insp"
+          role="region"
+          aria-label="Details"
+          data-docked=""
+          data-empty=""
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            leave();
+          }}
+        >
+          <GoneContext.Provider value={false}>
+            <div className="insp-top">
+              <p className="insp-crumb">Details</p>
+              <div className="insp-tacts">{leaveBtn}</div>
+            </div>
+            <p className="insp-none">{needs > 0 ? "Pick a card in Needs you to see its details here." : queueText}</p>
+          </GoneContext.Provider>
+        </div>
+      </>
+    );
+  }
 
   const env: Env = { uid, ctx: shownCtx, dis, busy, go, act, issue, issueBusy, goCard, msg: (h) => msgs.current.get(h), say: setSaid };
   const head = headParts(shownHit, sub, shownCtx);
@@ -1194,10 +1247,11 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      close(true);
+      if (docked) leave();
+      else close(true);
       return;
     }
-    if (e.key !== "Tab" || !dialog.current) return;
+    if (docked || e.key !== "Tab" || !dialog.current) return;
     const list = [...dialog.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.closest("[hidden]"));
     const firstEl = list[0];
     const lastEl = list[list.length - 1];
@@ -1215,20 +1269,34 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
   return (
     <>
       {region}
-      <div className="insp-scrim" aria-hidden="true" onClick={() => close(true)} />
-      <div ref={dialog} className="insp" role="dialog" aria-modal="true" aria-labelledby={titleId} data-kind={sub.kind} data-gone={gone ? "" : undefined} onKeyDown={onKey}>
+      {docked ? null : <div className="insp-scrim" aria-hidden="true" onClick={() => close(true)} />}
+      <div
+        ref={dialog}
+        className="insp"
+        role={docked ? "region" : "dialog"}
+        aria-modal={docked ? undefined : "true"}
+        aria-labelledby={titleId}
+        data-docked={docked ? "" : undefined}
+        data-kind={sub.kind}
+        data-gone={gone ? "" : undefined}
+        onKeyDown={onKey}
+      >
         <GoneContext.Provider value={gone}>
           <div className="insp-top">
-            <Crumb hit={shownHit} env={env} onClose={() => close(true)} />
+            <Crumb hit={shownHit} env={env} onClose={dismiss} />
             <div className="insp-tacts">
-              {needs > 0 ? (
+              {docked ? (
+                leaveBtn
+              ) : needs > 0 ? (
                 <Btn className="insp-btn insp-need" label={`Go to Needs you, ${needs} ${needs === 1 ? "card" : "cards"}`} onClick={() => goCard(null)}>
                   {`Needs you ${needs}`}
                 </Btn>
               ) : null}
-              <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>
-                Close
-              </button>
+              {docked ? null : (
+                <button type="button" className="insp-btn" aria-label="Close details" title="Close details (Esc)" onClick={() => close(true)}>
+                  Close
+                </button>
+              )}
             </div>
           </div>
           <div className="insp-head">
@@ -1261,6 +1329,7 @@ export function InspectorDrawer({ onGoToCard }: InspectorDrawerProps) {
               <NewBody i={shownHit.i} env={env} />
             ) : null}
           </div>
+          {docked ? <p className="insp-queue">{needs === 0 ? queueText : ""}</p> : null}
           {err ? (
             <div className="insp-err" role="alert">
               <span>{err}</span>
