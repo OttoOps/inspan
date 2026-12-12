@@ -1,0 +1,190 @@
+import { expect, test, type Page } from "@playwright/test";
+import { boardState, FakeLayouts, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+
+let violations: (() => Promise<string[]>) | null = null;
+
+test.afterEach(async ({}, testInfo) => {
+  if (!violations || testInfo.status === "skipped") return;
+  const seen = await violations();
+  violations = null;
+  expect(seen).toEqual([]);
+});
+
+const NOW = Date.now();
+const ago = (m: number) => new Date(NOW - m * 60000).toISOString();
+const VERDICTS = ["ready", "checksFailing", "draft", "open"] as const;
+
+function ticket(i: number) {
+  const repo = i < 5 ? "widgets" : "gizmo";
+  const n = 12 + i;
+  return {
+    thread: `th-${n}`,
+    label: `${repo}#${n}`,
+    issue: `acme/${repo}#${n}`,
+    repo: `acme/${repo}`,
+    title: `${repo} ticket ${n} with a title long enough to wrap in a narrow slot`,
+    status: i % 2 ? "running" : "idle",
+    done: false,
+    workers: [],
+    pr: { url: `https://github.com/acme/${repo}/pull/${80 + i}`, number: 80 + i, state: "open", verdict: VERDICTS[i % 4] },
+    upAt: ago(12),
+    lastProgressAt: ago(i === 7 ? 2600 : 12),
+    activeSlots: 1,
+  };
+}
+
+function ask(i: number) {
+  const n = 12 + i;
+  const repo = i < 5 ? "widgets" : "gizmo";
+  return {
+    repo: `acme/${repo}`,
+    project: null,
+    id: `c${i}`,
+    kind: i % 3 === 2 ? "blocker" : "gate",
+    label: `${repo}#${n}`,
+    ticket: `th-${n}`,
+    link: null,
+    text: `Merge https://github.com/acme/${repo}/pull/${80 + i} at d4db97c?\nChecks are green.`,
+    handle: `m${i}`,
+    options: ["merge", "hold"],
+    at: ago(5 + i),
+    atLocal: "03:25",
+    token: `tok-${i}`,
+  };
+}
+
+function board(asks: number, degraded = false) {
+  const tree = Array.from({ length: 8 }, (_, i) => ticket(i));
+  const cards = Array.from({ length: asks }, (_, i) => ask(i));
+  const base = boardState(cards);
+  return {
+    ...base,
+    tree,
+    counts: { cards: asks, tickets: tree.length, running: 4, settled: 0, newIssues: 0 },
+    service: degraded ? { ...base.service, t3: { connected: false, lastError: "connection refused" } } : base.service,
+  };
+}
+
+async function openLive(page: Page, width: number, height: number, state: ReturnType<typeof board>) {
+  await page.setViewportSize({ width, height });
+  violations = await watchCsp(page);
+  const emit = await liveStream(page, state);
+  await serveBoard(page, state);
+  await serveLayouts(page, new FakeLayouts());
+  await page.goto("./");
+  await expect(pane(page, "needs")).toBeVisible();
+  let rev = 1;
+  return (next: ReturnType<typeof board>) => emit({ ...next, rev: (rev += 1) });
+}
+
+type Clip = { pane: string; what: string; top: number; bottom: number; viewTop: number; viewBottom: number };
+
+async function clipped(page: Page, panes: readonly string[]): Promise<Clip[]> {
+  return page.evaluate((ids) => {
+    const out: Clip[] = [];
+    const within = (id: string, what: string, el: Element, view: DOMRect) => {
+      const r = el.getBoundingClientRect();
+      if (r.top < view.top - 0.5 || r.bottom > view.bottom + 0.5) out.push({ pane: id, what, top: r.top, bottom: r.bottom, viewTop: view.top, viewBottom: view.bottom });
+    };
+    for (const id of ids) {
+      const body = document.querySelector<HTMLElement>(`[data-pane="${id}"] .pane-body`);
+      if (!body) {
+        out.push({ pane: id, what: "pane", top: 0, bottom: 0, viewTop: 0, viewBottom: 0 });
+        continue;
+      }
+      const view = body.getBoundingClientRect();
+      const visible = (el: HTMLElement) => el.offsetParent !== null;
+      const rows = [...body.querySelectorAll<HTMLElement>("[data-fit-row]")].filter(visible);
+      const first = rows.find((r) => r.dataset.fitRow !== "head") ?? rows[0] ?? body.querySelector(".all-clear, .nc-none");
+      if (!first) out.push({ pane: id, what: "no first row", top: 0, bottom: 0, viewTop: view.top, viewBottom: view.bottom });
+      else within(id, "first row", first, view);
+      if (id !== "needs") continue;
+      const tiles = [...body.querySelectorAll<HTMLElement>(".nc-list > .nc-item")].filter(visible);
+      const top = Math.min(...tiles.map((t) => t.getBoundingClientRect().top));
+      const shown = tiles.length <= 2 ? tiles : tiles.filter((t) => Math.abs(t.getBoundingClientRect().top - top) < 1);
+      for (const t of shown) {
+        const target = t.querySelector(".nc-target");
+        if (target) within(id, `target of ${t.dataset.key}`, target, view);
+      }
+    }
+    return out;
+  }, panes);
+}
+
+async function blur(page: Page) {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(0, 0);
+}
+
+const DESKTOP: readonly [number, number][] = [
+  [1280, 800],
+  [1440, 900],
+  [1920, 1080],
+];
+const DOCK = ["needs", "initiatives", "issues", "prs"] as const;
+
+test.describe("the default Overview at desktop sizes", () => {
+  test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
+
+  for (const [width, height] of DESKTOP) {
+    test(`shows every pane's first row and every ask's target at ${width} by ${height} for 0, 1, 2 and 7 asks`, async ({ page }) => {
+      const emit = await openLive(page, width, height, board(0));
+      await blur(page);
+      await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+      await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+      for (const count of [1, 2, 7]) {
+        await emit(board(count));
+        await expect(pane(page, "needs").locator("article.nc")).toHaveCount(Math.min(count, 4));
+        await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+      }
+    });
+
+    test(`keeps the first rows in view at ${width} by ${height} with T3 down`, async ({ page }) => {
+      await openLive(page, width, height, board(2, true));
+      await blur(page);
+      await expect(pane(page, "initiatives").getByText("T3 is not connected", { exact: false })).toBeVisible();
+      await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+    });
+
+    test(`keeps the first rows in view at ${width} by ${height} under a search`, async ({ page }) => {
+      await openLive(page, width, height, board(7));
+      await page.getByRole("searchbox", { name: "Search the board" }).fill("gizmo");
+      await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+      await blur(page);
+      await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+      await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
+      await expect(pane(page, "issues").getByText("No open tickets match the filter.")).toBeVisible();
+      await blur(page);
+      await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+    });
+  }
+});
+
+test.describe("the Overview on a phone", () => {
+  test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  const TABS: Record<(typeof DOCK)[number], string> = { needs: "Needs you", initiatives: "Initiatives", issues: "Issues in progress", prs: "PRs in progress" };
+
+  for (const count of [0, 1, 2, 7]) {
+    test(`shows each pane's first row and the first ask's target at 390 by 844 with ${count} asks`, async ({ page }) => {
+      await openLive(page, 390, 844, board(count, count === 7));
+      for (const id of DOCK) {
+        await page.getByRole("tab", { name: new RegExp(`^${TABS[id]}`) }).click();
+        await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", id);
+        const view = await page.evaluate(() => ({ top: 0, bottom: window.innerHeight }));
+        const rows = await page.evaluate((pid) => {
+          const body = document.querySelector<HTMLElement>(`[data-pane="${pid}"]`);
+          const visible = [...(body?.querySelectorAll<HTMLElement>("[data-fit-row]") ?? [])].filter((el) => el.offsetParent !== null);
+          const first = visible.find((r) => r.dataset.fitRow !== "head") ?? visible[0] ?? body?.querySelector(".all-clear, .nc-none");
+          const target = pid === "needs" ? body?.querySelector(".nc-list > .nc-item .nc-target") : null;
+          return [first, target].filter((el): el is HTMLElement => !!el).map((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+        }, id);
+        expect(rows.length).toBeGreaterThan(0);
+        for (const r of rows) {
+          expect(r.top).toBeGreaterThanOrEqual(view.top - 0.5);
+          expect(r.bottom).toBeLessThanOrEqual(view.bottom + 0.5);
+        }
+      }
+    });
+  }
+});
