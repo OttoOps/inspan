@@ -1530,7 +1530,7 @@ test("centres the done notice through the phone layout's widths and sets it righ
 });
 
 test("keeps every stacked done notice's dismiss button reachable on a short screen", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 400 });
+  await page.setViewportSize({ width: 390, height: 300 });
   await serveQuick(page, gateCards(3));
   for (const id of ["c0", "c1", "c2"]) await card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
   const toast = page.locator(".nc-toast");
@@ -1558,7 +1558,7 @@ test("moves a done notice below the phone tabs when Dispatch comes back", async 
 });
 
 test("shows a new done notice at the top of a scrolled stack, keeps a focused one in view, and keeps the scroll when one goes", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 400 });
+  await page.setViewportSize({ width: 390, height: 300 });
   await serveQuick(page, gateCards(6));
   await showAll(page);
   const toast = page.locator(".nc-toast");

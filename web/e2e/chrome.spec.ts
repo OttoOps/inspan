@@ -230,7 +230,7 @@ test("the capacity line names both budgets and opens its details from the keyboa
   await expect(cap.locator(".dot")).toHaveAttribute("data-tone", "warn");
   expect(await cap.locator(".dot").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("2px");
   await expect(cap.locator(".t-full")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Waiting: 2 on a person" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Waiting: 2 on a person" })).toBeVisible({ visible: !isMobile });
   await expect(page.locator(".tele")).not.toContainText("merged");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
@@ -240,6 +240,7 @@ test("the capacity line names both budgets and opens its details from the keyboa
   await expect(details).toBeVisible();
   await expect(cap).toHaveAttribute("aria-expanded", "true");
   await expect(details.locator(".cap-row", { hasText: "Ticket cap" })).toHaveText(/2 of 2 open tickets, 0 free/);
+  await expect(details.locator(".cap-row", { hasText: "Waiting" })).toHaveText(/2 on a person/);
   await expect(details.locator(".cap-row", { hasText: "Launch pool" })).toHaveText(/1 ready, 1 limited, 1 at reserve, 1 disabled/);
   const b = await box(details);
   const vw = page.viewportSize()!.width;
@@ -476,4 +477,117 @@ test.describe("top bar menu", () => {
       expect(await button.evaluate((el) => el.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_PRECEDING)).toBeTruthy();
     });
   }
+});
+
+test.describe("phone header", () => {
+  test.skip(({ isMobile }) => !isMobile, "the phone header runs at phone widths");
+
+  async function headerFits(page: Page) {
+    const width = page.viewportSize()!.width;
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    for (const part of [page.locator("header.top"), page.locator(".tele")]) {
+      expect(await part.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      for (const c of await part.locator("button:visible").all()) {
+        const b = await box(c);
+        expect(b.x).toBeGreaterThanOrEqual(0);
+        expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
+      }
+    }
+  }
+
+  for (const width of [320, 390, 430]) {
+    test(`keeps a connection problem and the status in a short header at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await open(page);
+      const problem = page.locator(".tele .conn-short");
+      await expect(problem).toHaveText("Offline, reconnecting");
+      await expect(problem).toBeVisible();
+      await expect(page.locator(".tele .stale")).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Capacity:/ })).toBeVisible();
+      await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeHidden();
+      await headerFits(page);
+      const bar = await box(page.getByRole("tablist", { name: "Board sections" }));
+      expect(bar.y).toBeLessThan(width === 320 ? 260 : 220);
+    });
+  }
+
+  test("folds search and filters behind one button and keeps an active search or filter in view", async ({ page }) => {
+    await open(page);
+    const search = page.getByRole("searchbox", { name: "Search the board" });
+    const toggle = page.getByRole("button", { name: /^Search and filters/ });
+    const kind = page.getByRole("button", { name: /^Card kind filter/ });
+    await expect(search).toBeHidden();
+    await expect(kind).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const t = await box(toggle);
+    expect(t.width).toBeGreaterThanOrEqual(40);
+    expect(t.height).toBeGreaterThanOrEqual(36);
+
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(search).toBeFocused();
+    await expect(kind).toBeVisible();
+    await headerFits(page);
+    await search.fill("widgets#10");
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(search).toBeVisible();
+    await expect(search).toHaveValue("widgets#10");
+    await expect(kind).toBeHidden();
+    await search.fill("");
+    await expect(search).toBeVisible();
+    await expect(search).toBeFocused();
+    await search.fill("widgets#10");
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await search.blur();
+    await expect(search).toBeHidden();
+
+    await toggle.tap();
+    await kind.tap();
+    await page.getByRole("group", { name: "Card kind filter" }).getByRole("checkbox").first().check();
+    await toggle.tap();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("group", { name: "Card kind filter" })).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Card kind filter, 1 selected/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Clear filters/ })).toBeVisible();
+    await expect(toggle).toHaveAccessibleName("Search and filters, 1 on");
+    await headerFits(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await headerFits(page);
+    const sections = page.getByRole("tablist", { name: "Board sections" });
+    expect(await sections.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(sections.getByRole("tab", { name: /^Needs you, \d+ of \d+$/ })).toBeVisible();
+    await page.getByRole("button", { name: /^Clear filters/ }).tap();
+    await expect(page.getByRole("button", { name: /^Card kind filter/ })).toBeHidden();
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAccessibleName("Search and filters");
+  });
+
+  test("opens the search from the slash key on a phone", async ({ page }) => {
+    await open(page);
+    await page.locator("main").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("/");
+    await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeFocused();
+  });
+
+  test("names the views in full words with nothing clipped from 320 to 430 px", async ({ page }) => {
+    for (const width of [320, 390, 430]) {
+      await page.setViewportSize({ width, height: 800 });
+      if (width === 320) await open(page);
+      const tabs = page.getByRole("tablist", { name: "Board views" }).getByRole("tab");
+      await expect(tabs).toHaveCount(4);
+      for (const tab of await tabs.all()) {
+        await expect(tab.locator(".vtab-t")).toBeVisible();
+        expect(await tab.locator(".vtab-t").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        const b = await box(tab);
+        expect(b.x + b.width).toBeLessThanOrEqual(width + 0.5);
+        expect(b.height).toBeGreaterThanOrEqual(40);
+      }
+      await expect(tabs.first()).toContainText("Dispatch");
+      await expect(tabs.nth(1)).toContainText("New issues");
+      await headerFits(page);
+    }
+  });
 });

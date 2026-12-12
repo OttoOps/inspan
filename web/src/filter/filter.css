@@ -113,3 +113,12 @@
   .fb-opt { min-height: 40px; }
   .fb-miss { justify-content: flex-start; }
 }
+
+.fb-toggle { display: none; }
+.fb-toggle .fb-search-ico { position: static; color: currentColor; }
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) and (max-width: 1120px) {
+  .fb-toggle { display: inline-flex; justify-content: center; flex: none; min-width: 40px; height: 36px; border-color: var(--border); color: var(--fg); }
+  .fbar:not([data-open]) .fb-facet:not(:has(> .fb-btn[data-on])) { display: none; }
+  .fbar:not([data-open]) .fb-facets:not(:has(.fb-btn[data-on])) { display: none; }
+  .fbar:not([data-open]):not([data-typed]) .fb-search:not(:focus-within) { display: none; }
+}

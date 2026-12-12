@@ -20,7 +20,7 @@ function ticket(n: number) {
   return { thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "running", done: false, workers: [], upAt: ago(10), lastProgressAt: ago(10) };
 }
 
-test("holds new cards while the pointer rests on Needs you and keeps a line for one that resolved", async ({ page }) => {
+test("holds new cards while the pointer rests on Needs you and keeps a line for one that resolved", async ({ page, isMobile }) => {
   const [c0, c1, c2] = gateCards(3);
   const first = { ...boardState([c0, c1]), tree: [ticket(10), ticket(11)] };
   const emit = await liveStream(page, first);
@@ -31,7 +31,8 @@ test("holds new cards while the pointer rests on Needs you and keeps a line for 
   await needs.locator('article[data-card="c0"] .nc-top').hover();
   const blocker = { ...(c2 as object), kind: "blocker", text: "CI is red" };
   await emit({ ...first, rev: 2, cards: [c0, blocker] });
-  await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
+  if (isMobile) await expect(page.getByRole("tab", { name: /^Needs you, 2, 1 new - 1 blocker waiting/ })).toBeVisible();
+  else await expect(needs.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeVisible();
   await expect(needs.locator('article[data-card="c2"]')).toHaveCount(0);
   await expect(needs.locator(".nc-gone")).toHaveText("c1 resolved");
   await page.mouse.move(0, 0);

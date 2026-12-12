@@ -35,6 +35,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
   {
     id: "issues",
     title: "Issues in progress",
+    short: "Issues",
     icon: "issues",
     constraints: { minimumWidth: 160, minimumHeight: 120 },
     Body: IssuesInProgress,
@@ -43,6 +44,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
   {
     id: "prs",
     title: "PRs in progress",
+    short: "PRs",
     icon: "prs",
     constraints: { minimumWidth: 160, minimumHeight: 120 },
     Body: PrsInProgress,

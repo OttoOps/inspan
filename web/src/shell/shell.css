@@ -293,6 +293,40 @@ a.hbtn { text-decoration: none; }
   .main > .notice { margin: 14px; }
 }
 
+@media (max-width: 720px), (max-height: 500px) and (pointer: coarse) and (max-width: 1120px) {
+  .top:has(.views) > .brand, .top:has(.views) > .tools { min-height: 48px; }
+  .tools { padding-block: 2px; }
+  .views { flex-wrap: wrap; }
+  .vtab { flex: 1 0 auto; min-width: auto; height: 40px; padding: 0 4px; gap: 4px; }
+  .vtab > .ico { display: none; }
+  .vtab-t { min-width: auto; overflow: visible; }
+  .vtab-n { padding: 0 4px; font-size: 10.5px; }
+  .tele { flex-wrap: wrap; min-height: 0; padding: 2px 12px; gap: 0 var(--sp-sm); }
+  .t-group { flex: 1 1 0; gap: 0 4px; }
+  .t-group > .t-wait { display: none; }
+  .t-btn { min-height: 36px; padding: 0 5px; gap: 5px; }
+  .t-slots .num { white-space: normal; }
+  .tele .conn:is([data-tone="ok"], [data-tone="info"]) .conn-facts, .app[data-offline] .tele .conn .conn-facts { display: none; }
+  .tele .conn-facts { white-space: normal; overflow-wrap: anywhere; }
+  .t-full > .t-long { display: inline; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .conn[data-tone="ok"] .conn-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tele .t-end { flex: 0 0 auto; margin-left: auto; }
+  .tele .t-end:has(.fbar:is([data-open], [data-typed]), .fb-btn[data-on], .fb-new, .fb-miss) { flex: 1 1 100%; margin-left: 0; padding-bottom: 4px; }
+  .tele .fbar { flex: 1 1 auto; margin-left: 0; justify-content: flex-end; }
+  .tele .t-end:has(.fbar:is([data-open], [data-typed]), .fb-btn[data-on], .fb-new, .fb-miss) .fbar { justify-content: flex-start; }
+}
+@media (max-width: 479px) {
+  .route-btn .rm > :is(.route-label, .route-note) { display: none; }
+}
+@media (max-width: 359px) {
+  .views { gap: 0; }
+  .vtab { padding: 0 3px; gap: 3px; }
+}
+@media (max-height: 500px) and (pointer: coarse) and (max-width: 1120px) and (orientation: landscape) {
+  .views { order: 0; flex: 0 1 auto; margin: 0; padding: 0; border-top: 0; }
+  .vtab { height: auto; min-height: 40px; padding: 0 10px; }
+}
+
 .skips { position: absolute; top: 0; left: 0; z-index: 90; }
 .skip {
   position: absolute; top: 6px; left: 6px; white-space: nowrap;

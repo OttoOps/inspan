@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -245,6 +245,7 @@ test("keeps the filter controls and the context menu inside the viewport with ev
   const contexts = [{ id: "c-all", name, spec: { projects: [long], statuses: ["external"], kinds: ["escalate"] }, createdAt: "", updatedAt: "" }];
   const width = isMobile ? 390 : 1181;
   await openLive(page, width, isMobile ? 844 : 800, { ...state, contexts } as typeof state);
+  await openFilters(page);
   const ctx = page.getByRole("button", { name: /^Context:/ });
   await ctx.click();
   await page.getByRole("group", { name: "Contexts" }).getByRole("button", { name }).click();

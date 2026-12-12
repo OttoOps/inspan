@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -243,7 +243,7 @@ test("sends a dictated card reply when a filter hides its card mid-dictation", a
   const { answers, tile } = await replyBoard(page);
   await tile.getByRole("button", { name: "Dictate a reply to c0 widgets#10", exact: true }).click();
   await expect(tile.getByRole("group", { name: "Dictation" })).toContainText("merge it");
-  await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
+  await (await searchBox(page)).fill("zzzqqq");
   const held = pane(page, "needs").locator("article.nc");
   await expect(held).toHaveCount(1);
   await expect(held).not.toHaveAttribute("data-stale");

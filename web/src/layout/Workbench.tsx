@@ -37,8 +37,9 @@ export interface WorkbenchProps {
 }
 
 export function Workbench(props: WorkbenchProps) {
+  const [rail, setRail] = useState(false);
   if (props.bucket === "phone") return <PhoneTabs panes={props.panes} />;
-  return <DockBench key={props.bucket} {...props} />;
+  return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} />;
 }
 
 function Tab(props: IDockviewPanelHeaderProps) {
@@ -198,14 +199,18 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
   };
 }
 
-function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage }: WorkbenchProps) {
+interface DockBenchProps extends WorkbenchProps {
+  rail: boolean;
+  setRail: (update: (rail: boolean) => boolean) => void;
+}
+
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, rail, setRail }: DockBenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
   const dock = useRef<HTMLDivElement>(null);
   const [api, setApi] = useState<DockviewApi | null>(null);
-  const [rail, setRail] = useState(false);
-  const toggleRail = useCallback(() => setRail((r) => !r), []);
+  const toggleRail = useCallback(() => setRail((r) => !r), [setRail]);
   const layout = useLayoutStore({ panes, base, builtins: presets, bucket, storage, controller });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;

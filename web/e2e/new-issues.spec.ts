@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, liveStream, openFilters, pane, serveBoard, watchCsp } from "./board";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -308,6 +308,7 @@ test("search finds an issue by its full owner/repo#N ref or its URL", async ({ p
 
 test("the Project picker offers repos seen only in New issues, open or dismissed", async ({ page }) => {
   await openIssues(page);
+  await openFilters(page);
   await page.getByRole("button", { name: "Project filter" }).click();
   const pop = page.getByRole("group", { name: "Project filter" });
   await expect(pop.getByRole("checkbox", { name: "acme/gizmo" })).toBeVisible();

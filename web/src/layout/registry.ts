@@ -21,6 +21,7 @@ export interface PaneConstraints {
 export interface PaneSpec {
   id: string;
   title: string;
+  short?: string;
   icon: IconName;
   constraints: PaneConstraints;
   Body: ComponentType;

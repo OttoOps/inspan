@@ -363,3 +363,13 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-open { cursor: pointer; }
 .nc[data-inspected] { background: var(--surface-hover); }
 
+
+.phone-pane .nc-hold { gap: 8px; }
+.phone-pane .nc-list { gap: 10px; }
+.phone-pane .nc-strip { display: none; }
+.phone-pane .nc { padding: 10px 12px 6px; gap: 4px; }
+.phone-pane :is(.nc-title, .nc-q) { min-block-size: 0; }
+.phone-pane .nc-q:empty { display: none; }
+@media (pointer: coarse) {
+  .phone-pane .nc-btn.nc-answer { min-height: 44px; }
+}

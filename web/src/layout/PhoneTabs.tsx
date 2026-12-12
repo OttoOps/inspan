@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEven
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import type { PaneSpec } from "./registry";
+import { usePaneNews } from "../panes/paneNews";
 
 function PhoneTab({
   spec,
@@ -15,25 +16,32 @@ function PhoneTab({
   onKey: (e: KeyboardEvent<HTMLButtonElement>) => void;
 }) {
   const summary = spec.useSummary();
+  const count = summary.count === null ? "" : String(summary.count);
+  const lead = count.split("/")[0] ?? "";
+  const shown = Number(lead) > 99 ? "99+" : lead;
+  const news = usePaneNews(spec.id);
+  const name = count && count !== "0" ? `${spec.title}, ${count.replace("/", " of ")}` : spec.title;
   return (
     <button
       type="button"
       role="tab"
+      aria-label={news ? `${name}, ${news.label}${selected ? ", select to show" : ""}` : name}
       id={`phone-tab-${spec.id}`}
       className="phone-tab"
       aria-selected={selected}
       aria-controls={`phone-panel-${spec.id}`}
       tabIndex={selected ? 0 : -1}
-      onClick={onSelect}
+      onClick={selected && news ? news.show : onSelect}
       onKeyDown={onKey}
     >
       <Icon name={spec.icon} />
-      <span className="phone-tab-label">{spec.title}</span>
-      {summary.count !== null ? (
+      <span className="phone-tab-label">{spec.short ?? spec.title}</span>
+      {shown && shown !== "0" ? (
         <span className="side-count num" data-urgency={summary.urgency ?? undefined}>
-          {summary.count}
+          {shown}
         </span>
       ) : null}
+      {news ? <span className="phone-tab-news" data-urgent={news.urgent ? "" : undefined} aria-hidden="true" /> : null}
     </button>
   );
 }

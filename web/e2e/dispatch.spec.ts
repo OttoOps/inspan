@@ -1,5 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, fits, fromMenu, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { boardState, contrast, fits, fromMenu, holdStream, liveStream, pane, pickLayout, searchBox, serveBoard, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -80,12 +80,125 @@ function dispatch() {
   return { ...boardState(cards), tree, counts: { cards: 1, tickets: tree.length, running: 1, settled: 0, newIssues: 0 } };
 }
 
-async function open(page: Page) {
-  const state = dispatch();
+async function open(page: Page, state: object = dispatch()): Promise<Request[]> {
+  const posts: Request[] = [];
   await serveBoard(page, state);
   await holdStream(page, state);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+    posts.push(route.request());
+    await route.fulfill({ status: 200, json: { ok: true } });
+  });
   await page.goto("./");
+  return posts;
 }
+
+const longReply = "make the task files an input instead, rerun every suite against them, post each suite's coverage and timing diff on the pull request, then ask for the merge again";
+
+function phoneBoard(extra: object[] = []) {
+  const state = dispatch();
+  const blocker = {
+    ...state.cards[0]!,
+    id: "c2",
+    kind: "blocker",
+    label: "gizmo#30",
+    ticket: "th-gizmo-30",
+    text: `Reply "approve" or "${longReply}".`,
+    handle: "m2",
+    options: ["approve", longReply],
+    token: "tok-2",
+  };
+  const cards = [blocker, ...state.cards, ...extra];
+  return { ...state, cards, counts: { ...state.counts, cards: cards.length } };
+}
+
+function busyBoard() {
+  const base = dispatch().cards[0]!;
+  return phoneBoard(
+    Array.from({ length: 150 }, (_, i) => ({ ...base, id: `x${i}`, label: `widgets#${200 + i}`, ticket: `th-x${i}`, handle: `mx${i}`, token: `tok-x${i}` })),
+  );
+}
+
+async function sectionsFit(page: Page) {
+  await tabsFit(page);
+  await noSideScroll(page);
+  const bar = page.getByRole("tablist", { name: "Board sections" });
+  expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+}
+
+function countedBoard() {
+  const base = phoneBoard();
+  const extra = Array.from({ length: 3 }, (_, i) => ({ ...base.cards[1]!, id: `k${i}`, label: `widgets#${60 + i}`, ticket: `th-k${i}`, handle: `mk${i}`, token: `tok-k${i}` }));
+  const done = Array.from({ length: 8 }, (_, i) => ticket("ledger", 70 + i, { done: true, status: "closed" }));
+  const fresh = Array.from({ length: 12 }, (_, i) => ({
+    id: `n${i}`,
+    url: `https://github.com/acme/widgets/issues/${100 + i}`,
+    repo: "acme/widgets",
+    number: 100 + i,
+    label: `widgets#${100 + i}`,
+    title: `widgets issue ${100 + i}`,
+    note: null,
+    thread: "th-a",
+    threadLink: null,
+    threadTitle: "Fix flaky sync",
+    at: ago(5),
+    atLocal: "10:00 MST",
+    dismissed: false,
+    dismissedAt: null,
+    dismissedAtLocal: null,
+    restoredAt: null,
+    coveredBy: [],
+  }));
+  return { ...base, cards: [...base.cards, ...extra], tree: [...base.tree, ...done], newIssues: fresh };
+}
+
+async function viewsWhole(page: Page) {
+  for (const t of await page.getByRole("tablist", { name: "Board views" }).getByRole("tab").all()) {
+    const n = t.locator(".vtab-n");
+    if (!(await n.count())) continue;
+    expect((await box(t.locator(".vtab-t"))).x + (await box(t.locator(".vtab-t"))).width, `${await t.textContent()} label clear of its count`).toBeLessThanOrEqual((await box(n)).x + 0.5);
+  }
+}
+
+async function noSideScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+async function box(l: Locator) {
+  const b = await l.boundingBox();
+  if (!b) throw new Error("not laid out");
+  return b;
+}
+
+async function tabsFit(page: Page) {
+  const width = page.viewportSize()!.width;
+  for (const list of ["Board views", "Board sections"]) {
+    const tabs = page.getByRole("tablist", { name: list }).getByRole("tab");
+    await expect(tabs).toHaveCount(4);
+    for (const t of await tabs.all()) {
+      const b = await box(t);
+      expect(b.x, `${list} tab left`).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width, `${list} tab right`).toBeLessThanOrEqual(width + 0.5);
+      expect(b.height, `${list} tab height`).toBeGreaterThanOrEqual(40);
+      expect(await t.locator(".vtab-t, .phone-tab-label").evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${await t.textContent()} label whole`).toBe(true);
+    }
+  }
+}
+
+async function answersInView(page: Page, tile: Locator) {
+  const height = page.viewportSize()!.height;
+  const answers = tile.locator(".nc-answer");
+  await expect(answers.first()).toBeVisible();
+  const t = await box(tile);
+  for (const a of await answers.all()) {
+    const b = await box(a);
+    expect(b.y, "answer top").toBeGreaterThanOrEqual(0);
+    expect(b.y + b.height, "answer bottom").toBeLessThanOrEqual(height + 0.5);
+    expect(b.x + b.width, "answer inside its tile").toBeLessThanOrEqual(t.x + t.width + 0.5);
+    expect(b.height, "answer target").toBeGreaterThanOrEqual(40);
+  }
+}
+
+const firstTile = (page: Page) => pane(page, "needs").locator("article.nc").first();
 
 test.describe("desktop", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
@@ -285,6 +398,42 @@ test.describe("desktop", () => {
     await expect(hd).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
   });
 
+  test("restores the desktop preset, sidebar and text labels after a phone-width round trip", async ({ page }) => {
+    await open(page);
+    await pickLayout(page, "workspace");
+    await fromMenu(page, "Show text labels");
+    await fromMenu(page, "Edit layout");
+    await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+    await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Done" }).click();
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    const boxes = () =>
+      page.evaluate(() =>
+        ["needs", "initiatives", "issues", "prs"].map((id) => {
+          const r = document.querySelector(`[data-pane="${id}"]`)?.getBoundingClientRect();
+          return r ? [id, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)] : [id];
+        }),
+      );
+    await expect.poll(async () => {
+      const [, x = 0, , width = 0] = (await boxes()).at(-1) as number[];
+      return x + width;
+    }).toBeGreaterThan(1370);
+    const before = await boxes();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
+    await page.getByRole("tab", { name: /^Initiatives/ }).click();
+    await noSideScroll(page);
+
+    await page.setViewportSize({ width: 1400, height: 1000 });
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-layout", "workspace");
+    await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
+    const near = (got: (string | number)[][]) => got.every((row, i) => row.length === before[i]!.length && row.every((v, j) => (typeof v === "number" ? Math.abs(v - Number(before[i]![j])) <= 2 : v === before[i]![j])));
+    await expect.poll(async () => near(await boxes())).toBe(true);
+  });
+
   test("keeps the gate summary clear of the pane controls in a narrow slot", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");
@@ -298,6 +447,472 @@ test.describe("desktop", () => {
 
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
+
+  test("starts the first decision under 200 px at 390 by 844 with every answer in view", async ({ page }) => {
+    await open(page, phoneBoard());
+    const tile = firstTile(page);
+    await expect(tile).toHaveAttribute("data-card", "c2");
+    const t = await box(tile);
+    expect(t.y).toBeLessThan(200);
+    await answersInView(page, tile);
+    await answersInView(page, pane(page, "needs").locator("article.nc").nth(1));
+    await tabsFit(page);
+    await noSideScroll(page);
+  });
+
+  for (const [width, height] of [
+    [320, 640],
+    [390, 844],
+    [430, 932],
+  ] as const) {
+    test(`reaches every Dispatch section in one tap at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, phoneBoard());
+      expect((await box(firstTile(page))).y).toBeLessThan(200);
+      await answersInView(page, firstTile(page));
+      await tabsFit(page);
+      await noSideScroll(page);
+      for (const [name, id] of [
+        [/^Initiatives/, "initiatives"],
+        [/^Issues in progress/, "issues"],
+        [/^PRs in progress/, "prs"],
+        [/^Needs you/, "needs"],
+      ] as const) {
+        await page.getByRole("tab", { name }).tap();
+        await expect(page.locator("[role=tabpanel][data-pane]:visible")).toHaveAttribute("data-pane", id);
+        await noSideScroll(page);
+      }
+      const bar = await box(page.getByRole("tablist", { name: "Board sections" }));
+      expect(bar.x + bar.width).toBeLessThanOrEqual(width + 0.5);
+      expect(await page.getByRole("tablist", { name: "Board sections" }).evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    });
+  }
+
+  test("keeps the tab rows and the first decision in view in landscape", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await open(page, phoneBoard());
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+    await expect(page.locator(".dv-dockview")).toHaveCount(0);
+    const top = await box(page.locator("header.top"));
+    const views = await box(page.getByRole("tablist", { name: "Board views" }));
+    expect(views.y + views.height).toBeLessThanOrEqual(top.y + top.height + 0.5);
+    expect(top.height).toBeLessThanOrEqual(56);
+    await answersInView(page, firstTile(page));
+    await tabsFit(page);
+    await noSideScroll(page);
+  });
+
+  test("keeps the first decision under 200 px when a full, pooled board goes offline", async ({ page }) => {
+    const state = {
+      ...phoneBoard(),
+      routing: {
+        mode: "pool",
+        pool: "claude",
+        strategy: "weighted",
+        shareBasis: "picks",
+        picks: 12,
+        window: "24h",
+        error: null,
+        runningError: null,
+        members: [
+          { instanceId: "claude-b", status: "ready", share: 0.5, reason: "", running: 2 },
+          { instanceId: "claude-a", status: "limited", share: 0.5, reason: "limited until 21:00", running: 0, limitedUntilLocal: "21:00 UTC", limitReason: "5h window" },
+        ],
+      },
+      capacity: {
+        slotsUsed: 2,
+        slotsCap: 2,
+        slotsFree: 0,
+        activeWorkUsed: 4,
+        activeWorkCap: 4,
+        activeWorkFree: 0,
+        activeRunningWorkers: 4,
+        waitingPersonOpenTickets: 2,
+        waitingPersonLaunchOffers: 1,
+      },
+    };
+    await serveBoard(page, state);
+    await page.goto("./");
+    await expect(page.locator(".tele .conn-short")).toHaveText("Offline, reconnecting");
+    await expect(page.locator(".tele .stale")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Capacity:/ })).toContainText("full");
+    expect((await box(firstTile(page))).y).toBeLessThan(200);
+    await answersInView(page, firstTile(page));
+    await noSideScroll(page);
+  });
+
+  test("keeps three-digit counts and their totals on section tabs that fit at 320 px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, busyBoard());
+    const needs = page.getByRole("tab", { name: "Needs you, 152" });
+    await expect(needs).toBeVisible();
+    await expect(needs.locator(".side-count")).toHaveText("99+");
+    await sectionsFit(page);
+    await (await searchBox(page)).fill("nothing matches this search");
+    await expect(page.getByRole("tab", { name: "Needs you, 0 of 152" })).toBeVisible();
+    await sectionsFit(page);
+  });
+
+  test("keeps view labels clear of their counts with several views counted at 320 px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await open(page, countedBoard());
+    await expect(page.getByRole("tab", { name: /^New issues, 12 / })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^Activity & Settled, 8 / })).toBeVisible();
+    await viewsWhole(page);
+    await sectionsFit(page);
+  });
+
+  for (const [width, height] of [
+    [568, 320],
+    [667, 375],
+  ] as const) {
+    test(`keeps the view tabs on the top row sideways at ${width} by ${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, phoneBoard());
+      await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
+      const top = await box(page.locator("header.top"));
+      const views = await box(page.getByRole("tablist", { name: "Board views" }));
+      expect(views.y + views.height).toBeLessThanOrEqual(top.y + top.height + 0.5);
+      expect(top.height).toBeLessThanOrEqual(56);
+      await tabsFit(page);
+      await noSideScroll(page);
+    });
+  }
+
+  test("gives a short touch screen wider than a tablet the desktop board and header", async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 420 });
+    await open(page, phoneBoard());
+    await expect(page.locator(".dv-dockview")).toHaveCount(1);
+    await expect(page.getByRole("tablist", { name: "Board sections" })).toHaveCount(0);
+    await expect(page.getByRole("searchbox", { name: "Search the board" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Search and filters/ })).toBeHidden();
+  });
+
+  for (const [width, height, scrolled] of [
+    [390, 844, false],
+    [320, 640, false],
+    [320, 640, true],
+  ] as const) {
+    test(`marks a held arrival on the Needs you tab without moving the cards at ${width} by ${height}${scrolled ? ", scrolled" : ""}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const base = dispatch().cards[0]!;
+      const state = scrolled ? phoneBoard(Array.from({ length: 6 }, (_, i) => ({ ...base, id: `s${i}`, label: `widgets#${40 + i}`, ticket: `th-s${i}`, handle: `ms${i}`, token: `tok-s${i}` }))) : phoneBoard();
+      const emit = await liveStream(page, state);
+      await serveBoard(page, state);
+      await page.goto("./");
+      const needs = pane(page, "needs");
+      await expect(needs.locator("article.nc").first()).toBeVisible();
+      if (scrolled) await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 300));
+      const answers = needs.locator(".nc-answer:visible");
+      const target = answers.nth(scrolled ? 4 : 0);
+      await target.focus();
+      const boxes = async () => Promise.all((await answers.all()).map((a) => a.boundingBox()));
+      const before = await boxes();
+      const blocker = { ...base, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [] };
+      await emit({ ...state, rev: 2, cards: [...state.cards, blocker], counts: { ...state.counts, cards: state.cards.length + 1 } });
+      const tab = page.getByRole("tab", { name: `Needs you, ${state.cards.length + 1}, 1 new - 1 blocker waiting, select to show` });
+      await expect(tab).toBeVisible();
+      await expect(tab.locator(".phone-tab-news")).toBeVisible();
+      await expect(needs.locator(".nc-strip")).toBeHidden();
+      await page.waitForTimeout(300);
+      expect(await boxes()).toEqual(before);
+      const t = await box(target);
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest(".nc-answer") !== null, [t.x + t.width / 2, t.y + t.height / 2])).toBe(true);
+      await tabsFit(page);
+      await tab.tap();
+      await expect(needs.locator('article.nc[data-card="c9"]')).toHaveCount(1);
+      await expect(page.getByRole("tab", { name: `Needs you, ${state.cards.length + 1}` })).toBeVisible();
+      await expect(page.locator(".phone-tab-news")).toHaveCount(0);
+      await noSideScroll(page);
+    });
+  }
+
+  test("puts a refused reply on the Needs you tab without moving a held card's answers", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const base = phoneBoard();
+    const state = { ...base, service: { ...base.service, undoSecs: 1 } };
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    const posts: string[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+      posts.push(route.request().url());
+      if (route.request().url().includes("/c1/")) await route.fulfill({ status: 500, json: { error: "worker gone" } });
+      else await route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await needs.getByRole("button", { name: "merge, reply to c1 widgets#13" }).tap();
+    const tile = firstTile(page);
+    const approve = tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" });
+    await approve.focus();
+    const answers = tile.locator(".nc-answer");
+    const boxes = async () => Promise.all((await answers.all()).map((a) => a.boundingBox()));
+    const before = await boxes();
+    const blocker = { ...state.cards[1]!, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [] };
+    await emit({ ...state, rev: 2, cards: [...state.cards, blocker], counts: { ...state.counts, cards: state.cards.length + 1 } });
+    const tab = page.getByRole("tab", { name: /^Needs you, 3, 1 new - 1 blocker waiting, 1 reply not sent, select to show$/ });
+    await expect(tab).toBeVisible({ timeout: 8000 });
+    await expect(tab.locator(".phone-tab-news")).toHaveAttribute("data-urgent", "");
+    expect(posts.some((u) => u.includes("/c1/"))).toBe(true);
+    expect(await boxes()).toEqual(before);
+    const a = await box(approve);
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest(".nc-answer")?.getAttribute("aria-label") ?? null, [a.x + a.width / 2, a.y + a.height / 2])).toBe("approve, reply to c2 gizmo#30");
+  });
+
+  test("keeps 40 px view tabs on a short phone held upright", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 480 });
+    await open(page, countedBoard());
+    await tabsFit(page);
+    await viewsWhole(page);
+    await noSideScroll(page);
+  });
+
+  for (const width of [320, 390]) {
+    test(`keeps both service problems in the Workspace header at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+      await open(page, {
+        ...phoneBoard(),
+        service: { ...boardState([]).service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } },
+      });
+      await expect(page.locator(".tele .conn-short")).toHaveText("T3 not connected");
+      const facts = page.locator(".tele .conn-facts");
+      await expect(facts).toContainText("checks stopped");
+      await expect(facts).toBeVisible();
+      expect(await facts.evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      const f = await box(facts);
+      expect(f.x + f.width).toBeLessThanOrEqual(width + 0.5);
+      await noSideScroll(page);
+    });
+  }
+
+  test("ignores a tap that lands where an answer was just before the header grew", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+    const state = phoneBoard();
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    await page.goto("./");
+    const tile = firstTile(page);
+    const long = tile.getByRole("button", { name: `${longReply}, reply to c2 gizmo#30` });
+    const b = await box(long);
+    await tile.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true });
+    const top = (await box(page.locator(".tele"))).height;
+    await emit({ ...state, rev: 2, service: { ...state.service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } } });
+    await page.waitForFunction((was) => document.querySelector(".tele")!.getBoundingClientRect().height > was + 10, top, { polling: "raf" });
+    const now = await box(tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" }));
+    const y0 = Math.max(b.y, now.y);
+    const y1 = Math.min(b.y + b.height, now.y + now.height);
+    expect(y1 - y0, "the old long-reply spot now holds approve").toBeGreaterThan(4);
+    await page.touchscreen.tap(now.x + now.width / 2, (y0 + y1) / 2);
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await tile.innerText()).not.toContain("Sending");
+    await page.waitForTimeout(500);
+    await long.tap();
+    await expect(page.getByRole("dialog", { name: `Send “${longReply}” to gizmo#30?` })).toBeVisible();
+  });
+
+  test("ignores a tap where an answer was just before the header shrank, scrolled near the end", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+    const base = phoneBoard().cards[0]!;
+    const board = phoneBoard(Array.from({ length: 3 }, (_, i) => ({ ...base, id: `s${i}`, label: `widgets#${40 + i}`, ticket: `th-s${i}`, handle: `ms${i}`, token: `tok-s${i}` })));
+    const bad = { ...board.service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } };
+    const state = { ...board, service: bad };
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    const posts: string[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => {
+      posts.push(route.request().url());
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await expect(needs.locator(".tele, article.nc").first()).toBeVisible();
+    await expect(page.locator(".tele .conn-facts")).toContainText("checks stopped");
+    await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 24));
+    await needs.locator("article.nc").last().dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true });
+    const answers = needs.locator(".nc-answer:visible");
+    const before = await Promise.all((await answers.all()).map(async (a) => ({ label: await a.getAttribute("aria-label"), b: await box(a) })));
+    const top = (await box(page.locator(".tele"))).height;
+    await emit({ ...state, rev: 2, service: board.service });
+    await page.waitForFunction((was) => document.querySelector(".tele")!.getBoundingClientRect().height < was - 10, top, { polling: "raf" });
+    const spots = await page.evaluate(
+      (list) =>
+        list.flatMap(({ label, b }) =>
+          Array.from({ length: Math.floor(b.height / 4) }, (_, i) => {
+            const x = b.x + b.width / 2;
+            const y = b.y + 2 + i * 4;
+            return { x, y, label, now: document.elementFromPoint(x, y)?.closest(".nc-answer")?.getAttribute("aria-label") ?? null };
+          }),
+        ),
+      before,
+    );
+    const spot = spots.find((p) => p.now && p.now !== p.label);
+    expect(spot, "a tap at some answer's old spot now lands on another answer").toBeTruthy();
+    await page.touchscreen.tap(spot!.x, spot!.y);
+    await page.waitForTimeout(300);
+    expect(await needs.innerText()).not.toContain("Sending");
+    expect(posts).toEqual([]);
+  });
+
+  test("keeps Undo working while a header change holds taps on the cards", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+    const state = phoneBoard();
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    const posts: string[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => {
+      posts.push(route.request().url());
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await page.goto("./");
+    const tile = firstTile(page);
+    await tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
+    const undo = tile.getByRole("button", { name: /^Undo/ });
+    await expect(undo).toBeVisible();
+    const top = (await box(page.locator(".tele"))).height;
+    await emit({ ...state, rev: 2, service: { ...state.service, t3: { connected: false, lastError: "token expired" }, watcher: { alive: false, lastPass: "10:00", lastPassAt: null } } });
+    await page.waitForFunction((was) => document.querySelector(".tele")!.getBoundingClientRect().height > was + 10, top, { polling: "raf" });
+    const u = await box(undo);
+    await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
+    await expect(tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" })).toBeVisible();
+    expect(await tile.innerText()).not.toContain("Sending");
+    await page.waitForTimeout(5500);
+    expect(posts).toEqual([]);
+  });
+
+  test("keeps Undo working on a pending card that showing held arrivals just moved", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+    const state = phoneBoard();
+    const emit = await liveStream(page, state);
+    await serveBoard(page, state);
+    const posts: string[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => {
+      posts.push(route.request().url());
+      return route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    const tile = needs.locator('article.nc[data-card="c2"]');
+    await tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" }).tap();
+    const undo = tile.getByRole("button", { name: /^Undo/ });
+    await expect(undo).toBeVisible();
+    const was = await box(undo);
+    const base = dispatch().cards[0]!;
+    const blocker = { ...base, id: "c9", kind: "blocker", label: "ledger#41", ticket: "th-ledger-41", handle: "m9", token: "tok-9", text: "CI is red", options: [], at: new Date(Date.now() - 3_600_000).toISOString() };
+    await emit({ ...state, rev: 2, cards: [blocker, ...state.cards], counts: { ...state.counts, cards: state.cards.length + 1 } });
+    const tab = page.getByRole("tab", { name: /^Needs you, .*select to show$/ });
+    await tab.tap();
+    await expect(needs.locator('article.nc[data-card="c9"]')).toHaveCount(1);
+    await page.waitForFunction((y) => {
+      const b = document.querySelector('article.nc[data-card="c2"] .nc-undo')?.getBoundingClientRect();
+      return !!b && Math.abs(b.y - y) > 10;
+    }, was.y, { polling: "raf" });
+    await page.waitForTimeout(220);
+    const u = await box(undo);
+    await page.touchscreen.tap(u.x + u.width / 2, u.y + u.height / 2);
+    await expect(tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" })).toBeVisible();
+    await page.waitForTimeout(5500);
+    expect(posts).toEqual([]);
+  });
+
+  test("keeps 40 px view tabs when a short landscape header wraps them", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 320 });
+    await open(page, countedBoard());
+    await tabsFit(page);
+    await viewsWhole(page);
+    await noSideScroll(page);
+  });
+
+  test("wraps a long reply inside its tile at 320 px and asks before a tap sends it", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const posts = await open(page, phoneBoard());
+    const tile = firstTile(page);
+    const long = tile.getByRole("button", { name: `${longReply}, reply to c2 gizmo#30` });
+    const short = tile.getByRole("button", { name: "approve, reply to c2 gizmo#30" });
+    await expect(long).toBeVisible();
+    await answersInView(page, tile);
+    await noSideScroll(page);
+
+    await long.tap();
+    const ask = page.getByRole("dialog", { name: `Send “${longReply}” to gizmo#30?` });
+    await expect(ask).toBeVisible();
+    await expect(ask.getByRole("button", { name: "Send" })).toBeFocused();
+    const a = await box(ask);
+    expect(a.x).toBeGreaterThanOrEqual(0);
+    expect(a.x + a.width).toBeLessThanOrEqual(320.5);
+    await ask.getByRole("button", { name: "Cancel" }).tap();
+    await expect(ask).toBeHidden();
+    await expect(long).toBeFocused();
+
+    await short.tap();
+    await expect(tile.getByText("Sending “approve” to gizmo#30")).toBeVisible();
+    await tile.getByRole("button", { name: /^Undo reply/ }).tap();
+    await expect(short).toBeVisible();
+    expect(posts).toEqual([]);
+  });
+
+  test("opens the full message over the phone and returns focus to its button", async ({ page }) => {
+    await page.route(/\/api\/msg\/m2$/, (route) => route.fulfill({ status: 200, json: { body: `Reply "approve" or "${longReply}".`, from: "worker-0" } }));
+    await open(page, phoneBoard());
+    const full = firstTile(page).getByRole("button", { name: /^Full message for / }).or(firstTile(page).getByRole("button", { name: "Open full message" }));
+    await full.first().tap();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    const d = await box(dialog);
+    expect(d.x).toBeGreaterThanOrEqual(0);
+    expect(d.x + d.width).toBeLessThanOrEqual(390.5);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(full.first()).toBeFocused();
+    await noSideScroll(page);
+  });
+
+  test.describe("at 130 percent text size", () => {
+    async function enlarge(page: Page) {
+      const label = page.getByRole("tab", { name: /^Needs you/ }).locator(".phone-tab-label");
+      const before = (await box(label)).width;
+      await page.evaluate(() => {
+        for (const p of ["-webkit-text-size-adjust", "text-size-adjust"]) document.documentElement.style.setProperty(p, "130%", "important");
+      });
+      await expect.poll(async () => (await box(label)).width / before).toBeGreaterThan(1.2);
+    }
+
+    for (const width of [320, 390]) {
+      test(`keeps every view and section one tap away with counted tabs at ${width} px`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 700 });
+        await open(page, countedBoard());
+        await enlarge(page);
+        await tabsFit(page);
+        await viewsWhole(page);
+        await sectionsFit(page);
+        for (const [name, id] of [
+          [/^PRs in progress/, "prs"],
+          [/^Issues in progress/, "issues"],
+          [/^Initiatives/, "initiatives"],
+          [/^Needs you/, "needs"],
+        ] as const) {
+          await page.getByRole("tab", { name }).tap();
+          await expect(page.locator("[role=tabpanel][data-pane]:visible")).toHaveAttribute("data-pane", id);
+        }
+        await answersInView(page, firstTile(page));
+        await noSideScroll(page);
+      });
+    }
+
+    test("keeps a busy board's section tabs on screen", async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 700 });
+      await open(page, busyBoard());
+      await enlarge(page);
+      await sectionsFit(page);
+      await answersInView(page, firstTile(page));
+    });
+  });
 
   test("shows both panes from the tab bar without sideways scroll", async ({ page }) => {
     await open(page);

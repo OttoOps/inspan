@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import type { BoardContext } from "../api/generated/BoardContext";
 import { onForge } from "../forge";
 import { useRevealPane } from "../layout/nav";
@@ -372,8 +373,11 @@ export function FilterBar() {
   const miss = useBoardMiss();
   const reveal = useRevealPane();
   const [open, setOpenState] = useState<Popover>(null);
+  const [expanded, setExpanded] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
+  const searchId = useId();
+  const toggler = useRef<HTMLButtonElement>(null);
   const on = filtering(s.filter);
   const names = activeNames(s.filter);
 
@@ -398,6 +402,7 @@ export function FilterBar() {
     const slash = (e: KeyboardEvent) => {
       if (e.key !== "/" || !singleKey(e)) return;
       e.preventDefault();
+      flushSync(() => setExpanded(true));
       search.current?.focus();
     };
     window.addEventListener("keydown", slash);
@@ -415,7 +420,8 @@ export function FilterBar() {
   const clearAll = () => {
     ctl.pick("", true);
     ctl.announce("Every filter cleared.");
-    search.current?.focus();
+    if (shown || !toggler.current?.getClientRects().length) search.current?.focus();
+    else toggler.current.focus();
   };
 
   const escapeSearch = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -427,10 +433,34 @@ export function FilterBar() {
 
   const urgent = hidden.some(isFail);
   const n = hidden.length;
+  const typed = !!(s.draft || s.filter.q);
+  const shown = expanded || open !== null;
+
+  const toggle = () => {
+    if (shown) {
+      setExpanded(false);
+      setOpenState(null);
+      return;
+    }
+    flushSync(() => setExpanded(true));
+    search.current?.focus();
+  };
 
   return (
-    <div ref={root} className="fbar" role="search" aria-label="Filter the board">
+    <div ref={root} className="fbar" role="search" aria-label="Filter the board" data-open={shown ? "" : undefined} data-typed={typed ? "" : undefined}>
       <div className="fb-ctls">
+        <button
+          ref={toggler}
+          type="button"
+          className="fb-btn fb-toggle"
+          aria-expanded={shown}
+          aria-controls={searchId}
+          aria-label={on ? `Search and filters, ${names.length} on` : "Search and filters"}
+          onClick={toggle}
+        >
+          <SearchIcon />
+          {on ? <span className="fb-n num">{names.length}</span> : null}
+        </button>
         <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
         <span className="fb-facets">
           {FACETS.map((f) => (
@@ -463,6 +493,7 @@ export function FilterBar() {
           <SearchIcon />
           <input
             ref={search}
+            id={searchId}
             type="search"
             className="fb-q"
             placeholder="Search tickets, cards and activity (/)"
