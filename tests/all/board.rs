@@ -554,6 +554,32 @@ async fn an_ask_brief_lists_the_projects_and_sends_work_to_wf_dispatch() {
     }
     assert!(msg.contains("the launched ticket as [[ticket:<the label the call returns>]]"), "{msg}");
     assert!(msg.contains("start the item with its one [[ticket:...]] or [[card:...]] token, then say why"), "{msg}");
+    assert!(msg.contains("- wf.flow.runs(): every active or paused flow run"), "{msg}");
+    assert!(msg.contains("each member's status"), "{msg}");
+    assert!(msg.contains("call it on its own when the question is about an epic or a run"), "{msg}");
+    assert!(msg.contains("async () => (await wf.flow.runs()).map(r => ({ id: r.id, state: r.state"), "{msg}");
+    assert!(msg.contains("members: r.members.map(m => [m.id, m.status])"), "{msg}");
+    assert!(
+        msg.contains(
+            "whose gate starts with epic_run is watching its own flow run while that run is active or paused \
+             and no open card names the ticket"
+        ),
+        "{msg}"
+    );
+    assert!(msg.contains("That run is the active or paused run the gate names (epic_run_run-6 names run-6)"), "{msg}");
+    assert!(msg.contains("else an active or paused run whose target is the ticket's epic"), "{msg}");
+    assert!(msg.contains("under its repository's old or new name"), "{msg}");
+    assert!(
+        msg.contains("never call the ticket blocked or waiting on the user, or paused because of its gate"),
+        "{msg}"
+    );
+    assert!(msg.contains("With an open card, the ticket waits on the user"), "{msg}");
+    assert!(msg.contains("once it is done or cancelled, the gate says nothing"), "{msg}");
+    assert!(msg.contains("or dismissed when the user closed it without one"), "{msg}");
+    assert!(msg.contains("An open ticket is paused exactly when its paused field is true"), "{msg}");
+    assert!(msg.contains("A finished ticket is not paused"), "{msg}");
+    assert!(msg.contains("a paused watcher's run goes on"), "{msg}");
+    assert!(msg.contains("does not by itself say that its board ticket finished or that its issue is closed"), "{msg}");
     assert_eq!(h.fake.launched().len(), 1);
     assert!(h.app.store.pending_all().unwrap().is_empty());
 }

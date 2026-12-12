@@ -699,8 +699,25 @@ sentence.
   about the board or a request for work, and starts a short-lived scratch
   thread on the ask model. The thread gets the list of T3 projects (id, title
   and `owner/repo`). A question, such as "which tickets wait on me?", gets a
-  read-only answer and launches nothing. A request, such as "cut a new release
-  for Inspan", is not done in the scratch thread: it picks the one
+  read-only answer and launches nothing. The thread reads the board with
+  `wf.board`, `wf.cards`, `wf.feed`, `wf.show` and `wf.flow.runs()`, which
+  gives each flow run's state, progress and member status. It reads the runs
+  in a call of their own and keeps only the fields it needs, since that call
+  reads GitHub. Its brief says that a ticket on an epic whose gate starts with
+  `epic_run` is watching its own run
+  ([An epic's own ticket](globals.md#an-epics-own-ticket)) while its run is
+  active or paused and no open card names the ticket. Its run is the active or
+  paused run the gate names, such as `run-6` in `epic_run_run-6`, or else an
+  active or paused run over the ticket's epic, under the repository's old or
+  new name. The answer then gives
+  that run's progress and never says the ticket waits on you. With the run card
+  still open, the ticket waits on you. Once the run is done or cancelled, or
+  after a serial split, the answer goes by the ticket's cards and last message,
+  and tells a card you answered from one you dismissed. An open ticket counts
+  as paused only after a pause ([pausing](#pausing)), and a paused watcher's
+  answer reports both the pause and the run. A run member that is done has left the flow's open issues, which does
+  not by itself mean its issue is closed. A
+  request, such as "cut a new release for Inspan", is not done in the scratch thread: it picks the one
   project the request is about and calls [`wf.dispatch`](#from-a-thread),
   which launches a thread in that project. The launched thread joins the board
   and shows in Dispatch under Issues in progress, and the answer names it and its project. When no

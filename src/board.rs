@@ -1484,7 +1484,23 @@ pub fn ask_brief(question: &str, projects: Option<&[Value]>) -> String {
          - wf.cards({{ all: true }}): every decision card, open or resolved, with how each was resolved\n\
          - wf.feed(): the latest notes and events\n\
          - wf.show(\"<handle>\"): one stored message in full\n\
+         - wf.flow.runs(): every active or paused flow run and the latest finished ones, each with its state, its target \
+         (a lane, or an epic as owner/repo#N), its progress counts and each member's status (running, ready, waiting, skipped or done)\n\
          For example: async () => ({{ board: await wf.board({{ parent: \"board\", all: true }}), cards: await wf.cards({{ all: true }}) }})\n\
+         wf.flow.runs() reads GitHub, so call it on its own when the question is about an epic or a run, and return only the \
+         fields you need: async () => (await wf.flow.runs()).map(r => ({{ id: r.id, state: r.state, target: r.target, \
+         progress: r.progress, members: r.members.map(m => [m.id, m.status]) }}))\n\
+         A ticket on an epic whose gate starts with epic_run is watching its own flow run while that run is active or paused \
+         and no open card names the ticket. That run is the active or paused run the gate names (epic_run_run-6 names run-6), else \
+         an active or paused run whose target is the ticket's epic, under its repository's old or new name. While it watches, it waits on the run, not on \
+         the user: report the run's state and progress, and never call the ticket blocked or waiting on the user, or paused \
+         because of its gate. With an open card, the ticket waits on the user, to start the run or split the epic. With no \
+         such run, or once it is done or cancelled, the gate says nothing: read the ticket's cards and its last message for \
+         what it waits on. A card's resolution is the answer, or dismissed when the user closed it without one. An open ticket \
+         is paused exactly when its paused field is true, whatever its gate or run, and a paused watcher's run goes on: \
+         report both. A finished ticket is not paused. \
+         A member's status comes from the flow: done means the flow no longer lists it as running or open, which does \
+         not by itself say that its board ticket finished or that its issue is closed on GitHub.\n\
          Answer in at most 6 lines of plain text, with no URLs. Write each board object you name as a token, which the board \
          shows as a live chip: [[ticket:<its issue, such as acme/widgets#12, or its label>]], [[worker:<its ticket and part, such as widgets#12 PR 2/4>]], \
          [[pr:<repo#N>]], [[issue:<repo#N>]], [[card:<its id, such as b7>]] or [[commit:<short SHA>]]. \
