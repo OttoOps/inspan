@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { pane, watchCsp } from "./board";
+import { fromMenu, pane, watchCsp } from "./board";
 import { contrastMisses, overflow, overlaps, serveParity, setPrefs } from "./parity";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -91,13 +91,13 @@ for (const size of [SIZES[0], SIZES[2]]) {
       await expect(page.locator("#composer")).toBeHidden();
 
       if (!size.phone) {
-        await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+        await fromMenu(page, "Keyboard shortcuts");
         await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
         expect.soft(await contrastMisses(page, ".keys-dlg"), `${name} shortcuts`).toEqual([]);
         await page.keyboard.press("Escape");
       }
 
-      await page.getByRole("button", { name: "Settings" }).click();
+      await fromMenu(page, "Settings");
       const settings = page.locator("dialog[open]").filter({ hasText: "Settings" });
       await expect(settings).toBeVisible();
       expect.soft(await contrastMisses(page, "dialog[open]"), `${name} Settings`).toEqual([]);
@@ -108,7 +108,7 @@ for (const size of [SIZES[0], SIZES[2]]) {
 test("every shortcut on the full board has a key here", async ({ page, isMobile }) => {
   test.skip(isMobile, "keyboard shortcuts are a desktop check");
   await open(page, 1440, 900, "dark", "dispatch");
-  await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+  await fromMenu(page, "Keyboard shortcuts");
   const terms = await page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByRole("term").allTextContents();
   for (const key of ["j / k", "1 to 4", "g t, g p", "g i, g s, g r", "Arrows", "Home, End", "l", "a", "t", "/", "r", "1 to 9 on a card", "Enter, Space", "Shift+F10", "Esc", "Esc while dictating", "?"]) {
     expect(terms).toContain(key);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 import { E2E_REMOTE_HOST } from "./hosts";
 
 const port = Number(process.env.E2E_PORT ?? 4174);
@@ -71,7 +71,7 @@ test("a paired device that may not edit the service config gets the model picker
   await page.goto(REMOTE);
   await expect(page.getByText("All clear. Nothing is waiting on you.")).toBeVisible();
   await expect.poll(() => settingsAsked).toBe(1);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg.getByRole("region", { name: "Ticket launches" })).toBeVisible();
   await expect(dlg.getByRole("region", { name: "Worker launches" })).toBeVisible();
@@ -118,7 +118,7 @@ test("unsaved Settings edits come back after a refused save and Try again", asyn
       : route.fulfill({ status: 401, json: { error: "remote board authentication is required", auth: { kind: "tailscale_missing" } } }),
   );
   await page.goto(REMOTE);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg.getByText(settings.path).first()).toBeVisible();
   if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption("board");

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, holdStream, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, serveBoard, watchCsp } from "./board";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -516,7 +516,7 @@ test("brings a scrolled-away More button back into view when the keyboard opens 
 test("keeps the labelled quick actions inside a narrow card", async ({ page }) => {
   await serveCards(page, gateCards(1));
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.getByRole("button", { name: "Show text labels" }).click();
+  await fromMenu(page, "Show text labels");
   const c0 = card(page, "c0");
   await expect(c0.getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
   const [quick, tile] = await Promise.all([c0.locator(".nc-quick").boundingBox(), c0.boundingBox()]);
@@ -542,15 +542,16 @@ test("shows the Full message label once text labels are on, after a reload too",
   const full = card(page, "c0").getByRole("button", { name: "Open full message" });
   const label = full.locator(".icon-btn-text");
   await expect(label).toBeHidden();
-  const toggle = page.getByRole("button", { name: "Show text labels" });
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "false");
+  await fromMenu(page, "Show text labels");
+  await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await expect(label).toBeVisible();
   await expect(label).toHaveText("Open full message");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
-  await expect(page.getByRole("button", { name: "Show text labels" })).toHaveAttribute("aria-pressed", "true");
+  await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
   await expect(card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text")).toBeVisible();
 });
 
@@ -652,7 +653,7 @@ test.describe("container reflow", () => {
     const title = await c0.locator(".nc-title").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
     expect(num).toBeGreaterThan(title);
     const dark = await c0.evaluate((el) => getComputedStyle(el).backgroundColor);
-    await page.getByRole("button", { name: "Theme: dark" }).click();
+    await fromMenu(page, /^Theme: Dark/);
     await expect.poll(() => c0.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(dark);
 
     await page.setViewportSize({ width: 420, height: 844 });
@@ -928,7 +929,7 @@ test.describe("answers that overflow the row", () => {
   const c0 = (page: Page) => card(page, "c0");
   const chip = (page: Page) => c0(page).locator(".nc-plus");
   const answer = (page: Page, n: number) => c0(page).locator(`[data-opt="${n}"]`);
-  const labels = (page: Page) => page.getByRole("button", { name: "Show text labels" }).click();
+  const labels = (page: Page) => fromMenu(page, "Show text labels");
   async function choiceGate(page: Page, extra: Record<string, unknown> = {}) {
     await page.setViewportSize({ width: 1800, height: 900 });
     const cards = gateCards(1);
@@ -1558,7 +1559,7 @@ test.describe("top bottleneck badge", () => {
     await expect(card(page, "c1").getByRole("button", { name: /^Inspect/ })).toHaveCount(0);
     const tiles = page.locator('[data-pane="needs"] article.nc');
     for (const labels of [false, true]) {
-      if (labels) await page.getByRole("button", { name: "Show text labels" }).click();
+      if (labels) await fromMenu(page, "Show text labels");
       for (const width of [1800, 1100, 790, 786, 720, 412, 401, 400, 399, 380, 300, 260]) {
         await slot(page, width);
         const heights = await tiles.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
@@ -1729,7 +1730,7 @@ test.describe("top bottleneck badge", () => {
   test("keeps the badge's touch target off the quick actions beside it, with text labels on", async ({ page, isMobile }) => {
     test.skip(!isMobile, "taps a touch screen");
     const badge = await serveBottleneck(page);
-    await page.getByRole("button", { name: "Show text labels" }).click();
+    await fromMenu(page, "Show text labels");
     const discuss = card(page, "c1").getByRole("button", { name: /^Discuss / });
     const [b, d] = await Promise.all([badge.boundingBox(), discuss.boundingBox()]);
     const apart = b!.x >= d!.x + d!.width || b!.y >= d!.y + d!.height || b!.y + b!.height <= d!.y;

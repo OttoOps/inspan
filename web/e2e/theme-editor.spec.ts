@@ -52,7 +52,7 @@ const dispatchCanvas = () => rgb(builtinTheme("dispatch")!.theme.dark.canvas);
 test("customizes the current theme by hand in five steps, saves the copy and applies it with Undo", async ({ page }) => {
   const { themes, csp } = await openBoard(page, null);
   const steps = new Steps();
-  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
+  await steps.take(() => page.keyboard.press("Shift+T"));
   await steps.take(() => page.getByRole("dialog", { name: "Themes" }).getByRole("button", { name: "Customize Dispatch…" }).click());
   const editor = page.getByRole("dialog", { name: "Customize Dispatch" });
   await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Dispatch copy");
@@ -135,7 +135,7 @@ test("edits seeds and an override by keyboard alone with a live preview, and ref
   expect(themes.saves).toEqual([{ id: "quay-night", file }]);
   expect(themes.picks).toEqual([{ version: 1, theme: "quay-night", versions: { "quay-night": themes.versions.get("quay-night") } }]);
   await expect(body(page)).toHaveCSS("background-color", rgb("#14202c"));
-  await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
 });
 
 test("selects a hex field whole on the click that focuses it, and places the caret on a click once focused", async ({ page }) => {
@@ -162,7 +162,7 @@ test("restores the page on Escape and on Cancel without saving", async ({ page }
   const steps = new Steps();
   await steps.take(() => page.keyboard.press("Escape"));
   await expect(editor).toBeHidden();
-  await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas());
   steps.atOrUnderT3("revertUnsavedEdit", 1);
 
@@ -255,4 +255,22 @@ test("keeps a theme with a long unbroken name inside the screen", async ({ page 
   await fits(page, editor);
   const box = (await editor.getByRole("heading").boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+});
+
+test("keeps an unsaved draft when Escape closes the top bar menu", async ({ page }) => {
+  const { themes } = await openBoard(page, null);
+  const editor = await editorFor(page, "linen", "Customize Linen…");
+  const name = editor.getByRole("textbox", { name: "Name", exact: true });
+  await name.fill("Linen draft");
+  const menuButton = page.getByRole("button", { name: "Menu", exact: true });
+  await menuButton.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Menu" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(menuButton).toBeFocused();
+  await expect(editor).toBeVisible();
+  await expect(name).toHaveValue("Linen draft");
+  expect(themes.saves).toEqual([]);
 });

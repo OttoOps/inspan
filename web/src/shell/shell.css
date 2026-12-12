@@ -73,6 +73,15 @@ a.hbtn { text-decoration: none; }
 :root[data-layout="workspace"] .hbtn.is-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
 :root[data-layout="workspace"] .hbtn.drift-btn { border-color: var(--ochre); color: var(--header-interrupt); }
 
+.hmenu { position: relative; display: inline-flex; }
+.hmenu-pop { min-width: 248px; }
+.hmenu-item { gap: 10px; }
+.hmenu-item .ico { flex: none; color: var(--fg-2); }
+.hmenu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hmenu-check, .hmenu-keys { flex: none; color: var(--fg-2); font: 600 11.5px/16px var(--mono); }
+.hmenu-keys { padding: 0 5px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--code-bg); color: var(--code-fg); }
+.hmenu-item[aria-checked="true"] .hmenu-check { color: var(--fg); }
+
 .upd { position: relative; display: inline-flex; }
 .upd[data-empty] { position: absolute; width: 0; height: 0; overflow: hidden; }
 
@@ -263,7 +272,7 @@ a.hbtn { text-decoration: none; }
   .hbtn.ib, .hbtn.icon-btn, :root:not([data-labels="on"]) .hbtn:is(:not(.ib), .is-go) { width: 34px; padding: 0; }
   :root:not([data-labels="on"]) .hbtn.is-go .hl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   :root[data-labels="on"] .hbtn.icon-btn { width: auto; padding: 0 10px; }
-  .icon-btn-wrap:has(> .keys-btn), .t-merged, .t-wait, .t-long { display: none; }
+  .t-merged, .t-wait, .t-long { display: none; }
   .tele { padding: 6px 12px; gap: 4px var(--sp-sm); }
   .t-btn { min-height: 36px; }
   .main > .notice { margin: 14px; }

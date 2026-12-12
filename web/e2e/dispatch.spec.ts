@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, fits, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, fits, fromMenu, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -150,7 +150,7 @@ test.describe("desktop", () => {
     await fits(page, "initiatives");
 
     const dark = await init.evaluate((el) => getComputedStyle(el).backgroundColor);
-    await page.getByRole("button", { name: "Theme: dark" }).click();
+    await fromMenu(page, /^Theme: Dark/);
     await expect.poll(() => init.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(dark);
     await expect(row.locator(".ini-c-health")).toBeVisible();
   });

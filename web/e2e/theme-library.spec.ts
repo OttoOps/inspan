@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { builtinTheme } from "../src/theme/builtins";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
 import { FakeThemes, QUAY, quayTheme, resolved, rgb, type Pick } from "./themes";
 
@@ -16,7 +16,7 @@ async function openBoard(page: Page, pick: Pick) {
 }
 
 async function openThemesTab(page: Page, isMobile: boolean): Promise<Locator> {
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   if (isMobile) await dlg.getByRole("combobox", { name: "Settings section" }).selectOption("themes");
   else await dlg.getByRole("tab", { name: "Themes", exact: true }).click();
@@ -30,7 +30,7 @@ async function closeSettings(page: Page) {
 }
 
 async function pickerOption(page: Page, name: string): Promise<Locator> {
-  await page.getByRole("button", { name: "Themes" }).click();
+  await fromMenu(page, "Themes");
   const picker = page.getByRole("dialog", { name: "Themes" });
   await expect(picker).toBeVisible();
   return picker.getByRole("option", { name: new RegExp(`^${name}`) });

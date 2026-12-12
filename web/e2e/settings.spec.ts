@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, gateCards, liveStream, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, liveStream, menuItem, serveBoard, watchCsp } from "./board";
 
 const DEFAULTS = {
   board: { feed: 200, undoSecs: 5, openLinks: "desktop", remote: { mode: "off", allowUsers: [], requirePairing: false, settingsUsers: [] } },
@@ -87,8 +87,8 @@ async function section(page: Page, isMobile: boolean, name: string, value: strin
 test("saves a ticket model, a service setting and a workflow slot from Settings", async ({ page, isMobile }) => {
   const sent = await serve(page);
   await page.goto("./");
-  const open = page.getByRole("button", { name: "Settings", exact: true });
-  await open.click();
+  const open = page.getByRole("button", { name: "Menu", exact: true });
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByText("/home/me/.config/inspan/config.json").first()).toBeVisible();
@@ -168,7 +168,7 @@ test("adds a per-repo override from Settings > Workflow", async ({ page, isMobil
     return route.fulfill({ status: 200, json: { ...withRepos, modelsRev: 5 } });
   });
   await page.goto("./");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await section(page, isMobile, "Workflow", "workflow");
   const passes = dlg.getByRole("region", { name: "Passes" });
@@ -192,7 +192,7 @@ test("adds a per-repo override from Settings > Workflow", async ({ page, isMobil
 test("asks before discarding unsaved settings", async ({ page, isMobile }) => {
   await serve(page);
   await page.goto("./");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await fromMenu(page, "Settings");
   const dlg = page.getByRole("dialog", { name: "Settings" });
   await section(page, isMobile, "Board", "board");
   await dlg.getByRole("spinbutton", { name: "Activity feed" }).fill("90");
@@ -232,7 +232,8 @@ test("notifies on a new card once the board is hidden and notifications are on",
   await serve(page);
   const emit = await liveStream(page, boardState(gateCards(1)));
   await page.goto("./");
-  await expect(page.getByRole("button", { name: "Notifications on" })).toBeVisible();
+  await expect(await menuItem(page, "Notifications on")).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   await emit(boardState(gateCards(2)));
   await expect.poll(() => page.evaluate(() => (window as unknown as { __shown: unknown[] }).__shown)).toEqual([
     { title: "widgets#11 gate (c1)", body: "Merge #81 at d4db97c?\nChecks are green.", tag: "inspan-c1" },

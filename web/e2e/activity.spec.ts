@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, FakeLayouts, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, contrast, FakeLayouts, fromMenu, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -182,7 +182,7 @@ test.describe("docking", () => {
     await page.goto("./#dispatch");
     await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
     await expect(pane(page, "activity")).toHaveCount(0);
-    await page.getByRole("button", { name: "Edit layout" }).click();
+    await fromMenu(page, "Edit layout");
     const dock = page.getByRole("group", { name: "Dock panes from other views" });
     for (const name of ["Activity", "New issues", "Launch routing"]) {
       await dock.getByRole("button", { name }).click();
@@ -212,7 +212,7 @@ test.describe("docking", () => {
     await expect(pane(page, "routing")).toBeAttached();
     await expect(pane(page, "activity").locator(".af-row").first()).toContainText("Checks green");
 
-    await page.getByRole("button", { name: "Edit layout" }).click();
+    await fromMenu(page, "Edit layout");
     await page.getByLabel("Presets").selectOption("stacked-dispatch");
     await expect(pane(page, "activity")).toHaveCount(0);
     await page.getByLabel("Presets").selectOption({ label: "With activity" });

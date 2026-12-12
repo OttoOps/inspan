@@ -595,7 +595,6 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
           storage={storage}
           onShortcuts={() => setKeysOpen(true)}
           onSettings={(from) => settings.show(null, from)}
-          settingsOpen={settings.open}
           themes={themes}
           themeLibrary={library}
           themesOpen={themesOpen}

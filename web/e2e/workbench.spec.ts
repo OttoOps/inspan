@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
 
 const NEEDS_INIT = "Resize Needs you and Initiatives";
 const INIT_ROW = "Resize Initiatives and Issues in progress, PRs in progress";
@@ -251,7 +251,7 @@ test("a pane reflows to its own width", async ({ page }) => {
 });
 
 test("the light theme keeps the workbench styled", async ({ page }) => {
-  await page.getByRole("button", { name: "Theme: dark" }).click();
+  await fromMenu(page, /^Theme: Dark/);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   const bg = await pane(page, "needs").evaluate((el) => getComputedStyle(el).backgroundColor);
   expect(bg).toBe("rgb(255, 255, 255)");

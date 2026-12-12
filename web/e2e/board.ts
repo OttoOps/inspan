@@ -124,8 +124,20 @@ export class FakeLayouts {
   }
 }
 
+export async function menuItem(page: Page, name: string | RegExp): Promise<Locator> {
+  const menu = page.getByRole("menu", { name: "Menu" });
+  if (!(await menu.isVisible())) await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await expect(menu).toBeVisible();
+  const exact = typeof name === "string";
+  return menu.getByRole("menuitem", { name, exact }).or(menu.getByRole("menuitemcheckbox", { name, exact }));
+}
+
+export async function fromMenu(page: Page, name: string | RegExp): Promise<void> {
+  await (await menuItem(page, name)).click();
+}
+
 export async function pickLayout(page: Page, layout: "" | "dispatch" | "workspace"): Promise<void> {
-  await page.getByRole("button", { name: "Settings" }).click();
+  await fromMenu(page, "Settings");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const region = dialog.getByRole("region", { name: "This browser" });
   const tab = dialog.getByRole("tab", { name: "This browser" });

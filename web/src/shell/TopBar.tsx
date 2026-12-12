@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { asksOf } from "../panes/activity";
 import { useBoard } from "../store/react";
 import { useOptionalComposer } from "../launch/ComposerProvider";
@@ -9,7 +9,8 @@ import type { ThemeLibrary } from "../theme/library";
 import type { PrefStorage, Prefs, PrefsPatch, ThemePref } from "../theme/prefs";
 import { ThemePicker } from "../theme/ThemePicker";
 import { BrandMark } from "./Brand";
-import { NotifyButton } from "./Notify";
+import { HeaderMenu, type HeaderEntry } from "./HeaderMenu";
+import { useNotifications } from "./Notify";
 import { DriftButton, UpdateButton } from "./ServicePops";
 
 export const NEXT_THEME: Record<ThemePref, ThemePref> = { dark: "system", system: "light", light: "dark" };
@@ -25,7 +26,6 @@ export interface TopBarProps {
   storage: PrefStorage | null;
   onShortcuts: () => void;
   onSettings?: (from: HTMLElement) => void;
-  settingsOpen?: boolean;
   themes?: ThemeClient;
   themeLibrary?: ThemeLibrary;
   themesOpen?: boolean | "describe";
@@ -34,13 +34,34 @@ export interface TopBarProps {
   children?: ReactNode;
 }
 
-export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, settingsOpen = false, themes, themeLibrary, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
+export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, storage, onShortcuts, onSettings, themes, themeLibrary, themesOpen = false, onThemesOpen, onThemesImport, children }: TopBarProps) {
   const theme = THEME_WORD[prefs.theme];
   const composer = useOptionalComposer();
   const askOpen = !!composer?.open && composer.mode === "ask";
   const launchOpen = !!composer?.open && composer.mode === "launch";
   const rawAsks = useBoard((s) => s.board?.asks);
   const asks = useMemo(() => asksOf(rawAsks), [rawAsks]);
+  const menu = useRef<HTMLButtonElement>(null);
+  const { said, control: notify } = useNotifications();
+  const picker = themes && onThemesOpen;
+  const items: HeaderEntry[] = [
+    canEdit && { id: "edit", icon: "editLayout", label: "Edit layout", checked: editing, run: () => onEditingChange(!editing) },
+    { id: "labels", icon: "labels", label: "Show text labels", checked: prefs.labels, run: () => setPrefs({ labels: !prefs.labels }) },
+    "sep",
+    {
+      id: "theme",
+      icon: THEME_ICON[prefs.theme],
+      label: `Theme: ${theme}`,
+      name: `Theme: ${theme}. Switch to ${THEME_WORD[NEXT_THEME[prefs.theme]]}`,
+      keys: "t",
+      run: () => setPrefs({ theme: NEXT_THEME[prefs.theme] }),
+    },
+    picker && { id: "themes", icon: "palette", label: "Themes", keys: "Shift+T", dialog: true, run: () => onThemesOpen(true) },
+    "sep",
+    notify && { id: "notify", icon: "bell", label: notify.word, hint: notify.hint, disabled: !notify.canAsk, run: () => void notify.ask() },
+    onSettings && { id: "settings", icon: "settings", label: "Settings", dialog: true, run: () => onSettings(menu.current ?? document.body) },
+    { id: "keys", icon: "keyboard", label: "Keyboard shortcuts", keys: "?", dialog: true, run: onShortcuts },
+  ];
   return (
     <header className="top">
       <span className="brand">
@@ -48,6 +69,9 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
         <h1>Inspan</h1>
       </span>
       {children}
+      <span className="sr" role="status" aria-atomic="true">
+        {said}
+      </span>
       <div className="tools">
         {composer ? (
           <>
@@ -77,42 +101,11 @@ export function TopBar({ prefs, setPrefs, canEdit, editing, onEditingChange, sto
             />
           </>
         ) : null}
-        {canEdit ? (
-          <IconButton icon="editLayout" label="Edit layout" className="hbtn" aria-pressed={editing} onClick={() => onEditingChange(!editing)} />
-        ) : null}
         <UpdateButton storage={storage} />
         <DriftButton />
-        <NotifyButton />
-        <IconButton icon="labels" label="Show text labels" className="hbtn ib labels-btn" aria-pressed={prefs.labels} onClick={() => setPrefs({ labels: !prefs.labels })} />
-        {themes && onThemesOpen ? <ThemePicker themes={themes} library={themeLibrary} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen !== false} focusDescribe={themesOpen === "describe"} onOpenChange={onThemesOpen} onImport={onThemesImport} /> : null}
-        <IconButton
-          icon={THEME_ICON[prefs.theme]}
-          label={`Theme: ${theme}`}
-          name={`Theme: ${theme}. Switch to ${THEME_WORD[NEXT_THEME[prefs.theme]]}`}
-          keys="t"
-          className="hbtn ib"
-          aria-keyshortcuts="t"
-          onClick={() => setPrefs({ theme: NEXT_THEME[prefs.theme] })}
-        />
-        {onSettings ? (
-          <IconButton
-            icon="settings"
-            label="Settings"
-            className="hbtn ib settings-btn"
-            aria-haspopup="dialog"
-            aria-expanded={settingsOpen}
-            onClick={(e) => onSettings(e.currentTarget)}
-          />
-        ) : null}
-        <IconButton
-          icon="keyboard"
-          label="Keyboard shortcuts"
-          keys="?"
-          className="hbtn ib keys-btn"
-          aria-haspopup="dialog"
-          aria-keyshortcuts="?"
-          onClick={onShortcuts}
-        />
+        <HeaderMenu items={items} button={menu}>
+          {picker ? <ThemePicker themes={themes} library={themeLibrary} asks={asks} prefs={prefs} setPrefs={setPrefs} open={themesOpen !== false} focusDescribe={themesOpen === "describe"} onOpenChange={onThemesOpen} onImport={onThemesImport} opener={menu} /> : null}
+        </HeaderMenu>
       </div>
     </header>
   );

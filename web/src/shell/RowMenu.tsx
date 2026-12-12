@@ -39,7 +39,7 @@ interface Open {
 const EDGE = 8;
 export const PRESS_MS = 550;
 const PRESS_SLOP = 10;
-const ITEM = '[role="menuitem"]';
+const ITEM = '[role^="menuitem"]';
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function openerOf(target: Element, row: HTMLElement): HTMLElement {
@@ -119,6 +119,30 @@ export function useMenuDismiss(open: boolean, inside: (t: EventTarget | null) =>
       window.removeEventListener("blur", away);
     };
   }, [open]);
+}
+
+export function menuNav(e: KeyboardEvent<HTMLElement>, box: HTMLElement | null): boolean {
+  const all = [...(box?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
+  const i = all.indexOf(document.activeElement as HTMLElement);
+  const go = (j: number) => {
+    e.preventDefault();
+    if (all.length) all[((j % all.length) + all.length) % all.length]?.focus();
+    return true;
+  };
+  const k = e.key;
+  if (k === "ArrowDown") return go(i + 1);
+  if (k === "ArrowUp") return go(i < 0 ? -1 : i - 1);
+  if (k === "Home" || k === "PageUp") return go(0);
+  if (k === "End" || k === "PageDown") return go(-1);
+  if (k === "Tab") return go(e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1);
+  if (k.length !== 1 || !k.trim() || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const low = k.toLowerCase();
+  for (let s = 1; s <= all.length; s++) {
+    const el = all[(i + s) % all.length];
+    if (el?.textContent?.trim().toLowerCase().startsWith(low)) return go(i + s);
+  }
+  e.preventDefault();
+  return true;
 }
 
 function atOf(el: HTMLElement): At {
@@ -270,37 +294,20 @@ function RowMenu({ open, spec, onClose }: { open: Open; spec: MenuSpec; onClose:
   };
 
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
-    const all = [...(box.current?.querySelectorAll<HTMLElement>(ITEM) ?? [])];
-    const i = all.indexOf(document.activeElement as HTMLElement);
-    const go = (j: number) => {
-      e.preventDefault();
-      if (all.length) all[((j % all.length) + all.length) % all.length]?.focus();
-    };
     const k = e.key;
-    if (k === "ArrowDown") return go(i + 1);
-    if (k === "ArrowUp") return go(i < 0 ? -1 : i - 1);
-    if (k === "Home" || k === "PageUp") return go(0);
-    if (k === "End" || k === "PageDown") return go(-1);
-    if (k === "Tab") return go(e.shiftKey ? (i < 0 ? -1 : i - 1) : i + 1);
     if (k === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       return onClose(true);
     }
     if (k === "ContextMenu" || (k === "F10" && e.shiftKey)) return e.preventDefault();
-    if (k === " " && all[i]?.tagName === "A") {
+    const active = document.activeElement;
+    if (k === " " && active instanceof HTMLElement && active.tagName === "A" && box.current?.contains(active)) {
       e.preventDefault();
-      all[i]?.click();
+      active.click();
       return;
     }
-    if (k.length === 1 && k.trim() && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const low = k.toLowerCase();
-      for (let s = 1; s <= all.length; s++) {
-        const el = all[(i + s) % all.length];
-        if (el?.textContent?.trim().toLowerCase().startsWith(low)) return go(i + s);
-      }
-      e.preventDefault();
-    }
+    menuNav(e, box.current);
   };
 
   return createPortal(
