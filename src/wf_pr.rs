@@ -1478,3 +1478,14 @@ impl Wf {
         Ok((format!("{} ready recheck: {status}", e.label()), told))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::refs_in;
+
+    #[test]
+    fn refs_lines_read_jira_keys_in_upper_case_only() {
+        assert!(refs_in("Refs: utf-8\nRefs c3-38035\n", "acme/widgets").is_empty());
+        assert_eq!(refs_in("Refs: utf-8, C3-38035, #4\n", "acme/widgets"), ["c3-38035", "acme/widgets#4"]);
+    }
+}

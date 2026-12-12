@@ -142,6 +142,19 @@ describe("Launch and Ask drawer", () => {
     expect(launch).toHaveBeenCalledWith([{ issue: "OTHER-9", project: "p-docs" }]);
   });
 
+  it.each(["c3-38035", "C3-38035", "jira.example.com/c3-38035"])("asks for a project for %s and launches it as Jira C3-38035", async (raw) => {
+    const user = userEvent.setup();
+    const launch = vi.fn(async () => ({ results: [{ issue: "C3-38035", ok: true, label: "C3-38035", resolution: "ref" }] }));
+    await setup({ launch });
+    await user.click(top("launch"));
+    await user.type(issues(), raw);
+    const pick = screen.getByRole("combobox", { name: "Project for C3-38035" });
+    await user.selectOptions(pick, "p-docs");
+    await user.click(go());
+    const sent = raw.includes("/") ? "jira.example.com/C3-38035" : "C3-38035";
+    expect(launch).toHaveBeenCalledWith([{ issue: sent, project: "p-docs" }]);
+  });
+
   it("answers a clarifying question with one of its projects", async () => {
     const user = userEvent.setup();
     const launch = vi

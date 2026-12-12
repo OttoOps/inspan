@@ -260,16 +260,26 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyCase {
+    Upper,
+    Any,
+}
+
 pub fn parse_issue(raw: &str) -> Option<Issue> {
-    parse_ref(raw, true)
+    parse_ref(raw, true, KeyCase::Upper)
+}
+
+pub fn parse_launch_issue(raw: &str) -> Option<Issue> {
+    parse_ref(raw, true, KeyCase::Any)
 }
 
 pub fn parse_issue_only(raw: &str) -> Option<Issue> {
-    parse_ref(raw, false)
+    parse_ref(raw, false, KeyCase::Upper)
 }
 
 pub fn parse_github_issue_only(raw: &str) -> Option<Issue> {
-    parse_ref(raw, false).filter(|i| i.tracker == Tracker::Github)
+    parse_ref(raw, false, KeyCase::Upper).filter(|i| i.tracker == Tracker::Github)
 }
 
 fn make_github_issue(owner: &str, repo: &str, n: &str) -> Option<Issue> {
@@ -283,11 +293,11 @@ fn make_github_issue(owner: &str, repo: &str, n: &str) -> Option<Issue> {
     })
 }
 
-fn parse_jira_key(raw: &str, ignore_case: bool) -> Option<(String, String)> {
+fn parse_jira_key(raw: &str, case: KeyCase) -> Option<(String, String)> {
     let (proj, num_str) = raw.split_once('-')?;
     let b = proj.as_bytes();
     let proj_ok = b.len() >= 2
-        && if ignore_case {
+        && if case == KeyCase::Any {
             b[0].is_ascii_alphabetic() && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
         } else {
             b[0].is_ascii_uppercase() && b.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
@@ -301,7 +311,7 @@ fn parse_jira_key(raw: &str, ignore_case: bool) -> Option<(String, String)> {
     Some((scope, key))
 }
 
-fn parse_ref(raw: &str, allow_pull: bool) -> Option<Issue> {
+fn parse_ref(raw: &str, allow_pull: bool, case: KeyCase) -> Option<Issue> {
     let s = raw.trim().trim_end_matches('/');
     if s.is_empty() || s.bytes().any(|b| b.is_ascii_whitespace()) {
         return None;
@@ -376,7 +386,7 @@ fn parse_ref(raw: &str, allow_pull: bool) -> Option<Issue> {
         }
         if parts.len() >= 2
             && parts[parts.len() - 2] == "browse"
-            && let Some((scope, key)) = parse_jira_key(parts[parts.len() - 1], true)
+            && let Some((scope, key)) = parse_jira_key(parts[parts.len() - 1], KeyCase::Any)
         {
             let prefix = &parts[..parts.len() - 2];
             let canonical = if prefix.is_empty() {
@@ -394,7 +404,7 @@ fn parse_ref(raw: &str, allow_pull: bool) -> Option<Issue> {
         && !key.contains('/')
         && is_tracker_host(host)
         && !host.eq_ignore_ascii_case("github.com")
-        && let Some((scope, key)) = parse_jira_key(key, false)
+        && let Some((scope, key)) = parse_jira_key(key, case)
     {
         let host = host.to_ascii_lowercase();
         return Some(Issue {
@@ -408,7 +418,7 @@ fn parse_ref(raw: &str, allow_pull: bool) -> Option<Issue> {
     if !s.contains('/')
         && !s.contains('#')
         && !s.contains("://")
-        && let Some((scope, key)) = parse_jira_key(s, false)
+        && let Some((scope, key)) = parse_jira_key(s, case)
     {
         return Some(Issue { tracker: Tracker::Jira, host: None, scope, key, url: None });
     }

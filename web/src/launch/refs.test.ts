@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelsView } from "../api/board";
-import { askModelLine, launchEntries, launchShorthand, matchOverrides, parseIssueRef, projectOptions, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
+import { askModelLine, launchEntries, launchRef, launchShorthand, matchOverrides, parseIssueRef, projectOptions, resolveIssueProject, shorthandProject, unresolvedRefs, type ModelPart } from "./refs";
 
 const text = (parts: ModelPart[]) => parts.map((p) => p.s).join("");
 
@@ -35,7 +35,18 @@ describe("parseIssueRef", () => {
     expect(parseIssueRef("PROJ-123")).toMatchObject({ tracker: "jira", host: null, key: "PROJ-123" });
     expect(parseIssueRef("jira.acme.example/PROJ-5")).toMatchObject({ tracker: "jira", host: "jira.acme.example" });
     expect(parseIssueRef("https://jira.acme.example/browse/proj-5")).toMatchObject({ tracker: "jira", key: "PROJ-5" });
-    expect(parseIssueRef("proj-5")).toBeNull();
+    expect(parseIssueRef("proj-5")).toMatchObject({ tracker: "jira", host: null, scope: "PROJ", key: "PROJ-5", label: "PROJ-5" });
+  });
+
+  it("reads Jira keys in any case", () => {
+    for (const raw of ["c3-38035", "C3-38035"]) {
+      expect(parseIssueRef(raw)).toMatchObject({ tracker: "jira", host: null, scope: "C3", key: "C3-38035" });
+    }
+    expect(parseIssueRef("jira.example.com/c3-38035")).toMatchObject({ tracker: "jira", host: "jira.example.com", scope: "C3", key: "C3-38035" });
+    expect(parseIssueRef("Proj_x-7")).toMatchObject({ key: "PROJ_X-7" });
+    expect(parseIssueRef("3c-1")).toBeNull();
+    expect(parseIssueRef("c-1")).toBeNull();
+    expect(parseIssueRef("c3-0")).toBeNull();
   });
 
   it("rejects free text", () => {
@@ -47,6 +58,20 @@ describe("parseIssueRef", () => {
 describe("launchEntries", () => {
   it("splits lines, and splits a line only when every token is a ref", () => {
     expect(launchEntries("acme/widgets#1, acme/widgets#2\n\n  widgets   issue 41,\nPROJ-1")).toEqual(["acme/widgets#1", "acme/widgets#2", "widgets issue 41", "PROJ-1"]);
+  });
+});
+
+describe("launchRef", () => {
+  it("sends Jira keys in their canonical uppercase form", () => {
+    expect(launchRef("c3-38035")).toBe("C3-38035");
+    expect(launchRef("C3-38035")).toBe("C3-38035");
+    expect(launchRef("Jira.Example.com/c3-38035")).toBe("jira.example.com/C3-38035");
+  });
+
+  it("leaves URLs and other refs as typed", () => {
+    expect(launchRef("https://jira.example.com/browse/c3-38035")).toBe("https://jira.example.com/browse/c3-38035");
+    expect(launchRef("acme/widgets#4")).toBe("acme/widgets#4");
+    expect(launchRef("widgets issue 4")).toBe("widgets issue 4");
   });
 });
 

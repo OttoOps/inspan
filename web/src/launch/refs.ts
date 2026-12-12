@@ -27,13 +27,12 @@ function positiveInt(s: string): string | null {
   return /^\d+$/.test(s) && /[1-9]/.test(s) ? s.replace(/^0+/, "") : null;
 }
 
-function jiraKey(raw: string, ignoreCase: boolean): { scope: string; key: string } | null {
+function jiraKey(raw: string): { scope: string; key: string } | null {
   const i = raw.indexOf("-");
   if (i < 2) return null;
   const proj = raw.slice(0, i);
   const num = raw.slice(i + 1);
-  const ok = ignoreCase ? /^[A-Za-z][A-Za-z0-9_]+$/.test(proj) : /^[A-Z][A-Z0-9_]+$/.test(proj);
-  if (!ok || !/^[1-9]\d*$/.test(num)) return null;
+  if (!/^[A-Za-z][A-Za-z0-9_]+$/.test(proj) || !/^[1-9]\d*$/.test(num)) return null;
   const scope = proj.toUpperCase();
   return { scope, key: `${scope}-${num}` };
 }
@@ -90,7 +89,7 @@ export function parseIssueRef(raw: string): IssueRef | null {
       if (n) return { tracker: "gitlab", host, scope: parts.slice(0, dash).join("/"), key: n, port: webPort, label: `${parts[dash - 1]}#${n}` };
     }
     if (parts.length >= 2 && parts[parts.length - 2] === "browse") {
-      const j = jiraKey(parts[parts.length - 1]!, true);
+      const j = jiraKey(parts[parts.length - 1]!);
       if (j) return { tracker: "jira", host, scope: j.scope, key: j.key, port: webPort, label: j.key };
     }
     return null;
@@ -100,16 +99,22 @@ export function parseIssueRef(raw: string): IssueRef | null {
     const host = s.slice(0, i);
     const key = s.slice(i + 1);
     if (!key.includes("/") && isTrackerHost(host) && host.toLowerCase() !== "github.com") {
-      const j = jiraKey(key, false);
+      const j = jiraKey(key);
       if (j) return { tracker: "jira", host: host.toLowerCase(), scope: j.scope, key: j.key, port: 443, label: j.key };
     }
     return null;
   }
   if (!s.includes("/") && !s.includes("#") && !s.includes("://")) {
-    const j = jiraKey(s, false);
+    const j = jiraKey(s);
     if (j) return { tracker: "jira", host: null, scope: j.scope, key: j.key, port: null, label: j.key };
   }
   return null;
+}
+
+export function launchRef(raw: string): string {
+  const p = parseIssueRef(raw);
+  if (p?.tracker !== "jira" || /^https?:\/\//i.test(raw.trim())) return raw;
+  return p.host ? `${p.host}/${p.key}` : p.key;
 }
 
 export function launchEntries(text: string): string[] {
