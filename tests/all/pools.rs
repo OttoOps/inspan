@@ -1549,6 +1549,9 @@ async fn move_on_limit_auto_moves_a_limited_pool_ticket_without_a_card() {
     assert!(h.sent().iter().any(|s| s["threadId"] == "fork:1"));
     assert!(h.fake.organized().iter().any(|o| o["threadId"] == old.as_str() && o["action"] == "settle"));
     assert!(h.app.wf.cards_with(true).unwrap().iter().all(|c| c.offer.is_none()));
+    let st = h.app.wf.snapshot().unwrap();
+    let row = st["tree"].as_array().unwrap().iter().find(|t| t["ticket"] == "fork:1").cloned().unwrap();
+    assert!(row["statusAt"].is_string(), "the move's read of the fork stamps its read time: {row}");
 
     mark(&h).await;
     assert_eq!(transfers(&h), 1);

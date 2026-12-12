@@ -542,7 +542,9 @@ conversation resolution, and a thread is still open, `ready` is refused.
 Its `reason` names each open thread, up to 10, by path, line, author and
 URL, and tells the worker to resolve the bot threads its fixes answered and
 to name the threads a person opened to the user. A refusal that PR reconcile
-reaches after a `waiting` ready comes to the worker as a reply. Open threads
+reaches after a `waiting` ready comes to the worker as a reply. A ready the
+worker sends again at the waiting head that is refused ends the wait too, so
+reconcile does not retry it. Open threads
 on a base that does not require them resolved hold nothing. When the read
 cannot tell, because the base has more than 20 rules and none of the first
 20 requires resolution, the PR has more than 100 threads and none of the

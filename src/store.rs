@@ -397,10 +397,19 @@ pub struct LinkPr {
     pub head: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_since: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_ci: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub followups: Vec<(String, u64)>,
+}
+
+impl LinkPr {
+    pub fn stop_waiting(&mut self) {
+        self.waiting = false;
+        self.waiting_since = None;
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1524,6 +1533,19 @@ impl Store {
         if merged && let Some(reach) = self.reach.get() {
             reach.hit(crate::reach::ReachPoint::LinkSaveMerged);
         }
+    }
+
+    pub fn link_stop_waiting(&self, child: &str, waits: impl FnOnce(&LinkPr) -> bool) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let raw: Option<String> =
+            tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
+        let Some(mut ln) = raw.map(|s| serde_json::from_str::<Link>(&s)).transpose()? else { return Ok(false) };
+        let Some(p) = ln.pr.as_mut().filter(|p| p.waiting && waits(p)) else { return Ok(false) };
+        p.stop_waiting();
+        tx.execute("UPDATE links SET data = ?2 WHERE child = ?1", params![child, serde_json::to_string(&ln)?])?;
+        self.commit(tx)?;
+        Ok(true)
     }
 
     pub fn link_bind(

@@ -6,6 +6,7 @@ mod http_server;
 mod board;
 mod board_api;
 mod board_layouts;
+mod board_signals;
 mod board_themes;
 mod board_update;
 mod cli;

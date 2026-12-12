@@ -787,12 +787,16 @@ impl Model {
         self.ready_check(w, number, sha, gh, Src::Direct).into()
     }
 
-    fn refuse(&mut self, w: &str, src: Src) -> &'static str {
+    fn refuse(&mut self, w: &str, number: u64, sha: &str, src: Src) -> &'static str {
         if src == Src::Reconcile {
             self.reply_worker(w);
             if let Some(p) = self.link(w).pr.as_mut() {
                 p.waiting = false;
             }
+        } else if let Some(p) =
+            self.link(w).pr.as_mut().filter(|p| p.waiting && p.number == number && same_head(&p.head, sha))
+        {
+            p.waiting = false;
         }
         "refused"
     }
@@ -812,7 +816,7 @@ impl Model {
         }
         let head = gh_head(m);
         if m.state != "OPEN" || m.draft || !same_head(&head, sha) {
-            return self.refuse(w, src);
+            return self.refuse(w, number, sha, src);
         }
         let cs = check_state(m);
         match cs {
@@ -831,7 +835,7 @@ impl Model {
             return "waiting";
         }
         if m.merge_state == "DIRTY" {
-            return self.refuse(w, src);
+            return self.refuse(w, number, sha, src);
         }
         if m.many_files {
             return self.fallback(w, seen);

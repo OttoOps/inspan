@@ -141,6 +141,7 @@ impl Wf {
             worker: None,
             blocker: crate::board::Blocker::default(),
             escalation: Some(esc),
+            watch: None,
         })?;
         Ok(handle)
     }

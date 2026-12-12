@@ -9,8 +9,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::board::{
-    BOARD, Blocker, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, checked_ask, checked_cause, checked_identity,
-    checked_options, has_action_line, identity_args, reply_options, with_ask,
+    BOARD, Blocker, CardWatch, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, ThreadRead, WatchCause,
+    checked_ask, checked_cause, checked_identity, checked_options, has_action_line, identity_args, reply_options,
+    with_ask,
 };
 use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
@@ -445,6 +446,7 @@ pub struct Wf {
     harness: std::sync::RwLock<Arc<dyn crate::harness::Harness>>,
     pub(crate) live: Mutex<HashMap<String, (u64, Value)>>,
     pub(crate) live_seq: AtomicU64,
+    pub(crate) reads: Mutex<HashMap<String, ThreadRead>>,
     pub(crate) closed_prs: Mutex<HashMap<String, ClosedPrs>>,
     pub(crate) known_projects: Mutex<HashMap<String, Value>>,
     pub(crate) repo_aliases: Mutex<HashMap<String, String>>,
@@ -559,6 +561,7 @@ impl Wf {
             github,
             live: Mutex::new(HashMap::new()),
             live_seq: AtomicU64::new(0),
+            reads: Mutex::new(HashMap::new()),
             closed_prs: Mutex::new(HashMap::new()),
             known_projects: Mutex::new(HashMap::new()),
             repo_aliases: Mutex::new(HashMap::new()),
@@ -699,25 +702,30 @@ impl Wf {
     }
 
     pub(crate) async fn read_thread(&self, id: &str) -> Result<Value, HarnessError> {
-        let seq = self.next_live_seq();
         match self.harness().read_thread(&ReadThread::latest(id)).await {
             Ok(r) => {
-                let th = self.with_closed_prs(id, to_json(&r.thread)).await;
-                self.note_live_at(id, &th, seq);
+                let th = to_json(&r.thread);
+                let enriching = closed_pr_counts(&th).is_some();
+                let (seq, at) = self.answer_read(id, Ok((&th, enriching)));
+                let th = self.with_closed_prs(id, th).await;
+                if enriching {
+                    self.publish_read(id, &th, (seq, &at));
+                }
                 Ok(th)
             }
+            Err(e) if e.is_not_found() => {
+                self.answer_read(id, Ok((&json!({"status": "gone"}), false)));
+                Err(e)
+            }
             Err(e) => {
-                if e.is_not_found() {
-                    self.note_live_at(id, &json!({"status": "gone"}), seq);
-                }
+                self.answer_read(id, Err(crate::board::read_error_code(&e)));
                 Err(e)
             }
         }
     }
 
     async fn with_closed_prs(&self, id: &str, mut th: Value) -> Value {
-        let counts = th["pullRequestCount"].as_u64().zip(th["openPullRequestCount"].as_u64());
-        let Some(counts) = counts.filter(|(all, open)| all > open) else {
+        let Some(counts) = closed_pr_counts(&th) else {
             self.closed_prs.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             return th;
         };
@@ -1302,13 +1310,13 @@ impl Wf {
         if a.expect_pr.is_some()
             && let Some(p) = ln.pr.as_mut()
         {
-            p.waiting = false;
+            p.stop_waiting();
         }
         if CLOSING.contains(&a.kind.as_str())
             && let Err(e) = self.read_thread(me).await
             && !e.is_not_found()
         {
-            self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(me);
+            self.forget_live(me);
         }
         let now = self.now();
         if a.kind == "gate" {
@@ -1439,6 +1447,7 @@ impl Wf {
             worker: Some(&worker),
             blocker,
             escalation: None,
+            watch: None,
         })?;
         let what = if kind == "gate" { format!("{} gate", worker.gate) } else { kind.to_string() };
         let note = format!(
@@ -2092,18 +2101,26 @@ impl Wf {
         Ok(f)
     }
 
-    fn report_once(&self, ln: &mut Link, key: String, kind: &str, text: &str, actions: &mut Vec<String>) -> Result<()> {
+    fn report_once(
+        &self,
+        ln: &mut Link,
+        key: String,
+        watch: CardWatch,
+        text: &str,
+        actions: &mut Vec<String>,
+    ) -> Result<()> {
         if ln.reported.contains(&key) {
             return Ok(());
         }
+        let kind = "report";
         ln.reported.push(key.clone());
         let handle = self.store.msg_new(WATCHER, &ln.parent, kind, text, &self.now())?;
-        self.deliver_up(ln, kind, &handle, text)?;
+        self.deliver_up(ln, kind, &handle, text, Some(&watch))?;
         actions.push(format!("{kind} to {} about {}: {key}", ln.parent, ln.label));
         Ok(())
     }
 
-    fn deliver_up(&self, ln: &Link, kind: &str, handle: &str, body: &str) -> Result<()> {
+    fn deliver_up(&self, ln: &Link, kind: &str, handle: &str, body: &str, watch: Option<&CardWatch>) -> Result<()> {
         if ln.parent == BOARD {
             self.board_card(NewCard {
                 kind,
@@ -2119,6 +2136,7 @@ impl Wf {
                 worker: None,
                 blocker: crate::board::Blocker::default(),
                 escalation: None,
+                watch,
             })?;
             return Ok(());
         }
@@ -2290,7 +2308,9 @@ impl Wf {
                     Self::where_is(ln)
                 );
                 let key = format!("asks@{}", latest_run.as_deref().unwrap_or("-"));
-                self.report_once(ln, key, "report", &text, actions)?;
+                let since = updated.map(String::from).unwrap_or_else(|| now.clone());
+                let watch = CardWatch { cause: WatchCause::AwaitingAnswer, since };
+                self.report_once(ln, key, watch, &text, actions)?;
             }
             return Ok(());
         }
@@ -2308,7 +2328,8 @@ impl Wf {
                 if !ln.reported.contains(&key) {
                     self.reach.hit(ReachPoint::StallReported);
                 }
-                self.report_once(ln, key, "report", &text, actions)?;
+                let watch = CardWatch { cause: WatchCause::BusyStall, since };
+                self.report_once(ln, key, watch, &text, actions)?;
             }
             return Ok(());
         }
@@ -2382,7 +2403,7 @@ impl Wf {
                     Self::where_is(ln)
                 );
                 let handle = self.store.msg_new(WATCHER, &ln.parent, "escalate", &body, &now)?;
-                self.deliver_up(ln, "escalate", &handle, &body)?;
+                self.deliver_up(ln, "escalate", &handle, &body, None)?;
                 ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
             }
             return Ok(());
@@ -2458,4 +2479,8 @@ impl Wf {
         self.changed();
         Ok(actions)
     }
+}
+
+fn closed_pr_counts(th: &Value) -> Option<(u64, u64)> {
+    th["pullRequestCount"].as_u64().zip(th["openPullRequestCount"].as_u64()).filter(|(all, open)| all > open)
 }

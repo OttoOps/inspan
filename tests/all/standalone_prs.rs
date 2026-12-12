@@ -247,6 +247,7 @@ async fn a_follow_up_pr_a_worker_recorded_is_not_standalone() {
         number: 6,
         head: HEAD.into(),
         waiting: false,
+        waiting_since: None,
         no_ci: false,
         followups: vec![(REPO.into(), 7)],
     });

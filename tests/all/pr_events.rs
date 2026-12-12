@@ -1834,3 +1834,67 @@ async fn a_waiting_ready_whose_checks_pass_with_threads_open_goes_back_to_the_wo
     assert!(back[0].contains("src/lib.rs:12 by coderabbitai[bot]"), "{}", back[0]);
     assert!(to(&h, TICKET).is_empty());
 }
+
+#[tokio::test]
+async fn the_board_state_shows_a_ready_wait_from_its_first_ready_until_it_ends() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+    let s = crate::board::start(h).await;
+    let worker = |st: &Value| st["tree"][0]["workers"][0].clone();
+
+    s.h.clock.set(&at(3));
+    assert_eq!(pr_event(&s.h, ready(HEAD)).await["status"], "waiting");
+    s.h.clock.set(&at(9));
+    assert_eq!(pr_event(&s.h, ready(HEAD)).await["status"], "waiting");
+    let w = worker(&s.get("/api/state").await);
+    assert_eq!(w["readyWait"], json!({"pr": "acme/widgets#7", "head": HEAD, "since": at(3)}), "{w}");
+    let stored = s.h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+    assert_eq!(stored.waiting_since.as_deref(), Some(at(3).as_str()));
+
+    s.h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+    s.h.app.wf.reconcile().await.unwrap();
+    let w = worker(&s.get("/api/state").await);
+    assert!(w.get("readyWait").is_none(), "{w}");
+    assert_eq!(s.h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().waiting_since, None);
+}
+
+#[tokio::test]
+async fn a_refused_ready_at_the_waiting_head_ends_the_ready_wait() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "waiting");
+    let s = crate::board::start(h).await;
+    assert!(s.get("/api/state").await["tree"][0]["workers"][0].get("readyWait").is_some());
+
+    s.h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+    s.h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "DIRTY"}));
+    assert_eq!(pr_event(&s.h, ready(HEAD)).await["status"], "refused");
+
+    let w = s.get("/api/state").await["tree"][0]["workers"][0].clone();
+    assert!(w.get("readyWait").is_none(), "{w}");
+    assert_eq!(s.h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().waiting_since, None);
+}
+
+#[tokio::test]
+async fn ending_a_ready_wait_leaves_a_wait_at_a_newer_head_alone() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "waiting");
+
+    let mut ln = h.app.store.link_get(WORKER).unwrap().unwrap();
+    ln.pr.as_mut().unwrap().head = "e5e5e5e".into();
+    h.app.store.link_save(&ln).unwrap();
+
+    assert!(!h.app.store.link_stop_waiting(WORKER, |p| p.head == HEAD).unwrap());
+    let pr = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+    assert!(pr.waiting && pr.waiting_since.is_some(), "{pr:?}");
+    assert!(h.app.store.link_stop_waiting(WORKER, |p| p.head == "e5e5e5e").unwrap());
+    let pr = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
+    assert!(!pr.waiting && pr.waiting_since.is_none(), "{pr:?}");
+}

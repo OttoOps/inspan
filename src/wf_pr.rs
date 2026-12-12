@@ -802,6 +802,12 @@ impl Wf {
         match ln.pr.as_mut() {
             Some(p) if p.repo == e.repo && p.number == e.number => {
                 if e.kind == Kind::Ready || !same_head(&p.head, head) {
+                    let kept = waiting && p.waiting && same_head(&p.head, head);
+                    p.waiting_since = match (waiting, kept) {
+                        (false, _) => None,
+                        (true, true) => p.waiting_since.take().or_else(|| Some(self.now())),
+                        (true, false) => Some(self.now()),
+                    };
                     p.head = head.into();
                     p.waiting = waiting;
                 } else if head.len() > p.head.len() {
@@ -820,7 +826,16 @@ impl Wf {
             }
             None => {
                 let (repo, number, no_ci) = (e.repo.clone(), e.number, e.no_ci);
-                ln.pr = Some(LinkPr { repo, number, head: head.into(), waiting, no_ci, followups: Vec::new() });
+                let waiting_since = waiting.then(|| self.now());
+                ln.pr = Some(LinkPr {
+                    repo,
+                    number,
+                    head: head.into(),
+                    waiting,
+                    waiting_since,
+                    no_ci,
+                    followups: Vec::new(),
+                });
             }
         }
         if touch_up {
@@ -1087,6 +1102,9 @@ impl Wf {
             if let Some(mut wl) = self.store.link_get(me)?.filter(|l| !l.closed) {
                 self.touch(&mut wl)?;
                 self.store.link_save(&wl)?;
+                self.store.link_stop_waiting(me, |p| {
+                    p.repo == e.repo && p.number == e.number && same_head(&p.head, &e.head)
+                })?;
             }
             return Ok(json!({"status": "refused", "reason": reason}));
         }
@@ -1098,7 +1116,7 @@ impl Wf {
         if let Some(mut wl) = self.store.link_get(me)?
             && let Some(lp) = wl.pr.as_mut()
         {
-            lp.waiting = false;
+            lp.stop_waiting();
             self.store.link_save(&wl)?;
         }
         Ok(json!({"status": "refused", "reason": reason, "told": true}))
@@ -1317,6 +1335,7 @@ impl Wf {
                 worker: None,
                 blocker: crate::board::Blocker::default(),
                 escalation: None,
+                watch: None,
             },
             Some((&e.repo, e.number)),
         )?;
