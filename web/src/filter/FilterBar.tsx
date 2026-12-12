@@ -430,49 +430,51 @@ export function FilterBar() {
 
   return (
     <div ref={root} className="fbar" role="search" aria-label="Filter the board">
-      <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
-      <span className="fb-facets">
-        {FACETS.map((f) => (
-          <Facet key={f.key} ctl={ctl} fkey={f.key} name={f.name} known={known} open={open === f.key} setOpen={setOpen} />
-        ))}
-      </span>
-      {on ? (
-        <button
-          type="button"
-          className="fb-btn fb-quiet fb-clear"
-          aria-label={`Clear filters: ${andList(names)} on`}
-          title={`${andList(names)} on`}
-          onClick={clearAll}
-        >
-          Clear filters <span className="fb-n num">{names.length}</span>
-        </button>
-      ) : null}
-      {n ? (
-        <button
-          type="button"
-          className="fb-new"
-          data-urgent={urgent ? "" : undefined}
-          aria-label={`${n} ${n > 1 ? "new decisions" : "new decision"} hidden by the filter. Clear the filter to show them`}
-          onClick={showAll}
-        >
-          {n} hidden
-        </button>
-      ) : null}
-      <span className="fb-search">
-        <SearchIcon />
-        <input
-          ref={search}
-          type="search"
-          className="fb-q"
-          placeholder="Search tickets, cards and activity (/)"
-          aria-label="Search the board"
-          aria-keyshortcuts="/"
-          autoComplete="off"
-          value={s.draft}
-          onChange={(e) => ctl.type(e.target.value)}
-          onKeyDown={escapeSearch}
-        />
-      </span>
+      <div className="fb-row">
+        <ContextMenu ctl={ctl} known={known} open={open === "ctx"} setOpen={setOpen} />
+        <span className="fb-facets">
+          {FACETS.map((f) => (
+            <Facet key={f.key} ctl={ctl} fkey={f.key} name={f.name} known={known} open={open === f.key} setOpen={setOpen} />
+          ))}
+        </span>
+        {on ? (
+          <button
+            type="button"
+            className="fb-btn fb-quiet fb-clear"
+            aria-label={`Clear filters: ${andList(names)} on`}
+            title={`${andList(names)} on`}
+            onClick={clearAll}
+          >
+            Clear filters <span className="fb-n num">{names.length}</span>
+          </button>
+        ) : null}
+        {n ? (
+          <button
+            type="button"
+            className="fb-new"
+            data-urgent={urgent ? "" : undefined}
+            aria-label={`${n} ${n > 1 ? "new decisions" : "new decision"} hidden by the filter. Clear the filter to show them`}
+            onClick={showAll}
+          >
+            {n} hidden
+          </button>
+        ) : null}
+        <span className="fb-search">
+          <SearchIcon />
+          <input
+            ref={search}
+            type="search"
+            className="fb-q"
+            placeholder="Search tickets, cards and activity (/)"
+            aria-label="Search the board"
+            aria-keyshortcuts="/"
+            autoComplete="off"
+            value={s.draft}
+            onChange={(e) => ctl.type(e.target.value)}
+            onKeyDown={escapeSearch}
+          />
+        </span>
+      </div>
       {miss ? (
         <p className="fb-miss" role="status">
           <span>Nothing on the board matches {miss.lookup ? miss.lookup.label : miss.q ? `“${miss.q}”` : "the filter"}.</span>
