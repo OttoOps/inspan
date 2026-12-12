@@ -500,8 +500,9 @@ Launch takes GitHub, GitLab, and
   its T3 project before launching. Launch reads a Jira key in any case, bare or
   after a host, so `c3-38035`, `C3-38035` and `jira.example.com/c3-38035` all
   launch Jira `C3-38035`. Everywhere else, such as a pull request's `Refs:`
-  line, a Jira key counts only in upper case, so a word like `utf-8` is never
-  read as one.
+  line, a bare or `host/KEY` Jira key counts only in upper case, so a word like
+  `utf-8` is never read as one. A `/browse/` URL is read in any case
+  everywhere.
 
 Launch reads its box one line at a time, and each line is one entry. A line
 splits into several entries only when every word on it, separated by spaces
