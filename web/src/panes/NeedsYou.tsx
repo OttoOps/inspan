@@ -363,6 +363,7 @@ export function CauseLine({ group }: { group: SameCause }) {
 }
 
 const ANSWER_LINES = 4;
+const SHORT_ANSWER = 64;
 
 type RowFit = { answers: number; run: boolean; clamp: number[] };
 const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true, clamp: [] };
@@ -390,13 +391,15 @@ function fitRow(act: HTMLElement): RowFit {
     const shown = [...answers.slice(0, k), ...(k < n && chip ? [chip] : [])];
     const lines = new Set(shown.map((el) => Math.round(el.getBoundingClientRect().top))).size;
     const box = act.getBoundingClientRect();
-    return { fits: lines <= ANSWER_LINES && tail.getBoundingClientRect().right <= box.right + 0.5, height: box.height };
+    const end = tail.getBoundingClientRect();
+    return { fits: lines <= ANSWER_LINES && end.right <= box.right + 0.5, room: box.width - end.width };
   };
   let k = n;
   while (k > 1 && !lay(k, false).fits) k--;
   const bare = lay(k, false);
   const full = run ? lay(k, true) : bare;
-  const withRun = !run || (full.fits && full.height <= bare.height + 0.5);
+  const gap = parseFloat(getComputedStyle(act).columnGap) || 0;
+  const withRun = !run || (full.fits && full.room >= SHORT_ANSWER + gap - 0.5);
   if (run && !withRun) lay(k, false);
   const clamp = answers.flatMap((a, i) => (i < k && textClipped(a.querySelector(".nc-opt-text")) ? [i] : []));
   for (const el of [...answers, chip, run]) show(el, true);

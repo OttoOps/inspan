@@ -176,8 +176,8 @@ Each Collapse button reports its state with `aria-expanded`.
   after the last one. Only an answer longer than three lines is cut short,
   and only a set that would take more than four lines of answers puts the
   rest behind a `+N` button, which opens the More menu with each of them in
-  full. A narrow card moves **Preview run** into the More menu before it adds
-  a line for it. Under the ask, every card shows a
+  full. A card too narrow to fit **Preview run**, the age and More beside a
+  short answer moves **Preview run** into the More menu. Under the ask, every card shows a
   document icon, **Open full message**, that opens
   [the full message](#the-full-message). A card with a ticket adds a speech
   bubble, **Reply in your own words**, and two bubbles, **Discuss this
