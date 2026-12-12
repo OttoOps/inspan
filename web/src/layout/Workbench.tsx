@@ -90,7 +90,7 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   };
 }
 
-const POPUP = '[role="menu"], [role="dialog"], [role="listbox"]';
+const POPUP = '[role="menu"], [role="dialog"], [role="listbox"], dialog[open]';
 
 function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchController, layout: () => LayoutStore) {
   const doc = root.ownerDocument;
