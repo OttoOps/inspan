@@ -172,11 +172,15 @@ Each Collapse button reports its state with `aria-expanded`.
   name its owner. With no pull request named, the target is the addressed
   worker's issue, else the ticket's. The board never guesses. When the
   target is missing or the candidates disagree, such as a merge gate whose
-  link names another pull request than the one it merges, answers that
-  choose between different changes, or a linked issue beside the ticket's,
-  the line is muted, leads with a warning icon, asks what it cannot tell, such as `Which one: PR acme/widgets#152 or PR
-  acme/gizmo#152?`, `Merge PR #81 from which repository?` or `No target
-  named.`, and ends with `See Full message.` In each row the decision line
+  link names another pull request than the one it merges, an answer that
+  names a different pull request, a pull request number or link the
+  card's 400-character preview may have cut short, two changes that share one
+  name, or a linked issue beside the ticket's, the line is muted, leads
+  with a warning icon, asks what it cannot tell, such as `Which one: PR
+  acme/widgets#152 or PR acme/gizmo#152?`, `Which PR? Its number may be
+  cut short.`, `Which MR gitlab.acme.example/team/widgets!81? More than
+  one has that name.`, `Merge PR #81 from which repository?` or `No
+  target named.`, and ends with `See Full message.` In each row the decision line
   grows so that the top line and decision line together match the tallest
   pair, so the answers start level. The ask itself
   comes next: when the card's text holds an `ACTION NEEDED:` line, a
