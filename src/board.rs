@@ -518,6 +518,68 @@ pub(crate) fn checked_ask(ask: &str) -> Result<String> {
 
 const MAX_CAUSE_CHARS: usize = 120;
 
+#[derive(Default)]
+pub(crate) struct ThreadRead {
+    ok: bool,
+    seq: u64,
+    at: Option<String>,
+    stale: Option<(String, &'static str)>,
+}
+
+impl ThreadRead {
+    fn record(&mut self, at: &str, error: Option<&'static str>) -> bool {
+        let before = self.stale.clone();
+        self.stale = match error {
+            None => {
+                self.ok = true;
+                None
+            }
+            Some(code) => Some((self.stale.take().map_or_else(|| at.to_string(), |(since, _)| since), code)),
+        };
+        before != self.stale
+    }
+}
+
+const ENRICHED: [&str; 4] = ["pr", "prs", "prList", "prStale"];
+
+fn put_read(
+    live: &mut HashMap<String, (u64, Value)>,
+    r: &mut ThreadRead,
+    id: &str,
+    (seq, at): (u64, &str),
+    v: Value,
+) -> bool {
+    if r.seq > seq {
+        return false;
+    }
+    r.seq = seq;
+    r.at = Some(at.to_string());
+    let changed = live.get(id).map(|(_, old)| old) != Some(&v);
+    live.insert(id.to_string(), (seq, v));
+    changed
+}
+
+fn live_view(th: &Value) -> Value {
+    json!({
+        "status": th["status"], "asks": count(&th["pendingRequestCount"]), "link": th["link"],
+        "pr": pr_of(th), "title": th["title"], "prStale": th["pullRequestsStale"] == true,
+        "prs": th["pullRequests"].as_array().map(|a| a.iter().filter_map(|p| p["url"].as_str()).collect::<Vec<_>>()),
+        "prList": pr_list(th),
+        "project": th["projectId"],
+        "branch": th["branch"],
+        "worktreePath": th["worktreePath"],
+    })
+}
+
+pub(crate) fn read_error_code(e: &crate::harness::HarnessError) -> &'static str {
+    match e {
+        crate::harness::HarnessError::Tool(_) => "tool",
+        crate::harness::HarnessError::Unavailable(_) => "unavailable",
+        crate::harness::HarnessError::Unsupported(_) => "unsupported",
+        crate::harness::HarnessError::Malformed(_) => "malformed",
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Blocker<'a> {
     pub ask: Option<&'a str>,
@@ -817,6 +879,24 @@ pub struct Card {
     pub ask: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<CardWatch>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum WatchCause {
+    BusyStall,
+    AwaitingAnswer,
+}
+
+/// Why the watcher raised a report card itself; reports from agents carry none.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CardWatch {
+    pub cause: WatchCause,
+    pub since: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -875,6 +955,7 @@ pub struct NewCard<'a> {
     pub worker: Option<&'a CardWorker>,
     pub blocker: Blocker<'a>,
     pub escalation: Option<&'a CardEscalation>,
+    pub watch: Option<&'a CardWatch>,
 }
 
 #[derive(Deserialize)]
@@ -2026,31 +2107,76 @@ impl Wf {
         self.live_seq.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    pub(crate) fn note_live(&self, id: &str, th: &Value) {
-        self.note_live_at(id, th, self.next_live_seq());
+    pub(crate) fn answer_read(&self, id: &str, read: Result<(&Value, bool), &'static str>) -> (u64, String) {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        let (seq, at) = (self.next_live_seq(), self.now());
+        let r = reads.entry(id.to_string()).or_default();
+        let mut changed = r.record(&at, read.err());
+        if let Ok((th, enriching)) = read {
+            let mut v = live_view(th);
+            if enriching && let Some((_, old)) = live.get(id) {
+                for k in ENRICHED {
+                    v[k] = old[k].clone();
+                }
+            }
+            changed |= put_read(&mut live, r, id, (seq, &at), v);
+        }
+        drop(reads);
+        drop(live);
+        if changed {
+            self.changed();
+        }
+        (seq, at)
     }
 
-    pub(crate) fn note_live_at(&self, id: &str, th: &Value, seq: u64) {
-        let v = json!({
-            "status": th["status"], "asks": count(&th["pendingRequestCount"]), "link": th["link"],
-            "pr": pr_of(th), "title": th["title"], "prStale": th["pullRequestsStale"] == true,
-            "prs": th["pullRequests"].as_array().map(|a| a.iter().filter_map(|p| p["url"].as_str()).collect::<Vec<_>>()),
-            "prList": pr_list(th),
-            "project": th["projectId"],
-            "branch": th["branch"],
-            "worktreePath": th["worktreePath"],
-        });
+    pub(crate) fn forget_live(&self, id: &str) {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cur, _)) = live.get(id)
-            && *cur > seq
-        {
+        live.remove(id);
+        if let Some(r) = self.reads.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+            r.at = None;
+            r.seq = self.next_live_seq();
+        }
+    }
+
+    pub(crate) fn note_launched(&self, id: &str, th: &Value) {
+        let v = live_view(th);
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        if self.reads.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|r| r.ok) {
             return;
         }
         let changed = live.get(id).map(|(_, old)| old) != Some(&v);
-        live.insert(id.to_string(), (seq, v));
+        live.insert(id.to_string(), (self.next_live_seq(), v));
+        drop(live);
         if changed {
-            drop(live);
             self.changed();
+        }
+    }
+
+    pub(crate) fn publish_read(&self, id: &str, th: &Value, read: (u64, &str)) {
+        let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = put_read(&mut live, reads.entry(id.to_string()).or_default(), id, read, live_view(th));
+        drop(reads);
+        drop(live);
+        if changed {
+            self.changed();
+        }
+    }
+
+    fn live_and_read(&self, id: &str) -> (Option<Value>, (Value, Option<Value>)) {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        let reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        let status = live.get(id).map(|(_, v)| v.clone());
+        let Some(r) = reads.get(id) else { return (status, (Value::Null, None)) };
+        let stale = r.stale.as_ref().map(|(since, error)| json!({"since": since, "error": error}));
+        (status, (json!(r.at), stale))
+    }
+
+    fn with_read(v: &mut Value, (at, stale): (Value, Option<Value>)) {
+        v["statusAt"] = at;
+        if let Some(stale) = stale {
+            v["statusStale"] = stale;
         }
     }
 
@@ -2587,6 +2713,7 @@ impl Wf {
                     escalation: serde_json::from_value(d["escalation"].clone()).ok().flatten(),
                     ask: s("ask"),
                     cause: s("cause"),
+                    watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
                 }
             })
             .map(|c| self.live_escalation(self.live_link(c)))
@@ -2654,6 +2781,9 @@ impl Wf {
         }
         if let Some(q) = c.blocker.cause {
             data["cause"] = json!(q);
+        }
+        if let Some(w) = c.watch {
+            data["watch"] = json!(w);
         }
         let id = self.alloc_waiting_replacing(
             BOARD,
@@ -2739,6 +2869,7 @@ impl Wf {
                 worker: None,
                 blocker,
                 escalation: None,
+                watch: None,
             })?;
             let mut out = json!({"handle": handle, "delivery": "board", "card": id, "options": options,
                 "detail": format!("on the user's board as {id}; the answer arrives here as an [inspan reply]")});
@@ -3841,6 +3972,7 @@ impl Wf {
             worker: None,
             blocker: Blocker::default(),
             escalation: None,
+            watch: None,
         })?;
         Ok(json!({"ok": false, "label": label, "error": text, "card": card}))
     }
@@ -4593,7 +4725,7 @@ impl Wf {
         }
         let steps = Launching::adopt(self, after_launch_key(&thread));
         self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
-        self.note_live(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
+        self.note_launched(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
         self.changed();
         Ok(Ok((out, LaunchSteps { thread, status: None, left: AfterLaunch::default(), _busy: steps })))
     }
@@ -4854,7 +4986,7 @@ impl Wf {
                     let left = self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
                     self.launch_steps_done(label, &thread, &left);
                 }
-                self.note_live(
+                self.note_launched(
                     &thread,
                     &json!({"status": status, "link": link, "title": launched.map(|l| &l.title), "projectId": project_id}),
                 );
@@ -5912,7 +6044,7 @@ impl Wf {
     }
 
     pub(crate) fn node_view_in(&self, ln: &Link, watch: &RunWatch) -> Value {
-        let live = self.live_of(&ln.child);
+        let (live, read) = self.live_and_read(&ln.child);
         let paused = !ln.closed && ln.paused_at.is_some();
         let status = match (ln.closed, chip(live.as_ref())) {
             (true, _) => "done",
@@ -5944,7 +6076,13 @@ impl Wf {
         if let Some(id) = &ln.launch_id {
             v["launchId"] = json!(id);
         }
+        Self::with_read(&mut v, read);
         let open = !ln.closed;
+        let ready_wait = ln
+            .pr
+            .as_ref()
+            .filter(|p| open && p.waiting)
+            .map(|p| json!({"pr": format!("{}#{}", p.repo, p.number), "head": p.head, "since": p.waiting_since}));
         let extra = [
             ("isEpicWatcher", self.watches_run(ln, watch).then_some(json!(true))),
             ("busySince", ln.busy_since.as_ref().filter(|_| open).map(|s| json!(s))),
@@ -5957,6 +6095,7 @@ impl Wf {
             ("otherPrs", (!others.is_empty()).then(|| json!(others))),
             ("prTracked", tracked.map(|t| json!(t))),
             ("profile", ln.profile.as_ref().map(|p| json!(p))),
+            ("readyWait", ready_wait),
         ];
         for (k, x) in extra {
             if let Some(x) = x {
@@ -6032,7 +6171,7 @@ impl Wf {
         }
         let mut pending = Vec::new();
         for p in all_pending.into_iter().filter(|p| p.parent == BOARD) {
-            let live = p.thread.as_deref().and_then(|t| self.live_of(t));
+            let (live, read) = p.thread.as_deref().map_or((None, (Value::Null, None)), |t| self.live_and_read(t));
             let stuck = p.reported
                 || crate::clock::minutes_since(&*self.clock, Some(&p.at)).is_some_and(|m| m >= p.params.down as f64);
             let (launch, status) = match (&p.thread, stuck) {
@@ -6056,6 +6195,7 @@ impl Wf {
                 "lastUp": local_clock(&p.at), "upAt": p.at, "launchId": p.launch_id, "last": null, "activeSlots": 1,
             });
             let mut v = self.titled(v, &p.label, p.identity.issue.as_deref(), p.identity.part.as_deref());
+            Self::with_read(&mut v, read);
             if let Some(profile) = &p.profile {
                 v["profile"] = json!(profile);
             }
@@ -7180,4 +7320,117 @@ pub fn ask_view(seq: i64, d: &Value) -> Value {
 fn workflow_digest(bytes: Option<&[u8]>) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     bytes.map_or_else(Vec::new, |b| Sha256::digest(b).to_vec())
+}
+
+#[cfg(test)]
+mod thread_read_tests {
+    use super::ThreadRead;
+
+    fn stale(r: &ThreadRead) -> Option<(&str, &str)> {
+        r.stale.as_ref().map(|(since, error)| (since.as_str(), *error))
+    }
+
+    fn wf() -> (std::sync::Arc<crate::wf::Wf>, std::sync::Arc<crate::clock::FakeClock>) {
+        use std::sync::Arc;
+        let clock = Arc::new(crate::clock::FakeClock::at("2026-12-01T12:00:00Z"));
+        let wf = crate::wf::Wf::new(
+            Arc::new(crate::store::Store::open_memory().unwrap()),
+            Arc::new(crate::fake::FakeT3::default()),
+            clock.clone(),
+            Arc::new(crate::config::Config::default()),
+            Arc::new(crate::fake::FakeRemotes::default()),
+            Arc::new(crate::fake::FakeGitHub::default()),
+            Arc::new(crate::fake::FakeGitLab::default()),
+        );
+        (wf, clock)
+    }
+
+    fn row(wf: &crate::wf::Wf) -> serde_json::Value {
+        let (live, read) = wf.live_and_read("t");
+        let mut v = serde_json::json!({"status": live.map(|l| l["status"].clone())});
+        crate::wf::Wf::with_read(&mut v, read);
+        v
+    }
+
+    fn th(status: &str, pr: &str) -> serde_json::Value {
+        serde_json::json!({"status": status, "pullRequests": [{"url": pr, "state": "open"}]})
+    }
+
+    fn prs(wf: &crate::wf::Wf) -> serde_json::Value {
+        wf.live_and_read("t").0.map_or(serde_json::Value::Null, |l| l["prs"].clone())
+    }
+
+    #[tokio::test]
+    async fn a_read_shows_its_status_when_t3_answers_and_its_prs_once_enriched() {
+        let (wf, clock) = wf();
+        wf.answer_read("t", Ok((&th("idle", "u/1"), false)));
+        clock.set("2026-12-01T12:02:00Z");
+        wf.answer_read("t", Err("unavailable"));
+        clock.set("2026-12-01T12:03:00Z");
+        let ok = wf.answer_read("t", Ok((&th("running", "u/2"), true)));
+        assert_eq!(row(&wf), serde_json::json!({"status": "running", "statusAt": ok.1}));
+        assert_eq!(prs(&wf), serde_json::json!(["u/1"]));
+        wf.publish_read("t", &th("running", "u/3"), (ok.0, &ok.1));
+        assert_eq!(prs(&wf), serde_json::json!(["u/3"]));
+    }
+
+    #[tokio::test]
+    async fn a_late_enrichment_never_replaces_a_read_t3_answered_after_it() {
+        let (wf, clock) = wf();
+        let first = wf.answer_read("t", Ok((&th("idle", "u/1"), true)));
+        clock.set("2026-12-01T12:02:00Z");
+        let second = wf.answer_read("t", Ok((&th("running", "u/2"), false)));
+        wf.publish_read("t", &th("idle", "u/1"), (first.0, &first.1));
+        assert_eq!(row(&wf), serde_json::json!({"status": "running", "statusAt": second.1}));
+        wf.forget_live("t");
+        wf.publish_read("t", &th("idle", "u/1"), (first.0, &first.1));
+        wf.publish_read("t", &th("running", "u/2"), (second.0, &second.1));
+        assert_eq!(row(&wf), serde_json::json!({"status": null, "statusAt": null}));
+        clock.set("2026-12-01T12:03:00Z");
+        let third = wf.answer_read("t", Ok((&th("idle", "u/3"), false)));
+        assert_eq!(row(&wf), serde_json::json!({"status": "idle", "statusAt": third.1}));
+    }
+
+    #[tokio::test]
+    async fn a_failure_after_a_success_marks_that_successs_status_stale() {
+        let (wf, clock) = wf();
+        let ok = wf.answer_read("t", Ok((&th("idle", "u/1"), true)));
+        clock.set("2026-12-01T12:02:00Z");
+        let failed = wf.answer_read("t", Err("unavailable"));
+        let stale = serde_json::json!({"since": failed.1, "error": "unavailable"});
+        assert_eq!(row(&wf), serde_json::json!({"status": "idle", "statusAt": ok.1, "statusStale": stale}));
+        wf.publish_read("t", &th("idle", "u/2"), (ok.0, &ok.1));
+        assert_eq!(row(&wf), serde_json::json!({"status": "idle", "statusAt": ok.1, "statusStale": stale}));
+    }
+
+    #[tokio::test]
+    async fn launch_metadata_fills_a_row_only_until_a_read_succeeds() {
+        let (wf, _) = wf();
+        wf.note_launched("t", &serde_json::json!({"status": "starting"}));
+        assert_eq!(row(&wf), serde_json::json!({"status": "starting", "statusAt": null}));
+        let ok = wf.answer_read("t", Ok((&th("idle", "u/1"), true)));
+        wf.note_launched("t", &serde_json::json!({"status": "starting"}));
+        assert_eq!(row(&wf), serde_json::json!({"status": "idle", "statusAt": ok.1}));
+    }
+
+    #[test]
+    fn an_outage_keeps_its_first_failure_and_its_newest_error() {
+        let mut r = ThreadRead::default();
+        assert!(r.record("12:01", Some("unavailable")));
+        assert!(!r.record("12:02", Some("unavailable")));
+        assert!(r.record("12:03", Some("malformed")));
+        assert_eq!(stale(&r), Some(("12:01", "malformed")));
+        assert!(!r.ok);
+    }
+
+    #[test]
+    fn a_success_ends_the_outage_and_the_next_failure_starts_a_new_one() {
+        let mut r = ThreadRead::default();
+        r.record("12:01", Some("unavailable"));
+        assert!(r.record("12:02", None));
+        assert!(r.ok && stale(&r).is_none());
+        assert!(!r.record("12:03", None));
+        assert!(r.record("12:04", Some("tool")));
+        assert_eq!(stale(&r), Some(("12:04", "tool")));
+    }
 }

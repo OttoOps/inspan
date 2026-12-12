@@ -640,6 +640,7 @@ async fn a_closing_pr_only_a_reported_link_names_still_shows() {
         number: 7,
         head: HEAD.into(),
         waiting: false,
+        waiting_since: None,
         no_ci: false,
         followups: vec![],
     });

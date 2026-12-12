@@ -122,6 +122,7 @@ impl Wf {
                             worker: None,
                             blocker: crate::board::Blocker::default(),
                             escalation: None,
+                            watch: None,
                         })?;
                         action.push_str(&format!("; {}, so reported it as {id}", warnings.join("; ")));
                     }
@@ -164,6 +165,7 @@ impl Wf {
             worker: None,
             blocker: crate::board::Blocker::default(),
             escalation: None,
+            watch: None,
         })?;
         self.store.meta_set(&key, &id)?;
         Ok(Some(match failed {
@@ -226,6 +228,7 @@ impl Wf {
             anyhow!("forked {} as {new}, but moving the fork to {} failed: {e}", o.title, picked.instance_id)
         })?;
         let f = self.harness().read_thread(&ReadThread::latest(&new)).await?.thread;
+        self.answer_read(&new, Ok((&to_json(&f), false)));
         if f.provider_instance_id.as_ref() != Some(&picked.instance_id) {
             bail!(
                 "forked {} as {new}, but the fork runs on {} instead of {}",
@@ -256,7 +259,6 @@ impl Wf {
                     o.title
                 )
             })?;
-        self.note_live(&new, &to_json(&f));
         let mut warnings = Vec::new();
         let resume = format!(
             "This thread is a fork of {}, which stopped on a usage limit on {}. It now runs on {}{}. \

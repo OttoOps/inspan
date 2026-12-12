@@ -1333,6 +1333,7 @@ mod tests {
             escalation: None,
             ask: None,
             cause: None,
+            watch: None,
         }
     }
 

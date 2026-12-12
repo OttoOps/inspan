@@ -88,6 +88,7 @@ async fn a_relayed_gate_names_the_pr_its_body_names_and_no_other() {
         number: 81,
         head: "d4db97c".into(),
         waiting: false,
+        waiting_since: None,
         no_ci: false,
         followups: vec![],
     });

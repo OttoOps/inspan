@@ -328,6 +328,7 @@ impl Wf {
                 worker: None,
                 blocker: crate::board::Blocker::default(),
                 escalation: None,
+                watch: None,
             })?;
             self.flow_soon();
         } else {
@@ -416,6 +417,7 @@ impl Wf {
                 worker: None,
                 blocker: crate::board::Blocker::default(),
                 escalation: None,
+                watch: None,
             })?;
         } else {
             let thread = p.link.as_deref().map(|l| format!(" Its thread: {l}.")).unwrap_or_default();
