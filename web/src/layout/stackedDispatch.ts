@@ -160,6 +160,20 @@ function workFloor(api: DockviewApi): number {
 }
 
 const roomView = new WeakMap<HTMLElement, string>();
+const pointed = new WeakMap<Document, Element | null>();
+
+function pointedKeep(doc: Document): Element | null {
+  if (!pointed.has(doc)) {
+    pointed.set(doc, null);
+    const at = (e: PointerEvent) => pointed.set(doc, e.target instanceof Element ? e.target.closest("[data-fit-keep]") : null);
+    doc.addEventListener("pointermove", at, { capture: true, passive: true });
+    doc.addEventListener("pointerdown", at, { capture: true, passive: true });
+    doc.addEventListener("pointerout", (e) => {
+      if (!e.relatedTarget) pointed.set(doc, null);
+    });
+  }
+  return pointed.get(doc) ?? null;
+}
 
 function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: number, to: number) => boolean): FitResult | null {
   const body = group.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
@@ -172,7 +186,8 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const view = body.ownerDocument.defaultView;
   const size = view ? `${view.innerWidth}x${view.innerHeight}` : "";
   const live = roomView.get(body) === size;
-  const using = body.contains(body.ownerDocument.activeElement) || !!body.querySelector("[data-fit-keep]:hover");
+  const keep = pointedKeep(body.ownerDocument);
+  const using = body.contains(body.ownerDocument.activeElement) || (!!keep && body.contains(keep));
   if (allow && live && was !== undefined && Math.floor(room) !== Number(was) && using) return "held";
   roomView.set(body, size);
   setRoom(body, room);
