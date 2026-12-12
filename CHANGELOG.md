@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.73.0](https://github.com/OttoOps/inspan/compare/v0.72.1...v0.73.0) - 2026-12-12
+
+### Added
+
+- *(web)* surface stalled work in Dispatch
+- *(web)* fold secondary header actions into a menu
+- *(board)* group blockers with the same cause
+
+### Fixed
+
+- *(board)* pair launch results with their entries
+- *(board)* match launch results by canonical key
+- *(board)* show a failed launch entry as typed
+- *(board)* accept Jira keys in any case
+- *(wf)* box the send future to bound its stack
+
+### Other
+
+- *(board)* describe Needs investigation
+- *(skills)* pass cause on shared-failure blockers
+- prototype Dispatch overview and triage
+
 ## [0.72.1](https://github.com/OttoOps/inspan/compare/v0.72.0...v0.72.1) - 2026-12-12
 
 ### Fixed
