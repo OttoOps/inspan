@@ -183,8 +183,9 @@ Each Collapse button reports its state with `aria-expanded`.
   and only a set taller than four rows of one-line answers, or than one cut
   answer and a row beside it, puts the rest behind a `+N` button, which
   opens the More menu with each of them in full. In Stacked Dispatch a short
-  window also moves answers behind `+N` before a card grows past the most
-  height Needs you can take. A card too narrow to fit **Preview run**, the age and More beside a
+  window also moves answers after the first behind `+N` before a card
+  grows past the most height Needs you can take; a maximized Needs you shows
+  them all. A card too narrow to fit **Preview run**, the age and More beside a
   short answer moves **Preview run** into the More menu. Under the ask, every card shows a
   document icon, **Open full message**, that opens
   [the full message](#the-full-message). A card with a ticket adds a speech

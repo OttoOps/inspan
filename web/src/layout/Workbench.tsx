@@ -120,7 +120,9 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
       wanted = false;
       return;
     }
-    const busy = pressed || !!doc.querySelector("dialog:modal") || controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
+    const parked = controller.anyMaximized() || controller.foldedSizes().length > 0;
+    if (parked) for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
+    const busy = pressed || !!doc.querySelector("dialog:modal") || controller.isEditing() || parked;
     wanted = busy || !still(under, home) || !still(doc.activeElement, home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
   };
   const request = () => {

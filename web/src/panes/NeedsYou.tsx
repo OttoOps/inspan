@@ -446,6 +446,8 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
     const now = () => flushSync(measure);
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(now);
     watch?.observe(row);
+    const item = row.closest("[data-fit-row]");
+    if (item) watch?.observe(item);
     const body = row.closest(".pane-body");
     body?.addEventListener(ROOM_EVENT, now);
     const tail = row.querySelector(":scope > .nc-tail");
