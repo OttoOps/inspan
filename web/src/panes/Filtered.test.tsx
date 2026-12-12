@@ -117,6 +117,17 @@ describe("panes under the board filter", () => {
     expect(screen.getByText("Nothing on the board matches “zzzqqq”.")).toBeInTheDocument();
   });
 
+  it("marks a card of the same cause that the filter hides", async () => {
+    const cause = "acme/widgets main red: pools";
+    const held = cards().map((c) => ({ ...c, kind: "blocker", cause }));
+    const { find } = await mount({ cards: held, causes: [{ cause, cards: ["c1", "c2"] }] });
+    expect(within(pane("needs")).queryByText("hidden by the filter")).toBeNull();
+    await find("Tests fail");
+    const tile = within(pane("needs")).getByRole("article");
+    expect(tile).toHaveAttribute("data-card", "c2");
+    expect(within(tile).getByRole("button", { name: "Go to card c1 for widgets#12" }).closest(".nc-cause-card")).toHaveTextContent("hidden by the filter");
+  });
+
   it("narrows each pane to what matches", async () => {
     const { find } = await mount();
     await find("gizmo");

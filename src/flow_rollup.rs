@@ -1332,6 +1332,7 @@ mod tests {
             asked: Vec::new(),
             escalation: None,
             ask: None,
+            cause: None,
         }
     }
 

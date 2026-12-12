@@ -196,6 +196,29 @@ async fn a_blocker_ask_to_a_thread_parent_opens_the_message() {
 }
 
 #[tokio::test]
+async fn a_relayed_blocker_keeps_its_cause_and_a_thread_parent_keeps_it_in_the_message() {
+    let h = H::new();
+    board_ticket_with_worker(&h).await;
+    h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "Fix main first?", "cause": "main red: pools"})).await;
+    assert_eq!(open_cards(&h)[0]["cause"], "main red: pools");
+
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": "mcp:boss", "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let r =
+        h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "Fix main first?", "cause": "main red: pools"})).await;
+    let msg = &to(&h, TICKET)[0];
+    assert!(msg.ends_with("**ACTION NEEDED:** Fix main first?\nCause: main red: pools"), "{msg}");
+    let shown = result(&h.exec_as(TICKET, &format!("async () => wf.show({})", r["handle"])).await);
+    assert_eq!(shown["body"], "**ACTION NEEDED:** Fix main first?\n\nCause: main red: pools");
+    h.wf(WORKER, "send", json!({"kind": "blocker", "ask": "Retry?", "cause": "main red: pools", "wake": false})).await;
+    let inbox = result(&h.exec_as(TICKET, "async () => wf.inbox()").await);
+    let quiet = inbox.as_array().unwrap().last().unwrap()["handle"].clone();
+    let shown = result(&h.exec_as(TICKET, &format!("async () => wf.show({quiet})")).await);
+    assert!(shown["body"].as_str().unwrap().ends_with("Cause: main red: pools"), "{shown}");
+}
+
+#[tokio::test]
 async fn a_small_body_cap_never_cuts_the_blocker_ask() {
     let config = Config::from_value(json!({"roles": {"ticket": {"children": {"worker": {"bodyCap": 200}}}}})).unwrap();
     let h = H::build(Vec::new(), config);

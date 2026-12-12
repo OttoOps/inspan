@@ -56,6 +56,14 @@ describe("filter matching", () => {
     expect(matches(cardDesc(card({ ticket: null }), ctx), f({ statuses: ["waiting"] }), ctx.known)).toBe(true);
   });
 
+  it("finds a card by the cause it shares with other cards", () => {
+    const b = board();
+    const ctx = filterCtx(b, new Set());
+    const held = card({ kind: "blocker", text: "Fix main first?", cause: "acme/gizmo main red: pools" });
+    expect(matches(cardDesc(held, ctx), f({ q: "pools" }), ctx.known)).toBe(true);
+    expect(matches(cardDesc(card({ kind: "blocker", text: "Fix main first?" }), ctx), f({ q: "pools" }), ctx.known)).toBe(false);
+  });
+
   it("narrows only cards by kind", () => {
     const b = board();
     const ctx = filterCtx(b, new Set());

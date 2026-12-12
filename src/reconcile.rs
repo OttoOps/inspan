@@ -1406,7 +1406,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     approval,
                     offer: None,
                     worker: None,
-                    ask: None,
+                    blocker: crate::board::Blocker::default(),
                     escalation: None,
                 })?;
                 if kind == "gate" && l.gate.as_deref().is_none_or(|g| g == "merge" || g.starts_with("relay:")) {
@@ -1445,7 +1445,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     approval,
                     offer: None,
                     worker: None,
-                    ask: None,
+                    blocker: crate::board::Blocker::default(),
                     escalation: None,
                 })?;
                 mark(ticket.unwrap_or(BOARD))

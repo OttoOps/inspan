@@ -135,7 +135,7 @@ parent and a child, and the service keeps every link and message in its store.
   brief may give it with no `format`. With it,
   the service merges the PR on the board's answer to its merge card
   ([The board's merge answer](#the-boards-merge-answer)).
-- `wf.send({kind, body, ask?, gate?, wake?, options?})`, kinds `note | event | gate |
+- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?})`, kinds `note | event | gate |
   blocker | report | handoff | closed`, to the caller's parent. Returns
   `{handle, delivery}`: `noted`, `sent`, `queued` (the parent is mid-turn, or
   delivery failed; the watcher retries), or `board` when the parent is the
@@ -162,6 +162,14 @@ parent and a child, and the service keeps every link and message in its store.
   neither fails, as does an `ask` on any other kind, or one that is empty,
   runs onto a second line, is over 300 characters or carries the marker
   itself. See [Blocker asks](board.md#blocker-asks).
+- `cause`, on a `blocker` only, is a short stable name for a failure other
+  work shares, such as a red check or test on `main`: 1 to 120 characters
+  on one line. The board groups open blockers with the same cause, compared
+  ignoring case and spacing, and links their cards; each card is still
+  answered on its own. Causes group across repositories, so start a
+  repository's failure with the repository and branch. A thread parent
+  gets it as the message's closing `Cause:` line. See
+  [Blockers with the same cause](board.md#blockers-with-the-same-cause).
 - `wf.reply`, `wf.gate`, `wf.close`, `wf.inbox`, `wf.show`, `wf.board`,
   `wf.adopt` and `wf.sweep` cover the rest of a link's life.
 - `wf.pause({ child?, paused? })` pauses a link that is parked on purpose:

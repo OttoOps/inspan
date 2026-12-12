@@ -9,8 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::board::{
-    BOARD, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, checked_ask, checked_identity, checked_options,
-    has_action_line, identity_args, reply_options, with_ask,
+    BOARD, Blocker, CardWorker, LaunchArgs, NO_BUTTONS, NewCard, Remotes, checked_ask, checked_cause, checked_identity,
+    checked_options, has_action_line, identity_args, reply_options, with_ask,
 };
 use crate::clock::{Clock, iso, local_clock, minutes_since};
 use crate::codehost::CodeHost;
@@ -93,6 +93,8 @@ pub(crate) struct SendArgs {
     pub(crate) body: String,
     #[serde(default)]
     pub(crate) ask: Option<String>,
+    #[serde(default)]
+    pub(crate) cause: Option<String>,
     pub(crate) gate: Option<String>,
     pub(crate) wake: Option<bool>,
     pub(crate) options: Option<Vec<String>>,
@@ -1256,6 +1258,12 @@ impl Wf {
             Some(q) => Some(checked_ask(q)?),
             None => None,
         };
+        let cause = match &a.cause {
+            Some(_) if a.kind != "blocker" => bail!("wf.send: cause applies only to kind blocker"),
+            Some(c) => Some(checked_cause(c)?),
+            None => None,
+        };
+        let blocker = Blocker { ask: ask.as_deref(), cause: cause.as_deref() };
         if a.kind == "blocker" && ask.is_none() && !has_action_line(&a.body) {
             bail!(
                 "wf.send: a blocker needs an ask: pass ask, the decision as one short question with the choices named \
@@ -1314,7 +1322,11 @@ impl Wf {
             ln.gate_since = Some(now.clone());
             self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
-        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &body, &now)?;
+        let stored = match &cause {
+            Some(c) if ln.parent != BOARD => format!("{body}\n\nCause: {c}"),
+            _ => body.clone(),
+        };
+        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
         ln.last_up = now.clone();
         ln.nudges = 0;
         ln.escalated = false;
@@ -1345,7 +1357,7 @@ impl Wf {
             && relays(&a.kind, ln.gate.as_deref())
             && let Some(ticket) = self.store.link_get(&ln.parent)?.filter(|t| !t.closed && t.parent == BOARD)
         {
-            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, ask.as_deref());
+            return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker);
         }
         if closing {
             ln.closed = true;
@@ -1367,7 +1379,7 @@ impl Wf {
             if closing && !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
                 self.reach.hit(ReachPoint::OutboxHeldThenClosed);
             }
-            return self.board_receive(&ln, &a.kind, &handle, &body, options, ask.as_deref());
+            return self.board_receive(&ln, &a.kind, &handle, &body, options, blocker);
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -1375,11 +1387,14 @@ impl Wf {
             return Ok(json!({"handle": handle, "delivery": "noted",
                 "detail": "no wake; your parent sees it in the digest of its next wake"}));
         }
-        let text = format!(
+        let mut text = format!(
             "{}\n{}",
             header(&a.kind, &ln.label, &handle, ln.gate.as_deref()),
             capped(&body, &handle, policy.body_cap.max(ask_line(&body, ask.is_some())))
         );
+        if let Some(c) = &cause {
+            text.push_str(&format!("\nCause: {c}"));
+        }
         if !closing {
             self.store.link_save(&ln)?;
             return self.send_wake(&ln.parent, &text, &handle).await;
@@ -1404,7 +1419,7 @@ impl Wf {
         handle: &str,
         body: &str,
         options: Option<Vec<String>>,
-        ask: Option<&str>,
+        blocker: Blocker<'_>,
     ) -> Result<Value> {
         let now = self.now();
         let gate = ln.gate.clone().filter(|_| kind == "gate").unwrap_or_else(|| kind.to_string());
@@ -1422,7 +1437,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: Some(&worker),
-            ask,
+            blocker,
             escalation: None,
         })?;
         let what = if kind == "gate" { format!("{} gate", worker.gate) } else { kind.to_string() };
@@ -2102,7 +2117,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
-                ask: None,
+                blocker: crate::board::Blocker::default(),
                 escalation: None,
             })?;
             return Ok(());

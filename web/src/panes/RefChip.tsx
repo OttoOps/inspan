@@ -269,6 +269,29 @@ export function RefTok({ tok }: { tok: Tok }) {
   return r ? <Chip r={r} /> : <>{tok.id + tok.cut}</>;
 }
 
+export function CardLink({ id }: { id: string }) {
+  const c = useBoard((s) => s.board?.cards.find((x) => x.id === id));
+  const go = useCardGo();
+  if (!c) return <>{id}</>;
+  const name = `card ${c.id}${c.label ? ` for ${c.label}` : ""}`;
+  return (
+    <span className="ref" data-ref="card" title={name}>
+      <button
+        type="button"
+        className="rl linkish"
+        aria-label={`Go to ${name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          go(c);
+        }}
+      >
+        <Dot state={c.kind === "report" ? "done" : FAIL_KINDS.has(c.kind) ? "fail" : "need"} />
+        {c.label ? `${c.label} ${c.id}` : c.id}
+      </button>
+    </span>
+  );
+}
+
 export function RefText({ text }: { text: string }) {
   return (
     <>
