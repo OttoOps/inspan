@@ -19,8 +19,9 @@ to `/`.
 ## What the page shows
 
 The page is a command bar over four views. The bar holds the view tabs, Ask,
-Launch, Edit layout on Dispatch, and the update, skills, notification, text
-labels, Themes, mode, settings and shortcut buttons. Each tab
+Launch, the update and skills alerts while they apply, and **Menu**. Menu
+holds Edit layout on Dispatch, Show text labels, the mode, Themes,
+notifications, Settings and Keyboard shortcuts. Each tab
 carries one count: Dispatch the cards waiting on you, New Issues the issues
 with no ticket, Queue & Graph the issues ready to launch, and Activity &
 Settled the finished tickets waiting to be settled. A filter never changes the
@@ -598,7 +599,7 @@ archived.
 
 Times show as ages (`36m`, `1h 32m`); hover one for the local time.
 
-The page starts dark. The mode button in the command bar, or `t`, switches
+The page starts dark. The mode item in the top bar's Menu, or `t`, switches
 it to System, which follows your system's setting, then Light, then back to
 Dark, the same order as T3 Code's mode shortcut, and this browser remembers
 the choice. A browser that blocks storage
@@ -610,11 +611,11 @@ stylesheet before its first frame, so it opens in the theme's colors under
 either skin, and each browser shows the light or dark half that its mode asks
 for. With no pick, each skin keeps its own colors.
 
-The Themes button in the command bar, or `Shift+T`, opens the theme picker: a
+**Themes** in the top bar's Menu, or `Shift+T`, opens the theme picker: a
 popover on a wide screen and a sheet along the bottom of a phone. Its **Mode**
 row sets this browser's mode, System, Light or Dark, the same setting `t`
-cycles, so following the system takes two steps there, against one `t` from
-Dark. Its **Theme for** row picks
+cycles, so following the system takes two steps from `Shift+T`, or three
+clicks through Menu, against one `t` from Dark. Its **Theme for** row picks
 which modes the next theme applies to: **Both modes**, or **Light** or
 **Dark** alone. It starts on Both modes each time the picker opens, so going
 back to Default takes two steps from a split pick too. Below them, the picker
@@ -640,7 +641,7 @@ other mode's theme as the board stores it, even when another browser changed
 it since this picker opened. Each apply shows a notice with Undo, which
 restores the previous pick for the modes the apply changed, a separate light
 and dark pick included; Tab from
-the Themes button reaches it. **Import a theme…** at the foot of the picker
+the Menu button reaches it. **Import a theme…** at the foot of the picker
 opens [Themes](#themes) in Settings with the Open VSX search box focused.
 **Compact rows**, under [This
 browser](#this-browser) in Settings, switches the rows between comfortable and
@@ -662,9 +663,9 @@ while a hex field holds something that is not a color. A refusal from the
 service shows the same way. Save stores the theme and applies it to the modes
 the Theme for row names, with a notice whose Undo restores the previous pick
 and, for an edited theme, its earlier colors. Escape or Cancel puts the page
-back without saving, except while a save or delete is still on its way, when
-the Themes button does not close it either. If the board has not answered
-after 10 seconds, all three close the editor again, and the save or delete
+back without saving, except while a save or delete is still on its way. If
+the board has not answered
+after 10 seconds, both close the editor again, and the save or delete
 may still go through after it closes. Save never replaces a different
 theme. A copy that would land on a taken id takes the next free one, and an
 edit or delete of a theme that another browser changed since the editor opened
@@ -722,16 +723,27 @@ goes back to the layout's colors. The notice says so, and reopening the
 picker loads the themes again.
 
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
-a tooltip with its name; Escape hides the tooltip. The text labels button
-puts each such control's name beside its icon, and this browser remembers the
-choice. These controls show only an icon: Ask, Launch, Edit layout, text
-labels, Themes, mode, Settings and Keyboard shortcuts in the top bar, where the
-tooltips of Ask, Launch, Themes, mode and Keyboard shortcuts also show their
+a tooltip with its name; Escape hides the tooltip. **Show text labels** in
+the top bar's Menu puts each such control's name beside its icon, and this
+browser remembers the choice. These controls show only an icon: Ask, Launch
+and Menu in the top bar, where the tooltips of Ask and Launch also show their
 shortcut key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
 Open full message and `⋯` More buttons and the dismiss button on a notice;
 and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.
+
+**Menu** at the end of the top bar holds the controls you set once and
+leave: Edit layout, Show text labels, the mode, Themes, notifications,
+Settings and Keyboard shortcuts, each with its icon and name. Edit layout
+and Show text labels read On or Off. An item with a shortcut shows its key,
+and the key works with the menu closed as before. While the menu is open,
+`t`, `Shift+T` and `?` run their item. Enter, Space or Down on the Menu
+button opens the menu on its first item, and Up on its last. The arrow keys,
+Home and End move between items, a letter moves to the next item that starts
+with it, and Escape closes the menu and puts focus back on Menu. The
+notifications item reads Notify me until you answer the browser's prompt,
+then shows whether notifications are on, blocked or unavailable.
 
 **Layout**, under [This browser](#this-browser) in Settings, picks between
 two looks of the same board. At **Board default**, the browser opens in the
@@ -758,8 +770,7 @@ and `#tickets-settled` Finished.
 
 The top bar keeps every button on screen in both layouts. The update and
 skills buttons drop their labels at 1279 px and below, or at 1799 px and below
-while the update or skills button shows, and at 640 px and below the shortcut
-button hides. With text labels on, no top bar button drops its label at any
+while the update or skills button shows. With text labels on, no top bar button drops its label at any
 width, and the top bar wraps its buttons onto more lines when they do not
 fit.
 
@@ -795,14 +806,14 @@ narrow pane, a ticket row moves its status and buttons to a line under its
 title. On a touch screen, a long press opens a row's
 [menu](#context-menus), which also has Pause and Close.
 
-The gear button in the header opens [Settings](#settings). What it shows
+**Settings** in the top bar's Menu opens [Settings](#settings). What it shows
 depends on who opened the board.
 
 A `handoff` or `closed` message marks a ticket done.
 
 ### Dispatch layouts
 
-On Dispatch, wider than 720 px, **Edit layout** in the top bar opens a bar
+On Dispatch, wider than 720 px, **Edit layout** in the top bar's Menu opens a bar
 over the panes:
 
 - **Presets** picks an arrangement. The built-in ones are Stacked Dispatch,
@@ -912,8 +923,8 @@ The voice routes are in [HTTP routes](#http-routes).
 
 ## Settings
 
-On a board you open at a loopback address, the gear button in the header opens
-Settings, which edits all of Inspan's `config.json`. A remote board gets the
+On a board you open at a loopback address, **Settings** in the top bar's Menu
+opens Settings, which edits all of Inspan's `config.json`. A remote board gets the
 full dialog only when its own `GET /api/settings` answers 200, which needs all
 of these:
 
@@ -925,7 +936,7 @@ of these:
 
 Any other remote board, including a pairing-mode session and an allowed
 Tailscale user who is not a settings user, gets 403 from the
-[settings API](#settings-api), and its gear opens Settings with only the
+[settings API](#settings-api), and its Menu opens Settings with only the
 ticket, worker and ask model pickers, which save as usual, and
 [This browser](#this-browser) below them. A 503 means the owner check could
 not read the host's Tailscale login; the board shows the pickers and This
@@ -1203,7 +1214,7 @@ this control existed (the `t3board.layout` key) shows as this browser's pick,
 and Board default clears it.
 
 A remote board without access to the settings file still gets this group: its
-gear opens Settings with the model pickers, **This browser** and
+Menu opens Settings with the model pickers, **This browser** and
 [Themes](#themes) below them, so every browser that can open the board can set
 its own mode, density and layout.
 

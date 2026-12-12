@@ -65,7 +65,7 @@ test("switches the theme in two keyboard steps and paints from the new pick", as
   await highlight(page, "Linen");
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("href", "/api/board/theme.css?rev=linen.linen");
   expect(themes.picks).toEqual([{ version: 1, theme: "linen" }]);
   await expect(body(page)).toHaveCSS("background-color", rgb(builtinTheme("linen")!.theme.dark.canvas));
@@ -75,11 +75,11 @@ test("switches the theme in two keyboard steps and paints from the new pick", as
   expect(await csp()).toEqual([]);
 });
 
-test("switches the theme in two clicks and goes back to the previous one in one", async ({ page }) => {
+test("switches the theme in two steps and goes back to the previous one in one", async ({ page }) => {
   const { themes } = await openBoard(page, { light: "quay-night", dark: "quay-night" });
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
   const steps = new Steps();
-  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
+  await steps.take(() => page.keyboard.press("Shift+T"));
   const dialog = page.getByRole("dialog", { name: "Themes" });
   await steps.take(() => dialog.getByRole("option", { name: /^Linen/ }).click());
   await expect(dialog).toBeHidden();
@@ -106,7 +106,7 @@ test("previews the highlighted theme and restores the current one on Escape", as
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().light.canvas));
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Themes" })).toBeHidden();
-  await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
   await expect(body(page)).toHaveCSS("background-color", dispatchCanvas("light"));
   expect(themes.picks).toEqual([]);
 });
@@ -137,7 +137,7 @@ test("Undo in one step restores a per-mode pick", async ({ page }) => {
   expect(themes.picks.at(-1)).toEqual({ version: 1, light: "linen", dark: "quay-night", versions: { "quay-night": "v0" } });
   await expect(page.locator("link#inspan-theme")).toHaveAttribute("data-light", "linen");
   await expect(body(page)).toHaveCSS("background-color", rgb(quayTheme().dark.canvas));
-  await expect(page.getByRole("button", { name: "Themes" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeFocused();
 });
 
 test("reverts to the default in two steps", async ({ page }) => {
@@ -169,11 +169,12 @@ test("follows the system in one step from Dark and two from Light, and t and the
   await openBoard(page, null);
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const steps = new Steps();
-  await steps.take(() => page.getByRole("button", { name: "Themes" }).click());
+  await steps.take(() => page.getByRole("button", { name: "Menu", exact: true }).click());
+  await steps.take(() => page.getByRole("menuitem", { name: "Themes" }).click());
   const dialog = page.getByRole("dialog", { name: "Themes" });
   await steps.take(() => dialog.getByRole("group", { name: "Mode" }).getByRole("radio", { name: "System" }).click());
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  steps.measure("followSystemFromDark", 2);
+  steps.measure("followSystemFromDark", 3);
   await expect(dialog.getByRole("radio", { name: "System" })).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
   await noSideScroll(page);

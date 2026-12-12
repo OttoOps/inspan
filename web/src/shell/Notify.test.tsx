@@ -6,7 +6,7 @@ import { CTX_KEY } from "../filter/contexts";
 import { FilterProvider } from "../filter/FilterProvider";
 import { card } from "../test/fixtures";
 import { memoryStorage, renderWithStore } from "./harness";
-import { NotifyButton } from "./Notify";
+import { useNotifications } from "./Notify";
 
 interface Shown {
   title: string;
@@ -50,19 +50,29 @@ afterEach(() => {
 const blocker = card({ id: "c2", kind: "blocker", label: "widgets#14", text: "**ACTION NEEDED:** Sign in again", at: "2026-12-01T10:05:00Z", token: "tok-2" });
 const report = card({ id: "c3", kind: "report", label: null, text: "Done with `#90`", at: "2026-12-01T10:06:00Z", token: "tok-3", repo: "acme/gears" });
 
+function Bell() {
+  const { said, control } = useNotifications();
+  return (
+    <>
+      <span role="status">{said}</span>
+      {control ? <button type="button" aria-label={control.word} aria-disabled={control.canAsk ? undefined : "true"} title={control.hint} onClick={() => void control.ask()} /> : null}
+    </>
+  );
+}
+
 const statusSays = (text: string) => waitFor(() => expect(screen.getAllByRole("status").some((s) => s.textContent === text)).toBe(true));
 
-describe("Notify button", () => {
+describe("Notify control", () => {
   it("is absent when the browser has no Notification API", () => {
     vi.unstubAllGlobals();
     Reflect.deleteProperty(window, "Notification");
-    renderWithStore(<NotifyButton />);
+    renderWithStore(<Bell />);
     expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("asks for permission on click and then shows that notifications are on", async () => {
     const user = userEvent.setup();
-    renderWithStore(<NotifyButton />);
+    renderWithStore(<Bell />);
     const btn = screen.getByRole("button", { name: "Notify me" });
     expect(btn).not.toHaveAttribute("aria-disabled");
     expect(btn).toHaveAttribute("title", "Show a browser notification for each new decision while this tab is hidden");
@@ -78,7 +88,7 @@ describe("Notify button", () => {
   it("shows a blocked permission and does not ask again", async () => {
     const user = userEvent.setup();
     FakeNotification.permission = "denied";
-    renderWithStore(<NotifyButton />);
+    renderWithStore(<Bell />);
     const btn = screen.getByRole("button", { name: "Notifications blocked" });
     expect(btn).toHaveAttribute("aria-disabled", "true");
     expect(btn).not.toHaveAttribute("title");
@@ -89,7 +99,7 @@ describe("Notify button", () => {
   it("shows the answer when the permission prompt is refused", async () => {
     const user = userEvent.setup();
     FakeNotification.grant = "denied";
-    renderWithStore(<NotifyButton />);
+    renderWithStore(<Bell />);
     await user.click(screen.getByRole("button", { name: "Notify me" }));
     expect(screen.getByRole("button", { name: "Notifications blocked" })).toBeInTheDocument();
   });
@@ -99,7 +109,7 @@ describe("new decision notifications", () => {
   it("notifies each new card while the tab is hidden, never for the first snapshot", async () => {
     FakeNotification.permission = "granted";
     tabHidden = true;
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [card()] });
     expect(FakeNotification.shown).toEqual([]);
     await emit({ cards: [card(), blocker, report] });
@@ -114,7 +124,7 @@ describe("new decision notifications", () => {
 
   it("announces new decisions but does not notify while the tab is visible", async () => {
     FakeNotification.permission = "granted";
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [] });
     await emit({ cards: [card()] });
     await statusSays("1 new decision");
@@ -122,7 +132,7 @@ describe("new decision notifications", () => {
   });
 
   it("announces the same count again for the next new card", async () => {
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [] });
     await emit({ cards: [card()] });
     await statusSays("1 new decision");
@@ -133,7 +143,7 @@ describe("new decision notifications", () => {
 
   it("does not notify without permission", async () => {
     tabHidden = true;
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [] });
     await emit({ cards: [card()] });
     expect(FakeNotification.shown).toEqual([]);
@@ -142,7 +152,7 @@ describe("new decision notifications", () => {
   it("notifies again when a card comes back with a new time", async () => {
     FakeNotification.permission = "granted";
     tabHidden = true;
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [card()] });
     await emit({ cards: [] });
     await emit({ cards: [card()] });
@@ -155,7 +165,7 @@ describe("new decision notifications", () => {
     FakeNotification.permission = "granted";
     FakeNotification.throws = true;
     tabHidden = true;
-    const { emit } = renderWithStore(<NotifyButton />);
+    const { emit } = renderWithStore(<Bell />);
     await emit({ cards: [] });
     await emit({ cards: [blocker, report] });
     const btn = screen.getByRole("button", { name: "Notifications unavailable" });
@@ -172,7 +182,7 @@ describe("new decision notifications", () => {
     const contexts = [{ id: "ctx1", name: "Blockers", spec: { kinds: ["blocker"] }, createdAt: "", updatedAt: "" }];
     const { emit } = renderWithStore(
       <FilterProvider storage={{ ...memoryStorage({ [CTX_KEY]: "ctx1" }), removeItem: () => {} }}>
-        <NotifyButton />
+        <Bell />
       </FilterProvider>,
     );
     await emit({ contexts, cards: [] });
@@ -184,7 +194,7 @@ describe("new decision notifications", () => {
   it("stays quiet and hides the button behind the sign-in screen", async () => {
     FakeNotification.permission = "granted";
     tabHidden = true;
-    const { emit, store } = renderWithStore(<NotifyButton />);
+    const { emit, store } = renderWithStore(<Bell />);
     await emit({ cards: [] });
     vi.mocked(store.layoutClient.list).mockRejectedValueOnce(
       new ApiError("auth", "pairing session required", 401, { error: "pairing session required", auth: { kind: "pairing", reason: "missing", pairingUrl: "/pair" } }),

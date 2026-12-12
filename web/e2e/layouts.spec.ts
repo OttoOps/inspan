@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, gateCards, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, fromMenu, gateCards, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 let layouts = new FakeLayouts();
@@ -73,7 +73,7 @@ async function settled(page: Page) {
 }
 
 async function editLayout(page: Page) {
-  await page.getByRole("button", { name: "Edit layout" }).click();
+  await fromMenu(page, "Edit layout");
   await expect(page.getByRole("toolbar", { name: "Edit layout" })).toBeVisible();
   await settled(page);
 }
@@ -111,7 +111,7 @@ test.describe("desktop", () => {
       await open(page);
       await ready(page);
       if (theme === "light") {
-        await page.getByRole("button", { name: "Theme: dark" }).click();
+        await fromMenu(page, /^Theme: Dark/);
         await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
       }
       await hiddenHeaders(page);
@@ -365,7 +365,9 @@ test.describe("desktop", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByRole("tablist", { name: "Board sections" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Edit layout" })).toHaveCount(0);
+    await expect((await menuItem(page, "Show text labels"))).toBeVisible();
+    await expect(page.getByRole("menuitemcheckbox", { name: "Edit layout" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: /Initiatives/ }).click();
     await expect(page.locator("[role=tabpanel][data-pane]")).toHaveAttribute("data-pane", "initiatives");
 

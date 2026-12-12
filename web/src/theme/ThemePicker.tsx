@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
 import type { ThemeClient } from "../api/themes";
@@ -129,12 +129,13 @@ export interface ThemePickerProps {
   onImport?: (from: HTMLElement | null) => void;
   painter?: ThemePainter;
   library?: ThemeLibrary;
+  opener?: RefObject<HTMLElement | null>;
 }
 
 const NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End", "Enter"]);
 const SWITCH_KEYS = new Set(["ArrowLeft", "ArrowRight"]);
 
-export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, focusDescribe = false, onImport, painter: given, library: shared }: ThemePickerProps) {
+export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange, focusDescribe = false, onImport, painter: given, library: shared, opener }: ThemePickerProps) {
   const [painter] = useState(() => given ?? createPainter());
   const [own] = useState(() => (shared ? null : new ThemeLibrary(themes)));
   const store = shared ?? own!;
@@ -173,6 +174,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   const [askError, setAskError] = useState("");
   const wrap = useRef<HTMLSpanElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
+  const back = opener ?? btn;
   const pop = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -224,9 +226,9 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     (focus: boolean) => {
       scrollNext.current = false;
       onOpenChange(false);
-      if (focus) btn.current?.focus();
+      if (focus) back.current?.focus();
     },
-    [onOpenChange],
+    [onOpenChange, back],
   );
 
   useLayoutEffect(() => {
@@ -320,8 +322,8 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
   );
 
   const refocus = useCallback(() => {
-    if (document.activeElement?.closest(".tp-toast")) btn.current?.focus();
-  }, []);
+    if (document.activeElement?.closest(".tp-toast")) back.current?.focus();
+  }, [back]);
 
   const undo = useCallback(
     async (action: Undo) => {
@@ -617,7 +619,8 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
 
   return (
     <span className="tp" ref={wrap}>
-      <IconButton
+      {opener ? null : (
+        <IconButton
         ref={btn}
         icon="palette"
         label="Themes"
@@ -631,7 +634,8 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
           if (open) e.preventDefault();
         }}
         onClick={() => (!open ? onOpenChange(true) : editorBusy.current ? undefined : close(true))}
-      />
+        />
+      )}
       {open && editing ? (
         <ThemeEditor
           target={editing.target}
@@ -714,7 +718,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
                 className="pbtn quiet tp-import"
                 onClick={() => {
                   close(false);
-                  onImport(btn.current);
+                  onImport(back.current);
                 }}
               >
                 Import a theme…

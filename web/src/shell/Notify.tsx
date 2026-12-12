@@ -78,38 +78,24 @@ export function useNotifyNew(onUnsupported: () => void): string {
   return said;
 }
 
-export function NotifyButton() {
+export interface NotifyControl {
+  word: string;
+  hint: string | undefined;
+  canAsk: boolean;
+  ask: () => Promise<void>;
+}
+
+export function useNotifications(): { said: string; control: NotifyControl | null } {
   const auth = useBoard((s) => s.auth);
   const [unsupported, setUnsupported] = useState(false);
   const [, repaint] = useReducer((n: number) => n + 1, 0);
   const said = useNotifyNew(useCallback(() => setUnsupported(true), []));
   const perm = permission();
-  const word = perm ? notifyWord(perm, unsupported) : "";
-
-  const click = async () => {
-    if (!unsupported && Notification.permission === "default") await askPermission();
+  const canAsk = !unsupported && perm === "default";
+  const ask = useCallback(async () => {
+    if (canAsk) await askPermission();
     repaint();
-  };
-
-  return (
-    <>
-      <span className="sr" role="status" aria-atomic="true">
-        {said}
-      </span>
-      {perm && !auth ? (
-        <button
-          className="hbtn ib notify-btn"
-          type="button"
-          aria-label={word}
-          aria-disabled={!unsupported && perm === "default" ? undefined : "true"}
-          title={notifyHint(perm, unsupported)}
-          onClick={() => void click()}
-        >
-          <svg className="ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3Z M6.5 14h3" />
-          </svg>
-        </button>
-      ) : null}
-    </>
-  );
+  }, [canAsk]);
+  const control = perm && !auth ? { word: notifyWord(perm, unsupported), hint: notifyHint(perm, unsupported), canAsk, ask } : null;
+  return { said, control };
 }

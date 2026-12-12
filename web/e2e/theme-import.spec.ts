@@ -7,7 +7,7 @@ import { parseColor } from "../src/theme/color";
 import { importTheme } from "../src/theme/import";
 import { parseJsonc } from "../src/theme/import/jsonc";
 import { checkTheme, resolveTheme, type ResolvedTheme } from "../src/theme/resolve";
-import { boardState, serveBoard, watchCsp } from "./board";
+import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
 import { Steps } from "./themes";
 
@@ -469,7 +469,8 @@ test("imports Solarized from a dropped file and resolves a name clash by keeping
 
 test("opens the import panel from Settings", async ({ page, isMobile }) => {
   const { board, steps } = await openBoard(page);
-  await steps.take(() => page.getByRole("button", { name: "Settings", exact: true }).click());
+  await steps.take(() => page.getByRole("button", { name: "Menu", exact: true }).click());
+  await steps.take(() => page.getByRole("menuitem", { name: "Settings" }).click());
   const dlg = page.getByRole("dialog", { name: "Settings" });
   if (isMobile) await steps.take(() => dlg.getByRole("combobox", { name: "Settings section" }).selectOption("themes"));
   else await steps.take(() => dlg.getByRole("tab", { name: "Themes", exact: true }).click());
@@ -478,7 +479,7 @@ test("opens the import panel from Settings", async ({ page, isMobile }) => {
   await steps.take(() => paste.fill(fixture("dracula.vscode.jsonc")));
   await steps.take(() => dlg.getByRole("button", { name: "Save and apply" }).click());
   await expectApplied(page, board, "dracula", "Dracula");
-  steps.atOrUnderT3("importPaste", 5);
+  steps.atOrUnderT3("importPaste", 6);
 });
 
 async function expectSwitched(page: Page, board: FakeBoard, id: string, name: string) {
@@ -550,7 +551,7 @@ test("switches Catppuccin palettes from Settings and the top-bar picker, and sav
   await board.serve(other);
   await other.goto("./");
   await expect(other.locator(".top")).toBeVisible();
-  await other.getByRole("button", { name: "Themes" }).click();
+  await fromMenu(other, "Themes");
   const there = other.getByRole("dialog", { name: "Themes" }).locator('[role="option"][data-pack-key]');
   await expect(there).toHaveAttribute("data-theme-key", "theme:catppuccin-latte");
   await expect(there).toHaveAttribute("data-current", "");

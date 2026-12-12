@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, contrast, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, gateCards, pickLayout, serveBoard, watchCsp } from "./board";
 
 const SERVICE = {
   version: "0.35.0",
@@ -137,7 +137,7 @@ test("the top bar fits at 1024 and 700 px wide", async ({ page, isMobile }) => {
   }
 });
 
-test("the top bar fits Reload, skill drift, the bell and Settings from 360 to 1920 px", async ({ page }) => {
+test("the top bar fits Reload, skill drift and the menu from 360 to 1920 px", async ({ page }) => {
   await page.route(/:\d+\/$/, async (route) => {
     const res = await route.fetch();
     await route.fulfill({ response: res, body: (await res.text()).replace("{{VERSION}}", "0.34.0") });
@@ -147,8 +147,7 @@ test("the top bar fits Reload, skill drift, the bell and Settings from 360 to 19
   await expect(page.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
   for (const width of [360, 390, 640, 700, 1024, 1150, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
-    await expect(page.locator(".notify-btn")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Menu", exact: true })).toBeVisible();
     await fitsTopBar(page);
   }
 });
@@ -258,10 +257,9 @@ for (const theme of THEMES) {
     }
   });
 
-  test(`the shortcuts dialog meets AA in ${theme}`, async ({ page, isMobile }) => {
-    test.skip(isMobile, "the shortcuts button hides on a phone");
+  test(`the shortcuts dialog meets AA in ${theme}`, async ({ page }) => {
     await open(page, { theme });
-    await page.getByRole("button", { name: "Keyboard shortcuts" }).click();
+    await fromMenu(page, "Keyboard shortcuts");
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expect(dialog).toBeVisible();
     for (const t of [dialog.locator("h2"), dialog.locator("dt").first(), dialog.locator("dd").first(), dialog.locator(".keys-switch")]) {
@@ -290,9 +288,9 @@ for (const theme of THEMES) {
 }
 
 test.describe("icon toolbar", () => {
-  const tools = ["Ask", "Launch", "Edit layout"] as const;
+  const tools = ["Ask", "Launch", "Menu"] as const;
 
-  test("draws Ask, Launch and Edit layout as icons with a tooltip that names the shortcut", async ({ page, isMobile }) => {
+  test("draws Ask, Launch and the menu as icons with a tooltip that names the shortcut", async ({ page, isMobile }) => {
     test.skip(isMobile, "hovers with a mouse");
     await open(page);
     for (const name of tools) {
@@ -310,17 +308,16 @@ test.describe("icon toolbar", () => {
     expect(t.x + t.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   });
 
-  test("keeps an open tooltip inside the viewport when its name changes", async ({ page, isMobile }) => {
+  test("keeps an open tooltip inside the viewport at the right edge", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a desktop keyboard");
     await page.setViewportSize({ width: 1280, height: 900 });
     await open(page);
-    const theme = page.locator(".top").getByRole("button", { name: /^Theme: Dark/ });
-    await theme.focus();
+    const menu = page.locator(".top").getByRole("button", { name: "Menu", exact: true });
+    await menu.focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
-    await expect(theme).toBeFocused();
-    await page.keyboard.press("t");
-    const tip = page.locator(".top .icon-btn-tip", { hasText: "Theme: System" });
+    await expect(menu).toBeFocused();
+    const tip = page.locator(".top .icon-btn-tip", { hasText: "Menu" });
     await expect(tip).toBeVisible();
     const t = (await tip.boundingBox())!;
     expect(t.x + t.width).toBeLessThanOrEqual(1280);
@@ -328,10 +325,10 @@ test.describe("icon toolbar", () => {
 
   test("shows the toolbar words with text labels on, at every width and after a reload", async ({ page }) => {
     await open(page);
-    await page.getByRole("button", { name: "Show text labels" }).click();
+    await fromMenu(page, "Show text labels");
     for (const width of [1800, 1600, 1150, 1100, 800, 700, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const name of width > 720 ? tools : tools.filter((t) => t !== "Edit layout")) {
+      for (const name of tools) {
         const text = page.locator(".top").getByRole("button", { name, exact: true }).locator(".icon-btn-text");
         await expect(text, `${name} at ${width}`).toBeVisible();
         expect((await text.boundingBox())!.width, `${name} at ${width}`).toBeGreaterThan(8);
@@ -349,4 +346,89 @@ test.describe("icon toolbar", () => {
     await page.reload();
     await expect(page.locator(".top").getByRole("button", { name: "Launch", exact: true }).locator(".icon-btn-text")).toBeVisible();
   });
+});
+
+test.describe("top bar menu", () => {
+  const moved = ["Edit layout", "Show text labels", "Themes", "Settings", "Keyboard shortcuts"];
+
+  for (const width of [1280, 390]) {
+    test(`keeps a, l, t and ? on the keyboard and every moved control named in the menu at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await open(page);
+      const top = page.locator(".top");
+      for (const name of ["Ask", "Launch", "Update to 0.36.0", "Menu"]) await expect(top.getByRole("button", { name, exact: true })).toBeVisible();
+      await expect(top.getByRole("button", { name: /^Skills out of date/ })).toBeVisible();
+      for (const name of moved) await expect(top.getByRole("button", { name, exact: true })).toHaveCount(0);
+      await expect(top.getByRole("button", { name: /^Theme: / })).toHaveCount(0);
+      await fitsTopBar(page);
+
+      const drawerGone = () => page.waitForFunction(() => !(history.state as Record<string, unknown> | null)?.inspanDrawer);
+      await page.locator("body").press("a");
+      await expect(page.locator("#composer")).toBeVisible();
+      await expect(top.getByRole("button", { name: "Ask", exact: true })).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#composer")).toBeHidden();
+      await drawerGone();
+      await page.locator("body").press("l");
+      await expect(top.getByRole("button", { name: "Launch", exact: true })).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#composer")).toBeHidden();
+      await drawerGone();
+      await page.locator("body").press("t");
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("system");
+      await page.locator("body").press("?");
+      const keys = page.getByRole("dialog", { name: "Keyboard shortcuts" });
+      await expect(keys).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(keys).toBeHidden();
+
+      const button = top.getByRole("button", { name: "Menu", exact: true });
+      await button.focus();
+      await page.keyboard.press("Enter");
+      const menu = page.getByRole("menu", { name: "Menu" });
+      await expect(menu).toBeVisible();
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await onTop(page, menu);
+      const names = await menu.locator('[role^="menuitem"]').evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+      const wanted = width > 720 ? moved : moved.filter((n) => n !== "Edit layout");
+      for (const name of wanted) expect(names).toContain(name);
+      expect(names).toContain("Theme: System. Switch to Light");
+      expect(names.some((n) => /^(Notify me|Notifications )/.test(n ?? ""))).toBe(true);
+      await expect(menu.locator('[role^="menuitem"]').first()).toBeFocused();
+      await page.keyboard.press("t");
+      await expect(menu).toBeHidden();
+      await expect(button).toBeFocused();
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("t3board.theme"))).toBe("light");
+      await page.keyboard.press("ArrowUp");
+      await expect(menu.getByRole("menuitem", { name: "Keyboard shortcuts" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(keys).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+
+      await page.keyboard.press("ArrowDown");
+      if (width > 720) {
+        await expect(menu.getByRole("menuitemcheckbox", { name: "Edit layout" })).toBeFocused();
+        await page.keyboard.press("ArrowDown");
+      }
+      const labels = menu.getByRole("menuitemcheckbox", { name: "Show text labels" });
+      await expect(labels).toBeFocused();
+      await expect(labels).toHaveAttribute("aria-checked", "false");
+      await page.keyboard.press("Enter");
+      await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
+      await expect(button.locator(".icon-btn-text")).toHaveText("Menu");
+      await expect(button.locator(".icon-btn-text")).toBeVisible();
+      await fitsTopBar(page);
+      await button.click();
+      await expect(labels).toHaveAttribute("aria-checked", "true");
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+
+      await page.keyboard.press("ArrowDown");
+      await expect(menu).toBeVisible();
+      await page.keyboard.press("Shift+Tab");
+      await expect(menu).toBeHidden();
+      expect(await button.evaluate((el) => el.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_PRECEDING)).toBeTruthy();
+    });
+  }
 });

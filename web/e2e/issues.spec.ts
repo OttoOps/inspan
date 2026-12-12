@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, fits, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
+import { boardState, contrast, fits, fromMenu, holdStream, pane, serveBoard, shown, slot, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -305,7 +305,7 @@ test.describe("icon row actions", () => {
     await open(page);
     if (isMobile) await page.getByRole("tab", { name: /Issues in progress/ }).click();
     await pane(page, "issues").getByRole("button", { name: "Expand every group in Issues in progress" }).click();
-    await page.getByRole("button", { name: "Show text labels" }).click();
+    await fromMenu(page, "Show text labels");
     const pause = row(page, "th-widgets-12").getByRole("button", { name: "Pause widgets#12", exact: true });
     await expect(pause.locator(".icon-btn-text")).toHaveText("Pause");
     await expect(pause.locator(".icon-btn-text")).toBeVisible();
