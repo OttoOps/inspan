@@ -160,6 +160,23 @@ test.describe("the default Overview at desktop sizes", () => {
   }
 });
 
+test("keeps the toolbar on one line with a long project picked at 1280 by 800", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone toolbar wraps by design");
+  const long = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
+  const state = board(2);
+  state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: long, issue: `${long}#12` } : t));
+  await openLive(page, 1280, 800, state);
+  const bar = page.locator(".tele");
+  const before = (await bar.boundingBox())!.height;
+  await page.getByRole("button", { name: "Project filter" }).click();
+  await page.getByRole("group", { name: "Project filter" }).getByText(long).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Project filter, 1 selected" })).toBeVisible();
+  expect((await bar.boundingBox())!.height).toBe(before);
+  await blur(page);
+  await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+});
+
 test.describe("the Overview on a phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
