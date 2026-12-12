@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.79.0](https://github.com/OttoOps/inspan/compare/v0.78.0...v0.79.0) - 2026-12-12
+
+### Added
+
+- *(web)* use new signals in Needs investigation
+
+### Fixed
+
+- *(web)* list a stall only for its busy spell
+- *(web)* time a stall from its current spell
+
 ## [0.78.0](https://github.com/OttoOps/inspan/compare/v0.77.0...v0.78.0) - 2026-12-12
 
 ### Added
