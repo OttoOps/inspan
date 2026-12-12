@@ -123,6 +123,14 @@ no ticket message lands in any model's context.
   message's opening `**ACTION NEEDED:**` line, so the card shows it as the
   ask; the evidence goes in `body`. A blocker with neither `ask` nor an
   action line fails.
+- **Blocker causes.** A `blocker` from a failure other work shares, such as
+  a red check or test on `main`, passes `cause`, a short stable name for it
+  (1-120 characters, one line) that starts with the repository and branch,
+  as causes group across repositories. The board keeps open blockers with the same
+  cause, compared ignoring case and spacing, together and links each card
+  to the others. Each card keeps its own answer, which reaches only its own
+  thread; a card that resolves leaves the group, and a group of one is a
+  plain card again.
 - **Answers.** The user clicks a card's button or types an answer, or
   answers in a thread with `wf.answer("a3", "merge")`; the ticket gets one
   `[inspan reply]` and the card resolves. A ticket's own handoff, a cleared

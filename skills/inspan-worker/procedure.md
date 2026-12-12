@@ -80,7 +80,14 @@ question with the choices named, such as
 `ask: "Fix main's red test first, or merge #946 past it?"`. inspan sends
 it as the message's opening action line, and the card shows it as the ask.
 The evidence (test names, SHAs, run ids) goes in `body`, once. A blocker
-with no `ask` and no action line fails. Open each gate with an
+with no `ask` and no action line fails. When the block comes from a failure
+other PRs share, such as a red check or test on `main`, pass `cause`: a
+short stable name for it, such as
+`cause: "OttoOps/inspan main red: pools::the_default_claude_instance_reads_usage_through_a_t3code_server"`.
+The board groups open blockers with the same cause across repositories and
+links their cards, so name it as any other worker hit by the same failure
+would: the repository and branch, then the failing check or test, not your
+PR. A failure outside any repository names the service instead. Each card is still answered on its own. Open each gate with an
 action line (`**ACTION NEEDED:** <plain verb phrase>, here: <URL or
 command>`). Write the rest of a gate or blocker in the
 [gate body shape](../inspan-workflow/gate-bodies.md), and pass `options`

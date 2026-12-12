@@ -647,7 +647,8 @@ instead.
 Relay a blocker to the user as an action line with the command or link
 the worker named. Sent up as a `blocker`, its `ask` is the text after the
 marker on the worker's first `**ACTION NEEDED:**` line, cut to one question
-of at most 300 characters, and its `options` are the answers that ask names. When the user reports it cleared, tell the worker, then
+of at most 300 characters, and its `options` are the answers that ask names. Pass on the worker's `cause` too: it is the message's closing
+`Cause:` line. When the user reports it cleared, tell the worker, then
 end the turn.
 
 Before it opens a PR, the worker runs the `review` slot's reviewer. When
