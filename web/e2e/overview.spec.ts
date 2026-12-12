@@ -154,6 +154,7 @@ test.describe("the default Overview at desktop sizes", () => {
       await expect.poll(() => clipped(page, DOCK)).toEqual([]);
       await page.getByRole("searchbox", { name: "Search the board" }).fill("zzzqqq");
       await expect(pane(page, "issues").getByText("No open tickets match the filter.")).toBeVisible();
+      await page.getByRole("button", { name: /^Clear filters/ }).click({ trial: true, timeout: 2000 });
       await blur(page);
       await expect.poll(() => clipped(page, DOCK)).toEqual([]);
     });
@@ -169,6 +170,23 @@ test("keeps the first rows in view at 1280 by 800 with a 201-character title", a
   await expect(pane(page, "prs").getByText(title.slice(0, 20)).first()).toBeVisible();
   await blur(page);
   await expect.poll(() => clipped(page, DOCK)).toEqual([]);
+});
+
+test("keeps the first rows in view at 1280 by 800 with an answered follow-up", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Stacked Dispatch runs at desktop width");
+  const state = board(2);
+  const answer = { text: "The canary is still booting.", by: "widgets#12", at: ago(2), atLocal: "03:28" };
+  state.cards = state.cards.map((c, i) => (i === 0 ? Object.assign({}, c, { asked: [{ id: "a1", text: "Why hold?", at: ago(4), atLocal: "03:26", answer }] }) : c));
+  await openLive(page, 1280, 800, state);
+  await expect(pane(page, "needs").getByText(answer.text)).toBeVisible();
+  await blur(page);
+  await expect.poll(() => clipped(page, ["initiatives", "issues", "prs"])).toEqual([]);
+  const body = (await pane(page, "needs").locator(".pane-body").boundingBox())!;
+  for (const part of await pane(page, "needs").locator("article.nc").locator(".nc-target, .nc-act").all()) {
+    const r = (await part.boundingBox())!;
+    expect(r.y).toBeGreaterThanOrEqual(body.y - 0.5);
+    expect(r.y + r.height).toBeLessThanOrEqual(body.y + body.height + 0.5);
+  }
 });
 
 test("keeps the toolbar on one line with a long project picked at 1280 by 800", async ({ page, isMobile }) => {

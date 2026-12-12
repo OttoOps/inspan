@@ -4,6 +4,7 @@
   min-width: 0; margin-left: auto; flex: 0 1 auto;
   font: 600 13px/18px var(--sans);
 }
+.fbar:has(> .fb-miss) { flex-wrap: wrap; }
 .fbar > * { flex-shrink: 0; }
 .fb-facets { display: flex; flex-wrap: nowrap; gap: 4px; }
 .fbar > .fb-facets { flex-shrink: 1; min-width: 0; }
