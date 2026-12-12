@@ -2313,7 +2313,7 @@ describe("Needs you pane", () => {
     expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: normal/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*background: var\(--fg\);[^}]*color: var\(--surface-2\)/);
-    expect(css).toMatch(/\.nc-opt-text \{[^}]*line-clamp: 3;[^}]*overflow-wrap: anywhere/);
+    expect(css).toMatch(/\.nc-opt-text \{[^}]*line-clamp: 5;[^}]*overflow-wrap: anywhere/);
     expect(css).not.toMatch(/\.nc-opt-text \{[^}]*text-overflow: ellipsis/);
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
     expect(css).toMatch(/\.nc-act \{[^}]*flex-wrap: wrap/);
@@ -2342,10 +2342,10 @@ describe("Needs you pane", () => {
             line += 1;
             x = 0;
           }
-          at.set(el, DOMRect.fromRect({ x, y: line * 40, width: w, height: 32 }));
+          at.set(el, DOMRect.fromRect({ x, y: line * 32, width: w, height: 32 }));
           x += w + 8;
         }
-        if (this === act) return DOMRect.fromRect({ width: room, height: (line + 1) * 40 });
+        if (this === act) return DOMRect.fromRect({ width: room, height: (line + 1) * 32 });
         return at.get(this) ?? DOMRect.fromRect({ width: 0, height: 0 });
       });
       const long = (el: Element) => el.classList.contains("nc-opt-text") && (el.textContent ?? "").length > 30;
@@ -2367,7 +2367,7 @@ describe("Needs you pane", () => {
       expect(c.querySelector(".nc-act > .nc-tail")).not.toBeNull();
     });
 
-    it("moves the answers past four lines behind a +N chip into the More menu", async () => {
+    it("moves the answers past four rows behind a +N chip into the More menu", async () => {
       wide(200);
       const { api, user } = await mount(boardState({ cards: [card({ options: many })] }));
       const c = screen.getByRole("article");
@@ -2401,7 +2401,7 @@ describe("Needs you pane", () => {
       expect(c.querySelector<HTMLElement>(".nc-opts")!.hasAttribute("style")).toBe(false);
     });
 
-    it("marks an answer cut short at three lines, and only that one", async () => {
+    it("marks an answer cut short at five lines, and only that one", async () => {
       wide(340);
       await mount(boardState({ cards: [card({ options: ["send now", "make the task files an input instead"] })] }));
       const c = screen.getByRole("article");

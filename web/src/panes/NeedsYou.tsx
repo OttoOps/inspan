@@ -362,7 +362,7 @@ export function CauseLine({ group }: { group: SameCause }) {
   );
 }
 
-const ANSWER_LINES = 4;
+const ANSWER_ROWS = 4;
 const SHORT_ANSWER = 64;
 
 type RowFit = { answers: number; run: boolean; clamp: number[] };
@@ -384,15 +384,24 @@ function fitRow(act: HTMLElement): RowFit {
   const show = (el: HTMLElement | null, on: boolean) => {
     if (el) el.style.display = on ? "" : "none";
   };
+  const px = (v: string) => parseFloat(v) || 0;
+  const face = answers[0] ? getComputedStyle(answers[0]) : null;
+  const line = face ? px(face.lineHeight) : 0;
+  const chrome = face ? px(face.paddingTop) + px(face.paddingBottom) + px(face.borderTopWidth) + px(face.borderBottomWidth) : 0;
+  const row = face ? Math.max(px(face.minHeight), line + chrome) || answers[0]!.getBoundingClientRect().height : 0;
+  const gapY = px(getComputedStyle(act).rowGap);
+  const cut = line * (parseInt(getComputedStyle(answers[0]?.querySelector(".nc-opt-text") ?? act).webkitLineClamp) || 0) + chrome;
+  const budget = Math.max(ANSWER_ROWS * row + (ANSWER_ROWS - 1) * gapY, cut + gapY + row);
   const lay = (k: number, withRun: boolean) => {
     show(run, withRun);
     answers.forEach((a, i) => show(a, i < k));
     show(chip, k < n);
     const shown = [...answers.slice(0, k), ...(k < n && chip ? [chip] : [])];
-    const lines = new Set(shown.map((el) => Math.round(el.getBoundingClientRect().top))).size;
+    const rects = shown.map((el) => el.getBoundingClientRect());
+    const span = rects.length ? Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top)) : 0;
     const box = act.getBoundingClientRect();
     const end = tail.getBoundingClientRect();
-    return { fits: lines <= ANSWER_LINES && end.right <= box.right + 0.5, room: box.width - end.width };
+    return { fits: span <= budget + 0.5 && end.right <= box.right + 0.5, room: box.width - end.width };
   };
   let k = n;
   while (k > 1 && !lay(k, false).fits) k--;
