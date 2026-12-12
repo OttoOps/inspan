@@ -126,7 +126,7 @@ test("answers an exceptional option set's overflowed option by touch from its +N
   await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([eight[7]]);
 });
 
-const tooLong = ["approve", "make the task files an input instead, rerun every suite against them, and post each suite's coverage and timing diff on the pull request before anyone merges"] as const;
+const tooLong = ["approve", "make the task files an input instead, rerun every suite against them, post each suite's coverage and timing diff on the pull request, wait for the owners of every suite that slowed down to sign off, and only then rebase onto main and ask for the merge again"] as const;
 const rerun = "the worker reruns every suite with the task files as input";
 
 async function serveLong(page: Page): Promise<Request[]> {
@@ -718,42 +718,77 @@ test.describe("complete reply options", () => {
     });
   }
 
-  test("wraps long common prefixes and unbroken strings whole at every width, clear of the age and More", async ({ page, isMobile }) => {
+  test("wraps long common prefixes and unbroken strings whole at every width, clear of the age and More, and sends them exactly", async ({ page, isMobile }) => {
     test.skip(isMobile, "resizes a desktop viewport");
     await page.setViewportSize({ width: 2000, height: 1250 });
-    const labels = ["Deploy to us-east and keep the canary running in the East", "Deploy to us-east and keep the canary running in the West", "refuse-group-writable-cache-directories"];
+    const prefix = ["Deploy to us-east and keep the canary running in the East", "Deploy to us-east and keep the canary running in the West"];
+    const unbroken = ["refuse-group-writable-cache-directories-on-every-worker", "Hold"];
     const cards = gateCards(3);
-    cards[1] = { ...cards[1]!, text: "Pick the deploy region.", options: labels };
-    await serveCards(page, cards);
-    const tile = card(page, "c1");
+    cards[1] = { ...cards[1]!, text: "Pick the deploy region.", options: prefix };
+    cards[2] = { ...cards[2]!, text: "Pick the cache policy.", options: unbroken };
+    const posts = await serveCards(page, cards);
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
     for (const width of [1800, 1100, 650, 440, 300, 260]) {
       await slot(page, width);
-      await expect(tile.locator(".nc-plus")).toBeHidden();
-      const f = await expectWhole(tile, labels);
-      expect(f.tail.length).toBeGreaterThanOrEqual(2);
+      for (const [id, labels] of [["c1", prefix], ["c2", unbroken]] as const) {
+        await expect(card(page, id).locator(".nc-plus")).toBeHidden();
+        const f = await expectWhole(card(page, id), labels);
+        expect(f.tail.length).toBeGreaterThanOrEqual(2);
+      }
     }
+    await card(page, "c1").getByRole("button", { name: `${prefix[1]}, reply to c1 widgets#11` }).click();
+    await card(page, "c2").getByRole("button", { name: `${unbroken[0]}, reply to c2 widgets#12` }).click();
+    await expect.poll(() => posts.map((p) => [p.url().split("/").at(-2), p.postDataJSON().text]).sort(), { timeout: 8000 }).toEqual([
+      ["c1", prefix[1]],
+      ["c2", unbroken[0]],
+    ]);
   });
 
   for (const [zoom, w, h] of [
     [200, 720, 450],
     [400, 360, 225],
   ] as const) {
-    test(`keeps the duplicate answers whole at ${zoom}% zoom of a 1440 px window`, async ({ page, isMobile }) => {
-      test.skip(isMobile, "sizes a desktop viewport");
-      await page.setViewportSize({ width: w, height: h });
-      await serveCards(page, duplicateCards());
-      const tile = card(page, "c1");
-      await tile.scrollIntoViewIfNeeded();
-      await expect(tile.getByRole("button", { name: `${duplicate[2]}, reply to c1 widgets#985` })).toBeVisible();
-      await expectWhole(tile, duplicate);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    test.describe(`at ${zoom}% browser zoom of a 1440 by 900 window`, () => {
+      test.use({ viewport: { width: w, height: h }, deviceScaleFactor: zoom / 100 });
+      test("keeps the duplicate answers whole", async ({ page, isMobile }) => {
+        test.skip(isMobile, "zooms a desktop window");
+        await serveCards(page, duplicateCards());
+        expect(await page.evaluate(() => [window.innerWidth, window.devicePixelRatio])).toEqual([w, zoom / 100]);
+        const tile = card(page, "c1");
+        await tile.scrollIntoViewIfNeeded();
+        await expect(tile.getByRole("button", { name: `${duplicate[2]}, reply to c1 widgets#985` })).toBeVisible();
+        await expect(tile.locator(".nc-plus")).toBeHidden();
+        await expectWhole(tile, duplicate);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      });
     });
   }
+
+  test("keeps a row with an exceptional answer set whole inside the fitted pane at 1280 by 800", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses the desktop Dispatch layout");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cards = gateCards(3);
+    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary up`) };
+    await serveCards(page, cards);
+    const tiles = page.locator('[data-pane="needs"] article.nc');
+    await expect(tiles).toHaveCount(3);
+    await expect(card(page, "c0").locator(".nc-plus")).toBeVisible();
+    const body = page.locator('[data-pane="needs"] .pane-body');
+    await expect
+      .poll(async () => {
+        const [b, t] = await Promise.all([body.boundingBox(), tiles.evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)))]);
+        return t <= b!.y + b!.height + 1;
+      })
+      .toBe(true);
+    expectApart(await faces(card(page, "c0")));
+  });
 
   test("numbers the duplicate answers for the keyboard and sends the exact text", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a desktop keyboard");
     await page.setViewportSize({ width: 1440, height: 900 });
-    const posts = await serveCards(page, duplicateCards());
+    const cards = duplicateCards();
+    cards.push({ ...cards[1]!, id: "c2", label: "widgets#986: Retry the cache warmup", ticket: "thread-2", handle: "m2", token: "tok-2" });
+    const posts = await serveCards(page, cards);
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
     const tile = card(page, "c1");
     for (const [i, o] of duplicate.entries()) {
@@ -768,7 +803,15 @@ test.describe("complete reply options", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
     await expect(tile.getByText(`Sending “${duplicate[0]}” to widgets#985`)).toBeVisible();
-    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([duplicate[0]]);
+    const other = card(page, "c2");
+    await other.focus();
+    await page.keyboard.press("3");
+    await page.keyboard.press("Enter");
+    await expect(other.getByText(`Sending “${duplicate[2]}” to widgets#986`)).toBeVisible();
+    await expect.poll(() => posts.map((p) => [p.url().split("/").at(-2), p.postDataJSON().text]).sort(), { timeout: 8000 }).toEqual([
+      ["c1", duplicate[0]],
+      ["c2", duplicate[2]],
+    ]);
   });
 
   test("sends a whole duplicate answer at once on a tap, and undoes it", async ({ page }, testInfo) => {
@@ -782,10 +825,11 @@ test.describe("complete reply options", () => {
     await tile.getByRole("button", { name: /^Undo reply/ }).tap();
     await expect(close).toBeVisible();
     expect(posts).toEqual([]);
-    const hold = tile.getByRole("button", { name: `${duplicate[2]}, reply to c1 widgets#985` });
-    await hold.tap();
-    await expect(tile.getByText(`Sending “${duplicate[2]}” to widgets#985`)).toBeVisible();
-    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([duplicate[2]]);
+    const launch = tile.getByRole("button", { name: `${duplicate[1]}, reply to c1 widgets#985` });
+    await launch.tap();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(tile.getByText(`Sending “${duplicate[1]}” to widgets#985`)).toBeVisible();
+    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([duplicate[1]]);
   });
 });
 
@@ -906,7 +950,7 @@ test.describe("container reflow", () => {
     }
   });
 
-  test("shows as many of eight long answers as four lines hold, the rest whole in the menu", async ({ page }) => {
+  test("shows as many of eight long answers as four rows hold, the rest whole in the menu", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const cards = gateCards(3);
     cards[0] = { ...cards[0]!, options: eight };
@@ -1079,6 +1123,25 @@ test.describe("answers that overflow the row", () => {
       chipped ||= f.answers.length < choice.length;
     }
     expect(chipped).toBe(true);
+  });
+
+  test("keeps every answer where it was when the age ticks from 59m to 1h 0m", async ({ page }) => {
+    await page.clock.install({ time: "2026-12-10T12:00:00Z" });
+    await choiceGate(page, { at: "2026-12-10T11:01:00Z" });
+    const age = c0(page).locator(".nc-age");
+    await expect(age).toHaveText("59m");
+    const widths = [240, 300, 360, 420, 480, 560, 640, 700];
+    const before = [];
+    for (const width of widths) {
+      await slot(page, width);
+      before.push(await faces(c0(page)));
+    }
+    await page.clock.runFor(60_000);
+    await expect(age).toHaveText("1h 0m");
+    for (const [i, width] of widths.entries()) {
+      await slot(page, width);
+      expect(await faces(c0(page)), `${width}`).toEqual(before[i]);
+    }
   });
 
   test("the +N chip says it is open and takes focus back on Escape", async ({ page }) => {

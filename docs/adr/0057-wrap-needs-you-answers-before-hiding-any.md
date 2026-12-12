@@ -49,10 +49,12 @@ button, breaking an unbroken string where it must, and answers that do not
 fit on one line move to the next. Answers on the same line share one height.
 The age and `⋯` follow the last answer, at the right of its line, or on a
 line of their own when that line is full. An answer is cut short only past
-three lines of text, which is where the tooltip and the touch confirm still
-apply. Only a set that would take more than four lines of answers moves the
-rest behind `+N`, whose menu lists each in full; the number keys open the
-menu on a hidden answer as before. **Preview run** moves into `⋯` when it,
+five lines of text, which is where the tooltip and the touch confirm still
+apply. The answers may take four rows of one-line answers, or one answer cut
+at five lines and a row beside it, whichever is taller, so a tile stays
+inside Needs you's fitted height at 1280 by 800. Only a set taller than that
+moves the rest behind `+N`, whose menu lists each in full; the number keys
+open the menu on a hidden answer as before. **Preview run** moves into `⋯` when it,
 the age and `⋯` leave no room for a short answer beside them, as before.
 
 This ADR amends ADR 0037's one-row band. Tiles in a row still start their
