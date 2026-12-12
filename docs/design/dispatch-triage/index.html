@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Inspan · Dispatch design study</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0c1017; --surface: #121822; --top: #131c2b; --hover: #1b293a;
+  --text: #eef2f7; --muted: #acbbcf; --line: #2b394e; --edge: #405069;
+  --attention: #f5bd63; --stall: #ccb2ff; --ready: #76d8ae; --working: #90c8ff;
+  --mono: ui-monospace, "SF Mono", Consolas, monospace;
+}
+* { box-sizing: border-box }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; color: var(--text); background: var(--bg) }
+h1,h2,h3,p { margin: 0 }
+h1 { font-size: 17px; font-weight: 550 }
+h2 { font-size: 16px; font-weight: 650 }
+h3 { font-size: 16px; line-height: 1.35 }
+small, footer, .meta { font-size: 13px; color: var(--muted) }
+button,select,input,textarea { color: inherit; font: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: 4px; min-height: 34px; padding: 6px 11px; max-width: 100% }
+button,select { cursor: pointer; font-size: 13px; font-weight: 560 }
+button:enabled:hover,select:hover,a:hover { background: var(--hover); color: white }
+:focus-visible { outline: 3px solid var(--working); outline-offset: 2px }
+[hidden] { display: none !important }
+button, h3, p, strong, small, span { overflow-wrap: anywhere }
+button:disabled { cursor: default; color: var(--muted); border-color: var(--line) }
+button.quiet { border-color: transparent; background: transparent; color: var(--working); padding-inline: 5px }
+button.quiet:hover { text-decoration: underline }
+svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round }
+.line, nav, .actions, .tools, h2, .key, .pair { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.pair { justify-content: space-between }
+.push { margin-left: auto }
+.wrap { width: min(100%, 1660px); margin: auto; padding-inline: 24px }
+header { background: var(--top); border-bottom: 1px solid var(--line) }
+header .wrap { padding-block: 10px }
+.brand { font-size: 17px; font-weight: 720; padding-right: 14px; border-right: 1px solid var(--edge) }
+.brand svg { color: var(--attention); width: 23px; height: 23px }
+header .tools { margin-left: auto; gap: 8px }
+#scenario { color: var(--muted) }
+#capacity { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 480; min-height: 32px; border: 0; padding: 0; background: none; color: var(--muted) }
+#capacity:hover { color: var(--text) }
+#capacity svg { width: 13px }
+.good { color: var(--ready) }
+.stall { color: var(--stall) }
+.attention { color: var(--attention) }
+.work { color: var(--working) }
+nav { gap: 17px }
+nav a { text-decoration: none; color: var(--muted); padding: 11px 0; font-size: 13px }
+nav a[aria-current] { color: var(--text); box-shadow: inset 0 -2px var(--attention) }
+.strip { border-bottom: 1px solid var(--line) }
+main { padding-bottom: 40px }
+section { scroll-margin-top: 8px; min-width: 0 }
+.heading { min-height: 51px; padding-block: 8px }
+.count { font-size: 13px; padding: 0 7px; border-radius: 4px; background: var(--hover); color: var(--muted) }
+#needs .count { background: var(--attention); color: #221604 }
+.cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,460px),1fr)); gap: 12px }
+article { display: flex; flex-direction: column; gap: 8px; background: var(--surface); border: 1px solid var(--edge); border-radius: 5px; padding: 13px 16px 9px; min-width: 0 }
+.key { color: var(--muted); font-size: 13px }
+.key b { color: var(--text); font: 650 24px/1.2 var(--mono) }
+.key .push { font-variant-numeric: tabular-nums }
+.actions { gap: 7px }
+.actions button { background: #e1eaf6; border-color: transparent; color: #101b2a; font-weight: 670; font-size: 14px }
+.actions button:hover { background: #fff; color: #101b2a }
+article footer { margin-top: auto; display: flex; align-items: center; gap: 14px }
+article footer button:disabled { cursor: default; color: var(--muted); border-color: var(--line) }
+button.quiet { padding-inline: 0 }
+article p { max-width: 82ch; color: var(--muted) }
+article:only-child { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 18px }
+article:only-child .actions { grid-area: 2 / 2 / 4 / 3; max-width: 38vw }
+article:only-child .key { grid-column: 1/-1 }
+#investigate { padding-bottom: 5px }
+.row { display: grid; grid-template-columns: minmax(0,1.4fr) 1fr 1fr auto; align-items: center; gap: 14px; width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 10px 12px; font-size: 14px; font-weight: 450; text-align: left }
+.row strong { font-weight: 580 }
+.row svg { width: 15px }
+.row > * { min-width: 0 }
+.row .line { gap: 6px }
+.row:hover { background: var(--hover) }
+#investigate .row { grid-template-columns: 140px minmax(0,1fr) minmax(0,1fr) 80px }
+#investigate h2 svg { color: var(--stall) }
+.split { display: grid; grid-template-columns: 1.12fr 1fr; gap: 20px }
+.split .row { grid-template-columns: 1fr auto; min-height: 58px }
+.split small,.detail small { display: block; margin-top: 3px }
+progress { height: 7px; width: 100px; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); color: var(--ready) }
+progress::-webkit-progress-bar { background: var(--line) }
+progress::-webkit-progress-value { background: var(--ready) }
+progress::-moz-progress-bar { background: var(--ready) }
+#projects .row { grid-template-columns: 1.5fr 1fr 1fr 100px }
+#projects .row > :last-child { text-align: right }
+dialog { width: min(640px,94vw); max-height: 90dvh; background: var(--surface); color: var(--text); border: 1px solid var(--edge); border-radius: 8px; padding: 20px }
+dialog::backdrop { background: #03070cc9 }
+dialog .pair { margin-bottom: 14px }
+.detail { display: grid; gap: 14px; min-width: 0 }
+.detail p { color: var(--muted); white-space: pre-wrap }
+.detail h3 { font-size: 18px }
+textarea { width: 100%; min-height: 95px; resize: vertical; margin-top: 7px; background: var(--bg) }
+#triage { width: min(1000px,96vw) }
+.focusgrid { display: grid; grid-template-columns: minmax(200px, 32%) minmax(0,1fr); gap: 20px }
+#queue { display: grid; gap: 4px; align-content: start }
+#queue button { text-align: left; padding: 12px; border-color: transparent }
+#queue [aria-pressed=true] { background: var(--hover); border-color: var(--edge) }
+#queue small { display: block; margin-bottom: 4px }
+.clear { margin-block: 14px 0; color: var(--ready) }
+#history { margin-top: 18px; display: grid; gap: 7px }
+#history:empty { display: none }
+#history p { padding: 10px 12px; background: var(--top); color: var(--muted) }
+@media(min-width: 1140px) {
+  .health:has(#investigate:not([hidden])) { display: grid; grid-template-columns: 0.86fr 1.14fr; gap: 20px }
+  #investigate .row { grid-template-columns: 1fr auto; gap: 6px; padding: 14px 15px; min-height: 92px }
+  #investigate .row strong { grid-row: 1; grid-column: 1 }
+  #investigate .row .stall { grid-row: 1; grid-column: 2 }
+  #investigate .row > :last-child { justify-self: end }
+  #projects .row { padding-block: 7px; grid-template-columns: 1.45fr 0.85fr 1fr 60px; min-height: 37px }
+  progress { width: clamp(66px,6vw,100px) }
+}
+@media(max-width: 1020px) {
+  .cards { grid-template-columns: repeat(auto-fit,minmax(min(100%,355px),1fr)) }
+  .split { grid-template-columns: 1fr; gap: 0 }
+  .wrap { padding-inline: 14px }
+  nav { gap: 12px }
+  #capacity .extra { display: none }
+  #projects .row { grid-template-columns: 1.4fr 1fr 1fr 70px }
+  progress { width: 62px }
+}
+@media(max-width: 760px) {
+  .wrap { padding-inline: 12px }
+  .brand, header .demo, #capacity .wide { display: none }
+  .strip .pair { gap: 0 }
+  nav { width: 100%; justify-content: space-between; gap: 4px; order: 2 }
+  nav a { padding: 10px 0 }
+  #capacity { min-height: 37px; flex-wrap: wrap }
+  .heading { min-height: 46px; padding-block: 4px }
+  .row, #projects .row, #investigate .row { grid-template-columns: minmax(0,1fr) auto; gap: 6px; padding: 12px 8px }
+  #projects .row strong, #investigate .row strong { grid-row: 1; grid-column: 1 }
+  #investigate .row .stall { grid-row: 1; grid-column: 2 }
+  #projects .row .meta, #investigate .row .meta { font-size: 12px }
+  article:only-child { display: flex; align-items: stretch; gap: 8px }
+  article:only-child .actions { max-width: none }
+  article { padding: 12px }
+  button,select { min-height: 42px }
+  .focusgrid { grid-template-columns: 1fr; gap: 14px }
+  #queue { display: flex; flex-wrap: wrap; gap: 5px }
+  #queue button { padding: 5px 8px }
+  #queue small { margin: 0 }
+  #queue span { display: none }
+  dialog { padding: 12px }
+}
+@media(max-width: 400px) {
+  header .wrap, header .tools { gap: 5px }
+  button,select { padding-inline: 8px }
+  h1 { font-size: 15px }
+  #capacity { font-size: 12px; gap: 5px }
+  .row .line { gap: 3px }
+  .row .stall { font-size: 12px }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap line">
+    <span class="brand line"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="3"/><path d="M8 6v12m8-12v12M5 9h14M5 15h14"/></svg>Inspan</span>
+    <h1>Dispatch</h1>
+    <div class="tools">
+      <small class="demo">Offline prototype · Sample data</small>
+      <select id="scenario" aria-label="Demo workload">
+        <option value="0">Demo · Clear</option>
+        <option value="1">Demo · 1 ask</option>
+        <option value="2" selected>Demo · 2 asks</option>
+        <option value="6">Demo · 6 asks</option>
+      </select>
+      <button id="reset">Reset</button>
+    </div>
+  </div>
+</header>
+<div class="strip">
+  <div class="wrap pair">
+    <nav aria-label="Dispatch sections"><a href="#needs">Decisions</a><a href="#projects">Initiatives</a><a href="#issues">Issues</a><a href="#prs">PRs</a></nav>
+    <button id="capacity" aria-haspopup="dialog"><span class="good">Demo</span> 8/24 execution slots <span>·</span> 4 workers<span class="wide">running</span><span class="extra">· 7 waiting on dependencies</span><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3 6 5 5 5-5"/></svg></button>
+  </div>
+</div>
+<main class="wrap">
+  <section id="needs" aria-label="Needs you"></section>
+  <div class="health">
+    <section id="investigate" aria-label="Needs investigation"></section>
+    <section id="projects" aria-label="Initiatives"></section>
+  </div>
+  <div class="split">
+    <section id="issues" aria-label="Issues in progress"></section>
+    <section id="prs" aria-label="Pull requests in progress"></section>
+  </div>
+  <section id="history" aria-label="Sample replies" aria-live="polite"></section>
+</main>
+<dialog id="triage" aria-labelledby="mode">
+  <div class="pair"><h2 id="mode">Focused triage</h2><button data-close>Back to overview</button></div>
+  <div class="focusgrid"><div id="queue"></div><div class="detail" id="selected"></div></div>
+</dialog>
+<dialog id="inspector" aria-labelledby="subject">
+  <div class="pair"><h2 id="subject"></h2><button data-close>Close</button></div>
+  <div class="detail" id="content"></div>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const asks = [
+  {
+    repo: "catalog", number: 48, age: "18h 25m", step: "Step 7 of 8",
+    question: "Merge acme/storefront#807?",
+    title: "Move pricing rules into the storefront",
+    message: "The storefront now owns the pricing rules. The final step removes the old catalog adapter. Checks passed for the proposed change.",
+    options: ["Merge", "Hold"]
+  },
+  {
+    repo: "console", number: 985, age: "10m", step: "Possible duplicate",
+    question: "Does console#982 already cover this CI timeout?",
+    title: "Save-all tests time out on CI",
+    message: "Both tickets name the same failing save-all test. Closing this ticket leaves console#982 running. Launching starts a second worker on the same tests.",
+    summary: "Launching starts a second worker on the same tests.",
+    options: ["Close #985 as duplicate of #982", "Launch anyway", "Hold"]
+  },
+  {
+    repo: "inventory", number: 214, age: "2h", step: "3 downstream issues",
+    question: "Which inventory feed should the importer use?",
+    title: "Reconcile warehouse feeds",
+    message: "The warehouse snapshot is complete through yesterday. The incremental feed is current but omits retired items.",
+    options: ["Use the snapshot", "Use the incremental feed", "Hold"]
+  },
+  {
+    repo: "catalog", number: 67, age: "46m", step: "Scope",
+    question: "Include discontinued products in search?",
+    title: "Expand product search",
+    message: "Archived results would appear after active products. The current index only contains active products.",
+    options: ["Include archived products", "Active only"]
+  },
+  {
+    repo: "console", number: 812, age: "22m", step: "Step 2 of 3",
+    question: "Merge acme/console#130?",
+    title: "Preserve the selected store on reload",
+    message: "Checks passed. The last step adds the migration guide for multi-store accounts.",
+    options: ["Merge", "Hold"]
+  },
+  {
+    repo: "reports", number: 36, age: "8m", step: "Export format",
+    question: "Use the store time zone for monthly exports?",
+    title: "Align export dates with billing statements",
+    message: "UTC is the current default. The store time zone matches the dates printed on monthly invoices.",
+    options: ["Use the store time zone", "Keep UTC", "Hold"]
+  }
+];
+const stalls = [
+  ["Graph navigation", "console#348", "90h", "2 issues waiting", "The worker stopped reporting after generating the navigation fixtures. No open question. Inspect the last test run before resuming work."],
+  ["Worker throughput", "jobs#143", "42h", "1 issue waiting", "The benchmark finished, but no follow-up arrived. No open question. Inspect the benchmark output and the worker handoff."]
+];
+const projects = [
+  ["Storefront migration", 6, 8, "catalog#48", 1],
+  ["Graph navigation", 5, 8, "console#348", 1],
+  ["Worker throughput", 14, 15, "jobs#143", 1],
+  ["Inventory refresh", 3, 5, "inventory#31", 2],
+  ["Console themes", 9, 12, "console#839", 3]
+];
+const samples = [
+  [
+    ["catalog#48", "Move pricing rules into the storefront", "Step 7 of 8", 0],
+    ["console#985", "Save-all tests time out on CI", "Triage", 1],
+    ["inventory#31", "Reconcile outstanding orders", "Running"],
+    ["console#839", "Import theme presets", "Running"]
+  ],
+  [
+    ["storefront#807", "Move pricing rules", "Checks passed", 0],
+    ["inventory#114", "Rebuild the inventory snapshot", "In review"],
+    ["console#120", "Read saved theme settings", "Building"],
+    ["jobs#88", "Record queue latency", "Ready"]
+  ]
+];
+const pause = '<svg aria-hidden="true" viewBox="0 0 18 18"><path d="M6 4v10m6-10v10" stroke-width="3"/></svg>';
+const arrow = '<svg aria-hidden="true" viewBox="0 0 18 18"><path d="m7 4 5 5-5 5"/></svg>';
+function highlightSection() {
+  for (const link of document.querySelectorAll("nav a")) {
+    if (link.hash === (location.hash || "#needs")) link.setAttribute("aria-current","location");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange",highlightSection);
+highlightSection();
+const pending = new Map();
+const drafts = new Map();
+let items, current;
+const key = i => asks[i].repo + "#" + asks[i].number;
+const replyButtons = i => `<div class="actions" data-options="${i}">${asks[i].options.map((label,k) =>
+  `<button data-action="${i}" data-choice="${k}">${label}</button>`).join("")}</div>`;
+function tile(i) {
+  const a = asks[i];
+  return `<article aria-label="${key(i)}" id="ask-${i}">
+    <div class="key"><b>#${a.number}</b>${a.repo}<span class="push">${a.step}</span><span>·</span>${a.age}</div>
+    <h3>${a.question}</h3>
+    ${replyButtons(i)}
+    <p>${a.title}${a.summary ? ". " + a.summary : ""}</p>
+    <footer><button class="quiet" data-open="${i}">Full message</button><button class="quiet" data-reply="${i}">Reply</button></footer>
+  </article>`;
+}
+function heading(title, count, extra = "") {
+  return `<div class="pair heading"><h2>${title}<span class="count">${count}</span></h2>${extra}</div>`;
+}
+function overview() {
+  const shown = items.slice(0,2);
+  $("needs").innerHTML = items.length
+    ? heading("Needs you",items.length,`<button data-open="${items[0]}" id="focus">${items.length > 2 ? "Triage all " + items.length : "Focus on decisions"}</button>`) +
+      `<div class="cards">${shown.map(tile).join("")}</div>`
+    : '<p class="clear" tabindex="-1">All clear. No decisions waiting.</p>';
+  const quiet = $("scenario").value === "0";
+  $("investigate").hidden = quiet;
+  $("investigate").innerHTML = heading("Needs investigation", stalls.length) +
+    stalls.map(([title,ref,time,impact],i) => `<button class="row" data-stall="${i}">
+      <span class="line stall">${pause} Silent ${time}</span><strong>${title}</strong>
+      <span class="meta">${ref} · ${impact}</span><span class="line work">Inspect ${arrow}</span>
+    </button>`).join("");
+  $("projects").innerHTML = heading("Initiatives",projects.length) +
+    projects.map(([name,done,total,ref,slots],i) => {
+      const stalled = !quiet && (i === 1 || i === 2);
+      const gate = i === 0 && items.includes(0);
+      const status = stalled ? "Stalled" : gate ? "Decision" : "Advancing";
+      return `<button class="row" ${stalled ? 'data-stall="'+(i-1)+'"' : gate ? 'data-open="0"' : 'data-project="'+i+'"'}>
+        <strong>${name}</strong><span class="${stalled ? "stall" : gate ? "attention" : "good"}">${status}</span>
+        <span class="line"><progress value="${done}" max="${total}" aria-label="${name}"></progress>${done}/${total}</span>
+        <span class="meta">${slots} slot${slots > 1 ? "s" : ""}</span></button>`;
+    }).join("");
+  ["issues","prs"].forEach((id,list) => {
+    $(id).innerHTML = heading(["Issues in progress","PRs in progress"][list],samples[list].length) +
+      samples[list].map(([ref,title,status,target],i) => {
+        const gate = items.includes(target);
+        const label = gate ? "View decision" : target !== undefined ? "Tracking" : status;
+        return `<button class="row" ${gate ? 'data-open="'+target+'"' : 'data-sample="'+list+','+i+'"'}>
+          <span><strong>${title}</strong><small>${ref}${gate ? " · " + status : ""}</small></span>
+          <span class="line ${gate ? "attention" : label === "Ready" ? "good" : "work"}">${label}${arrow}</span></button>`;
+      }).join("");
+  });
+  for (const i of pending.keys()) showUndo(i);
+}
+function inspect(title, subtitle, text) {
+  $("subject").textContent = title;
+  $("content").replaceChildren();
+  for (const [tag, value] of [["h3",subtitle],["p",text]]) {
+    const el = document.createElement(tag);
+    el.textContent = value;
+    $("content").append(el);
+  }
+  $("inspector").showModal();
+}
+function focusAsk(i, reply = false) {
+  current = i;
+  const a = asks[i];
+  $("queue").innerHTML = items.map(j =>
+    `<button data-select="${j}" aria-pressed="${i === j}"><small>${key(j)}</small><span>${asks[j].title}</span></button>`
+  ).join("");
+  $("selected").innerHTML = `<small>${key(i)} · ${a.step} · ${a.age}</small>
+    <h3>${a.question}</h3><strong>${a.title}</strong><p>${a.message}</p>
+    ${replyButtons(i)}
+    <label>Custom reply<textarea id="draft" placeholder="Type a sample reply"></textarea></label>
+    <div class="line"><button id="send" data-custom="${i}">Simulate reply</button><small>Local only. Nothing is sent.</small></div>`;
+  $("draft").value = drafts.get(i) || "";
+  $("draft").oninput = () => {
+    drafts.set(i,$("draft").value);
+    $("send").disabled = pending.has(i) || !$("draft").value.trim();
+  };
+  $("draft").oninput();
+  if (pending.has(i)) showUndo(i);
+  if (!$("triage").open) $("triage").showModal();
+  (reply ? $("draft") : $("queue").querySelector('[aria-pressed=true]')).focus();
+}
+function showUndo(i) {
+  const entry = pending.get(i);
+  document.querySelectorAll(`[data-options="${i}"]`).forEach(el => {
+    el.innerHTML = `<span role="status"></span><button data-undo="${i}">Undo</button>`;
+    el.firstChild.textContent = entry.label + " · Demo reply pending";
+    const time = document.createElement("progress");
+    time.setAttribute("aria-label","Undo time remaining");
+    time.max = 5000;
+    time.value = Math.max(0,entry.until - Date.now());
+    el.append(time);
+  });
+  if (current === i && $("triage").open) $("send").disabled = true;
+}
+function simulate(i, label) {
+  if (!label || pending.has(i)) return;
+  const timer = setTimeout(() => {
+    clearInterval(pending.get(i).tick);
+    pending.delete(i);
+    drafts.delete(i);
+    items = items.filter(j => j !== i);
+    const record = document.createElement("p");
+    record.textContent = "Demo reply · " + key(i) + " · " + label;
+    $("history").prepend(record);
+    const active = document.activeElement;
+    const returning = active.closest("#needs");
+    const wasUndo = active.hasAttribute("data-undo");
+    if ($("triage").open && current === i) {
+      if (items.length) focusAsk(items[0]);
+      else $("triage").close();
+    } else if ($("triage").open) {
+      $("queue").querySelector(`[data-select="${i}"]`)?.remove();
+    }
+    overview();
+    if (!document.querySelector("dialog[open]")) {
+      if (returning || wasUndo || active === document.body) {
+        ($("focus") || document.querySelector(".clear")).focus({preventScroll:true});
+      }
+    }
+  },5000);
+  const until = Date.now() + 5000;
+  const tick = setInterval(() => {
+    for (const bar of document.querySelectorAll(`[data-options="${i}"] progress`)) bar.value = Math.max(0,until - Date.now());
+  },100);
+  pending.set(i,{label,timer,until,tick});
+  showUndo(i);
+  ($("triage").open ? $("selected") : $("needs")).querySelector(`[data-undo="${i}"]`).focus();
+}
+function reset() {
+  for (const entry of pending.values()) {
+    clearTimeout(entry.timer);
+    clearInterval(entry.tick);
+  }
+  pending.clear();
+  drafts.clear();
+  $("history").replaceChildren();
+  items = asks.map((_,i) => i).slice(0,Number($("scenario").value));
+  overview();
+}
+$("reset").onclick = $("scenario").onchange = reset;
+$("capacity").onclick = () => inspect("Capacity", "8 of 24 execution slots in use",
+  "16 execution slots free · 8 of 24 ticket slots occupied\n4 workers running · 7 issues waiting on dependencies\n\nExecution slots and open tickets have separate limits. A single ticket can run several workers. Idle watchers use neither budget.");
+$("triage").onclose = () => {
+  $("queue").replaceChildren();
+  $("selected").replaceChildren();
+  if (document.activeElement === document.body) ($("focus") || document.querySelector(".clear")).focus({preventScroll:true});
+};
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const d = button.dataset;
+  if ("close" in d) button.closest("dialog").close();
+  if ("stall" in d) {
+    const [title,ref,time,impact,why] = stalls[d.stall];
+    inspect(title,ref + " · Silent " + time,impact + "\n\n" + why);
+  }
+  if ("project" in d) {
+    const [name,done,total,ref,slots] = projects[d.project];
+    inspect(name,ref,done + " of " + total + " complete. Execution slots in use: " + slots + ".");
+  }
+  if ("sample" in d) {
+    const [list,index] = d.sample.split(",");
+    const [ref,title,status,ask] = samples[list][index];
+    inspect(ref,title,ask === undefined ? status : "Tracking · No decision waiting.");
+  }
+  if ("open" in d || "select" in d || "reply" in d) focusAsk(Number(d.open ?? d.select ?? d.reply),"reply" in d);
+  if ("action" in d) simulate(Number(d.action),asks[d.action].options[d.choice]);
+  if ("custom" in d) simulate(Number(d.custom),$("draft").value.trim());
+  if ("undo" in d) {
+    const i = Number(d.undo);
+    clearTimeout(pending.get(i).timer);
+    clearInterval(pending.get(i).tick);
+    pending.delete(i);
+    document.querySelectorAll(`[data-options="${i}"]`).forEach(el => el.outerHTML = replyButtons(i));
+    if ($("triage").open) $("draft").oninput();
+    ($("triage").open ? $("selected") : $("needs")).querySelector(`[data-action="${i}"]`).focus();
+  }
+});
+reset();
+</script>
+</body>
+</html>
