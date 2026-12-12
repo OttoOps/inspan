@@ -70,7 +70,7 @@
 }
 .fb-new[data-urgent] { border-color: var(--fail); background: var(--fail-soft); color: var(--fail); }
 
-.fb-search { position: relative; display: inline-flex; align-items: center; flex: 0 1 260px; min-width: 160px; }
+.fb-search { position: relative; display: inline-flex; align-items: center; flex: 0 1 260px; width: 260px; min-width: 160px; }
 .fb-search-ico {
   position: absolute; left: 9px; width: 14px; height: 14px;
   fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round;
