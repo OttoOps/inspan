@@ -141,6 +141,7 @@ const isClipped = (answer: Locator) => answer.locator(".nc-opt-text").evaluate((
 
 test("shows a truncated answer's full text and consequence on hover and keyboard focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "hover and keyboard focus");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await serveLong(page);
   await slot(page, 440);
   const c0 = card(page, "c0");
@@ -215,6 +216,41 @@ test("asks before sending a truncated answer tapped on a phone, and sends an unt
   await short.tap();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(c0.getByText(`Sending “${tooLong[0]}” to widgets#10`)).toBeVisible();
+});
+
+const wide = [`${"✅".repeat(55)} East`, `${"✅".repeat(55)} West`] as const;
+
+async function serveWide(page: Page): Promise<Request[]> {
+  const body = [`**ACTION NEEDED:** reply "${wide[0]}" or "${wide[1]}", here: https://github.com/acme/widgets/pull/80`, "", `- "${wide[0]}": the worker deploys East`, `- "${wide[1]}": the worker deploys West`].join("\n");
+  await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body, from: "worker-0" } }));
+  const cards = gateCards(1);
+  cards[0] = { ...cards[0]!, options: [...wide] };
+  return serveCards(page, cards);
+}
+
+test("shows the whole of a valid 60-character answer cut short in a 260 px dock, and sends it exactly", async ({ page, isMobile }) => {
+  expect(wide.map((w) => [...w].length)).toEqual([60, 60]);
+  const posts = await serveWide(page);
+  await slot(page, 260);
+  const c0 = card(page, "c0");
+  const first = c0.getByRole("button", { name: `${wide[0]}, reply to c0 widgets#10` });
+  await expect(first).toBeVisible();
+  expect(await isClipped(first)).toBe(true);
+  if (isMobile) {
+    await first.tap();
+    const ask = page.getByRole("dialog", { name: `Send “${wide[0]}” to widgets#10?` });
+    await expect(ask).toContainText(wide[0]);
+    await expect(ask).toContainText("the worker deploys East");
+    await ask.getByRole("button", { name: "Send" }).tap();
+  } else {
+    await first.hover();
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText(wide[0]);
+    await expect(tip).toContainText("the worker deploys East");
+    await first.click();
+  }
+  await expect(c0.getByText(`Sending “${wide[0]}” to widgets#10`)).toBeVisible();
+  await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([wide[0]]);
 });
 
 test("opens the full message for a card", async ({ page }) => {
@@ -764,24 +800,29 @@ test.describe("complete reply options", () => {
     });
   }
 
-  test("keeps a row with an exceptional answer set whole inside the fitted pane at 1280 by 800", async ({ page, isMobile }) => {
-    test.skip(isMobile, "uses the desktop Dispatch layout");
-    await page.setViewportSize({ width: 1280, height: 800 });
-    const cards = gateCards(3);
-    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary up`) };
-    await serveCards(page, cards);
-    const tiles = page.locator('[data-pane="needs"] article.nc');
-    await expect(tiles).toHaveCount(3);
-    await expect(card(page, "c0").locator(".nc-plus")).toBeVisible();
-    const body = page.locator('[data-pane="needs"] .pane-body');
-    await expect
-      .poll(async () => {
-        const [b, t] = await Promise.all([body.boundingBox(), tiles.evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)))]);
-        return t <= b!.y + b!.height + 1;
-      })
-      .toBe(true);
-    expectApart(await faces(card(page, "c0")));
-  });
+  for (const [name, options] of [
+    ["eight long answers", Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary up`)],
+    ["four answers that push the age and More onto a line of their own", Array.from({ length: 4 }, (_, i) => `Deploy East and notify on-call ${i + 1}`)],
+  ] as const) {
+    test(`keeps a row with ${name} whole inside the fitted pane at 1280 by 800`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "uses the desktop Dispatch layout");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const cards = gateCards(3);
+      cards[0] = { ...cards[0]!, options: [...options] };
+      await serveCards(page, cards);
+      const tiles = page.locator('[data-pane="needs"] article.nc');
+      await expect(tiles).toHaveCount(3);
+      await expect(card(page, "c0").locator(".nc-answer").first()).toBeVisible();
+      const body = page.locator('[data-pane="needs"] .pane-body');
+      await expect
+        .poll(async () => {
+          const [b, t] = await Promise.all([body.boundingBox(), tiles.evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)))]);
+          return t <= b!.y + b!.height + 1;
+        })
+        .toBe(true);
+      expectApart(await faces(card(page, "c0")));
+    });
+  }
 
   test("numbers the duplicate answers for the keyboard and sends the exact text", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a desktop keyboard");
@@ -1038,7 +1079,7 @@ test.describe("container reflow", () => {
   });
 
   test("reflows within narrow dock slots at a desktop viewport", async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.setViewportSize({ width: 1400, height: 1100 });
     const cards = gateCards(2);
     cards[0] = {
       ...cards[0]!,

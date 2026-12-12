@@ -26,6 +26,7 @@ import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
+import { ROOM_EVENT } from "../layout/stackedDispatch";
 import { singleKey } from "../shell/keys";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
@@ -370,6 +371,18 @@ const ALL_FIT: RowFit = { answers: Number.POSITIVE_INFINITY, run: true, clamp: [
 
 const sameFit = (a: RowFit, b: RowFit) => a.answers === b.answers && a.run === b.run && a.clamp.join() === b.clamp.join();
 
+function roomFor(act: HTMLElement): number {
+  const body = act.closest<HTMLElement>(".pane-body");
+  const content = act.closest<HTMLElement>("[data-fit]");
+  const first = content?.querySelector<HTMLElement>("[data-fit-row]");
+  const item = act.closest<HTMLElement>("[data-fit-row]");
+  if (!body?.dataset.room || !content || !first || !item) return Number.POSITIVE_INFINITY;
+  const s = getComputedStyle(body);
+  const above = first.getBoundingClientRect().top - content.getBoundingClientRect().top;
+  const rest = item.getBoundingClientRect().height - act.getBoundingClientRect().height;
+  return Number(body.dataset.room) - (parseFloat(s.paddingTop) || 0) - (parseFloat(s.paddingBottom) || 0) - above - rest - 1;
+}
+
 function fitRow(act: HTMLElement): RowFit {
   const opts = act.querySelector<HTMLElement>(":scope > .nc-opts");
   const tail = act.querySelector<HTMLElement>(":scope > .nc-tail");
@@ -392,6 +405,7 @@ function fitRow(act: HTMLElement): RowFit {
   const gapY = px(getComputedStyle(act).rowGap);
   const cut = line * (parseInt(getComputedStyle(answers[0]?.querySelector(".nc-opt-text") ?? act).webkitLineClamp) || 0) + chrome;
   const budget = Math.max(ANSWER_ROWS * row + (ANSWER_ROWS - 1) * gapY, cut + gapY + row);
+  const reach = roomFor(act);
   const lay = (k: number, withRun: boolean) => {
     show(run, withRun);
     answers.forEach((a, i) => show(a, i < k));
@@ -401,7 +415,7 @@ function fitRow(act: HTMLElement): RowFit {
     const span = rects.length ? Math.max(...rects.map((r) => r.bottom)) - Math.min(...rects.map((r) => r.top)) : 0;
     const box = act.getBoundingClientRect();
     const end = tail.getBoundingClientRect();
-    return { fits: span <= budget + 0.5 && end.right <= box.right + 0.5, room: box.width - end.width };
+    return { fits: span <= budget + 0.5 && box.height <= reach + 0.5 && end.right <= box.right + 0.5, room: box.width - end.width };
   };
   let k = n;
   while (k > 1 && !lay(k, false).fits) k--;
@@ -432,12 +446,15 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
     const now = () => flushSync(measure);
     const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(now);
     watch?.observe(row);
+    const body = row.closest(".pane-body");
+    body?.addEventListener(ROOM_EVENT, now);
     const tail = row.querySelector(":scope > .nc-tail");
     if (tail) watch?.observe(tail);
     void document.fonts?.ready.then(now);
     return () => {
       live = false;
       watch?.disconnect();
+      body?.removeEventListener(ROOM_EVENT, now);
     };
   }, [act, shape]);
   return fit;

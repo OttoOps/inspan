@@ -72,18 +72,31 @@ export function measureFit(body: HTMLElement): Omit<Fit, "room"> | null {
   return { natural: Math.ceil(content.getBoundingClientRect().height + inset), rows: [...new Set(cuts)] };
 }
 
+export const ROOM_EVENT = "fitroom";
+
+export function setRoom(body: HTMLElement, room: number | null): void {
+  const next = room === null ? undefined : String(Math.floor(room));
+  if (body.dataset.room === next) return;
+  if (next === undefined) delete body.dataset.room;
+  else body.dataset.room = next;
+  body.dispatchEvent(new Event(ROOM_EVENT));
+}
+
 function workRoom(api: DockviewApi): number {
   return api.getPanel("issues") || api.getPanel("prs") ? Math.max(WORK_MIN, Math.round(api.height * WORK_SHARE)) : 0;
 }
 
 function fitNeeds(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: number, to: number) => boolean): FitResult | null {
   const body = group.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
-  const measured = body ? measureFit(body) : null;
-  if (!body || !measured) return null;
+  if (!body) return null;
   const chrome = group.api.height - body.clientHeight;
   const below = api.getPanel("initiatives")?.group;
   const free = api.height - workRoom(api) - chrome;
-  const height = chrome + fitHeight({ ...measured, room: free - (below ? INITIATIVES_HEIGHT : 0) });
+  const room = free - (below ? INITIATIVES_HEIGHT : 0);
+  setRoom(body, free - (below?.minimumHeight ?? 0));
+  const measured = measureFit(body);
+  if (!measured) return null;
+  const height = chrome + fitHeight({ ...measured, room });
   const initiatives = below ? Math.max(below.minimumHeight, Math.min(INITIATIVES_HEIGHT, api.height - workRoom(api) - height)) : 0;
   if (Math.abs(height - group.api.height) < 1 && (!below || Math.abs(initiatives - below.api.height) < 1)) return "same";
   if (allow && !allow(group.api.height, height)) return "held";
@@ -114,6 +127,9 @@ export const stackedDispatch: Arrangement = {
   fits: "needs",
   fit(api, allow) {
     const needs = api.getPanel("needs")?.group;
-    return (needs?.panels.length === 1 && fitNeeds(api, needs, allow)) || "same";
+    if (needs?.panels.length === 1) return fitNeeds(api, needs, allow) || "same";
+    const body = needs?.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
+    if (body) setRoom(body, null);
+    return "same";
   },
 };
