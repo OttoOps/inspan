@@ -203,12 +203,16 @@ test.describe("desktop", () => {
     expect(b && v && Math.abs(b.y - v.y) < 6).toBe(true);
     await slot(page, "prs", 360);
     await expect.poll(() => row.locator(".pr-1").evaluate((el) => getComputedStyle(el).display)).toBe("grid");
+    await expect
+      .poll(async () => {
+        const seg = await prs.locator(".pr-seg").boundingBox();
+        const body = await prs.locator(".pane-body").boundingBox();
+        return !!(seg && body && seg.width > body.width - 40);
+      })
+      .toBe(true);
     const t = await row.locator(".pr-t").boundingBox();
     const badge = await row.locator(".pr-b").boundingBox();
     expect(t && badge && t.y >= badge.y + badge.height - 1).toBe(true);
-    const seg = await prs.locator(".pr-seg").boundingBox();
-    const body = await prs.locator(".pane-body").boundingBox();
-    expect(seg && body && seg.width > body.width - 40).toBe(true);
     await fits(page, "prs");
     await slot(page, "prs", 240);
     await expect.poll(() => shown(row.locator(".pr-age"))).toBe(false);
@@ -262,6 +266,15 @@ test.describe("desktop", () => {
     await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     expect(await prs.locator(".pr-list").evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     const hd = prs.locator(".pr-list > .pr-group").last().locator(".pr-hd");
+    let at = -1;
+    await expect
+      .poll(async () => {
+        const y = (await prs.locator(".pr-list").boundingBox())?.y ?? -1;
+        const still = y === at;
+        at = y;
+        return still;
+      })
+      .toBe(true);
     const list = await prs.locator(".pr-list").boundingBox();
     await page.mouse.move(list!.x + 20, list!.y + 10);
     for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
