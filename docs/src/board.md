@@ -2930,12 +2930,12 @@ The top level gains:
     not recovered, and a ticket with a blocker card whose open issue holds
     open work downstream. A ticket whose watcher report card has `watch`
     cause `busyStall` gets a Stalled row, timed from the card's
-    `watch.since`, with the card as its ask, until the ticket sends
-    something newer; with two, the newer spell counts. An agent's own
-    report card and an `awaitingAnswer` report get no row of their own. An
-    initiative gets a Silent row when its silent tickets have gone
-    `stallThresholdMins` without progress and none of its other tickets is
-    running, launching or waiting. Each row gives the
+    `watch.since`, with the card as its ask, while that busy spell lasts:
+    the ticket still has `busySince` and has sent nothing since the spell
+    began. An agent's own report card and an `awaitingAnswer` report get
+    no row of their own. An initiative gets a Silent row when its silent
+    tickets have gone `stallThresholdMins` without progress and none of its
+    other tickets is running, launching or waiting. Each row gives the
     reason and how long, the initiative, the affected tickets, the open
     issues held downstream through open issues, and Inspect, plus Open ask
     when a card waits and Trace when the graph knows the issue. With the

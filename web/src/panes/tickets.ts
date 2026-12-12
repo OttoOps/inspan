@@ -61,6 +61,7 @@ export interface TreeWorker {
   step?: Step | null;
   upAt?: string | null;
   lastUp?: string | null;
+  busySince?: string | null;
   statusAt?: string | null;
   statusStale?: StatusStale | null;
   readyWait?: ReadyWait | null;
