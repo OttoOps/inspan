@@ -99,7 +99,7 @@ function Investigate({
           const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
           const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
           return (
-            <li key={x.key} className="ini-inv-row" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
+            <li key={x.key} className="ini-inv-row" data-fit-row="" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
               <span className={`ini-inv-why num ${x.kind === "silent" || x.kind === "stalled" ? "a-stall" : "a-blk"}`} title={since}>
                 {why}
               </span>
@@ -151,7 +151,7 @@ function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean
     if (go) onInspect(x.id, go);
   };
   return (
-    <tr data-init={x.id} data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={click}>
+    <tr data-init={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={click}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">{x.name}</span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
@@ -231,7 +231,7 @@ export function Initiatives() {
   const foot = rows.filter((x) => x.foot);
   const row = (x: InitRow) => <Row key={x.id} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
   return (
-    <div className="ini-pane">
+    <div className="ini-pane" data-fit="">
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -242,7 +242,7 @@ export function Initiatives() {
       ) : null}
       <Investigate items={inv} asOf={asOf} t3Down={shown.t3Down} now={now} current={current} inspect={inspect} />
       {rows.length === 0 ? (
-        <p className="pane-note ini-empty">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
+        <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
           <thead>

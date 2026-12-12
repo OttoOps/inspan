@@ -464,6 +464,8 @@ test.describe("Needs you fits its asks", () => {
     expect(await firstRowWhole(page)).toBe(true);
     await needs.getByRole("button", { name: "Show fewer" }).click();
     await expect(needs.locator("article.nc")).toHaveCount(4);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.mouse.move(0, 0);
     await expect.poll(async () => Math.round((await box(group(page, "needs"))).height)).toBe(Math.round(short));
   });
 
