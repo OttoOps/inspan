@@ -47,6 +47,7 @@ export interface Measured {
   natural: number;
   rows: readonly number[];
   first: number;
+  keep?: number;
 }
 
 export function fitHeight({ natural, rows, room }: Fit): number {
@@ -68,6 +69,8 @@ export function measureFit(body: HTMLElement): Measured | null {
   const inset = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
   const top = layoutTop(content);
   const rows = new Map<number, number>();
+  const firsts: HTMLElement[] = [];
+  let lead = Infinity;
   let head: number | null = null;
   for (const row of content.querySelectorAll<HTMLElement>("[data-fit-row]")) {
     if (!row.offsetParent) continue;
@@ -78,12 +81,21 @@ export function measureFit(body: HTMLElement): Measured | null {
       continue;
     }
     rows.set(at, Math.max(rows.get(at) ?? 0, bottom));
+    if (at < lead) {
+      lead = at;
+      firsts.length = 0;
+    }
+    if (at === lead) firsts.push(row);
   }
+  let keep = 0;
+  for (const row of firsts)
+    for (const el of row.querySelectorAll<HTMLElement>("[data-fit-keep]"))
+      if (el.offsetParent) keep = Math.max(keep, layoutTop(el) - top + el.offsetHeight + inset);
   let floor = 0;
   const cuts = [...rows.keys()].sort((a, b) => a - b).map((at) => (floor = Math.max(floor, rows.get(at) ?? 0)));
   const natural = Math.ceil(content.getBoundingClientRect().height + inset);
   const first = Math.ceil(cuts[0] ?? head ?? natural);
-  return { natural, rows: [...new Set(cuts)], first };
+  return { natural, rows: [...new Set(cuts)], first, keep: keep ? Math.min(first, Math.ceil(keep)) : first };
 }
 
 export const ROOM_EVENT = "fitroom";
@@ -112,7 +124,8 @@ export function planStack({ height, needs, initiatives, work }: Plan): Sizes {
   const below = initiatives ? Math.min(initiatives.max, Math.max(initiatives.min, initiatives.measured?.first ?? initiatives.min)) : 0;
   if (needs.first + below + work > height) {
     const least = initiatives?.min ?? 0;
-    const top = Math.min(needs.first, height - least - WORK_MIN);
+    const yielded = Math.max(needs.keep ?? needs.first, Math.min(needs.first, height - below - work));
+    const top = Math.min(yielded, height - least - WORK_MIN);
     return { needs: top, initiatives: initiatives ? Math.max(least, Math.min(height - top - work, height - top - WORK_MIN)) : 0 };
   }
   const needsHeight = Math.max(needs.first, fitHeight({ natural: needs.natural, rows: needs.rows, room: height - below - work }));
@@ -131,7 +144,7 @@ function chromeOf(group: DockviewGroupPanel, body: HTMLElement): number {
 }
 
 function plus(chrome: number, m: Measured): Measured {
-  return { natural: m.natural + chrome, rows: m.rows.map((r) => r + chrome), first: m.first + chrome };
+  return { natural: m.natural + chrome, rows: m.rows.map((r) => r + chrome), first: m.first + chrome, keep: (m.keep ?? m.first) + chrome };
 }
 
 function workFloor(api: DockviewApi): number {
@@ -146,6 +159,8 @@ function workFloor(api: DockviewApi): number {
   return floor;
 }
 
+const roomDock = new WeakMap<HTMLElement, number>();
+
 function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: number, to: number) => boolean): FitResult | null {
   const body = group.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
   if (!body) return null;
@@ -154,7 +169,9 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const work = workFloor(api);
   const room = api.height - work - chrome - (below?.minimumHeight ?? 0);
   const was = body.dataset.room;
-  if (allow && was !== undefined && room < Number(was) && !allow(group.api.height, chrome)) return "held";
+  const live = roomDock.get(body) === api.height;
+  if (allow && live && was !== undefined && Math.floor(room) !== Number(was) && !allow(group.api.height, chrome)) return "held";
+  roomDock.set(body, api.height);
   setRoom(body, room);
   const measured = measureFit(body);
   if (!measured) return null;
