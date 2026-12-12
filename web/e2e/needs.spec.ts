@@ -105,22 +105,28 @@ test("a touch long press opens a card's menu", async ({ page }, testInfo) => {
   await expect(page.getByRole("menu", { name: /^Actions for card/ })).toBeVisible();
 });
 
-test("answers a choice gate's overflowed option by touch from its +N chip", async ({ page }, testInfo) => {
+const eight = Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running`);
+
+test("answers an exceptional option set's overflowed option by touch from its +N chip", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "phone");
   const cards = gateCards(1);
-  cards[0] = { ...cards[0]!, options: ["ship as is", "pin the directory", "refuse group-writable"] };
-  await serveCards(page, cards);
+  cards[0] = { ...cards[0]!, options: eight };
+  const posts = await serveCards(page, cards);
   const c0 = card(page, "c0");
   const plus = c0.locator(".nc-plus");
   await expect(plus).toBeVisible();
-  const [chip, tail] = await Promise.all([plus.boundingBox(), c0.locator(".nc-tail").boundingBox()]);
-  expect(Math.abs(chip!.y + chip!.height / 2 - (tail!.y + tail!.height / 2))).toBeLessThan(2);
+  const f = await faces(c0);
+  expectApart(f);
+  for (const a of f.answers) expect(a.clipped, a.text).toBe(false);
+  expect(f.answers.map((a) => a.text)).toEqual(eight.slice(0, f.answers.length));
+  await expect(plus).toHaveText(`+${eight.length - f.answers.length}`);
   await plus.tap();
-  await page.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" }).tap();
-  await expect(c0.getByText("Sending “refuse group-writable” to widgets#10")).toBeVisible();
+  await page.getByRole("menuitem", { name: `${eight[7]}, reply to c0 widgets#10` }).tap();
+  await expect(c0.getByText(`Sending “${eight[7]}” to widgets#10`)).toBeVisible();
+  await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([eight[7]]);
 });
 
-const tooLong = ["approve", "make the task files an input instead and rerun every suite"] as const;
+const tooLong = ["approve", "make the task files an input instead, rerun every suite against them, and post each suite's coverage and timing diff on the pull request before anyone merges"] as const;
 const rerun = "the worker reruns every suite with the task files as input";
 
 async function serveLong(page: Page): Promise<Request[]> {
@@ -131,7 +137,7 @@ async function serveLong(page: Page): Promise<Request[]> {
   return serveCards(page, cards);
 }
 
-const isClipped = (answer: Locator) => answer.locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth);
+const isClipped = (answer: Locator) => answer.locator(".nc-opt-text").evaluate((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
 
 test("shows a truncated answer's full text and consequence on hover and keyboard focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "hover and keyboard focus");
@@ -622,20 +628,166 @@ test("keeps a wrapped tooltip above the button in a short pane when it just fits
   expect(t!.y + t!.height).toBeLessThanOrEqual(area!.y + area!.height);
 });
 
-const READABLE = 95;
-const READABLE_ANSWER = 96;
-const narrowClipped = (tile: Locator) =>
-  tile.locator(".nc-opts > .nc-answer:visible").evaluateAll((els, min) => els.filter((el) => {
-    const text = el.querySelector(".nc-opt-text")!;
-    return text.scrollWidth > text.clientWidth + 1 && el.getBoundingClientRect().width < min;
-  }).length, READABLE);
-
 async function slot(page: Page, width: number) {
   await page.locator('[data-pane="needs"]').evaluate((el, w) => {
     (el as HTMLElement).style.width = `${w}px`;
   }, width);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 }
+
+const duplicate = ["Close #985 as duplicate of #982", "Launch anyway", "Hold"];
+
+function duplicateCards() {
+  const cards = gateCards(2);
+  cards[1] = {
+    ...cards[1]!,
+    label: "widgets#985: Retry the cache warmup",
+    text: 'widgets#985 repeats widgets#982. Reply "Close #985 as duplicate of #982", "Launch anyway" or "Hold".',
+    options: duplicate,
+  };
+  return cards;
+}
+
+type Face = { text: string; clipped: boolean; box: { x: number; y: number; r: number; b: number }; font: string; weight: string; bg: string; color: string };
+
+async function faces(tile: Locator) {
+  return tile.evaluate((el) => {
+    const rect = (x: Element) => {
+      const r = x.getBoundingClientRect();
+      return { x: r.left, y: r.top, r: r.right, b: r.bottom };
+    };
+    const shown = [...el.querySelectorAll<HTMLElement>(".nc-opts > .nc-answer, .nc-opts > .nc-plus")].filter((x) => x.getClientRects().length > 0);
+    const answers = shown.filter((x) => x.classList.contains("nc-answer")).map((x) => {
+      const text = x.querySelector<HTMLElement>(".nc-opt-text")!;
+      const css = getComputedStyle(x);
+      return {
+        text: text.innerText.replace(/\s+/g, " ").trim(),
+        clipped: text.scrollHeight > text.clientHeight + 1 || text.scrollWidth > text.clientWidth + 1,
+        box: rect(x),
+        font: css.fontSize,
+        weight: css.fontWeight,
+        bg: css.backgroundColor,
+        color: css.color,
+      };
+    });
+    const tail = [...el.querySelectorAll<HTMLElement>(".nc-tail > *")].filter((x) => x.getClientRects().length > 0).map(rect);
+    return { answers, controls: shown.map(rect), tail, act: rect(el.querySelector(".nc-act")!), tile: rect(el) };
+  });
+}
+
+const meets = (a: Face["box"], b: Face["box"]) => a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5;
+
+async function expectWhole(tile: Locator, labels: readonly string[]) {
+  const f = await faces(tile);
+  expect(f.answers.map((a) => a.text)).toEqual([...labels]);
+  for (const a of f.answers) expect(a.clipped, a.text).toBe(false);
+  expectApart(f);
+  return f;
+}
+
+function expectApart(f: Awaited<ReturnType<typeof faces>>) {
+  const all = [...f.controls, ...f.tail];
+  for (const [i, a] of all.entries()) {
+    expect(a.x).toBeGreaterThanOrEqual(f.act.x - 0.5);
+    expect(a.r).toBeLessThanOrEqual(f.act.r + 0.5);
+    expect(a.r).toBeLessThanOrEqual(f.tile.r + 0.5);
+    for (const b of all.slice(i + 1)) expect(meets(a, b)).toBe(false);
+  }
+}
+
+test.describe("complete reply options", () => {
+  for (const [w, h] of [
+    [1440, 900],
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    test(`shows every duplicate answer whole, with equal weight, at ${w} px`, async ({ page, isMobile }) => {
+      test.skip(isMobile !== (w === 390), w === 390 ? "phone width" : "desktop width");
+      await page.setViewportSize({ width: w, height: h });
+      await serveCards(page, duplicateCards());
+      const tile = card(page, "c1");
+      await expect(tile.getByRole("button", { name: `${duplicate[0]}, reply to c1 widgets#985` })).toBeVisible();
+      for (const o of duplicate) await expect(tile.getByRole("button", { name: `${o}, reply to c1 widgets#985` })).toBeInViewport();
+      await expect(tile.locator(".nc-plus")).toBeHidden();
+      const f = await expectWhole(tile, duplicate);
+      expect(f.answers[0]!.text).toContain("#985");
+      expect(f.answers[0]!.text).toContain("#982");
+      expect(new Set(f.answers.map((a) => `${a.font} ${a.weight} ${a.bg} ${a.color}`)).size).toBe(1);
+      for (const a of f.answers) expect(a.box.b - a.box.y).toBeGreaterThanOrEqual(31.5);
+      await expectWhole(card(page, "c0"), ["merge", "hold"]);
+    });
+  }
+
+  test("wraps long common prefixes and unbroken strings whole at every width, clear of the age and More", async ({ page, isMobile }) => {
+    test.skip(isMobile, "resizes a desktop viewport");
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    const labels = ["Deploy to us-east and keep the canary running in the East", "Deploy to us-east and keep the canary running in the West", "refuse-group-writable-cache-directories"];
+    const cards = gateCards(3);
+    cards[1] = { ...cards[1]!, text: "Pick the deploy region.", options: labels };
+    await serveCards(page, cards);
+    const tile = card(page, "c1");
+    for (const width of [1800, 1100, 650, 440, 300, 260]) {
+      await slot(page, width);
+      await expect(tile.locator(".nc-plus")).toBeHidden();
+      const f = await expectWhole(tile, labels);
+      expect(f.tail.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  for (const [zoom, w, h] of [
+    [200, 720, 450],
+    [400, 360, 225],
+  ] as const) {
+    test(`keeps the duplicate answers whole at ${zoom}% zoom of a 1440 px window`, async ({ page, isMobile }) => {
+      test.skip(isMobile, "sizes a desktop viewport");
+      await page.setViewportSize({ width: w, height: h });
+      await serveCards(page, duplicateCards());
+      const tile = card(page, "c1");
+      await tile.scrollIntoViewIfNeeded();
+      await expect(tile.getByRole("button", { name: `${duplicate[2]}, reply to c1 widgets#985` })).toBeVisible();
+      await expectWhole(tile, duplicate);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+  }
+
+  test("numbers the duplicate answers for the keyboard and sends the exact text", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a desktop keyboard");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const posts = await serveCards(page, duplicateCards());
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    const tile = card(page, "c1");
+    for (const [i, o] of duplicate.entries()) {
+      await tile.focus();
+      await page.keyboard.press(String(i + 1));
+      await expect(tile.getByRole("button", { name: `${o}, reply to c1 widgets#985` })).toBeFocused();
+    }
+    await page.keyboard.press("Tab");
+    await expect(tile.getByRole("button", { name: "More for c1 widgets#985" })).toBeFocused();
+    await tile.focus();
+    await page.keyboard.press("1");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(tile.getByText(`Sending “${duplicate[0]}” to widgets#985`)).toBeVisible();
+    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([duplicate[0]]);
+  });
+
+  test("sends a whole duplicate answer at once on a tap, and undoes it", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone");
+    const posts = await serveCards(page, duplicateCards());
+    const tile = card(page, "c1");
+    const close = tile.getByRole("button", { name: `${duplicate[0]}, reply to c1 widgets#985` });
+    await close.tap();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(tile.getByText(`Sending “${duplicate[0]}” to widgets#985`)).toBeVisible();
+    await tile.getByRole("button", { name: /^Undo reply/ }).tap();
+    await expect(close).toBeVisible();
+    expect(posts).toEqual([]);
+    const hold = tile.getByRole("button", { name: `${duplicate[2]}, reply to c1 widgets#985` });
+    await hold.tap();
+    await expect(tile.getByText(`Sending “${duplicate[2]}” to widgets#985`)).toBeVisible();
+    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([duplicate[2]]);
+  });
+});
 
 test.describe("container reflow", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
@@ -711,7 +863,7 @@ test.describe("container reflow", () => {
       }),
     );
 
-  test("lines a long-answer choice gate up with the merge gates beside it at every width", async ({ page }) => {
+  test("wraps a three-way choice gate's answers whole beside the merge gates at every width", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const cards = gateCards(4);
     cards[1] = { ...cards[1]!, text: 'Reply "ship as is", "pin the directory" or "refuse group-writable" on the cache directory\'s mode.', options: choice };
@@ -720,39 +872,22 @@ test.describe("container reflow", () => {
     await expect(tiles).toHaveCount(4);
     const c1 = card(page, "c1");
 
-    for (const width of [1800, 1500, 1100, 760, 650, 520, 440, 398, 300]) {
+    for (const width of [1800, 1500, 1100, 760, 650, 520, 440, 398, 300, 260]) {
       await slot(page, width);
       const boxes = await rows(tiles);
-      for (const b of boxes) {
-        expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
-        expect(b.act.height).toBeLessThan(48);
-        expect(b.tail.top).toBeGreaterThanOrEqual(b.act.top - 0.5);
-        expect(b.tail.bottom).toBeLessThanOrEqual(b.act.bottom + 0.5);
-      }
       for (const y of new Set(boxes.map((b) => b.y))) {
         const row = boxes.filter((b) => b.y === y);
-        for (const b of row) expect(b.title).toBeCloseTo(row[0]!.title, 0);
+        for (const b of row) expect(b.act.top).toBeCloseTo(row[0]!.act.top, 0);
+        const flat = row.filter((b) => Math.abs(b.act.height - row[0]!.act.height) < 1);
+        for (const b of flat) expect(b.title).toBeCloseTo(flat[0]!.title, 0);
       }
-
-      const shown = await c1.locator(".nc-opts > .nc-answer:visible").count();
-      expect(shown).toBeGreaterThanOrEqual(1);
-      if (shown > 1) expect(await narrowClipped(c1)).toBe(0);
-      const plus = c1.locator(".nc-plus");
-      if (shown < choice.length) {
-        await expect(plus).toHaveText(`+${choice.length - shown}`);
-        await plus.click();
-        const menu = page.getByRole("menu", { name: "More for c1 widgets#11" });
-        for (const o of choice.slice(shown)) await expect(menu.getByRole("menuitem", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
-        await page.keyboard.press("Escape");
-        await expect(menu).toHaveCount(0);
-      } else {
-        await expect(plus).toBeHidden();
-      }
-      for (const o of choice.slice(0, shown)) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
+      await expect(c1.locator(".nc-plus")).toBeHidden();
+      await expectWhole(c1, choice);
+      for (const id of ["c0", "c2", "c3"]) await expectWhole(card(page, id), ["merge", "hold"]);
     }
   });
 
-  test("keeps both answers of a two-way choice on one row, the long one truncated, instead of a +1 chip", async ({ page }) => {
+  test("shows both answers of a two-way choice whole, the long one wrapped, instead of a +1 chip", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const two = ["approve", "make the task files an input instead"];
     const cards = gateCards(4);
@@ -762,59 +897,41 @@ test.describe("container reflow", () => {
     await expect(tiles).toHaveCount(4);
     const c1 = card(page, "c1");
 
-    for (const width of [1800, 1500, 1100, 760, 520, 440]) {
+    for (const width of [1800, 1500, 1100, 760, 520, 440, 260]) {
       await slot(page, width);
-      const boxes = await rows(tiles);
-      for (const b of boxes) {
-        expect(b.h).toBeCloseTo(boxes[0]!.h, 0);
-        expect(b.act.height).toBeLessThan(48);
-        expect(b.tail.top).toBeGreaterThanOrEqual(b.act.top - 0.5);
-        expect(b.tail.bottom).toBeLessThanOrEqual(b.act.bottom + 0.5);
-        expect(b.tail.right).toBeLessThanOrEqual(b.act.right + 0.5);
-      }
-      for (const o of two) await expect(c1.getByRole("button", { name: `${o}, reply to c1 widgets#11` })).toBeVisible();
       await expect(c1.locator(".nc-plus")).toBeHidden();
-      expect(await narrowClipped(c1)).toBe(0);
+      await expectWhole(c1, two);
       await expect(c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` })).not.toHaveAttribute("title");
-      const [first, second, tail] = await Promise.all([
-        c1.getByRole("button", { name: `${two[0]}, reply to c1 widgets#11` }).boundingBox(),
-        c1.getByRole("button", { name: `${two[1]}, reply to c1 widgets#11` }).boundingBox(),
-        c1.locator(".nc-tail").boundingBox(),
-      ]);
-      expect(second!.y).toBeCloseTo(first!.y, 0);
-      expect(second!.x + second!.width).toBeLessThanOrEqual(tail!.x + 0.5);
-      expect(await c1.locator(".nc-opts > .nc-answer").first().locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
-      expect(
-        await c1.locator(".nc-opts > .nc-answer").nth(1).locator(".nc-opt-text").evaluate((el) => ({ clipped: el.scrollWidth > el.clientWidth, overflow: getComputedStyle(el).textOverflow })),
-      ).toEqual({ clipped: true, overflow: "ellipsis" });
+      expect(await c1.locator(".nc-opt-text").evaluateAll((els) => els.map((el) => getComputedStyle(el).textOverflow))).not.toContain("ellipsis");
     }
   });
 
-  test("keeps a card with many long answers at the height of the cards beside it", async ({ page }) => {
+  test("shows as many of eight long answers as four lines hold, the rest whole in the menu", async ({ page }) => {
     await page.setViewportSize({ width: 2000, height: 1250 });
     const cards = gateCards(3);
-    const long = Array.from({ length: 8 }, (_, i) => `Deploy option ${i + 1} to every region and keep the canary running for a full day`);
-    cards[0] = { ...cards[0]!, options: long };
+    cards[0] = { ...cards[0]!, options: eight };
     await serveCards(page, cards);
     const tiles = page.locator('[data-pane="needs"] article.nc');
     await expect(tiles).toHaveCount(3);
-    const [tall, short, other] = await rows(tiles);
-    expect(short!.y).toBeCloseTo(tall!.y, 0);
-    expect(tall!.h).toBeCloseTo(short!.h, 0);
-    expect(tall!.title).toBeCloseTo(other!.title, 0);
     const c0 = card(page, "c0");
-    const first = c0.getByRole("button", { name: `${long[0]}, reply to c0 widgets#10` });
-    await expect(first).toBeVisible();
-    await expect(first).not.toHaveAttribute("title");
-    if (await isClipped(first)) {
-      await first.hover();
-      await expect(page.getByRole("tooltip")).toContainText(long[0]!);
+    for (const width of [1800, 1100, 440, 260]) {
+      await slot(page, width);
+      const f = await faces(c0);
+      expectApart(f);
+      for (const a of f.answers) expect(a.clipped, a.text).toBe(false);
+      const shown = f.answers.length;
+      expect(shown).toBeGreaterThanOrEqual(1);
+      expect(f.answers.map((a) => a.text)).toEqual(eight.slice(0, shown));
+      const lines = new Set([...f.controls].map((b) => Math.round(b.y))).size;
+      expect(lines).toBeLessThanOrEqual(4);
+      await expect(c0.locator(".nc-plus")).toHaveText(`+${eight.length - shown}`);
     }
     const shown = await c0.locator(".nc-opts > .nc-answer:visible").count();
-    if (shown > 1) expect(await narrowClipped(c0)).toBe(0);
-    await c0.getByRole("button", { name: `${long.length - shown} more answers for c0 widgets#10` }).click();
-    await page.getByRole("menuitem", { name: `${long[7]}, reply to c0 widgets#10` }).click();
-    await expect(c0.getByText(`Sending “${long[7]}” to widgets#10`)).toBeVisible();
+    await c0.getByRole("button", { name: `${eight.length - shown} more answers for c0 widgets#10` }).click();
+    const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
+    for (const o of eight.slice(shown)) await expect(menu.getByRole("menuitem", { name: `${o}, reply to c0 widgets#10` })).toHaveText(o);
+    await menu.getByRole("menuitem", { name: `${eight[7]}, reply to c0 widgets#10` }).click();
+    await expect(c0.getByText(`Sending “${eight[7]}” to widgets#10`)).toBeVisible();
   });
 
   test("gives cards one height whether titles and asks take one line or two, with or without an ask or ticket number", async ({ page }) => {
@@ -907,20 +1024,8 @@ test.describe("container reflow", () => {
       await expect(c1.locator(".nc-pr")).toHaveText("MR group/gizmo!48 on GitLab");
       const [tile, tags] = await Promise.all([c1.boundingBox(), c1.locator(".nc-tags").boundingBox()]);
       expect(tile && tags && tags.x >= tile.x && tags.x + tags.width <= tile.x + tile.width + 1).toBe(true);
-      const visible = await c0.locator(".nc-opts > .nc-answer:visible").count();
-      const act = await c0.locator(".nc-act").boundingBox();
-      for (const el of await c0.locator(".nc-opts > .nc-answer:visible, .nc-tail").all()) {
-        const box = await el.boundingBox();
-        expect(box!.x + box!.width).toBeLessThanOrEqual(act!.x + act!.width + 1);
-      }
-      if (visible < 2) {
-        await c0.locator(".nc-plus").click();
-        for (const name of ["East", "West"].slice(visible)) await expect(page.getByRole("menuitem", { name: new RegExp(`running in the ${name}, reply to c0`) })).toBeVisible();
-        await page.keyboard.press("Escape");
-      } else {
-        await expect(c0.locator(".nc-plus")).toBeHidden();
-        expect(await narrowClipped(c0)).toBe(0);
-      }
+      await expect(c0.locator(".nc-plus")).toBeHidden();
+      await expectWhole(c0, ["Deploy to us-east and keep the canary running in the East", "Deploy to us-east and keep the canary running in the West"]);
       const pane = await page.locator('[data-pane="needs"]').boundingBox();
       const box = await c0.boundingBox();
       expect(pane && box && box.x + box.width <= pane.x + pane.width + 1).toBe(true);
@@ -930,7 +1035,7 @@ test.describe("container reflow", () => {
 
 test.describe("answers that overflow the row", () => {
   test.skip(({ isMobile }) => isMobile, "resizes a desktop viewport");
-  const choice = ["ship as is", "pin the directory", "refuse group-writable"];
+  const choice = ["ship as is", "pin the directory", "refuse group-writable", "rebuild the cache", "drop the cache", "ask the owner"];
   const c0 = (page: Page) => card(page, "c0");
   const chip = (page: Page) => c0(page).locator(".nc-plus");
   const answer = (page: Page, n: number) => c0(page).locator(`[data-opt="${n}"]`);
@@ -947,43 +1052,33 @@ test.describe("answers that overflow the row", () => {
   test("a number key for a hidden answer opens the menu on that answer, never sending another", async ({ page }) => {
     const posts = await choiceGate(page);
     await slot(page, 300);
-    await expect(chip(page)).toHaveText("+2");
+    await expect(chip(page)).toBeVisible();
+    await expect(answer(page, 6)).toBeHidden();
     await c0(page).focus();
     await page.keyboard.press("1");
     await expect(answer(page, 1)).toBeFocused();
-    await page.keyboard.press("3");
-    await expect(page.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" })).toBeFocused();
+    await page.keyboard.press("6");
+    await expect(page.getByRole("menuitem", { name: "ask the owner, reply to c0 widgets#10" })).toBeFocused();
     await expect(chip(page)).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Enter");
-    await expect(c0(page).getByText("Sending “refuse group-writable” to widgets#10")).toBeVisible();
-    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual(["refuse group-writable"]);
+    await expect(c0(page).getByText("Sending “ask the owner” to widgets#10")).toBeVisible();
+    await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual(["ask the owner"]);
   });
 
-  test("counts the +N chip's width the first time answers overflow", async ({ page }) => {
+  test("never puts an answer or the +N chip under the age or More at any width", async ({ page }) => {
     await page.clock.setFixedTime("2026-12-10T12:00:00Z");
     await choiceGate(page);
-    await slot(page, 650);
-    await expect(chip(page)).toBeHidden();
-    const at = await c0(page).evaluate((el, floor) => {
-      const w = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().width;
-      const [a, b] = [...el.querySelectorAll(".nc-opts > .nc-answer")].map((x) => Math.min(x.getBoundingClientRect().width, floor));
-      const chip = el.querySelector<HTMLElement>(".nc-plus")!;
-      chip.hidden = false;
-      const plus = chip.getBoundingClientRect().width;
-      chip.hidden = true;
-      return { act: w(".nc-act"), tail: w(".nc-tail"), two: a! + 8 + b!, plus };
-    }, READABLE_ANSWER);
-    await slot(page, Math.ceil(650 - at.act + at.two + 8 + at.plus + 2 + 8 + at.tail));
-    await expect(chip(page)).toBeVisible();
-    await expect(chip(page)).toHaveText("+1");
-    await expect(c0(page).locator(".nc-opts > .nc-answer:visible")).toHaveCount(2);
-    expect(await narrowClipped(c0(page))).toBe(0);
-    const row = await c0(page).evaluate((el) => {
-      const box = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
-      return { chip: box(".nc-plus").right, tail: box(".nc-tail").left, end: box(".nc-tail").right, act: box(".nc-act").right };
-    });
-    expect(row.chip).toBeLessThanOrEqual(row.tail + 0.5);
-    expect(row.end).toBeLessThanOrEqual(row.act + 0.5);
+    let chipped = false;
+    for (let width = 240; width <= 700; width += 20) {
+      await slot(page, width);
+      const f = await faces(c0(page));
+      expectApart(f);
+      for (const a of f.answers) expect(a.clipped, `${width} ${a.text}`).toBe(false);
+      expect(new Set(f.controls.map((b) => Math.round(b.y))).size).toBeLessThanOrEqual(4);
+      expect(f.answers.map((a) => a.text)).toEqual(choice.slice(0, f.answers.length));
+      chipped ||= f.answers.length < choice.length;
+    }
+    expect(chipped).toBe(true);
   });
 
   test("the +N chip says it is open and takes focus back on Escape", async ({ page }) => {
@@ -1003,10 +1098,10 @@ test.describe("answers that overflow the row", () => {
   test("moves focus to the +N chip when a narrowing pane hides the focused answer", async ({ page }) => {
     await choiceGate(page);
     await slot(page, 650);
-    await expect(answer(page, 3)).toBeVisible();
-    await answer(page, 3).focus();
+    await expect(answer(page, 6)).toBeVisible();
+    await answer(page, 6).focus();
     await slot(page, 300);
-    await expect(answer(page, 3)).toBeHidden();
+    await expect(answer(page, 6)).toBeHidden();
     await expect(chip(page)).toBeFocused();
   });
 
@@ -1015,48 +1110,45 @@ test.describe("answers that overflow the row", () => {
     await labels(page);
     await slot(page, 240);
     await expect(c0(page).locator('[data-part="runbtn"]')).toBeHidden();
-    const sizes = await c0(page).evaluate((el) => {
-      const box = (sel: string) => el.querySelector(sel)!.getBoundingClientRect();
-      const plus = box(".nc-plus");
-      const hit = document.elementFromPoint(plus.x + plus.width / 2, plus.y + plus.height / 2)?.closest("button");
-      return { act: box(".nc-act").right, tail: box(".nc-tail").right, hit: hit?.classList.contains("nc-plus") ?? false };
-    });
-    expect(sizes.tail).toBeLessThanOrEqual(sizes.act + 1);
-    expect(sizes.hit).toBe(true);
+    await expect(chip(page)).toBeHidden();
+    await expectWhole(c0(page), ["start run", "split serially"]);
     await c0(page).getByRole("button", { name: "More for c0 widgets#10" }).click();
     await expect(page.getByRole("menuitem", { name: "Preview the run over widgets#10's sub-issues" })).toBeVisible();
     await slot(page, 1200);
     await expect(c0(page).locator('[data-part="runbtn"]')).toBeVisible();
   });
 
-  test("gives a clipped thread option its whole text in a hover tooltip", async ({ page, isMobile }) => {
+  test("shows a thread option and its siblings whole in a 240 px dock, with no hover needed", async ({ page, isMobile }) => {
     test.skip(isMobile, "hover");
     const base = gateCards(1)[0]!;
+    const options = ["Open thread", "Nudge again", "Relaunch", "Close link"];
     await choiceGate(page, {
       kind: "blocker",
       link: "https://app.t3.codes/threads/p/idle",
-      options: ["Open thread", "Nudge again", "Relaunch", "Close link"],
+      options,
       escalation: { reason: "idle", idleSince: base.at, nudges: 2, thread: base.ticket, recovered: false },
     });
     await slot(page, 240);
     const open = c0(page).locator('a[data-opt="1"]');
     await expect(open).toBeVisible();
-    expect(await open.locator(".nc-opt-text").evaluate((el) => el.scrollWidth > el.clientWidth + 1)).toBe(true);
+    await expect(chip(page)).toBeHidden();
+    await expectWhole(c0(page), options);
     await expect(open).not.toHaveAttribute("title");
     await open.hover();
-    await expect(page.getByRole("tooltip")).toHaveText("Open thread");
+    await page.waitForTimeout(200);
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
   });
 
   test("a second number key inside the menu picks that hidden answer and never switches views", async ({ page }) => {
     await choiceGate(page);
     await slot(page, 300);
-    await expect(chip(page)).toHaveText("+2");
+    await expect(answer(page, 5)).toBeHidden();
     await c0(page).focus();
-    await page.keyboard.press("3");
+    await page.keyboard.press("6");
     const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
-    await expect(menu.getByRole("menuitem", { name: "refuse group-writable, reply to c0 widgets#10" })).toBeFocused();
-    await page.keyboard.press("2");
-    await expect(menu.getByRole("menuitem", { name: "pin the directory, reply to c0 widgets#10" })).toBeFocused();
+    await expect(menu.getByRole("menuitem", { name: "ask the owner, reply to c0 widgets#10" })).toBeFocused();
+    await page.keyboard.press("5");
+    await expect(menu.getByRole("menuitem", { name: "drop the cache, reply to c0 widgets#10" })).toBeFocused();
     await page.keyboard.press("1");
     await expect(menu).toBeVisible();
     await expect(c0(page)).toBeVisible();
@@ -1100,7 +1192,7 @@ test.describe("answers that overflow the row", () => {
   test("returns focus to the card when widening hides the +N chip that opened Preview run", async ({ page }) => {
     await page.setViewportSize({ width: 1800, height: 900 });
     const cards: unknown[] = gateCards(1);
-    cards[0] = { ...(cards[0] as object), options: ["start run", "split serially"], text: "Run the epic?", run: { epic: "acme/widgets#10" } };
+    cards[0] = { ...(cards[0] as object), options: choice, text: "Run the epic?", run: { epic: "acme/widgets#10" } };
     const state = { ...boardState(cards), flow: true };
     await serveBoard(page, state);
     await holdStream(page, state);
@@ -1123,11 +1215,11 @@ test.describe("answers that overflow the row", () => {
   });
 
   test("keeps an open More menu on screen when narrowing moves answers into it", async ({ page }) => {
-    await page.setViewportSize({ width: 1400, height: 350 });
+    await page.setViewportSize({ width: 1400, height: 900 });
     const cards = gateCards(1);
-    cards[0] = { ...cards[0]!, options: ["AA", "BB", "CC", "DD", "EE", "FF", "GG", "HH"] };
+    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${"ABCDEFGH"[i]!.repeat(2)} now`) };
     await serveCards(page, cards);
-    await slot(page, 650);
+    await slot(page, 900);
     await expect(answer(page, 8)).toBeVisible();
     await c0(page).getByRole("button", { name: "More for c0 widgets#10" }).focus();
     await page.keyboard.press("Enter");
@@ -1135,7 +1227,7 @@ test.describe("answers that overflow the row", () => {
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await slot(page, 240);
     await expect(chip(page)).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "HH, reply to c0 widgets#10" })).toBeAttached();
+    await expect(menu.getByRole("menuitem", { name: "Deploy option HH now, reply to c0 widgets#10" })).toBeAttached();
     await expect
       .poll(() => menu.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && (el.scrollHeight > el.clientHeight || el.lastElementChild!.getBoundingClientRect().bottom <= window.innerHeight)))
       .toBe(true);

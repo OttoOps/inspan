@@ -2308,14 +2308,16 @@ describe("Needs you pane", () => {
     expect(screen.queryByText("Top bottleneck")).not.toBeInTheDocument();
   });
 
-  it("lays the tiles in an auto-fit grid with the answers and the tail on one row", () => {
+  it("lays the tiles in an auto-fit grid and wraps whole answers before the age and More", () => {
     const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
     expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
-    expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: nowrap/);
+    expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: normal/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*background: var\(--fg\);[^}]*color: var\(--surface-2\)/);
+    expect(css).toMatch(/\.nc-opt-text \{[^}]*line-clamp: 3;[^}]*overflow-wrap: anywhere/);
+    expect(css).not.toMatch(/\.nc-opt-text \{[^}]*text-overflow: ellipsis/);
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);
-    expect(css).not.toMatch(/\.nc-(act|opts) \{[^}]*flex-wrap: wrap/);
-    expect(css).toMatch(/\.nc-tail \{[^}]*flex: none/);
+    expect(css).toMatch(/\.nc-act \{[^}]*flex-wrap: wrap/);
+    expect(css).toMatch(/\.nc-tail \{[^}]*flex: none;[^}]*margin-left: auto/);
     const tight = [...css.matchAll(/@container pane \(([^)]+)\) \{([\s\S]*?)\n\}/g)].find((m) => m[1] === "max-width: 300px");
     expect(tight?.[2]).not.toMatch(/\.nc-opts/);
     expect(css).toMatch(/\.nc-menu \{[^}]*position: fixed;[^}]*z-index: 70;/);
@@ -2323,111 +2325,115 @@ describe("Needs you pane", () => {
 
   describe("answers that overflow the tile", () => {
     const options = ["ship as is", "pin the directory", "refuse group-writable"];
+    const many = [...options, "rebuild the cache", "drop the cache", "ask the owner"];
     const wide = (room = 290) => {
+      const shown = (el: HTMLElement, act: Element) => el.style.display !== "none" && !el.hidden && !(el.classList.contains("nc-over") && !act.classList.contains("nc-measure"));
+      const widthOf = (el: HTMLElement) => (el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-plus") ? 36 : el.classList.contains("nc-answer") ? Math.min(room, 32 + 9 * (el.textContent ?? "").length) : 0);
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        const el = this as HTMLElement;
-        const width = el.classList.contains("nc-act") ? room : el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-plus") ? 36 : el.classList.contains("nc-answer") ? 32 + 9 * (el.textContent ?? "").length : 0;
-        return DOMRect.fromRect({ width, height: width ? 32 : 0 });
+        const act = this.closest(".nc-act");
+        if (!act) return DOMRect.fromRect({ width: 0, height: 0 });
+        const items = [...act.querySelectorAll<HTMLElement>(":scope > .nc-opts > *, :scope > .nc-tail")].filter((el) => shown(el, act));
+        const at = new Map<Element, DOMRect>();
+        let x = 0;
+        let line = 0;
+        for (const el of items) {
+          const w = widthOf(el);
+          if (x > 0 && x + w > room) {
+            line += 1;
+            x = 0;
+          }
+          at.set(el, DOMRect.fromRect({ x, y: line * 40, width: w, height: 32 }));
+          x += w + 8;
+        }
+        if (this === act) return DOMRect.fromRect({ width: room, height: (line + 1) * 40 });
+        return at.get(this) ?? DOMRect.fromRect({ width: 0, height: 0 });
+      });
+      const long = (el: Element) => el.classList.contains("nc-opt-text") && (el.textContent ?? "").length > 30;
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return long(this) ? 80 : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return long(this) ? 58 : 0;
       });
     };
 
-    it("keeps one answer on the row and moves the rest behind a +N chip into the More menu", async () => {
+    it("wraps every answer of a three-way choice onto lines of their own instead of a +N chip", async () => {
       wide();
-      const { api, user } = await mount(boardState({ cards: [card({ options, text: 'Reply "ship as is", "pin the directory" or "refuse group-writable", here: https://github.com/acme/widgets/pull/81' })] }));
+      await mount(boardState({ cards: [card({ options, text: 'Reply "ship as is", "pin the directory" or "refuse group-writable", here: https://github.com/acme/widgets/pull/81' })] }));
       const c = screen.getByRole("article");
-      expect(within(c).getByRole("button", { name: "ship as is, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "pin the directory, reply to c1 widgets#12" })).toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "refuse group-writable, reply to c1 widgets#12" })).toHaveClass("nc-over");
-      const plus = within(c).getByRole("button", { name: "2 more answers for c1 widgets#12" });
-      expect(plus).toHaveTextContent("+2");
-      expect(plus).toHaveAttribute("aria-haspopup", "menu");
+      for (const o of options) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
+      for (const o of options) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-clamp");
+      expect(c.querySelector(".nc-plus")).not.toBeVisible();
       expect(c.querySelector(".nc-act > .nc-tail")).not.toBeNull();
+    });
+
+    it("moves the answers past four lines behind a +N chip into the More menu", async () => {
+      wide(200);
+      const { api, user } = await mount(boardState({ cards: [card({ options: many })] }));
+      const c = screen.getByRole("article");
+      for (const o of many.slice(0, 3)) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
+      for (const o of many.slice(3)) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).toHaveClass("nc-over");
+      const plus = within(c).getByRole("button", { name: "3 more answers for c1 widgets#12" });
+      expect(plus).toHaveTextContent("+3");
+      expect(plus).toHaveAttribute("aria-haspopup", "menu");
 
       await user.click(plus);
       const items = within(screen.getByRole("menu", { name: "More for c1 widgets#12" })).getAllByRole("menuitem");
-      expect(items.slice(0, 2).map((i) => i.textContent)).toEqual(["pin the directory", "refuse group-writable"]);
+      expect(items.slice(0, 3).map((i) => i.textContent)).toEqual(many.slice(3));
       expect(items[0]).toHaveFocus();
-      await user.keyboard("{ArrowDown}{Enter}");
-      expect(screen.getByText("Sending “refuse group-writable” to widgets#12")).toBeInTheDocument();
+      await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+      expect(screen.getByText("Sending “ask the owner” to widgets#12")).toBeInTheDocument();
       await tick(5100);
-      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "refuse group-writable" });
+      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "ask the owner" });
     });
 
-    it("keeps both answers of a two-way choice on the row, truncating the long one, instead of a +1 chip", async () => {
-      wide(340);
-      await mount(boardState({ cards: [card({ options: ["approve", "make the task files an input instead"] })] }));
-      const c = screen.getByRole("article");
-      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-cap");
-      const long = within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" });
-      expect(long).not.toHaveClass("nc-over");
-      expect(long).toHaveClass("nc-cap");
-      expect(long).not.toHaveAttribute("title");
-      expect(c.querySelector(".nc-plus")).not.toBeVisible();
-      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("165px");
-    });
-
-    it("truncates every shown answer to a readable width before moving the rest behind +N", async () => {
-      wide(340);
-      await mount(boardState({ cards: [card({ options })] }));
-      const c = screen.getByRole("article");
-      expect(within(c).getByRole("button", { name: "ship as is, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "pin the directory, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "refuse group-writable, reply to c1 widgets#12" })).toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "1 more answer for c1 widgets#12" })).toHaveTextContent("+1");
-      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("112px");
-    });
-
-    it("leaves a short answer that fits uncapped while the long one takes the cap", async () => {
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        const el = this as HTMLElement;
-        const text = el.textContent ?? "";
-        const width = el.classList.contains("nc-act") ? 290.9 : el.classList.contains("nc-tail") ? 80 : el.classList.contains("nc-answer") ? (text === "send now" ? 105.27 : 300) : 0;
-        return DOMRect.fromRect({ width, height: width ? 32 : 0 });
-      });
-      await mount(boardState({ cards: [card({ options: ["send now", "make the task files an input instead"] })] }));
-      const c = screen.getByRole("article");
-      expect(within(c).getByRole("button", { name: "send now, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "send now, reply to c1 widgets#12" })).not.toHaveClass("nc-cap");
-      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).toHaveClass("nc-cap");
-      const cap = parseFloat(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap"));
-      expect(cap).toBeCloseTo(105.6, 1);
-    });
-
-    it("moves the second answer behind +1 when the row cannot hold it at a readable width", async () => {
+    it("keeps both answers of a two-way choice whole, the long one wrapped, instead of a +1 chip", async () => {
       wide(230);
-      await mount(boardState({ cards: [card({ options: ["approve", "make the task files an input instead"] })] }));
+      await mount(boardState({ cards: [card({ options: ["approve", "make the task files an input"] })] }));
       const c = screen.getByRole("article");
-      expect(within(c).getByRole("button", { name: "approve, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).toHaveClass("nc-over");
-      expect(within(c).getByRole("button", { name: "1 more answer for c1 widgets#12" })).toBeVisible();
-      expect(c.querySelector<HTMLElement>(".nc-opts")!.style.getPropertyValue("--nc-cap")).toBe("");
-    });
-
-    it("sets no width cap when every answer fits whole", async () => {
-      wide(900);
-      await mount(boardState({ cards: [card({ options })] }));
-      const c = screen.getByRole("article");
-      for (const o of options) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
+      for (const o of ["approve", "make the task files an input"]) {
+        const b = within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` });
+        expect(b).not.toHaveClass("nc-over");
+        expect(b).not.toHaveClass("nc-clamp");
+        expect(b).not.toHaveAttribute("title");
+      }
+      expect(c.querySelector(".nc-plus")).not.toBeVisible();
       expect(c.querySelector<HTMLElement>(".nc-opts")!.hasAttribute("style")).toBe(false);
     });
 
+    it("marks an answer cut short at three lines, and only that one", async () => {
+      wide(340);
+      await mount(boardState({ cards: [card({ options: ["send now", "make the task files an input instead"] })] }));
+      const c = screen.getByRole("article");
+      expect(within(c).getByRole("button", { name: "send now, reply to c1 widgets#12" })).not.toHaveClass("nc-clamp");
+      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).toHaveClass("nc-clamp");
+      expect(within(c).getByRole("button", { name: "make the task files an input instead, reply to c1 widgets#12" })).not.toHaveClass("nc-over");
+    });
+
+    it("hides no answer when they fit on one line", async () => {
+      wide(900);
+      await mount(boardState({ cards: [card({ options: many })] }));
+      const c = screen.getByRole("article");
+      for (const o of many) expect(within(c).getByRole("button", { name: `${o}, reply to c1 widgets#12` })).not.toHaveClass("nc-over");
+      expect(c.querySelector(".nc-plus")).not.toBeVisible();
+    });
+
     it("answers an overflowed option from the More button by keyboard", async () => {
-      wide();
-      const { api, user } = await mount(boardState({ cards: [card({ options })] }));
+      wide(200);
+      const { api, user } = await mount(boardState({ cards: [card({ options: many })] }));
       const more = screen.getByRole("button", { name: "More for c1 widgets#12" });
       act(() => more.focus());
       await user.keyboard("{ArrowDown}");
-      expect(screen.getByRole("menuitem", { name: "pin the directory, reply to c1 widgets#12" })).toHaveFocus();
+      expect(screen.getByRole("menuitem", { name: "rebuild the cache, reply to c1 widgets#12" })).toHaveFocus();
       await user.keyboard("{Enter}");
       await tick(5100);
-      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "pin the directory" });
+      expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "rebuild the cache" });
     });
 
     it("marks the +N chip expanded and returns focus to it on Escape", async () => {
-      wide();
-      const { user } = await mount(boardState({ cards: [card({ options })] }));
-      const plus = screen.getByRole("button", { name: "2 more answers for c1 widgets#12" });
+      wide(200);
+      const { user } = await mount(boardState({ cards: [card({ options: many })] }));
+      const plus = screen.getByRole("button", { name: "3 more answers for c1 widgets#12" });
       expect(plus).toHaveAttribute("aria-expanded", "false");
       await user.click(plus);
       expect(plus).toHaveAttribute("aria-expanded", "true");
@@ -2438,24 +2444,24 @@ describe("Needs you pane", () => {
     });
 
     it("opens the More menu on a hidden answer its number key asks for", async () => {
-      wide();
-      await mount(boardState({ cards: [card({ options })] }));
+      wide(200);
+      await mount(boardState({ cards: [card({ options: many })] }));
       act(() => {
-        screen.getByRole("article").dispatchEvent(new CustomEvent(OPT_EVENT, { detail: "3" }));
+        screen.getByRole("article").dispatchEvent(new CustomEvent(OPT_EVENT, { detail: "5" }));
       });
-      expect(screen.getByRole("menuitem", { name: "refuse group-writable, reply to c1 widgets#12" })).toHaveFocus();
-      expect(screen.getByRole("button", { name: "2 more answers for c1 widgets#12" })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("menuitem", { name: "drop the cache, reply to c1 widgets#12" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "3 more answers for c1 widgets#12" })).toHaveAttribute("aria-expanded", "true");
     });
 
     it("leaves number keys alone inside the menu while single-key shortcuts are off", async () => {
-      wide();
+      wide(200);
       setShortcutsOn(false);
       try {
-        const { user } = await mount(boardState({ cards: [card({ options })] }));
-        await user.click(screen.getByRole("button", { name: "2 more answers for c1 widgets#12" }));
-        const first = screen.getByRole("menuitem", { name: "pin the directory, reply to c1 widgets#12" });
+        const { user } = await mount(boardState({ cards: [card({ options: many })] }));
+        await user.click(screen.getByRole("button", { name: "3 more answers for c1 widgets#12" }));
+        const first = screen.getByRole("menuitem", { name: "rebuild the cache, reply to c1 widgets#12" });
         expect(first).toHaveFocus();
-        await user.keyboard("3");
+        await user.keyboard("6");
         expect(first).toHaveFocus();
       } finally {
         setShortcutsOn(true);
@@ -2463,11 +2469,11 @@ describe("Needs you pane", () => {
     });
 
     it("moves to a hidden answer's menu item on its number key while shortcuts are on", async () => {
-      wide();
-      const { user } = await mount(boardState({ cards: [card({ options })] }));
-      await user.click(screen.getByRole("button", { name: "2 more answers for c1 widgets#12" }));
-      await user.keyboard("3");
-      expect(screen.getByRole("menuitem", { name: "refuse group-writable, reply to c1 widgets#12" })).toHaveFocus();
+      wide(200);
+      const { user } = await mount(boardState({ cards: [card({ options: many })] }));
+      await user.click(screen.getByRole("button", { name: "3 more answers for c1 widgets#12" }));
+      await user.keyboard("6");
+      expect(screen.getByRole("menuitem", { name: "ask the owner, reply to c1 widgets#12" })).toHaveFocus();
     });
 
     it("hides the chip and keeps every answer on the row when they fit", async () => {

@@ -170,7 +170,14 @@ Each Collapse button reports its state with `aria-expanded`.
   it says so instead.
   Its answers are the filled buttons, as [Reply buttons](#reply-buttons)
   describes, followed by a link to the PR or issue the message names and the
-  quieter Reply and Dismiss controls. Under the ask, every card shows a
+  quieter Reply and Dismiss controls. Every answer looks the same and shows
+  its whole text: a long answer wraps inside its button, and answers that do
+  not fit on one line wrap onto the next, with the age and the More button
+  after the last one. Only an answer longer than three lines is cut short,
+  and only a set that would take more than four lines of answers puts the
+  rest behind a `+N` button, which opens the More menu with each of them in
+  full. A narrow card moves **Preview run** into the More menu before it adds
+  a line for it. Under the ask, every card shows a
   document icon, **Open full message**, that opens
   [the full message](#the-full-message). A card with a ticket adds a speech
   bubble, **Reply in your own words**, and two bubbles, **Discuss this
