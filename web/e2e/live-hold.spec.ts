@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -101,4 +101,66 @@ test("Go to card shows a card past the first four tiles", async ({ page, isMobil
   await issues.getByRole("button", { name: new RegExp(`^Inspect widgets#${Number(hidden.slice(1)) + 10}\\b`) }).click();
   await page.getByRole("dialog").getByRole("button", { name: /^Go to card .* in Needs you$/ }).click();
   await expect(needs.locator(`article[data-card="${hidden}"]`)).toBeFocused();
+});
+
+async function top(page: Page, id: string) {
+  const b = await pane(page, id).boundingBox();
+  if (!b) throw new Error(`${id} not laid out`);
+  return Math.round(b.y);
+}
+
+async function frames(page: Page, n = 10) {
+  await page.evaluate((count) => new Promise<void>((done) => {
+    let left = count;
+    const tick = () => (--left <= 0 ? done() : requestAnimationFrame(tick));
+    requestAnimationFrame(tick);
+  }), n);
+}
+
+test.describe("Needs you resizes only when the panes below are not in use", () => {
+  test.skip(({ isMobile }) => isMobile, "the phone shows one pane at a time");
+
+  test("keeps Issues in progress under the pointer while new asks arrive, then fits them", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await expect(needs.locator(".all-clear")).toBeVisible();
+    await pane(page, "issues").locator(".pane-body").hover();
+    await frames(page);
+    const before = await top(page, "issues");
+    await emit({ ...first, rev: 2, cards: gateCards(2) });
+    await expect(needs.locator("article.nc")).toHaveCount(2);
+    await frames(page);
+    expect(await top(page, "issues")).toBe(before);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
+    const view = await needs.locator(".pane-body").boundingBox();
+    const tile = await needs.locator("article.nc").first().boundingBox();
+    expect(tile!.y + tile!.height).toBeLessThanOrEqual(view!.y + view!.height + 0.5);
+  });
+
+  test("keeps the focused control in PRs in progress still while asks resolve, then gives the room back", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = { ...boardState(gateCards(2)), tree: [ticket(10), ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await expect(needs.locator("article.nc")).toHaveCount(2);
+    await page.mouse.move(0, 0);
+    await frames(page);
+    const control = pane(page, "prs").getByRole("button", { name: "Collapse PRs in progress" });
+    await control.focus();
+    const before = await top(page, "prs");
+    await emit({ ...first, rev: 2, cards: [] });
+    await expect(needs.locator(".all-clear")).toBeVisible();
+    await frames(page);
+    expect(await top(page, "prs")).toBe(before);
+    await expect(control).toBeFocused();
+    await control.blur();
+    await expect.poll(() => top(page, "prs")).toBeLessThan(before - 100);
+  });
 });

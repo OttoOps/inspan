@@ -76,13 +76,23 @@ tooltip says the same.
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
 [Dispatch layouts](#dispatch-layouts) describes. The default, Stacked
-Dispatch, gives Needs you about a third of the height, puts Initiatives under
-it at 168 px, at most 320 px, and sets Issues in progress and PRs in progress
-side by side below, Issues in progress a little wider. Drag the line between
-two panes to resize them. New Issues fills the window as one pane, and Queue &
-Graph stacks its panels and scrolls as one page. Activity & Settled sets
-Activity and Finished side by side when the window is wider than 1120 px and
-at least 600 px tall. When it is at least 641 px wide and 700 px tall, they
+Dispatch, sizes Needs you to what it holds, puts Initiatives under it at
+168 px, at most 320 px, and sets Issues in progress and PRs in progress side
+by side below, Issues in progress a little wider. Needs you takes the height
+of its tiles, or one line when nothing waits. When the tiles need more room
+than Initiatives and a fifth of the height, at least 120 px, for the panes
+below leave, it shows as many whole rows as fit, and always the whole first
+row when the window allows. As asks arrive and resolve, Needs you grows or
+shrinks to match, but not while the pointer or focus is in a pane below it
+or on a border between panes, so nothing moves under you. It fits once you
+move away. Tiles that outgrow the room, such as after **Show all**, never
+make the pane shorter. While a pane is folded or maximized, or while you
+edit the layout, the height stays as it is. Drag the line between two panes
+to resize them. Once you resize, hide or show a pane, or open a preset you
+saved, Needs you keeps the height it has, and **Reset** fits it again. New
+Issues fills the window as one pane, and Queue & Graph stacks its panels and
+scrolls as one page. Activity & Settled sets Activity and Finished side by
+side when the window is wider than 1120 px and at least 600 px tall. When it is at least 641 px wide and 700 px tall, they
 stack and each scrolls its own list. Otherwise the view scrolls as one page.
 
 Each Dispatch pane has Collapse and Maximize buttons in its header, in both
