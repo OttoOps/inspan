@@ -2806,6 +2806,29 @@ The top level gains:
     and a member that gains a ticket anywhere on the board counts once. A filter in Issues in
     progress hides rows but leaves a group's stall and its watcher's run
     line counting every ticket in it.
+  - A **Needs investigation** group above the Initiatives table lists the
+    work that has stopped. A ticket or worker that failed, is stuck or whose
+    thread is gone gets a row, as does a ticket whose escalation card has
+    not recovered, and a ticket with a blocker card whose open issue holds
+    open work downstream. An initiative gets a Silent row when its silent
+    tickets have gone `stallThresholdMins` without progress and none of its
+    other tickets is running, launching or waiting. Each row gives the
+    reason and how long, the initiative, the affected tickets, the open
+    issues held downstream through open issues, and Inspect, plus Open ask
+    when a card waits and Trace when the graph knows the issue. With the
+    launch queue on, the impact also names each other initiative it
+    reaches. A failed worker's time and ask are its own. The graph counts
+    even with the launch queue off, and a stale graph's impact reads "Last
+    known". A ticket appears once. An epic watcher, a paused ticket, a
+    ticket with an open gate, a launch still joining and a ticket with a
+    pull request whose checks are pending or that waits in a merge queue
+    are expected waits, and a ticket or worker whose live state inspan
+    could not read is a stale read, so none of them counts as silence.
+    While T3 is not connected the group judges no silence and says so. A
+    blocker that holds nothing open downstream stays in Needs you alone.
+    While the board is offline, times stop at its last read and the group
+    says so. With nothing to investigate the group is gone, and the pane's
+    summary adds the count it lists.
 - `topBottleneck`: the open issue that holds up the most open work. Only an
   issue that blocks at least one open issue is a candidate. An issue that
   touches active work ranks ahead of backlog: it holds at least one open issue,
