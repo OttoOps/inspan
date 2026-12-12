@@ -90,24 +90,36 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   };
 }
 
+const POPUP = '[role="menu"], [role="dialog"], [role="listbox"]';
+
 function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchController, layout: () => LayoutStore) {
+  const doc = root.ownerDocument;
   let wanted = false;
   let frame = 0;
   let under: Element | null = null;
+  let pointerY: number | null = null;
+  let pressed = false;
   const still = (el: Element | null, home: Element | null) => {
-    if (!el || !root.contains(el)) return true;
+    if (!el || el === doc.body) return true;
+    if (!root.contains(el)) return !el.closest(POPUP);
     return !!home?.contains(el) && (home.querySelector(".pane-body")?.scrollTop ?? 0) === 0;
+  };
+  const stays = (home: Element, from: number, to: number) => {
+    if (to >= from) return true;
+    const bottom = home.getBoundingClientRect().bottom - (from - to);
+    const focus = doc.activeElement;
+    if (under && home.contains(under) && pointerY !== null && pointerY >= bottom) return false;
+    return !(focus && home.contains(focus) && focus.getBoundingClientRect().bottom > bottom);
   };
   const fit = () => {
     const id = layout().fitting();
-    if (!id) {
+    const home = id ? root.querySelector(`[data-pane="${id}"]`) : null;
+    if (!home || api.width === 0 || api.height === 0) {
       wanted = false;
       return;
     }
-    const home = root.querySelector(`[data-pane="${id}"]`);
-    const busy = controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
-    wanted = busy || !still(under, home) || !still(root.ownerDocument.activeElement, home);
-    if (!wanted) layout().fit(api);
+    const busy = pressed || controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
+    wanted = busy || !still(under, home) || !still(doc.activeElement, home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
   };
   const request = () => {
     cancelAnimationFrame(frame);
@@ -119,27 +131,45 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
   const watched = new WeakSet<Element>();
   const content = new ResizeObserver(request);
   const scan = () => {
-    for (const el of root.querySelectorAll("[data-fit]")) {
+    for (const el of root.querySelectorAll("[data-fit], [data-fit] [data-fit-row]")) {
       if (watched.has(el)) continue;
       watched.add(el);
       content.observe(el);
     }
+    request();
   };
   const mutations = new MutationObserver(scan);
   mutations.observe(root, { childList: true, subtree: true });
   scan();
   const over = (e: PointerEvent) => {
     under = e.target instanceof Element ? e.target : null;
+    pointerY = e.clientY;
+    retry();
+  };
+  const move = (e: PointerEvent) => {
+    pointerY = e.clientY;
     retry();
   };
   const leave = () => {
     under = null;
+    pointerY = null;
+    retry();
+  };
+  const down = () => {
+    pressed = true;
+  };
+  const up = () => {
+    pressed = false;
     retry();
   };
   root.addEventListener("pointerover", over);
+  root.addEventListener("pointermove", move, { passive: true });
   root.addEventListener("pointerleave", leave);
-  root.addEventListener("focusin", retry);
-  root.addEventListener("focusout", retry);
+  root.addEventListener("pointerdown", down, true);
+  doc.addEventListener("pointerup", up);
+  doc.addEventListener("pointercancel", up);
+  doc.addEventListener("focusin", retry);
+  doc.addEventListener("focusout", retry);
   root.addEventListener("scroll", retry, true);
   const unsubscribe = controller.subscribe(retry);
   return {
@@ -149,9 +179,13 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
       content.disconnect();
       mutations.disconnect();
       root.removeEventListener("pointerover", over);
+      root.removeEventListener("pointermove", move);
       root.removeEventListener("pointerleave", leave);
-      root.removeEventListener("focusin", retry);
-      root.removeEventListener("focusout", retry);
+      root.removeEventListener("pointerdown", down, true);
+      doc.removeEventListener("pointerup", up);
+      doc.removeEventListener("pointercancel", up);
+      doc.removeEventListener("focusin", retry);
+      doc.removeEventListener("focusout", retry);
       root.removeEventListener("scroll", retry, true);
       unsubscribe();
     },

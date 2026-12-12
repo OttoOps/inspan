@@ -163,4 +163,31 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     await control.blur();
     await expect.poll(() => top(page, "prs")).toBeLessThan(before - 100);
   });
+
+  test("keeps Issues in progress still under an open row menu while asks arrive", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+    const issues = pane(page, "issues");
+    const head = issues.locator(".ix-hd").first();
+    if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+    await page.mouse.move(0, 0);
+    await issues.locator(".ix-row button").first().focus();
+    await page.keyboard.press("Shift+F10");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await frames(page);
+    const before = await top(page, "issues");
+    await emit({ ...first, rev: 2, cards: gateCards(2) });
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+    await frames(page);
+    expect(await top(page, "issues")).toBe(before);
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
+  });
 });
