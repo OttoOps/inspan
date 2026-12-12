@@ -717,6 +717,38 @@ describe("Needs you pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("2 1 blocker blocker");
   });
 
+  it("keeps blockers with one cause together, links each to the others, and answers each on its own", async () => {
+    const cause = "main red: pools::the_default_claude_instance_reads_usage_through_a_t3code_server";
+    const held = (id: string, label: string, ticket: string, at: string, ask: string) =>
+      card({ id, label, ticket, at, kind: "blocker", ask, text: ask, handle: `m-${id}`, token: `tok-${id}`, options: ["fix main first", "merge past it"] });
+    const cards = [
+      held("a1", "widgets#843", "thread-1", "2026-12-01T10:00:00Z", "Fix main first, or merge #946 past it?"),
+      held("a2", "widgets#950", "thread-2", "2026-12-01T10:01:00Z", "Renew the review credits?"),
+      held("a3", "widgets#919", "thread-3", "2026-12-01T10:02:00Z", "Fix main first, or merge #944 past it?"),
+    ].map((c) => (c.id === "a2" ? c : { ...c, cause }));
+    const { api, user } = await mount(boardState({ cards, causes: [{ cause, cards: ["a1", "a3"] }] }));
+    const tiles = screen.getAllByRole("article");
+    expect(tiles.map((t) => t.getAttribute("data-card"))).toEqual(["a1", "a3", "a2"]);
+    const [first, second, alone] = tiles as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(first).getByText(`Same cause: ${cause}`)).toBeInTheDocument();
+    expect(within(first).getByRole("button", { name: "Go to card a3 for widgets#919" })).toBeInTheDocument();
+    expect(within(second).getByRole("button", { name: "Go to card a1 for widgets#843" })).toBeInTheDocument();
+    expect(within(first).queryByRole("button", { name: /answer on a3/ })).toBeNull();
+    expect(alone.querySelector(".nc-cause")).toBeNull();
+
+    await user.click(within(first).getByRole("button", { name: "fix main first, reply to a1 widgets#843" }));
+    await tick(5100);
+    expect(api.answerCard).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "a1" }), { text: "fix main first" });
+
+    await user.click(within(second).getByRole("button", { name: "Open full message" }));
+    await tick(0);
+    const dialog = screen.getByRole("dialog", { name: /widgets#919/ });
+    const same = within(dialog).getByRole("region", { name: "Same cause" });
+    expect(within(same).getByRole("button", { name: "Go to card a1 for widgets#843" })).toBeInTheDocument();
+    expect(same).toHaveTextContent("Each card is answered on its own");
+  });
+
   it("holds a one-click reply for the undo window, then sends it", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }));
     await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));

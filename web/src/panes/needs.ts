@@ -2,6 +2,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { InitiativeRollup } from "../api/generated/InitiativeRollup";
 import type { CardEscalation } from "../api/generated/CardEscalation";
+import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { changeRef, forgeTag, GITLAB, onForge } from "../forge";
@@ -428,6 +429,32 @@ export function sortCards(cards: readonly PlacedCard[], fx: FlowIndex, tree: rea
     })
     .sort((a, b) => a.k - b.k || b.tr - a.tr || b.di - a.di || a.at - b.at || a.i - b.i)
     .map((x) => x.c);
+}
+
+export interface SameCause {
+  cause: string;
+  others: string[];
+}
+
+export function sameCause(card: Pick<PlacedCard, "id">, causes: readonly CauseGroup[] | undefined): SameCause | null {
+  const g = causes?.find((x) => x.cards.includes(card.id));
+  return g ? { cause: g.cause, others: g.cards.filter((id) => id !== card.id) } : null;
+}
+
+export function keepCausesTogether<T extends Pick<PlacedCard, "id">>(sorted: readonly T[], causes: readonly CauseGroup[] | undefined): T[] {
+  if (!causes?.length) return [...sorted];
+  const groupOf = new Map(causes.flatMap((g, i) => g.cards.map((id) => [id, i] as const)));
+  const placed = new Set<number>();
+  const out: T[] = [];
+  for (const c of sorted) {
+    const g = groupOf.get(c.id);
+    if (g === undefined) out.push(c);
+    else if (!placed.has(g)) {
+      placed.add(g);
+      out.push(...sorted.filter((x) => groupOf.get(x.id) === g));
+    }
+  }
+  return out;
 }
 
 export interface Bottleneck {

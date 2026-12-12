@@ -113,6 +113,11 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   color: var(--fg-2); font-size: 13px; line-height: 18px;
 }
 .nc-q[data-esc] { min-block-size: 0; }
+.nc-cause { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; color: var(--fg-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.nc-cause-text { font-weight: 600; color: var(--fg); }
+.nc-cause-card { display: inline-flex; gap: 4px; align-items: baseline; }
+.nc-cause-hidden { font-style: italic; }
+.nc-cause-cards { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; min-inline-size: 0; }
 .nc-esc { margin: 0; color: var(--fg); font-size: 13px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .nc-btn {

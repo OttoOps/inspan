@@ -1759,6 +1759,51 @@ above, which goes to the ticket because it owns merges. A thread parent
 reads the ask first, whatever its `bodyCap`. A blocker with no `ask` and no `**ACTION NEEDED:**` line in its
 body fails, so its ask is never left to be picked out of the evidence.
 
+### Blockers with the same cause
+
+When several tickets stop on one failure, such as a red test on `main`,
+each blocker names that failure as its `cause`, a short stable string of 1
+to 120 characters on one line:
+
+```js
+async () => wf.send({
+  kind: "blocker",
+  ask: "Fix main's red pools test first, or merge #946 past it?",
+  options: ["fix main first", "merge past it"],
+  cause: "OttoOps/inspan main red: pools::the_default_claude_instance_reads_usage_through_a_t3code_server",
+  body: "check (ubuntu-latest) fails on the same test on #946 and on main.",
+})
+```
+
+Name the failure, not the PR, so every worker it holds writes the same
+string. Causes group across repositories, so a failure in one repository
+starts with that repository and branch, such as `OttoOps/inspan main red:
+<test>`, and one outside any repository names the service, such as
+`HeyDeer out of credits`. inspan compares causes ignoring case and spacing. Open cards that
+share a cause form a group, listed in `/api/state` as
+`causes: [{ cause, cards: [<card ids>] }]`, and each card carries its own
+`cause`. **Needs you** keeps a group's tiles together. Each tile shows a
+**Same cause** line with a link to every other card in the group, which
+moves to that card's tile. A card the filter hides is marked "hidden by the
+filter" beside its link. The full message
+adds a **Same cause** section with the same links.
+
+Each card in a group is still answered on its own. A worker's ask and its
+choices differ from card to card, and so does where an answer goes: on a
+worker's relayed blocker, an answer that starts with "merge" goes to the
+ticket, even when it is one of the card's own choices such as "merge past
+it", because the ticket owns merges. Otherwise one of its own choices, or
+"hold", goes back to the worker, a typed question opens a discussion, and
+any other typed reply goes to the ticket. One answer sent to every card could
+tell a thread something it never asked about. An answer reaches only the
+card it was given on, and through it that card's worker or ticket. A card that resolves leaves its group;
+the rest stay grouped, and a group left with one card shows as a plain
+card again. A thread parent, which has no board, gets the cause as the
+message's closing `Cause: <cause>` line, which a `bodyCap` never cuts from
+the wake and which `wf.show` keeps, so a ticket can pass it on when it
+sends the blocker to the board itself. `cause` applies only to a `blocker`; on any other kind, or
+empty, over 120 characters or on two lines, the send fails.
+
 ## Filtering the page
 
 The filter bar at the end of the telemetry line narrows the page to the work

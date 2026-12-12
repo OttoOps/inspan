@@ -506,6 +506,51 @@ pub(crate) fn checked_ask(ask: &str) -> Result<String> {
     }
 }
 
+const MAX_CAUSE_CHARS: usize = 120;
+
+#[derive(Clone, Copy, Default)]
+pub struct Blocker<'a> {
+    pub ask: Option<&'a str>,
+    pub cause: Option<&'a str>,
+}
+
+pub(crate) fn checked_cause(cause: &str) -> Result<String> {
+    let cause = cause.trim();
+    let fault = if cause.is_empty() {
+        Some("is empty".to_string())
+    } else if cause.contains(['\n', '\r']) {
+        Some("runs onto a second line".to_string())
+    } else if cause.chars().count() > MAX_CAUSE_CHARS {
+        Some(format!("is over {MAX_CAUSE_CHARS} characters"))
+    } else {
+        None
+    };
+    match fault {
+        Some(why) => bail!(
+            "wf.send: cause {why}; cause is a short stable name for the shared failure, 1 to {MAX_CAUSE_CHARS} \
+             characters on one line, such as the failing check or test on main"
+        ),
+        None => Ok(cause.to_string()),
+    }
+}
+
+fn cause_key(cause: &str) -> String {
+    cause.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+pub(crate) fn cause_groups(cards: &[Card]) -> Vec<CauseGroup> {
+    let mut out: Vec<(String, CauseGroup)> = Vec::new();
+    for c in cards.iter().filter(|c| c.resolved.is_none()) {
+        let Some(cause) = c.cause.as_deref() else { continue };
+        let key = cause_key(cause);
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, g)) => g.cards.push(c.id.clone()),
+            None => out.push((key, CauseGroup { cause: cause.to_string(), cards: vec![c.id.clone()] })),
+        }
+    }
+    out.into_iter().map(|(_, g)| g).filter(|g| g.cards.len() > 1).collect()
+}
+
 pub(crate) fn with_ask(ask: &str, body: &str) -> String {
     if body.trim().is_empty() {
         format!("{ACTION_MARK} {ask}")
@@ -760,6 +805,15 @@ pub struct Card {
     pub escalation: Option<CardEscalation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ask: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CauseGroup {
+    pub cause: String,
+    pub cards: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -809,7 +863,7 @@ pub struct NewCard<'a> {
     pub approval: Option<&'a str>,
     pub offer: Option<&'a Offer>,
     pub worker: Option<&'a CardWorker>,
-    pub ask: Option<&'a str>,
+    pub blocker: Blocker<'a>,
     pub escalation: Option<&'a CardEscalation>,
 }
 
@@ -1598,6 +1652,7 @@ pub struct Capacity {
 pub struct BoardState {
     pub rev: u64,
     pub cards: Vec<PlacedCard>,
+    pub causes: Vec<CauseGroup>,
     pub tree: Vec<Value>,
     pub feed: Vec<Value>,
     pub asks: Vec<Value>,
@@ -2521,6 +2576,7 @@ impl Wf {
                     asked: asked_of(&d["asked"]),
                     escalation: serde_json::from_value(d["escalation"].clone()).ok().flatten(),
                     ask: s("ask"),
+                    cause: s("cause"),
                 }
             })
             .map(|c| self.live_escalation(self.live_link(c)))
@@ -2583,8 +2639,11 @@ impl Wf {
         if let Some(e) = c.escalation {
             data["escalation"] = json!(e);
         }
-        if let Some(q) = c.ask {
+        if let Some(q) = c.blocker.ask {
             data["ask"] = json!(q);
+        }
+        if let Some(q) = c.blocker.cause {
+            data["cause"] = json!(q);
         }
         let id = self.alloc_waiting_replacing(
             BOARD,
@@ -2646,7 +2705,7 @@ impl Wf {
         handle: &str,
         body: &str,
         options: Option<Vec<String>>,
-        ask: Option<&str>,
+        blocker: Blocker<'_>,
     ) -> Result<Value> {
         if ln.closed {
             self.resolve_ticket_cards(&ln.child, "ticket finished")?;
@@ -2668,7 +2727,7 @@ impl Wf {
                 approval: None,
                 offer: None,
                 worker: None,
-                ask,
+                blocker,
                 escalation: None,
             })?;
             let mut out = json!({"handle": handle, "delivery": "board", "card": id, "options": options,
@@ -3770,7 +3829,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
-            ask: None,
+            blocker: Blocker::default(),
             escalation: None,
         })?;
         Ok(json!({"ok": false, "label": label, "error": text, "card": card}))
@@ -6053,6 +6112,7 @@ impl Wf {
                 new_issues: new_issues.len(),
                 closed_asks: self.store.asks_closed_unsettled_count()?,
             },
+            causes: cause_groups(&raw_cards),
             cards,
             tree,
             feed,

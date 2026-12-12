@@ -207,7 +207,7 @@ export function cardDesc(c: PlacedCard, ctx: FilterCtx): Desc {
     place: placeOf(c) ?? placeOf(t),
     kind: c.kind,
     phase: ticketPhase(c.ticket, ctx) ?? (FAIL_KINDS.has(c.kind) ? "blocked" : "waiting"),
-    text: [c.id, c.label, c.text, c.repo, record(c.project)?.title, t?.title],
+    text: [c.id, c.label, c.text, c.cause, c.repo, record(c.project)?.title, t?.title],
   };
 }
 

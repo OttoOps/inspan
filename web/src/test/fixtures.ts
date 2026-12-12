@@ -28,6 +28,7 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
   return {
     rev: 1,
     cards: [],
+    causes: [],
     tree: [],
     feed: [],
     asks: [],

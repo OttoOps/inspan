@@ -4,12 +4,12 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardOptions, cutAt, optNo, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
+import { cardName, cardOptions, cutAt, optNo, sameCause, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
 import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTableRows, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
 import { CardGo, RefLeave, RefText, RefTime } from "./RefChip";
-import { ThreadLink, tileText, type TileText } from "./NeedsYou";
+import { CauseLine, ThreadLink, tileText, type TileText } from "./NeedsYou";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import "./needs.css";
 
@@ -107,6 +107,7 @@ function FullMessage({
   onAnswer: (n: number, option: string) => void;
 }) {
   const store = useBoardStore();
+  const causes = useBoard((s) => s.board?.causes);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const hid = useId();
@@ -187,6 +188,7 @@ function FullMessage({
                 : "";
   const link = safeUrl(card.link);
   const tone = toneOf(card);
+  const group = sameCause(card, causes);
   const named = splitLabel(card.label);
   const options = card.ticket || card.flow ? cardOptions(card) : [];
   const esc = card.escalation ?? null;
@@ -315,6 +317,13 @@ function FullMessage({
             </p>
           ) : null}
         </section>
+        {group ? (
+          <section aria-label="Same cause">
+            <h3>Same cause</h3>
+            <CauseLine group={group} />
+            <p className="nc-dlg-meta">Each card is answered on its own, so each thread gets only its own answer.</p>
+          </section>
+        ) : null}
         {card.handle && !(ok && !raw && parts.blocks.length === 0) ? (
           <section>
             <h3>Details</h3>

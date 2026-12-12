@@ -139,7 +139,7 @@ impl Wf {
             approval: None,
             offer: None,
             worker: None,
-            ask: None,
+            blocker: crate::board::Blocker::default(),
             escalation: Some(esc),
         })?;
         Ok(handle)

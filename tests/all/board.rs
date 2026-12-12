@@ -1124,6 +1124,53 @@ async fn dismiss_resolves_without_messaging() {
 }
 
 #[tokio::test]
+async fn blockers_with_the_same_cause_are_one_grouped_decision_answered_per_card() {
+    let s = start(H::new()).await;
+    let cause = "main red: pools::the_default_claude_instance_reads_usage_through_a_t3code_server";
+    join_board(&s.h, TICKET, "widgets#843").await;
+    join_board(&s.h, WORKER, "widgets#919").await;
+    join_board(&s.h, "mcp:other", "widgets#950").await;
+    let held = |ask: &str, cause: &str| json!({"kind": "blocker", "ask": ask, "cause": cause, "options": ["fix main first", "merge past it"]});
+    s.h.wf(TICKET, "send", held("Fix main's red pools test first, or merge #946 past it?", cause)).await;
+    s.h.wf("mcp:other", "send", held("Renew the HeyDeer credits, or skip the review?", "HeyDeer out of credits")).await;
+    s.h.wf(WORKER, "send", held("Fix main first, or merge #944 past it?", &format!("  {}  ", cause.to_uppercase())))
+        .await;
+
+    let state = s.get("/api/state").await;
+    assert_eq!(state["causes"], json!([{"cause": cause, "cards": ["a1", "a3"]}]));
+    let by_id = |id: &str| state["cards"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    assert_eq!(by_id("a1")["cause"], cause);
+    assert_eq!(by_id("a3")["cause"], cause.to_uppercase());
+    assert_eq!(by_id("a2")["cause"], "HeyDeer out of credits");
+
+    let r = s.post("/api/cards/a1/answer", json!({"text": "fix main first"}), Some(&s.csrf()), Some(&s.base)).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(sent_to(&s.h, TICKET).len(), 1);
+    assert!(sent_to(&s.h, WORKER).is_empty(), "an answer on one card of a group reaches only that card's thread");
+    let state = s.get("/api/state").await;
+    assert_eq!(state["causes"], json!([]));
+    let left: Vec<&str> = state["cards"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(left, ["a2", "a3"]);
+}
+
+#[tokio::test]
+async fn a_cause_is_checked_and_applies_only_to_blockers() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    assert_eq!(
+        h.wf_err(TICKET, "send", json!({"kind": "gate", "body": GATE, "cause": "main red"})).await,
+        "wf.send: cause applies only to kind blocker"
+    );
+    for bad in [" ", "main red\nand more", &"x".repeat(121)] {
+        let err = h.wf_err(TICKET, "send", json!({"kind": "blocker", "ask": "Fix main?", "cause": bad})).await;
+        assert!(err.starts_with("wf.send: cause "), "{bad:?}: {err}");
+    }
+    assert!(cards(&h).is_empty());
+    h.wf(TICKET, "send", json!({"kind": "blocker", "ask": "Fix main?", "cause": "  main red  "})).await;
+    assert_eq!(cards(&h)[0]["cause"], "main red");
+}
+
+#[tokio::test]
 async fn state_launch_and_message_endpoints() {
     let s = start(H::new()).await;
     s.h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);

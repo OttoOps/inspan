@@ -12,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, toneOf, type TilePr, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -20,7 +20,7 @@ import { BottleneckBadge } from "./BottleneckBadge";
 import { useAnswerDetail, useAnswerWhy, type AnswerHandlers } from "./AnswerDetail";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import "./needs.css";
-import { OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
+import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
@@ -331,6 +331,29 @@ interface TileProps {
   held: boolean;
   onMenu: (open: boolean) => void;
   stale?: boolean;
+  group?: SameCause | null;
+}
+
+export function CauseLine({ group }: { group: SameCause }) {
+  const filter = useBoardFilter();
+  const cards = useBoard((s) => s.board?.cards);
+  const hidden = (id: string) => {
+    const c = filter.on ? cards?.find((x) => x.id === id) : undefined;
+    return !!c && !filter.card(c);
+  };
+  return (
+    <p className="nc-cause">
+      <span className="nc-cause-text">Same cause: {group.cause}</span>
+      <span className="nc-cause-cards">
+        {group.others.length === 1 ? "Also waiting on it:" : `Also waiting on it (${group.others.length}):`} {group.others.map((id) => (
+          <span key={id} className="nc-cause-card">
+            <CardLink id={id} />
+            {hidden(id) ? <span className="nc-cause-hidden">hidden by the filter</span> : null}
+          </span>
+        ))}
+      </span>
+    </p>
+  );
 }
 
 const MIN_ANSWER = 64;
@@ -415,7 +438,7 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
   return fit;
 }
 
-function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false }: TileProps) {
+function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
   const dictSnap = useOptionalDictSnapshot();
@@ -951,6 +974,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {escalationFacts(card.escalation, now).join(" · ")}
           </p>
         ) : null}
+        {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick">
           <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {card.ticket ? (
@@ -1124,7 +1148,8 @@ export function NeedsYou() {
   const flowOn = board?.flow === true;
   const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
   const filter = useBoardFilter();
-  const all = useMemo(() => (cards && tree ? sortCards(cards, fx, tree) : []), [cards, tree, fx]);
+  const causes = board?.causes;
+  const all = useMemo(() => (cards && tree ? keepCausesTogether(sortCards(cards, fx, tree), causes) : []), [cards, tree, fx, causes]);
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
   const dictSnap = useOptionalDictSnapshot();
   const seen = useRef(new Map<string, { card: PlacedCard; at: number }>());
@@ -1518,6 +1543,7 @@ export function NeedsYou() {
                       held={held}
                       onMenu={onCardMenu}
                       stale={stale}
+                      group={stale ? null : sameCause(card, causes)}
                     />
                   </li>
                 );
