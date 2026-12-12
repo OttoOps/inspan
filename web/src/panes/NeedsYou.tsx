@@ -871,7 +871,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           </span>
         ) : null}
       </p>
-      <p className="nc-target nc-open" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
+      <p className="nc-target nc-open" data-fit-keep="" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
         <span className="nc-target-in">
         {decision.sure ? null : <Icon name="warning" small />}
         <span className="nc-target-text">
@@ -894,6 +894,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       {waiting && send ? (
         <div
           className="nc-sending"
+          data-fit-keep=""
           data-phase={send.phase}
           style={actHeight.current ? { minHeight: actHeight.current } : undefined}
           onFocus={() => (owns.current = true)}
@@ -920,7 +921,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : null}
         </div>
       ) : (
-        <div className="nc-act" ref={actBox}>
+        <div className="nc-act" data-fit-keep="" ref={actBox}>
           {options.length || primary ? (
             <span className="nc-opts">
               {options.map((o, i) =>

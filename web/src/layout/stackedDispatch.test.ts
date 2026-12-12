@@ -63,6 +63,11 @@ describe("planStack", () => {
     expect(planStack({ height: 520, needs, initiatives, work: 224 })).toEqual({ needs: 304, initiatives: 96 });
   });
 
+  it("lets Needs you give way down to its targets and answers so the panes below keep their first rows", () => {
+    const tall = { natural: 500, rows: [500], first: 500, keep: 200 };
+    expect(planStack({ height: 600, needs: tall, initiatives, work: 224 })).toEqual({ needs: 237, initiatives: 139 });
+  });
+
   it("sizes Needs you alone when Initiatives is hidden", () => {
     expect(planStack({ height: 747, needs, initiatives: null, work: 224 })).toEqual({ needs: 356, initiatives: 0 });
   });
