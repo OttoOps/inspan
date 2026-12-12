@@ -8,6 +8,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   name?: string;
   keys?: string;
   small?: boolean;
+  labelled?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
@@ -78,7 +79,7 @@ function placeTip(el: HTMLElement): Place {
   return above > below ? "above" : "below";
 }
 
-export function IconButton({ icon, label, name, keys, small = false, className, onFocus, onBlur, ref, ...rest }: IconButtonProps) {
+export function IconButton({ icon, label, name, keys, small = false, labelled = false, className, onFocus, onBlur, ref, ...rest }: IconButtonProps) {
   const button = useRef<HTMLButtonElement | null>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const setButton = useCallback(
@@ -96,7 +97,7 @@ export function IconButton({ icon, label, name, keys, small = false, className, 
   const [dismissed, setDismissed] = useState(false);
   const [place, setPlace] = useState<Place>(null);
   const expanded = rest["aria-expanded"] === true || rest["aria-expanded"] === "true";
-  const open = ((inside && settled) || focused) && !dismissed && !expanded;
+  const open = ((inside && settled) || focused) && !dismissed && !expanded && !labelled;
 
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
 
@@ -162,7 +163,7 @@ export function IconButton({ icon, label, name, keys, small = false, className, 
         {...rest}
         ref={setButton}
         type="button"
-        className={className ? `icon-btn ${className}` : "icon-btn"}
+        className={["icon-btn", labelled ? "icon-btn-labelled" : "", className ?? ""].filter(Boolean).join(" ")}
         aria-label={name ?? label}
         onFocus={(e: FocusEvent<HTMLButtonElement>) => {
           setFocused(focusVisible(e.currentTarget));

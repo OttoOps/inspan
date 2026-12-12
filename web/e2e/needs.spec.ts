@@ -368,49 +368,56 @@ test("gives the card's Full message a 44px target on the phone", async ({ page }
   expect(box && box.width >= 44 && box.height >= 44).toBe(true);
 });
 
-const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-wrap:has(> .nc-full) > .icon-btn-tip");
+const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-wrap:has(> .nc-rep) > .icon-btn-tip");
 
-test("draws the card's Full message as an icon with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
+test("labels the card's Full message and draws its reply as an icon with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
   await serveCards(page, gateCards(1));
-  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
+  const fullBtn = card(page, "c0").getByRole("button", { name: "Open full message" });
+  await expect(fullBtn.locator(".icon-btn-text")).toHaveText("Full message");
+  await expect(fullBtn.locator(".icon-btn-text")).toBeVisible();
+  await fullBtn.hover();
+  await page.waitForTimeout(400);
+  await expect(card(page, "c0").locator(".icon-btn-wrap:has(> .nc-full) > .icon-btn-tip")).toBeHidden();
+  const icon = card(page, "c0").getByRole("button", { name: /^Reply in your own words to / });
   const tip = tipOf(page, "c0");
-  await expect(full).toBeVisible();
+  await expect(icon).toBeVisible();
   await expect(tip).toBeHidden();
-  const box = await full.boundingBox();
+  const box = await icon.boundingBox();
   expect(box && Math.round(box.width)).toBe(32);
-  await full.hover();
+  await icon.hover();
   await expect(tip).toBeVisible();
-  await expect(tip).toHaveText("Open full message");
+  await expect(tip).toHaveText("Reply in your own words to c0 widgets#10");
   await page.mouse.move(0, 0);
   await expect(tip).toBeHidden();
-  await full.focus();
+  await icon.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
-  await expect(full).toBeFocused();
+  await expect(icon).toBeFocused();
   await expect(tip).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tip).toBeHidden();
-  await expect(full).toBeFocused();
+  await expect(icon).toBeFocused();
 });
 
 test("Escape over a hovered tooltip hides it and still reaches the board, and a click on it opens nothing", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
   await serveCards(page, gateCards(1));
-  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
+  const icon = card(page, "c0").getByRole("button", { name: /^Reply in your own words to / });
   const tip = tipOf(page, "c0");
   const answer = card(page, "c0").getByRole("button", { name: "merge, reply to c0 widgets#10" });
   await answer.focus();
-  await full.hover();
+  await icon.hover();
   await expect(tip).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(tip).toBeHidden();
   await expect(answer).not.toBeFocused();
   await page.mouse.move(0, 0);
-  await full.hover();
+  await icon.hover();
   await expect(tip).toBeVisible();
   await tip.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(card(page, "c0").getByRole("textbox")).toHaveCount(0);
 });
 
 test("puts the tooltip below the button when the pane's top edge would clip it", async ({ page, isMobile }) => {
@@ -418,15 +425,15 @@ test("puts the tooltip below the button when the pane's top edge would clip it",
   await serveCards(page, gateCards(20));
   await showAll(page);
   const body = page.locator('[data-pane="needs"] .pane-body');
-  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
-  await full.evaluate((el) => {
+  const icon = card(page, "c4").getByRole("button", { name: /^Reply in your own words to / });
+  await icon.evaluate((el) => {
     const scroller = el.closest(".pane-body") as HTMLElement;
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
   });
-  await full.hover();
+  await icon.hover();
   const tip = tipOf(page, "c4");
   await expect(tip).toBeVisible();
-  const [t, b, area] = await Promise.all([tip.boundingBox(), full.boundingBox(), body.boundingBox()]);
+  const [t, b, area] = await Promise.all([tip.boundingBox(), icon.boundingBox(), body.boundingBox()]);
   expect(t && b && t.y).toBeGreaterThanOrEqual(b!.y + b!.height);
   expect(t && area && t.y + t.height).toBeLessThanOrEqual(area!.y + area!.height);
 });
@@ -436,18 +443,18 @@ test("moves an open tooltip below the button when the pane scrolls it to the top
   await serveCards(page, gateCards(20));
   await showAll(page);
   const body = page.locator('[data-pane="needs"] .pane-body');
-  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
-  await full.focus();
+  const icon = card(page, "c4").getByRole("button", { name: /^Reply in your own words to / });
+  await icon.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
-  await expect(full).toBeFocused();
+  await expect(icon).toBeFocused();
   const tip = tipOf(page, "c4");
   await expect(tip).toBeVisible();
-  await full.evaluate((el) => {
+  await icon.evaluate((el) => {
     const scroller = el.closest(".pane-body") as HTMLElement;
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4;
   });
-  await expect(card(page, "c4").locator(".icon-btn-wrap:has(> .nc-full)")).toHaveAttribute("data-tip", "below");
+  await expect(card(page, "c4").locator(".icon-btn-wrap:has(> .nc-rep)")).toHaveAttribute("data-tip", "below");
   const [t, area] = await Promise.all([tip.boundingBox(), body.boundingBox()]);
   expect(t && area && t.y).toBeGreaterThanOrEqual(area!.y);
 });
@@ -456,17 +463,17 @@ test("hides a focused button's tooltip once the pane scrolls the button out of v
   test.skip(isMobile, "uses a desktop keyboard");
   await serveCards(page, gateCards(20));
   await showAll(page);
-  const full = card(page, "c4").getByRole("button", { name: "Open full message" });
-  await full.focus();
+  const icon = card(page, "c4").getByRole("button", { name: /^Reply in your own words to / });
+  await icon.focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Tab");
   await expect(tipOf(page, "c4")).toBeVisible();
-  await full.evaluate((el) => {
+  await icon.evaluate((el) => {
     const scroller = el.closest(".pane-body") as HTMLElement;
     scroller.scrollTop += el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + 2;
   });
   await expect(tipOf(page, "c4")).toBeHidden();
-  await expect(full).toBeFocused();
+  await expect(icon).toBeFocused();
 });
 
 test("Escape in an open card menu closes the menu even over a hovered tooltip", async ({ page, isMobile }) => {
@@ -475,7 +482,7 @@ test("Escape in an open card menu closes the menu even over a hovered tooltip", 
   await card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" }).click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  await card(page, "c1").getByRole("button", { name: "Open full message" }).hover();
+  await card(page, "c1").getByRole("button", { name: /^Reply in your own words to / }).hover();
   await expect(tipOf(page, "c1")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
@@ -500,6 +507,7 @@ async function hitsItself(item: Locator): Promise<boolean> {
 
 test("draws a card's More menu over the pane, upward near its bottom, with every item clickable", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses the desktop layout");
+  await page.setViewportSize({ width: 1280, height: 800 });
   const posts = await serveCards(page, menuCards(6));
   await showAll(page);
   const scroller = page.locator('[data-pane="needs"] .pane-body');
@@ -600,22 +608,24 @@ test("opens the reply box from the card's reply icon", async ({ page }) => {
   await expect(c0.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toBeFocused();
 });
 
-test("shows the Full message label once text labels are on, after a reload too", async ({ page }) => {
+test("labels Full message with text labels off, and the reply icon once they are on, after a reload too", async ({ page }) => {
   await serveCards(page, gateCards(1));
-  const full = card(page, "c0").getByRole("button", { name: "Open full message" });
-  const label = full.locator(".icon-btn-text");
-  await expect(label).toBeHidden();
+  const full = card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text");
+  const reply = card(page, "c0").getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text");
+  await expect(full).toBeVisible();
+  await expect(full).toHaveText("Full message");
+  await expect(reply).toBeHidden();
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "false");
   await fromMenu(page, "Show text labels");
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
-  await expect(label).toBeVisible();
-  await expect(label).toHaveText("Open full message");
+  await expect(full).toBeVisible();
+  await expect(reply).toBeVisible();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
-  await expect(card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text")).toBeVisible();
+  await expect(card(page, "c0").getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
 });
 
 test("keeps a long tooltip inside a narrow pane, wrapped", async ({ page, isMobile }) => {
@@ -848,9 +858,9 @@ test.describe("complete reply options", () => {
     return t <= b!.y + b!.height + 1;
   };
 
-  test("refits a tile at 1280 by 800 when a question arrives below its answers", async ({ page, isMobile }) => {
+  test("refits a tile at 1280 by 900 when a question arrives below its answers", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses the desktop Dispatch layout");
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1280, height: 900 });
     const cards = gateCards(3);
     cards[0] = { ...cards[0]!, options: [...onCall] };
     const state = boardState(cards);
@@ -1167,7 +1177,7 @@ test.describe("container reflow", () => {
       await expect(more).toBeVisible();
       await expect(c0.locator(".nc-pr")).toBeVisible();
       await expect(c0.locator(".nc-num")).toBeVisible();
-      await expect(c1.locator(".nc-pr")).toHaveText("MR group/gizmo!48 on GitLab");
+      await expect(c1.locator(".nc-pr")).toHaveText("MR gitlab.acme.example/group/gizmo!48");
       const [tile, tags] = await Promise.all([c1.boundingBox(), c1.locator(".nc-tags").boundingBox()]);
       expect(tile && tags && tags.x >= tile.x && tags.x + tags.width <= tile.x + tile.width + 1).toBe(true);
       await expect(c0.locator(".nc-plus")).toBeHidden();
@@ -1293,6 +1303,7 @@ test.describe("answers that overflow the row", () => {
       options,
       escalation: { reason: "idle", idleSince: base.at, nudges: 2, thread: base.ticket, recovered: false },
     });
+    await page.setViewportSize({ width: 1800, height: 1000 });
     await slot(page, 240);
     const open = c0(page).locator('a[data-opt="1"]');
     await expect(open).toBeVisible();
@@ -2503,3 +2514,132 @@ for (const n of [1, 2, 6]) {
     await expect(page.getByRole("button", { name: `Show all ${n}` })).toBeFocused();
   });
 }
+
+test.describe("decision target", () => {
+  function targetCards() {
+    const [a, b, c, d, e, f] = gateCards(6);
+    return [
+      { ...a!, id: "x", repo: "acme/catalog", label: "catalog#48", text: '**ACTION NEEDED:** reply "merge" to merge #807, here: https://github.com/acme/storefront/pull/807' },
+      { ...b!, id: "w", label: "widgets#12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/widgets/pull/48' },
+      { ...c!, id: "g", repo: "acme/gizmo", label: "gizmo#12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/gizmo/pull/48' },
+      { ...d!, id: "u", kind: "report", options: [], text: "Both https://github.com/acme/widgets/pull/152 and https://github.com/acme/gizmo/pull/152 fail the same check." },
+      { ...e!, id: "k", kind: "blocker", options: ["fix main first", "merge past it"], label: "PROJ-7", repo: null, text: "Main is red on the save test." },
+      { ...f!, id: "b", repo: null, label: "PROJ-8", text: "Merge #81 at d4db97c?\nChecks are green." },
+    ];
+  }
+
+  test("names each tile's exact target in full, or says it is unclear, without a hover", async ({ page, isMobile }) => {
+    if (!isMobile) await page.setViewportSize({ width: 1280, height: 800 });
+    await serveCards(page, targetCards());
+    await showAll(page);
+    const want: [string, string][] = [
+      ["x", "Merge PR acme/storefront#807?"],
+      ["w", "Merge PR acme/widgets#48?"],
+      ["g", "Merge PR acme/gizmo#48?"],
+      ["u", "Which one: PR acme/widgets#152 or PR acme/gizmo#152? See Full message."],
+      ["k", "Your call on issue PROJ-7"],
+      ["b", "Merge PR #81 from which repository? See Full message."],
+    ];
+    for (const [id, text] of want) {
+      const line = card(page, id).locator(".nc-target");
+      await line.scrollIntoViewIfNeeded();
+      await expect(line).toBeVisible();
+      await expect(line).toHaveText(text);
+      expect(await line.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
+    await expect(card(page, "x").locator(".nc-key")).toHaveText(/^#48\s*catalog$/);
+    for (const id of ["u", "b"]) await expect(card(page, id).locator(".nc-target")).toHaveAttribute("data-sure", "false");
+  });
+
+  test("sends a merge to the card whose repository it names when two PRs share a number", async ({ page }) => {
+    const posts = await serveCards(page, targetCards().slice(1, 3));
+    await card(page, "g").getByRole("button", { name: "merge, reply to g gizmo#12" }).click();
+    await expect(card(page, "g").getByText("Sent “merge” to gizmo#12. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.url()).toMatch(/\/api\/cards\/g\/answer$/);
+    expect(posts[0]?.postDataJSON()).toMatchObject({ text: "merge", token: "tok-2" });
+    await expect(card(page, "w").getByRole("button", { name: "merge, reply to w widgets#12" })).toBeVisible();
+  });
+
+  test("states a duplicate decision's consequence once, keeps both its tiles' targets apart and sends the exact answer", async ({ page }) => {
+    const [a, b] = gateCards(2);
+    const text = "**ACTION NEEDED:** console#982 may already cover this CI timeout. Launching starts a second worker on the same tests.";
+    const posts = await serveCards(page, [
+      { ...a!, id: "d", repo: "acme/console", label: "console#985", options: duplicate, text },
+      { ...b!, id: "e", repo: "acme/billing", label: "billing#985", options: duplicate, text },
+    ]);
+    await expect(card(page, "d").locator(".nc-target")).toHaveText("Your call on issue acme/console#985");
+    await expect(card(page, "e").locator(".nc-target")).toHaveText("Your call on issue acme/billing#985");
+    for (const id of ["d", "e"]) {
+      await expect(card(page, id).getByText("second worker")).toHaveCount(1);
+      await expect(card(page, id).getByRole("button", { name: /^Close #985 as duplicate of #982, reply to/ })).toHaveText("Close #985 as duplicate of #982");
+    }
+    await card(page, "e").getByRole("button", { name: /^Close #985 as duplicate of #982, reply to/ }).click();
+    await expect.poll(() => posts.length, { timeout: 8000 }).toBe(1);
+    expect(posts[0]?.url()).toMatch(/\/api\/cards\/e\/answer$/);
+    expect(posts[0]?.postDataJSON()).toMatchObject({ text: "Close #985 as duplicate of #982" });
+  });
+
+  test("starts the answers level across a row when one tile's target wraps", async ({ page, isMobile }) => {
+    test.skip(isMobile, "needs tiles side by side");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const [a, b] = gateCards(2);
+    await serveCards(page, [
+      { ...a!, id: "s", label: "widgets#12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/widgets/pull/48' },
+      { ...b!, id: "l", label: "widgets#13", text: "Both https://github.com/acme/widgets/pull/152 and https://gitlab.acme.example/group/gizmo/-/merge_requests/152 fail the same check. Reply merge or hold." },
+    ]);
+    const short = card(page, "s");
+    const long = card(page, "l");
+    await expect(long.locator(".nc-target")).toHaveAttribute("data-sure", "false");
+    const lines = async (el: typeof short) => el.locator(".nc-target-in").evaluate((n) => Math.round(n.getBoundingClientRect().height / 18));
+    expect(await lines(long)).toBeGreaterThan(await lines(short));
+    await expect.poll(async () => {
+      const [x, y] = await Promise.all([short, long].map((el) => el.locator(".nc-act").evaluate((n) => n.getBoundingClientRect().top)));
+      return Math.abs((x ?? 0) - (y ?? 0));
+    }).toBeLessThanOrEqual(1);
+  });
+
+  test("starts the answers level across a row when one tile's top line wraps", async ({ page, isMobile }) => {
+    test.skip(isMobile, "needs tiles side by side");
+    await page.setViewportSize({ width: 900, height: 800 });
+    const [a, b] = gateCards(2);
+    await serveCards(page, [
+      { ...a!, id: "s", label: "widgets#12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/widgets/pull/48' },
+      { ...b!, id: "l", kind: "blocker", repo: "acme/an-unusually-long-repository-name-for-the-board", label: "an-unusually-long-repository-name-for-the-board#13", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/an-unusually-long-repository-name-for-the-board/pull/48' },
+    ]);
+    const short = card(page, "s");
+    const long = card(page, "l");
+    const tops = async () => Promise.all([short, long].map((el) => el.locator(".nc-act").evaluate((n) => n.getBoundingClientRect().top)));
+    const heads = await Promise.all([short, long].map((el) => el.locator(".nc-top").evaluate((n) => n.getBoundingClientRect().height)));
+    const [x0, y0] = await Promise.all([short, long].map((el) => el.evaluate((n) => n.getBoundingClientRect().top)));
+    expect(Math.abs((x0 ?? 0) - (y0 ?? 0))).toBeLessThanOrEqual(1);
+    expect(heads[1]).toBeGreaterThan((heads[0] ?? 0) + 4);
+    await expect.poll(async () => {
+      const [x, y] = await tops();
+      return Math.abs((x ?? 0) - (y ?? 0));
+    }).toBeLessThanOrEqual(1);
+  });
+
+  test("tabs past the target line from the answers to Full message and returns focus from its dialog", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses a desktop keyboard");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await serveCards(page, targetCards().slice(0, 2));
+    const x = card(page, "x");
+    for (const id of ["x", "w"]) {
+      await expect(card(page, id).locator(".nc-target")).toBeVisible();
+      await expect(card(page, id).locator(".nc-plus")).toBeHidden();
+    }
+    await x.getByRole("button", { name: "merge, reply to x catalog#48" }).focus();
+    for (const name of ["hold, reply to x catalog#48", "More for x catalog#48", "Open full message"]) {
+      await page.keyboard.press("Tab");
+      await expect(x.getByRole("button", { name })).toBeFocused();
+    }
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "catalog#48" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator(".nc-dlg-kind")).toHaveText("Full message");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(x.getByRole("button", { name: "Open full message" })).toBeFocused();
+  });
+});

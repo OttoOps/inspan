@@ -5,7 +5,7 @@ import type { CardEscalation } from "../api/generated/CardEscalation";
 import type { CauseGroup } from "../api/generated/CauseGroup";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { changeRef, forgeLabel, forgeTag, GITLAB, onForge } from "../forge";
+import { changeRef, forgeLabel, forgeTag, GITHUB, GITLAB, onForge } from "../forge";
 import { askAt, gateBody, type Inline, mdInline } from "./markdown";
 
 export const FAIL_KINDS: ReadonlySet<string> = new Set(["blocker", "error", "escalate"]);
@@ -593,6 +593,7 @@ export interface TilePr {
 export const PR_TOK = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
 const PR_WORD = /\b(?:PR|[Pp]ull request) #(\d+)\b|\bMR !(\d+)\b/g;
 const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
+const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
 
 export interface Change {
   n: number;
@@ -602,6 +603,12 @@ export interface Change {
   mr?: boolean;
   url?: string;
   tok?: string;
+}
+
+function namedChange(path: string, n: number, mr: boolean): Change {
+  const [first = "", ...rest] = path.toLowerCase().split("/");
+  const hosted = first.includes(".") && rest.length > 1;
+  return { n, host: hosted ? first : undefined, repo: hosted ? rest.join("/") : path.toLowerCase(), tok: `${path}#${n}`, mr };
 }
 
 function urlChange(url: string): Change | null {
@@ -617,6 +624,13 @@ function sameRepo(a: Change, b: Change): boolean {
 }
 
 function same(a: Change, b: Change): boolean {
+  const flat = (c: Change): Change | null => (c.host && !c.url ? { ...c, host: undefined, repo: `${c.host}/${c.repo}` } : null);
+  const fa = flat(a);
+  const fb = flat(b);
+  return exact(a, b) || (!!fa && exact(fa, b)) || (!!fb && exact(a, fb));
+}
+
+function exact(a: Change, b: Change): boolean {
   return a.n === b.n && (!a.host || !b.host || a.host === b.host) && sameRepo(a, b) && (a.mr === undefined || b.mr === undefined || a.mr === b.mr);
 }
 
@@ -631,25 +645,17 @@ export function pillTakes(pill: TilePr, url: string): boolean {
 
 const pillOf = (c: Change) => prPill(c.n, c.url ?? null);
 
-export function awayPill(pill: TilePr | null, home: unknown, label?: string | null): TilePr | null {
-  const away = pill?.url ? awayRepo(pill.url, homeOf(home, label)) : null;
-  if (!pill?.url || !away) return pill;
-  const f = forgeLabel(pill.url);
-  return { ...pill, text: `${f.change} ${away}${f.sigil}${pill.n}${forgeTag(pill.url)}` };
-}
+type CardChanges = Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo">>;
 
-export function tilePr(card: Pick<PlacedCard, "kind" | "text"> & Partial<Pick<PlacedCard, "prUrl" | "repo">>): TilePr | null {
+function wholeUrl(card: CardChanges): (u: string) => string | null {
   const known = safeUrl(card.prUrl);
-  const own = known ? urlChange(known) : null;
-  const whole = (u: string): string | null => {
+  return (u) => {
     if (!cutAt(card.text, u)) return u;
     return known && known.toLowerCase() !== u.toLowerCase() && known.toLowerCase().startsWith(u.toLowerCase()) ? known : null;
   };
-  const at = hereUrl(card.text);
-  const here = at ? CHANGE_URL.exec(at)?.[0] : undefined;
-  const hereUrlWhole = here ? whole(here) : null;
-  const target = hereUrlWhole && isMergeGate(card) ? urlChange(hereUrlWhole) : null;
-  if (target) return pillOf(target);
+}
+
+function changesIn(card: CardChanges, whole: (u: string) => string | null): Change[] {
   const found: Change[] = [];
   const said = unquoted(card.text).replace(REF_TOK, (all, kind: string, id: string) => {
     const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
@@ -661,8 +667,22 @@ export function tilePr(card: Pick<PlacedCard, "kind" | "text"> & Partial<Pick<Pl
     const c = u ? urlChange(u) : null;
     if (c) found.push(c);
   }
+  for (const m of said.matchAll(NAMED_WORD)) found.push(namedChange(m[1] ?? "", Number(m[3]), m[2] === "!"));
   for (const m of said.matchAll(PR_WORD)) found.push({ n: Number(m[1] ?? m[2]), mr: m[2] !== undefined });
   if (isMergeGate(card)) for (const m of said.matchAll(MERGE_WORD)) found.push({ n: Number(m[1]) });
+  return found;
+}
+
+export function tilePr(card: CardChanges): TilePr | null {
+  const known = safeUrl(card.prUrl);
+  const own = known ? urlChange(known) : null;
+  const whole = wholeUrl(card);
+  const at = hereUrl(card.text);
+  const here = at ? CHANGE_URL.exec(at)?.[0] : undefined;
+  const hereUrlWhole = here ? whole(here) : null;
+  const target = hereUrlWhole && isMergeGate(card) ? urlChange(hereUrlWhole) : null;
+  if (target) return pillOf(target);
+  const found = changesIn(card, whole);
   const one = found.find((c) => c.url) ?? found.find((c) => c.tok && c.repo) ?? found.find((c) => c.tok) ?? found.find((c) => c.mr !== undefined) ?? found[0];
   if (!one) return own ? pillOf(own) : null;
   if (!found.every((a) => found.every((b) => same(a, b)))) {
@@ -717,4 +737,197 @@ export function tileAsk(card: Pick<PlacedCard, "kind" | "text" | "options" | "la
   if (!s || s === whole) return s;
   s = cap(s);
   return /[.?!…:]$/.test(s) ? s : s + ".";
+}
+
+export interface Decision {
+  text: string;
+  pre: string;
+  post: string;
+  sure: boolean;
+  target: string | null;
+  url: string | null;
+  change: boolean;
+  step: string | null;
+}
+
+const PLAIN_HOSTS = new Set(["github.com", "gitlab.com"]);
+
+function changeName(c: Change, home: string): string {
+  const f = c.url ? forgeLabel(c.url) : c.mr ? GITLAB : GITHUB;
+  if (c.url && c.repo) {
+    const where = c.host && !PLAIN_HOSTS.has(c.host) ? `${c.host}/${c.repo}` : c.repo;
+    return `${f.change} ${where}${f.sigil}${c.n}`;
+  }
+  if (c.tok && c.repo) {
+    const full = c.short && home.toLowerCase().split("/").pop() === c.repo ? home : c.host && !PLAIN_HOSTS.has(c.host) ? `${c.host}/${c.repo}` : c.repo;
+    return `${f.change} ${full}${f.sigil}${c.n}`;
+  }
+  return `${f.change} ${f.sigil}${c.n}`;
+}
+
+const qualified = (c: Change) => !!(c.url || (c.tok && c.repo));
+
+function candidates(found: Change[], home: string): string[] {
+  const named = found.filter(qualified);
+  const loose = found.filter((c) => !qualified(c) && !named.some((q) => same(c, q)));
+  return [...new Set([...named, ...loose].map((c) => changeName(c, home)))];
+}
+
+interface IssueWorker {
+  thread?: string | null;
+  issue?: string | null;
+  pr?: { url?: string | null } | null;
+  otherPrs?: { url?: string | null }[];
+  step?: { n?: number; of?: number } | null;
+}
+
+type TreeHolder = TreeTicket & { workers?: IssueWorker[]; progress?: { of?: number } | null };
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
+
+function issueTarget(card: Pick<PlacedCard, "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "repo">>, tree: readonly JsonValue[]): string | null {
+  if (card.flow) return `${card.flow.repo}#${card.flow.number}`;
+  const t = ticketOf(card, tree) as TreeHolder | null;
+  const thread = card.worker?.thread;
+  const mine = thread ? t?.workers?.find((w) => w.thread === thread)?.issue : null;
+  const issue = mine || t?.issue || t?.liveIssue;
+  if (issue) return issue;
+  const key = tileKey(card.label);
+  const repo = typeof card.repo === "string" ? card.repo : "";
+  if (key && repo && repo.toLowerCase().split("/").pop() === key.repo.toLowerCase()) return `${repo}${key.num}`;
+  const label = card.label?.trim() ?? "";
+  return ISSUE_KEY.test(label) || /^[\w.-]+(?:\/[\w.-]+)+#\d+$/.test(label) ? label : null;
+}
+
+const ISSUE_URL = /(https?):\/\/([^\s/]+)\/([^\s]+?)\/(-\/)?issues\/(\d+)/g;
+const JIRA_URL = /(https?):\/\/([^\s/]+)((?:\/[^\s/]+)*?)\/browse\/([A-Za-z][A-Za-z0-9_]*-\d+)\b/g;
+const PLAIN_REF = /(?<![\w./#-])([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)#(\d+)\b/g;
+
+function issueRefs(text: string): string[] {
+  const out: string[] = [];
+  let rest = unquoted(text).replace(REF_TOK, (all, kind: string, id: string) => {
+    if (kind === "issue") out.push(id.trim());
+    return " ".repeat(all.length);
+  });
+  rest = rest.replace(ISSUE_URL, (all, scheme: string, host: string, path: string, lab: string | undefined, n: string) => {
+    const h = host.toLowerCase();
+    const plain = scheme.toLowerCase() === "https" && !h.includes(":");
+    out.push(h === "github.com" ? `${path}#${n}` : lab && !plain ? `${scheme.toLowerCase()}://${h}/${path}/-/issues/${n}` : `${h}/${path}#${n}`);
+    return " ".repeat(all.length);
+  });
+  rest = rest.replace(JIRA_URL, (all, scheme: string, host: string, prefix: string, key: string) => {
+    const h = host.toLowerCase();
+    const k = key.toUpperCase();
+    out.push(scheme.toLowerCase() === "https" && !h.includes(":") && !prefix ? `${h}/${k}` : `${scheme.toLowerCase()}://${h}${prefix}/browse/${k}`);
+    return " ".repeat(all.length);
+  });
+  rest = rest.replace(new RegExp(CHANGE_URL, "g"), (all) => " ".repeat(all.length)).replace(NAMED_WORD, (all) => " ".repeat(all.length));
+  for (const m of rest.matchAll(PLAIN_REF)) out.push(`${m[1]}#${m[2]}`);
+  return out.filter((r) => /\/.+#\d+$/.test(r) || JIRA_KEY.test(r) || /^https?:\/\//.test(r));
+}
+
+const JIRA_KEY = /(?:^|\/)([A-Z][A-Z0-9_]*-\d+)$/;
+
+function sameIssue(a: string, b: string): boolean {
+  if (ISSUE_KEY.test(a) || ISSUE_KEY.test(b)) return JIRA_KEY.exec(a)?.[1] === JIRA_KEY.exec(b)?.[1];
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+export function stepOf(card: Pick<PlacedCard, "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl">>, tree: readonly JsonValue[]): string | null {
+  const t = ticketOf(card, tree) as TreeHolder | null;
+  const workers = t?.workers ?? [];
+  const thread = card.worker?.thread;
+  const own = !thread && safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
+  const holds = (w: IssueWorker) => [w.pr, ...(w.otherPrs ?? [])].some((p) => { const c = safeUrl(p?.url) ? urlChange(p?.url ?? "") : null; return !!c && !!own && same(c, own); });
+  const held = own ? workers.filter(holds) : [];
+  const worker = thread ? workers.find((w) => w.thread === thread) : held.length === 1 ? held[0] : undefined;
+  const n = worker?.step?.n;
+  if (!n) return null;
+  const of = Math.max(n, t?.progress?.of ?? 0, ...workers.map((w) => w.step?.of ?? 0));
+  return `Step ${n} of ${of}`;
+}
+
+interface PrHolder {
+  pr?: { url?: string | null } | null;
+  otherPrs?: { url?: string | null }[];
+}
+
+function ticketPrs(card: Pick<PlacedCard, "ticket">, tree: readonly JsonValue[]): Change[] {
+  const t = ticketOf(card, tree) as (TreeTicket & PrHolder & { workers?: PrHolder[] }) | null;
+  if (!t) return [];
+  const held = [t, ...(t.workers ?? [])].flatMap((w) => [w.pr, ...(w.otherPrs ?? [])]);
+  const out: Change[] = [];
+  for (const p of held) {
+    const c = safeUrl(p?.url) ? urlChange(p?.url ?? "") : null;
+    if (c && !out.some((o) => same(o, c))) out.push(c);
+  }
+  return out;
+}
+
+function repoChange(repo: string, n: number, mr: boolean): Change {
+  const [host = "", ...path] = repo.toLowerCase().split("/");
+  return path.length > 1 ? { n, host, repo: path.join("/"), mr } : { n, repo: repo.toLowerCase(), mr };
+}
+
+export function decisionOf(
+  card: Pick<PlacedCard, "kind" | "text" | "label" | "flow" | "ticket" | "worker"> & Partial<Pick<PlacedCard, "prUrl" | "repo" | "options">>,
+  pill: TilePr | null,
+  tree: readonly JsonValue[],
+  boardUrl: string | null = null,
+): Decision {
+  const merge = isMergeGate(card);
+  const step = stepOf(card, tree);
+  const home = homeOf(card.repo, card.label);
+  const full = typeof card.repo === "string" ? card.repo : home;
+  const unclear = (text: string): Decision => ({ text, pre: text, post: "", sure: false, target: null, url: null, change: false, step });
+  const said = (target: string, url: string | null = null, change = true): Decision => {
+    const [pre, post] = merge ? ["Merge ", "?"] : card.flow ? ["Launch ", "?"] : card.kind === "report" ? ["About ", ""] : ["Your call on ", ""];
+    return { text: pre + target + post, pre, post, sure: true, target, url, change, step };
+  };
+  const either = (names: string[]) => unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`);
+  const asked = (card.options ?? []).flatMap((text) => changesIn({ ...card, text }, wholeUrl({ ...card, text })));
+  const pick = (c: Change, target: string, url: string | null): Decision => {
+    const odd = asked.filter((o) => !same(o, c));
+    return odd.length && candidates(asked, full).length > 1 ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
+  };
+  const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
+  const at = pill?.url ? urlChange(pill.url) : null;
+  if (at) return merge && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
+  const board = boardUrl ? urlChange(boardUrl) : null;
+  const linkOf = (exact: Change) => (board && same(board, exact) ? (board.url ?? null) : null);
+  if (pill) {
+    const mr = pill.refs.some((r) => r.mr);
+    const f = mr ? GITLAB : GITHUB;
+    const named = pill.refs.find((r) => r.tok && r.repo);
+    const bare: Change = named ?? { n: pill.n, mr };
+    if (own && !same(own, bare) && (merge || !named)) return either([changeName(bare, full), changeName(own, full)]);
+    const held = ticketPrs(card, tree).filter((c) => same(c, bare) && !!c.mr === mr);
+    if (held.length > 1) return either(held.map((c) => changeName(c, full)));
+    if (held[0]) return pick(held[0], changeName(held[0], full), held[0].url ?? null);
+    if (own && same(own, bare)) return pick(own, changeName(own, full), own.url ?? null);
+    if (named) {
+      const homed = !named.short || (home.includes("/") && home.toLowerCase().split("/").pop() === named.repo);
+      if (homed) {
+        const repo = named.short ? home : (named.repo ?? "");
+        return pick(named.short ? { ...repoChange(repo, named.n, mr), tok: named.tok } : named, changeName(named, full), linkOf(repoChange(repo, named.n, mr)));
+      }
+      return board ? pick(board, changeName(board, full), board.url ?? null) : unclear(`Which repository has ${changeName(named, full)}?`);
+    }
+    const repo = typeof card.repo === "string" ? card.repo.trim() : "";
+    if (repo.includes("/")) return pick(repoChange(repo, pill.n, mr), `${f.change} ${repo}${f.sigil}${pill.n}`, linkOf(repoChange(repo, pill.n, mr)));
+    return unclear(`${merge ? "Merge" : "Which repository has"} ${f.change} ${f.sigil}${pill.n}${merge ? " from which repository" : ""}?`);
+  }
+  const told = [card.text, ...(card.options ?? [])];
+  const found = told.flatMap((text) => changesIn({ ...card, text }, wholeUrl({ ...card, text })));
+  const names = candidates(found, full);
+  if (names.length > 1) return either(names);
+  const owned = (c: Change) => !!c.url || (!!c.tok && !!c.repo && (!c.short || (home.includes("/") && home.toLowerCase().split("/").pop() === c.repo)));
+  if (names[0]) return found.some(owned) ? said(names[0], found.find((c) => c.url)?.url ?? null) : unclear(`Which repository has ${names[0]}?`);
+  const issue = issueTarget(card, tree);
+  const others = [...new Set(told.flatMap(issueRefs).filter((r) => !issue || !sameIssue(r, issue)))];
+  if (others.length > 1 || (others[0] && issue)) return either([...(issue ? [`issue ${issue}`] : []), ...others]);
+  if (others[0]) return said(others[0], null, false);
+  if (issue) return said(`issue ${issue}`, null, false);
+  const key = tileKey(card.label);
+  return unclear(key ? `Which repository has issue ${key.repo}${key.num}?` : "No target named.");
 }

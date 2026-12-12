@@ -232,6 +232,10 @@ function FullMessage({
       }}
     >
       <div className="nc-dlg-top">
+        <p className="nc-dlg-kind">
+          <Icon name="message" small />
+          Full message
+        </p>
         {ref ? <span className="badge nc-dlg-ref">{ref}</span> : null}
         <h2 id={hid} ref={heading} tabIndex={-1} aria-label={ref ? `${ref} ${untok(tile.heading)}` : undefined}>
           {tile.heading ? <RefText text={tile.heading} /> : (card.label ?? `Card ${card.id}`)}

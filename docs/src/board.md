@@ -148,27 +148,45 @@ Each Collapse button reports its state with `aria-expanded`.
   away, until the hold ends or the filter changes. Go to card, the
   `r` key, **N new** and **N updates** show every tile when the card they
   reach is past the first four. Every tile sits flat in a neutral frame (ADR 0037). Its top
-  line holds the ticket number and the repository, then a kind word only
-  where the buttons do not already say it: `Blocker`, `Error` or `Escalated`
-  in red with a warning icon, `Report`, or `Launch`. A card about a pull
-  request adds a pill naming it, such as `PR #916` or
-  `MR !48 on GitLab`, whatever its kind. The pill names the pull request a
-  merge gate's `here:` link points at, else the one pull request the card
-  text names, else the one the card's full message links. A card whose text
-  names two pull requests shows a pill for the one its ask links, else the
-  one its message links, else none.
-  A pill whose URL the card lacks takes it from a pull request the board
-  knows in the card's repository. When its URL is known the pill
-  opens the pull request in a new tab. The ask itself
+  line holds the ticket number and the repository, kept together, then a
+  kind word only where the buttons do not already say it: `Blocker`, `Error`
+  or `Escalated` in red with a warning icon, `Report`, or `Launch`. Under it
+  a decision line names what the answers act on (ADR 0058). It opens with a
+  verb for the card's kind, `Merge …?` for a merge gate, `Launch …?` for a
+  flow card, `About …` for a report and `Your call on …` otherwise, then the
+  target with its owner and repository, such as `PR acme/storefront#807` on
+  a `catalog#48` card, `MR gitlab.acme.example/group/gizmo!48`, or
+  `issue acme/widgets#12` when the card names no pull request. The host
+  shows for every forge except github.com and gitlab.com. When the card's worker is on a step,
+  the line ends with `Step 2 of 4`. The target is the pull request a merge
+  gate's `here:` link points at, else the one pull request the card text
+  names, else the one the card's full message links; a card whose text names
+  two takes the one its ask links, else the one its message links. A
+  target whose URL the card lacks takes it from a pull request the board
+  knows in the card's repository, and a known URL makes the target a link
+  that opens the pull request in a new tab. A bare number such as `PR #81`
+  takes the card's own pull request link, else its ticket's one worker pull
+  request with that number, else the card's repository; a pull request the
+  board knows elsewhere only adds the link. A short token such as
+  `gizmo#48` needs the card's repository or one pull request on the board to
+  name its owner. With no pull request named, the target is the addressed
+  worker's issue, else the ticket's. The board never guesses. When the
+  target is missing or the candidates disagree, such as a merge gate whose
+  link names another pull request than the one it merges, answers that
+  choose between different changes, or a linked issue beside the ticket's,
+  the line is muted, leads with a warning icon, asks what it cannot tell, such as `Which one: PR acme/widgets#152 or PR
+  acme/gizmo#152?`, `Merge PR #81 from which repository?` or `No target
+  named.`, and ends with `See Full message.` In each row the decision line
+  grows so that the top line and decision line together match the tallest
+  pair, so the answers start level. The ask itself
   comes next: when the card's text holds an `ACTION NEEDED:` line, a
   `Your call:` sentence, or a question after other sentences, the tile shows
   that ask, and the rest of the text stays in the full message. A merge gate
   whose
   pull request belongs to a worker on the board reads as that pull request and
   its title, such as "Merge PR #283: feat: sync parsed links", with the head
-  commit on the line below. A pill or ask that names a pull request in
-  another repository than the card's keeps its owner and repository, such
-  as `PR acme/storefront#807` on a `catalog#48` card. Needs you is the one
+  commit on the line below. An ask that names a pull request in
+  another repository than the card's keeps its owner and repository. Needs you is the one
   place an ask appears: Initiatives, Issues in progress and PRs in progress
   each show a short link back to the card instead. Then come the ticket, its issue title and how long
   the card has waited. When nothing waits, the pane shows one green line,
@@ -187,15 +205,15 @@ Each Collapse button reports its state with `aria-expanded`.
   grows past the most height Needs you can take; a maximized Needs you shows
   them all. A card too narrow to fit **Preview run**, the age and More beside a
   short answer moves **Preview run** into the More menu. Under the ask, every card shows a
-  document icon, **Open full message**, that opens
-  [the full message](#the-full-message). A card with a ticket adds a speech
-  bubble, **Reply in your own words**, and two bubbles, **Discuss this
+  **Full message** button with a document icon, labelled at every text-label
+  setting, that opens [the full message](#the-full-message). A card with
+  a ticket adds a speech bubble, **Reply in your own words**, and two bubbles, **Discuss this
   card**. The card's More menu and its [menu](#context-menus) have the same
   two items. A flow card and a pool's `move`/`wait` card, which `/api/state`
   marks `moveOffer`, have no Discuss.
   The card holding the flow's top bottleneck adds a red **Top bottleneck**
   badge at the right end of that icon row, so it keeps the same height as
-  the cards beside it. While a card shows the badge and text labels are on,
+  the cards beside it. While a card shows the badge,
   every card's icon row stays on one line and shortens labels that do not
   fit. Hovering over the badge or focusing it from the
   keyboard shows the whole chain, what the bottleneck holds directly and in
@@ -817,7 +835,7 @@ the top bar's Menu puts each such control's name beside its icon, and this
 browser remembers the choice. These controls show only an icon: Ask, Launch
 and Menu in the top bar, where the tooltips of Ask and Launch also show their
 shortcut key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
-Open full message and `⋯` More buttons and the dismiss button on a notice;
+Reply, Discuss and `⋯` More buttons and the dismiss button on a notice;
 and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.
@@ -1700,8 +1718,9 @@ merge cards inspan opens itself carry no warning.
 
 ### The full message
 
-A card's **Open full message** button opens its whole message in a dialog, laid
-out for a quick read:
+A card's **Full message** button opens its whole message in a dialog. A
+`Full message` eyebrow above the title tells it apart from the inspector, and
+the dialog is laid out for a quick read:
 
 - **Your call** leads, framed in the card's color. It shows the question,
   then one row per answer: the answer's button and what that answer does.

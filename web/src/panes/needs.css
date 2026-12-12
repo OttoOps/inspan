@@ -59,9 +59,17 @@
 .nc-new[data-urgent] { border-color: var(--red-bd); background: var(--red-bg); }
 
 .nc-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; min-block-size: 26px; }
+.nc-key { display: inline-flex; flex: 0 1 auto; align-items: baseline; gap: 10px; min-width: 0; max-width: 100%; }
 .nc-num { flex: none; color: var(--fg); font: 600 26px/1 var(--mono); }
 .nc-repo { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: 12px; line-height: 16px; }
 .nc-nokey { color: var(--fg-2); font-size: 13px; }
+.nc-target { min-width: 0; margin: -4px 0 0; color: var(--fg); font: 600 13.5px/18px var(--sans); overflow-wrap: anywhere; }
+.nc-target .nc-pr { display: inline; padding: 1px 6px; vertical-align: baseline; }
+.nc-target[data-sure="false"] { color: var(--fg-2); font-weight: 500; }
+.nc-target-in { display: block; }
+.nc-target-in > .ico { margin-right: 6px; vertical-align: -2px; color: var(--fg-2); }
+.nc-target-see { white-space: nowrap; }
+.nc-step { margin-left: 4px; color: var(--fg-2); font-weight: 500; white-space: nowrap; }
 .nc-tags { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 8px; align-self: center; min-width: 0; max-width: 100%; margin-left: auto; }
 .nc-kind {
   display: inline-flex; flex: none; align-items: center; gap: 4px;
@@ -158,11 +166,10 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-btn.nc-dots { width: 32px; padding: 0; }
 :root[data-labels="on"] .nc-btn.nc-dots { width: auto; padding: 0 8px; }
 .nc-quick { display: flex; flex-wrap: wrap; align-items: center; align-self: stretch; gap: 2px; max-width: 100%; }
-.nc-btn.nc-full, .nc-btn.nc-rep, .nc-btn.nc-dis { width: 32px; padding: 0; }
-.nc-btn.nc-full { margin-left: -8px; }
+.nc-btn.nc-rep, .nc-btn.nc-dis { width: 32px; padding: 0; }
+.nc-btn.nc-full { width: auto; margin-left: -6px; padding: 0 6px; }
 .nc-btn.nc-void { visibility: hidden; }
-:root[data-labels="on"] .nc-btn:is(.nc-full, .nc-rep, .nc-dis) { width: auto; padding: 0 6px; }
-:root[data-labels="on"] .nc-btn.nc-full { margin-left: -6px; }
+:root[data-labels="on"] .nc-btn:is(.nc-rep, .nc-dis) { width: auto; padding: 0 6px; }
 @media (pointer: coarse) {
   .nc-btn.nc-full, .nc-btn.nc-rep, .nc-btn.nc-dis, .nc-btn.nc-dots, .nc-btn.nc-ic { min-width: 44px; min-height: 44px; }
 }
@@ -200,11 +207,11 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-undo-secs { grid-area: secs; min-width: 3ch; text-align: right; color: var(--fg-2); font: 700 12px/16px var(--mono); }
 
 .nc-bn-slot { display: flex; flex: 1 1 0; justify-content: flex-end; justify-content: safe flex-end; min-width: 34px; margin-left: -2px; overflow: hidden; }
-:root[data-labels="on"] .nc-list:has(.nc-bn) .nc-quick { flex-wrap: nowrap; }
-:root[data-labels="on"] .nc-list:has(.nc-bn) .nc-quick > .icon-btn-wrap { flex: 0 1 auto; min-width: 0; }
-:root[data-labels="on"] .nc-list:has(.nc-bn) .nc-quick .icon-btn { min-width: 0; max-width: 100%; }
-:root[data-labels="on"] .nc-list:has(.nc-bn) .nc-quick .icon-btn > .ico { flex: none; }
-:root[data-labels="on"] .nc-list:has(.nc-bn) .nc-quick .icon-btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nc-list:has(.nc-bn) .nc-quick { flex-wrap: nowrap; }
+.nc-list:has(.nc-bn) .nc-quick > .icon-btn-wrap { flex: 0 1 auto; min-width: 0; }
+.nc-list:has(.nc-bn) .nc-quick .icon-btn { min-width: 0; max-width: 100%; }
+.nc-list:has(.nc-bn) .nc-quick .icon-btn > .ico { flex: none; }
+.nc-list:has(.nc-bn) .nc-quick .icon-btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .nc-bn {
   display: inline-flex; align-items: center; min-width: 0; max-width: 100%;
   height: 32px; padding: 0 4px; border: 0; background: none; cursor: pointer;
@@ -288,11 +295,12 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-dlg[open] { display: flex; flex-direction: column; }
 .nc-dlg::backdrop { background: rgb(0 0 0 / 0.5); }
 .nc-dlg-top {
-  display: flex; align-items: center; gap: var(--sp-sm);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-sm);
   padding: 12px 16px; border-bottom: 2px solid var(--rule-top);
 }
 .nc-dlg-top h2 { min-width: 0; max-block-size: max(1lh, 15vh); overflow-y: auto; overflow-wrap: anywhere; font: 800 17px/22px var(--sans); }
 .nc-dlg-top .nc-kw { margin: 0; }
+.nc-dlg-kind { display: inline-flex; flex: 1 1 100%; align-items: center; gap: 6px; margin: 0; color: var(--fg-2); font: 700 11px/16px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; }
 .nc-dlg-close { margin-left: auto; }
 .nc-dlg-body { display: grid; gap: 18px; padding: 16px; overflow: auto; }
 .nc-dlg-body section { display: grid; gap: var(--sp-sm); min-width: 0; }

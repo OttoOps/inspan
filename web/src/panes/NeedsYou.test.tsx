@@ -196,7 +196,7 @@ describe("Needs you pane", () => {
     const text = `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", or review it first, here: ${url}`;
     await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
     const c = screen.getByRole("article", { name: /^gizmo#7, Merge MR !48 on GitLab at head d4db97c\b/ });
-    expect(within(c).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
+    expect(within(c).getByText("MR gitlab.acme.example/group/gizmo!48")).toHaveClass("nc-pr");
     expect(c).not.toHaveTextContent(/PR #|GitHub/);
   });
 
@@ -204,7 +204,7 @@ describe("Needs you pane", () => {
     const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
     const text = `**ACTION NEEDED:** merge #48 at head d4db97c (ported from https://github.com/acme/widgets/pull/12): reply "merge", or review it first, here: ${url}`;
     await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text })] }));
-    expect(within(screen.getByRole("article", { name: /^gizmo#7, / })).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
+    expect(within(screen.getByRole("article", { name: /^gizmo#7, / })).getByText("MR gitlab.acme.example/group/gizmo!48")).toHaveClass("nc-pr");
   });
 
   it("renders a tile with its number, repo, kind, ask, age and answers", async () => {
@@ -212,7 +212,7 @@ describe("Needs you pane", () => {
     const c = screen.getByRole("article", { name: "widgets#12, Merge PR #81 at d4db97c? Checks are green." });
     expect(within(c).getByText("#12")).toHaveClass("nc-num");
     expect(within(c).getByText("widgets")).toHaveClass("nc-repo");
-    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+    expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
     expect(within(c).getByText("Merge PR #81 at d4db97c? Checks are green.")).toBeInTheDocument();
     expect(within(c).getByText("30m")).toHaveAttribute("title", "2026-12-01 03:00");
     expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
@@ -230,7 +230,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article", { name: "widgets#12, Publish the setup skill" });
-    expect(within(c).getByText("PR #63")).toHaveClass("nc-pr");
+    expect(within(c).getByText("PR acme/widgets#63")).toHaveClass("nc-pr");
     expect(within(c).getByText("Publish the setup skill")).toHaveClass("nc-title");
     expect(within(c).getByText("Skills install guide in the README.")).toHaveClass("nc-q");
   });
@@ -242,7 +242,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+    expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
     expect(within(c).queryByText("PR #60")).not.toBeInTheDocument();
   });
 
@@ -257,7 +257,7 @@ describe("Needs you pane", () => {
     );
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+      expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
       await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
       expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -271,7 +271,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+    expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
     await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
     expect(screen.getByRole("menuitem", { name: "Review PR #81 for c1 widgets#12" })).toBeInTheDocument();
   });
@@ -294,7 +294,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
+    expect(within(c).getByRole("link", { name: "Open PR acme/widgets#81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
     await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
     expect(screen.getByRole("menuitem", { name: "Open issue #51 for c1 widgets#12" })).toBeInTheDocument();
   });
@@ -310,7 +310,7 @@ describe("Needs you pane", () => {
     );
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+      expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
       await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
       expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -326,7 +326,7 @@ describe("Needs you pane", () => {
         ],
       }),
     );
-    for (const a of screen.getAllByRole("article")) expect(within(a).getByText("PR #81")).toHaveClass("nc-pr");
+    for (const a of screen.getAllByRole("article")) expect(within(a).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
   });
 
   it("keeps a merge prompt whose number is neither the ticket nor the PR", async () => {
@@ -336,7 +336,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByText("PR #81")).toHaveClass("nc-pr");
+    expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
     expect(c.textContent).toContain("#44");
   });
 
@@ -367,40 +367,40 @@ describe("Needs you pane", () => {
       { onInspect },
     );
     const [plainTile, linked] = screen.getAllByRole("article");
-    expect(within(plainTile!).getByText("PR #152")).toHaveClass("nc-pr");
-    expect(within(plainTile!).queryByRole("link", { name: "Open PR #152" })).toBeNull();
+    expect(within(plainTile!).getByText("PR acme/widgets#152")).toHaveClass("nc-pr");
+    expect(within(plainTile!).queryByRole("link", { name: "Open PR acme/widgets#152" })).toBeNull();
     for (const a of [plainTile!, linked!]) {
       expect(within(a).queryByText("Question")).not.toBeInTheDocument();
       expect(a.querySelector(".nc-kind")).toBeNull();
     }
-    const pill = within(linked!).getByRole("link", { name: "Open PR #152" });
+    const pill = within(linked!).getByRole("link", { name: "Open PR acme/widgets#152" });
     expect(pill).toHaveClass("nc-pr");
     expect(pill).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     expect(pill).toHaveAttribute("target", "_blank");
     await user.click(pill);
     expect(onInspect).not.toHaveBeenCalled();
-    await user.click(within(linked!).getByText("PR #152").closest("p")!);
+    await user.click(within(linked!).getByText("PR acme/widgets#152").closest("p")!);
     expect(onInspect).toHaveBeenCalledWith({ kind: "card", key: "c2" }, linked);
   });
 
   it("links a GitLab merge tile's pill to its merge request", async () => {
     const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
     await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text: `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", here: ${url}` })] }));
-    expect(screen.getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", url);
+    expect(screen.getByRole("link", { name: "Open MR gitlab.acme.example/group/gizmo!48" })).toHaveAttribute("href", url);
   });
 
   it("points the pill at the PR the ask names, not an older one in the evidence", async () => {
     const url = "https://github.com/acme/widgets/pull/12";
-    const text = `Old run, here: https://github.com/acme/widgets/pull/11. Merge ${url} now, or wait?`;
+    const text = `Old run, here: https://github.com/acme/widgets/pull/11. Review ${url} now, or wait?`;
     await mount(boardState({ cards: [card({ options: [], text, prUrl: "https://github.com/acme/widgets/pull/11" })] }));
-    expect(screen.getByRole("link", { name: "Open PR #12" })).toHaveAttribute("href", url);
+    expect(screen.getByRole("link", { name: "Open PR acme/widgets#12" })).toHaveAttribute("href", url);
   });
 
   it("keeps the whole ask URL for the pill when the card text has CRLF line endings", async () => {
     const url = "https://github.com/acme/widgets/pull/12";
     const text = `Previous https://github.com/acme/widgets/pull/1\r\nACTION NEEDED: review ${url}`;
     await mount(boardState({ cards: [card({ options: [], text, prUrl: url })] }));
-    expect(screen.getByRole("link", { name: "Open PR #12" })).toHaveAttribute("href", url);
+    expect(screen.getByRole("link", { name: "Open PR acme/widgets#12" })).toHaveAttribute("href", url);
   });
 
   it("shows no pill when the card names two PRs and has no PR of its own", async () => {
@@ -450,14 +450,14 @@ describe("Needs you pane", () => {
       expect(within(c).getByRole("link", { name: "Open PR acme/gizmo#48" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/48");
     }
     const mr = document.querySelector<HTMLElement>('article[data-card="c3"]')!;
-    expect(within(mr).getByText("MR !48 on GitLab")).toHaveClass("nc-pr");
+    expect(mr.querySelector(".nc-target")).toHaveTextContent("Which one: MR !48 or PR acme/widgets#48? See Full message.");
     expect(within(mr).queryByRole("link", { name: /^Open (PR|MR)/ })).toBeNull();
   });
 
   it("links a bare PR number through the board's PR in the card's repo", async () => {
     const tree = [ticket(12, { thread: "thread-1", workers: [worker("w-12", { pr: pr(152) })] })];
     await mount(boardState({ tree, cards: [card({ options: ["fix it", "ship as is"], text: '**ACTION NEEDED:** settle the High finding on PR #152: reply "fix it" or "ship as is"' })] }));
-    expect(screen.getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(screen.getByRole("link", { name: "Open PR acme/widgets#152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
   });
 
   it("links a GitLab MR through the board when another repo or host shares its name and number", async () => {
@@ -468,7 +468,7 @@ describe("Needs you pane", () => {
       ticket(15, { repo: "group/widgets", issue: "group/widgets#15", label: "widgets#15", pr: pr(48, { url: `${gl}/group/widgets/-/merge_requests/48` }) }),
     ];
     await mount(boardState({ tree, cards: [card({ repo: "gitlab.acme.example/group/widgets", options: ["ok"], text: 'settle MR !48: reply "ok"' })] }));
-    expect(screen.getByRole("link", { name: "Open MR !48 on GitLab" })).toHaveAttribute("href", `${gl}/group/widgets/-/merge_requests/48`);
+    expect(screen.getByRole("link", { name: "Open MR gitlab.acme.example/group/widgets!48" })).toHaveAttribute("href", `${gl}/group/widgets/-/merge_requests/48`);
   });
 
   it("keeps a card's own complete link in More over the PR it carries", async () => {
@@ -502,14 +502,14 @@ describe("Needs you pane", () => {
     );
     await user.click(screen.getByRole("button", { name: "Show all 7" }));
     const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-    expect(within(tile("c1")).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(within(tile("c1")).getByRole("link", { name: "Open PR acme/widgets#152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     expect(tile("c2").querySelector(".nc-pr")).toBeNull();
     expect(tile("c3").querySelector(".nc-pr")).toBeNull();
     expect(within(tile("c4")).queryByRole("link")).toBeNull();
-    expect(within(tile("c5")).getByText("PR #152")).toHaveClass("nc-pr");
-    expect(within(tile("c5")).queryByRole("link", { name: "Open PR #152" })).toBeNull();
+    expect(within(tile("c5")).getByText("PR acme/widgets#152")).toHaveClass("nc-pr");
+    expect(within(tile("c5")).queryByRole("link", { name: "Open PR acme/widgets#152" })).toBeNull();
     expect(within(tile("c6")).getByRole("link", { name: "Open PR acme/gizmo#49" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/49");
-    expect(within(tile("c7")).getByRole("link", { name: "Open MR group/gizmo!48 on GitLab" })).toHaveAttribute("href", `${gl}/group/gizmo/-/merge_requests/48`);
+    expect(within(tile("c7")).getByRole("link", { name: "Open MR gitlab.acme.example/group/gizmo!48" })).toHaveAttribute("href", `${gl}/group/gizmo/-/merge_requests/48`);
   });
 
   it("opens the PR a card carries from More when the text's own PR link is cut short", async () => {
@@ -526,7 +526,7 @@ describe("Needs you pane", () => {
         cards: [card({ options: ["wait", "merge after"], text: 'reply "wait", or "merge after" once issue #51 is resolved', prUrl: "https://github.com/acme/widgets/pull/152" })],
       }),
     );
-    expect(screen.getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(screen.getByRole("link", { name: "Open PR acme/widgets#152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     expect(screen.queryByText("PR #51")).not.toBeInTheDocument();
   });
 
@@ -537,7 +537,7 @@ describe("Needs you pane", () => {
       }),
     );
     const c = screen.getByRole("article");
-    expect(within(c).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(within(c).getByRole("link", { name: "Open PR acme/widgets#152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
     expect(screen.getByRole("menuitem", { name: "Review PR #152 for c1 widgets#12" })).toBeInTheDocument();
   });
@@ -547,7 +547,7 @@ describe("Needs you pane", () => {
     const tree = [ticket(12, { thread: "thread-1", workers: [worker("w-12", { pr: pr(152) })] })];
     await mount(boardState({ tree, cards: [card({ options: ["fix it", "ship as is"], text, prUrl: "https://github.com/acme/widgets/pull/81" })] }));
     const c = screen.getByRole("article");
-    expect(within(c).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
+    expect(within(c).getByRole("link", { name: "Open PR acme/widgets#152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     expect(within(c).queryByText("PR #81")).not.toBeInTheDocument();
   });
 
@@ -574,7 +574,7 @@ describe("Needs you pane", () => {
     const [first, ...rest] = screen.getAllByRole("article");
     expect(within(first!).getByText("Blocker")).toHaveClass("is-fail");
     expect(rest.map((a) => a.querySelector(".nc-kind"))).toEqual([null, null]);
-    expect(rest.map((a) => a.querySelector(".nc-pr")?.textContent)).toEqual(["PR #63", "PR #64"]);
+    expect(rest.map((a) => a.querySelector(".nc-pr")?.textContent)).toEqual(["PR acme/widgets#63", "PR acme/widgets#64"]);
   });
 
   it("walks the more menu with arrow keys and returns focus on Escape", async () => {
@@ -2963,5 +2963,340 @@ describe("Needs you pane", () => {
       await tick(10_000);
       expect(api.answerCard).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("Needs you decision target", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-01T10:30:00Z") });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
+  const target = (id: string) => tile(id).querySelector<HTMLElement>(".nc-target")!;
+
+  it("keeps the ticket number and its repository together and names a cross-repository merge in full", async () => {
+    await mount(boardState({ cards: [card({ repo: "acme/catalog", label: "catalog#48", ticket: "th-48", options: ["merge", "hold"], text: '**ACTION NEEDED:** reply "merge" to merge #807, here: https://github.com/acme/storefront/pull/807' })] }));
+    const key = tile("c1").querySelector(".nc-key")!;
+    expect(key).toHaveTextContent("#48catalog");
+    expect(within(key as HTMLElement).getByText("#48")).toHaveClass("nc-num");
+    expect(within(key as HTMLElement).getByText("catalog")).toHaveClass("nc-repo");
+    expect(target("c1")).toHaveTextContent("Merge PR acme/storefront#807?");
+    expect(target("c1")).not.toHaveAttribute("data-sure");
+    expect(target("c1").previousElementSibling).toHaveClass("nc-top");
+    expect(target("c1").nextElementSibling).toHaveClass("nc-act");
+    expect(within(target("c1")).getByRole("link", { name: "Open PR acme/storefront#807" })).toHaveAttribute("href", "https://github.com/acme/storefront/pull/807");
+  });
+
+  it("tells two PRs with one number in different repositories apart and routes each answer to its own card", async () => {
+    const { api, user } = await mount(
+      boardState({
+        cards: [
+          card({ id: "w", repo: "acme/widgets", label: "widgets#12", ticket: "th-12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/widgets/pull/48' }),
+          card({ id: "g", token: "t2", repo: "acme/gizmo", label: "gizmo#12", ticket: "th-g12", text: '**ACTION NEEDED:** reply "merge" to merge #48, here: https://github.com/acme/gizmo/pull/48' }),
+        ],
+      }),
+    );
+    expect(target("w")).toHaveTextContent("Merge PR acme/widgets#48?");
+    expect(target("g")).toHaveTextContent("Merge PR acme/gizmo#48?");
+    await user.click(within(tile("g")).getByRole("button", { name: "merge, reply to g gizmo#12" }));
+    await tick(5100);
+    expect(api.answerCard).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "g", ticket: "th-g12", repo: "acme/gizmo" }), { text: "merge" });
+  });
+
+  it("qualifies a bare merge number by the card's repository, or by the ticket's worker PR, and says when it cannot", async () => {
+    const tree = [
+      ticket(48, { thread: "th-48", repo: "acme/catalog", issue: "acme/catalog#48", label: "catalog#48", workers: [worker("w-48", { pr: pr(807, { url: "https://github.com/acme/storefront/pull/807" }) })] }),
+      ticket(49, { thread: "th-49", repo: "acme/catalog", issue: "acme/catalog#49", label: "catalog#49", workers: [worker("w-a", { pr: pr(5, { url: "https://github.com/acme/storefront/pull/5" }) }), worker("w-b", { pr: pr(5, { url: "https://github.com/acme/billing/pull/5" }) })] }),
+    ];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "own", text: "Merge #81 at d4db97c?\nChecks are green." }),
+          card({ id: "away", token: "t2", repo: "acme/catalog", label: "catalog#48", ticket: "th-48", text: "Merge #807 at d4db97c?" }),
+          card({ id: "two", token: "t3", repo: "acme/catalog", label: "catalog#49", ticket: "th-49", text: "Merge #5 at d4db97c?" }),
+          card({ id: "none", token: "t4", repo: null, label: "PROJ-7", ticket: null, text: "Merge #81 at d4db97c?" }),
+        ],
+      }),
+    );
+    expect(target("own")).toHaveTextContent("Merge PR acme/widgets#81?");
+    expect(target("away")).toHaveTextContent("Merge PR acme/storefront#807?");
+    expect(target("two")).toHaveTextContent("Which one: PR acme/storefront#5 or PR acme/billing#5? See Full message.");
+    expect(target("none")).toHaveTextContent("Merge PR #81 from which repository? See Full message.");
+    for (const id of ["own", "away"]) expect(target(id)).not.toHaveAttribute("data-sure");
+    for (const id of ["two", "none"]) expect(target(id)).toHaveAttribute("data-sure", "false");
+    expect(within(tile("none")).getByRole("button", { name: "Open full message" })).toHaveTextContent("Full message");
+  });
+
+  it("lists every change when the links disagree and never picks one", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "r", kind: "report", options: [], text: "Both https://github.com/acme/widgets/pull/152 and https://github.com/acme/gizmo/pull/152 fail the same check." }),
+          card({ id: "h", token: "t2", kind: "report", options: [], text: "Both https://github.com/acme/widgets/pull/48 and https://git.acme.example/acme/widgets/pull/48 fail." }),
+          card({ id: "b", token: "t3", options: ["first", "second"], text: '**ACTION NEEDED:** pick which lands first, PR #60 or PR #61: reply "first" or "second"' }),
+        ],
+      }),
+    );
+    expect(target("r")).toHaveTextContent("Which one: PR acme/widgets#152 or PR acme/gizmo#152? See Full message.");
+    expect(target("h")).toHaveTextContent("Which one: PR acme/widgets#48 or PR git.acme.example/acme/widgets#48? See Full message.");
+    expect(target("b")).toHaveTextContent("Which one: PR #60 or PR #61? See Full message.");
+    for (const id of ["r", "h", "b"]) expect(target(id)).toHaveAttribute("data-sure", "false");
+  });
+
+  it("names the ticket's own issue when the card names no change, for blockers and other trackers", async () => {
+    const tree = [ticket(12, { thread: "th-12" }), ticket(7, { thread: "th-jira", label: "PROJ-7", issue: "PROJ-7", repo: null, tracker: "jira" })];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "k", kind: "blocker", ticket: "th-12", options: ["fix main first", "merge past it"], text: "Main is red on the save test." }),
+          card({ id: "j", token: "t2", label: "PROJ-7", repo: null, ticket: "th-jira", options: ["yes", "no"], text: "Ship the export?" }),
+          card({ id: "n", token: "t3", label: null, repo: null, ticket: null, kind: "report", options: [], text: "Something happened." }),
+        ],
+      }),
+    );
+    expect(target("k")).toHaveTextContent("Your call on issue acme/widgets#12");
+    expect(within(tile("k")).getByText("Blocker")).toHaveClass("nc-kind");
+    expect(target("j")).toHaveTextContent("Your call on issue PROJ-7");
+    expect(target("n")).toHaveTextContent("No target named. See Full message.");
+  });
+
+  it("names a GitLab merge request with its host and path", async () => {
+    const url = "https://gitlab.acme.example/group/gizmo/-/merge_requests/48";
+    await mount(boardState({ cards: [card({ label: "gizmo#7", repo: "group/gizmo", text: `**ACTION NEEDED:** merge #48 at head d4db97c: reply "merge", here: ${url}` })] }));
+    expect(target("c1")).toHaveTextContent("Merge MR gitlab.acme.example/group/gizmo!48?");
+  });
+
+  it("qualifies a short token only by the card's own repository or one board PR, else asks", async () => {
+    const tree = [ticket(13, { repo: "acme/gizmo", issue: "acme/gizmo#13", label: "gizmo#13", pr: pr(49, { url: "https://github.com/acme/gizmo/pull/49" }) })];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "a", options: ["a", "b"], text: 'settle [[pr:gizmo#48]]: reply "a" or "b"' }),
+          card({ id: "b", token: "t2", options: ["a", "b"], text: 'settle [[pr:widgets#48]]: reply "a" or "b"' }),
+          card({ id: "c", token: "t3", options: ["a", "b"], text: 'settle [[pr:gizmo#49]]: reply "a" or "b"' }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which repository has PR gizmo#48? See Full message.");
+    expect(target("a")).toHaveAttribute("data-sure", "false");
+    expect(target("b")).toHaveTextContent("Your call on PR acme/widgets#48");
+    expect(within(target("c")).getByRole("link", { name: "Open PR acme/gizmo#49" })).toHaveAttribute("href", "https://github.com/acme/gizmo/pull/49");
+  });
+
+  it("never lets a board PR elsewhere settle a bare number the card or its ticket contradicts", async () => {
+    const tree = [
+      ticket(12, { thread: "thread-1", workers: [worker("w-1", { pr: pr(81, { url: "https://github.com/acme/widgets/pull/81" }) }), worker("w-2", { pr: pr(81, { url: "https://github.com/acme/storefront/pull/81" }) })] }),
+      ticket(30, { thread: "thread-30", repo: "acme/widgets", issue: "acme/widgets#30", label: "widgets#30", pr: pr(81, { url: "https://github.com/acme/widgets/pull/81" }) }),
+    ];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "a", text: "Merge #81 at d4db97c?", prUrl: "https://github.com/acme/storefront/pull/90", ticket: "thread-9" }),
+          card({ id: "b", token: "t2", text: "Merge #81 at d4db97c?" }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which one: PR #81 or PR acme/storefront#90? See Full message.");
+    expect(within(target("a")).queryByRole("link")).toBeNull();
+    expect(target("b")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/storefront#81? See Full message.");
+    expect(within(target("b")).queryByRole("link")).toBeNull();
+  });
+
+  it("doubts a merge gate whose here link names a different PR from the one it merges", async () => {
+    await mount(
+      boardState({ cards: [card({ text: '**ACTION NEEDED:** reply "merge" to merge #81, here: https://github.com/acme/widgets/pull/81', prUrl: "https://github.com/acme/storefront/pull/81" })] }),
+    );
+    expect(target("c1")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/storefront#81? See Full message.");
+    expect(within(target("c1")).queryByRole("link")).toBeNull();
+  });
+
+  it("names a written-out cross-repository PR and doubts options or links that point elsewhere", async () => {
+    const tree = [ticket(12, { thread: "thread-1", issue: "acme/widgets#12" })];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "a", options: ["merge", "hold"], text: 'Merge PR acme/storefront#81? Reply "merge" or "hold".' }),
+          card({ id: "b", token: "t2", options: ["Merge PR acme/storefront#81", "Merge PR acme/billing#82"], text: "Which one ships first?" }),
+          card({ id: "c", token: "t3", options: ["close", "keep"], text: 'Close https://github.com/acme/billing/issues/5 as a duplicate? Reply "close" or "keep".' }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Merge PR acme/storefront#81?");
+    expect(target("a")).not.toHaveAttribute("data-sure");
+    expect(target("b")).toHaveTextContent("Which one: PR acme/storefront#81 or PR acme/billing#82? See Full message.");
+    expect(target("c")).toHaveTextContent("Which one: issue acme/widgets#12 or acme/billing#5? See Full message.");
+  });
+
+  it("names a relayed worker's own issue and never calls a plain label an issue", async () => {
+    const tree = [ticket(12, { thread: "thread-1", issue: "acme/widgets#12", workers: [{ ...worker("w-81"), issue: "acme/storefront#81" } as ReturnType<typeof worker>] })];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "a", options: ["close", "keep"], text: 'Close its issue? Reply "close" or "keep".', worker: { thread: "w-81", label: "storefront#81", link: null, gate: "close" } }),
+          card({ id: "b", token: "t2", repo: null, label: "Cut a release", ticket: null, kind: "report", options: [], text: "Release notes are ready." }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Your call on issue acme/storefront#81");
+    expect(target("b")).toHaveTextContent("No target named. See Full message.");
+  });
+
+  it("finds the step of an inspan merge gate through its exact PR", async () => {
+    const url = "https://github.com/acme/widgets/pull/81";
+    const tree = [ticket(12, { thread: "thread-1", progress: { step: 2, of: 4, merged: 1 }, workers: [worker("w-1", { step: { n: 1, of: 4 }, pr: pr(80, { url: "https://github.com/acme/widgets/pull/80" }) }), worker("w-2", { step: { n: 2, of: 4 }, pr: pr(81, { url }) })] })];
+    await mount(boardState({ tree, cards: [card({ worker: null, prUrl: url })] }));
+    expect(target("c1")).toHaveTextContent("Merge PR acme/widgets#81? Step 2 of 4");
+  });
+
+  it("adds the worker's step when the board knows it", async () => {
+    const tree = [ticket(12, { thread: "thread-1", progress: { step: 2, of: 4, merged: 1 }, workers: [worker("w-1", { step: { n: 1, of: 4 }, done: true }), worker("w-2", { step: { n: 2, of: 4 } })] })];
+    await mount(boardState({ tree, cards: [card({ worker: { thread: "w-2", label: "widgets#12 PR 2/4", link: null, gate: "merge" }, prUrl: "https://github.com/acme/widgets/pull/81" })] }));
+    expect(within(target("c1")).getByText("Step 2 of 4")).toHaveClass("nc-step");
+    expect(target("c1")).toHaveTextContent("Merge PR acme/widgets#81? Step 2 of 4");
+  });
+
+  it("finds the step through a worker's follow-up PR too", async () => {
+    const url = "https://github.com/acme/widgets/pull/82";
+    const tree = [ticket(12, { thread: "thread-1", progress: { step: 3, of: 4, merged: 2 }, workers: [worker("w-3", { step: { n: 3, of: 4 }, pr: pr(81, { url: "https://github.com/acme/widgets/pull/81" }), otherPrs: [pr(82, { url })] })] })];
+    await mount(boardState({ tree, cards: [card({ worker: null, text: "Merge #82 at d4db97c?", prUrl: url })] }));
+    expect(target("c1")).toHaveTextContent("Merge PR acme/widgets#82? Step 3 of 4");
+  });
+
+  it("doubts a linked PR when the answers choose between two PRs", async () => {
+    await mount(
+      boardState({ cards: [card({ options: ["Ship PR acme/widgets#81", "Ship PR acme/billing#82"], text: "Which ships first? here: https://github.com/acme/widgets/pull/81", prUrl: "https://github.com/acme/widgets/pull/81" })] }),
+    );
+    expect(target("c1")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/billing#82? See Full message.");
+  });
+
+  it("never takes a short label for the owner of a short token", async () => {
+    await mount(boardState({ cards: [card({ repo: null, label: "gizmo#12", options: ["a", "b"], text: 'settle [[pr:gizmo#48]]: reply "a" or "b"' })] }));
+    expect(target("c1")).toHaveTextContent("Which repository has PR gizmo#48? See Full message.");
+  });
+
+  it("tells a GitLab.com or Jira issue link apart from the ticket's own issue", async () => {
+    const tree = [ticket(81, { thread: "th-g", repo: "team/widgets", issue: "team/widgets#81", label: "widgets#81" }), ticket(7, { thread: "th-j", repo: null, issue: "PROJ-7", label: "PROJ-7" })];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "g", repo: "team/widgets", label: "widgets#81", ticket: "th-g", options: ["close", "keep"], text: 'Close https://gitlab.com/team/widgets/-/issues/81? Reply "close" or "keep".' }),
+          card({ id: "j", token: "t2", repo: null, label: "PROJ-7", ticket: "th-j", options: ["close", "keep"], text: 'Close https://jira.example/browse/PROJ-8? Reply "close" or "keep".' }),
+          card({ id: "s", token: "t3", repo: null, label: "PROJ-7", ticket: "th-j", options: ["close", "keep"], text: 'Close https://jira.example/browse/PROJ-7? Reply "close" or "keep".' }),
+        ],
+      }),
+    );
+    expect(target("g")).toHaveTextContent("Which one: issue team/widgets#81 or gitlab.com/team/widgets#81? See Full message.");
+    expect(target("j")).toHaveTextContent("Which one: issue PROJ-7 or jira.example/PROJ-8? See Full message.");
+    expect(target("s")).toHaveTextContent("Your call on issue PROJ-7");
+  });
+
+  it("keeps an issue's site, port and context path as the server does", async () => {
+    const tree = [
+      ticket(7, { thread: "th-a", repo: null, issue: "jira-a.example/PROJ-7", label: "PROJ-7" }),
+      ticket(81, { thread: "th-g", repo: "gitlab.acme.example/team/widgets", issue: "gitlab.acme.example/team/widgets#81", label: "widgets#81" }),
+      ticket(82, { thread: "th-p", repo: "gitlab.acme.example/team/widgets", issue: "https://gitlab.acme.example:8443/team/widgets/-/issues/82", label: "widgets#82" }),
+    ];
+    await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "a", repo: null, label: "PROJ-7", ticket: "th-a", options: ["close", "keep"], text: 'Close https://jira-b.example/browse/PROJ-7? Reply "close" or "keep".' }),
+          card({ id: "w", token: "t2", repo: "gitlab.acme.example/team/widgets", label: "widgets#81", ticket: "th-g", options: ["close", "keep"], text: 'Close https://www.gitlab.acme.example/team/widgets/-/issues/81? Reply "close" or "keep".' }),
+          card({ id: "p", token: "t3", repo: "gitlab.acme.example/team/widgets", label: "widgets#82", ticket: "th-p", options: ["close", "keep"], text: 'Close https://gitlab.acme.example:8443/team/widgets/-/issues/82? Reply "close" or "keep".' }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which one: issue jira-a.example/PROJ-7 or jira-b.example/PROJ-7? See Full message.");
+    expect(target("w")).toHaveTextContent("Which one: issue gitlab.acme.example/team/widgets#81 or www.gitlab.acme.example/team/widgets#81? See Full message.");
+    expect(target("p")).toHaveTextContent("Your call on issue https://gitlab.acme.example:8443/team/widgets/-/issues/82");
+  });
+
+  it("checks answers against a short token's resolved repository, and asks for an owner in answers too", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", options: ["Ship PR acme/widgets#81", "Ship PR other/widgets#81"], text: "Ship [[pr:widgets#81]] which way?" }),
+          card({ id: "b", token: "t2", repo: null, label: "gizmo#12", options: ["take [[pr:gizmo#48]]", "drop it"], text: "Pick one." }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which one: PR acme/widgets#81 or PR other/widgets#81? See Full message.");
+    expect(target("b")).toHaveTextContent("Which repository has PR gizmo#48? See Full message.");
+  });
+
+  it("keeps a dotted GitLab group as part of the path when it matches the card's own MR", async () => {
+    const url = "https://gitlab.acme.example/team.tools/sub/widgets/-/merge_requests/81";
+    await mount(boardState({ cards: [card({ repo: "gitlab.acme.example/team.tools/sub/widgets", options: ["ok", "hold"], text: 'Settle MR team.tools/sub/widgets!81? Reply "ok" or "hold".', prUrl: url })] }));
+    expect(within(target("c1")).getByRole("link", { name: "Open MR gitlab.acme.example/team.tools/sub/widgets!81" })).toHaveAttribute("href", url);
+  });
+
+  it("matches a written-out self-hosted MR to its own link", async () => {
+    const url = "https://gitlab.acme.example/team/widgets/-/merge_requests/81";
+    await mount(boardState({ cards: [card({ repo: "gitlab.acme.example/team/widgets", options: ["merge", "hold"], text: 'Merge MR gitlab.acme.example/team/widgets!81? Reply "merge" or "hold".', prUrl: url })] }));
+    expect(target("c1")).toHaveTextContent("Your call on MR gitlab.acme.example/team/widgets!81");
+    expect(within(target("c1")).getByRole("link", { name: "Open MR gitlab.acme.example/team/widgets!81" })).toHaveAttribute("href", url);
+  });
+
+  it("names a duplicate decision's issue, keeps both ticket numbers in its answers, sends the exact answer and states the consequence once", async () => {
+    const options = ["Close #985 as duplicate of #982", "Launch anyway", "Hold"];
+    const text = "**ACTION NEEDED:** console#982 may already cover this CI timeout. Launching starts a second worker on the same tests.";
+    const tree = [
+      ticket(985, { thread: "th-d", repo: "acme/console", issue: "acme/console#985", label: "console#985" }),
+      ticket(985, { thread: "th-e", repo: "acme/billing", issue: "acme/billing#985", label: "billing#985" }),
+    ];
+    const { api, user } = await mount(
+      boardState({
+        tree,
+        cards: [
+          card({ id: "d", repo: "acme/console", label: "console#985", ticket: "th-d", options, text }),
+          card({ id: "e", token: "t2", repo: "acme/billing", label: "billing#985", ticket: "th-e", options, text }),
+        ],
+      }),
+    );
+    expect(target("d")).toHaveTextContent("Your call on issue acme/console#985");
+    expect(target("e")).toHaveTextContent("Your call on issue acme/billing#985");
+    for (const id of ["d", "e"]) {
+      const t = tile(id);
+      expect(within(t).getByRole("button", { name: /^Close #985 as duplicate of #982, reply to/ })).toHaveTextContent("Close #985 as duplicate of #982");
+      expect(t.textContent?.split("second worker").length).toBe(2);
+    }
+    await user.click(within(tile("e")).getByRole("button", { name: /^Close #985 as duplicate of #982, reply to/ }));
+    await tick(5100);
+    expect(api.answerCard).toHaveBeenCalledTimes(1);
+    expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "e", ticket: "th-e" }), { text: "Close #985 as duplicate of #982" });
+  });
+
+  it("tabs from the answers to More, then Full message, Reply and Discuss, and returns focus from the dialog", async () => {
+    const { user } = await mount(boardState({ cards: [card({ prUrl: "https://github.com/acme/widgets/pull/81" })] }));
+    const t = tile("c1");
+    within(t).getByRole("button", { name: "merge, reply to c1 widgets#12" }).focus();
+    const order = ["hold, reply to c1 widgets#12", "More for c1 widgets#12", "Open full message", "Reply in your own words to c1 widgets#12", "Discuss c1 widgets#12"];
+    for (const name of order) {
+      await user.tab();
+      expect(document.activeElement).toBe(within(t).getByRole("button", { name }));
+    }
+    const full = within(t).getByRole("button", { name: "Open full message" });
+    await user.keyboard("{Shift>}{Tab}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(full);
+    await user.keyboard("{Enter}");
+    await tick(0);
+    const dialog = screen.getByRole("dialog", { name: "widgets#12" });
+    expect(within(dialog).getByText("Full message", { selector: ".nc-dlg-kind" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(full).toHaveFocus();
   });
 });
