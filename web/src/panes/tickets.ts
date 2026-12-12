@@ -246,8 +246,9 @@ export function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], na
   if (i) {
     const sub: string[] = [];
     if (i.runId) sub.push(i.runId);
-    if (i.kind === "epic_run" && i.epicId) sub.push(`epic ${shortRef(i.epicId)}`);
-    if (i.kind === "epic" && i.epicId) sub.push(`epic ${shortRef(i.epicId)} · no run`);
+    const epic = i.epicId && i.name !== shortRef(i.epicId) ? `epic ${shortRef(i.epicId)}` : "epic";
+    if (i.kind === "epic_run" && i.epicId) sub.push(epic);
+    if (i.kind === "epic" && i.epicId) sub.push(`${epic} · no run`);
     if (i.kind === "lane_run") sub.push(`lane ${(i.runId && fx.lanes.get(i.runId)) || i.name}`);
     if (i.kind === "track") sub.push(`track ${id.replace(/^track:/, "")}`);
     if (i.kind === "milestone") sub.push(`milestone${i.dueOn ? ` · due ${i.dueOn}` : ""}`);
@@ -257,7 +258,8 @@ export function groupInfo(id: string, fx: FlowIndex, open: readonly Ticket[], na
   if (id.startsWith("epic:")) {
     const ref = names.get(id.slice(5)) ?? id.slice(5);
     const e = open.find((t) => refKey(issueRef(t)) === refKey(ref));
-    return { name: (e && titleOf(e)) || shortRef(ref), kind: "epic", sub: `epic ${shortRef(ref)}`, init: null };
+    const name = (e && titleOf(e)) || shortRef(ref);
+    return { name, kind: "epic", sub: name === shortRef(ref) ? "epic" : `epic ${shortRef(ref)}`, init: null };
   }
   return { name: id.slice(5), kind: "repo", sub: "repo", init: null };
 }

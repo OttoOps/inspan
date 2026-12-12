@@ -118,7 +118,13 @@ the view scrolls as one page.
 
 Each Dispatch pane has Collapse and Maximize buttons in its header, in both
 layouts. A folded pane shrinks to its header, which keeps its title and live
-count, and its neighbors take the room. Expand opens it again. Collapse is
+count, and its neighbors take the room. The header gives each count once:
+its words add only what the count does not say, such as `2 need you`,
+`1 failed` or `2 merge gates`, and a pane with nothing to flag shows its
+count alone. A folded pane's header also says what its hidden body would
+have shown, such as Initiatives' `1 to investigate`, even in a narrow
+column whose open header drops its words. A maximized pane keeps
+the same header. Expand opens it again. Collapse is
 off while the pane has no open neighbor to give its room to, and while you
 edit the layout. Maximize fills Dispatch with that pane, and Restore or `Esc`
 puts the others back. The board saves each fold with the layout, and a jump
@@ -134,7 +140,7 @@ Each Collapse button reports its state with `aria-expanded`.
   wide as the pane fits, and a narrower pane shows one column at its full
   width. Only filled columns take room, so one or two tiles share the
   whole row. Needs you shows the first four tiles. With more waiting,
-  **Show all** under them names the total, shows every tile and moves to
+  **Show all** under them, whose accessible name gives the total, shows every tile and moves to
   the first tile it adds, and **Show fewer** goes back to four. A tile past
   the first four that holds your draft or a dictation, a reply you can
   still undo, or a failed reply stays in the short list. While the list is
@@ -316,7 +322,12 @@ Each Collapse button reports its state with `aria-expanded`.
   A group with an open card or a failed ticket starts open. Healthy and quiet
   groups start folded, and a folded header still names the initiative, its
   ticket count, the state tally, done of total when the flow knows it,
-  `Stalled 6h` for a silent initiative, and the tickets it holds. Click a
+  `Stalled 6h` for a silent initiative, and the tickets it holds. An open
+  header leaves the state tally to its rows, except for tickets whose pull
+  request's pill, such as In review, stands in for their state: `1 idle`
+  stays. An open flow run's header
+  leaves done of total to its watcher's run line while that line shows. An epic with no title reads
+  `widgets#100 epic`, its reference named once. Click a
   header to open or fold it. A group you open or fold by hand stays that way
   while it still has, or still lacks, a blocked, failed or needs-you ticket,
   as it did when you clicked. The hand setting ends when a card that was open
@@ -334,13 +345,19 @@ Each Collapse button reports its state with `aria-expanded`.
   tickets: Blocked on you, Failed, Needs you, Running, Launching, Paused, then
   Idle. So a failed child, or a failed watcher, makes the watcher read Failed
   even while other tickets run, unless a ticket is blocked on you.
-  The epic's sub-issue tickets sit indented under it with an `of widgets#100`
-  chip. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
+  The epic's sub-issue tickets sit indented under it. They show an
+  `of widgets#100` chip only where the group holds more than one epic, while
+  the pane is grouped by State or Repo, or in a narrow pane where a titled
+  epic's heading drops its reference; otherwise screen readers still read
+  it. A nested epic gets a one-line `Sub-epic widgets#110` header, and its
   tickets read `of widgets#110 → #100`. A ticket nests by its issue's parent
   in the issue graph, so one whose stored `parentIssue` names a renamed
   repository's old slug still sits under its sub-epic. A failed ticket with no card that
   holds other issues shows `Holds 5/6`: the issues it blocks directly, then in
   all.
+
+  The ticket's pull request chip drops its state word, `open` or `review`
+  beside In review and `ready` beside Ready, when the pill already says it.
 
   A ticket with an open card keeps its execution: its step, `Holds`, pull
   request pill and workers, and a status pill when its work is running, in
@@ -485,10 +502,14 @@ Each Collapse button reports its state with `aria-expanded`.
   gate or a failing pull request starts open, and so does any other group
   with more than one pull request. A group with one quiet pull request, or
   only drafts, starts folded, and its header names each one with its parent,
-  such as `PR #31 (gizmo#21)`. Click a header to open or fold it.
+  such as `PR #31 (gizmo#21)`, and its state tally. An open header counts
+  its pull requests and leaves each one's state to its row. Click a header
+  to open or fold it.
 
-  Active, Merged and All pick which rows show, each button with its count,
-  and the heading counts the rows in the one picked. Merged and All open
+  Active, Merged and All pick which rows show. The heading counts the rows
+  in the one picked, so that button carries no count and the other two do,
+  and while Merged or All is picked the heading names it, such as
+  `1 Merged`. Each button's accessible name gives its count. Merged and All open
   every group. Merged lists the merged pull requests on open tickets, newest
   first.
 
@@ -2872,6 +2893,7 @@ The top level gains:
     on one ticket are numbered, `widgets#12 decision 1` and `widgets#12
     decision 2`. It shows two
     links and counts the rest, then one more fact such as a silence. The
+    progress text leaves the asks to this column. The
     graph's initiative notes keep naming the cards.
   - A **Needs investigation** group above the Initiatives table lists the
     work that has stopped. A ticket or worker that failed, is stuck or whose
@@ -2894,8 +2916,9 @@ The top level gains:
     While T3 is not connected the group judges no silence and says so. A
     blocker that holds nothing open downstream stays in Needs you alone.
     While the board is offline, times stop at its last read and the group
-    says so. With nothing to investigate the group is gone, and the pane's
-    summary adds the count it lists.
+    says so. With nothing to investigate the group is gone. The group's
+    heading counts what it lists, and a folded pane's summary adds that
+    count.
 - `topBottleneck`: the open issue that holds up the most open work. Only an
   issue that blocks at least one open issue is a candidate. An issue that
   touches active work ranks ahead of backlog: it holds at least one open issue,

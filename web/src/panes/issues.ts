@@ -6,7 +6,7 @@ import { countsOf, progressOf, trackerOf } from "./initiatives";
 import type { MarkState } from "./Mark";
 import { answeredText, FAIL_KINDS, refKey, rootTail, shortRef, sortCards, tidy, untok, type FlowIndex } from "./needs";
 import { livePr, prExec, prState, prVerdict, PR_KIND, type LivePr } from "./prs";
-import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
+import { AD_HOC, issueRef, minsText, parentRef, ownState, sinceMins, ticketState, workerState, type Dispatch, type RowState, type Ticket, type TicketGroup, type TicketRow, type TicketState, type TreePr, type TreeWorker } from "./tickets";
 
 export type TixBy = "initiative" | "state" | "repo";
 export const TIX_BY: readonly TixBy[] = ["initiative", "state", "repo"];
@@ -47,10 +47,13 @@ export const WORDS: Readonly<Record<TicketState, string>> = {
 
 const rankOf = (st: RowState) => TIX_RANK[st as OpenState] ?? TIX_RANK.idle;
 
+export type ChipHide = "all" | "wide" | null;
+
 export interface IssueRow extends TicketRow {
   cr: number;
   rel: "child" | "nested" | null;
   chip: string | null;
+  chipHide: ChipHide;
   quiet: boolean;
 }
 
@@ -69,6 +72,7 @@ export interface RowDeco {
   rel: "child" | "nested" | null;
   receded: boolean;
   chip: string | null;
+  chipHide: ChipHide;
   chipTip: string | null;
   watch: string | null;
   run: string | null;
@@ -156,6 +160,7 @@ function arrange(g: IssueGroup, by: TixBy, fx: FlowIndex, up: Map<string, string
     if (p && epics.has(refKey(p))) {
       r.rel = "child";
       r.chip = `of ${shortRef(p)}`;
+      r.chipHide = epics.size === 1 ? (g.name === shortRef(p) ? "all" : "wide") : null;
       direct.push(r);
       continue;
     }
@@ -209,6 +214,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
     cr: r.cards.length ? Math.min(...r.cards.map((c) => cardRank.get(c.id) ?? 0)) : 0,
     rel: null,
     chip: null,
+    chipHide: null,
     quiet: false,
   });
   const base = (g: Omit<IssueGroup, "attention" | "stall" | "items" | "quiet" | "cards">): IssueGroup => ({
@@ -248,12 +254,14 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
       const r = x.r;
       if (!r) continue;
       const parent = parentOf(r, fx);
+      const chip = r.chip || (parent ? `of ${shortRef(parent)}` : null);
       deco.set(r.key, {
         gid: g.id,
         watcher: r.watcher && by === "initiative",
         rel: r.rel,
         receded: by === "initiative" && g.kind === AD_HOC,
-        chip: r.chip || (parent ? `of ${shortRef(parent)}` : null),
+        chip,
+        chipHide: r.chipHide,
         chipTip: parent ? `Sub-issue of ${parent}` : null,
         watch: r.watcher ? `epic watcher${g.init?.runId ? ` · ${g.init.runId}` : ""}` : null,
         run: r.watcher && by === "initiative" && g.init?.runId && whole ? runLine(whole, d.held) : null,
@@ -265,14 +273,18 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
   return { by, groups, deco, live: new Set(ctx.cards.map(cardKey)) };
 }
 
-export function tixTally(g: IssueGroup, by: TixBy): string {
+const PR_PILLS: ReadonlySet<MarkState> = new Set(["pr-green", "alert", "pr-review"]);
+
+export function tixTally(g: IssueGroup, by: TixBy, open = false): string {
   const n = g.rows.length;
   const out = [`${n} ${n === 1 ? "ticket" : "tickets"}`];
   const c = new Map<OpenState, number>();
-  for (const r of g.rows) if (!(r.watcher && by === "initiative")) c.set(r.st as OpenState, (c.get(r.st as OpenState) ?? 0) + 1);
+  const masked = (r: IssueRow) => !r.cards.length && PR_PILLS.has(ticketPill(r.t, r.cards, ticketState(r.t, r.cards))[0]);
+  for (const r of g.rows) if (!(r.watcher && by === "initiative") && (!open || masked(r))) c.set(r.st as OpenState, (c.get(r.st as OpenState) ?? 0) + 1);
   if (by !== "state") for (const k of Object.keys(TIX_RANK) as OpenState[]) if (c.get(k)) out.push(`${c.get(k)} ${TIX_TALLY[k]}`);
   const p = g.init?.progress;
-  if (p && typeof p.total === "number") out.push(`${g.done ?? p.done}/${p.total} done`);
+  const runLine = open && by === "initiative" && !!g.init?.runId && g.rows.some((r) => r.watcher && !r.cards.length);
+  if (p && typeof p.total === "number" && !runLine) out.push(`${g.done ?? p.done}/${p.total} done`);
   return out.join(" · ");
 }
 

@@ -120,6 +120,7 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
 function Group({ g, open, onToggle, now, jump }: { g: PrGroup; open: boolean; onToggle: () => void; now: number; jump: Jump }) {
   const id = useId();
   const tally = prTally(g.rows);
+  const shown = prTally(g.rows, open);
   const keys = open ? "" : prKeys(g.rows);
   return (
     <div role="listitem" className="pr-group" data-group={g.id} data-kind={g.kind} data-attention={g.attention ? "" : undefined}>
@@ -139,7 +140,7 @@ function Group({ g, open, onToggle, now, jump }: { g: PrGroup; open: boolean; on
           {g.sub ? <span className="pr-hd-sub">{g.sub}</span> : null}
           {keys ? <span className="pr-hd-keys">{keys}</span> : null}
         </span>
-        <span className="pr-hd-r num">{tally}</span>
+        <span className="pr-hd-r num">{shown}</span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
         {g.rows.map((r) => (
@@ -224,7 +225,7 @@ export function PrsInProgress() {
   };
   const empty =
     filter.on && mode === "active" && v.counts.merged
-      ? `No active pull requests match the filter. Merged has ${v.counts.merged} that ${v.counts.merged === 1 ? "does" : "do"}.`
+      ? `No active pull requests match the filter, but ${v.counts.merged === 1 ? "a merged one does" : "merged ones do"}.`
       : filter.on
       ? "No pull requests match the filter."
       : mode === "merged"
@@ -257,7 +258,7 @@ export function PrsInProgress() {
             onClick={() => setMode(f)}
           >
             {FILTER_WORD[f]}
-            <span className="pr-seg-n num">{v.counts[f]}</span>
+            {f === mode ? null : <span className="pr-seg-n num">{v.counts[f]}</span>}
           </button>
         ))}
       </div>
@@ -283,7 +284,9 @@ export function usePrsSummary(): PaneSummary {
     if (!view) return { count: null, text: "Loading", urgency: null };
     const v = shownPrs(view, mode);
     const n = view.filter.count(v.counts[mode], v.total);
-    if (v.gates) return { count: n, text: `${v.active.length} active · ${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}`, urgency: "gate" };
-    return { count: n, text: v.active.length ? `${v.active.length} active` : "None active", urgency: null };
+    const pick = mode === "active" ? (v.active.length ? "" : "None active") : FILTER_WORD[mode];
+    const gates = v.gates ? `${v.gates} ${v.gates === 1 ? "merge gate" : "merge gates"}` : "";
+    const text = [pick, gates].filter(Boolean).join(" · ");
+    return { count: n, text, urgency: v.gates ? "gate" : null };
   }, [view, mode]);
 }

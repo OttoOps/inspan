@@ -82,7 +82,8 @@ describe("Issues in progress pane", () => {
     await mount({ tree: epicTree(), cards: [blocker] });
     expect(groupIds()).toEqual(["repo:acme/ledger", EPIC, "ad_hoc"]);
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
-    expect(head("repo:acme/ledger")).toHaveTextContent("1 ticket · 1 blocked");
+    expect(head("repo:acme/ledger").querySelector(".ix-hd-r")).toHaveTextContent(/^1 ticket$/);
+    expect(head("repo:acme/ledger")).toHaveAccessibleName(/^acme\/ledger, 1 ticket · 1 blocked$/);
     expect(head(EPIC)).toHaveAttribute("aria-expanded", "false");
     expect(head(EPIC)).toHaveTextContent("Epic 100");
     expect(head(EPIC)).toHaveTextContent("epic widgets#100");
@@ -90,7 +91,7 @@ describe("Issues in progress pane", () => {
     expect(head(EPIC)).toHaveTextContent("4 tickets · 1 running · 2 idle");
     expect(head("ad_hoc")).toHaveTextContent("Standalone");
     expect(screen.getByRole("button", { name: "Expand every group in Issues in progress" })).toHaveTextContent("Expand all");
-    expect(screen.getByTestId("summary")).toHaveTextContent("8 8 open · 1 needs you blocker");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^8 1 needs you blocker$/);
   });
 
   it("leads an epic group with its watcher and contains sub-issues and nested sub-epics", async () => {
@@ -105,7 +106,7 @@ describe("Issues in progress pane", () => {
     expect(within(watcher).getByText("epic watcher")).toBeInTheDocument();
     expect(within(watcher).getByText("Running")).toBeInTheDocument();
     expect(row("th-12")).toHaveAttribute("data-rel", "child");
-    expect(within(row("th-12")).getByText("of widgets#100")).toBeInTheDocument();
+    expect(within(row("th-12")).getByText("of widgets#100")).toHaveAttribute("data-hide", "wide");
     expect(row("th-13")).toHaveAttribute("data-rel", "nested");
     expect(within(row("th-13")).getByText("of widgets#50 → #100")).toBeInTheDocument();
     const sub = group(EPIC).querySelector<HTMLElement>(".ix-sub")!;
@@ -144,6 +145,7 @@ describe("Issues in progress pane", () => {
     expect(head("run")).toHaveTextContent("3 tickets");
     expect(head("run")).not.toHaveTextContent("running");
     expect(rowKeys(group("run"))).toEqual(["th-100", "th-12", "th-3"]);
+    expect(within(row("th-12")).getByText("of widgets#100")).toBeInTheDocument();
     expect(group("run").querySelector(".ix-sub")).toBeNull();
     expect(row("th-100")).not.toHaveAttribute("data-watcher");
     expect(head("idle")).toHaveAttribute("aria-expanded", "true");
@@ -176,7 +178,8 @@ describe("Issues in progress pane", () => {
     await user.click(head("run-1"));
     expect(head("run-1")).toHaveTextContent("Pane port");
     expect(head("run-1")).toHaveTextContent("run-1 · epic widgets#100");
-    expect(head("run-1")).toHaveTextContent("3 tickets · 1 running · 1 idle · 2/5 done");
+    expect(head("run-1").querySelector(".ix-hd-r")).toHaveTextContent(/^3 tickets$/);
+    expect(head("run-1")).toHaveAccessibleName(/3 tickets · 1 running · 1 idle · 2\/5 done/);
     expect(within(row("th-100")).getByText("epic watcher · run-1")).toBeInTheDocument();
     expect(within(row("th-100")).getByText("2/5 done · 1 running · 1 idle · 2 ready")).toHaveAttribute("data-run");
     expect(group("run-1").querySelector(".ix-sub")).toHaveTextContent("└─ Sub-epic widgets#50 Sub epic (of widgets#100)");
@@ -376,6 +379,49 @@ describe("Issues in progress pane", () => {
     expect(within(row("th-12")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" })).toHaveTextContent("View decision");
     expect(row("th-12")).not.toHaveTextContent("d4db97c");
     expect(within(row("th-14")).getByText("Built the pane, see #90")).toBeInTheDocument();
+  });
+
+  it("says how many tickets failed when no card asks about them", async () => {
+    await mount({ tree: [ticket(12, { status: "stuck" }), ticket(13, { status: "running" })] });
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 failed blocker$/);
+  });
+
+  it("keeps the asks in a watcher's run line", async () => {
+    const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1")]);
+    const tree = [ticket(100, { isEpicWatcher: true, status: "idle" }), ticket(12, { parentIssue: "acme/widgets#100", status: "running" })];
+    const { user } = await mount({ flow: true, tree, cards: [card({ ticket: "th-12" })] }, flow);
+    if (head("run-1").getAttribute("aria-expanded") === "false") await user.click(head("run-1"));
+    expect(row("th-100").querySelector("[data-run]")).toHaveTextContent("1 needs you");
+  });
+
+  it("keeps an open run's done count in its header while the watcher shows an ask", async () => {
+    const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1")]);
+    const tree = [ticket(100, { isEpicWatcher: true, status: "idle" }), ticket(12, { parentIssue: "acme/widgets#100", status: "running" })];
+    const { user } = await mount({ flow: true, tree, cards: [card({ ticket: "th-100", label: "widgets#100" })] }, flow);
+    if (head("run-1").getAttribute("aria-expanded") === "false") await user.click(head("run-1"));
+    expect(row("th-100").querySelector("[data-run]")).toBeNull();
+    expect(head("run-1").querySelector(".ix-hd-r")).toHaveTextContent(/done$/);
+  });
+
+  it("names an untitled epic once in its group heading", async () => {
+    const { user } = await mount({ tree: [ticket(12, { parentIssue: "acme/widgets#100", status: "running" })] });
+    expect(head(EPIC).querySelector(".ix-hd-t")).toHaveTextContent(/^widgets#100$/);
+    expect(head(EPIC).querySelector(".ix-hd-sub")).toHaveTextContent(/^epic$/);
+    if (head(EPIC).getAttribute("aria-expanded") === "false") await user.click(head(EPIC));
+    expect(within(row("th-12")).getByText("of widgets#100")).toHaveClass("sr");
+  });
+
+  it("drops the PR chip's state where the ticket's pill already says it", async () => {
+    const review = pr(85, { readiness: { reviewDecision: "REVIEW_REQUIRED", checks: "passing", mergeStateStatus: "BLOCKED" } });
+    const { user } = await mount({ tree: [ticket(15, { pr: pr(84) }), ticket(16, { status: "running", pr: pr(86) }), ticket(17, { pr: review })] });
+    await user.click(head("repo:acme/widgets"));
+    expect(within(row("th-17")).getByRole("link", { name: /^PR #85/ })).toHaveTextContent(/^#85$/);
+    const quiet = within(row("th-15")).getByRole("link", { name: /^PR #84/ });
+    expect(quiet).toHaveTextContent(/^#84$/);
+    expect(quiet).toHaveAttribute("title", "PR #84 open");
+    expect(within(row("th-15")).getByText("In review")).toBeInTheDocument();
+    expect(within(row("th-16")).getByRole("link", { name: /^PR #86/ })).toHaveTextContent(/^#86 open$/);
+    expect(head("repo:acme/widgets").querySelector(".ix-hd-r")).toHaveTextContent(/^3 tickets · 2 idle$/);
   });
 
   it("names another repository's pull request with its owner and repository", async () => {

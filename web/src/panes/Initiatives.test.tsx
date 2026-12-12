@@ -15,7 +15,7 @@ import { stamp } from "../shell/time";
 
 function Summary() {
   const s = useInitiativesSummary();
-  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}`}</p>;
+  return <p data-testid="summary">{`${s.count ?? "-"} ${s.text} ${s.urgency ?? ""}${s.folded ? ` (folded: ${s.folded})` : ""}`}</p>;
 }
 
 const mount = (...args: Parameters<typeof boardState>) => (opts: { flow?: FlowView } = {}) =>
@@ -72,7 +72,7 @@ describe("Initiatives pane", () => {
       ["g-wait", "2"],
     ]);
     expect(cells("repo:acme/ledger").slice(0, 3)).toEqual(["acme/ledgerrepo", "Idle", "1 open · 1 idle"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent("2 2 active");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2$/);
   });
 
   it("counts a run's skipped members apart from its waiting ones", async () => {
@@ -136,7 +136,7 @@ describe("Initiatives pane", () => {
     expect(within(r).getByText("Stalled 5h")).toBeInTheDocument();
     expect(r.querySelector(".ini-c-att")).toHaveTextContent("Silent 5h (widgets#12/#13) · no card");
     expect(r.querySelector(".ini-att")).toHaveClass("a-stall");
-    expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active · 1 to investigate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 \(folded: 1 to investigate\)$/);
   });
 
   it.each([
@@ -321,8 +321,16 @@ describe("Initiatives pane", () => {
     await mount({ tree })();
     const foot = document.querySelector("tfoot")!;
     expect(within(foot).getByText("Standalone")).toBeInTheDocument();
-    expect(within(foot).getByText("non-initiative · 1 ticket")).toBeInTheDocument();
+    expect(within(foot).getByText("non-initiative")).toBeInTheDocument();
+    expect(foot.querySelector(".ini-c-prog")).toHaveTextContent(/^1 open/);
     expect(screen.getByTestId("summary")).toHaveTextContent("0 None active");
+  });
+
+  it("keeps the standalone ticket count beside a step that stands in for it", async () => {
+    await mount({ tree: [ticket(5, { repo: null, issue: null, label: "chore", status: "running", progress: { step: 2, of: 3, merged: 1 } })] })();
+    const foot = document.querySelector("tfoot")!;
+    expect(foot.querySelector(".ini-c-prog")).toHaveTextContent(/^Step 2\/3/);
+    expect(within(foot).getByText("non-initiative · 1 ticket")).toBeInTheDocument();
   });
 
   it("names a launch offer for the initiative as needing you", async () => {
@@ -397,14 +405,14 @@ describe("Needs investigation", () => {
     expect(within(group()!).getByText("Silent 42h")).toHaveAttribute("title", "No progress and no open card for 42h");
     expect(row("repo:acme/ledger")).toBeInTheDocument();
     expect(cells("repo:acme/ledger")[1]).toBe("Advancing");
-    expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active · 1 to investigate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^4 \(folded: 1 to investigate\)$/);
   });
 
   it("collapses when everything is clear", async () => {
     await mount({ tree: [ticket(12, { status: "running" }), ticket(13, { lastProgressAt: minsAgo(30) })] })();
     expect(group()).toBeNull();
     expect(document.querySelector(".ini-inv")).toBeNull();
-    expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
   });
 
   it("shows failed, stuck and high-impact blocker signals once each, with impact, and leaves a contained blocker to Needs you", async () => {
@@ -595,7 +603,12 @@ describe("Needs investigation", () => {
   it("keeps the investigation count in the summary beside a decision", async () => {
     const tree = [ticket(12, { lastProgressAt: minsAgo(300) }), ticket(30, { repo: "acme/gizmo", issue: "acme/gizmo#30", label: "gizmo#30" })];
     await mount({ tree, cards: [card({ id: "g1", kind: "gate", ticket: "th-30", label: "gizmo#30" })] })();
-    expect(screen.getByTestId("summary")).toHaveTextContent("2 1 needs you · 1 to investigate gate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^2 1 needs you gate \(folded: 1 to investigate\)$/);
+    expect(screen.getByRole("heading", { name: /^Needs investigation/ }).querySelector(".ini-inv-n")).toHaveTextContent(/^1$/);
+    const gizmo = document.querySelector<HTMLElement>('tr[data-init="repo:acme/gizmo"]')!;
+    expect(gizmo.querySelector(".ini-c-prog")).toHaveTextContent(/^1 open$/);
+    expect(gizmo.querySelector(".ini-c-health")).toHaveTextContent("Needs you");
+    expect(within(gizmo).getByRole("button", { name: "View the decision for gizmo#30 in Needs you" })).toBeInTheDocument();
   });
 
   it("narrows the group with the board filter", async () => {
@@ -616,6 +629,6 @@ describe("Needs investigation", () => {
     await user.type(box, "gizmo");
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
     expect(items().map((x) => x[0])).toEqual(["failed:th-30"]);
-    expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 active · 1 to investigate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 \(folded: 1 to investigate\)$/);
   });
 });

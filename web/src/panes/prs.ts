@@ -268,9 +268,9 @@ export function prKeys(rows: readonly PrRow[]): string {
   return rows.map((r) => `${r.pr ? prRefIn(r.pr, r.t) : "WIP"} (${prKey(r.t)})`).join(", ");
 }
 
-export function prTally(rows: readonly PrRow[]): string {
+export function prTally(rows: readonly PrRow[], open = false): string {
   const c = new Map<string, number>();
-  for (const r of rows) c.set(r.s.word, (c.get(r.s.word) ?? 0) + 1);
+  if (!open) for (const r of rows) c.set(r.s.word, (c.get(r.s.word) ?? 0) + 1);
   const n = rows.length;
   return [`${n} ${n === 1 ? "PR" : "PRs"}`, ...[...c].map(([w, k]) => (n === 1 ? "" : `${k} `) + w.toLowerCase())].join(" · ");
 }

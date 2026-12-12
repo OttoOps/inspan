@@ -299,6 +299,10 @@ function Worker({
   );
 }
 
+function samePill(chip: PrChip, pill: [MarkState, string] | null): boolean {
+  return pill?.[0] === "pr-review" ? chip.word === "open" || chip.word === "review" : pill?.[0] === "pr-green" && chip.word === "ready";
+}
+
 function execPill(t: Ticket): [MarkState, string] | null {
   const p = ticketPill(t, [], ticketState(t, []));
   return p[0] === "idle" || p[0] === "wait" ? null : p;
@@ -382,7 +386,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             {tag}
           </span>
         ) : null}
-        {chip ? <PrLink chip={chip} t={t} owner={label} withState onInspect={target ? (from) => open(from) : null} /> : null}
+        {chip ? <PrLink chip={chip} t={t} owner={label} withState={!samePill(chip, pill)} onInspect={target ? (from) => open(from) : null} /> : null}
       </div>
       <div className="ix-side">
         {route ? (
@@ -415,7 +419,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       </span>
       <div className="ix-2" data-wopen={wopen ? "" : undefined}>
         {d?.chip ? (
-          <span className="ix-chip" title={d.chipTip ?? undefined}>
+          <span className={d.chipHide === "all" ? "sr" : "ix-chip"} data-hide={d.chipHide ?? undefined} title={d.chipHide === "all" ? undefined : (d.chipTip ?? undefined)}>
             {d.chip}
           </span>
         ) : null}
@@ -495,6 +499,7 @@ function Group({
 }) {
   const id = useId();
   const tally = tixTally(g, by);
+  const shown = tixTally(g, by, open);
   const keys = open ? "" : groupKeys(g, ctx.now);
   const stall = g.stall !== null ? minsText(g.stall) : "";
   const q = g.quiet;
@@ -529,7 +534,7 @@ function Group({
           {keys ? <span className="ix-hd-keys">{keys}</span> : null}
         </span>
         <span className="ix-hd-r num">
-          {tally}
+          {shown}
           {stall ? <span className="ix-stall"> · Stalled {stall}</span> : null}
         </span>
       </button>
@@ -902,7 +907,8 @@ export function useIssuesSummary(): PaneSummary {
     if (!n) return { count, text: total ? "None match" : "None open", urgency: null };
     const needing = rows.filter((r) => r.cards.length).length;
     const blocked = rows.some((r) => r.st === "blocked" || r.st === "fail");
-    const text = `${n} open${needing ? ` · ${needing} ${needing === 1 ? "needs you" : "need you"}` : ""}`;
+    const failed = rows.filter((r) => r.st === "fail" && !r.cards.length).length;
+    const text = [needing ? `${needing} ${needing === 1 ? "needs you" : "need you"}` : "", failed ? `${failed} failed` : ""].filter(Boolean).join(" · ");
     return { count, text, urgency: blocked ? "blocker" : needing ? "gate" : null };
   }, [view]);
 }

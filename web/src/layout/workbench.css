@@ -144,11 +144,11 @@
 .pane[data-folded="width"] .pane-summary-text { display: none; }
 
 @container pane (max-width: 380px) {
-  .pane-summary-text { display: none; }
+  .pane:not([data-folded="height"]) .pane-summary-text { display: none; }
   .pane-title { font-size: 15.5px; }
 }
 @container pane (max-width: 260px) {
-  .pane:not([data-folded="width"]) .pane-signal-word { display: none; }
+  .pane:not([data-folded]) .pane-signal-word { display: none; }
   .pane-title .ico { display: none; }
 }
 

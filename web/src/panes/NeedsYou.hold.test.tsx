@@ -435,7 +435,8 @@ describe("Needs you live updates", () => {
       await emit(boardState({ rev: 2, cards: cards.slice(0, 4) }));
       expect(shownIds()).toEqual(["c1", "c2", "c3", "c4"]);
       expect(document.activeElement).toBe(all);
-      expect(all).toHaveTextContent("Show all 5");
+      expect(all).toHaveAccessibleName("Show all 5");
+      expect(all).toHaveTextContent(/^Show all$/);
     });
 
     it("keeps a shown draft tile past the bound as a stand-in with its draft when it resolves under a focused Show all", async () => {
@@ -449,7 +450,7 @@ describe("Needs you live updates", () => {
       await emit(boardState({ rev: 3, cards: [...cards.slice(0, 4), cards[5]!] }));
       expect(keys()).toEqual(["c1", "c2", "c3", "c4", expect.stringMatching(/^gone:c5 resolved.*ship it after the canary/)]);
       expect(document.activeElement).toBe(all);
-      expect(all).toHaveTextContent("Show all 6");
+      expect(all).toHaveAccessibleName("Show all 6");
     });
 
     it("keeps a focused Show fewer in place while held when the last tile past the bound resolves", async () => {

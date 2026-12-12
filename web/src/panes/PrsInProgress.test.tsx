@@ -85,8 +85,10 @@ describe("PRs in progress pane", () => {
   it("groups active pull requests by initiative in the Initiatives order", async () => {
     await mount({ tree: tree() });
     expect(groupIds()).toEqual(["repo:acme/widgets", "repo:acme/gizmo", "repo:acme/ledger"]);
-    expect(head("repo:acme/gizmo")).toHaveTextContent("1 PR · ci failing");
-    expect(head("repo:acme/widgets")).toHaveTextContent("2 PRs · 1 ready · 1 building");
+    expect(head("repo:acme/gizmo").querySelector(".pr-hd-r")).toHaveTextContent(/^1 PR$/);
+    expect(head("repo:acme/gizmo")).toHaveAccessibleName(/^acme\/gizmo, 1 PR · ci failing$/);
+    expect(head("repo:acme/widgets").querySelector(".pr-hd-r")).toHaveTextContent(/^2 PRs$/);
+    expect(head("repo:acme/widgets")).toHaveAccessibleName(/^acme\/widgets, 2 PRs · 1 ready · 1 building$/);
     expect(rowKeys(group("repo:acme/widgets"))).toEqual([url(81), "w:w-12c"]);
     const ready = group("repo:acme/widgets").querySelector<HTMLElement>(`[data-key="${url(81)}"]`)!;
     expect(within(ready).getByRole("link", { name: "Open PR #81" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/81");
@@ -97,7 +99,7 @@ describe("PRs in progress pane", () => {
     const wip = group("repo:acme/widgets").querySelector<HTMLElement>('[data-key="w:w-12c"]')!;
     expect(within(wip).getByText("WIP 3/3")).toBeInTheDocument();
     expect(within(wip).getByText("Building")).toBeInTheDocument();
-    expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
   });
 
   it("filters Active, Merged and All with live counts", async () => {
@@ -129,7 +131,7 @@ describe("PRs in progress pane", () => {
     expect(within(gated).getByRole("button", { name: "View the decision for PR #81 in Needs you" })).toHaveTextContent("View decision");
     expect(within(gated).queryByText("Merge gate")).toBeNull();
     expect(gated).not.toHaveTextContent("d4db97c");
-    expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active · 1 merge gate gate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^4 1 merge gate gate$/);
   });
 
   it("names another repository's pull request with its owner and repository beside the ticket", async () => {
@@ -181,11 +183,11 @@ describe("PRs in progress pane", () => {
     expect(within(document.querySelector<HTMLElement>(`[data-key="${url(82)}"]`)!).queryByRole("button", { name: /View the decision/ })).toBeNull();
   });
 
-  it("keeps the active total and gate in the summary while another filter is picked", async () => {
+  it("names the pick and keeps the gate in the summary while another filter is picked", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     const { user } = await mount({ tree: tree(), cards: [gate] });
     await user.click(screen.getByRole("button", { name: /^Merged,/ }));
-    expect(screen.getByTestId("summary")).toHaveTextContent("1 4 active · 1 merge gate gate");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 Merged · 1 merge gate gate$/);
   });
 
   it("keeps a www. host apart from its bare GitLab host", async () => {
@@ -263,14 +265,17 @@ describe("PRs in progress pane", () => {
     const { user } = await mount({ tree: tree() });
     await user.click(head("repo:acme/widgets"));
     await user.click(screen.getByRole("button", { name: /^Merged,/ }));
-    expect(screen.getByTestId("summary")).toHaveTextContent("1 4 active");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^1 Merged$/);
+    expect(screen.getByRole("button", { name: /^Merged,/ }).querySelector(".pr-seg-n")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Active,/ }).querySelector(".pr-seg-n")).toHaveTextContent(/^4$/);
+    expect(screen.getByRole("button", { name: /^All,/ }).querySelector(".pr-seg-n")).toHaveTextContent(/^5$/);
     await user.click(screen.getByRole("button", { name: "Switch tab" }));
     expect(document.querySelector(".pr-pane")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Switch tab" }));
     expect(screen.getByRole("button", { name: /^Merged,/ })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: /^Active,/ }));
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByTestId("summary")).toHaveTextContent("4 4 active");
+    expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
   });
 
   it("moves focus to the group header when a live update folds the focused row away", async () => {
@@ -350,7 +355,7 @@ describe("PRs in progress pane", () => {
       expect(within(row).getByText("widgets#604")).toBeInTheDocument();
       expect(within(row).queryByRole("button")).toBeNull();
       expect(row).not.toHaveAttribute("data-thread");
-      expect(screen.getByTestId("summary")).toHaveTextContent("1 1 active");
+      expect(screen.getByTestId("summary")).toHaveTextContent(/^1$/);
     });
 
     it("shows a standalone pull request with no issue or thread by its own title", async () => {

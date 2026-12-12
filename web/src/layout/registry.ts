@@ -8,6 +8,7 @@ export interface PaneSummary {
   text: string;
   urgency: Urgency | null;
   title?: string | undefined;
+  folded?: string | undefined;
 }
 
 export interface PaneConstraints {
