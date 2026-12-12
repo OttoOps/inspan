@@ -74,7 +74,25 @@ function move(base: ThemePalettes, file: ThemeFile, mode: Appearance, role: Role
   return null;
 }
 
+const FITS_MAX = 64;
+const fits = new Map<string, Fitted>();
+
 export function fit(input: ThemeFile, origins: Record<Appearance, Origin>): Fitted {
+  const { name, source, ...colors } = input;
+  const key = JSON.stringify([colors, origins]);
+  let found = fits.get(key);
+  if (found) fits.delete(key);
+  else found = search(input, origins);
+  fits.set(key, found);
+  if (fits.size > FITS_MAX) fits.delete(fits.keys().next().value!);
+  const copy = structuredClone(found);
+  if (!copy.ok) return copy;
+  const file: ThemeFile = { ...copy.file, name, source };
+  if (source === undefined) delete file.source;
+  return { ...copy, file };
+}
+
+function search(input: ThemeFile, origins: Record<Appearance, Origin>): Fitted {
   const base = themePalettes(bare(input));
   let file = input;
   const moved = new Set<string>();

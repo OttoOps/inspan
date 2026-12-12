@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BUILTIN_IDS, PRESET_FILES } from "../builtins";
 import { parseColor, toOklch, hueDistance } from "../color";
 import { checkTheme } from "../resolve";
-import { ID_PATTERN, type ThemeFile } from "../schema";
+import { ID_PATTERN, type ThemeFile, type ThemeSource } from "../schema";
 import { importTheme, type ImportOptions, type ImportResult } from "./index";
 
 const TIMEOUT = 20_000;
@@ -329,6 +329,18 @@ describe("ids and names", () => {
     expect(imported(dracula, { takenIds: ["dracula", "dracula-2"] }).id).toBe("dracula-3");
     const named = JSON.stringify({ name: "Dispatch", colors: { "editor.background": "#1b1b1b" } });
     expect(imported(named).id).toBe("dispatch-2");
+  }, TIMEOUT);
+
+  it("fits the same colors under each name and source it is given", () => {
+    const pack: ThemeSource = { kind: "openvsx", label: "Acme Night", pack: { extension: "acme.night", version: "1.2.0", palette: "Latte" } };
+    const first = imported(dracula, { name: "Latte", source: pack });
+    const again = imported(dracula, { name: "Mocha" });
+    expect(first.file).toMatchObject({ name: "Latte", source: pack });
+    expect(again.file).toMatchObject({ name: "Mocha", source: { kind: "vscode", label: "Dracula" } });
+    const colorsOf = ({ name: _name, source: _source, ...rest }: ThemeFile) => rest;
+    expect(colorsOf(again.file)).toEqual(colorsOf(first.file));
+    expect(again.notes).toEqual(first.notes);
+    expect(imported(dracula, { name: "Latte", source: pack })).toEqual(first);
   }, TIMEOUT);
 
   it("refuses an explicit id the library already holds", () => {
