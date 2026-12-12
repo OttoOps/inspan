@@ -2455,6 +2455,26 @@ test("discusses a worker card from the icon, More menu and row menu, keeps it op
   expect(posts[1]?.postDataJSON()).toMatchObject({ text: "merge" });
 });
 
+test("keeps focus on the title-bar new button after the pointer leaves", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone keeps the strip above the cards");
+  const cards = gateCards(2);
+  const first = boardState(cards);
+  const push = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await needs.locator('article[data-card="c0"] .nc-title').hover();
+  await push({ ...first, rev: 2, cards: [...cards, gateCards(3, 3)[2]!] });
+  const shown = needs.locator(".pane-bar").getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" });
+  await expect(shown).toBeVisible();
+  await shown.focus();
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(1500);
+  await expect(shown).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+});
+
 test("fits a held blocker and a card update in the strip of a 240 px Needs you pane", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone shows one pane at a time");
   const cards = gateCards(2);

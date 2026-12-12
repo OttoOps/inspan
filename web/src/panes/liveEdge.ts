@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from "react";
 
 const EDGE = 2;
 
@@ -152,7 +152,7 @@ export interface PaneHold<P extends HTMLElement, L extends HTMLElement> {
 
 const popup = (t: EventTarget | null) => t instanceof Element && !!t.closest(POPUP);
 
-export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean): PaneHold<P, L> {
+export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean, also?: RefObject<HTMLElement | null>): PaneHold<P, L> {
   const edge = useLiveEdge<L>();
   const node = useRef<P | null>(null);
   const [pointer, setPointer, leave] = useHover();
@@ -162,7 +162,10 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const end = useRef(-Infinity);
 
-  const inside = useCallback((t: EventTarget | null) => t instanceof Node && !!node.current?.contains(t), []);
+  const inside = useCallback(
+    (t: EventTarget | null) => t instanceof Node && (!!node.current?.contains(t) || !!also?.current?.contains(t)),
+    [also],
+  );
   const touch = useCallback(() => setTouchUntil(Date.now() + TOUCH_MS), []);
   const recheck = useCallback(() => {
     const a = document.activeElement;
