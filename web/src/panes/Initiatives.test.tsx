@@ -578,6 +578,54 @@ describe("Needs investigation", () => {
     expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 42h", "acme/widgets", "widgets#12"]]);
   });
 
+  it("does not take a stale status read, on a ticket or its open worker, for silence", async () => {
+    const stale = { since: minsAgo(30), error: "unavailable" };
+    await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(600), statusAt: minsAgo(600), statusStale: stale })] })();
+    expect(group()).toBeNull();
+    const tree = [
+      ticket(12, { lastProgressAt: minsAgo(42 * 60) }),
+      ticket(13, { lastProgressAt: minsAgo(500), statusStale: stale }),
+      ticket(14, { lastProgressAt: minsAgo(500), workers: [worker("w-14", { statusStale: stale })] }),
+      ticket(15, { lastProgressAt: minsAgo(500), workers: [worker("w-15", { done: true, statusStale: stale })] }),
+    ];
+    await mount({ tree })();
+    expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 8h", "acme/widgets", "widgets#12/#15"]]);
+  });
+
+  it("takes a ready that waits on checks, on a ticket or its open worker, as an expected wait", async () => {
+    const wait = { pr: "acme/widgets#81", head: "d4db97c", since: minsAgo(400) };
+    await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(600), readyWait: wait })] })();
+    expect(group()).toBeNull();
+    const tree = [
+      ticket(12, { lastProgressAt: minsAgo(42 * 60) }),
+      ticket(13, { lastProgressAt: minsAgo(500), readyWait: { ...wait, since: null } }),
+      ticket(14, { lastProgressAt: minsAgo(500), workers: [worker("w-14", { readyWait: wait })] }),
+    ];
+    await mount({ tree })();
+    expect(items()).toEqual([["silent:repo:acme/widgets", "Silent 42h", "acme/widgets", "widgets#12"]]);
+  });
+
+  it("lists a busy stall the watcher raised, timed from its start, but not an agent's report or a wait on an answer", async () => {
+    const tree = [
+      ticket(12, { status: "running", lastProgressAt: minsAgo(300) }),
+      ticket(13, { lastProgressAt: minsAgo(600) }),
+      ticket(14, { lastProgressAt: minsAgo(600) }),
+    ];
+    const cards = [
+      card({ id: "s12", kind: "report", text: "widgets#12 has been busy but sent nothing for 240 min", ticket: "th-12", label: "widgets#12", at: minsAgo(60), watch: { cause: "busyStall", since: minsAgo(300) } }),
+      card({ id: "r13", kind: "report", text: "Progress: 3 of 5 merged", ticket: "th-13", label: "widgets#13", at: minsAgo(600) }),
+      card({ id: "a14", kind: "report", text: "widgets#14 is waiting on an answer", ticket: "th-14", label: "widgets#14", at: minsAgo(500), watch: { cause: "awaitingAnswer", since: minsAgo(550) } }),
+      card({ id: "s15", kind: "report", text: "widgets#15 has been busy", ticket: "th-15", label: "widgets#15", resolved: minsAgo(5), watch: { cause: "busyStall", since: minsAgo(300) } }),
+    ];
+    await mount({ tree: [...tree, ticket(15, { status: "running" })], cards })();
+    expect(items()).toEqual([["stalled:th-12", "Stalled · 5h", "acme/widgets", "widgets#12"]]);
+    expect(within(group()!).getByText("Stalled · 5h")).toHaveAttribute("title", "Busy with nothing sent for 5h");
+    expect(within(group()!).getByText("Stalled · 5h")).toHaveClass("a-stall");
+    expect(screen.getByRole("button", { name: "Open the ask on widgets#12" })).toBeInTheDocument();
+    await act(async () => void screen.getByRole("button", { name: "Inspect widgets#12 in acme/widgets" }).click());
+    expect(document.querySelector('[data-inv="stalled:th-12"]')).toHaveAttribute("data-inspected", "true");
+  });
+
   it("does not judge silence while T3 is disconnected, and says so", async () => {
     const base = boardState();
     await mount({ tree: [ticket(12, { lastProgressAt: minsAgo(600) })], service: { ...base.service, t3: { connected: false, lastError: "refused" } } })();

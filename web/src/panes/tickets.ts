@@ -32,6 +32,17 @@ export interface LastMessage {
   dismissed?: boolean;
 }
 
+export interface StatusStale {
+  since: string;
+  error: string;
+}
+
+export interface ReadyWait {
+  pr: string;
+  head: string;
+  since: string | null;
+}
+
 export interface TreeWorker {
   thread?: string | null;
   link?: string | null;
@@ -50,6 +61,9 @@ export interface TreeWorker {
   step?: Step | null;
   upAt?: string | null;
   lastUp?: string | null;
+  statusAt?: string | null;
+  statusStale?: StatusStale | null;
+  readyWait?: ReadyWait | null;
 }
 
 export interface Ticket extends TreeWorker {
