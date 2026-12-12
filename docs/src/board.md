@@ -107,7 +107,8 @@ below the answers then scroll within Needs you, and the answers keep their
 room. Initiatives gives up room next, down to 96 px. At 1280 by 800 and
 larger, every pane's first row and the target and answers of every ask on
 the first row of tiles show without resizing; when a tile carries a question
-thread, the rest of that tile row may need a scroll. To make that room, a pane puts its own controls in its title bar
+thread, or long titles in a wider system font make the rows taller, the
+rest of that tile row may need a scroll. To make that room, a pane puts its own controls in its title bar
 when the bar has space for them: the Needs you line for held cards, the
 Initiative, State and Repo buttons, and the Active, Merged and All buttons.
 In a narrow pane they stay in a line above the list. They move only when the
