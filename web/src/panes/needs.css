@@ -306,8 +306,8 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .nc-decide.k-report h3 { color: var(--fg-3); }
 .nc-dlg-ask { margin: 0; font-size: 15.5px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
 .nc-dlg-opts { display: grid; gap: 6px; }
-.nc-dlg-opt { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: var(--sp-md); align-items: center; }
-.nc-dlg-opt .nc-btn { height: auto; min-height: 32px; justify-content: center; white-space: normal; text-align: center; }
+.nc-dlg-opt { display: grid; grid-template-columns: fit-content(50%) minmax(0, 1fr); gap: var(--sp-md); align-items: center; }
+.nc-dlg-opt .nc-btn { height: auto; min-height: 32px; min-width: 120px; justify-content: center; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .nc-dlg-why { color: var(--fg-2); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .nc-dlg-here { margin: 0; font: 12.5px/1.4 var(--mono); overflow-wrap: anywhere; }
 .nc-md { display: grid; gap: 10px; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }

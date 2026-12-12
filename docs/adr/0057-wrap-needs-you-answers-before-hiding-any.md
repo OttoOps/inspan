@@ -54,9 +54,11 @@ apply. The answers may take four rows of one-line answers, or one answer cut
 at five lines and a row beside it, whichever is taller. In Stacked Dispatch
 the whole band, the age and `⋯` included, is also no taller than leaves the
 tile's row inside the most height Needs you can take, which the fit publishes
-on the pane as `data-room`. Only a set taller than that moves the rest behind
-`+N`, whose menu lists each in full; the number keys open the menu on a
-hidden answer as before. **Preview run** moves into `⋯` when it,
+on the pane as `data-room`; a maximized or folded pane clears it, and a tile
+refits whenever its row changes height. Only a set taller than that moves the
+rest behind `+N`, whose menu lists each in full; the number keys open the menu
+on a hidden answer as before. The first answer always stays on the tile, as
+the fit keeps the first row whole when even that is taller than the room. **Preview run** moves into `⋯` when it,
 the age and `⋯` leave no room for a short answer beside them, as before.
 
 This ADR amends ADR 0037's one-row band. Tiles in a row still start their

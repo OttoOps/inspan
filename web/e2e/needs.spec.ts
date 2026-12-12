@@ -253,6 +253,23 @@ test("shows the whole of a valid 60-character answer cut short in a 260 px dock,
   await expect.poll(() => posts.map((p) => p.postDataJSON().text), { timeout: 8000 }).toEqual([wide[0]]);
 });
 
+test("lists a valid 60-character answer whole beside its consequence in the full message", async ({ page }) => {
+  await serveWide(page);
+  await slot(page, 360);
+  await card(page, "c0").getByRole("button", { name: "More for c0 widgets#10" }).click();
+  await page.getByRole("menuitem", { name: "Full message for c0 widgets#10" }).click();
+  const opts = page.getByRole("dialog", { name: "widgets#10" }).locator(".nc-dlg-opt");
+  await expect(opts).toHaveCount(2);
+  for (const [i, w] of wide.entries()) {
+    const opt = opts.nth(i);
+    await expect(opt.getByRole("button", { name: `${w}, reply to c0 widgets#10` })).toBeVisible();
+    expect(await opt.locator(".nc-btn").evaluate((el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    const why = await opt.locator(".nc-dlg-why").boundingBox();
+    expect(why!.width).toBeGreaterThan(60);
+    await expect(opt.locator(".nc-dlg-why")).toContainText(i ? "the worker deploys West" : "the worker deploys East");
+  }
+});
+
 test("opens the full message for a card", async ({ page }) => {
   await page.route(/\/api\/msg\/m0$/, (route) => route.fulfill({ status: 200, json: { body: "The whole ask, word for word.", from: "worker-0" } }));
   await page.route(/\/api\/cards\/c0\/context$/, (route) => route.fulfill({ status: 200, json: { thread: "worker-0", message: "Last thing the thread said." } }));
@@ -823,6 +840,50 @@ test.describe("complete reply options", () => {
       expectApart(await faces(card(page, "c0")));
     });
   }
+
+  const onCall = Array.from({ length: 4 }, (_, i) => `Deploy East and notify on-call ${i + 1}`);
+  const needsBody = (page: Page) => page.locator('[data-pane="needs"] .pane-body');
+  const insidePane = async (page: Page) => {
+    const [b, t] = await Promise.all([needsBody(page).boundingBox(), page.locator('[data-pane="needs"] article.nc').evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().bottom)))]);
+    return t <= b!.y + b!.height + 1;
+  };
+
+  test("refits a tile at 1280 by 800 when a question arrives below its answers", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses the desktop Dispatch layout");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cards = gateCards(3);
+    cards[0] = { ...cards[0]!, options: [...onCall] };
+    const state = boardState(cards);
+    await serveBoard(page, state);
+    const push = await liveStream(page, state);
+    await page.goto("./");
+    await expect(card(page, "c0").locator(".nc-answer").first()).toBeVisible();
+    await expect.poll(() => insidePane(page)).toBe(true);
+    const ask = { id: "a1", text: "Which on-call rota?", at: "2026-12-01T10:20:00Z", atLocal: "2026-12-01 03:20" };
+    await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [ask] }, cards[1], cards[2]] });
+    await letGo(page);
+    await expect(card(page, "c0").getByText("Which on-call rota?")).toBeVisible();
+    await expect.poll(() => insidePane(page)).toBe(true);
+  });
+
+  test("shows every answer in a maximized Needs you, and fits again on Restore", async ({ page, isMobile }) => {
+    test.skip(isMobile, "uses the desktop Dispatch layout");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const cards = gateCards(3);
+    cards[0] = { ...cards[0]!, options: [...onCall] };
+    await serveCards(page, cards);
+    const plus = card(page, "c0").locator(".nc-plus");
+    await expect(plus).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "Maximize Needs you" }).click();
+    await page.mouse.move(0, 0);
+    await expect(plus).toBeHidden();
+    await expectWhole(card(page, "c0"), onCall);
+    await page.getByRole("button", { name: "Restore Needs you" }).click();
+    await page.mouse.move(0, 0);
+    await expect(plus).toBeVisible();
+    await expect.poll(() => insidePane(page)).toBe(true);
+  });
 
   test("numbers the duplicate answers for the keyboard and sends the exact text", async ({ page, isMobile }) => {
     test.skip(isMobile, "uses a desktop keyboard");
