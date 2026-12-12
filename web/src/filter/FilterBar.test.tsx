@@ -105,11 +105,17 @@ describe("FilterBar", () => {
 
   it("clears every filter with Clear filters", async () => {
     const { user } = await mount();
-    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Clear filters/ })).toBeNull();
     await user.type(search(), "gizmo");
     await settle();
     expect(count()).toBe("1");
-    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("button", { name: /^Clear filters/ })).toHaveAccessibleName("Clear filters: Search on");
+    await user.click(screen.getByRole("button", { name: "Card kind filter" }));
+    await user.click(within(screen.getByRole("group", { name: "Card kind filter" })).getByRole("checkbox", { name: "blocker" }));
+    const clear = screen.getByRole("button", { name: /^Clear filters/ });
+    expect(clear).toHaveAccessibleName("Clear filters: Card kind and Search on");
+    expect(clear).toHaveTextContent("Clear filters 2");
+    await user.click(clear);
     expect(count()).toBe("2");
     expect(search()).toHaveValue("");
     expect(search()).toHaveFocus();

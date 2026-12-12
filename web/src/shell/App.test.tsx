@@ -62,7 +62,7 @@ describe("App shell", () => {
     await act(async () => sources.last().emit("state", boardState()));
     expect(screen.getByText("All clear. Nothing is waiting on you.")).toBeInTheDocument();
     expect(screen.getByText("Live")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /execution slots used/ })).toHaveTextContent("1/4 active (3 free) · 1/2 open · 1 worker running");
+    expect(screen.getByRole("button", { name: /^Capacity:/ })).toHaveTextContent("1/4 execution slots · 1 worker running");
   });
 
   it("renders waiting cards with their human headline", async () => {
@@ -98,7 +98,7 @@ describe("App shell", () => {
     expect(screen.getByText("pairing session required")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Settings" })).not.toBeInTheDocument();
     expect(screen.queryByText("Merge PR #81 at d4db97c? Checks are green.")).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /execution slots used/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Capacity:/ })).not.toBeInTheDocument();
   });
 
   it("switches the theme from the top bar, which has no density or layout button", async () => {

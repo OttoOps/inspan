@@ -578,6 +578,11 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     closeInspector(false);
     goToCard(null);
   }, [closeInspector, goToCard]);
+  const onQueue = useCallback(() => {
+    if (view !== "queue") return goView("queue", true);
+    requestAnimationFrame(() => landIn(view));
+    return true;
+  }, [view, goView]);
   const inspect = inspector.inspect;
   useRowNav(useCallback((id: string, from: HTMLElement) => inspect({ kind: "card", key: id }, from), [inspect]));
 
@@ -632,7 +637,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
         >
           <ViewTabs view={view} onPick={goView} />
         </TopBar>
-        <Telemetry onNeedsJump={onNeedsJump}>
+        <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
           <FilterBar />
         </Telemetry>
         <main className="main" id={`view-${view}`} role="tabpanel" aria-labelledby={`vtab-${view}`} aria-busy={paneOffline ? "true" : undefined}>

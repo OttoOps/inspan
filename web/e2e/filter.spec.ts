@@ -88,7 +88,7 @@ test("/ focuses the search and a facet narrows the cards", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(pop).toBeHidden();
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
-  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: /^Clear filters/ }).click();
   await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
 });
 
@@ -157,7 +157,7 @@ for (const [theme, layout] of [["dark", "dispatch"], ["light", "dispatch"], ["da
     const checks = [
       page.getByRole("button", { name: /^Context:/ }),
       page.getByRole("button", { name: "Card kind filter" }),
-      page.getByRole("button", { name: "Clear filters" }),
+      page.getByRole("button", { name: /^Clear filters/ }),
       search(page),
       miss,
       opt,

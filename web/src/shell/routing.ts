@@ -158,3 +158,11 @@ export function memberFacts(r: Routing, m: RouteMember): { line: string; why: st
   }
   return { line: bits.filter(Boolean).join(" · "), why: why.join(". ") };
 }
+
+export function routeHealth(r: Routing): string {
+  const where = r.mode === "pool" ? `Pool ${r.pool ?? "unnamed"}` : "No pool";
+  if (!r.members.length) return `${where}: routing unknown${r.error ? `, ${r.error}` : ""}`;
+  const counts = new Map<string, number>();
+  for (const m of r.members) counts.set(statusWord(m.status), (counts.get(statusWord(m.status)) ?? 0) + 1);
+  return `${where}: ${[...counts].map(([word, n]) => `${n} ${word}`).join(", ")}`;
+}

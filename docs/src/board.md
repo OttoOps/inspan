@@ -31,9 +31,8 @@ remembers the last view in its address and in this browser. Below 1440 px the
 last two tabs read Queue and Activity, and at 1149 px and below the tabs move
 to their own row under the bar.
 
-Under the bar, one telemetry line shows the connection, the ticket count
-(click it for Queue & Graph), the pull
-requests merged on open tickets, where the next ticket launch goes, as
+Under the bar, one telemetry line shows the connection, the capacity
+summary, what waits, where the next ticket launch goes, as
 [Launch routing](#launch-routing) describes, and the
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
 
@@ -46,32 +45,50 @@ counts and the section counts dim so stale numbers do not read as live. The
 board reconnects with growing waits, and at once when the browser comes back
 online or the tab becomes visible again.
 
-The slot count shows both budgets and reads like "3/4 active (1 free) ·
-5/8 open · 2 workers running":
+The capacity summary reads like "3/4 execution slots · 2 workers running".
+Below 641 px it shortens to "3/4 slots · 2 running".
 
-- **active** is the [execution slots](config.md#execution-slots) in use out
-  of `maxActiveWork`, with the free ones. A ticket takes one per unpaused
-  worker, launching workers included, and at least one. A launch still
-  waiting to join takes one, and a paused ticket or an epic watcher takes
-  none.
-- **open** is the tickets open on the board out of the
-  [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`, launches still
-  waiting to join included and epic watchers left out.
+- **execution slots** is the [execution slots](config.md#execution-slots)
+  in use out of `maxActiveWork`. A ticket takes one per unpaused worker,
+  launching workers included, and at least one. A launch still waiting to
+  join takes one, and a paused ticket or an epic watcher takes none.
 - **workers running** counts the running workers under open tickets.
 
-Both counts come from `capacity` in `/api/state`. When either budget is full,
-the dot turns to a warning ring and its label names the full cap. The flow
-then holds its next pick, and at the ticket cap new launches are refused too.
-The label also carries the flow's `maxTickets` when a flow queue is set.
+Click the summary, or press Enter or Space on it, for its details:
 
-With a flow queue on, a waiting count follows, such as "Waiting: 0 person ·
-6 dep · 0 slot". **person** is the open board cards that wait on you, flow
-launch offers included. **dep** is the flow queue's issues held by other
-work: an open or unresolved blocker, a blocker list GitHub cut short,
-`blocked: external`, a stacked pull request or a file conflict. It is not
-every unstarted issue in the dependency graph. **slot** is the ready flow
-queue issues minus the open flow launch offers, never below zero. Its
-tooltip says the same.
+- the execution slots used and free,
+- the [ticket cap](config.md#the-ticket-cap), `maxTicketsTotal`: the
+  tickets open on the board, launches still waiting to join included and
+  epic watchers left out, and the free ones,
+- the workers running,
+- the flow's `maxTickets`, the most unpaused flow tickets, when a flow queue
+  is set,
+- the open epic watchers, which use neither budget,
+- every wait cause, zeros included, and "flow waits unknown" while the flow
+  queue has not loaded,
+- the pull requests merged on open tickets,
+- the health of the launch pool, counted by member state,
+- a link to Queue, which moves focus into the Queue view.
+
+Escape, a click elsewhere, moving focus out or opening Launch routing closes
+them. The button's name is its visible text, and its description spells the
+counts out in words.
+
+Both counts come from `capacity` in `/api/state`. Full limits show while
+the details are closed. A full execution budget reads "4/4 execution slots
+full", a full ticket cap adds "ticket cap full", and the dot turns to a
+warning ring, which stays as a grey ring while offline. With flow launching
+on, the flow then holds its next pick, and at the ticket cap new launches are
+refused too.
+
+A waiting count follows when something waits, such as "Waiting: 2 person ·
+6 dep". It shows only the causes with a count above zero. **person** is the
+open board cards that wait on you, flow launch offers included. With a flow
+queue on, **dep** is the flow queue's issues held by other work: an open or
+unresolved blocker, a blocker list GitHub cut short, `blocked: external`, a
+stacked pull request or a file conflict. It is not every unstarted issue in
+the dependency graph. **slot** is the ready flow queue issues minus the open
+flow launch offers, never below zero. Its tooltip says the same.
 
 Dispatch's four panes fill the window, and each pane scrolls its own list.
 Their arrangement comes from a preset, as
@@ -1870,7 +1887,9 @@ others as it happens.
 
 The **Context** menu at the start of the filter bar switches between them.
 Picking one applies its filter. **All** clears every filter, and so do **Clear
-filters** and the "N hidden" button. The same menu edits contexts:
+filters** and the "N hidden" button. While any filter is on, Clear filters
+shows how many are on, and its name lists them, such as "Clear filters:
+Status and Search on". The same menu edits contexts:
 
 - **Save filter as a new context** names the filter you have on.
 - **Save filter to** a context replaces its filter with the one you have on. A

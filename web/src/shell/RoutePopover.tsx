@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 import { Icon } from "../layout/icons";
 import { useRevealRouting } from "../panes/routingReveal";
-import { useOutside } from "./popover";
+import { useOutside, useStripExclusive } from "./popover";
 import { memberFacts, routeHead, reserveNote, routeName, routeSummary, statusTip, type Routing } from "./routing";
 
 export const QUEUE_HREF = "#queue";
 
 const EDGE = 12;
+const MIN_ROOM = 160;
 
-function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
+export function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
   const refit = useRef<() => void>(() => {});
   useLayoutEffect(() => refit.current());
   useLayoutEffect(() => {
@@ -16,10 +17,16 @@ function useKeepInView(pop: RefObject<HTMLDivElement | null>): void {
     if (!el) return;
     const fit = () => {
       el.style.setProperty("--shift", "0px");
-      const over = el.getBoundingClientRect().right - (document.documentElement.clientWidth - EDGE);
+      el.style.setProperty("--lift", "0px");
+      const box = el.getBoundingClientRect();
+      const over = box.right - (document.documentElement.clientWidth - EDGE);
       if (over > 0) el.style.setProperty("--shift", `${Math.ceil(over)}px`);
-      const room = window.innerHeight - el.getBoundingClientRect().top - EDGE;
-      el.style.setProperty("--room", `${Math.max(0, Math.floor(room))}px`);
+      const below = window.innerHeight - box.top - EDGE;
+      const want = Math.min(el.scrollHeight, MIN_ROOM, window.innerHeight - 2 * EDGE);
+      const anchor = el.parentElement?.querySelector("button")?.getBoundingClientRect().bottom ?? 0;
+      const lift = Math.max(0, Math.min(want - below, box.top - Math.max(EDGE, anchor + 4)));
+      if (lift > 0) el.style.setProperty("--lift", `${Math.ceil(lift)}px`);
+      el.style.setProperty("--room", `${Math.max(0, Math.floor(below + lift))}px`);
     };
     refit.current = fit;
     fit();
@@ -93,6 +100,7 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
   }, []);
 
   useOutside(open, wrap, () => close(false));
+  useStripExclusive(open, () => close(!!wrap.current?.contains(document.activeElement)));
 
   useEffect(() => {
     if (!open) return;

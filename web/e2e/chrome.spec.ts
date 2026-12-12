@@ -221,12 +221,56 @@ test("the update and skills popovers sit over the strip and panes", async ({ pag
   await onTop(page, drift);
 });
 
-test("the slot link reads both budgets and rings at a full cap", async ({ page, isMobile }) => {
+test("the capacity line names both budgets and opens its details from the keyboard", async ({ page, isMobile }) => {
+  const pool = "organizationManagedCodingAssistantFallbackPoolWithAVeryLongName";
+  await open(page, {}, state({ ...ROUTING, pool }));
+  const cap = page.getByRole("button", { name: /^Capacity:/ });
+  await expect(cap).toHaveAccessibleName(isMobile ? /^Capacity: 3\/4\s+slots · 3\s+running · ticket cap full$/ : "Capacity: 3/4 execution slots · 3 workers running · ticket cap full");
+  await expect(cap).toHaveAccessibleDescription("Capacity: 3 of 4 execution slots used, 3 workers running, ticket cap full at 2 of 2 open tickets");
+  await expect(cap.locator(".dot")).toHaveAttribute("data-tone", "warn");
+  expect(await cap.locator(".dot").evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("2px");
+  await expect(cap.locator(".t-full")).toBeVisible();
+  await expect(page.getByRole("group", { name: "Waiting: 2 on a person" })).toBeVisible();
+  await expect(page.locator(".tele")).not.toContainText("merged");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await cap.focus();
+  await page.keyboard.press("Enter");
+  const details = page.getByRole("group", { name: "Capacity details" });
+  await expect(details).toBeVisible();
+  await expect(cap).toHaveAttribute("aria-expanded", "true");
+  await expect(details.locator(".cap-row", { hasText: "Ticket cap" })).toHaveText(/2 of 2 open tickets, 0 free/);
+  await expect(details.locator(".cap-row", { hasText: "Launch pool" })).toHaveText(/1 ready, 1 limited, 1 at reserve, 1 disabled/);
+  const b = await box(details);
+  const vw = page.viewportSize()!.width;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(vw);
+  expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const t of [details.locator("dt").first(), details.locator("dd").first(), details.locator(".cap-row[data-full] dd"), details.locator(".why"), details.locator(".pop-link")]) {
+    expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+  }
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
+  await expect(cap).toBeFocused();
+
+  await page.setViewportSize({ width: vw, height: 320 });
+  await cap.click();
+  await expect(details).toBeVisible();
+  const short = await box(details);
+  expect(short.y).toBeGreaterThanOrEqual(0);
+  expect(short.y + short.height).toBeLessThanOrEqual(320);
+  expect(short.height).toBeGreaterThanOrEqual(80);
+  expect(short.y).toBeGreaterThanOrEqual((await box(cap)).y + (await box(cap)).height);
+  await cap.click();
+  await expect(details).toBeHidden();
+});
+
+test("Open Queue moves focus into the Queue view", async ({ page }) => {
   await open(page);
-  const slots = page.getByRole("link", { name: /execution slots used/ });
-  await expect(slots).toHaveAttribute("aria-label", /at the ticket cap/);
-  await expect(slots.locator(".dot")).toHaveAttribute("data-tone", "warn");
-  await expect(slots).toHaveText(isMobile ? "3/4 active · 2/2 open · 3 running" : "3/4 active (1 free) · 2/2 open · 3 workers running", { useInnerText: true });
+  await page.getByRole("button", { name: /^Capacity:/ }).click();
+  await page.getByRole("group", { name: "Capacity details" }).getByRole("link", { name: "Open Queue" }).press("Enter");
+  await expect(page.getByRole("tab", { name: /^Queue/ })).toHaveAttribute("aria-selected", "true");
+  expect(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement?.closest("main"))).toBe(true);
 });
 
 const THEMES = ["dark", "light"] as const;
@@ -237,6 +281,7 @@ for (const theme of THEMES) {
     const texts = [
       page.locator(".conn-short"),
       page.locator(".t-slots .num"),
+      page.locator(".t-full"),
       page.locator(".route-label"),
       page.locator(".t-wait b").first(),
       page.locator(".stale"),

@@ -13,7 +13,7 @@ import { describeSpec } from "./contexts";
 import { editedOf, type FilterController } from "./controller";
 import { useBoardFilter, useFilterController, useFilterState, useHiddenCards } from "./FilterProvider";
 import { gitlabRepos, lookupOf, reposOf, type Lookup } from "./lookup";
-import { CARD_KINDS, filtering, knownPlaces, PHASES, placeHit, projectValues, type FacetKey, type Known, type ProjectValue } from "./match";
+import { CARD_KINDS, filtering, knownPlaces, type Filter, PHASES, placeHit, projectValues, type FacetKey, type Known, type ProjectValue } from "./match";
 import "./filter.css";
 
 const FACETS: readonly { key: FacetKey; name: string }[] = [
@@ -23,6 +23,12 @@ const FACETS: readonly { key: FacetKey; name: string }[] = [
 ];
 
 type Popover = FacetKey | "ctx" | null;
+
+function activeNames(f: Filter): string[] {
+  return [...FACETS.filter((x) => f[x.key].size > 0).map((x) => x.name), ...(f.q.trim() ? ["Search"] : [])];
+}
+
+const andList = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 function valuesOf(key: FacetKey, known: Known, picked: ReadonlySet<string>): ProjectValue[] {
   if (key === "projects") return projectValues(known, picked);
@@ -369,6 +375,7 @@ export function FilterBar() {
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const on = filtering(s.filter);
+  const names = activeNames(s.filter);
 
   const setOpen = (next: Popover, focusButton = false) => {
     const was = open;
@@ -430,8 +437,14 @@ export function FilterBar() {
         ))}
       </span>
       {on ? (
-        <button type="button" className="fb-btn fb-quiet fb-clear" onClick={clearAll}>
-          Clear filters
+        <button
+          type="button"
+          className="fb-btn fb-quiet fb-clear"
+          aria-label={`Clear filters: ${andList(names)} on`}
+          title={`${andList(names)} on`}
+          onClick={clearAll}
+        >
+          Clear filters <span className="fb-n num">{names.length}</span>
         </button>
       ) : null}
       {n ? (

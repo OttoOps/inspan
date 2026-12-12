@@ -14,6 +14,23 @@ export function useOutside(open: boolean, inside: RefObject<HTMLElement | null>,
   }, [open, inside]);
 }
 
+const STRIP_POP = "inspan:strip-pop";
+
+export function useStripExclusive(open: boolean, onOther: () => void): void {
+  const latest = useRef(onOther);
+  latest.current = onOther;
+  const token = useRef({});
+  useEffect(() => {
+    if (!open) return;
+    document.dispatchEvent(new CustomEvent(STRIP_POP, { detail: token.current }));
+    const other = (e: Event) => {
+      if ((e as CustomEvent).detail !== token.current) latest.current();
+    };
+    document.addEventListener(STRIP_POP, other);
+    return () => document.removeEventListener(STRIP_POP, other);
+  }, [open]);
+}
+
 export function escapeCloses(close: () => void) {
   return (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
