@@ -56,7 +56,6 @@ import "./issues.css";
 const BY_KEY = "t3board.tixBy";
 const BY_WORD: Record<TixBy, string> = { initiative: "Initiative", state: "State", repo: "Repo" };
 const SHORT_DOCK = 260;
-const NEW_ROOM = 72;
 
 interface Hold {
   open: boolean;
@@ -604,7 +603,7 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
-  const slot = usePaneSlot(pane, NEW_ROOM);
+  const slot = usePaneSlot(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
