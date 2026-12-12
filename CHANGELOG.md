@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.74.0](https://github.com/OttoOps/inspan/compare/v0.73.0...v0.74.0) - 2026-12-12
+
+### Added
+
+- *(web)* fit Needs you tiles to pending asks
+
 ## [0.73.0](https://github.com/OttoOps/inspan/compare/v0.72.1...v0.73.0) - 2026-12-12
 
 ### Added
