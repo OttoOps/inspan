@@ -287,9 +287,9 @@ export function useInitiativesSummary(): PaneSummary {
     const count = shown.filter.count(active.length, total);
     const blocked = active.filter((x) => x.mark === "fail").length;
     const needing = active.filter((x) => x.mark === "fail" || x.mark === "need").length;
-    const look = shown.inv.length ? ` · ${shown.inv.length} to investigate` : "";
-    if (!active.length) return { count, text: (total ? "None match" : "None active") + look, urgency: null };
-    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}${look}`, urgency: blocked ? "blocker" : "gate" };
-    return { count, text: `${active.length} active${look}`, urgency: null };
+    const folded = shown.inv.length ? `${shown.inv.length} to investigate` : undefined;
+    if (!active.length) return { count, text: total ? "None match" : "None active", urgency: null, folded };
+    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate", folded };
+    return { count, text: "", urgency: null, folded };
   }, [shown]);
 }

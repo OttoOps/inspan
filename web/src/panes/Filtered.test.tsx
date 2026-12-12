@@ -14,7 +14,7 @@ import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
 
 function Summary({ id, use }: { id: string; use: () => PaneSummary }) {
   const s = use();
-  return <p data-testid={`sum-${id}`}>{`${s.count ?? "-"} ${s.text}`}</p>;
+  return <p data-testid={`sum-${id}`}>{`${s.count ?? "-"}${s.text ? ` ${s.text}` : ""}`}</p>;
 }
 
 const PANES = [
@@ -76,8 +76,8 @@ describe("panes under the board filter", () => {
     await mount();
     expect(sum("needs")).toBe("2 1 blocker");
     expect(sum("initiatives")).toBe("2 2 need you");
-    expect(sum("issues")).toBe("3 3 open · 2 need you");
-    expect(sum("prs")).toBe("2 2 active");
+    expect(sum("issues")).toBe("3 2 need you");
+    expect(sum("prs")).toBe("2");
   });
 
   it("says the search ran in a pane that had nothing to show", async () => {
@@ -92,14 +92,14 @@ describe("panes under the board filter", () => {
     const merged = pr(70, { state: "merged", verdict: "merged", url: "https://github.com/acme/widgets/pull/70" });
     const { find } = await mount({ tree: [ticket(14, { title: "Merged pane port", workers: [worker("w-14", { done: true, pr: merged })] })] });
     await find("#70");
-    expect(within(pane("prs")).getByText("No active pull requests match the filter. Merged has 1 that does.")).toBeInTheDocument();
+    expect(within(pane("prs")).getByText("No active pull requests match the filter, but a merged one does.")).toBeInTheDocument();
   });
 
   it("says when only a merged pull request matches the search", async () => {
     const merged = pr(70, { state: "merged", verdict: "merged", url: "https://github.com/acme/widgets/pull/70" });
     const { find } = await mount({ tree: [...tree(), ticket(14, { title: "Merged pane port", workers: [worker("w-14", { done: true, pr: merged })] })] });
     await find("#70");
-    expect(within(pane("prs")).getByText("No active pull requests match the filter. Merged has 1 that does.")).toBeInTheDocument();
+    expect(within(pane("prs")).getByText("No active pull requests match the filter, but a merged one does.")).toBeInTheDocument();
     expect(within(pane("prs")).queryByText("Recently merged")).toBeNull();
   });
 
@@ -146,8 +146,8 @@ describe("panes under the board filter", () => {
     await find("gizmo");
     expect(sum("needs")).toBe("1/2 1 blocker");
     expect(sum("initiatives")).toBe("1/2 1 needs you");
-    expect(sum("issues")).toBe("1/3 1 open · 1 needs you");
-    expect(sum("prs")).toBe("1/2 1 active");
+    expect(sum("issues")).toBe("1/3 1 needs you");
+    expect(sum("prs")).toBe("1/2");
     expect(within(pane("needs")).getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c2"]);
     expect([...pane("initiatives").querySelectorAll<HTMLElement>("tr[data-init]")].map((r) => r.dataset.init)).toEqual(["repo:acme/gizmo"]);
     expect([...pane("issues").querySelectorAll<HTMLElement>(".ix-row")].map((r) => r.dataset.key)).toEqual(["th-30"]);
@@ -185,10 +185,10 @@ describe("panes under the board filter", () => {
     await user.click(screen.getByRole("button", { name: "Card kind filter" }));
     await user.click(screen.getByRole("checkbox", { name: "gate" }));
     expect(sum("needs")).toBe("1/2 Waiting");
-    expect(sum("issues")).toBe("3/3 3 open · 2 need you");
+    expect(sum("issues")).toBe("3/3 2 need you");
     await user.click(screen.getByRole("button", { name: "Status filter" }));
     await user.click(screen.getByRole("checkbox", { name: "blocked" }));
-    expect(sum("issues")).toBe("1/3 1 open · 1 needs you");
+    expect(sum("issues")).toBe("1/3 1 needs you");
     expect(sum("needs")).toBe("0/2 None match");
   });
 });

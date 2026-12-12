@@ -1600,8 +1600,8 @@ export function NeedsYou() {
           </p>
         )}
         {allOn.current ? (
-          <button ref={allBtn} type="button" className="nc-btn nc-quiet nc-all" aria-expanded={whole} aria-controls={listId} aria-disabled={canFold ? undefined : true} data-hidden={JSON.stringify(hidden)} onClick={canFold ? toggleAll : undefined}>
-            {whole ? "Show fewer" : `Show all ${slots.length}`}
+          <button ref={allBtn} type="button" className="nc-btn nc-quiet nc-all" aria-label={whole ? undefined : `Show all ${slots.length}`} aria-expanded={whole} aria-controls={listId} aria-disabled={canFold ? undefined : true} data-hidden={JSON.stringify(hidden)} onClick={canFold ? toggleAll : undefined}>
+            {whole ? "Show fewer" : "Show all"}
           </button>
         ) : null}
         {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}

@@ -116,9 +116,14 @@ test.describe("desktop", () => {
   test("groups issues three ways and expands or folds the groups", async ({ page }) => {
     await open(page);
     const ix = pane(page, "issues");
-    await expect(ix.locator(".pane-bar")).toContainText("6 open · 2 need you");
+    await expect(ix.locator(".pane-count")).toHaveText("6");
+    await expect(ix.locator(".pane-summary")).toContainText("2 need you");
+    await expect(ix.locator(".pane-summary")).not.toContainText("open");
     await expect(head(page, "epic:acme/widgets#12")).toHaveAttribute("aria-expanded", "true");
-    await expect(row(page, "th-widgets-13")).toContainText("of widgets#12");
+    await expect(row(page, "th-widgets-13")).toHaveAttribute("data-rel", "child");
+    const parent = row(page, "th-widgets-13").locator('.ix-chip[data-hide="wide"]');
+    await expect(parent).toHaveText("of widgets#12");
+    await expect(parent).toHaveCSS("clip-path", "inset(50%)");
     await expect(row(page, "th-widgets-12")).toContainText("Step 2/3");
     await expect(row(page, "th-widgets-14")).toHaveAttribute("data-rel", "nested");
     await expect(row(page, "th-widgets-14")).toContainText("of widgets#13 → #12");
@@ -210,7 +215,7 @@ test.describe("desktop", () => {
       pill: row(page, "th-widgets-12").locator(".ix-side .mark-w"),
       note: row(page, "th-widgets-12").locator(".ix-note"),
       more: row(page, "th-widgets-12").locator(".ix-wdone .mark-w"),
-      chip: row(page, "th-widgets-13").locator(".ix-chip"),
+      chip: row(page, "th-widgets-14").locator(".ix-chip"),
       jump: row(page, "th-widgets-13").locator(".ix-needs"),
       label: row(page, "th-widgets-13").locator(".ix-l a, .ix-l").first(),
       tag: row(page, "pending:ledger#41").locator(".ix-tag"),

@@ -122,7 +122,7 @@ export function countsOf(g: TicketGroup, tag: string | null, held: ReadonlySet<s
   return c;
 }
 
-export function progressOf(g: TicketGroup, c: Counts): Progress {
+export function progressOf(g: TicketGroup, c: Counts, asks = true): Progress {
   const open = g.rows.filter((r) => !r.watcher);
   const only = open.length === 1 ? open[0] : undefined;
   const route = only && !trackerOf(g) ? routeOf(only.t) : null;
@@ -132,7 +132,7 @@ export function progressOf(g: TicketGroup, c: Counts): Progress {
     [c.running, "running"],
     [c.blocked, "blocked"],
     [c.failed, "failed"],
-    [c.needs, "needs you"],
+    [asks ? c.needs : 0, "needs you"],
     [c.idle, "idle"],
     [c.paused, "paused"],
     [route && c.total === null ? Math.max(0, route.of - route.step) : 0, "to go"],
@@ -239,16 +239,17 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
     const health = healthOf(g, ctx);
     const [mark, word] = HEALTH[health.state] ?? ["idle", "Idle"];
     const adHoc = g.kind === AD_HOC;
-    const n = g.rows.length;
     const asks = asksOf(g);
+    const progress = progressOf(g, countsOf(g, tag, d.held), false);
+    const n = g.rows.length;
     return {
       id: g.id,
       name: adHoc ? "Standalone" : g.name,
-      meta: adHoc ? `non-initiative · ${n} ${n === 1 ? "ticket" : "tickets"}` : g.kind === "milestone" ? "milestone" : g.sub,
+      meta: adHoc ? `non-initiative${progress.lead.endsWith(" open") ? "" : ` · ${n} ${n === 1 ? "ticket" : "tickets"}`}` : g.kind === "milestone" ? "milestone" : g.sub,
       tag,
       mark,
       word: word + (health.state === "stalled" ? ` ${minsText(health.mins ?? 0)}` : ""),
-      progress: progressOf(g, countsOf(g, tag, d.held)),
+      progress,
       keys: keysOf(g, clash),
       slots: g.rows.reduce((s, r) => s + activeSlotsOf(r.t), 0),
       watchers: g.rows.filter((r) => r.watcher).length,

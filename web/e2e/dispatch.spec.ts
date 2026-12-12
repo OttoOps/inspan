@@ -130,7 +130,13 @@ test.describe("desktop", () => {
     for (const width of [1100, 620, 380]) {
       await slot(page, "initiatives", width);
       await fits(page, "initiatives");
+      await expect(group.locator(".ini-inv-n")).toHaveText("1");
+      await expect(init.locator(".pane-bar")).not.toContainText("to investigate");
     }
+    await page.getByRole("button", { name: "Collapse Initiatives" }).click();
+    await expect(init).toHaveAttribute("data-folded", "height");
+    await expect(init.locator(".pane-summary").getByText(/1 to investigate$/)).toBeVisible();
+    await page.getByRole("button", { name: "Expand Initiatives" }).click();
     const why = await item.locator(".ini-inv-why").boundingBox();
     const name = await item.locator(".ini-inv-name").boundingBox();
     expect(why && name && Math.abs(why.y - name.y) < 6 && why.x > name.x).toBe(true);

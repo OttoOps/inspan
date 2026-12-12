@@ -10,7 +10,9 @@ const MIN_TRACKED_HEIGHT = 24;
 
 const SIGNAL: Record<Urgency, IconName> = { blocker: "blocker", gate: "gate", clear: "clear" };
 
-export function SummaryView({ summary }: { summary: PaneSummary }) {
+export function SummaryView({ summary: given, folded = false }: { summary: PaneSummary; folded?: boolean }) {
+  const text = folded && given.folded ? [given.text, given.folded].filter(Boolean).join(" · ") : given.text;
+  const summary = { ...given, text };
   return (
     <p className="pane-summary">
       {summary.count !== null ? (
@@ -23,11 +25,11 @@ export function SummaryView({ summary }: { summary: PaneSummary }) {
           <Icon name={SIGNAL[summary.urgency]} small />
           <span className="pane-signal-word">{summary.text}</span>
         </span>
-      ) : (
+      ) : summary.text ? (
         <span className="pane-summary-text" title={summary.title}>
           {summary.text}
         </span>
-      )}
+      ) : null}
     </p>
   );
 }
@@ -82,7 +84,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
           <Icon name={spec.icon} />
           <span className="pane-title-text">{spec.title}</span>
         </h2>
-        <SummaryView summary={summary} />
+        <SummaryView summary={summary} folded={folded !== null} />
         {Tools ? <Tools /> : null}
         <div className="pane-actions">
           <button

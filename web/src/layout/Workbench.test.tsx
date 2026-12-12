@@ -722,6 +722,12 @@ describe("SummaryView", () => {
     expect(word.closest(".pane-signal")).toHaveAttribute("title", "1 to check");
     const css = readFileSync(resolve(__dirname, "workbench.css"), "utf8");
     expect(css).not.toMatch(/\[data-folded="width"\] \.pane-signal-word[^{]*\{ display: none/);
-    for (const rule of css.matchAll(/[^{}]*\.pane-signal-word[^{}]*\{[^}]*display: none/g)) expect(rule[0]).toContain(':not([data-folded="width"])');
+    for (const rule of css.matchAll(/[^{}]*\.pane-signal-word[^{}]*\{[^}]*display: none/g)) expect(rule[0]).toMatch(/:not\(\[data-folded(="width")?\]\)/);
+  });
+
+  it("keeps a height-folded header's words in a narrow column, where its body no longer says them", () => {
+    const css = readFileSync(resolve(__dirname, "workbench.css"), "utf8");
+    for (const rule of css.matchAll(/@container pane \(max-width: \d+px\) \{[^@]*/g))
+      for (const hide of rule[0].matchAll(/[^{}]*\.pane-(summary-text|signal-word)[^{}]*\{[^}]*display: none/g)) expect(hide[0]).toMatch(/:not\(\[data-folded(="height")?\]\)/);
   });
 });

@@ -2234,7 +2234,8 @@ for (const n of [1, 2, 6]) {
       await expect(all).toHaveCount(0);
       return;
     }
-    await expect(all).toHaveText(`Show all ${n}`);
+    await expect(all).toHaveAccessibleName(`Show all ${n}`);
+    await expect(all).toHaveText("Show all");
     await all.click();
     await expect(tiles).toHaveCount(n);
     await expect(card(page, "c4")).toBeFocused();
