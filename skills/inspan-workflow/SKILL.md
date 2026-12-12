@@ -92,7 +92,7 @@ and each is joined the same way.
 | Before you launch a child | `const { brief } = await wf.openChild({ role: "<child role>", label: "<label>" })`; put `brief` at the end of the launch message. Optional `issue` and `parentIssue` accept GitHub (`<owner>/<repo>#<n>`), Jira (`KEY-N`, `<host>/KEY-N`, or browse URL), and GitLab (`<host>/<scope>#<n>` or issue URL) refs; optional `part` is `n/N`. The child binds the link when it joins |
 | Progress worth knowing, nothing for the parent to do | `await wf.send({ kind: "note", body: "<one line>" })` |
 | The parent must act or decide | `await wf.send({ kind: "event", body })` (or `report`) |
-| A stop only a person can clear | `await wf.send({ kind: "blocker", ask: "<one question, choices named>?", options: ["<answer>", ...], body: "<evidence>" })` |
+| A stop only a person can clear | `await wf.send({ kind: "blocker", ask: "<one question, choices named>?", options: ["<answer>", ...], body: "<evidence>" })`; add `cause: "<repo> <branch> red: <failing check or test>"` when the block is a failure other work shares, such as red `main` |
 | A message to a child | `await wf.reply({ to: "<child id or label>", body })` |
 | You start waiting on a person | `await wf.send({ kind: "gate", gate: "<name>", body: actionLine })`; later `await wf.gate({ clear: true })` |
 | You wait on something else for a long spell, with nothing to send | `await wf.gate({ open: "<what>" })`; `await wf.gate({ clear: true })` when it ends |
@@ -214,7 +214,12 @@ inspan writes `ask` as the message's opening action line, so the board
 shows it as the card's ask and a thread parent reads it first. The body
 holds the evidence, once. A blocker with neither `ask` nor an action line
 in its body fails. An answer that starts with "merge" goes to the ticket,
-which owns merges, not back to the worker. See
+which owns merges, not back to the worker. A blocker that comes from a
+failure other work shares, such as a red check or test on `main`, also
+passes `cause`, a short stable name for that failure: the repository and
+branch, then the check or test, not the PR. The board shows open blockers with the same cause as one group
+whose cards link each other; each card is still answered on its own, and a
+thread parent reads the cause on the message's closing `Cause:` line. See
 [codemode.md](codemode.md#the-board-is-the-overseer).
 
 Only the root shows action lines to the user. A thread with a parent sends
