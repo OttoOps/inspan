@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.72.1](https://github.com/OttoOps/inspan/compare/v0.72.0...v0.72.1) - 2026-12-12
+
+### Fixed
+
+- *(themes)* fit each palette's colors only once
+
 ## [0.72.0](https://github.com/OttoOps/inspan/compare/v0.71.0...v0.72.0) - 2026-12-12
 
 ### Added
