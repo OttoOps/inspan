@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, fromMenu, gateCards, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 let layouts = new FakeLayouts();
@@ -379,6 +379,162 @@ test.describe("desktop", () => {
   });
 });
 
+const REFERENCE: readonly [number, number][] = [
+  [1280, 800],
+  [1440, 900],
+  [1920, 1080],
+];
+
+async function firstRowWhole(page: Page) {
+  const needs = pane(page, "needs");
+  const view = await box(needs.locator(".pane-body"));
+  const tiles = await needs.locator("article.nc").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+  const top = Math.min(...tiles.map((t) => t.top));
+  const row = tiles.filter((t) => Math.abs(t.top - top) < 1);
+  return row.length > 0 && row.every((t) => t.top >= view.y - 0.5 && t.bottom <= view.y + view.height + 0.5);
+}
+
+async function needsFits(page: Page) {
+  return pane(page, "needs").locator(".pane-body").evaluate((el) => {
+    const content = el.querySelector<HTMLElement>("[data-fit]");
+    const style = getComputedStyle(el);
+    const natural = (content?.getBoundingClientRect().height ?? 0) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    return Math.abs(el.clientHeight - natural) <= 1.5;
+  });
+}
+
+async function openLive(page: Page, width: number, height: number, cards: unknown[]) {
+  await page.setViewportSize({ width, height });
+  violations = await watchCsp(page);
+  const state = boardState(cards);
+  const emit = await liveStream(page, state);
+  await serveBoard(page, state);
+  await serveLayouts(page, layouts);
+  await page.goto("./");
+  await expect(pane(page, "needs")).toBeVisible();
+  let rev = 1;
+  return (next: unknown[]) => emit({ ...boardState(next), rev: (rev += 1) });
+}
+
+test.describe("Needs you fits its asks", () => {
+  test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
+
+  for (const [width, height] of REFERENCE) {
+    for (const layout of ["dispatch", "workspace"] as const) {
+      test(`at ${width} x ${height} ${layout === "workspace" ? "with" : "without"} the sidebar, the first row stays whole for 0, 1, 2 and 6 asks`, async ({ page }) => {
+        const emit = await openLive(page, width, height, []);
+        await pickLayout(page, layout);
+        await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(layout === "workspace" ? 1 : 0);
+        await page.mouse.move(0, 0);
+        const needs = pane(page, "needs");
+        await expect(needs.locator(".all-clear")).toBeVisible();
+        await expect.poll(() => needsFits(page)).toBe(true);
+        expect((await box(group(page, "needs"))).height).toBeLessThan(120);
+
+        for (const count of [1, 2]) {
+          await emit(gateCards(count));
+          await expect(needs.locator("article.nc")).toHaveCount(count);
+          await expect.poll(() => needsFits(page)).toBe(true);
+          expect(await firstRowWhole(page)).toBe(true);
+        }
+
+        await emit(gateCards(6));
+        await expect(needs.locator("article.nc")).toHaveCount(4);
+        await expect(needs.getByRole("button", { name: "Show all 6" })).toBeAttached();
+        await expect.poll(() => firstRowWhole(page)).toBe(true);
+        expect((await box(pane(page, "issues"))).height).toBeGreaterThanOrEqual(120);
+
+        await emit([]);
+        await expect(needs.locator(".all-clear")).toBeVisible();
+        await expect.poll(async () => (await box(group(page, "needs"))).height).toBeLessThan(120);
+      });
+    }
+  }
+
+  test("Show all keeps the first row whole without shrinking the pane, and Show fewer fits again", async ({ page }) => {
+    await openLive(page, 1920, 1080, gateCards(6));
+    await page.mouse.move(0, 0);
+    const needs = pane(page, "needs");
+    await expect.poll(() => needsFits(page)).toBe(true);
+    const short = (await box(group(page, "needs"))).height;
+    await needs.getByRole("button", { name: "Show all 6" }).click();
+    await expect(needs.locator("article.nc")).toHaveCount(6);
+    await settled(page);
+    expect((await box(group(page, "needs"))).height).toBeGreaterThanOrEqual(short - 0.5);
+    expect(await firstRowWhole(page)).toBe(true);
+    await needs.getByRole("button", { name: "Show fewer" }).click();
+    await expect(needs.locator("article.nc")).toHaveCount(4);
+    await expect.poll(async () => Math.round((await box(group(page, "needs"))).height)).toBe(Math.round(short));
+  });
+
+  test("a resized Needs you keeps its height when asks arrive", async ({ page }) => {
+    const emit = await openLive(page, 1440, 900, gateCards(1));
+    await page.mouse.move(0, 0);
+    await expect.poll(() => needsFits(page)).toBe(true);
+    const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
+    await sash.focus();
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowUp");
+    await sash.blur();
+    await settled(page);
+    const sized = (await box(group(page, "needs"))).height;
+    await emit([]);
+    await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+    await emit(gateCards(2));
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+    await settled(page);
+    expect((await box(group(page, "needs"))).height).toBeCloseTo(sized, 0);
+  });
+
+  test("a saved layout keeps its Needs you height", async ({ page }) => {
+    const emit = await openLive(page, 1440, 900, gateCards(1));
+    await page.mouse.move(0, 0);
+    const sash = page.getByRole("separator", { name: "Resize Needs you and Initiatives" });
+    await sash.focus();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
+    await savedLast(page);
+    const saved = (await box(group(page, "needs"))).height;
+    await page.reload();
+    await ready(page);
+    await page.mouse.move(0, 0);
+    await expect.poll(async () => Math.round((await box(group(page, "needs"))).height)).toBe(Math.round(saved));
+    await emit([]);
+    await expect(pane(page, "needs").locator(".all-clear")).toBeVisible();
+    await settled(page);
+    expect(Math.round((await box(group(page, "needs"))).height)).toBe(Math.round(saved));
+  });
+
+  test("a collapsed Needs you stays folded through new asks and fits them when expanded", async ({ page }) => {
+    const emit = await openLive(page, 1440, 900, []);
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "Collapse Needs you" }).click();
+    await page.mouse.move(0, 0);
+    const folded = (await box(group(page, "needs"))).height;
+    await emit(gateCards(2));
+    await settled(page);
+    expect((await box(group(page, "needs"))).height).toBeCloseTo(folded, 0);
+    await page.getByRole("button", { name: "Expand Needs you" }).click();
+    await page.mouse.move(0, 0);
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
+    await expect.poll(() => needsFits(page)).toBe(true);
+    expect(await firstRowWhole(page)).toBe(true);
+  });
+
+  test("a maximized Needs you fills the dock and fits again on Restore", async ({ page }) => {
+    const emit = await openLive(page, 1440, 900, gateCards(1));
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "Maximize Needs you" }).click();
+    await page.mouse.move(0, 0);
+    const dock = await box(page.locator(".bench-dock"));
+    await emit(gateCards(2));
+    await settled(page);
+    expect((await box(group(page, "needs"))).height).toBeGreaterThan(dock.height * 0.9);
+    await page.getByRole("button", { name: "Restore Needs you" }).click();
+    await page.mouse.move(0, 0);
+    await expect.poll(() => needsFits(page)).toBe(true);
+    await expect(pane(page, "issues")).toBeVisible();
+  });
+});
+
 test.describe("phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 
@@ -398,5 +554,16 @@ test.describe("phone", () => {
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(layouts.puts).toEqual([]);
+  });
+
+  test("shows the first Needs you tile whole for 0, 1, 2 and 6 asks", async ({ page }) => {
+    const emit = await openLive(page, 390, 844, []);
+    const needs = pane(page, "needs");
+    await expect(needs.locator(".all-clear")).toBeVisible();
+    for (const count of [1, 2, 6]) {
+      await emit(gateCards(count));
+      await expect(needs.locator("article.nc")).toHaveCount(Math.min(count, 4));
+      expect(await firstRowWhole(page)).toBe(true);
+    }
   });
 });

@@ -113,7 +113,7 @@ test("a reset puts the border back even when the drag pushed past a neighbour's 
   const start = await box(pane(page, "needs"));
   const sash = page.getByRole("separator", { name: NEEDS_INIT });
   await drag(page, sash, 0, 260);
-  expect((await box(pane(page, "needs"))).height).toBeGreaterThan(start.height + 200);
+  expect((await box(pane(page, "needs"))).height).toBeGreaterThan(start.height + 150);
   await sash.focus();
   await page.keyboard.press("Enter");
   expect((await box(pane(page, "needs"))).height).toBeCloseTo(start.height, -1);
@@ -179,6 +179,7 @@ test("a pane with a height cap fills the workbench when maximized", async ({ pag
 
 test("collapsing both panes of a row folds the row and returns its height", async ({ page }) => {
   const needs = await box(pane(page, "needs"));
+  const initiatives = await box(pane(page, "initiatives"));
   const prs = await box(pane(page, "prs"));
   await page.getByRole("button", { name: "Collapse Issues in progress" }).click();
   await page.getByRole("button", { name: "Collapse PRs in progress" }).click();
@@ -186,7 +187,9 @@ test("collapsing both panes of a row folds the row and returns its height", asyn
     await expect(pane(page, id)).toHaveAttribute("data-folded", "height");
     expect((await box(pane(page, id))).height).toBe(COLLAPSED_FRAME);
   }
-  expect((await box(pane(page, "needs"))).height).toBeGreaterThan(needs.height + 100);
+  const grown = (await box(pane(page, "needs"))).height;
+  expect(grown).toBeGreaterThan(needs.height + 20);
+  expect(grown + (await box(pane(page, "initiatives"))).height).toBeGreaterThan(needs.height + initiatives.height + prs.height - COLLAPSED_FRAME - 8);
   expect((await box(pane(page, "needs"))).width).toBeCloseTo(needs.width, 0);
 
   await page.getByRole("button", { name: "Expand PRs in progress" }).click();

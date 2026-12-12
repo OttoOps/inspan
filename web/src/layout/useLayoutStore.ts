@@ -32,6 +32,8 @@ export interface PresetChoice {
 export interface LayoutStore {
   onReady(api: DockviewApi): void;
   settle(api: DockviewApi): boolean;
+  fit(api: DockviewApi): void;
+  fitting(): string | null;
   begin(): void;
   changed(moved?: boolean): void;
   presets: readonly PresetChoice[];
@@ -74,6 +76,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const dirty = useRef(false);
   const loading = useRef(false);
   const pendingSize = useRef<BuiltinPreset["arrangement"] | null>(null);
+  const fitter = useRef<BuiltinPreset["arrangement"] | null>(null);
   const [active, setActive] = useState(DEFAULT_PRESET);
   const activeRef = useRef(DEFAULT_PRESET);
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +131,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
           if (!loaded) dock.clear();
         }
         const preset = loaded ? null : ((source.layout === null ? builtin(source.preset) : null) ?? fallback);
+        fitter.current = null;
         if (loaded && doc) {
           const hidden = new Set(doc.inspan.hidden);
           for (const id of baseIds) if (!hidden.has(id) && !dock.getPanel(id)) controller.show(id);
@@ -135,6 +139,7 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         } else if (preset) {
           preset.arrangement.place(dock, panes);
           pendingSize.current = preset.arrangement;
+          fitter.current = preset.arrangement.fit ? preset.arrangement : null;
         }
         markActive(loaded ? source.preset : (preset?.id ?? DEFAULT_PRESET));
         applied.current = stableKey(source);
@@ -172,12 +177,20 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   const persist = useCallback(
     (dock: DockviewApi) => {
       dirty.current = true;
+      fitter.current = null;
       const source = { preset: activeRef.current, layout: current(dock) };
       applied.current = stableKey(source);
       send(source, source.layout);
     },
     [current, send],
   );
+
+  const fit = useCallback((dock: DockviewApi) => {
+    if (loading.current || pendingSize.current || !fitter.current?.fit?.(dock)) return;
+    requestAnimationFrame(() => controller.recordDefaults());
+  }, [controller]);
+
+  const fitting = useCallback(() => fitter.current?.fits ?? null, []);
 
   const begin = useCallback(() => {
     const dock = api.current;
@@ -259,7 +272,10 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
         void store.refreshLayouts();
         return null;
       }
-      if (mounted) markActive(id);
+      if (mounted) {
+        markActive(id);
+        fitter.current = null;
+      }
       if (queue.writes(bucket) === submitted) {
         if (mounted) {
           dirty.current = true;
@@ -295,6 +311,8 @@ export function useLayoutStore({ panes, base = panes, builtins, bucket, storage,
   return {
     onReady,
     settle: settleNow,
+    fit,
+    fitting,
     begin,
     changed,
     presets,

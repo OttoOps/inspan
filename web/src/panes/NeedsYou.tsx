@@ -1497,7 +1497,7 @@ export function NeedsYou() {
   const cardIds = new Set(all.map((c) => c.id));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
   return (
-    <div ref={pane} className="nc-pane" onFocus={trackFocus} onBlur={untrack}>
+    <div ref={pane} className="nc-pane" data-fit="" onFocus={trackFocus} onBlur={untrack}>
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -1539,7 +1539,7 @@ export function NeedsYou() {
                   const h = sizes.current.get(x.key);
                   const text = store.draft(x.key);
                   return (
-                    <li key={x.key} className="nc-item" data-key={x.key} data-gone="">
+                    <li key={x.key} className="nc-item" data-key={x.key} data-gone="" data-fit-row="">
                       <div className="nc-gone" role="group" tabIndex={-1} aria-label={x.gone} style={h ? { blockSize: h } : undefined}>
                         <span className="nc-gone-text">{x.gone}</span>
                         {bnShown?.cardId === x.id ? <BottleneckBadge who={x.id} text={bnShown.text} /> : null}
@@ -1567,7 +1567,7 @@ export function NeedsYou() {
                 const inst = cardInstance(card);
                 const send = sends.find((s) => s.id === card.id && s.inst === inst) ?? null;
                 return (
-                  <li key={key} className="nc-item" data-key={key} data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
+                  <li key={key} className="nc-item" data-key={key} data-fit-row="" data-stale={stale ? "" : undefined} data-arrive={(arriving.current.get(key) ?? 0) > at ? "" : undefined}>
                     <NeedsTile
                       card={card}
                       ask={asks.get(key) ?? parseAsk(card, true)}

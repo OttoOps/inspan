@@ -20,7 +20,7 @@ import type { BuiltinPreset } from "./presets";
 import type { PaneSpec } from "./registry";
 import { refreshSashes, watchSashes } from "./sashes";
 import { Sidebar } from "./Sidebar";
-import { useLayoutStore } from "./useLayoutStore";
+import { useLayoutStore, type LayoutStore } from "./useLayoutStore";
 
 const THEME = { name: "inspan", className: "dockview-theme-inspan" };
 
@@ -90,6 +90,74 @@ function watchGestures(root: HTMLElement, api: DockviewApi, begin: () => void, c
   };
 }
 
+function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchController, layout: () => LayoutStore) {
+  let wanted = false;
+  let frame = 0;
+  let under: Element | null = null;
+  const still = (el: Element | null, home: Element | null) => {
+    if (!el || !root.contains(el)) return true;
+    return !!home?.contains(el) && (home.querySelector(".pane-body")?.scrollTop ?? 0) === 0;
+  };
+  const fit = () => {
+    const id = layout().fitting();
+    if (!id) {
+      wanted = false;
+      return;
+    }
+    const home = root.querySelector(`[data-pane="${id}"]`);
+    const busy = controller.isEditing() || controller.anyMaximized() || controller.foldedSizes().length > 0;
+    wanted = busy || !still(under, home) || !still(root.ownerDocument.activeElement, home);
+    if (!wanted) layout().fit(api);
+  };
+  const request = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(fit);
+  };
+  const retry = () => {
+    if (wanted) request();
+  };
+  const watched = new WeakSet<Element>();
+  const content = new ResizeObserver(request);
+  const scan = () => {
+    for (const el of root.querySelectorAll("[data-fit]")) {
+      if (watched.has(el)) continue;
+      watched.add(el);
+      content.observe(el);
+    }
+  };
+  const mutations = new MutationObserver(scan);
+  mutations.observe(root, { childList: true, subtree: true });
+  scan();
+  const over = (e: PointerEvent) => {
+    under = e.target instanceof Element ? e.target : null;
+    retry();
+  };
+  const leave = () => {
+    under = null;
+    retry();
+  };
+  root.addEventListener("pointerover", over);
+  root.addEventListener("pointerleave", leave);
+  root.addEventListener("focusin", retry);
+  root.addEventListener("focusout", retry);
+  root.addEventListener("scroll", retry, true);
+  const unsubscribe = controller.subscribe(retry);
+  return {
+    request,
+    stop() {
+      cancelAnimationFrame(frame);
+      content.disconnect();
+      mutations.disconnect();
+      root.removeEventListener("pointerover", over);
+      root.removeEventListener("pointerleave", leave);
+      root.removeEventListener("focusin", retry);
+      root.removeEventListener("focusout", retry);
+      root.removeEventListener("scroll", retry, true);
+      unsubscribe();
+    },
+  };
+}
+
 function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage }: WorkbenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
@@ -145,8 +213,12 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     const settle = () => {
       if (!sized) sized = layoutRef.current.settle(api);
     };
+    const fitter = watchFit(root, api, controller, () => layoutRef.current);
     const observer = new ResizeObserver(() => {
-      frame = requestAnimationFrame(settle);
+      frame = requestAnimationFrame(() => {
+        settle();
+        fitter.request();
+      });
     });
     observer.observe(root);
     const stopSashes = watchSashes(root, controller);
@@ -160,6 +232,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);
+      fitter.stop();
       stopSashes();
       layoutChange.dispose();
       stopGestures();

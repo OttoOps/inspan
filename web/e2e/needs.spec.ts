@@ -446,10 +446,7 @@ test("draws a card's More menu over the pane, upward near its bottom, with every
   const scroller = page.locator('[data-pane="needs"] .pane-body');
   const last = card(page, "c5");
   const more = last.getByRole("button", { name: "More for c5 widgets#15" });
-  await scroller.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
-  await more.scrollIntoViewIfNeeded();
+  await more.evaluate((el) => el.scrollIntoView({ block: "end" }));
   const top = await scroller.evaluate((el) => el.scrollTop);
   await more.click();
   const menu = page.getByRole("menu", { name: "More for c5 widgets#15" });
@@ -487,11 +484,8 @@ test("closes a card's More menu once a shrinking pane hides its button", async (
   await serveCards(page, menuCards(6));
   await showAll(page);
   const scroller = page.locator('[data-pane="needs"] .pane-body');
-  await scroller.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
   const more = card(page, "c5").getByRole("button", { name: "More for c5 widgets#15" });
-  await more.scrollIntoViewIfNeeded();
+  await more.evaluate((el) => el.scrollIntoView({ block: "end" }));
   await more.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu", { name: "More for c5 widgets#15" });

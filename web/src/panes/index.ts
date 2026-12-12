@@ -19,7 +19,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     id: "needs",
     title: "Needs you",
     icon: "gate",
-    constraints: { minimumWidth: 240, minimumHeight: 120 },
+    constraints: { minimumWidth: 240, minimumHeight: 96 },
     Body: NeedsYou,
     useSummary: useNeedsYouSummary,
     useHold: useNeedsYouHold,
