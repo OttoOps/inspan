@@ -1,6 +1,25 @@
-import { knownCardWord, refKey, rootTail, shortRef } from "./needs";
+import type { GraphNode } from "../api/generated/GraphNode";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import { FAIL_KINDS, knownCardWord, refKey, rootTail, shortRef, type FlowIndex } from "./needs";
 import { routeOf } from "./prs";
-import { activeSlotsOf, AD_HOC, healthOf, minsText, sinceMins, type Dispatch, type Health, type HealthContext, type Ticket, type TicketGroup } from "./tickets";
+import {
+  activeSlotsOf,
+  AD_HOC,
+  healthOf,
+  looseReports,
+  minsText,
+  ownState,
+  sinceMins,
+  ticketLive,
+  type Dispatch,
+  type Health,
+  type HealthContext,
+  type Ticket,
+  type TicketGroup,
+  type TicketRow,
+  type TreePr,
+  type TreeWorker,
+} from "./tickets";
 
 export type Mark = "fail" | "need" | "pause" | "adv" | "idle";
 
@@ -221,4 +240,200 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
     };
   };
   return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
+}
+
+export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "silent";
+
+export interface Investigation {
+  key: string;
+  init: string;
+  name: string;
+  kind: InvKind;
+  reason: string;
+  mins: number | null;
+  work: string;
+  impact: string;
+  holds: number;
+  ask: string | null;
+  thread: string | null;
+  worker: string | null;
+  pending: string | null;
+  trace: string | null;
+}
+
+export interface InvContext extends InitContext {
+  graph: FlowIndex;
+  graphStale: boolean;
+  graphGroups: boolean;
+  t3Down: boolean;
+}
+
+interface Failure {
+  kind: InvKind;
+  reason: string;
+  w: TreeWorker | null;
+}
+
+function failureOf(t: Ticket): Failure | null {
+  if (t.status === "stuck") return { kind: "stuck", reason: "Launch stuck", w: null };
+  if (t.status === "gone") return { kind: "gone", reason: "Thread gone", w: null };
+  if (t.status === "failed") return { kind: "failed", reason: "Failed", w: null };
+  const w = (t.workers ?? []).find((x) => !x.done && ownState(x.status) === "fail");
+  if (!w) return null;
+  if (w.status === "gone") return { kind: "gone", reason: "Worker thread gone", w };
+  return { kind: w.status === "stuck" ? "stuck" : "failed", reason: w.status === "stuck" ? "Worker stuck" : "Worker failed", w };
+}
+
+const prWaits = (p: TreePr | null | undefined) => p?.state === "queued" || (p?.state === "open" && p.readiness?.checks === "pending");
+const ciPending = (x: TreeWorker) => [x.pr, ...(x.otherPrs ?? [])].some(prWaits);
+
+function expectedWait(t: Ticket): boolean {
+  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || ciPending(x);
+  return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
+}
+
+function unread(t: Ticket): boolean {
+  return t.status === "unknown" || (t.workers ?? []).some((w) => !w.done && w.status === "unknown");
+}
+
+const minsSince = (iso: string | null | undefined, now: number) => {
+  const at = Date.parse(iso ?? "");
+  return at ? Math.max(0, Math.floor((now - at) / 60000)) : null;
+};
+
+function nodeOf(r: TicketRow, ctx: InvContext): GraphNode | null {
+  const g = ctx.graph.nodes;
+  return r.n ?? (r.t.thread ? ctx.graph.byThread.get(r.t.thread) : undefined) ?? g.get(refKey(r.t.liveIssue)) ?? g.get(refKey(r.t.issue)) ?? null;
+}
+
+function openReach(from: GraphNode, ctx: InvContext): GraphNode[] {
+  const seen = new Set([refKey(from.id)]);
+  const out: GraphNode[] = [];
+  const todo = [from];
+  for (let n = todo.pop(); n; n = todo.pop()) {
+    for (const u of n.unlocks) {
+      const k = refKey(u);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const m = ctx.graph.nodes.get(k);
+      if (!m || m.state === "closed") continue;
+      out.push(m);
+      todo.push(m);
+    }
+  }
+  return out;
+}
+
+function downstream(g: TicketGroup, rows: readonly TicketRow[], ctx: InvContext): { holds: number; impact: string; trace: string | null } {
+  const known = rows.flatMap((r) => {
+    const n = nodeOf(r, ctx);
+    return n ? [n] : [];
+  });
+  if (!known.length) return { holds: 0, impact: "", trace: null };
+  const nodes = known.filter((n) => n.state !== "closed");
+  const own = new Set(nodes.map((n) => refKey(n.id)));
+  const held = new Map<string, GraphNode>();
+  let top: [GraphNode, number] | null = null;
+  for (const n of nodes) {
+    const reach = openReach(n, ctx).filter((m) => !own.has(refKey(m.id)));
+    for (const m of reach) held.set(refKey(m.id), m);
+    if (!top || reach.length > top[1]) top = [n, reach.length];
+  }
+  const reach = new Set<string>();
+  for (const m of held.values()) {
+    const to = m.initiativeId;
+    if (ctx.graphGroups && to && to !== g.id) reach.add(to === AD_HOC ? "Standalone" : (ctx.graph.rollups.get(to)?.name ?? to));
+  }
+  const holds = held.size;
+  const text = holds ? `Holds ${holds} ${holds === 1 ? "issue" : "issues"}${reach.size ? ` · reaches ${[...reach].sort().join(", ")}` : ""}` : "Nothing waits on it";
+  return { holds, impact: ctx.graphStale ? `Last known: ${text.charAt(0).toLowerCase()}${text.slice(1)}` : text, trace: (top?.[0] ?? known[0])?.id ?? null };
+}
+
+const refOf = (r: TicketRow) => r.t.issue || r.t.label;
+const TIER: Record<InvKind, number> = { failed: 0, stuck: 0, gone: 0, escalated: 0, blocker: 0, silent: 1 };
+
+interface Signal {
+  kind: InvKind;
+  reason: string;
+  mins: number | null;
+  ask: PlacedCard | null;
+  w: TreeWorker | null;
+}
+
+function signalOf(r: TicketRow, down: () => number, ctx: InvContext): Signal | null {
+  const asks = (r.cards.length ? r.cards : looseReports(r.t, ctx.cards)).filter((c) => !c.resolved && !c.escalation?.recovered);
+  const f = failureOf(r.t);
+  if (f) {
+    const mine = asks.filter((c) => (f.w ? c.worker?.thread === f.w.thread : true));
+    const ask = mine.find((c) => FAIL_KINDS.has(c.kind) || c.kind === "report") ?? mine[0] ?? null;
+    return { ...f, mins: f.w ? minsSince(f.w.upAt, ctx.now) : sinceMins(r.t, ctx.now), ask };
+  }
+  const esc = asks.find((c) => c.escalation);
+  if (esc?.escalation) {
+    const idle = esc.escalation.reason === "idle";
+    return { kind: idle ? "escalated" : "failed", reason: idle ? "Idle, escalated" : "Failed", mins: minsSince(esc.escalation.idleSince, ctx.now), ask: esc, w: null };
+  }
+  const blocker = asks.find((c) => FAIL_KINDS.has(c.kind));
+  if (blocker && down() > 0) return { kind: "blocker", reason: "Blocker", mins: minsSince(blocker.at, ctx.now), ask: blocker, w: null };
+  return null;
+}
+
+export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
+  const out: Investigation[] = [];
+  const lim = ctx.stallThresholdMins || 120;
+  for (const g of d.groups) {
+    const name = g.kind === AD_HOC ? "Standalone" : g.name;
+    const used = new Set<string>();
+    for (const r of g.rows) {
+      let down: ReturnType<typeof downstream> | null = null;
+      const impact = () => (down ??= downstream(g, [r], ctx));
+      const sig = signalOf(r, () => impact().holds, ctx);
+      if (!sig) continue;
+      used.add(r.key);
+      out.push({
+        key: `${sig.kind}:${r.key}`,
+        init: g.id,
+        name,
+        kind: sig.kind,
+        reason: sig.reason,
+        mins: sig.mins,
+        work: joinRefs([sig.w?.label || refOf(r)]),
+        impact: impact().impact,
+        holds: impact().holds,
+        ask: sig.ask?.id ?? null,
+        thread: r.t.thread ?? null,
+        worker: sig.w ? (sig.w.thread ?? sig.w.label ?? null) : null,
+        pending: r.t.thread ? null : `pending:${r.t.label}`,
+        trace: impact().trace,
+      });
+    }
+    if (ctx.t3Down || g.rows.some((r) => !r.watcher && ticketLive(r.t))) continue;
+    const quiet = g.rows
+      .filter((r) => !r.watcher && !used.has(r.key) && !r.cards.length && r.st === "idle" && !unread(r.t) && !expectedWait(r.t))
+      .map((r) => [r, sinceMins(r.t, ctx.now)] as const)
+      .filter((x): x is readonly [TicketRow, number] => x[1] !== null);
+    if (!quiet.length) continue;
+    const m = Math.min(...quiet.map(([, n]) => n));
+    if (m < lim) continue;
+    const rows = quiet.map(([r]) => r);
+    const down = downstream(g, rows, ctx);
+    const only = rows.length === 1 ? rows[0] : undefined;
+    out.push({
+      key: `silent:${g.id}`,
+      init: g.id,
+      name,
+      kind: "silent",
+      reason: "Silent",
+      mins: m,
+      work: joinRefs(rows.map(refOf)),
+      impact: down.impact,
+      holds: down.holds,
+      ask: null,
+      thread: only?.t.thread ?? null,
+      worker: null,
+      pending: only && !only.t.thread ? `pending:${only.t.label}` : null,
+      trace: down.trace,
+    });
+  }
+  return out.sort((a, b) => TIER[a.kind] - TIER[b.kind] || b.holds - a.holds || (b.mins ?? 0) - (a.mins ?? 0) || a.key.localeCompare(b.key));
 }

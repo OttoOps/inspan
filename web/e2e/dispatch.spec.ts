@@ -106,6 +106,36 @@ test.describe("desktop", () => {
     await expect(widgets).toHaveAttribute("data-inspected", "true");
   });
 
+  test("lists silent work under Needs investigation and inspects it from the keyboard", async ({ page }) => {
+    await open(page);
+    const init = pane(page, "initiatives");
+    const group = init.getByRole("region", { name: /^Needs investigation/ });
+    await expect(group.locator(".ini-inv-row")).toHaveCount(1);
+    const item = group.locator('[data-inv="silent:repo:acme/ledger"]');
+    await expect(item.locator(".ini-inv-why")).toHaveText("Silent 5h");
+    await expect(item).toContainText("ledger#40");
+    await expect(init.locator('tr[data-init="repo:acme/ledger"]')).toContainText("Stalled 5h");
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+      expect(await contrast(item.locator(".ini-inv-why")), `${theme} reason`).toBeGreaterThanOrEqual(4.5);
+    }
+    const go = item.getByRole("button", { name: "Inspect ledger#40 in acme/ledger" });
+    await go.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(item).toHaveAttribute("data-inspected", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(go).toBeFocused();
+    for (const width of [1100, 620, 380]) {
+      await slot(page, "initiatives", width);
+      await fits(page, "initiatives");
+    }
+    const why = await item.locator(".ini-inv-why").boundingBox();
+    const name = await item.locator(".ini-inv-name").boundingBox();
+    expect(why && name && Math.abs(why.y - name.y) < 6 && why.x > name.x).toBe(true);
+  });
+
   test("filters pull requests by Active, Merged and All", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");
@@ -257,6 +287,15 @@ test.describe("phone", () => {
     await expect(row).toBeVisible();
     await expect.poll(() => row.evaluate((el) => getComputedStyle(el).display)).toBe("grid");
     await expect(row.locator(".ini-c-open")).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    const item = page.locator('[data-inv="silent:repo:acme/ledger"]');
+    await expect(item).toBeVisible();
+    const box = await item.boundingBox();
+    const first = await row.boundingBox();
+    expect(box && first && box.y < first.y).toBe(true);
+    const go = item.getByRole("button", { name: /^Inspect / });
+    expect(await go.evaluate((el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
     await page.getByRole("tab", { name: /PRs in progress/ }).click();

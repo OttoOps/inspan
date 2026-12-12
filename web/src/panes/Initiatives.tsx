@@ -1,38 +1,131 @@
-import { useMemo, type MouseEvent } from "react";
+import { useEffect, useId, useMemo, type MouseEvent } from "react";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
+import { useTraceOnGraph } from "../graph/trace";
 import type { PaneSummary } from "../layout/registry";
 import { stamp } from "../shell/time";
-import { useBoard } from "../store/react";
+import { useBoard, useBoardStore } from "../store/react";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { initRows, type InitRow } from "./initiatives";
-import { isInspected, useInspector } from "./inspect";
+import { initRows, investigations, type InitRow, type Investigation } from "./initiatives";
+import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { Mark } from "./Mark";
-import { age } from "./needs";
+import { age, FlowIndex, shortRef } from "./needs";
+import { minsText } from "./tickets";
 import { useDispatch } from "./useDispatch";
 import "./initiatives.css";
 
 interface InitView {
   rows: InitRow[];
   all: InitRow[];
+  inv: Investigation[];
+  asOf: number | null;
+  t3Down: boolean;
   filter: BoardFilter;
 }
 
 function useInitRows(now: number): InitView | null {
   const view = useDispatch(now);
   const filter = useBoardFilter();
+  const offline = useBoard((s) => (s.connection === "live" ? null : (s.boardAt ?? s.offlineSince ?? now)));
+  const flow = useBoard((s) => s.flow.data);
+  const graphStale = useBoard((s) => s.flow.error !== null || s.flow.data?.stale === true);
+  const graph = useMemo(() => new FlowIndex(flow), [flow]);
   return useMemo(() => {
     if (!view) return null;
     const { board, fx, d } = view;
-    const all = initRows(d, { fx, cards: board.cards, stallThresholdMins: board.stallThresholdMins, now });
-    if (!filter.on) return { rows: all, all, filter };
+    const ctx = { fx, cards: board.cards, stallThresholdMins: board.stallThresholdMins, now };
+    const all = initRows(d, ctx);
+    const read = offline === null ? now : Math.min(now, offline);
+    const t3Down = board.service?.t3?.connected === false;
+    const inv = investigations(d, { ...ctx, now: read, graph, graphStale, graphGroups: board.flow === true, t3Down });
+    const asOf = offline === null ? null : read;
+    if (!filter.on) return { rows: all, all, inv, asOf, t3Down, filter };
     const groups = new Map(d.groups.map((g) => [g.id, g]));
-    const hit = (x: InitRow) => {
-      const g = groups.get(x.id);
+    const hit = (id: string) => {
+      const g = groups.get(id);
       return !!g && filter.group(g);
     };
-    return { rows: all.filter(hit), all, filter };
-  }, [view, now, filter]);
+    return { rows: all.filter((x) => hit(x.id)), all, inv: inv.filter((x) => hit(x.init)), asOf, t3Down, filter };
+  }, [view, now, offline, graph, graphStale, filter]);
+}
+
+const SINCE: Record<Investigation["kind"], [string, string]> = {
+  silent: ["No progress and no open card for", ""],
+  failed: ["Last progress", " ago"],
+  stuck: ["Last progress", " ago"],
+  gone: ["Last progress", " ago"],
+  escalated: ["Idle for", " in total, and the watcher escalated it"],
+  blocker: ["Blocker card open for", ""],
+};
+
+function targetOf(x: Investigation): InspectTarget {
+  if (x.thread) return { kind: "ticket", key: x.thread, worker: x.worker, card: x.ask };
+  return x.pending ? { kind: "issue", key: x.pending } : { kind: "init", key: x.init };
+}
+
+function Investigate({
+  items,
+  asOf,
+  t3Down,
+  now,
+  current,
+  inspect,
+}: {
+  items: Investigation[];
+  asOf: number | null;
+  t3Down: boolean;
+  now: number;
+  current: InspectTarget | null;
+  inspect: (t: InspectTarget, from: HTMLElement) => void;
+}) {
+  const trace = useTraceOnGraph();
+  const head = useId();
+  if (!items.length && !t3Down) return null;
+  return (
+    <section className="ini-inv" aria-labelledby={head}>
+      <h3 className="ini-inv-hd" id={head}>
+        Needs investigation <span className="ini-inv-n num">{items.length}</span>
+      </h3>
+      {asOf !== null ? <p className="ini-inv-note">{`Board offline · times as of ${minsText(Math.floor((now - asOf) / 60000))} ago`}</p> : null}
+      {t3Down ? <p className="ini-inv-note">T3 is not connected, so thread states may be stale and silence is not judged</p> : null}
+      <ul className="ini-inv-list">
+        {items.map((x) => {
+          const target = targetOf(x);
+          const on = isInspected(current, target);
+          const dur = x.mins !== null ? minsText(x.mins) : "";
+          const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
+          const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
+          return (
+            <li key={x.key} className="ini-inv-row" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
+              <span className={`ini-inv-why num ${x.kind === "silent" ? "a-stall" : "a-blk"}`} title={since}>
+                {why}
+              </span>
+              <span className="ini-inv-name">{x.name}</span>
+              <span className="ini-inv-work">
+                <span className="ini-inv-ref">{x.work}</span>
+                {x.impact ? <span className="ini-inv-imp"> · {x.impact}</span> : null}
+              </span>
+              <span className="ini-inv-acts">
+                {x.ask ? (
+                  <button type="button" className="ini-inv-btn" aria-label={`Open the ask on ${x.work}`} onClick={(e) => inspect({ kind: "card", key: x.ask ?? "" }, e.currentTarget)}>
+                    Open ask
+                  </button>
+                ) : null}
+                {x.trace ? (
+                  <button type="button" className="ini-inv-btn" aria-label={`Trace ${shortRef(x.trace)} on the dependency graph`} onClick={() => trace(x.trace ?? "")}>
+                    Trace
+                  </button>
+                ) : null}
+                <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(target, e.currentTarget)}>
+                  Inspect
+                </button>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
 }
 
 function slotsText(x: InitRow): string {
@@ -105,11 +198,13 @@ function Row({ x, inspected, onInspect }: { x: InitRow; inspected: boolean; onIn
 
 export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
+  const store = useBoardStore();
+  useEffect(() => store.watchFlow(), [store]);
   const shown = useInitRows(now);
   const flow = useBoard((s) => (s.board?.flow === true ? s.flow : null));
   const { current, inspect } = useInspector();
   if (!shown) return <p className="pane-note">Loading the board.</p>;
-  const { rows } = shown;
+  const { rows, inv, asOf } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
   const fresh = v && (v.stale || flow?.error) ? `${FLOW_FORGE.name} sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
@@ -123,6 +218,7 @@ export function Initiatives() {
           {fresh}
         </p>
       ) : null}
+      <Investigate items={inv} asOf={asOf} t3Down={shown.t3Down} now={now} current={current} inspect={inspect} />
       {rows.length === 0 ? (
         <p className="pane-note ini-empty">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : (
@@ -170,9 +266,9 @@ export function useInitiativesSummary(): PaneSummary {
     const count = shown.filter.count(active.length, total);
     const blocked = active.filter((x) => x.mark === "fail").length;
     const needing = active.filter((x) => x.mark === "fail" || x.mark === "need").length;
-    if (!active.length) return { count, text: total ? "None match" : "None active", urgency: null };
-    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}`, urgency: blocked ? "blocker" : "gate" };
-    const stalled = active.filter((x) => x.mark === "pause").length;
-    return { count, text: stalled ? `${active.length} active · ${stalled} stalled` : `${active.length} active`, urgency: null };
+    const look = shown.inv.length ? ` · ${shown.inv.length} to investigate` : "";
+    if (!active.length) return { count, text: (total ? "None match" : "None active") + look, urgency: null };
+    if (needing) return { count, text: `${needing} ${needing === 1 ? "needs you" : "need you"}${look}`, urgency: blocked ? "blocker" : "gate" };
+    return { count, text: `${active.length} active${look}`, urgency: null };
   }, [shown]);
 }

@@ -157,5 +157,5 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     });
   const push = (next: BoardState) => sources.last().emit("state", next);
   await emit(state);
-  return { api, store, user, emit, push, inspected };
+  return { api, store, user, emit, push, inspected, sources };
 }
