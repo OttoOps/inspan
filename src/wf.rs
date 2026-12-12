@@ -930,7 +930,7 @@ impl Wf {
                     body: a.body.clone(),
                     options: a.options.clone(),
                 };
-                let mut out = self.send(me, a).await?;
+                let mut out = Box::pin(self.send(me, a)).await?;
                 warn_long_options(&mut out, asked);
                 if closing
                     && out.is_object()
