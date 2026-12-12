@@ -396,8 +396,12 @@ function signalOf(r: TicketRow, down: () => number, ctx: InvContext): Signal | n
   }
   const blocker = asks.find((c) => FAIL_KINDS.has(c.kind));
   if (blocker && down() > 0) return { kind: "blocker", reason: "Blocker", mins: minsSince(blocker.at, ctx.now), ask: blocker, w: null };
-  const stall = asks.find((c) => c.watch?.cause === "busyStall");
-  if (stall?.watch) return { kind: "stalled", reason: "Stalled", mins: minsSince(stall.watch.since, ctx.now), ask: stall, w: null };
+  const spoke = Date.parse(r.t.upAt ?? "") || 0;
+  const stall = asks
+    .flatMap((c) => (c.watch?.cause === "busyStall" ? [{ c, at: Date.parse(c.watch.since) || 0 }] : []))
+    .filter((x) => x.at >= spoke)
+    .sort((a, b) => b.at - a.at)[0];
+  if (stall?.c.watch) return { kind: "stalled", reason: "Stalled", mins: minsSince(stall.c.watch.since, ctx.now), ask: stall.c, w: null };
   return null;
 }
 
