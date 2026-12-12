@@ -12,7 +12,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, prPill, awayPill, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -462,6 +462,68 @@ function useRowFit(act: { current: HTMLElement | null }, shape: string): RowFit 
   return fit;
 }
 
+function levelTargets(root: HTMLElement) {
+  if (!root.offsetParent) return;
+  const rows = new Map<number, HTMLElement[]>();
+  for (const line of root.querySelectorAll<HTMLElement>(".nc-list > .nc-item .nc-target")) {
+    const top = line.closest<HTMLElement>(".nc-item")?.offsetTop ?? 0;
+    rows.set(top, [...(rows.get(top) ?? []), line]);
+  }
+  const height = (el: Element | null | undefined) => el?.getBoundingClientRect().height ?? 0;
+  for (const row of rows.values()) {
+    const tall = Math.max(...row.map((line) => height(line.previousElementSibling) + height(line.firstElementChild)));
+    for (const line of row) {
+      const h = row.length > 1 ? `${tall - height(line.previousElementSibling)}px` : "";
+      if (line.style.minHeight !== h) line.style.minHeight = h;
+    }
+  }
+}
+
+interface Leveler {
+  watch: ResizeObserver;
+  seen: Set<Element>;
+  frame: number;
+  root: HTMLElement | null;
+}
+
+function useLevelTargets(pane: { current: HTMLElement | null }) {
+  const at = useRef<Leveler | null>(null);
+  useLayoutEffect(() => {
+    const root = pane.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const soon = () => {
+      const s = at.current;
+      if (!s || s.frame) return;
+      s.frame = requestAnimationFrame(() => {
+        s.frame = 0;
+        if (s.root) levelTargets(s.root);
+      });
+    };
+    const s = (at.current ??= { watch: new ResizeObserver(soon), seen: new Set(), frame: 0, root });
+    s.root = root;
+    for (const el of s.seen) {
+      if (el.isConnected) continue;
+      s.watch.unobserve(el);
+      s.seen.delete(el);
+    }
+    for (const el of root.querySelectorAll(".nc-target-in, .nc-item .nc-top")) {
+      if (s.seen.has(el)) continue;
+      s.seen.add(el);
+      s.watch.observe(el);
+    }
+    soon();
+  });
+  useEffect(
+    () => () => {
+      const s = at.current;
+      if (!s) return;
+      s.watch.disconnect();
+      cancelAnimationFrame(s.frame);
+    },
+    [],
+  );
+}
+
 function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
@@ -503,7 +565,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const kind = tileKind(card);
   const pill = tilePr(card);
   const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
-  const pr = awayPill(pill && pillUrl ? prPill(pill.n, pillUrl) : pill, card.repo, card.label);
+  const tree = useBoard((s) => s.board?.tree);
+  const decision = decisionOf(card, pill, tree ?? [], pillUrl);
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -784,28 +847,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     >
       <p className="nc-top nc-open" onClick={openDetails}>
         {tkey ? (
-          <>
+          <span className="nc-key">
             <span className="nc-num num">{tkey.num}</span>
             {tkey.repo ? <span className="nc-repo">{tkey.repo}</span> : null}
-          </>
+          </span>
         ) : (
           <span className="nc-repo nc-nokey">{card.label ?? "No ticket"}</span>
         )}
-        {kind || pr ? (
+        {kind ? (
           <span className="nc-tags">
-            {kind ? (
-              <span className={`nc-kind is-${tone}`}>
-                {tone === "fail" ? <Icon name="blocker" small /> : null}
-                {kind}
-              </span>
-            ) : null}
-            {pr?.url ? (
-              <a className="nc-pr" href={pr.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${pr.text}`} onClick={(e) => e.stopPropagation()}>
-                {pr.text}
-              </a>
-            ) : pr ? (
-              <span className="nc-pr">{pr.text}</span>
-            ) : null}
+            <span className={`nc-kind is-${tone}`}>
+              {tone === "fail" ? <Icon name="blocker" small /> : null}
+              {kind}
+            </span>
           </span>
         ) : null}
         {card.asked?.length ? (
@@ -814,6 +868,26 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {card.asked.every((a) => a.answer) ? "Answered" : "Asked"}
           </span>
         ) : null}
+      </p>
+      <p className="nc-target nc-open" data-sure={decision.sure ? undefined : "false"} onClick={openDetails}>
+        <span className="nc-target-in">
+        {decision.sure ? null : <Icon name="warning" small />}
+        <span className="nc-target-text">
+          {decision.pre}
+          {decision.target && decision.change && decision.url ? (
+            <a className="nc-pr" href={decision.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${decision.target}`} onClick={(e) => e.stopPropagation()}>
+              {decision.target}
+            </a>
+          ) : decision.target && decision.change ? (
+            <span className="nc-pr">{decision.target}</span>
+          ) : (
+            decision.target
+          )}
+          {decision.post}
+        </span>
+        {decision.sure ? null : <> <span className="nc-target-see">See Full message.</span></>}
+        {decision.step ? <> <span className="nc-step num">{decision.step}</span></> : null}
+        </span>
       </p>
       {waiting && send ? (
         <div
@@ -1000,7 +1074,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick">
-          <IconButton icon="message" label="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+          <IconButton icon="message" label="Full message" name="Open full message" labelled className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {card.ticket ? (
             <IconButton
               icon="reply"
@@ -1404,6 +1478,7 @@ export function NeedsYou() {
     setWhole(!whole);
   };
   const pane = useRef<HTMLDivElement>(null);
+  useLevelTargets(pane);
   useLayoutEffect(() => {
     if (allLeaves) pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus();
   });
