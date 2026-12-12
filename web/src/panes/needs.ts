@@ -593,6 +593,22 @@ export interface TilePr {
 export const PR_TOK = /^(?:([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)?)(?:#| +PR ?#?)|(?:PR ?)?#?)(\d+)$/i;
 const PR_WORD = /\b(?:PR|[Pp]ull request) #(\d+)\b|\bMR !(\d+)\b/g;
 const MERGE_WORD = /\bmerge (?:PR )?#(\d+)\b/gi;
+const CARD_CHARS = 400;
+const CLIPPED = /\b(PR|MR|pull request|merge request|merge) ([A-Za-z0-9_][\w.-]*\/[\w./-]*|(?:[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*)?[#!]\d*)\.\.\.$/i;
+
+const CUT_URL = /https?:\/\/[^\s/]+\/\S*?\/(?:-\/)?(pull|merge_requests)\/\d*\.\.\.$/i;
+
+function clipOf(text: string, own: Change | null, gate: boolean): { at: number; kind: string; part: string } | null {
+  const preview = text.endsWith("...") && [...text].length === CARD_CHARS + 3;
+  const url = preview ? CUT_URL.exec(text) : null;
+  if (url) return { at: url.index, kind: url[1]?.toLowerCase() === "pull" ? "PR" : "MR", part: "link" };
+  const m = preview ? CLIPPED.exec(text) : null;
+  const word = (m?.[1] ?? "").toLowerCase();
+  const ref = (m?.[2] ?? "").toLowerCase();
+  if (!m || (word === "merge" && (!gate || !ref.startsWith("#")))) return null;
+  const mr = word === "merge" ? !!own?.mr : ref.includes("!") || (!ref.includes("#") && (word === "mr" || word === "merge request"));
+  return { at: m.index, kind: mr ? "MR" : "PR", part: "number" };
+}
 const NAMED_WORD = /\b(?:PR|MR|[Pp]ull request|[Mm]erge request) ([A-Za-z0-9_][\w.-]*(?:\/[A-Za-z0-9_][\w.-]*)+)([#!])(\d+)\b/g;
 
 export interface Change {
@@ -657,7 +673,9 @@ function wholeUrl(card: CardChanges): (u: string) => string | null {
 
 function changesIn(card: CardChanges, whole: (u: string) => string | null): Change[] {
   const found: Change[] = [];
-  const said = unquoted(card.text).replace(REF_TOK, (all, kind: string, id: string) => {
+  const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
+  const clip = clipOf(card.text, own, card.kind === "gate");
+  const said = unquoted(clip ? card.text.slice(0, clip.at) : card.text).replace(REF_TOK, (all, kind: string, id: string) => {
     const m = kind === "pr" ? PR_TOK.exec(id.trim()) : null;
     if (m) found.push({ n: Number(m[2]), repo: m[1]?.toLowerCase(), short: !!m[1] && !m[1].includes("/"), tok: id.trim() });
     return " ".repeat(all.length);
@@ -770,7 +788,9 @@ const qualified = (c: Change) => !!(c.url || (c.tok && c.repo));
 function candidates(found: Change[], home: string): string[] {
   const named = found.filter(qualified);
   const loose = found.filter((c) => !qualified(c) && !named.some((q) => same(c, q)));
-  return [...new Set([...named, ...loose].map((c) => changeName(c, home)))];
+  const kept = [...named, ...loose];
+  const names = [...new Set(kept.map((c) => changeName(c, home)))];
+  return names.length === 1 && kept.some((c) => !same(c, kept[0] ?? c)) ? [names[0] ?? "", names[0] ?? ""] : names;
 }
 
 interface IssueWorker {
@@ -884,13 +904,18 @@ export function decisionOf(
     const [pre, post] = merge ? ["Merge ", "?"] : card.flow ? ["Launch ", "?"] : card.kind === "report" ? ["About ", ""] : ["Your call on ", ""];
     return { text: pre + target + post, pre, post, sure: true, target, url, change, step };
   };
-  const either = (names: string[]) => unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`);
-  const asked = (card.options ?? []).flatMap((text) => changesIn({ ...card, text }, wholeUrl({ ...card, text })));
+  const either = (all: string[]) => {
+    const names = [...new Set(all)];
+    return names.length > 1 ? unclear(`Which one: ${names.slice(0, -1).join(", ")} or ${names.at(-1)}?`) : unclear(`Which ${names[0] ?? "change"}? More than one has that name.`);
+  };
+  const asked = (card.options ?? []).flatMap((text) => changesIn({ ...card, text }, (u) => u));
   const pick = (c: Change, target: string, url: string | null): Decision => {
     const odd = asked.filter((o) => !same(o, c));
-    return odd.length && candidates(asked, full).length > 1 ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
+    return odd.length ? either([...new Set([target, ...candidates(odd, full)])]) : said(target, url);
   };
   const own = safeUrl(card.prUrl) ? urlChange(card.prUrl ?? "") : null;
+  const clip = clipOf(card.text, own, card.kind === "gate");
+  if (clip) return unclear(`Which ${clip.kind}? Its ${clip.part} may be cut short.`);
   const at = pill?.url ? urlChange(pill.url) : null;
   if (at) return merge && own && !same(at, own) ? either([changeName(at, full), changeName(own, full)]) : pick(at, changeName(at, full), at.url ?? null);
   const board = boardUrl ? urlChange(boardUrl) : null;
@@ -918,7 +943,7 @@ export function decisionOf(
     return unclear(`${merge ? "Merge" : "Which repository has"} ${f.change} ${f.sigil}${pill.n}${merge ? " from which repository" : ""}?`);
   }
   const told = [card.text, ...(card.options ?? [])];
-  const found = told.flatMap((text) => changesIn({ ...card, text }, wholeUrl({ ...card, text })));
+  const found = told.flatMap((text, i) => changesIn({ ...card, text }, i ? (u) => u : wholeUrl(card)));
   const names = candidates(found, full);
   if (names.length > 1) return either(names);
   const owned = (c: Change) => !!c.url || (!!c.tok && !!c.repo && (!c.short || (home.includes("/") && home.toLowerCase().split("/").pop() === c.repo)));

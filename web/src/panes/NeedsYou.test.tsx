@@ -255,9 +255,10 @@ describe("Needs you pane", () => {
         ],
       }),
     );
+    expect(within(document.querySelector<HTMLElement>('article[data-card="c1"]')!).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
+    expect(document.querySelector('article[data-card="c2"] .nc-target')).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/widgets#60? See Full message.");
     for (const id of ["c1", "c2"]) {
       const c = document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
-      expect(within(c).getByText("PR acme/widgets#81")).toHaveClass("nc-pr");
       await user.click(within(c).getByRole("button", { name: `More for ${id} widgets#12` }));
       expect(screen.getByRole("menuitem", { name: `Review PR #81 for ${id} widgets#12` })).toBeInTheDocument();
       await user.keyboard("{Escape}");
@@ -3179,6 +3180,119 @@ describe("Needs you decision target", () => {
       boardState({ cards: [card({ options: ["Ship PR acme/widgets#81", "Ship PR acme/billing#82"], text: "Which ships first? here: https://github.com/acme/widgets/pull/81", prUrl: "https://github.com/acme/widgets/pull/81" })] }),
     );
     expect(target("c1")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/billing#82? See Full message.");
+  });
+
+  const preview = (head: string, tail: string) => `${head}${"Checks are green. ".repeat(30)}`.slice(0, 400 - tail.length) + tail + "...";
+  const merging = { options: ["merge", "hold"] };
+
+  it("doubts a linked PR when one answer names a different PR, written out or linked", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", options: ["Ship PR acme/billing#82", "Hold"], text: "Your call, here: https://github.com/acme/widgets/pull/81" }),
+          card({ id: "b", token: "t2", options: ["Ship https://github.com/acme/billing/pull/92", "Hold"], text: "Your call, here: https://github.com/acme/widgets/pull/91" }),
+          card({ id: "c", token: "t3", options: ["Ship PR acme/billing#72...", "Ship PR acme/widgets#71"], text: "Pick one." }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/billing#82? See Full message.");
+    expect(target("b")).toHaveTextContent("Which one: PR acme/widgets#91 or PR acme/billing#92? See Full message.");
+    expect(target("c")).toHaveTextContent("Which one: PR acme/billing#72 or PR acme/widgets#71? See Full message.");
+  });
+
+  it("says a PR number the card's preview cuts short may be cut short", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123') }),
+          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#9'), prUrl: "https://github.com/acme/widgets/pull/81" }),
+          card({ id: "c", token: "t3", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
+          card({ id: "d", token: "t4", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge MR acme/widgets!15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("c")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("d")).toHaveTextContent("Which MR? Its number may be cut short. See Full message.");
+  });
+
+  it("reads a bare merge number cut short in any case, and takes its forge from the card's link", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "MERGE" to MERGE #15'), prUrl: "https://github.com/acme/widgets/pull/82" }),
+          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #') }),
+          card({ id: "c", token: "t3", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/152" }),
+          card({ id: "d", token: "t4", ...merging, text: preview('Reply "merge" to merge PR #83, here: https://github.com/acme/widgets/pull/83. ', " then merge release/2026") }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("c")).toHaveTextContent("Which MR? Its number may be cut short. See Full message.");
+    expect(target("d")).toHaveTextContent("Merge PR acme/widgets#83?");
+  });
+
+  it("reads an answer's link whole even when the answer ends in dots, and asks when two changes share a name", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", options: ["Ship https://github.com/acme/widgets/pull/8...", "Hold"], text: "Your call, here: https://github.com/acme/widgets/pull/81" }),
+          card({ id: "b", token: "t2", options: ["Ship https://g.example/a/b/-/merge_requests/81", "Hold"], text: "Your call, here: https://gitlab.com/g.example/a/b/-/merge_requests/81" }),
+          card({ id: "c", token: "t3", options: ["Ship https://g.example/a/b/-/merge_requests/71", "Ship https://gitlab.com/g.example/a/b/-/merge_requests/71"], text: "Pick one." }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which one: PR acme/widgets#81 or PR acme/widgets#8? See Full message.");
+    expect(target("b")).toHaveTextContent("More than one has that name. See Full message.");
+    expect(target("c")).toHaveTextContent("More than one has that name. See Full message.");
+  });
+
+  it("doubts a cut PR number that another repository's link only starts like", async () => {
+    await mount(boardState({ cards: [card({ ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#15'), prUrl: "https://github.com/acme/widgets-next/pull/152" })] }));
+    expect(target("c1")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+  });
+
+  it("doubts a PR link the card's preview cuts short even when the card's own link starts like it", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR #153, here: https://github.com/acme/widgets/pull/15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge it, here: https://gitlab.acme.example/team/widgets/-/merge_requests/'), prUrl: "https://gitlab.acme.example/team/widgets/-/merge_requests/9" }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its link may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which MR? Its link may be cut short. See Full message.");
+  });
+
+  it("doubts a cut PR number even when the card's own link starts like it", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge PR acme/widgets#123'), prUrl: "https://github.com/acme/widgets/pull/12345" }),
+          card({ id: "b", token: "t2", ...merging, text: preview("Checks are green. ", 'Reply "merge" to merge #15'), prUrl: "https://github.com/acme/widgets/pull/152" }),
+          card({ id: "c", token: "t3", options: ["a", "b"], text: preview("Checks are green. ", " Compare PR acme/billing#81 against PR acme/widgets#15"), prUrl: "https://github.com/acme/widgets/pull/153" }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("b")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+    expect(target("c")).toHaveTextContent("Which PR? Its number may be cut short. See Full message.");
+  });
+
+  it("reads a whole PR number before an ellipsis the server did not add, and prose after PR", async () => {
+    await mount(
+      boardState({
+        cards: [
+          card({ id: "a", ...merging, text: 'Reply "merge" to merge PR acme/widgets#123...' }),
+          card({ id: "b", token: "t2", ...merging, text: preview('Reply "merge" to merge PR #82, here: https://github.com/acme/widgets/pull/82. ', " Checks on the PR are") }),
+        ],
+      }),
+    );
+    expect(target("a")).toHaveTextContent("Merge PR acme/widgets#123?");
+    expect(target("b")).toHaveTextContent("Merge PR acme/widgets#82?");
   });
 
   it("never takes a short label for the owner of a short token", async () => {
