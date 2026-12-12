@@ -58,6 +58,7 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   gone: ["Last progress", " ago"],
   escalated: ["Idle for", " in total, and the watcher escalated it"],
   blocker: ["Blocker card open for", ""],
+  stalled: ["Busy with nothing sent for", ""],
 };
 
 function targetOf(x: Investigation): InspectTarget {
@@ -99,7 +100,7 @@ function Investigate({
           const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
           return (
             <li key={x.key} className="ini-inv-row" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-              <span className={`ini-inv-why num ${x.kind === "silent" ? "a-stall" : "a-blk"}`} title={since}>
+              <span className={`ini-inv-why num ${x.kind === "silent" || x.kind === "stalled" ? "a-stall" : "a-blk"}`} title={since}>
                 {why}
               </span>
               <span className="ini-inv-name">{x.name}</span>

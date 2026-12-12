@@ -2928,9 +2928,13 @@ The top level gains:
     work that has stopped. A ticket or worker that failed, is stuck or whose
     thread is gone gets a row, as does a ticket whose escalation card has
     not recovered, and a ticket with a blocker card whose open issue holds
-    open work downstream. An initiative gets a Silent row when its silent
-    tickets have gone `stallThresholdMins` without progress and none of its
-    other tickets is running, launching or waiting. Each row gives the
+    open work downstream. A ticket whose watcher report card has `watch`
+    cause `busyStall` gets a Stalled row, timed from the card's
+    `watch.since`, with the card as its ask. An agent's own report card and
+    an `awaitingAnswer` report stay in Needs you alone. An initiative gets a
+    Silent row when its silent tickets have gone `stallThresholdMins`
+    without progress and none of its other tickets is running, launching
+    or waiting. Each row gives the
     reason and how long, the initiative, the affected tickets, the open
     issues held downstream through open issues, and Inspect, plus Open ask
     when a card waits and Trace when the graph knows the issue. With the
@@ -2938,10 +2942,12 @@ The top level gains:
     reaches. A failed worker's time and ask are its own. The graph counts
     even with the launch queue off, and a stale graph's impact reads "Last
     known". A ticket appears once. An epic watcher, a paused ticket, a
-    ticket with an open gate, a launch still joining and a ticket with a
-    pull request whose checks are pending or that waits in a merge queue
-    are expected waits, and a ticket or worker whose live state inspan
-    could not read is a stale read, so none of them counts as silence.
+    ticket with an open gate, a launch still joining, a ticket with a pull
+    request whose checks are pending or that waits in a merge queue, and a
+    ticket or worker whose ready waits on checks (`readyWait`) are expected
+    waits, and a ticket or worker whose live state inspan could not read,
+    or whose newest read failed (`statusStale`), is a stale read, so none
+    of them counts as silence.
     While T3 is not connected the group judges no silence and says so. A
     blocker that holds nothing open downstream stays in Needs you alone.
     While the board is offline, times stop at its last read and the group

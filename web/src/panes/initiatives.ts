@@ -262,7 +262,7 @@ export function initRows(d: Dispatch, ctx: InitContext): InitRow[] {
   return [...d.groups.filter((g) => g.kind !== AD_HOC), ...d.groups.filter((g) => g.kind === AD_HOC)].map(rowOf);
 }
 
-export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "silent";
+export type InvKind = "failed" | "stuck" | "gone" | "escalated" | "blocker" | "stalled" | "silent";
 
 export interface Investigation {
   key: string;
@@ -308,12 +308,13 @@ const prWaits = (p: TreePr | null | undefined) => p?.state === "queued" || (p?.s
 const ciPending = (x: TreeWorker) => [x.pr, ...(x.otherPrs ?? [])].some(prWaits);
 
 function expectedWait(t: Ticket): boolean {
-  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || ciPending(x);
+  const parked = (x: TreeWorker) => x.paused === true || x.status === "paused" || !!x.gate || !!x.readyWait || ciPending(x);
   return parked(t) || (!!t.launch && t.launch !== "stuck") || (t.workers ?? []).some((w) => !w.done && parked(w));
 }
 
 function unread(t: Ticket): boolean {
-  return t.status === "unknown" || (t.workers ?? []).some((w) => !w.done && w.status === "unknown");
+  const blind = (x: TreeWorker) => x.status === "unknown" || !!x.statusStale;
+  return blind(t) || (t.workers ?? []).some((w) => !w.done && blind(w));
 }
 
 const minsSince = (iso: string | null | undefined, now: number) => {
@@ -370,7 +371,7 @@ function downstream(g: TicketGroup, rows: readonly TicketRow[], ctx: InvContext)
 }
 
 const refOf = (r: TicketRow) => r.t.issue || r.t.label;
-const TIER: Record<InvKind, number> = { failed: 0, stuck: 0, gone: 0, escalated: 0, blocker: 0, silent: 1 };
+const TIER: Record<InvKind, number> = { failed: 0, stuck: 0, gone: 0, escalated: 0, blocker: 0, stalled: 0, silent: 1 };
 
 interface Signal {
   kind: InvKind;
@@ -395,6 +396,8 @@ function signalOf(r: TicketRow, down: () => number, ctx: InvContext): Signal | n
   }
   const blocker = asks.find((c) => FAIL_KINDS.has(c.kind));
   if (blocker && down() > 0) return { kind: "blocker", reason: "Blocker", mins: minsSince(blocker.at, ctx.now), ask: blocker, w: null };
+  const stall = asks.find((c) => c.watch?.cause === "busyStall");
+  if (stall?.watch) return { kind: "stalled", reason: "Stalled", mins: minsSince(stall.watch.since, ctx.now), ask: stall, w: null };
   return null;
 }
 
