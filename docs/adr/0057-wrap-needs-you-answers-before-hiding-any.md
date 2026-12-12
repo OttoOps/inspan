@@ -52,8 +52,8 @@ line of their own when that line is full. An answer is cut short only past
 three lines of text, which is where the tooltip and the touch confirm still
 apply. Only a set that would take more than four lines of answers moves the
 rest behind `+N`, whose menu lists each in full; the number keys open the
-menu on a hidden answer as before. **Preview run** moves into `⋯` when
-showing it would add a line to the band.
+menu on a hidden answer as before. **Preview run** moves into `⋯` when it,
+the age and `⋯` leave no room for a short answer beside them, as before.
 
 This ADR amends ADR 0037's one-row band. Tiles in a row still start their
 answers at the same height. When one tile's answers wrap and its neighbours'
