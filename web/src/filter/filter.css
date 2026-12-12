@@ -23,6 +23,8 @@
 .fb-btn[data-on] { border-color: var(--accent); color: var(--accent); }
 .fb-btn[aria-disabled="true"] { cursor: progress; }
 .fb-quiet { color: var(--fg-2); }
+.fb-clear { border-color: var(--border); color: var(--fg); }
+.fb-n { min-width: 18px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent); font-size: 12px; line-height: 18px; text-align: center; }
 .fb-go { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
 
 .fb-pop {

@@ -1,32 +1,158 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
+import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
 import { prRows } from "../panes/prs";
-import { ticketsOf } from "../panes/tickets";
+import { isWatcher, ticketsOf } from "../panes/tickets";
 import { useBoard } from "../store/react";
 import { isStale } from "../store/store";
-import { QUEUE_HREF, RouteIndicator } from "./RoutePopover";
-import { routingOf } from "./routing";
-import { connectionView, slotsOf, waitingOf, waitParts } from "./telemetry";
+import { useOutside, useStripExclusive } from "./popover";
+import { QUEUE_HREF, RouteIndicator, useKeepInView } from "./RoutePopover";
+import { routeHealth, routingOf, type Routing } from "./routing";
+import { connectionView, slotsOf, WAIT_SPOKEN, waitingOf, waitParts, type SlotsView } from "./telemetry";
 
-export function SlotsLink({ board }: { board: BoardState }) {
-  const s = slotsOf(board);
+function useWaiting(board: BoardState) {
+  const flow = useBoard((s) => s.flow.data);
+  return waitingOf(board, flow);
+}
+
+function Row({ term, full, children, title }: { term: string; full?: boolean; children: ReactNode; title?: string }) {
   return (
-    <a className="t-btn t-slots" href={QUEUE_HREF} aria-label={`${s.label}. Open Queue`} title="Open Queue">
-      <span className="dot" data-tone={s.full.length ? "warn" : "info"} aria-hidden="true" />
-      <span className="num">
-        {s.active.used}/{s.active.cap} active<span className="t-long"> ({s.active.free} free)</span> · {s.open.used}/{s.open.cap} open · {s.running}
-        <span className="t-long">{s.running === 1 ? " worker" : " workers"}</span> running
+    <div className="cap-row" data-full={full ? "" : undefined}>
+      <dt>{term}</dt>
+      <dd title={title}>{children}</dd>
+    </div>
+  );
+}
+
+interface DetailsProps {
+  board: BoardState;
+  s: SlotsView;
+  routing: Routing | null;
+  id: string;
+  onGo: (e: MouseEvent<HTMLAnchorElement>) => void;
+}
+
+function CapacityDetails({ board, s, routing, id, onGo }: DetailsProps) {
+  const pop = useRef<HTMLDivElement>(null);
+  useKeepInView(pop);
+  const tickets = useMemo(() => ticketsOf(board.tree), [board.tree]);
+  const merged = useMemo(() => prRows(tickets, board.cards).filter((r) => r.merged).length, [tickets, board.cards]);
+  const watchers = tickets.filter((t) => isWatcher(t) && !t.done).length;
+  const waiting = useWaiting(board);
+  const w = waitParts(waiting, true);
+  const waits = [...(w?.parts.map((p) => `${p.n} on ${WAIT_SPOKEN[p.key]}`) ?? []), ...(waiting.flowUnknown ? ["flow waits unknown"] : [])];
+  const execFull = s.full.includes("execution");
+  const capFull = s.full.includes("ticket");
+  return (
+    <div className="pop cap-pop" id={id} ref={pop} role="group" aria-label="Capacity details">
+      <dl className="cap-list">
+        <Row term="Execution slots" full={execFull}>
+          {s.active.used} of {s.active.cap} used, {s.active.free} free{execFull ? ". Full" : ""}
+        </Row>
+        <Row term="Ticket cap" full={capFull}>
+          {s.open.used} of {s.open.cap} open tickets, {s.open.free} free{capFull ? ". Full: new launches are refused" : ""}
+        </Row>
+        <Row term="Workers running">{s.running}</Row>
+        {s.maxTickets ? <Row term="Flow limit">{`${s.maxTickets} unpaused flow ${s.maxTickets === 1 ? "ticket" : "tickets"} at most`}</Row> : null}
+        {watchers ? <Row term="Epic watchers">{`${watchers} open, in neither budget`}</Row> : null}
+        <Row term="Waiting" title={w?.title}>
+          {waits.join(" · ") || "Nothing waits"}
+        </Row>
+        <Row term="Merged">{`${merged} pull ${merged === 1 ? "request" : "requests"} on open tickets`}</Row>
+        {routing ? <Row term="Launch pool">{routeHealth(routing)}</Row> : null}
+      </dl>
+      <p className="why">A ticket takes one execution slot per unpaused worker, at least one. Paused tickets and epic watchers take none.</p>
+      <a className="pop-link" href={QUEUE_HREF} onClick={onGo}>
+        Open Queue
+      </a>
+    </div>
+  );
+}
+
+export function Capacity({ board, routing, onQueue }: { board: BoardState; routing: Routing | null; onQueue?: () => boolean }) {
+  const s = slotsOf(board);
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const said = useId();
+  const execFull = s.full.includes("execution");
+  const capFull = s.full.includes("ticket");
+
+  const close = useCallback((focus: boolean) => {
+    setOpen(false);
+    if (focus) btn.current?.focus();
+  }, []);
+
+  useOutside(open, wrap, () => close(false));
+  useStripExclusive(open, () => close(!!wrap.current?.contains(document.activeElement)));
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      close(document.activeElement === document.body || document.activeElement === null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, close]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !open) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close(true);
+  };
+
+  const go = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!onQueue) return close(false);
+    e.preventDefault();
+    close(!onQueue());
+  };
+
+  const onBlur = (e: FocusEvent) => {
+    if (e.relatedTarget instanceof Node && !wrap.current?.contains(e.relatedTarget)) setOpen(false);
+  };
+
+  return (
+    <span className="cap" ref={wrap} data-open={open ? "" : undefined} onKeyDown={onKeyDown} onBlur={onBlur}>
+      <button
+        ref={btn}
+        type="button"
+        className="t-btn t-slots"
+        aria-describedby={said}
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="dot" data-tone={s.full.length ? "warn" : "info"} aria-hidden="true" />
+        <span className="num">
+          <span className="sr">Capacity:</span> {s.active.used}/{s.active.cap} <span className="t-long">execution</span> slots
+          {execFull ? " full" : ""} · {s.running} <span className="t-long">{s.running === 1 ? "worker" : "workers"}</span> running
+          {capFull ? (
+            <>
+              {" "}
+              <span className="t-full">· ticket cap full</span>
+            </>
+          ) : null}
+        </span>
+        <Icon name="chevron" small />
+      </button>
+      <span id={said} hidden>
+        {s.label}
       </span>
-    </a>
+      {open ? <CapacityDetails board={board} s={s} routing={routing} id={id} onGo={go} /> : null}
+    </span>
   );
 }
 
 function Waiting({ board }: { board: BoardState }) {
-  const flow = useBoard((s) => s.flow.data);
-  const w = waitParts(waitingOf(board, flow));
+  const w = waitParts(useWaiting(board));
   if (!w) return null;
   return (
     <span className="t-item t-wait" role="group" aria-label={w.label} title={w.title}>
@@ -38,19 +164,6 @@ function Waiting({ board }: { board: BoardState }) {
             <b className="num">{p.n}</b> {p.word}
           </span>
         ))}
-      </span>
-    </span>
-  );
-}
-
-function Merged({ board }: { board: BoardState }) {
-  const merged = useMemo(() => prRows(ticketsOf(board.tree), board.cards).filter((r) => r.merged).length, [board.tree, board.cards]);
-  if (!merged) return null;
-  return (
-    <span className="t-item t-merged">
-      <span className="dot" data-tone="ok" aria-hidden="true" />
-      <span>
-        <b className="num">{merged}</b> merged
       </span>
     </span>
   );
@@ -69,10 +182,11 @@ function NeedsJump({ onNeedsJump }: { onNeedsJump: () => void }) {
 
 export interface TelemetryProps {
   onNeedsJump: () => void;
+  onQueue?: () => boolean;
   children?: ReactNode;
 }
 
-export function Telemetry({ onNeedsJump, children }: TelemetryProps) {
+export function Telemetry({ onNeedsJump, onQueue, children }: TelemetryProps) {
   const connection = useBoard((s) => s.connection);
   const board = useBoard((s) => s.board);
   const boardAt = useBoard((s) => s.boardAt);
@@ -96,9 +210,8 @@ export function Telemetry({ onNeedsJump, children }: TelemetryProps) {
           {conn.facts !== conn.short ? <span className="conn-facts">{conn.facts}</span> : null}
         </span>
         {stale && !auth ? <span className="stale">Stale</span> : null}
-        {live ? <SlotsLink board={live} /> : null}
+        {live ? <Capacity board={live} routing={routing} onQueue={onQueue} /> : null}
         {live ? <Waiting board={live} /> : null}
-        {live ? <Merged board={live} /> : null}
         {routing ? <RouteIndicator routing={routing} /> : null}
       </div>
       {children ? <div className="t-end">{children}</div> : null}

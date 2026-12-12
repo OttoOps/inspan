@@ -37,47 +37,258 @@ function Inspect() {
   );
 }
 
-function renderStrip(opts: Parameters<typeof renderWithStore>[1] = {}, onNeedsJump = vi.fn()) {
+function renderStrip(opts: Parameters<typeof renderWithStore>[1] = {}, onNeedsJump = vi.fn(), onQueue = vi.fn(() => true)) {
   const out = renderWithStore(
     <InspectProvider>
       <Inspect />
-      <Telemetry onNeedsJump={onNeedsJump}>
+      <Telemetry onNeedsJump={onNeedsJump} onQueue={onQueue}>
         <input aria-label="Search the board" />
       </Telemetry>
       <p>Pane body</p>
     </InspectProvider>,
     opts,
   );
-  return { ...out, onNeedsJump };
+  return { ...out, onNeedsJump, onQueue };
 }
 
-const slots = () => screen.getByRole("link", { name: /execution slots used/ });
+const slots = () => screen.getByRole("button", { name: /^Capacity:/ });
+const details = () => screen.queryByRole("group", { name: "Capacity details" });
+const row = (term: string) => within(details() as HTMLElement).getByText(term).closest(".cap-row") as HTMLElement;
 
 describe("Telemetry strip", () => {
-  it("reads both slot budgets and the running workers", async () => {
+  it("names the execution slots and running workers apart from the ticket cap", async () => {
     const { emit } = renderStrip();
     await emit({ flowMaxTickets: 3 });
-    expect(slots()).toHaveTextContent("1/4 active (3 free) · 1/2 open · 1 worker running");
-    expect(slots()).toHaveAttribute("href", "#queue");
-    expect(slots().getAttribute("aria-label")).toBe(
-      "1 of 4 execution slots used, 3 free, 1 of 2 open ticket slots used, 1 free, 1 worker running, flow limit 3. Open Queue",
-    );
+    expect(slots()).toHaveTextContent(/^Capacity: 1\/4 execution slots · 1 worker running$/);
+    expect(slots()).toHaveAccessibleName("Capacity: 1/4 execution slots · 1 worker running");
+    expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running");
+    expect(slots()).toHaveAttribute("aria-expanded", "false");
+    expect(slots()).not.toHaveTextContent(/open|ticket/);
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "info");
+    expect(details()).toBeNull();
   });
 
-  it("rings the slot dot and names the full caps", async () => {
+  it("surfaces a full execution budget while collapsed", async () => {
     const { emit } = renderStrip();
-    await emit({
-      capacity: { ...capacity, slotsUsed: 2, slotsFree: 0, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 3 },
-    });
-    expect(slots()).toHaveTextContent("4/4 active (0 free) · 2/2 open · 3 workers running");
-    expect(slots().getAttribute("aria-label")).toContain("at the execution and ticket caps");
+    await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 3 } });
+    expect(slots()).toHaveAccessibleName("Capacity: 4/4 execution slots full · 3 workers running");
+    expect(slots()).toHaveAccessibleDescription("Capacity: 4 of 4 execution slots used, full, 3 workers running");
     expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");
-    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
-    expect(slots().getAttribute("aria-label")).toContain("at the ticket cap.");
   });
 
-  it("counts what waits on a person, a dependency and a free slot", async () => {
+  it("surfaces a full ticket cap with execution slots to spare", async () => {
+    const { emit } = renderStrip();
+    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 } });
+    expect(slots()).toHaveAccessibleName("Capacity: 1/4 execution slots · 1 worker running · ticket cap full");
+    expect(slots()).toHaveAccessibleDescription("Capacity: 1 of 4 execution slots used, 1 worker running, ticket cap full at 2 of 2 open tickets");
+    expect(slots().querySelector(".dot")).toHaveAttribute("data-tone", "warn");
+  });
+
+  it("names both full budgets at once", async () => {
+    const { emit } = renderStrip();
+    await emit({ capacity: { ...capacity, slotsUsed: 2, slotsFree: 0, activeWorkUsed: 4, activeWorkFree: 0, activeRunningWorkers: 0 } });
+    expect(slots()).toHaveAccessibleDescription("Capacity: 4 of 4 execution slots used, full, 0 workers running, ticket cap full at 2 of 2 open tickets");
+  });
+
+  it("discloses the ticket cap, free slots, merges, waits and pool health on demand", async () => {
+    const user = userEvent.setup();
+    const flow = flowView({ waitingByCause: { personOpenTickets: 0, personLaunchOffers: 0, dependency: 2, slot: 0 } });
+    const { emit } = renderStrip({ flow });
+    await emit({
+      flow: true,
+      flowMaxTickets: 3,
+      routing: routing(),
+      capacity: { ...capacity, slotsUsed: 2, slotsFree: 0 },
+      tree: [ticket(1, { workers: [worker("w1", { pr: pr(81, { state: "merged", verdict: "merged" }) })] }), ticket(2, { isEpicWatcher: true, activeSlots: 0 })],
+    });
+    await user.click(slots());
+    expect(slots()).toHaveAttribute("aria-expanded", "true");
+    expect(slots()).toHaveAttribute("aria-controls", (details() as HTMLElement).id);
+    expect(row("Execution slots")).toHaveTextContent("1 of 4 used, 3 free");
+    expect(row("Execution slots")).not.toHaveAttribute("data-full");
+    expect(row("Ticket cap")).toHaveTextContent("2 of 2 open tickets, 0 free. Full: new launches are refused");
+    expect(row("Ticket cap")).toHaveAttribute("data-full");
+    expect(row("Workers running")).toHaveTextContent("1");
+    expect(row("Flow limit")).toHaveTextContent("3 unpaused flow tickets at most");
+    expect(row("Epic watchers")).toHaveTextContent("1 open, in neither budget");
+    expect(row("Waiting")).toHaveTextContent("0 on a person · 2 on a dependency in the flow queue · 0 on a flow launch");
+    expect(row("Merged")).toHaveTextContent("1 pull request on open tickets");
+    expect(row("Launch pool")).toHaveTextContent("Pool claude: 1 ready, 1 limited");
+    expect(within(details() as HTMLElement).getByRole("link", { name: "Open Queue" })).toHaveAttribute("href", "#queue");
+    await user.click(screen.getByText("Pane body"));
+    expect(details()).toBeNull();
+  });
+
+  it("says the flow waits are unknown until the flow queue loads", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({ api: { flow: vi.fn(() => new Promise<never>(() => {})) } });
+    await emit({ flow: true });
+    await user.click(slots());
+    expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person · flow waits unknown$/);
+    await emit({ flow: true, capacity: { ...capacity, waitingPersonOpenTickets: 1 } });
+    expect(row("Waiting")).toHaveTextContent("1 on a person · flow waits unknown");
+  });
+
+  it("treats a disabled flow snapshot as unknown once the board turns the flow on", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({ flow: flowView({ enabled: false }) });
+    await emit({ flow: true });
+    await user.click(slots());
+    expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person · flow waits unknown$/);
+  });
+
+  it("lists every wait cause at zero once the flow queue loads with nothing waiting", async () => {
+    const user = userEvent.setup();
+    const flow = flowView({ waitingByCause: { personOpenTickets: 0, personLaunchOffers: 0, dependency: 0, slot: 0 } });
+    const { emit } = renderStrip({ flow });
+    await emit({ flow: true });
+    await screen.findByRole("button", { name: /^Capacity:/ });
+    await user.click(slots());
+    expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person · 0 on a dependency in the flow queue · 0 on a flow launch$/);
+    expect(screen.queryByRole("group", { name: /^Waiting/ })).toBeNull();
+  });
+
+  it("keeps focus on the button when the view switch refuses Queue", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({}, vi.fn(), vi.fn(() => false));
+    await emit();
+    await user.click(slots());
+    within(details() as HTMLElement).getByRole("link", { name: "Open Queue" }).focus();
+    await user.keyboard("{Enter}");
+    expect(details()).toBeNull();
+    expect(slots()).toHaveFocus();
+  });
+
+  it("calls a full execution budget full without promising a held pick", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0 } });
+    await user.click(slots());
+    expect(row("Execution slots")).toHaveTextContent(/^Execution slots4 of 4 used, 0 free\. Full$/);
+    expect(row("Execution slots")).toHaveAttribute("data-full");
+  });
+
+  it("goes to Queue through the view switch on a plain activation of Open Queue", async () => {
+    const user = userEvent.setup();
+    const { emit, onQueue } = renderStrip();
+    await emit();
+    await user.click(slots());
+    const link = within(details() as HTMLElement).getByRole("link", { name: "Open Queue" });
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    act(() => void link.dispatchEvent(plain));
+    expect(plain.defaultPrevented).toBe(true);
+    expect(onQueue).toHaveBeenCalledTimes(1);
+    expect(details()).toBeNull();
+    await user.click(slots());
+    const modified = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ctrlKey: true });
+    act(() => void within(details() as HTMLElement).getByRole("link", { name: "Open Queue" }).dispatchEvent(modified));
+    expect(modified.defaultPrevented).toBe(false);
+    expect(onQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns focus to the button on Escape after a click inside the details", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit();
+    await user.click(slots());
+    await user.click(within(details() as HTMLElement).getByText("Execution slots"));
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard("{Escape}");
+    expect(details()).toBeNull();
+    expect(slots()).toHaveFocus();
+  });
+
+  it("hands focus back to the button when Launch routing takes the strip", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ routing: routing() });
+    await user.click(slots());
+    within(details() as HTMLElement).getByRole("link", { name: "Open Queue" }).focus();
+    await user.hover(screen.getByRole("button", { name: /^Launch routing/ }));
+    expect(details()).toBeNull();
+    expect(slots()).toHaveFocus();
+  });
+
+  it("lets only one strip popover open at a time", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ routing: routing() });
+    await user.click(slots());
+    await user.hover(screen.getByRole("button", { name: /^Launch routing/ }));
+    expect(screen.getByRole("group", { name: "Launch routing" })).toBeInTheDocument();
+    expect(details()).toBeNull();
+    expect(slots()).toHaveAttribute("aria-expanded", "false");
+    await user.click(slots());
+    expect(details()).not.toBeNull();
+    expect(screen.queryByRole("group", { name: "Launch routing" })).toBeNull();
+  });
+
+  it("leaves out the flow rows and the pool when the flow and routing are off", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit({ routing: null });
+    await user.click(slots());
+    expect(within(details() as HTMLElement).queryByText("Flow limit")).toBeNull();
+    expect(within(details() as HTMLElement).queryByText("Epic watchers")).toBeNull();
+    expect(within(details() as HTMLElement).queryByText("Launch pool")).toBeNull();
+    expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person$/);
+    expect(row("Merged")).toHaveTextContent("0 pull requests on open tickets");
+  });
+
+  it("opens and closes the details from the keyboard", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit();
+    while (document.activeElement !== slots()) await user.tab();
+    expect(details()).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(details()).not.toBeNull();
+    const escapes = vi.fn();
+    window.addEventListener("keydown", escapes);
+    await user.keyboard("{Escape}");
+    window.removeEventListener("keydown", escapes);
+    expect(details()).toBeNull();
+    expect(slots()).toHaveFocus();
+    expect(escapes).not.toHaveBeenCalled();
+    await user.keyboard(" ");
+    expect(details()).not.toBeNull();
+    await user.tab();
+    expect(within(details() as HTMLElement).getByRole("link", { name: "Open Queue" })).toHaveFocus();
+    await user.tab();
+    expect(details()).toBeNull();
+  });
+
+  it("closes the details on a global Escape and marks the key handled", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip();
+    await emit();
+    await user.click(slots());
+    (document.activeElement as HTMLElement).blur();
+    let prevented = false;
+    const seen = (e: KeyboardEvent) => {
+      prevented = e.defaultPrevented;
+    };
+    window.addEventListener("keydown", seen);
+    await act(async () => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    window.removeEventListener("keydown", seen);
+    expect(details()).toBeNull();
+    expect(prevented).toBe(true);
+  });
+
+  it("shows only the waits that hold something while collapsed", async () => {
+    const flow = flowView({ waitingByCause: { personOpenTickets: 1, personLaunchOffers: 1, dependency: 0, slot: 3 } });
+    const { emit } = renderStrip({ flow });
+    await emit({ flow: true, capacity: { ...capacity, waitingPersonOpenTickets: 1, waitingPersonLaunchOffers: 1 } });
+    const wait = await screen.findByRole("group", { name: "Waiting: 2 on a person, 3 on a flow launch" });
+    expect(wait).toHaveTextContent("Waiting: 2 person · 3 slot");
+    expect(wait.getAttribute("title")).toBe(
+      "person: open board cards that wait on you, flow launch offers included\n" + "slot: ready flow queue issues minus the open flow launch offers, never below zero",
+    );
+  });
+
+  it("explains every wait cause in its tooltip", async () => {
     const flow = flowView({ waitingByCause: { personOpenTickets: 1, personLaunchOffers: 1, dependency: 2, slot: 3 } });
     const { emit } = renderStrip({ flow });
     await emit({ flow: true, capacity: { ...capacity, waitingPersonOpenTickets: 1, waitingPersonLaunchOffers: 1 } });
@@ -90,13 +301,20 @@ describe("Telemetry strip", () => {
     );
   });
 
+  it("counts only the person waits with the flow off", async () => {
+    const flow = flowView({ waitingByCause: { personOpenTickets: 0, personLaunchOffers: 0, dependency: 4, slot: 2 } });
+    const { emit } = renderStrip({ flow });
+    await emit({ flow: false, capacity: { ...capacity, waitingPersonOpenTickets: 2 } });
+    expect(screen.getByRole("group", { name: "Waiting: 2 on a person" })).toHaveTextContent("Waiting: 2 person");
+  });
+
   it("falls back to the flow queue and blocked list without waitingByCause", async () => {
     const blocked = { blockers: [], moreBlockers: false, external: true, repo: "acme/widgets", number: 4, label: "widgets#4", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] };
     const queued = { repo: "acme/widgets", number: 5, label: "widgets#5", url: "", title: "", priority: null, milestone: null, createdAt: "", parent: null };
     const flow = flowView({ blocked: [blocked], queue: [queued, { ...queued, number: 6 }] } as never);
     const { emit } = renderStrip({ flow });
     await emit({ flow: true });
-    expect(await screen.findByRole("group", { name: "Waiting: 0 on a person, 1 on a dependency in the flow queue, 2 on a flow launch" })).toBeInTheDocument();
+    expect(await screen.findByRole("group", { name: "Waiting: 1 on a dependency in the flow queue, 2 on a flow launch" })).toBeInTheDocument();
   });
 
   it("hides the waiting line when nothing waits", async () => {
@@ -105,7 +323,7 @@ describe("Telemetry strip", () => {
     expect(screen.queryByRole("group", { name: /^Waiting/ })).toBeNull();
   });
 
-  it("counts merged pull requests on open tickets", async () => {
+  it("keeps merges out of the collapsed line", async () => {
     const { emit } = renderStrip();
     await emit({
       tree: [
@@ -113,7 +331,16 @@ describe("Telemetry strip", () => {
         ticket(2, { workers: [worker("w3", { pr: pr(83, { state: "merged", verdict: "merged" }) })] }),
       ],
     });
-    expect(screen.getByText("merged").closest(".t-merged")).toHaveTextContent("2 merged");
+    expect(screen.getByRole("region", { name: "Live status and filters" })).not.toHaveTextContent("merged");
+  });
+
+  it("keeps the connection and capacity in view while offline", async () => {
+    const { emit, sources } = renderStrip();
+    await emit({ capacity: { ...capacity, activeWorkUsed: 4, activeWorkFree: 0 } });
+    await act(async () => sources.last().fail());
+    expect(screen.getByRole("status")).toHaveTextContent("Offline, reconnecting");
+    expect(screen.getByText("Stale")).toBeInTheDocument();
+    expect(slots()).toHaveTextContent("4/4 execution slots full");
   });
 
   it("shows the watcher detail with the connection", async () => {
@@ -123,6 +350,7 @@ describe("Telemetry strip", () => {
     });
     expect(screen.getByRole("status")).toHaveTextContent("Checks stopped");
     expect(screen.getByText("T3 connected · checks stopped 03:00")).toBeInTheDocument();
+    expect(slots()).toBeVisible();
   });
 
   it("shows the Needs you jump only while the inspector is open", async () => {
