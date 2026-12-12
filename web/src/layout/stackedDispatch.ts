@@ -159,7 +159,7 @@ function workFloor(api: DockviewApi): number {
   return floor;
 }
 
-const roomDock = new WeakMap<HTMLElement, number>();
+const roomView = new WeakMap<HTMLElement, string>();
 
 function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: number, to: number) => boolean): FitResult | null {
   const body = group.element.querySelector<HTMLElement>("[data-pane='needs'] > .pane-body");
@@ -169,9 +169,12 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const work = workFloor(api);
   const room = api.height - work - chrome - (below?.minimumHeight ?? 0);
   const was = body.dataset.room;
-  const live = roomDock.get(body) === api.height;
-  if (allow && live && was !== undefined && Math.floor(room) !== Number(was) && !allow(group.api.height, chrome)) return "held";
-  roomDock.set(body, api.height);
+  const view = body.ownerDocument.defaultView;
+  const size = view ? `${view.innerWidth}x${view.innerHeight}` : "";
+  const live = roomView.get(body) === size;
+  const using = body.contains(body.ownerDocument.activeElement) || !!body.querySelector("[data-fit-keep]:hover");
+  if (allow && live && was !== undefined && Math.floor(room) !== Number(was) && using) return "held";
+  roomView.set(body, size);
   setRoom(body, room);
   const measured = measureFit(body);
   if (!measured) return null;
