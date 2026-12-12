@@ -101,7 +101,16 @@ Each Collapse button reports its state with `aria-expanded`.
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
   wide as the pane fits, and a narrower pane shows one column at its full
-  width. Every tile sits flat in a neutral frame (ADR 0037). Its top
+  width. Only filled columns take room, so one or two tiles share the
+  whole row. Needs you shows the first four tiles. With more waiting,
+  **Show all** under them names the total, shows every tile and moves to
+  the first tile it adds, and **Show fewer** goes back to four. A tile past
+  the first four that holds your draft or a dictation, a reply you can
+  still undo, or a failed reply stays in the short list. While the list is
+  held, the control stays put, dimmed, even when nothing is left to fold
+  away, until the hold ends or the filter changes. Go to card, the
+  `r` key, **N new** and **N updates** show every tile when the card they
+  reach is past the first four. Every tile sits flat in a neutral frame (ADR 0037). Its top
   line holds the ticket number and the repository, then a kind word only
   where the buttons do not already say it: `Blocker`, `Error` or `Escalated`
   in red with a warning icon, `Report`, or `Launch`. A card about a pull

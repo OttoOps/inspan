@@ -474,7 +474,7 @@ describe("Needs you pane", () => {
       ticket(14, { repo: "acme/gizmo", issue: "acme/gizmo#14", label: "gizmo#14", pr: pr(49, { url: "https://github.com/acme/gizmo/pull/49" }) }),
       ticket(15, { repo: "group/gizmo", issue: "group/gizmo#15", label: "gizmo#15", pr: pr(48, { url: `${gl}/group/gizmo/-/merge_requests/48` }) }),
     ];
-    await mount(
+    const { user } = await mount(
       boardState({
         tree,
         cards: [
@@ -488,6 +488,7 @@ describe("Needs you pane", () => {
         ],
       }),
     );
+    await user.click(screen.getByRole("button", { name: "Show all 7" }));
     const tile = (id: string) => document.querySelector<HTMLElement>(`article[data-card="${id}"]`)!;
     expect(within(tile("c1")).getByRole("link", { name: "Open PR #152" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/152");
     expect(tile("c2").querySelector(".nc-pr")).toBeNull();
@@ -942,6 +943,23 @@ describe("Needs you pane", () => {
       expect(screen.getByText("Sending “merge after the release” to widgets#12")).toBeInTheDocument();
       await tick(5000);
       expect(api.answerCard).toHaveBeenCalledWith(expect.objectContaining({ id: "c1" }), { text: "merge after the release" });
+    });
+
+    it("keeps a tile past the bound mounted while it records, so Show fewer does not drop the dictation", async () => {
+      const v = fakeDictation("merge after the release");
+      const cards = Array.from({ length: 6 }, (_, i) => card({ id: `c${i + 1}`, token: `t${i + 1}`, label: `widgets#${20 + i}`, ticket: `th-${20 + i}`, at: `2026-12-01T10:0${i}:00Z` }));
+      const { user } = await mount(boardState({ cards }), { dictation: v.d });
+      await user.click(screen.getByRole("button", { name: "Show all 6" }));
+      await user.click(screen.getByRole("button", { name: "Reply in your own words to c6 widgets#25" }));
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c6 widgets#25" }));
+      await tick(0);
+      v.speak();
+      await user.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(screen.getAllByRole("article").map((a) => a.dataset.card)).toEqual(["c1", "c2", "c3", "c4", "c6"]);
+      expect(screen.getByRole("button", { name: "Stop dictating" })).toHaveAttribute("aria-pressed", "true");
+      await act(async () => v.flushed());
+      await tick(0);
+      expect(screen.getByRole("textbox", { name: /c6 widgets#25/ })).toHaveValue("merge after the release");
     });
 
     it("sends a question pressed while recording as a question even when Reply opens before the text is in", async () => {
@@ -2278,9 +2296,9 @@ describe("Needs you pane", () => {
     expect(screen.queryByText("Top bottleneck")).not.toBeInTheDocument();
   });
 
-  it("lays the tiles in an auto-fill grid with the answers and the tail on one row", () => {
+  it("lays the tiles in an auto-fit grid with the answers and the tail on one row", () => {
     const css = readFileSync(resolve(__dirname, "needs.css"), "utf8");
-    expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(min\(340px, 100%\), 1fr\)\)/);
+    expect(css).toMatch(/\.nc-list \{[^}]*grid-template-columns: repeat\(auto-fit, minmax\(min\(340px, 100%\), 1fr\)\)/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*max-width: 100%[^}]*white-space: nowrap/);
     expect(css).toMatch(/\.nc-btn\.nc-answer \{[^}]*background: var\(--fg\);[^}]*color: var\(--surface-2\)/);
     expect(css).not.toMatch(/\.nc \{[^}]*ochre/);

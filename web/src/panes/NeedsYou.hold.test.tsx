@@ -5,7 +5,7 @@ import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
 import { GONE_MS, GUARD_MS, IDLE_MS, TOUCH_MS } from "./liveEdge";
-import { NeedsYou } from "./NeedsYou";
+import { NeedsYou, TILE_LIMIT, showAllFor } from "./NeedsYou";
 
 const c1 = card();
 const c2 = card({ id: "c2", token: "t2", label: "widgets#13", ticket: "th-13", at: "2026-12-01T10:10:00Z" });
@@ -371,5 +371,176 @@ describe("Needs you live updates", () => {
     fireEvent.click(count);
     expect(document.querySelector(".nc-alert.is-fail")).toHaveTextContent("the ticket is closed");
     expect(document.activeElement).toBe(document.querySelector(".nc-alert.is-fail button"));
+  });
+
+  describe("a busy queue", () => {
+    const many = (n: number, from = 1) =>
+      Array.from({ length: n }, (_, i) => {
+        const k = from + i;
+        return card({ id: `c${k}`, token: `t${k}`, label: `widgets#${20 + k}`, ticket: `th-${20 + k}`, at: `2026-12-01T10:${String(k).padStart(2, "0")}:00Z` });
+      });
+    const shownIds = () => screen.getAllByRole("article").map((a) => a.dataset.card);
+
+    it.each([1, 2, TILE_LIMIT])("shows every tile and no show-all control at %i asks", async (n) => {
+      await mountPane(<NeedsYou />, boardState({ cards: many(n) }));
+      expect(screen.getAllByRole("article")).toHaveLength(n);
+      expect(screen.queryByRole("button", { name: /^Show (all|fewer)/ })).toBeNull();
+    });
+
+    it("bounds six asks to the first tiles, shows all from the control and focuses the first tile it adds, and shows fewer again", async () => {
+      const { user } = await mountPane(<NeedsYou />, boardState({ cards: many(6) }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4"]);
+      const all = screen.getByRole("button", { name: "Show all 6" });
+      expect(all).toHaveAttribute("aria-expanded", "false");
+      expect(all).toHaveAttribute("aria-controls", list().id);
+      await user.click(all);
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c5", "c6"]);
+      expect(all).toHaveTextContent("Show fewer");
+      expect(all).toHaveAttribute("aria-expanded", "true");
+      expect(document.activeElement).toBe(item("c5").querySelector("article"));
+      await user.click(all);
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4"]);
+      expect(document.activeElement).toBe(all);
+    });
+
+    it("keeps a draft on a tile past the bound when the list shows fewer", async () => {
+      const cards = many(6);
+      const { user, store } = await mountPane(<NeedsYou />, boardState({ cards }));
+      await user.click(screen.getByRole("button", { name: "Show all 6" }));
+      act(() => store.setDraft(cardKey(cards[5]!), "ship it after the canary", "c6", "reply"));
+      await user.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c6"]);
+      expect(screen.getByRole("button", { name: "Show all 6" })).toBeInTheDocument();
+    });
+
+    it("holds the bounded list and its control while the pointer is over it, then takes the new order", async () => {
+      const cards = many(6);
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      fireEvent.pointerEnter(list());
+      const blocker = card({ id: "c9", token: "t9", kind: "blocker", label: "widgets#40", ticket: "th-40", text: "CI is red", options: [], at: "2026-12-01T10:40:00Z" });
+      await emit(boardState({ rev: 2, cards: [...cards.slice(1), blocker] }));
+      expect(keys()).toEqual(["gone:c1 resolved", "c2", "c3", "c4"]);
+      expect(screen.getByRole("button", { name: "Show all 6" })).toBeInTheDocument();
+      fireEvent.pointerLeave(list());
+      await wait(IDLE_MS);
+      expect(shownIds()).toEqual(["c9", "c2", "c3", "c4"]);
+      expect(screen.getByRole("button", { name: "Show all 6" })).toBeInTheDocument();
+    });
+
+    it("keeps the focused Show all in place when a card past the bound resolves while the pane is held", async () => {
+      const cards = many(5);
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      const all = screen.getByRole("button", { name: "Show all 5" });
+      act(() => all.focus());
+      await emit(boardState({ rev: 2, cards: cards.slice(0, 4) }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4"]);
+      expect(document.activeElement).toBe(all);
+      expect(all).toHaveTextContent("Show all 5");
+    });
+
+    it("keeps a shown draft tile past the bound as a stand-in with its draft when it resolves under a focused Show all", async () => {
+      const cards = many(6);
+      const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards }));
+      act(() => store.setDraft(cardKey(cards[4]!), "ship it after the canary", "c5", "reply"));
+      await emit(boardState({ rev: 2, cards }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+      const all = screen.getByRole("button", { name: "Show all 6" });
+      act(() => all.focus());
+      await emit(boardState({ rev: 3, cards: [...cards.slice(0, 4), cards[5]!] }));
+      expect(keys()).toEqual(["c1", "c2", "c3", "c4", expect.stringMatching(/^gone:c5 resolved.*ship it after the canary/)]);
+      expect(document.activeElement).toBe(all);
+      expect(all).toHaveTextContent("Show all 6");
+    });
+
+    it("keeps a focused Show fewer in place while held when the last tile past the bound resolves", async () => {
+      const cards = many(5);
+      const { user, emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      await user.click(screen.getByRole("button", { name: "Show all 5" }));
+      const fewer = screen.getByRole("button", { name: "Show fewer" });
+      act(() => fewer.focus());
+      await emit(boardState({ rev: 2, cards: cards.slice(0, 4) }));
+      expect(keys()).toEqual(["c1", "c2", "c3", "c4", "gone:c5 resolved"]);
+      expect(document.activeElement).toBe(fewer);
+      expect(fewer).toHaveAttribute("aria-disabled", "true");
+      await user.click(fewer);
+      expect(keys()).toEqual(["c1", "c2", "c3", "c4", "gone:c5 resolved"]);
+      act(() => document.body.appendChild(document.createElement("button")).focus());
+      fireEvent.pointerLeave(list());
+      await wait(IDLE_MS * 3);
+      expect(keys()).toEqual(["c1", "c2", "c3", "c4"]);
+      expect(screen.queryByRole("button", { name: /^Show (all|fewer)/ })).toBeNull();
+    });
+
+    it("lists a held replacement for a hidden tile past the bound under Show all, then offers the new card", async () => {
+      const cards = many(5);
+      const { user, emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      fireEvent.pointerEnter(list());
+      const fresh = card({ id: "c5", token: "t55", label: "widgets#55", ticket: "th-55", at: "2026-12-01T10:30:00Z" });
+      await emit(boardState({ rev: 2, cards: [...cards.slice(0, 4), fresh] }));
+      const all = screen.getByRole("button", { name: "Show all 5" });
+      expect(showAllFor(document, cardKey(fresh))).toBe(all);
+      await user.click(all);
+      expect(screen.getByRole("button", { name: "Show the new card for c5" })).toBeInTheDocument();
+    });
+
+    it("lists no stand-in under Show all, so nothing reaches for a tile that resolved past the bound", async () => {
+      const cards = many(5);
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, cards: cards.slice(0, 4) }));
+      expect(screen.getByRole("button", { name: "Show all 5" })).toHaveAttribute("data-hidden", "[]");
+      expect(showAllFor(document, cardKey(cards[4]!))).toBeNull();
+    });
+
+    it("offers no Show fewer when every tile past the bound is pinned", async () => {
+      const cards = many(5);
+      const { user, store, emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      await user.click(screen.getByRole("button", { name: "Show all 5" }));
+      expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+      act(() => store.setDraft(cardKey(cards[4]!), "ship it", "c5", "reply"));
+      await emit(boardState({ rev: 2, cards }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+      expect(screen.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-disabled", "true");
+      act(() => document.body.appendChild(document.createElement("button")).focus());
+      fireEvent.pointerLeave(list());
+      await wait(IDLE_MS * 3);
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+      expect(screen.queryByRole("button", { name: /^Show (all|fewer)/ })).toBeNull();
+    });
+
+    it("shows a held new card that ranks past the bound when N new is pressed", async () => {
+      const cards = many(4);
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards }));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, cards: [...cards, ...many(1, 7)] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 new in Needs you" }));
+      expect(shownIds()).toEqual(["c1", "c2", "c3", "c4", "c7"]);
+      expect(screen.getByRole("button", { name: "Show fewer" })).toBeInTheDocument();
+    });
+
+    it("shows every held update when one of them is on a tile past the bound", async () => {
+      const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+      const cards = many(6);
+      const answered = (i: number, text?: string) => ({ ...cards[i]!, asked: [{ ...ask, ...(text ? { answer: { text, by: "widgets#2x", at: "2026-12-01T10:25:00Z", atLocal: "" } } : {}) }] });
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [answered(0), ...cards.slice(1, 5), answered(5)] }));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, cards: [answered(0, "First answer."), ...cards.slice(1, 5), answered(5, "Sixth answer.")] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 2 card updates in Needs you" }));
+      expect(screen.getByText("First answer.")).toBeInTheDocument();
+      expect(screen.getByText("Sixth answer.")).toBeInTheDocument();
+      expect(document.activeElement).toBe(item("c1").querySelector("article"));
+    });
+
+    it("shows and focuses a held card update on a tile past the bound", async () => {
+      const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+      const cards = many(6);
+      const withAsk = (answer?: { text: string; by: string; at: string; atLocal: string }) => ({ ...cards[5]!, asked: [{ ...ask, ...(answer ? { answer } : {}) }] });
+      const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [...cards.slice(0, 5), withAsk()] }));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, cards: [...cards.slice(0, 5), withAsk({ text: "The canary is still booting.", by: "widgets#26", at: "2026-12-01T10:25:00Z", atLocal: "" })] }));
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 card update in Needs you" }));
+      expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
+      expect(document.activeElement).toBe(item("c6").querySelector("article"));
+    });
   });
 });

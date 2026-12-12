@@ -78,3 +78,27 @@ test("Go to card shows a card held behind N new", async ({ page, isMobile }) => 
   await page.keyboard.press("Enter");
   await expect(needs.locator('article[data-card="c2"]')).toBeFocused();
 });
+
+test("Go to card shows a card past the first four tiles", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time");
+  const cards = gateCards(6);
+  const tree = cards.map((_, i) => ({ ...ticket(i + 10), thread: `thread-${i}` }));
+  const state = { ...boardState(cards), tree };
+  await liveStream(page, state);
+  await serveBoard(page, state);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc")).toHaveCount(4);
+  const last = await needs.locator("article.nc").evaluateAll((els) => els.map((el) => el.getAttribute("data-card")));
+  const hidden = cards.map((c) => c.id).find((id) => !last.includes(id))!;
+  const go = pane(page, "issues").locator(`.ix-row[data-key="thread-${hidden.slice(1)}"] .ix-needs`);
+  await go.focus();
+  await page.keyboard.press("Enter");
+  await expect(needs.locator(`article[data-card="${hidden}"]`)).toBeFocused();
+  await needs.getByRole("button", { name: "Show fewer" }).click();
+  await expect(needs.locator("article.nc")).toHaveCount(4);
+  const issues = pane(page, "issues");
+  await issues.getByRole("button", { name: new RegExp(`^Inspect widgets#${Number(hidden.slice(1)) + 10}\\b`) }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^Go to card .* in Needs you$/ }).click();
+  await expect(needs.locator(`article[data-card="${hidden}"]`)).toBeFocused();
+});

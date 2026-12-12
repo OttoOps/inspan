@@ -21,10 +21,11 @@
   border-radius: var(--r-md);
 }
 .nc-list {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 14px; align-items: start;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 14px; align-items: start;
   margin: 0; padding: 0; list-style: none;
 }
 .nc-item { display: grid; min-width: 0; }
+.nc-btn.nc-all { align-self: flex-start; margin-left: -10px; }
 .nc-item[data-arrive] > .nc { animation: nc-arrive 4s ease-in; }
 @keyframes nc-arrive { 0%, 40% { background-color: var(--flash); } }
 @media (prefers-reduced-motion: reduce) {

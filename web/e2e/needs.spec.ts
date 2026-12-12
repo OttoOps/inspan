@@ -29,6 +29,11 @@ async function serveCards(page: Page, cards: unknown[]): Promise<Request[]> {
 }
 
 const card = (page: Page, id: string) => page.locator(`article[data-card="${id}"]`);
+async function showAll(page: Page) {
+  const needs = page.locator('[data-pane="needs"]');
+  await needs.getByRole("button", { name: /^Show all \d+$/ }).click();
+  await needs.locator(".pane-body").evaluate((el) => (el.scrollTop = 0));
+}
 
 test("holds a reply for five seconds, undoes it, then sends it", async ({ page }) => {
   const posts = await serveCards(page, gateCards(2));
@@ -352,6 +357,7 @@ test("Escape over a hovered tooltip hides it and still reaches the board, and a 
 test("puts the tooltip below the button when the pane's top edge would clip it", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
   await serveCards(page, gateCards(20));
+  await showAll(page);
   const body = page.locator('[data-pane="needs"] .pane-body');
   const full = card(page, "c4").getByRole("button", { name: "Open full message" });
   await full.evaluate((el) => {
@@ -369,6 +375,7 @@ test("puts the tooltip below the button when the pane's top edge would clip it",
 test("moves an open tooltip below the button when the pane scrolls it to the top edge", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses a desktop keyboard");
   await serveCards(page, gateCards(20));
+  await showAll(page);
   const body = page.locator('[data-pane="needs"] .pane-body');
   const full = card(page, "c4").getByRole("button", { name: "Open full message" });
   await full.focus();
@@ -389,6 +396,7 @@ test("moves an open tooltip below the button when the pane scrolls it to the top
 test("hides a focused button's tooltip once the pane scrolls the button out of view", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses a desktop keyboard");
   await serveCards(page, gateCards(20));
+  await showAll(page);
   const full = card(page, "c4").getByRole("button", { name: "Open full message" });
   await full.focus();
   await page.keyboard.press("Shift+Tab");
@@ -434,6 +442,7 @@ async function hitsItself(item: Locator): Promise<boolean> {
 test("draws a card's More menu over the pane, upward near its bottom, with every item clickable", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses the desktop layout");
   const posts = await serveCards(page, menuCards(6));
+  await showAll(page);
   const scroller = page.locator('[data-pane="needs"] .pane-body');
   const last = card(page, "c5");
   const more = last.getByRole("button", { name: "More for c5 widgets#15" });
@@ -476,6 +485,7 @@ test("opens a card's More menu downward when the room below holds it", async ({ 
 test("closes a card's More menu once a shrinking pane hides its button", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses the desktop layout");
   await serveCards(page, menuCards(6));
+  await showAll(page);
   const scroller = page.locator('[data-pane="needs"] .pane-body');
   await scroller.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
@@ -669,7 +679,7 @@ test.describe("container reflow", () => {
   });
 
   for (const count of [1, 3]) {
-    test(`keeps ${count} card${count > 1 ? "s" : ""} at a full row's card width, left-aligned`, async ({ page }) => {
+    test(`spreads ${count} card${count > 1 ? "s" : ""} across the whole row with no empty column`, async ({ page }) => {
       await page.setViewportSize({ width: 2000, height: 1250 });
       await serveCards(page, gateCards(count));
       const tiles = page.locator('[data-pane="needs"] article.nc');
@@ -679,8 +689,8 @@ test.describe("container reflow", () => {
         const r = el.getBoundingClientRect();
         return { x: r.left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el).columnGap) };
       });
-      const cols = Math.floor((grid.width + grid.gap) / (340 + grid.gap));
-      expect(cols).toBeGreaterThan(3);
+      expect(Math.floor((grid.width + grid.gap) / (340 + grid.gap))).toBeGreaterThan(3);
+      const cols = count;
       const rowCard = (grid.width - grid.gap * (cols - 1)) / cols;
       const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })));
       boxes.forEach((b, i) => {
@@ -827,6 +837,7 @@ test.describe("container reflow", () => {
       { ...base[6]!, label: "widgets#16: Ship the docs fix once the canary has run, after [[card:c0]]", text: "Hold the deploy until the canary has run in every region, after [[card:c0]]", at: "2026-12-01T11:00:00Z" },
     ];
     await serveCards(page, cards);
+    await showAll(page);
     const tiles = page.locator('[data-pane="needs"] article.nc');
     await expect(tiles).toHaveCount(7);
 
@@ -1287,6 +1298,7 @@ test("moves a done notice below the phone tabs when Dispatch comes back", async 
 test("shows a new done notice at the top of a scrolled stack, keeps a focused one in view, and keeps the scroll when one goes", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 400 });
   await serveQuick(page, gateCards(6));
+  await showAll(page);
   const toast = page.locator(".nc-toast");
   const dock = page.locator(".done-dock");
   const answer = (id: string) => card(page, id).getByRole("button", { name: /^merge, reply to / }).evaluate((el) => (el as HTMLButtonElement).click());
@@ -1327,6 +1339,7 @@ test("keeps Needs you held while a done notice appears under a still pointer", a
   const push = await liveStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
+  await showAll(page);
   await expect(page.locator("article.nc")).toHaveCount(12);
   const hold = (await needsPane(page).locator(".nc-hold").boundingBox())!;
   const at = { x: hold.x + hold.width - 200, y: hold.y + 20 };
@@ -1352,6 +1365,7 @@ test("leaves a scrolled pane and its cards still while a done notice appears and
   const push = await liveStream(page, state);
   await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
   await page.goto("./");
+  await showAll(page);
   const tiles = page.locator("article.nc");
   await expect(tiles).toHaveCount(12);
   const body = needsPane(page).locator(".pane-body");
@@ -1544,6 +1558,7 @@ test.describe("top bottleneck badge", () => {
     await holdStream(page, state);
     await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: longFlow(n) }));
     await page.goto("./");
+    if (count > 4) await showAll(page);
     await expect(page.locator('[data-pane="needs"] article.nc')).toHaveCount(count);
     return card(page, "c1").getByRole("button", { name: new RegExp(`^widgets#11 is the top bottleneck: widgets#11 holds ${n} direct`) });
   }
@@ -1823,7 +1838,8 @@ test.describe("holding cards still while the pane is in use", () => {
       await page.waitForTimeout(1500);
       await still(page, "c2", s.before);
       await s.release();
-      await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2", "c3"]);
+      await expect.poll(() => order(page)).toEqual(["c9", "c0", "c1", "c2"]);
+      await expect(s.needs.getByRole("button", { name: "Show all 5" })).toBeVisible();
     });
 
     test(`keeps the ${how === "hover" ? "hovered" : "focused"} card still when an earlier card resolves`, async ({ page, isMobile }) => {
@@ -2202,3 +2218,36 @@ test("fits a held blocker and a card update in the strip of a 240 px Needs you p
   await expect(needs.locator('article[data-card="c0"]')).toBeFocused();
   await expect(needs.locator('article[data-card="c2"]')).toHaveCount(0);
 });
+
+for (const n of [1, 2, 6]) {
+  test(`fills the Needs you row with ${n} ${n === 1 ? "ask" : "asks"} and leaves no empty grid track`, async ({ page, isMobile }) => {
+    test.skip(isMobile, "measures a wide desktop grid");
+    await page.setViewportSize({ width: 2000, height: 1250 });
+    await serveCards(page, gateCards(n));
+    const list = page.locator('[data-pane="needs"] .nc-list');
+    const tiles = list.locator("article.nc");
+    const shown = Math.min(n, 4);
+    await expect(tiles).toHaveCount(shown);
+    const row = async () => {
+      const [l, boxes] = await Promise.all([list.boundingBox(), tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ y: r.y, right: r.right })))]);
+      const first = boxes.filter((b) => Math.abs(b.y - boxes[0]!.y) < 1);
+      return { right: l!.x + l!.width, last: Math.max(...first.map((b) => b.right)) };
+    };
+    const fit = await row();
+    expect(Math.abs(fit.right - fit.last), `the first row ends at the list's edge`).toBeLessThan(1.5);
+    const all = page.getByRole("button", { name: /^Show all / });
+    if (n <= 4) {
+      await expect(all).toHaveCount(0);
+      return;
+    }
+    await expect(all).toHaveText(`Show all ${n}`);
+    await all.click();
+    await expect(tiles).toHaveCount(n);
+    await expect(card(page, "c4")).toBeFocused();
+    const fewer = page.getByRole("button", { name: "Show fewer" });
+    await fewer.focus();
+    await fewer.press("Enter");
+    await expect(tiles).toHaveCount(4);
+    await expect(page.getByRole("button", { name: `Show all ${n}` })).toBeFocused();
+  });
+}
