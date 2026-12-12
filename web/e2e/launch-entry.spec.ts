@@ -38,6 +38,7 @@ test("opens Launch from a Flow queue row with its ref filled in", async ({ page 
 });
 
 test("previews an epic run from its card", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const card = { repo: "acme/widgets", project: null, id: "c1", kind: "gate", label: "widgets#5", ticket: "thread-5", link: null, text: "Run the epic?", handle: "m1", options: ["run", "hold"], at: "2026-12-01T10:00:00Z", atLocal: "2026-12-01 03:00", token: "tok", run: { epic: "acme/widgets#5" } };
   const state = { ...boardState([card]), flow: true };
   await serve(page, state);

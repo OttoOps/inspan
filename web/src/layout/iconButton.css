@@ -1,6 +1,6 @@
 .icon-btn-wrap { position: relative; display: inline-flex; max-width: 100%; }
 .icon-btn-text { display: none; }
-:root[data-labels="on"] .icon-btn-text { display: inline; }
+:root[data-labels="on"] .icon-btn-text, .icon-btn-labelled > .icon-btn-text { display: inline; }
 .icon-btn-tip {
   position: absolute; bottom: calc(100% + 4px); left: 0; z-index: 30;
   display: none;
