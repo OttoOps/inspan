@@ -1315,7 +1315,8 @@ export function NeedsYou() {
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
   const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
-  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy, stripRef);
   const held = hold.held;
   const prior = useRef<string[] | null>(null);
   const last = useRef(new Map<string, PlacedCard>());
@@ -1595,7 +1596,7 @@ export function NeedsYou() {
   const stripHold = { onPointerEnter: hold.body.onPointerEnter, onPointerLeave: hold.body.onPointerLeave, onPointerDown: hold.body.onPointerDown };
   const strip =
     slots.length || heldWord ? (
-      <div className="nc-strip" {...(stripSlot ? stripHold : {})}>
+      <div ref={stripRef} className="nc-strip" {...(stripSlot ? stripHold : {})}>
         {heldWord ? (
           <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
             {heldWord}
