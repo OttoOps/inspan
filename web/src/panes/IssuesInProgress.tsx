@@ -852,7 +852,8 @@ export function IssuesInProgress() {
         data-off={L.groups.length ? undefined : ""}
         onClick={foldAll}
       >
-        {allOpen ? "Fold healthy" : "Expand all"}
+        <span data-off={allOpen ? undefined : ""}>Fold healthy</span>
+        <span data-off={allOpen ? "" : undefined}>Expand all</span>
       </button>
     </div>
   );
