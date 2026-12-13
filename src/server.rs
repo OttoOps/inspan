@@ -1,16 +1,23 @@
+use std::collections::BTreeMap;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::Router;
-use axum::body::Bytes;
-use axum::extract::State;
+use axum::body::{Body, Bytes, HttpBody};
+use axum::extract::{MatchedPath, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
+use tokio::time::Instant;
 
 use crate::app::App;
 use crate::config::parse_host_header;
@@ -238,23 +245,161 @@ pub fn router(app: Arc<App>, port: u16) -> Router {
     loopback.merge(web::routes(app, port))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grace {
+    pub drain: Duration,
+    pub close: Duration,
+    pub upstreams: Duration,
+}
+
+impl Default for Grace {
+    fn default() -> Self {
+        Grace { drain: Duration::from_secs(40), close: Duration::from_secs(20), upstreams: Duration::from_secs(5) }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Open(Arc<OpenRequests>);
+
+#[derive(Default)]
+struct OpenRequests {
+    next: AtomicU64,
+    held: Mutex<BTreeMap<u64, String>>,
+}
+
+impl Open {
+    fn held(&self) -> MutexGuard<'_, BTreeMap<u64, String>> {
+        self.0.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn enter(&self, what: String) -> Held {
+        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
+        self.held().insert(id, what);
+        Held { open: self.clone(), id }
+    }
+
+    fn list(&self) -> Vec<String> {
+        self.held().values().cloned().collect()
+    }
+}
+
+struct Held {
+    open: Open,
+    id: u64,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.open.held().remove(&self.id);
+    }
+}
+
+struct HeldBody {
+    inner: Body,
+    _held: Held,
+}
+
+impl HttpBody for HeldBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, axum::Error>>> {
+        Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+async fn hold(State(open): State<Open>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let route = req.extensions().get::<MatchedPath>().map_or("unmatched", MatchedPath::as_str);
+    let held = open.enter(format!("{} {route}", req.method()));
+    next.run(req).await.map(|inner| Body::new(HeldBody { inner, _held: held }))
+}
+
+/// Returns once every connection closes or the default close deadline passes; connection tasks still open then may outlive it.
 pub async fn serve(
     app: Arc<App>,
     listener: TcpListener,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_within(app, listener, shutdown, Grace::default()).await.map(drop)
+}
+
+pub async fn run(
+    app: Arc<App>,
+    listener: TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    grace: Grace,
+) -> std::io::Result<()> {
+    let deadline = serve_within(app.clone(), listener, shutdown, grace).await?;
+    let deadline = deadline.unwrap_or_else(|| Instant::now() + grace.close).max(Instant::now() + grace.upstreams);
+    app.upstreams.shutdown_by(deadline).await;
+    Ok(())
+}
+
+async fn serve_within(
+    app: Arc<App>,
+    listener: TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    grace: Grace,
+) -> std::io::Result<Option<Instant>> {
     let port = listener.local_addr()?.port();
+    let open = Open::default();
+    let (closing, mut close_by) = tokio::sync::oneshot::channel::<Instant>();
     let draining = app.clone();
     let shutdown = async move {
         shutdown.await;
+        tracing::info!("shutting down");
         let calls = draining.drain.in_flight();
         if calls > 0 {
             tracing::info!(calls, "still serving the board until the tool calls in flight finish");
         }
-        draining.drain.finish().await;
+        match tokio::time::timeout(grace.drain, draining.drain.finish()).await {
+            Ok(()) => tracing::info!("shutdown: tool calls drained"),
+            Err(_) => tracing::warn!(
+                calls = draining.drain.in_flight(),
+                secs = grace.drain.as_secs(),
+                "shutdown: tool calls still running at the drain deadline; closing connections anyway"
+            ),
+        }
         draining.stopping.send_replace(true);
+        let _ = closing.send(Instant::now() + grace.close);
+        tracing::info!(secs = grace.close.as_secs(), "shutdown: closing HTTP connections");
     };
-    axum::serve(listener, router(app, port)).with_graceful_shutdown(shutdown).await
+    let routes = router(app, port).route_layer(axum::middleware::from_fn_with_state(open.clone(), hold));
+    let server = axum::serve(listener, routes).with_graceful_shutdown(shutdown).into_future();
+    tokio::pin!(server);
+    let deadline = tokio::select! {
+        served = &mut server => {
+            served?;
+            tracing::info!("shutdown: HTTP server closed");
+            return Ok(close_by.try_recv().ok());
+        }
+        by = &mut close_by => match by {
+            Ok(by) => by,
+            Err(_) => return server.await.map(|()| None),
+        },
+    };
+    match tokio::time::timeout_at(deadline, &mut server).await {
+        Ok(served) => {
+            served?;
+            tracing::info!("shutdown: HTTP server closed");
+        }
+        Err(_) => tracing::warn!(
+            requests = ?open.list(),
+            "shutdown: HTTP connections still open at the close deadline; leaving them"
+        ),
+    }
+    Ok(Some(deadline))
 }
 
 pub async fn bind(port: u16) -> std::io::Result<(TcpListener, SocketAddr)> {

@@ -128,9 +128,12 @@ fn sigterm_stops_serve_promptly_while_a_board_streams_events() {
     use std::io::{BufRead, BufReader, Write};
     let home = tempfile::tempdir().unwrap();
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let log = home.path().join("inspan.log");
     let child = inspan(home.path())
         .args(["serve", "--no-watcher", "--port", &port.to_string(), "--state-dir"])
         .arg(home.path().join("state"))
+        .arg("--log-file")
+        .arg(&log)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -169,6 +172,23 @@ fn sigterm_stops_serve_promptly_while_a_board_streams_events() {
     };
     let status = status.expect("serve still runs 5s after SIGTERM with a board stream open");
     assert!(status.success(), "serve exited with {status} after SIGTERM");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let mut from = 0;
+    for phase in [
+        "shutdown: signal received",
+        "signal=\"terminate\"",
+        "shutting down",
+        "shutdown: tool calls drained",
+        "shutdown: closing HTTP connections",
+        "shutdown: HTTP server closed",
+        "shutdown: upstreams finished",
+        "shutdown: done",
+    ] {
+        let Some(at) = text[from..].find(phase) else {
+            panic!("missing {phase:?} after byte {from} in the log:\n{text}");
+        };
+        from += at;
+    }
 }
 
 #[test]

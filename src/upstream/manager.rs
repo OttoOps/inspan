@@ -648,7 +648,7 @@ impl UpstreamManager {
         self.inner.redactor()
     }
 
-    pub async fn shutdown(&self) {
+    fn take_live(&self) -> Vec<Conn> {
         self.inner.closed.store(true, Ordering::SeqCst);
         let mut live: Vec<Conn> = Vec::new();
         for slot in &self.inner.slots {
@@ -659,6 +659,32 @@ impl UpstreamManager {
             }
             st.connecting = None;
         }
-        join_all(live.iter().map(|c| c.shutdown())).await;
+        live
+    }
+
+    pub async fn shutdown(&self) {
+        join_all(self.take_live().iter().map(|c| c.shutdown())).await;
+    }
+
+    pub async fn shutdown_by(&self, deadline: Instant) -> Vec<String> {
+        let live = self.take_live();
+        let closing: Mutex<BTreeSet<String>> = Mutex::new(live.iter().map(|c| c.name().to_string()).collect());
+        let each = live.iter().map(|c| {
+            let closing = &closing;
+            async move {
+                let started = Instant::now();
+                c.shutdown().await;
+                closing.lock().unwrap_or_else(|e| e.into_inner()).remove(c.name());
+                let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                tracing::info!(upstream = c.name(), ms, "shutdown: upstream shutdown finished");
+            }
+        });
+        if tokio::time::timeout_at(deadline, join_all(each)).await.is_ok() {
+            tracing::info!(upstreams = live.len(), "shutdown: upstreams finished");
+            return Vec::new();
+        }
+        let left: Vec<String> = closing.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        tracing::warn!(upstreams = ?left, "shutdown: upstreams still closing at the deadline; leaving them");
+        left
     }
 }

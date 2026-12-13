@@ -894,6 +894,7 @@ async fn auth_still_valid(web: &Web, auth: Option<&AuthSession>) -> bool {
 async fn events(State(web): State<Web>, session: Option<Extension<AuthSession>>) -> Response {
     let rx = web.app.wf.subscribe();
     let stop = web.app.stopping.subscribe();
+    let mut ended = web.app.stopping.subscribe();
     let auth = session.map(|Extension(s)| s);
     let s = stream::unfold((web, rx, stop, auth, None::<String>), |(web, mut rx, mut stop, auth, last)| async move {
         let mut wait = last.is_some();
@@ -954,6 +955,9 @@ async fn events(State(web): State<Web>, session: Option<Extension<AuthSession>>)
                 return Some((Ok::<_, Infallible>(ev), (web, rx, stop, auth, Some(snap))));
             }
         }
+    });
+    let s = futures_util::StreamExt::take_until(s, async move {
+        let _ = ended.wait_for(|s| *s).await;
     });
     Sse::new(s).keep_alive(keep_alive()).into_response()
 }
