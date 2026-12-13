@@ -710,6 +710,13 @@ change. You push that branch from a terminal outside T3 Code with your own
 login, and code owner review asks for your approval of the `.github/` change
 before it merges.
 
+The App can still push changes to `.github/scripts/`. No workflow that runs
+on a pull request runs those scripts with Statuses write, but
+`mutants-nightly` does when someone dispatches it on a branch. Dispatch it
+only on a branch you trust, as the
+[contribution guide](contributing.md) says. The App's Actions permission is
+read only, so an agent cannot dispatch it through the App.
+
 The `ai-review` status says the gate passed, which today does not always
 mean an independent review ran. One path stays open: the gate passes a pull
 request that carries the `ai-review-skip` label, and the App's Issues and
