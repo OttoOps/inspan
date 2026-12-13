@@ -2113,4 +2113,51 @@ let ignored = \"src/ignored.rs\";
         assert_eq!(parsed[1].branch.as_deref(), Some("feat/20-stack"));
         assert_eq!(parsed[1].head_oid.as_deref(), Some("2222222"));
     }
+
+    struct StopDaemon<'a>(&'a Path);
+
+    impl Drop for StopDaemon<'_> {
+        fn drop(&mut self) {
+            let _ =
+                std::process::Command::new("git").arg("-C").arg(self.0).args(["fsmonitor--daemon", "stop"]).output();
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_a_worktree_starts_no_fsmonitor_daemon() {
+        let td = tempfile::tempdir().unwrap();
+        let repo = td.path();
+        let git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            for var in crate::platform::GIT_REPO_ENV {
+                cmd.env_remove(var);
+            }
+            cmd.current_dir(repo)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "-q", "-b", "main"]).status.success());
+        std::fs::write(repo.join("f.txt"), "0\n").unwrap();
+        assert!(git(&["add", "f.txt"]).status.success());
+        assert!(git(&["commit", "-q", "-m", "init"]).status.success());
+        assert!(git(&["config", "core.fsmonitor", "true"]).status.success());
+        std::fs::write(repo.join("f.txt"), "1\n").unwrap();
+        std::fs::write(repo.join("new.txt"), "n\n").unwrap();
+        let _stop = StopDaemon(repo);
+        let watching = || git(&["fsmonitor--daemon", "status"]).status.success();
+
+        let files = worktree_modified_files(repo, None).await;
+
+        assert_eq!(files, ["f.txt", "new.txt"]);
+        assert!(!watching(), "a flow read started a git fsmonitor daemon");
+        git(&["status", "--porcelain"]);
+        if !watching() {
+            eprintln!("skipped: this git starts no fsmonitor daemon, so the check above proves nothing");
+        }
+    }
 }

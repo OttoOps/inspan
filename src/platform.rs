@@ -342,11 +342,16 @@ pub const GIT_REPO_ENV: &[&str] = &[
     "GIT_WORK_TREE",
 ];
 
+/// Empty, not `false`: git before 2.36 runs a non-empty value as a hook. With fsmonitor on, each index read
+/// starts a `git fsmonitor--daemon` that outlives the call inside the service, kept busy by the next scan.
+const GIT_NO_FSMONITOR: [&str; 2] = ["-c", "core.fsmonitor="];
+
 pub fn git() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     for var in GIT_REPO_ENV {
         cmd.env_remove(var);
     }
+    cmd.args(GIT_NO_FSMONITOR);
     cmd
 }
 
