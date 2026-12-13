@@ -573,6 +573,7 @@ function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key
       type="button"
       ref={button}
       className={card ? "nc-jump" : "nc-jump-gone"}
+      data-fit-row=""
       data-jump-card={card?.id}
       onClick={card ? () => jump(slot.key) : undefined}
       aria-disabled={card ? undefined : true}
@@ -1996,7 +1997,7 @@ export function NeedsYou() {
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
-                    <li key="fold" role="none" className={whole ? "nc-fold" : "nc-inline-next"} data-fit-row={whole ? undefined : ""}>
+                    <li key="fold" role="none" className={whole ? "nc-fold" : "nc-inline-next"}>
                       <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
                         {preview ? <span className="nc-next-head">Up next</span> : null}
                         {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} jump={jump} />)}
