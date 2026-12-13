@@ -860,19 +860,31 @@ pub fn no_refresh_at(args: &[String]) -> Option<usize> {
 const REPO_LIST_VALUE_FLAGS: &[&str] =
     &["-q", "--jq", "--json", "-l", "--language", "-L", "--limit", "-t", "--template", "--topic", "--visibility"];
 
-fn repo_list_owners(args: &[String]) -> Vec<&str> {
-    let mut words = Vec::new();
-    let mut rest = args.iter();
-    while let Some(a) = rest.next() {
-        if a == "--" {
-            words.extend(rest.by_ref().map(String::as_str));
-        } else if REPO_LIST_VALUE_FLAGS.contains(&a.as_str()) {
-            rest.next();
-        } else if !a.starts_with('-') || a == "-" {
-            words.push(a.as_str());
+fn ownerless_repo_list(args: &[String]) -> bool {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut found = args.clone();
+    for bools in [&["help", "version"][..], &["help"]] {
+        if let Some(at) = first_command_word(&found, bools) {
+            found.remove(at);
         }
     }
-    words.into_iter().skip(2).collect()
+    let skipped: Vec<&str> = repo_list_words(&args).into_iter().skip(2).collect();
+    [skipped, repo_list_words(&found)].iter().any(|owners| owners.iter().all(|o| o.is_empty()))
+}
+
+fn repo_list_words<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut words = Vec::new();
+    let mut rest = args.iter();
+    while let Some(&a) = rest.next() {
+        if a == "--" {
+            words.extend(rest.by_ref());
+        } else if REPO_LIST_VALUE_FLAGS.contains(&a) {
+            rest.next();
+        } else if !a.starts_with('-') || a == "-" {
+            words.push(a);
+        }
+    }
+    words
 }
 
 fn config_key(args: &[String]) -> Option<&str> {
@@ -1173,7 +1185,17 @@ fn unknown_in(words: &[&str]) -> Option<String> {
 }
 
 pub fn refused_command(args: &[String]) -> Option<String> {
-    refused_in(&positionals(args), args).or_else(|| refused_in(&command_words(args), args))
+    let flag = |a: &String| a.starts_with('-') && !a.contains('=');
+    let dense: Vec<String> = args
+        .iter()
+        .enumerate()
+        .filter(|&(at, a)| !a.is_empty() || at.checked_sub(1).is_some_and(|before| flag(&args[before])))
+        .map(|(_, a)| a.clone())
+        .collect();
+    [args, &dense]
+        .into_iter()
+        .find_map(|args| refused_in(&positionals(args), args).or_else(|| refused_in(&command_words(args), args)))
+        .or_else(|| [&["help", "version"][..], &["help"]].iter().find_map(|b| refused_in(&found_words(args, b), args)))
 }
 
 fn refused_in(pos: &[&str], args: &[String]) -> Option<String> {
@@ -1181,7 +1203,7 @@ fn refused_in(pos: &[&str], args: &[String]) -> Option<String> {
         ["auth", "status", ..] => shows_token(args),
         ["config", "get", ..] => config_key(args) == Some("oauth_token"),
         ["config", "set", ..] => matches!(config_key(args), Some("oauth_token" | "user")),
-        ["repo", "list" | "ls", ..] => repo_list_owners(args).iter().all(|o| o.is_empty()),
+        ["repo", "list" | "ls", ..] => ownerless_repo_list(args),
         ["agent-task" | "agent-tasks" | "agent" | "agents", ..] => true,
         ["secret", ..] => user_secret(args),
         ["auth", "git-credential", op, ..] => !matches!(*op, "store" | "erase"),
