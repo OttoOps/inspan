@@ -804,6 +804,7 @@ impl GhLink {
                 "case \"$1 $2\" in\n",
                 "\"reference \") [ -n \"$GH_FAKE_BROKEN\" ] && exit 1; cat '{}' \"$dir/reference.md\" 2>/dev/null; exit 0;;\n",
                 "\"alias list\") [ -n \"$GH_FAKE_NO_ALIASES\" ] && exit 1; cat \"$dir/aliases.yml\" 2>/dev/null; exit 0;;\n",
+                "\"--version \") echo \"gh version ${{GH_FAKE_VERSION:-2.106.1}} (2026-12-04)\"; exit 0;;\n",
                 "esac\n",
                 "echo \"token=${{GH_TOKEN:-none}} args=$*\"\n",
             ),
@@ -3180,6 +3181,13 @@ async fn gh_built_ins_run_when_gh_alias_list_fails() {
         let (ok, out, err) = gh.run(&cli, args, &no_aliases).await;
         assert!(!ok && out.is_empty() && err.contains("may be an alias"), "{args:?}: {out} {err}");
     }
+    let older = [no_aliases[0], no_aliases[1], ("GH_FAKE_VERSION", "2.94.0")];
+    for args in [&["pr", "list"][..], &["repo", "read-file", "README.md"]] {
+        let (ok, out, err) = gh.run(&cli, args, &older).await;
+        assert!(!ok && out.is_empty() && err.contains("this gh is 2.94.0"), "{args:?}: {out} {err}");
+    }
+    let (ok, out, err) = gh.run(&cli, &["pr", "list"], &[(THREAD, "thread-1"), ("GH_FAKE_VERSION", "2.94.0")]).await;
+    assert!(ok && out.ends_with(" args=pr list\n"), "another gh version with gh alias list readable: {out} {err}");
 }
 
 #[tokio::test]

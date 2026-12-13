@@ -701,12 +701,25 @@ async fn ask_gh(real: &Path, args: &[&str], deadline: tokio::time::Instant) -> R
     let said = format!("gh {}", args.join(" "));
     let out = tokio::time::timeout_at(deadline, cmd.output())
         .await
-        .map_err(|_| format!("{said} ran past the link's 10 seconds for gh alias list and gh reference"))?
+        .map_err(|_| format!("{said} ran past the link's 10 seconds"))?
         .map_err(|e| format!("{said} could not run: {e}"))?;
     if !out.status.success() {
         return Err(format!("{said} failed ({})", out.status));
     }
     String::from_utf8(out.stdout).map_err(|_| format!("{said} printed text that is not UTF-8"))
+}
+
+const GH_TABLE_VERSION: &str = "2.106.1";
+
+async fn gh_version(real: &Path) -> Result<String, String> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let text = ask_gh(real, &["--version"], deadline).await?;
+    text.lines()
+        .next()
+        .and_then(|line| line.strip_prefix("gh version "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(str::to_string)
+        .ok_or_else(|| "gh --version printed a form the link cannot read".to_string())
 }
 
 const PROBES: &[&str] = &["alias", "reference"];
@@ -2438,9 +2451,16 @@ pub async fn run_gh() -> ExitCode {
     };
     if let Some(why) = unread {
         let raw: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        if let Some(word) = unknown_command(&raw) {
+        let refused = match gh_version(&real).await {
+            Ok(version) if version == GH_TABLE_VERSION => unknown_command(&raw).map(|word| format!("`gh {word}`")),
+            Ok(version) => Some(format!(
+                "every gh command, since its list of gh built-ins is from gh {GH_TABLE_VERSION} and this gh is {version}, and each"
+            )),
+            Err(e) => Some(format!("every gh command ({e}), and each")),
+        };
+        if let Some(what) = refused {
             eprintln!(
-                "inspan: in an agent session the gh link refuses `gh {word}`, which may be an alias it cannot read ({why}); run it from your own shell"
+                "inspan: in an agent session the gh link refuses {what}, which may be an alias it cannot read ({why}); run it from your own shell"
             );
             return ExitCode::FAILURE;
         }
