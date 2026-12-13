@@ -197,6 +197,41 @@ describe("Issues in progress pane", () => {
     expect(row("th-21")).toHaveAttribute("data-rel", "child");
   });
 
+  it("keeps a held watcher's lent status live when a child fails", async () => {
+    const tree = (failed: boolean) => [
+      ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: failed ? "failed" : "running" }),
+      ticket(13, { parentIssue: "acme/widgets#100", status: "running" }),
+    ];
+    const { emit, user } = await mount({ tree: tree(false) });
+    if (head(EPIC).getAttribute("aria-expanded") === "false") await user.click(head(EPIC));
+    expect(within(row("th-100")).getByText("Running")).toBeInTheDocument();
+    const was = rowKeys(group(EPIC));
+    const target = screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree(true) }));
+    expect(rowKeys(group(EPIC))).toEqual(was);
+    expect(within(row("th-100")).getByText("Failed")).toBeInTheDocument();
+    expect(row("th-100")).toHaveAttribute("aria-label", expect.stringMatching(/failed/i));
+  });
+
+  it("keeps a held watcher's run line live", async () => {
+    const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1"), node(13, "run-1")]);
+    const tree = [
+      ticket(100, { isEpicWatcher: true, status: "idle" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: "running" }),
+      ticket(13, { parentIssue: "acme/widgets#100", status: "running" }),
+    ];
+    const { emit, user } = await mount({ flow: true, tree }, flow);
+    if (head("run-1").getAttribute("aria-expanded") === "false") await user.click(head("run-1"));
+    expect(row("th-100").querySelector("[data-run]")).not.toHaveTextContent("needs you");
+    const target = screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, flow: true, tree, cards: [card({ ticket: "th-12" })] }));
+    expect(target).toHaveFocus();
+    expect(row("th-100").querySelector("[data-run]")).toHaveTextContent("1 needs you");
+  });
+
   it("keeps a ticket that goes idle in place while focus rests on another standalone ticket", async () => {
     const tree = (idle: boolean) => [ticket(1, { repo: null, status: idle ? "idle" : "running" }), ticket(2, { repo: null, status: "running" }), ticket(3, { repo: null, status: "running" })];
     const { emit } = await mount({ tree: tree(false) });

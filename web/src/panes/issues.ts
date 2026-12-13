@@ -111,7 +111,7 @@ export interface LayoutContext {
 const holdsOf = (r: TicketRow) => r.n?.transitiveUnlocksCount ?? 0;
 const failing = (r: TicketRow) => r.st === "blocked" || r.st === "fail";
 
-function inherited(rows: readonly IssueRow[]): [MarkState, string] {
+export function inheritedStatus(rows: readonly IssueRow[]): [MarkState, string] {
   const has = (k: RowState) => rows.some((r) => r.st === k && (!r.watcher || k === "fail"));
   if (has("blocked")) return ["fail", "Blocked on you"];
   if (has("fail")) return ["fail", "Failed"];
@@ -265,7 +265,7 @@ export function issueLayout(d: Dispatch, by: TixBy, ctx: LayoutContext): IssueLa
         chipTip: parent ? `Sub-issue of ${parent}` : null,
         watch: r.watcher ? `epic watcher${g.init?.runId ? ` · ${g.init.runId}` : ""}` : null,
         run: r.watcher && by === "initiative" && g.init?.runId && whole ? runLine(whole, d.held) : null,
-        inherit: r === lead && !r.cards.length && by === "initiative" ? inherited(g.rows) : null,
+        inherit: r === lead && !r.cards.length && by === "initiative" ? inheritedStatus(g.rows) : null,
         holds: failing(r) && holdsOf(r) > 0 ? [r.n?.directUnlocksCount ?? 0, holdsOf(r)] : null,
       });
     }

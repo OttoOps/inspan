@@ -19,6 +19,7 @@ import {
   canClose,
   canPause,
   groupKeys,
+  inheritedStatus,
   issueLayout,
   joinTag,
   lastAt,
@@ -660,9 +661,15 @@ export function IssuesInProgress() {
       return [{ ...(fg.get(pg.id) ?? pg), items, rows, quiet }];
     });
     const deco = new Map(fresh.deco);
-    for (const k of kept.keys()) {
-      const d = frame.deco.get(k);
-      if (d) deco.set(k, d);
+    for (const g of groups) {
+      const lead = g.items.find((x) => x.r?.watcher)?.r;
+      for (const r of g.rows) {
+        const d = frame.deco.get(r.key);
+        const now = fresh.deco.get(r.key);
+        if (!d || !now) continue;
+        const inherit = r === lead && !r.cards.length && fresh.by === "initiative" ? inheritedStatus(g.rows) : null;
+        deco.set(r.key, { ...d, watch: now.watch, run: now.run, holds: now.holds, inherit });
+      }
     }
     for (const p of prior.current) {
       if (freshKeys.has(p.key)) {
