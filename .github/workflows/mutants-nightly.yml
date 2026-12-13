@@ -515,7 +515,7 @@ jobs:
   status:
     name: post mutants/full
     needs: [gate, report]
-    if: ${{ !cancelled() && needs.report.result == 'success' && needs.gate.outputs.mode == 'full' && !inputs.drill && needs.report.outputs.lost == '' }}
+    if: ${{ !cancelled() && needs.report.result == 'success' && (github.event_name == 'workflow_dispatch' && inputs.mode == 'full' || github.event_name == 'schedule' && !endsWith(github.event.schedule, ' *')) && !inputs.drill && needs.report.outputs.lost == '' }}
     runs-on: ubuntu-latest
     permissions:
       statuses: write
