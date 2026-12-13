@@ -35,7 +35,7 @@ export function run(id: string, state: RunView["state"], over: Partial<RunView> 
     state,
     startedAt: "",
     updatedAt: "",
-    progress: { total: 0, running: 0, blocked: 0, ready: 0, waiting: 0, skipped: 0, done: 0 },
+    progress: { total: 0, running: 0, blocked: 0, ready: 0, waiting: 0, skipped: 0, stalled: 0, done: 0 },
     members: [],
     ...over,
   };

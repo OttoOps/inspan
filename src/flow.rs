@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow, bail};
@@ -273,6 +273,8 @@ pub struct FlowView {
     pub(crate) parent_held: HashSet<String>,
     #[serde(skip)]
     pub(crate) held_blockers: Vec<(String, String)>,
+    #[serde(skip)]
+    pub(crate) stalled: HashMap<String, Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<Graph>,
     #[serde(flatten)]
@@ -1797,6 +1799,7 @@ struct PlanInputs<'a> {
     tickets: Vec<Ticket>,
     closed: &'a HashSet<String>,
     done: &'a BTreeMap<String, Vec<String>>,
+    ended: &'a [Ticket],
     sc: &'a SourceControlEdges,
     write: bool,
     cap: usize,
@@ -1810,7 +1813,7 @@ fn plan_flow(
     inputs: PlanInputs<'_>,
     mut meta_get: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<FlowPlan> {
-    let PlanInputs { reads: r, tickets, closed, done, sc, write, cap, cap_free, forced, unheld } = inputs;
+    let PlanInputs { reads: r, tickets, closed, done, ended, sc, write, cap, cap_free, forced, unheld } = inputs;
     let tickets = placed_by_node(tickets, r.reads.iter().map(|r| &r.issue));
     let max_tickets = cfg.max_tickets.unwrap_or(0);
     let capacity_repos = r.capacity_repos();
@@ -1831,6 +1834,14 @@ fn plan_flow(
             })
             .collect()
     };
+    let mut ended_at: HashMap<String, Vec<Option<&str>>> = HashMap::new();
+    for t in ended {
+        if let Some((repo, n)) = ticket_repo_canonical(&capacity_repos, aliases, t) {
+            ended_at.entry(node_key(&repo, n)).or_default().push(t.node.as_deref());
+        }
+    }
+    let ended_nodes: HashSet<&str> = ended.iter().filter_map(|t| t.node.as_deref()).collect();
+    let mut stalled = HashMap::new();
     let mut running: Vec<FlowTicket> = Vec::new();
     let mut active_running_keys: HashSet<String> = HashSet::new();
     let mut extra_running = 0usize;
@@ -1879,6 +1890,12 @@ fn plan_flow(
         let slug_key = node_key(&r.issue.repo, r.issue.number);
         if !matches_opt_in(cfg.opt_in.as_ref(), &r, forced.contains(&slug_key)) || open.contains(&slug_key) {
             continue;
+        }
+        let node = r.issue.node.as_deref();
+        if node.is_some_and(|n| ended_nodes.contains(n))
+            || ended_at.get(&slug_key).is_some_and(|ns| ns.iter().any(|n| n.is_none() || node.is_none() || *n == node))
+        {
+            stalled.insert(slug_key.clone(), r.issue.node.clone());
         }
         if r.issue.parent.as_ref().is_some_and(|p| {
             let parent = node_key(&p.repo, p.number);
@@ -1989,6 +2006,7 @@ fn plan_flow(
         runs: Vec::new(),
         parent_held,
         held_blockers,
+        stalled,
         graph: None,
         rollups: Default::default(),
     };
@@ -4291,6 +4309,7 @@ impl Wf {
             runs: Vec::new(),
             parent_held: HashSet::new(),
             held_blockers: Vec::new(),
+            stalled: HashMap::new(),
             graph: None,
             rollups: Default::default(),
         }
@@ -4492,6 +4511,7 @@ impl Wf {
             unheld.extend(keys.iter().cloned());
         }
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut latest: HashMap<String, crate::store::Link> = HashMap::new();
         for l in self.store.children(BOARD, false)?.into_iter().filter(|l| l.closed) {
             let key = match l.identity.issue.as_deref() {
                 Some(issue) => {
@@ -4501,13 +4521,52 @@ impl Wf {
                 }
                 None => l.label.to_ascii_lowercase(),
             };
-            done.entry(key).or_default().push(l.child);
+            done.entry(key.clone()).or_default().push(l.child.clone());
+            if latest.get(&key).is_none_or(|o| o.closed_at <= l.closed_at) {
+                latest.insert(key, l);
+            }
         }
+        let ended: Vec<Ticket> = latest
+            .into_values()
+            .filter(|l| l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)))
+            .map(|l| {
+                let repo = match l.identity.issue {
+                    Some(_) => None,
+                    None => {
+                        let live = self.live_of(&l.child).unwrap_or(Value::Null);
+                        self.place(l.project.as_deref(), &live).0.as_str().map(String::from)
+                    }
+                };
+                Ticket {
+                    label: l.label,
+                    thread: None,
+                    link: None,
+                    repo,
+                    project: None,
+                    issue: l.identity.issue,
+                    node: l.identity.issue_node,
+                    status: String::new(),
+                    paused: false,
+                }
+            })
+            .collect();
         let cap = top.max_tickets_total;
         let cap_free = self.flow_room_in(top)?;
         let plan = plan_flow(
             cfg,
-            PlanInputs { reads: r, tickets, closed, done: &done, sc, write, cap, cap_free, forced, unheld: &unheld },
+            PlanInputs {
+                reads: r,
+                tickets,
+                closed,
+                done: &done,
+                ended: &ended,
+                sc,
+                write,
+                cap,
+                cap_free,
+                forced,
+                unheld: &unheld,
+            },
             |k| self.store.meta_get(k),
         )?;
         if write {
@@ -5587,6 +5646,7 @@ mod prop_tests {
                     tickets: sc.tickets.clone(),
                     closed: &sc.closed,
                     done: &sc.unheld_done,
+                    ended: &[],
                     sc: &sc_empty,
                     write,
                     cap: usize::MAX,
@@ -5622,6 +5682,7 @@ mod prop_tests {
                     tickets: perm_tickets,
                     closed: &sc.closed,
                     done: &sc.unheld_done,
+                    ended: &[],
                     sc: &sc_empty,
                     write,
                     cap: usize::MAX,
@@ -5745,6 +5806,7 @@ mod prop_tests {
                     tickets: sc.tickets.clone(),
                     closed: &sc.closed,
                     done: &sc.unheld_done,
+                    ended: &[],
                     sc: &sc_empty,
                     write: false,
                     cap,

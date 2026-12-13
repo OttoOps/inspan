@@ -104,6 +104,7 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
 .run-bar .b-done { background: var(--done); }
 .run-bar .b-running { background: var(--blue); }
 .run-bar .b-blocked { background: var(--fail); }
+.run-bar .b-stalled { background: var(--need); }
 .run-bar .b-ready { background: var(--emerald); opacity: 0.55; }
 .run-bar .b-waiting { background: var(--fg-3); }
 .run-acts { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -1971,7 +1971,8 @@ An escalate card saved by an older Inspan, with the agent's text and no
 
 A ticket can finish while its GitHub issue stays open: its pull requests
 merged, but none carried a closing reference such as `Closes #12`. A flow run
-that holds the issue then waits on it. So when a ticket's `handoff` or
+that holds the issue then waits on it, and shows it as **stalled** in the
+**Flow runs** panel until the issue closes. So when a ticket's `handoff` or
 `closed` message closes its link and its issue is still open, the service
 puts a `report` card on Needs you for that ticket. Its headline names the
 issue and links it, as in "acme/widgets#12 is still open
@@ -2633,9 +2634,11 @@ to split serially or stop.
 The **Flow runs** panel sits below the Flow queue and lists every active or
 paused run, plus the 10 most recent finished runs, from `GET /api/flow`. Each
 row shows the run's state, its lane or epic and its slots, with a bar and
-counts for its done, running, blocked, ready and waiting issues. A blocked
+counts for its done, running, blocked, stalled, ready and waiting issues. A blocked
 issue has a running ticket that holds an open blocker or gate card, so it waits
-on you. The counts change as the run launches issues and their tickets finish. **Show issues** lists each
+on you. A stalled issue's ticket closed while the issue stayed open, so the run
+holds until you close the issue or launch it again; the
+[open-issue card](#open-issue-cards) for it offers both. The counts change as the run launches issues and their tickets finish. **Show issues** lists each
 issue with its status and the reason for it.
 
 - **Pause** stops the run's launches until you press **Resume**, which runs a

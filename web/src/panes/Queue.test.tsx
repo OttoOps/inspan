@@ -179,7 +179,7 @@ describe("Flow runs pane", () => {
         run("r2", "active", {
           target: { kind: "epic", epic: "acme/widgets#5" },
           slots: 2,
-          progress: { total: 4, running: 1, blocked: 0, ready: 1, waiting: 1, skipped: 0, done: 1 },
+          progress: { total: 4, running: 1, blocked: 0, ready: 1, waiting: 1, skipped: 0, stalled: 0, done: 1 },
           members: [{ id: "acme/widgets#4", repo: "acme/widgets", number: 4, label: "widgets#4", url: "https://github.com/acme/widgets/issues/4", title: "Four", status: "running", why: "ticket open" }],
         }),
       ],
@@ -195,6 +195,32 @@ describe("Flow runs pane", () => {
     expect(r2).toHaveTextContent("Epic widgets#5 Issue 5");
     expect(within(r2).getByRole("img")).toHaveAccessibleName("1 of 4 done · 1 running · 1 ready · 1 waiting");
     expect(r2).toHaveTextContent("r2 · 2 slots");
+  });
+
+  it("marks a member whose ticket closed on an open issue as stalled", async () => {
+    const why = "Its ticket closed while the issue is still open";
+    const flow = flowView({
+      runs: [
+        run("r3", "active", {
+          target: { kind: "lane", lane: "a" },
+          progress: { total: 2, running: 0, blocked: 0, ready: 0, waiting: 1, skipped: 0, stalled: 1, done: 0 },
+          members: [
+            { id: "acme/widgets#4", repo: "acme/widgets", number: 4, label: "widgets#4", url: "https://github.com/acme/widgets/issues/4", title: "Four", status: "stalled", why },
+            { id: "acme/widgets#6", repo: "acme/widgets", number: 6, label: "widgets#6", url: "https://github.com/acme/widgets/issues/6", title: "Six", status: "waiting", on: ["widgets#4"], why: "Waits on widgets#4" },
+          ],
+        }),
+      ],
+    });
+    const { user } = await mountPane(<FlowRuns />, flowState(), { flow });
+    await settle();
+    const row = screen.getByRole("list", { name: "Flow runs" }).querySelector<HTMLElement>('[data-run="r3"]')!;
+    expect(within(row).getByRole("img")).toHaveAccessibleName("0 of 2 done · 0 running · 1 stalled · 0 ready · 1 waiting");
+    expect(row.querySelector(".run-bar .b-stalled")).toHaveStyle({ width: "50.0%" });
+    await user.click(screen.getByRole("button", { name: "Show the issues of flow run r3 for lane a" }));
+    const stalled = screen.getByRole("list", { name: "Issues of flow run r3 for lane a" }).querySelector<HTMLElement>('[data-issue="acme/widgets#4"]')!;
+    expect(stalled).toHaveAttribute("data-status", "stalled");
+    expect(stalled.querySelector('[data-mark="need"]')).toHaveTextContent("stalled");
+    expect(stalled).toHaveTextContent(why);
   });
 
   it("pauses, shows its issues, and cancels after a confirm", async () => {

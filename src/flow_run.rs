@@ -19,6 +19,8 @@ pub const RUN_READY: &str = "ready";
 pub const RUN_WAITING: &str = "waiting";
 pub const RUN_SKIPPED: &str = "skipped";
 pub const RUN_DONE: &str = "done";
+pub const RUN_STALLED: &str = "stalled";
+const STALLED_WHY: &str = "Its ticket closed while the issue is still open";
 const FLOW_OFF: &str = "the flow is off: the config sets no flow.maxTickets";
 const KEEP_FINISHED: usize = 10;
 const NOTICE_TRIES: usize = 3;
@@ -257,6 +259,7 @@ pub struct RunProgress {
     pub ready: usize,
     pub waiting: usize,
     pub skipped: usize,
+    pub stalled: usize,
     pub done: usize,
 }
 
@@ -844,6 +847,9 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 .get(&m.key())
                 .is_some_and(|ns| ns.iter().any(|n| n.is_none() || m.node.is_none() || *n == m.node.as_deref()))
     };
+    let stalled = |m: &RunIssue| {
+        !preview && view.stalled.get(&m.key()).is_some_and(|n| m.node.is_none() || n.is_none() || m.node == *n)
+    };
     let busy = if preview { 0 } else { members.iter().filter(|m| runs(m)).count() };
     let room = slots.saturating_sub(busy).min(cap_free).min(most);
     let cycles = cycle_keys(view);
@@ -874,7 +880,9 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
         let k = node_key(&b.issue.repo, b.issue.number);
         let Some(m) = member(&k, &b.issue) else { continue };
         let node = nodes.get(&k);
-        let entry = if b.external || node.is_some_and(|n| n.external) {
+        let entry = if stalled(m) {
+            RunEntry::new((*m).clone(), RUN_STALLED, STALLED_WHY)
+        } else if b.external || node.is_some_and(|n| n.external) {
             RunEntry::skipped((*m).clone(), "external", OPT_IN_EXTERNAL)
         } else if cycles.contains(&k) || node.is_some_and(|n| n.warnings.iter().any(|w| w.kind == WARN_CYCLE)) {
             RunEntry::skipped((*m).clone(), "cycle", "In a dependency cycle")
@@ -907,7 +915,12 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
     for i in &view.skipped {
         let k = node_key(&i.repo, i.number);
         if let Some(m) = member(&k, i) {
-            status.insert(k, RunEntry::skipped(m.clone(), "skipped", "Skipped on a launch card"));
+            let entry = if stalled(m) {
+                RunEntry::new(m.clone(), RUN_STALLED, STALLED_WHY)
+            } else {
+                RunEntry::skipped(m.clone(), "skipped", "Skipped on a launch card")
+            };
+            status.insert(k, entry);
         }
     }
     let entries = members
@@ -924,6 +937,8 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 }
             } else if let Some(e) = status.remove(&k) {
                 e
+            } else if stalled(m) {
+                RunEntry::new(m.clone(), RUN_STALLED, STALLED_WHY)
             } else if !preview && view.parent_held.contains(&k) && cycles.contains(&k) {
                 RunEntry::skipped(m.clone(), "cycle", "In a dependency cycle")
             } else if !preview && view.parent_held.contains(&k) {
@@ -953,6 +968,7 @@ fn progress(entries: &[RunEntry], held: &HashSet<String>) -> RunProgress {
             RUN_START | RUN_READY => p.ready += 1,
             RUN_WAITING => p.waiting += 1,
             RUN_SKIPPED => p.skipped += 1,
+            RUN_STALLED => p.stalled += 1,
             _ => p.done += 1,
         }
     }

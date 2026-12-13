@@ -482,7 +482,7 @@ describe("Board views", () => {
     const user = userEvent.setup();
     const flow = flowView({
       queue: [{ repo: "acme/widgets", number: 3, label: "widgets#3", url: "https://github.com/acme/widgets/issues/3", title: "Ready one", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] }],
-      runs: [{ id: "r1", target: { kind: "lane", lane: "a" }, slots: 1, state: "active", startedAt: "", updatedAt: "", progress: { total: 1, running: 1, blocked: 0, ready: 0, waiting: 0, skipped: 0, done: 0 }, members: [] }],
+      runs: [{ id: "r1", target: { kind: "lane", lane: "a" }, slots: 1, state: "active", startedAt: "", updatedAt: "", progress: { total: 1, running: 1, blocked: 0, ready: 0, waiting: 0, skipped: 0, stalled: 0, done: 0 }, members: [] }],
     });
     const { sources } = renderApp(undefined, { api: { flow: vi.fn(async () => flow) } });
     await act(async () => sources.last().emit("state", boardState({ flow: true, routing: { mode: "pool", pool: "claude", members: [] } })));

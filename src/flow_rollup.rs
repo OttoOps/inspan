@@ -9,7 +9,9 @@ use serde_json::Value;
 use crate::board::{Card, STALL_THRESHOLD_MINS, parse_github_issue_only};
 use crate::clock::parse_ts;
 use crate::flow::{BlockedIssue, FlowView, Fresh, GraphNode, canonicalize_repo, node_key};
-use crate::flow_run::{RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_START, RUN_WAITING, RunState, RunTarget, RunView};
+use crate::flow_run::{
+    RUN_READY, RUN_RUNNING, RUN_SKIPPED, RUN_STALLED, RUN_START, RUN_WAITING, RunState, RunTarget, RunView,
+};
 use crate::wf::Wf;
 
 pub const AD_HOC: &str = "ad_hoc";
@@ -811,7 +813,7 @@ impl Ctx<'_> {
                         }
                         match e.status {
                             _ if self.ticketed.contains(&k) => {}
-                            RUN_RUNNING | RUN_WAITING => p.graph_waiting.push(g.id_of(&k)),
+                            RUN_RUNNING | RUN_WAITING | RUN_STALLED => p.graph_waiting.push(g.id_of(&k)),
                             RUN_START | RUN_READY => p.graph_ready.push(g.id_of(&k)),
                             RUN_SKIPPED => p.graph_skipped.push(g.id_of(&k)),
                             _ => p.graph_done.push(g.id_of(&k)),
@@ -1280,6 +1282,7 @@ mod tests {
             runs: Vec::new(),
             parent_held: HashSet::new(),
             held_blockers: Vec::new(),
+            stalled: HashMap::new(),
             graph: nodes.map(|nodes| crate::flow::Graph {
                 nodes,
                 edges: Vec::new(),
@@ -1776,6 +1779,7 @@ mod tests {
                 entry("acme/l#2", RUN_WAITING),
                 entry("acme/l#4", RUN_RUNNING),
                 entry("acme/l#5", RUN_SKIPPED),
+                entry("acme/l#6", RUN_STALLED),
             ],
             nested: Vec::new(),
             epic_node: None,
@@ -1792,11 +1796,11 @@ mod tests {
             run.progress,
             InitiativeProgress {
                 done: 1,
-                total: Some(6),
+                total: Some(7),
                 running: 2,
-                waiting: 2,
+                waiting: 3,
                 skipped: 1,
-                graph_waiting: vec!["acme/l#2".into(), "acme/l#4".into()],
+                graph_waiting: vec!["acme/l#2".into(), "acme/l#4".into(), "acme/l#6".into()],
                 graph_done: vec!["acme/l#0".into()],
                 graph_skipped: vec!["acme/l#5".into()],
                 ..InitiativeProgress::default()
