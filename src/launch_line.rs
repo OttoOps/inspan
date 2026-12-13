@@ -697,6 +697,7 @@ impl Wf {
                 model: None,
                 effort: None,
                 profile: None,
+                note: None,
             };
             let mut out = match self.launch_ticket(args).await {
                 Ok(v) => v,

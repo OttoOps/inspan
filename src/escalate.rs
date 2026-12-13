@@ -208,6 +208,7 @@ impl Wf {
             effort: None,
             profile: ln.profile.clone(),
             node: ln.identity.issue_node.clone(),
+            note: None,
         };
         let launch = self.launch_ticket(args).await.map_err(|e| {
             anyhow!("closed {}, but launching {issue} again failed: {e:#}; launch it from the board", ln.label)

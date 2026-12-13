@@ -14,6 +14,7 @@ use crate::github::{
     LinkOutcome, RepoNode, UnlinkOutcome,
 };
 use crate::harness::ReadThread;
+use crate::open_issue::{IssueAt, Settled};
 use crate::store::NewIssue;
 use crate::wf::{NO_CALLER, Wf};
 
@@ -2419,31 +2420,61 @@ impl Wf {
             .then(|| status_view(owner, repo, number, status, outcome))
     }
 
-    pub(crate) async fn settle_ticket_status(&self, me: &str) -> Option<Value> {
-        let ln = self.store.link_get(me).ok().flatten().filter(|l| l.closed && l.role == "ticket")?;
-        let issue = match ln.identity.issue {
-            Some(issue) => issue,
-            None => self
-                .store
-                .links_all()
-                .ok()?
-                .into_iter()
-                .filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened)
-                .find_map(|w| w.identity.parent_issue.or(w.identity.issue))?,
+    pub(crate) async fn settle_ticket_status(&self, me: &str) -> Settled {
+        let Some(ln) = self.store.link_get(me).ok().flatten().filter(|l| l.closed && l.role == "ticket") else {
+            return Settled::default();
         };
-        self.settle_closed_status(&issue).await
+        let node = ln.identity.issue.as_ref().and(ln.identity.issue_node.clone());
+        let issue = match ln.identity.issue.clone() {
+            Some(issue) => Some(issue),
+            None => self.store.links_all().ok().and_then(|all| {
+                all.into_iter()
+                    .filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened)
+                    .find_map(|w| w.identity.parent_issue.or(w.identity.issue))
+            }),
+        };
+        let Some(issue) = issue else { return Settled::default() };
+        let (status, at) = self.settle_closed_status(&issue, node.as_deref()).await;
+        let mut out = Settled { status, open_issue: None };
+        match at {
+            IssueAt::Open => match self.open_issue_card(&ln, &issue, node.as_deref()).await {
+                Ok(v) => out.open_issue = Some(v),
+                Err(e) => tracing::warn!("carding {issue}, still open after {} closed, failed: {e:#}", ln.label),
+            },
+            IssueAt::Closed => {
+                if let Err(e) = self.resolve_open_issue_cards(&issue, node.as_deref(), "the issue is closed").await {
+                    tracing::warn!("clearing the open-issue card for {issue} failed: {e:#}");
+                }
+            }
+            IssueAt::Other | IssueAt::Unknown => {}
+        }
+        out
     }
 
-    pub(crate) async fn settle_closed_status(&self, issue: &str) -> Option<Value> {
-        let parsed = parse_github_issue_only(issue)?;
-        let (owner, repo, number) = parsed.github_parts()?;
+    pub(crate) async fn settle_closed_status(&self, issue: &str, node: Option<&str>) -> (Option<Value>, IssueAt) {
+        let Some(parsed) = parse_github_issue_only(issue) else { return (None, IssueAt::Unknown) };
+        let Some((owner, repo, number)) = parsed.github_parts() else { return (None, IssueAt::Unknown) };
         let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
-        let outcome = github::move_issue_status(&*self.github, owner, repo, number, github::StatusMove::Closed).await;
+        let mv = github::StatusMove::Closed { node };
+        let outcome = github::move_issue_status(&*self.github, owner, repo, number, mv).await;
         if let Err(e) = &outcome {
             tracing::warn!("settling the Status of closed {owner}/{repo}#{number} failed: {}", e.message);
         }
-        (!matches!(outcome, Ok(IssueStatusOutcome::NoStatuses | IssueStatusOutcome::StillOpen)))
-            .then(|| status_view(owner, repo, number, CLOSED_STATUSES, outcome))
+        let at = match &outcome {
+            Ok(IssueStatusOutcome::StillOpen) => IssueAt::Open,
+            Ok(IssueStatusOutcome::OtherIssue) => IssueAt::Other,
+            Ok(_) => IssueAt::Closed,
+            Err(_) => match github::issue_state(&*self.github, owner, repo, number).await {
+                Ok(s) if node.zip(s.node.as_deref()).is_some_and(|(want, got)| want != got) => IssueAt::Other,
+                Ok(s) if s.open => IssueAt::Open,
+                Ok(_) => IssueAt::Closed,
+                Err(_) => IssueAt::Unknown,
+            },
+        };
+        let outcome = if matches!(at, IssueAt::Other) { Ok(IssueStatusOutcome::OtherIssue) } else { outcome };
+        let view = (!matches!(outcome, Ok(IssueStatusOutcome::NoStatuses | IssueStatusOutcome::StillOpen)))
+            .then(|| status_view(owner, repo, number, CLOSED_STATUSES, outcome));
+        (view, at)
     }
 
     pub async fn file_issues(&self, caller: Option<&str>, a: FileIssuesArgs) -> Result<Value> {
@@ -2822,6 +2853,7 @@ impl Wf {
             model: None,
             effort: None,
             profile: None,
+            note: None,
         };
         let mut r = self.launch_ticket(args).await?;
         r["id"] = json!(id);
@@ -2890,6 +2922,10 @@ fn status_view(
         Ok(IssueStatusOutcome::IssueClosed { status: current }) => json!({
             "set": false, "issue": slug, "reason": "closed", "status": current,
             "message": format!("{slug} is closed, so it was not moved to {status:?}"),
+        }),
+        Ok(IssueStatusOutcome::OtherIssue) => json!({
+            "set": false, "issue": slug, "reason": "otherIssue",
+            "message": format!("{slug} now names a different issue than its ticket worked, so it was left as is"),
         }),
         Ok(IssueStatusOutcome::StillOpen) => json!({
             "set": false, "issue": slug, "reason": "open",

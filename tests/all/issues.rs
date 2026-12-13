@@ -1492,3 +1492,301 @@ async fn a_failed_done_write_is_reported_and_the_handoff_still_lands() {
         "a failed Status write does not hold up the handoff"
     );
 }
+
+fn open_issue_cards(h: &H) -> Vec<inspan::board::Card> {
+    h.app.wf.cards().unwrap().into_iter().filter(|c| c.open_issue.is_some()).collect()
+}
+
+#[tokio::test]
+async fn a_ticket_that_hands_off_on_an_open_issue_cards_the_issue() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+
+    let r = ticket_sends(&h, "handoff").await;
+
+    assert_eq!(r["closed"], true, "{r}");
+    assert_eq!(r["openIssue"]["issue"], "Acme/widgets#41", "{r}");
+    let cards = open_issue_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert_eq!(r["openIssue"]["card"], card.id.as_str(), "{r}");
+    assert_eq!(card.kind, "report");
+    assert_eq!(card.ticket, None, "the ticket is closed, so the card stands on its own");
+    assert_eq!(card.open_issue.as_ref().map(|o| o.ticket.as_str()), Some(TICKET));
+    assert_eq!(card.options, ["closed it", "launch again"]);
+    assert!(card.pr.is_none(), "{:?}", card.pr);
+    let shown =
+        snapshot(&h)["cards"].as_array().unwrap().iter().find(|c| c["id"] == card.id.as_str()).cloned().unwrap();
+    assert_eq!(shown["openIssue"], json!({"issue": "Acme/widgets#41", "ticket": TICKET}), "{shown}");
+    assert_eq!(
+        card.text,
+        "Acme/widgets#41 is still open (https://github.com/Acme/widgets/issues/41): close it and reply \
+         \"closed it\", or reply what remains"
+    );
+    assert!(!h.github.operations().iter().any(|o| o.to_ascii_lowercase().contains("close")), "never closes the issue");
+}
+
+#[tokio::test]
+async fn the_open_issue_link_survives_the_longest_github_names() {
+    let h = H::new();
+    let repo = format!("{}/{}", "o".repeat(39), "r".repeat(100));
+    h.github.add_repo(&repo);
+    h.github.set_issue(&repo, github_issue(2_147_483_647, "Fix the grader", &[], T0));
+    ticket_on(&h, &format!("{repo}#2147483647")).await;
+
+    ticket_sends(&h, "handoff").await;
+
+    let card = open_issue_cards(&h).remove(0);
+    let url = format!("https://github.com/{repo}/issues/2147483647");
+    assert!(card.text.contains(&format!("({url})")), "{}", card.text);
+}
+
+#[tokio::test]
+async fn a_ticket_that_hands_off_on_a_closed_issue_opens_no_card() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue("Acme/widgets", 41);
+
+    let r = ticket_sends(&h, "handoff").await;
+
+    assert!(r.get("openIssue").is_none(), "{r}");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn an_open_issue_is_carded_in_a_repo_without_planning_statuses() {
+    let h = H::new();
+    h.github.add_repo("Acme/widgets");
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+
+    let r = ticket_sends(&h, "closed").await;
+
+    assert!(r.get("issueStatus").is_none(), "{r}");
+    assert_eq!(r["openIssue"]["issue"], "Acme/widgets#41", "{r}");
+    let cards = open_issue_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(cards[0].text.starts_with("Acme/widgets#41 is still open ("), "{}", cards[0].text);
+    let full = h.app.store.msg_get(cards[0].handle.as_deref().unwrap()).unwrap().unwrap();
+    assert!(
+        full.body.contains("Ticket mcp:ticket closed, but no pull request closed Acme/widgets#41"),
+        "{}",
+        full.body
+    );
+}
+
+#[tokio::test]
+async fn closed_it_settles_the_card_only_once_the_issue_is_closed() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+
+    let early = h.app.wf.answer(&card, "closed it").await.unwrap_err().to_string();
+    assert!(early.contains("Acme/widgets#41 is still open on GitHub"), "{early}");
+    assert_eq!(open_issue_cards(&h).len(), 1, "the card stays while the issue is open");
+
+    h.github.close_issue("Acme/widgets", 41);
+    let out = h.app.wf.answer(&card, "closed it").await.unwrap();
+
+    assert_eq!(out["closed"], true, "{out}");
+    assert_eq!(out["issueStatus"]["status"], "Done", "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("Done"));
+}
+
+#[tokio::test]
+async fn launch_again_starts_a_new_ticket_for_the_open_issue() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+
+    let asked = h.app.wf.answer(&card, "what is left?").await.unwrap_err().to_string();
+    assert!(asked.contains("no thread can answer a question"), "{asked}");
+
+    let out = h.app.wf.answer(&card, "launch again").await.unwrap();
+
+    assert_eq!(out["launch"]["ok"], true, "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+    let pending = h.app.store.pending_all().unwrap();
+    assert!(
+        pending.iter().any(|p| p.identity.issue.as_deref().is_some_and(|i| i.contains("widgets") && i.contains("41"))),
+        "a new ticket launch holds the issue: {pending:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_typed_answer_launches_a_new_ticket_told_what_remains() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "closed").await;
+    let card = open_issue_cards(&h).remove(0).id;
+
+    let out = h.app.wf.answer(&card, "Do the docs page for the new flag").await.unwrap();
+
+    assert_eq!(out["note"], "Do the docs page for the new flag", "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+    let launched = h.fake.launched();
+    let msg = launched.last().unwrap()["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with(
+            "Work https://github.com/Acme/widgets/issues/41 with the inspan-ticket skill.\n\n\
+             The user says this remains of the issue: Do the docs page for the new flag\n\n"
+        ),
+        "{msg}"
+    );
+}
+
+#[tokio::test]
+async fn closed_it_trusts_a_closed_issue_whose_status_write_fails() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+    h.github.close_issue("Acme/widgets", 41);
+    h.github
+        .fault(Rule::on("setIssueStatus").fail(Failure::typed("FORBIDDEN", "Resource not accessible by integration")));
+
+    let out = h.app.wf.answer(&card, "closed it").await.unwrap();
+
+    assert_eq!(out["closed"], true, "{out}");
+    assert_eq!(out["issueStatus"]["reason"], "failed", "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+async fn pin_node(h: &H, node: &str) {
+    let mut ln = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ln.identity.issue_node = Some(node.into());
+    h.app.store.link_save(&ln).unwrap();
+}
+
+#[tokio::test]
+async fn closed_it_refuses_a_slug_that_now_names_another_issue() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_the_issue_the_ticket_worked");
+    h.github.set_issue("Acme/widgets", first);
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_the_issue_the_ticket_worked").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0);
+    assert_eq!(card.open_issue.as_ref().and_then(|o| o.node.as_deref()), Some("I_the_issue_the_ticket_worked"));
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_a_different_issue");
+    h.github.set_issue("Acme/widgets", other);
+    h.github.close_issue("Acme/widgets", 41);
+
+    let err = h.app.wf.answer(&card.id, "closed it").await.unwrap_err().to_string();
+
+    assert!(err.contains("now names a different GitHub issue"), "{err}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+    assert_eq!(open_issue_cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_handoff_on_a_slug_that_now_names_another_issue_writes_and_cards_nothing() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_the_issue_the_ticket_worked").await;
+    h.github.close_issue("Acme/widgets", 41);
+
+    let r = ticket_sends(&h, "handoff").await;
+
+    assert_eq!(r["issueStatus"]["reason"], "otherIssue", "{r}");
+    assert!(r.get("openIssue").is_none(), "{r}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_fallback_read_of_another_issue_reports_other_issue() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_the_issue_the_ticket_worked").await;
+    h.github.fault(Rule::on("issueStatus").call(1).fail(Failure::down("GitHub blinked")));
+
+    let r = ticket_sends(&h, "handoff").await;
+
+    assert_eq!(r["issueStatus"]["reason"], "otherIssue", "{r}");
+    assert!(r.get("openIssue").is_none(), "{r}");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn closed_it_settles_when_the_stored_node_still_matches() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    let node = github::issue_state(&*h.github, "Acme", "widgets", 41).await.unwrap().node.unwrap();
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, &node).await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+    h.github.close_issue("Acme/widgets", 41);
+
+    let out = h.app.wf.answer(&card, "closed it").await.unwrap();
+
+    assert_eq!(out["issueStatus"]["status"], "Done", "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_card_that_cannot_be_added_lands_on_the_feed() {
+    let h = H::new();
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.add_repo("Acme/widgets");
+    ticket_on(&h, "Acme/widgets#41").await;
+    for id in inspan::wf::waiting_ids() {
+        let item = inspan::store::WaitingItem { id, text: "filler".into(), from: None, link: None, at: T0.into() };
+        h.app.store.waiting_insert(BOARD, &item, None).unwrap();
+    }
+
+    let r = ticket_sends(&h, "handoff").await;
+
+    assert_eq!(r["closed"], true, "{r}");
+    assert!(r.get("openIssue").is_none(), "{r}");
+    let feed = h.app.wf.feed(50).unwrap();
+    assert!(
+        feed.iter().any(|f| f
+            .to_string()
+            .contains("Acme/widgets#41 is still open on GitHub after its ticket mcp:ticket handed off, and its card could not be added")),
+        "{feed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_second_close_on_the_same_open_issue_replaces_its_card() {
+    let h = H::new();
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.add_repo("Acme/widgets");
+    ticket_on(&h, "Acme/widgets#41").await;
+    ticket_sends(&h, "handoff").await;
+    let first = open_issue_cards(&h).remove(0).id;
+
+    let again = "async () => wf.init({ role: 'ticket', issue: 'Acme/widgets#41', label: 'widgets#41 again' })";
+    result(&h.exec_as("t-again", again).await);
+    h.wf("t-again", "send", json!({"kind": "closed", "body": "stopped"})).await;
+
+    let cards = open_issue_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_ne!(cards[0].id, first);
+    assert_eq!(cards[0].open_issue.as_ref().map(|o| o.ticket.as_str()), Some("t-again"));
+}

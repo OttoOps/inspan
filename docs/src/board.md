@@ -1960,6 +1960,42 @@ hides **Open thread** and an **Open thread** answer fails.
 An escalate card saved by an older Inspan, with the agent's text and no
 `escalation`, is rewritten in this form when Inspan starts.
 
+### Open-issue cards
+
+A ticket can finish while its GitHub issue stays open: its pull requests
+merged, but none carried a closing reference such as `Closes #12`. A flow run
+that holds the issue then waits on it. So when a ticket's `handoff` or
+`closed` message closes its link and its issue is still open, the service
+puts a `report` card on Needs you for that ticket. Its headline names the
+issue and links it, as in "acme/widgets#12 is still open
+(https://github.com/acme/widgets/issues/12): close it and reply "closed it",
+or reply what remains". The link comes before the instructions, so the
+board's 400-character headline never cuts it. The card's label and thread
+link are the ticket's. The service never closes the issue itself.
+
+| Button | What it does |
+|---|---|
+| **closed it** | Reads the issue from GitHub. While it is still open, the answer fails and the card stays. Once it is closed, the card resolves and the issue's Status moves to Done or Not planned ([Issue Status](globals.md#issue-status)). When the ticket recorded the issue's GitHub node and the issue's `owner/repo#N` now answers with another node, because the repository moved and another took its name, the answer fails and nothing is written |
+| **launch again** | Launches a new ticket for the issue, with the old ticket's parent issue, project and profile, and resolves the card once the launch starts. When the launch fails, the card stays |
+| Any other reply | Launches a new ticket as **launch again** does, with the reply in its brief as what remains of the issue. A reply that ends in `?` fails, since no thread is left to answer a question |
+| **Dismiss** | Resolves the card and leaves the issue as it is |
+
+When a launch is sent but T3 has not confirmed it yet, the card resolves too:
+the launch shows as Launching and is resent until T3 confirms it. When another
+ticket closes on the same issue, its card replaces the old one while the issue
+is open, and resolves it once the issue is closed. When the board cannot add
+the card, for example because the waiting list is full, the same message goes
+to the activity feed under the finished ticket.
+
+The card has no `ticket`, since its ticket's link has closed. It carries
+`openIssue: {issue, ticket, node?}`, the issue as `owner/repo#N`, the
+finished ticket's thread and, when the ticket recorded it, the issue's GitHub
+node id. Every read and write for the card checks that node, so a slug that
+now names another issue gets no Status write, no card and no launch of the
+wrong node. It never carries a `pr`. Its `repo` and `project` come from that ticket, so the
+project filter keeps it. Cards raised before an update that removes this card
+stay until they are answered or dismissed.
+
 ### Delivery gates and chains
 
 The board keeps no delivery wording of its own. `inspan-ticket` reads ordered

@@ -13,7 +13,7 @@ import type { PaneSummary } from "../layout/registry";
 import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
-import { age, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
+import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
@@ -567,9 +567,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const name = cardName(card);
   const waiting = send !== null && send.phase !== "failed";
   const blocked = offline || waiting || stale;
-  const answerable = !!(card.ticket || card.flow);
   const canDiscuss = discussable(card);
-  const options = answerable ? cardOptions(stale ? { ...card, link: null } : card) : [];
+  const options = answerable(card) ? cardOptions(stale ? { ...card, link: null } : card) : [];
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
@@ -691,7 +690,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   };
 
   const openBox = (mode: BoxMode) => {
-    if (!card.ticket || (mode === "discuss" && !canDiscuss)) return;
+    if (!replyable(card) || (mode === "discuss" && !canDiscuss)) return;
     if (failed) setEditFor(failed);
     setBox(mode);
     if (draft) store.setDraft(key, draft, undefined, mode);
@@ -751,7 +750,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const later = useRef<BoxMode | null>(null);
   const send_ = (mode: BoxMode = box ?? "reply") => {
     const text = (input.current?.value ?? draft).trim();
-    if (text && card.ticket) start(mode === "discuss" ? "discuss" : "answer", text);
+    if (text && replyable(card)) start(mode === "discuss" ? "discuss" : "answer", text);
   };
 
   const openReplyNow = useRef(openReply);
@@ -858,7 +857,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       const now = store.getState().board?.cards.find((c) => c.id === card.id);
       return now ? cardInstance(now) : GONE;
     },
-    blocked: () => (stale ? "this decision changed or closed" : card.ticket ? "" : "this card has no ticket to answer"),
+    blocked: () => (stale ? "this decision changed or closed" : replyable(card) ? "" : "this card has no ticket to answer"),
   });
 
   const escape = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -891,7 +890,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
-    ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
+    ...(replyable(card) ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
     ...(canDiscuss ? [{ key: "discuss", label: "Discuss this card", icon: "discuss" as const, aria: `Discuss ${name}`, disabled: stale, onSelect: openDiscuss }] : []),
     ...snoozePresets(now).map((p): MenuItem => ({ key: p.key, label: p.label, icon: "snooze", aria: `${p.label}, ${name}`, disabled: blocked || snoozeSending, onSelect: () => void snooze(p.until(Date.now())) })),
     { key: "snooze:custom", label: "Snooze until…", icon: "snooze", aria: `Snooze ${name} until a time you pick`, disabled: blocked || snoozeSending, onSelect: openSnooze },
@@ -1180,7 +1179,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick">
           <IconButton icon="message" label="Full message" name="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
-          {card.ticket ? (
+          {replyable(card) ? (
             <IconButton
               icon="reply"
               label="Reply in your own words"
@@ -1528,7 +1527,7 @@ export function NeedsYou() {
       label: `Actions for card ${name}`,
       items: [
         ...opts,
-        card.ticket && acts ? { id: "reply", label: "Reply…", name: `Reply in your own words to ${name}`, run: () => acts.reply() } : null,
+        replyable(card) && acts ? { id: "reply", label: "Reply…", name: `Reply in your own words to ${name}`, run: () => acts.reply() } : null,
         discussable(card) && acts ? { id: "discuss", label: "Discuss this card…", name: `Discuss ${name}`, run: () => acts.discuss() } : null,
         acts && dismissable(card) ? { id: "dismiss", label: "Dismiss", name: `Dismiss ${name}`, disabled: offline, run: () => acts.dismiss() } : null,
         "sep",

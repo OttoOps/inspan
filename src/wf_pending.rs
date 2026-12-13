@@ -70,6 +70,7 @@ impl Wf {
             model: None,
             effort: None,
             profile: p.profile,
+            note: None,
         };
         let launched = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic).swapping(&swap))).await;
         drop(flow);

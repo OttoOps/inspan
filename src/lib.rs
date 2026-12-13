@@ -53,6 +53,7 @@ pub mod merge;
 mod merge_answer;
 pub mod migrate;
 pub mod moves;
+pub mod open_issue;
 pub mod pairing;
 pub mod platform;
 pub mod policy_fingerprint;

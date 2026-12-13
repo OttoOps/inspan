@@ -224,6 +224,16 @@ describe("Needs you pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("1 Waiting gate");
   });
 
+  it("offers an open-issue card's answers though its ticket has closed", async () => {
+    const text = 'acme/widgets#12 is still open (https://github.com/acme/widgets/issues/12): close it and reply "closed it", or reply what remains';
+    const open = { issue: "acme/widgets#12", ticket: "thread-1" };
+    await mount(boardState({ cards: [card({ kind: "report", ticket: null, text, options: ["closed it", "launch again"], openIssue: open })] }));
+    const c = screen.getByRole("article", { name: /^widgets#12, / });
+    expect(within(c).getByRole("button", { name: "closed it, reply to c1 widgets#12" })).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "launch again, reply to c1 widgets#12" })).toBeInTheDocument();
+    expect(within(c).getByRole("button", { name: "Reply in your own words to c1 widgets#12" })).toBeInTheDocument();
+  });
+
   it("leads a tile with the ticket's title and drops the merge prompt its kind and button say", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish the setup skill" }];
     await mount(

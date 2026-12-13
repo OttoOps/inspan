@@ -867,6 +867,12 @@ pub struct CardRef<'a> {
     pub token: Option<&'a str>,
 }
 
+impl Card {
+    fn home(&self) -> Option<&str> {
+        self.ticket.as_deref().or(self.open_issue.as_ref().map(|o| o.ticket.as_str()))
+    }
+}
+
 fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
     let stale_at = want.at.is_some_and(|at| at != card.at);
     let stale_token = want.token.is_some_and(|t| t != card.token);
@@ -929,6 +935,8 @@ pub struct Card {
     pub cause: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<CardWatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_issue: Option<crate::open_issue::OpenIssue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1024,6 +1032,8 @@ pub struct LaunchArgs {
     pub profile: Option<String>,
     #[serde(skip)]
     pub node: Option<String>,
+    #[serde(skip)]
+    pub note: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2786,6 +2796,7 @@ impl Wf {
                     ask: s("ask"),
                     cause: s("cause"),
                     watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
+                    open_issue: serde_json::from_value(d["openIssue"].clone()).ok().flatten(),
                     snoozed_until,
                     ready_when,
                 }
@@ -2816,7 +2827,7 @@ impl Wf {
     }
 
     pub fn cards_in(&self, all: bool, filter: Option<&ProjectFilter>) -> Result<Vec<Value>> {
-        let cards = self.cards_with(all)?.iter().map(|c| self.placed(json!(c), c.ticket.as_deref())).collect();
+        let cards = self.cards_with(all)?.iter().map(|c| self.placed(json!(c), c.home())).collect();
         Ok(kept(cards, filter))
     }
 
@@ -2835,8 +2846,21 @@ impl Wf {
     }
 
     pub(crate) fn card_add_replacing(&self, c: NewCard, replaces: Option<(&str, u64)>) -> Result<String> {
+        self.card_insert(c, replaces, None)
+    }
+
+    pub(crate) fn card_add_about_issue(&self, c: NewCard, open: &crate::open_issue::OpenIssue) -> Result<String> {
+        self.card_insert(c, None, Some(open))
+    }
+
+    fn card_insert(
+        &self,
+        c: NewCard,
+        replaces: Option<(&str, u64)>,
+        open_issue: Option<&crate::open_issue::OpenIssue>,
+    ) -> Result<String> {
         let options = c.options.unwrap_or_else(|| reply_options(c.body));
-        let pr = c.pr.or_else(|| card_pr(c.body, &self.config().forges));
+        let pr = c.pr.or_else(|| open_issue.is_none().then(|| card_pr(c.body, &self.config().forges)).flatten());
         let mut data = json!({"kind": c.kind, "ticket": c.ticket, "handle": c.handle, "options": options, "pr": pr});
         if let Some(a) = c.approval {
             data["approval"] = json!(a);
@@ -2864,6 +2888,9 @@ impl Wf {
         }
         if let Some(w) = c.watch {
             data["watch"] = json!(w);
+        }
+        if let Some(i) = open_issue {
+            data["openIssue"] = json!(i);
         }
         let id = self.alloc_waiting_replacing(
             BOARD,
@@ -3003,6 +3030,10 @@ impl Wf {
         if let Some(act) = card.escalation.as_ref().and(EscalateAct::parse(text)) {
             drop(g);
             return self.answer_escalation(&card, act).await;
+        }
+        if let Some(open) = card.open_issue.clone() {
+            drop(g);
+            return self.answer_open_issue(&card, &open, text).await;
         }
         let ticket = card
             .ticket
@@ -4261,6 +4292,7 @@ impl Wf {
         let model_arg = nonempty(a.model);
         let effort_arg = nonempty(a.effort);
         let profile_arg = a.profile.map(|p| p.trim().to_string());
+        let note = a.note;
         let found = match self.find_project(&issue, wanted.as_deref()).await {
             Ok(found) => found,
             Err(e) => {
@@ -4367,6 +4399,10 @@ impl Wf {
                 epic_ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id, e)
             }
             None => ticket_brief(issue.reference(), &label, &identity, resolved.profile.as_deref(), &launch_id),
+        };
+        let message = match note {
+            Some(n) => message.replacen("\n\n", &format!("\n\nThe user says this remains of the issue: {n}\n\n"), 1),
+            None => message,
         };
         let epic_offer = match &epic {
             Some(EpicLaunch::Offer(preview)) => {
@@ -6372,7 +6408,7 @@ impl Wf {
         let cards: Vec<PlacedCard> = raw_cards
             .iter()
             .map(|c| {
-                let (repo, project) = c.ticket.as_deref().map_or((Value::Null, Value::Null), |t| self.place_of(t));
+                let (repo, project) = c.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
                 PlacedCard { card: c.clone(), repo, project }
             })
             .collect();

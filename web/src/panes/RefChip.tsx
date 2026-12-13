@@ -7,7 +7,7 @@ import { useBoard } from "../store/react";
 import { useInspector, type InspectTarget } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import type { Inline } from "./markdown";
-import { cardOptions, FAIL_KINDS, optNo } from "./needs";
+import { answerable, cardOptions, FAIL_KINDS, optNo, replyable } from "./needs";
 import { ThreadLink } from "./NeedsYou";
 import { refIndex, resolveTok, tokSplit, type Ref } from "./refs";
 import "./refs.css";
@@ -97,10 +97,9 @@ function useCardGo(): (c: PlacedCard, then?: (tile: HTMLElement) => void) => voi
 function CardActs({ c, name }: { c: PlacedCard; name: string }) {
   const go = useCardGo();
   const tab = useContext(RefTab);
-  const answerable = !!(c.ticket || c.flow);
   return (
     <>
-      {(answerable ? cardOptions(c) : []).map((o) => (
+      {(answerable(c) ? cardOptions(c) : []).map((o) => (
         <button
           key={o}
           type="button"
@@ -116,7 +115,7 @@ function CardActs({ c, name }: { c: PlacedCard; name: string }) {
           {o}
         </button>
       ))}
-      {c.ticket ? (
+      {replyable(c) ? (
         <button
           type="button"
           tabIndex={tab}

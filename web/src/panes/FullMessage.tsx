@@ -5,7 +5,7 @@ import { isApiError } from "../api/errors";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { Icon, type IconName } from "../layout/icons";
 import { useBoard, useBoardStore } from "../store/react";
-import { cardName, cardOptions, cutAt, optNo, sameCause, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
+import { answerable, cardName, cardOptions, cutAt, optNo, sameCause, cardWord, escalationFacts, escalationHead, opensThread, parseAsk, safeUrl, ticketOf, ticketTitle, tileKey, toneOf, untok, type Ask, type Tone } from "./needs";
 import { askAt, askCovered, gateBody, gateParts, linkName, mdBlocks, mdPlain, mdTableRows, mdTooBig, optWhy, splitLabel } from "./markdown";
 import { Lines, Markdown } from "./Markdown";
 import { useInspector } from "./inspect";
@@ -191,7 +191,7 @@ function FullMessage({
   const tone = toneOf(card);
   const group = sameCause(card, causes);
   const named = splitLabel(card.label);
-  const options = card.ticket || card.flow ? cardOptions(card) : [];
+  const options = answerable(card) ? cardOptions(card) : [];
   const esc = card.escalation ?? null;
   const ok = !!card.handle && msg.state === "ok";
   const raw = ok && mdTooBig(msg.text);
