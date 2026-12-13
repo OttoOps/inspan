@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.85.1](https://github.com/OttoOps/inspan/compare/v0.85.0...v0.85.1) - 2026-12-13
+
+### Fixed
+
+- *(flow)* keep a newer read of the same repo
+- *(issues)* drop issue locks nobody holds
+- *(flow)* keep a newer repo read on a late write
+- *(flow)* drop expired repo reads from the cache
+- *(flow)* start no fsmonitor daemon from git reads
+- *(web)* keep theme search results while typing
+- *(board)* card a ticket that closes on an open issue
+
+### Other
+
+- attribute anon by RssAnon, check pressure
+- say what anon and memory.events count
+- *(flow)* survive fixture cleanup without git
+- read unit memory with memory.events
+- *(flow)* isolate the fsmonitor fixture
+
 ## [0.85.0](https://github.com/OttoOps/inspan/compare/v0.84.2...v0.85.0) - 2026-12-13
 
 ### Added
