@@ -254,10 +254,7 @@ impl Wf {
 
 fn keep_repo_read(cache: &mut HashMap<String, RepoRead>, repo: &str, entry: RepoRead) {
     let now = entry.at;
-    cache.retain(|_, r| {
-        let age = now.duration_since(r.at);
-        !age.is_negative() && age < REPO_READ_FRESH
-    });
+    cache.retain(|_, r| now.duration_since(r.at) < REPO_READ_FRESH);
     cache.insert(repo.to_ascii_lowercase(), entry);
 }
 
@@ -283,5 +280,13 @@ mod tests {
         let mut kept: Vec<&str> = cache.keys().map(String::as_str).collect();
         kept.sort_unstable();
         assert_eq!(kept, ["acme/new", "acme/recent"]);
+    }
+
+    #[test]
+    fn a_late_write_keeps_a_newer_read() {
+        let mut cache = HashMap::new();
+        keep_repo_read(&mut cache, "acme/newer", read(10));
+        keep_repo_read(&mut cache, "acme/late", read(5));
+        assert!(cache.contains_key("acme/newer"));
     }
 }
