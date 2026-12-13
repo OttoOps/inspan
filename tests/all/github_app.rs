@@ -3137,6 +3137,12 @@ async fn gh_built_ins_run_when_gh_alias_list_fails() {
     let no_aliases = [(THREAD, "thread-1"), ("GH_FAKE_NO_ALIASES", "1")];
     let built_ins: &[&[&str]] = &[
         &["rs", "list"],
+        &["rs", "ls"],
+        &["pr", "co", "7"],
+        &["repo", "deploy-key", "list"],
+        &["issue", "artifact", "ls", "7"],
+        &["pr", "", "list"],
+        &["pr", "--help=false", "list"],
         &["help", "reference"],
         &["skills", "list"],
         &["a11y"],
@@ -3156,8 +3162,20 @@ async fn gh_built_ins_run_when_gh_alias_list_fails() {
     }
     let (ok, out, err) = gh.run(&cli, &["reference"], &no_aliases).await;
     assert!(ok && out == std::fs::read_to_string(GH_REFERENCE).unwrap(), "gh reference: {err}");
-    for args in [&["stack"][..], &["reference", "zzz"], &["actions", "zzz"], &["--repo=acme/widgets", "mintty", "zzz"]]
-    {
+    let unknown: &[&[&str]] = &[
+        &["stack"],
+        &["reference", "zzz"],
+        &["actions", "zzz"],
+        &["--repo=acme/widgets", "mintty", "zzz"],
+        &["pr", "zzz"],
+        &["rs", "zzz"],
+        &["pr", "--repo=acme/widgets", "zzz", "7"],
+        &["repo", "deploy-key", "zzz"],
+        &["ext", "zzz"],
+        &["pr", "--version", "list", "zzz"],
+        &["--version", "api", "zzz"],
+    ];
+    for args in unknown {
         let (ok, out, err) = gh.run(&cli, args, &no_aliases).await;
         assert!(!ok && out.is_empty() && err.contains("may be an alias"), "{args:?}: {out} {err}");
     }
