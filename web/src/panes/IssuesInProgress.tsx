@@ -35,6 +35,7 @@ import {
   workersOf,
   WORDS,
   type IssueGroup,
+  type IssueItem,
   type IssueLayout,
   type IssueRow,
   type PrChip,
@@ -294,12 +295,14 @@ function Worker({
       ) : (
         <span className="ix-wn">{name}</span>
       )}
-      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={chip.mark === "fail" || chip.mark === "alert"} onInspect={open} /> : null}
+      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={PR_TROUBLE.has(chip.word)} onInspect={open} /> : null}
       {w.paused && canPause(w) ? <Mark state="pause" word="paused" pill /> : null}
       <PauseBtn x={w} label={w.label ?? name} ctx={ctx} />
     </span>
   );
 }
+
+const PR_TROUBLE = new Set(["failing", "CI failing", "conflict"]);
 
 function samePill(chip: PrChip, pill: [MarkState, string] | null): boolean {
   return pill?.[0] === "pr-review" ? chip.word === "open" || chip.word === "review" : pill?.[0] === "pr-green" && chip.word === "ready";
@@ -644,11 +647,29 @@ export function IssuesInProgress() {
     const rank = new Map<string, number>();
     for (const p of prior.current) if (!rank.has(p.gid)) rank.set(p.gid, rank.size);
     const placed = (g: IssueGroup) => rank.get(g.id) ?? rank.size;
+    const idx = new Map(prior.current.map((p, i) => [p.key, i]));
+    const pos = (r: IssueRow) => idx.get(r.key) ?? Number.MAX_SAFE_INTEGER;
+    const steady = (items: IssueItem[]) => {
+      const out: IssueItem[] = [];
+      let run: IssueItem[] = [];
+      for (const x of [...items, null]) {
+        if (x?.r) {
+          run.push(x);
+          continue;
+        }
+        out.push(...run.sort((a, b) => pos(a.r!) - pos(b.r!)));
+        run = [];
+        if (x) out.push(x);
+      }
+      return out;
+    };
     const groups = (
       hold.size
         ? fresh.groups.map((g) => ({ ...g, items: g.items.filter((x) => !x.r || keep(x.r)), rows: g.rows.filter(keep), quiet: g.quiet.filter(keep) })).filter((g) => g.rows.length)
-        : [...fresh.groups]
-    ).sort((a, b) => placed(a) - placed(b));
+        : fresh.groups
+    )
+      .map((g) => ({ ...g, items: steady(g.items), quiet: [...g.quiet].sort((a, b) => pos(a) - pos(b)) }))
+      .sort((a, b) => placed(a) - placed(b));
     for (const p of prior.current) {
       if (freshKeys.has(p.key)) {
         gone.current.delete(p.key);
@@ -819,6 +840,7 @@ export function IssuesInProgress() {
         if (g.quiet.length) q.set(g.id, true);
       } else if (by !== "initiative") next.set(pre + g.id, hold(g, g.attention));
     }
+    wasOpen.current.clear();
     setFolds(next);
     setQuiet(q);
     setSaid(allOpen ? "Healthy groups folded in Issues in progress." : "Every group expanded in Issues in progress.");

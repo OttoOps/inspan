@@ -142,20 +142,16 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
       };
       const exact = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--go", "--go-hover", "--need-fill"].map(resolve));
       probe.remove();
+      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
       const inBand = (c: string) => {
-        const k = /oklch\(([\d.]+%?) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+%?))?\)/.exec(c);
-        if (k) {
-          const a = k[4] === undefined ? 1 : k[4].endsWith("%") ? parseFloat(k[4]) / 100 : Number(k[4]);
-          const h = Number(k[3]);
-          return a >= 0.3 && Number(k[2]) >= 0.06 && h >= 58 && h <= 95;
-        }
-        const m = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/.exec(c) ?? /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c);
-        if (!m) return false;
-        const scale = c.startsWith("color(") ? 1 : 255;
-        const alpha = m[4] === undefined ? 1 : Number(m[4]);
-        if (alpha < 0.3) return false;
-        const [r, g, b] = [m[1], m[2], m[3]].map((v) => {
-          const x = Number(v) / scale;
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = "#000";
+        ctx.fillStyle = c;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r8 = 0, g8 = 0, b8 = 0, a8 = 0] = ctx.getImageData(0, 0, 1, 1).data;
+        if (a8 < 77) return false;
+        const [r, g, b] = [r8, g8, b8].map((v) => {
+          const x = v / 255;
           return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
         }) as [number, number, number];
         const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
@@ -179,7 +175,7 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
         const hits: string[] = [];
         if (own && amber.has(s.color)) hits.push("color");
         if (amber.has(s.backgroundColor)) hits.push("background");
-        const painted = (v: string) => v.match(/(?:rgba?|color|oklch)\([^)]*\)/g) ?? [];
+        const painted = (v: string) => v.match(/(?:rgba?|hsla?|hwb|oklab|oklch|lab|lch|color)\([^)]*\)/g) ?? [];
         if (painted(s.backgroundImage).some((c) => amber.has(c))) hits.push("background-image");
         for (const d of ["top", "right", "bottom", "left"]) {
           if (parseFloat(s.getPropertyValue(`border-${d}-width`)) > 0 && s.getPropertyValue(`border-${d}-style`) !== "none" && amber.has(s.getPropertyValue(`border-${d}-color`))) hits.push(`border-${d}`);
@@ -222,9 +218,15 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       const marks = [...row.querySelectorAll(".mark:is(.s-fail, .s-alert, .s-pause)")];
       const shape = marks.some((m) => { const ico = m.querySelector(".mark-ico"); return !!ico && seen(ico); });
       const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; });
-      const mute = marks.filter((m) => m.matches(".spill")).filter((m) => { const ico = m.querySelector(".mark-ico"); const w = m.querySelector(".mark-w"); return !!ico && seen(ico) && !(w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? "")); });
-      if (shape && word && !mute.length) continue;
-      out.push({ where: label(row), text: (row.textContent ?? "").trim().slice(0, 40), what: `${shape ? "" : "no shape "}${word && !mute.length ? "" : "no word"}`.trim() });
+      const half = marks.filter((m) => {
+        if (!m.matches(".spill") || !seen(m)) return false;
+        const ico = m.querySelector(".mark-ico");
+        const w = m.querySelector(".mark-w");
+        return !(ico && seen(ico) && w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? ""));
+      });
+      if (shape && word && !half.length) continue;
+      const what = [shape ? "" : "no shape", word ? "" : "no word", half.length ? "a pill without its shape and word" : ""];
+      out.push({ where: label(row), text: (row.textContent ?? "").trim().slice(0, 40), what: what.filter(Boolean).join(", ") });
     }
     return out;
   });
@@ -250,4 +252,35 @@ export async function unequalAnswers(page: Page): Promise<string[]> {
     }
     return out;
   });
+}
+
+export async function faintIcons(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    const lum = (c: number[]) =>
+      c
+        .slice(0, 3)
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const out: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const fore = rgba(getComputedStyle(el).color);
+      let back = [0, 0, 0, 0];
+      for (let n: Element | null = el; n && back[3]! < 255; n = n.parentElement) back = rgba(getComputedStyle(n).backgroundColor);
+      const [hi, lo] = [lum(fore), lum(back)].sort((a, b) => b - a);
+      const ratio = (hi! + 0.05) / (lo! + 0.05);
+      if (ratio < 3) out.push(`${el.className} ${ratio.toFixed(2)}`);
+    }
+    return out;
+  }, selector);
 }

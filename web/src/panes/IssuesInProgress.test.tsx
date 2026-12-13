@@ -134,6 +134,15 @@ describe("Issues in progress pane", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Healthy groups folded in Issues in progress.");
   });
 
+  it("folds healthy groups on Fold healthy while the pointer rests in the list", async () => {
+    const { user } = await mount({ tree: epicTree(), cards: [blocker] });
+    await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
+    fireEvent.pointerEnter(screen.getByRole("list", { name: "Issues in progress" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fold healthy groups in Issues in progress" }));
+    expect(head(EPIC)).toHaveAttribute("aria-expanded", "false");
+    expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+  });
+
   it("groups by State and by Repo, remembers the choice, and folds healthy groups there too", async () => {
     const { user } = await mount({ tree: epicTree(), cards: [blocker] });
     await user.click(screen.getByRole("button", { name: "State" }));
@@ -424,13 +433,18 @@ describe("Issues in progress pane", () => {
     expect(head("repo:acme/widgets").querySelector(".ix-hd-r")).toHaveTextContent(/^3 tickets · 2 idle$/);
   });
 
-  it("says a worker's failing pull request in words, not only with the triangle", async () => {
-    const failing = pr(70, { readiness: { reviewDecision: "APPROVED", checks: "failing", mergeStateStatus: "BLOCKED" } });
-    const { user } = await mount({ tree: [ticket(50, { status: "running", workers: [worker("w-50", { status: "running", pr: failing })] })] });
+  it("says a worker's failing pull request in words, approved or still in review", async () => {
+    const failing = (n: number, reviewDecision: string) => pr(n, { readiness: { reviewDecision, checks: "failing", mergeStateStatus: "BLOCKED" } });
+    const tree = [
+      ticket(50, { status: "running", workers: [worker("w-50", { status: "running", pr: failing(70, "APPROVED") })] }),
+      ticket(51, { status: "running", workers: [worker("w-51", { status: "running", pr: failing(71, "REVIEW_REQUIRED") })] }),
+    ];
+    const { user } = await mount({ tree });
     if (head("repo:acme/widgets").getAttribute("aria-expanded") === "false") await user.click(head("repo:acme/widgets"));
-    const link = within(row("th-50")).getByRole("link", { name: /^PR #70/ });
-    expect(link).toHaveTextContent(/^#70 failing$/);
-    expect(link.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
+    const approved = within(row("th-50")).getByRole("link", { name: /^PR #70/ });
+    expect(approved).toHaveTextContent(/^#70 failing$/);
+    expect(approved.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
+    expect(within(row("th-51")).getByRole("link", { name: /^PR #71/ })).toHaveTextContent(/^#71 CI failing$/);
   });
 
   it("names another repository's pull request with its owner and repository", async () => {
