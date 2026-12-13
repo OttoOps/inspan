@@ -442,8 +442,9 @@ Each Collapse button reports its state with `aria-expanded`.
   | `review`, `CI`, `CI failing`, `draft`, `changes`, `conflict` or `behind`, blue | ringed clock | still in review or CI: the word names what holds it |
   | `failing`, red | triangle | approved, but a check at the head failed |
 
-  A worker's pill shows only the number, with the same mark and color, and
-  its tooltip says the state.
+  A worker's pill shows the number with the same mark and color, and its
+  tooltip says the state. A worker's pill for a PR that is `failing`, `CI
+  failing` or in `conflict` also shows that word, such as `#70 failing`.
 - **PRs in progress.** One row per pull request on an open ticket, and one per
   worker still building with no pull request yet, keyed by the pull request's
   URL so two repositories never share a row. A row shows `PR #283` or

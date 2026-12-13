@@ -262,22 +262,35 @@ test("reports each hierarchy regression the audits guard against", async ({ page
   expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row background-image");
   expect(after.alarms.map((x) => x.what)).toContain("a pill without its shape and word");
   expect(after.answers.length).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const ico = document.querySelector<HTMLElement>('[data-pane="issues"] .ix-row .mark.spill.s-fail .mark-ico')!;
+    ico.style.display = "";
+    ico.style.opacity = "0";
+  });
+  expect((await colorOnlyAlarms(page)).map((x) => x.what)).toContain("a pill without its shape and word");
 });
 
-test("shows the navigation gate diamond on its own validated fill", async ({ page, isMobile }) => {
-  const brass = { version: 1, name: "Dim Brass", appearance: "dark", canvas: "#101820", accent: "#4ea1e8", colors: { text: "#ffffff", "text-2": "#f2f2f2", "text-3": "#e6e6e6", "border-strong": "#c8c8c8", "interrupt-text": "#b08020", "surface-receded": "#515151", "surface-raised": "#515151" } } as const;
-  resolved("dim-brass", brass);
-  const themes = new FakeThemes({ light: "dim-brass", dark: "dim-brass" });
-  themes.library.set("dim-brass", brass as unknown as ThemeFile);
-  await open(page, isMobile ? { ...PHONE, themes } : { width: 1440, height: 900, skin: "workspace", themes });
-  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--theme-surface-receded").trim())).toBe("#515151");
-  await expect(page.locator(".side-gate").first()).toBeVisible();
-  expect(await faintIcons(page, ".side-gate")).toEqual([]);
-  if (isMobile) return;
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await expect(page.locator(".sidebar[data-rail] .side-gate").first()).toBeVisible();
-  expect(await faintIcons(page, ".side-gate")).toEqual([]);
-});
+const NAV_THEMES = {
+  "dim-brass": { text: "#ffffff", "text-2": "#f2f2f2", "text-3": "#e6e6e6", "border-strong": "#c8c8c8", "interrupt-text": "#b08020", "surface-receded": "#515151", "surface-raised": "#515151" },
+  "pale-glaze": { text: "#ffffff", "text-2": "#ffffff", "text-3": "#ffffff", "border-strong": "#ffffff", "interrupt-ink": "#ffffff", "interrupt-fill": "#ffd7646e", "surface-receded": "#767676" },
+} as const;
+
+for (const [id, colors] of Object.entries(NAV_THEMES)) {
+  test(`shows the navigation gate diamond on its own validated fill in ${id}`, async ({ page, isMobile }) => {
+    const file = { version: 1, name: id, appearance: "dark", canvas: "#101820", accent: "#4ea1e8", colors } as const;
+    resolved(id, file);
+    const themes = new FakeThemes({ light: id, dark: id });
+    themes.library.set(id, file as unknown as ThemeFile);
+    await open(page, isMobile ? { ...PHONE, themes } : { width: 1440, height: 900, skin: "workspace", themes });
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--theme-surface-receded").trim())).toBe(colors["surface-receded"]);
+    await expect(page.locator(".side-gate").first()).toBeVisible();
+    expect(await faintIcons(page, ".side-gate")).toEqual([]);
+    if (isMobile) return;
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.locator(".sidebar[data-rail] .side-gate").first()).toBeVisible();
+    expect(await faintIcons(page, ".side-gate")).toEqual([]);
+  });
+}
 
 test("holds an answer and a row action in place while live updates arrive", async ({ page, isMobile }) => {
   test.skip(isMobile, "the pointer rests on desktop panes");

@@ -650,18 +650,17 @@ export function IssuesInProgress() {
     const idx = new Map(prior.current.map((p, i) => [p.key, i]));
     const pos = (r: IssueRow) => idx.get(r.key) ?? Number.MAX_SAFE_INTEGER;
     const steady = (items: IssueItem[]) => {
-      const out: IssueItem[] = [];
-      let run: IssueItem[] = [];
-      for (const x of [...items, null]) {
-        if (x?.r) {
-          run.push(x);
-          continue;
-        }
-        out.push(...run.sort((a, b) => pos(a.r!) - pos(b.r!)));
-        run = [];
-        if (x) out.push(x);
+      const units: IssueItem[][] = [];
+      for (const x of items) {
+        const unit = units.at(-1);
+        if (x.r && x.r.rel === "nested" && unit?.[0]?.sub) unit.push(x);
+        else units.push([x]);
       }
-      return out;
+      const first = (u: IssueItem[]) => Math.min(...u.map((x) => (x.r ? pos(x.r) : Number.MAX_SAFE_INTEGER)));
+      return units
+        .map((u) => (u[0]?.sub ? [u[0], ...u.slice(1).sort((a, b) => pos(a.r!) - pos(b.r!))] : u))
+        .sort((a, b) => first(a) - first(b))
+        .flat();
     };
     const groups = (
       hold.size

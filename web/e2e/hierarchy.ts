@@ -206,7 +206,7 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       if (r.width < 4 || r.height < 4 || el.closest("[hidden], .sr")) return false;
       for (let n: Element | null = el; n; n = n.parentElement) {
         const s = getComputedStyle(n);
-        if (s.visibility === "hidden" || s.display === "none" || n.matches(".mark-w") && s.clipPath !== "none") return false;
+        if (s.visibility === "hidden" || s.display === "none" || Number(s.opacity) < 0.1 || (n.matches(".mark-w") && s.clipPath !== "none")) return false;
       }
       return true;
     };
@@ -274,9 +274,22 @@ export async function faintIcons(page: Page, selector: string): Promise<string[]
     for (const el of document.querySelectorAll<HTMLElement>(sel)) {
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
-      const fore = rgba(getComputedStyle(el).color);
-      let back = [0, 0, 0, 0];
-      for (let n: Element | null = el; n && back[3]! < 255; n = n.parentElement) back = rgba(getComputedStyle(n).backgroundColor);
+      const layers: number[][] = [];
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        const s = getComputedStyle(n);
+        const stop = /(?:rgba?|hsla?|hwb|oklab|oklch|lab|lch|color)\([^)]*\)/.exec(s.backgroundImage)?.[0];
+        const paint = [...(stop ? [stop] : []), s.backgroundColor].map(rgba).filter((c) => c[3]! > 0);
+        layers.push(...paint);
+        if (paint.some((c) => c[3] === 255)) break;
+      }
+      let back = [255, 255, 255];
+      for (const [r = 0, g = 0, b = 0, a8 = 255] of layers.reverse()) {
+        const a = a8 / 255;
+        back = [r * a + back[0]! * (1 - a), g * a + back[1]! * (1 - a), b * a + back[2]! * (1 - a)];
+      }
+      const [fr = 0, fg = 0, fb = 0, fa8 = 255] = rgba(getComputedStyle(el).color);
+      const fa = fa8 / 255;
+      const fore = [fr * fa + back[0]! * (1 - fa), fg * fa + back[1]! * (1 - fa), fb * fa + back[2]! * (1 - fa)];
       const [hi, lo] = [lum(fore), lum(back)].sort((a, b) => b - a);
       const ratio = (hi! + 0.05) / (lo! + 0.05);
       if (ratio < 3) out.push(`${el.className} ${ratio.toFixed(2)}`);
