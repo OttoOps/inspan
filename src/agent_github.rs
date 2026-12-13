@@ -968,12 +968,16 @@ const GH_COMMANDS: &[&str] = &[
     "workflow",
 ];
 
+const GH_TOPICS: &[&str] = &["actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"];
+
 fn unknown_command(args: &[String]) -> Option<String> {
-    [command_words(args).first().copied(), positionals(args).first().copied()]
-        .into_iter()
-        .flatten()
+    let lists = [command_words(args), positionals(args)];
+    lists
+        .iter()
+        .filter_map(|words| words.first())
         .find(|word| !GH_COMMANDS.contains(word))
-        .map(str::to_string)
+        .map(|word| word.to_string())
+        .or_else(|| lists.iter().find(|w| w.len() > 1 && GH_TOPICS.contains(&w[0])).map(|w| w[..2].join(" ")))
 }
 
 pub fn refused_command(args: &[String]) -> Option<String> {
