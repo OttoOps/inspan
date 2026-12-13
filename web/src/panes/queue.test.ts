@@ -130,8 +130,9 @@ describe("flow run helpers", () => {
   });
 
   it("reads progress counts", () => {
-    expect(runCounts({ total: 5, running: 1, blocked: 0, ready: 1, waiting: 2, skipped: 0, done: 1 })).toBe("1 of 5 done · 1 running · 1 ready · 2 waiting");
-    expect(runCounts({ total: 5, running: 1, blocked: 1, ready: 0, waiting: 1, skipped: 1, done: 1 })).toBe("1 of 5 done · 1 running · 1 blocked · 0 ready · 1 waiting · 1 skipped");
+    expect(runCounts({ total: 5, running: 1, blocked: 0, ready: 1, waiting: 2, skipped: 0, stalled: 0, done: 1 })).toBe("1 of 5 done · 1 running · 1 ready · 2 waiting");
+    expect(runCounts({ total: 5, running: 1, blocked: 1, ready: 0, waiting: 1, skipped: 1, stalled: 0, done: 1 })).toBe("1 of 5 done · 1 running · 1 blocked · 0 ready · 1 waiting · 1 skipped");
+    expect(runCounts({ total: 3, running: 0, blocked: 0, ready: 0, waiting: 1, skipped: 0, stalled: 1, done: 1 })).toBe("1 of 3 done · 0 running · 1 stalled · 0 ready · 1 waiting");
   });
 
   it("treats a refusal for a running ticket as settled", () => {

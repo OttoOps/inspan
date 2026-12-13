@@ -216,6 +216,7 @@ export const RUN_MEMBER: Readonly<Record<string, readonly [MarkState, string]>> 
   ready: ["launch", "ready"],
   start: ["launch", "starts"],
   waiting: ["wait", "waiting"],
+  stalled: ["need", "stalled"],
   skipped: ["idle", "skipped"],
   done: ["done", "done"],
 };
@@ -232,12 +233,13 @@ export function runCounts(p: RunProgress): string {
   return (
     `${p.done} of ${p.total} done · ${p.running} running · ` +
     (p.blocked ? `${p.blocked} blocked · ` : "") +
+    (p.stalled ? `${p.stalled} stalled · ` : "") +
     `${p.ready} ready · ${p.waiting} waiting` +
     (p.skipped ? ` · ${p.skipped} skipped` : "")
   );
 }
 
-export const RUN_BAR: readonly (keyof RunProgress)[] = ["done", "running", "blocked", "ready", "waiting"];
+export const RUN_BAR: readonly (keyof RunProgress)[] = ["done", "running", "blocked", "stalled", "ready", "waiting"];
 
 export function runStuck(o: { status: string; error?: string | null }): boolean {
   return o.status === "error" || (o.status === "refused" && !/ticket is running/i.test(o.error || ""));

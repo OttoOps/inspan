@@ -903,11 +903,23 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   tickets carry on in every case.
 - `wf.flow.runs()` lists every active or paused run and the 10 most recent
   finished ones, with `progress` counts and each member's `status`:
-  `running`, `ready` (queued for a run slot), `waiting`, `skipped` or `done`.
+  `running`, `ready` (queued for a run slot), `waiting`, `stalled`, `skipped`
+  or `done`.
   `progress` counts a `running` member under `blocked` in place of `running`
   while its ticket holds an open blocker or gate card, so `done`, `running`,
-  `blocked`, `ready`, `waiting` and `skipped` add up to `total`.
-  A member is `done` once it has no ticket and is no longer open in the flow.
+  `blocked`, `stalled`, `ready`, `waiting` and `skipped` add up to `total`.
+  A member is `stalled` when it has no open ticket, its latest ticket closed
+  with a `handoff` or `closed` message, and its issue is still open in the
+  flow, for example because no merged pull request carried `Closes #N`. Its
+  `why` says so. A ticket closed from the board, archived in T3 or gone from
+  T3 does not stall a member. While it is stalled, the run neither launches it nor finishes. The
+  status comes from the closed ticket and the open issue alone, so it shows
+  whether or not the board holds an
+  [open-issue card](board.md#open-issue-cards) for it. A member with a new
+  ticket, for example after **launch again** on that card, is `running`
+  instead.
+  A member is `done` once it has no ticket and is no longer open in the flow,
+  so closing a stalled member's issue makes it `done`.
   A waiting member turns `skipped` once it sits in a dependency cycle among
   the flow's issues, even one that formed after the run started. A cycle
   that runs through an issue the flow leaves out, such as one outside the

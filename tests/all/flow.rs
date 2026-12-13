@@ -5763,7 +5763,7 @@ async fn a_lane_run_launches_a_diamond_in_dependency_order_with_no_further_click
     let run = &f["runs"][0];
     assert_eq!(
         run["progress"],
-        json!({"total": 4, "running": 1, "blocked": 0, "ready": 0, "waiting": 0, "skipped": 0, "done": 3})
+        json!({"total": 4, "running": 1, "blocked": 0, "ready": 0, "waiting": 0, "skipped": 0, "stalled": 0, "done": 3})
     );
     finish(&h, 4).await;
     let runs = result(&h.exec("async () => wf.flow.runs()").await);
@@ -7350,6 +7350,70 @@ async fn an_epic_run_stays_open_until_a_sub_issue_that_was_already_running_is_do
     assert!(told(&h, "mcp:t10").iter().any(|m| m.contains("Flow run run-1 finished")));
 }
 
+#[tokio::test]
+async fn a_member_whose_ticket_closes_on_an_open_issue_stalls_the_run_until_the_issue_closes() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1"]);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.wf("launch:1", "send", json!({"kind": "handoff", "body": "merged, issue left open"})).await;
+    reconcile(&h).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["state"], "active", "{runs}");
+    let member = &runs[0]["members"][0];
+    assert_eq!(member["status"], "stalled", "{runs}");
+    assert_eq!(member["why"], "Its ticket closed while the issue is still open");
+    assert_eq!(
+        runs[0]["progress"],
+        json!({"total": 1, "running": 0, "blocked": 0, "ready": 0, "waiting": 0, "skipped": 0, "stalled": 1, "done": 0})
+    );
+    assert_eq!(flow(&h).await["runs"][0]["members"][0]["status"], "stalled");
+    assert_eq!(titles(&h).len(), 1, "a stalled member is not launched again");
+
+    h.github.close_issue(REPO, 1);
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["members"][0]["status"], "done", "{runs}");
+    assert_eq!(runs[0]["state"], "done", "{runs}");
+}
+
+#[tokio::test]
+async fn a_member_whose_ticket_is_closed_from_the_board_does_not_stall() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.fake.update("launch:1", json!({"status": "idle"}));
+    h.app.wf.close_ticket("launch:1", false).await.unwrap();
+    reconcile(&h).await;
+
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_ne!(runs[0]["members"][0]["status"], "stalled", "{runs}");
+    assert_eq!(runs[0]["progress"]["stalled"], 0, "{runs}");
+}
+
+#[tokio::test]
+async fn a_replacement_ticket_closed_from_the_board_clears_an_older_handoffs_stall() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.wf("launch:1", "send", json!({"kind": "handoff", "body": "merged, issue left open"})).await;
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["members"][0]["status"], "stalled", "{runs}");
+
+    h.fake.put(inspan::fake::thread("mcp:t2", "idle", T0));
+    h.wf("mcp:t2", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}))
+        .await;
+    h.app.wf.close_ticket("mcp:t2", false).await.unwrap();
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_ne!(runs[0]["members"][0]["status"], "stalled", "{runs}");
+}
+
 fn relabel(h: &H, n: u64, labels: &[&str]) {
     let labels = github_issue(n, "", labels, "2026-10-01T09:00:00Z")["labels"].clone();
     h.github.update_issue(REPO, n, json!({ "labels": labels }));
@@ -8091,7 +8155,10 @@ async fn a_run_counts_a_member_whose_ticket_waits_on_a_person_as_blocked() {
 
     let f = flow(&h).await;
     let p = &f["runs"][0]["progress"];
-    assert_eq!(p, &json!({"total": 3, "running": 1, "blocked": 2, "ready": 0, "waiting": 0, "skipped": 0, "done": 0}));
+    assert_eq!(
+        p,
+        &json!({"total": 3, "running": 1, "blocked": 2, "ready": 0, "waiting": 0, "skipped": 0, "stalled": 0, "done": 0})
+    );
     let statuses: Vec<&Value> = f["runs"][0]["members"].as_array().unwrap().iter().map(|m| &m["status"]).collect();
     assert!(statuses.iter().all(|s| *s == "running"), "member statuses keep their meaning: {statuses:?}");
     let st = h.app.wf.snapshot().unwrap();

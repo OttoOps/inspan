@@ -67,7 +67,7 @@ function flow(extra: Record<string, unknown> = {}) {
         state: "active",
         startedAt: "",
         updatedAt: "",
-        progress: { total: 4, running: 1, blocked: 0, ready: 1, waiting: 1, skipped: 0, done: 1 },
+        progress: { total: 4, running: 1, blocked: 0, ready: 1, waiting: 1, skipped: 0, stalled: 0, done: 1 },
         members: [{ ...ref(4), id: "acme/widgets#4", title: "Four", status: "running", why: "ticket open" }],
       },
     ],
