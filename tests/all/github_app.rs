@@ -3156,8 +3156,7 @@ async fn gh_built_ins_run_when_gh_alias_list_fails() {
     }
     let (ok, out, err) = gh.run(&cli, &["reference"], &no_aliases).await;
     assert!(ok && out == std::fs::read_to_string(GH_REFERENCE).unwrap(), "gh reference: {err}");
-    for args in
-        [&["stack"][..], &["reference", "zzz"], &["actions", "zzz"], &["--repo", "acme/widgets", "mintty", "zzz"]]
+    for args in [&["stack"][..], &["reference", "zzz"], &["actions", "zzz"], &["--repo=acme/widgets", "mintty", "zzz"]]
     {
         let (ok, out, err) = gh.run(&cli, args, &no_aliases).await;
         assert!(!ok && out.is_empty() && err.contains("may be an alias"), "{args:?}: {out} {err}");
