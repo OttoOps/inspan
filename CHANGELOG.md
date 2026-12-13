@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.86.1](https://github.com/OttoOps/inspan/compare/v0.86.0...v0.86.1) - 2026-12-13
+
+### Fixed
+
+- *(web)* shrink picked filters before the bar wraps
+
 ## [0.86.0](https://github.com/OttoOps/inspan/compare/v0.85.2...v0.86.0) - 2026-12-13
 
 ### Added
