@@ -424,6 +424,15 @@ describe("Issues in progress pane", () => {
     expect(head("repo:acme/widgets").querySelector(".ix-hd-r")).toHaveTextContent(/^3 tickets · 2 idle$/);
   });
 
+  it("says a worker's failing pull request in words, not only with the triangle", async () => {
+    const failing = pr(70, { readiness: { reviewDecision: "APPROVED", checks: "failing", mergeStateStatus: "BLOCKED" } });
+    const { user } = await mount({ tree: [ticket(50, { status: "running", workers: [worker("w-50", { status: "running", pr: failing })] })] });
+    if (head("repo:acme/widgets").getAttribute("aria-expanded") === "false") await user.click(head("repo:acme/widgets"));
+    const link = within(row("th-50")).getByRole("link", { name: /^PR #70/ });
+    expect(link).toHaveTextContent(/^#70 failing$/);
+    expect(link.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
+  });
+
   it("names another repository's pull request with its owner and repository", async () => {
     const gate = card({ ticket: "th-48", text: "Merge https://github.com/acme/storefront/pull/807 at d4db97c?", label: "catalog#48" });
     const tree = [ticket(48, { issue: "acme/catalog#48", label: "catalog#48", repo: "acme/catalog", status: "running", pr: pr(807, { url: "https://github.com/acme/storefront/pull/807" }), progress: { step: 7, of: 8, merged: 6 } })];

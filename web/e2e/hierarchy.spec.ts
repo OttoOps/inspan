@@ -193,6 +193,7 @@ test("stops motion in the Dispatch panes when reduced motion is asked for", asyn
   const emit = await open(page, { width: 1440, height: 900, live: true });
   const tree = hierarchyTree();
   await emit!({ ...hierarchyBoard(), rev: 2, tree: [...tree, { ...tree[4]!, thread: "th-ledger-42", label: "ledger#42", issue: "acme/ledger#42", title: "Arrives during the check" }] });
+  await expect(page.locator('[data-pane="issues"] .ix-row[data-key="th-ledger-42"]')).toBeAttached();
   await settle(page);
   const moving = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("[data-pane] *")].flatMap((el) => {

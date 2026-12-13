@@ -137,7 +137,9 @@ its words add only what the count does not say, such as `2 need you`,
 count alone. Only the Needs you count fills amber, because it counts
 decisions. Initiatives, Issues in progress and PRs in progress keep a
 neutral count and flag a decision with the diamond and words beside it,
-while a failure still turns their count red. The phone section bar and the
+while a failed or blocked ticket still turns the Initiatives and Issues in
+progress counts red. PRs in progress counts stay neutral, since a failing PR
+shows on its row. The phone section bar and the
 Workspace sidebar count the same way, and set the diamond after a neutral
 count while that pane holds a decision, with its words in the tab's name. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
