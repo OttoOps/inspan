@@ -585,6 +585,53 @@ pub(crate) fn read_error_code(e: &crate::harness::HarnessError) -> &'static str 
 pub struct Blocker<'a> {
     pub ask: Option<&'a str>,
     pub cause: Option<&'a str>,
+    pub ready: Option<&'a Ready>,
+}
+
+pub struct Ready {
+    pub wake: jiff::Timestamp,
+    pub until: String,
+    pub when: Option<String>,
+}
+
+pub(crate) fn ready(who: &str, field: &str, until: &str, when: Option<&str>) -> Result<Ready> {
+    let wake = parse_ts(until.trim()).ok_or_else(|| {
+        anyhow!("{who}{field} {until:?} is not a time; send an ISO 8601 time such as 2026-11-17T17:05:00Z")
+    })?;
+    let until = match wake.subsec_nanosecond() {
+        0 => iso(wake),
+        _ => iso(wake.checked_add(jiff::SignedDuration::from_secs(1))?),
+    };
+    let when = when.map(str::trim).filter(|r| !r.is_empty());
+    if when.is_some_and(|r| r.chars().count() > READY_WHEN_MAX) {
+        bail!("{who}readyWhen is longer than {READY_WHEN_MAX} characters");
+    }
+    Ok(Ready { wake, until, when: when.map(String::from) })
+}
+
+impl Blocker<'_> {
+    pub(crate) fn snoozed(&self, out: &mut Value) {
+        if let Some(r) = self.ready {
+            out["snoozedUntil"] = json!(r.until);
+            if let Some(w) = &r.when {
+                out["readyWhen"] = json!(w);
+            }
+        }
+    }
+}
+
+impl Ready {
+    pub(crate) fn lines(&self) -> String {
+        let when = self.when.as_ref().map(|w| format!("\nReady when: {w}")).unwrap_or_default();
+        format!("\n\nReady at: {}{when}", self.until)
+    }
+
+    pub(crate) fn still_ahead(&self, who: &str, field: &str, now: jiff::Timestamp) -> Result<()> {
+        if self.wake <= now {
+            bail!("{who}{field} {} has already passed; send a later time", iso(self.wake));
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn checked_cause(cause: &str) -> Result<String> {
@@ -2809,6 +2856,12 @@ impl Wf {
         if let Some(q) = c.blocker.cause {
             data["cause"] = json!(q);
         }
+        if let Some(r) = c.blocker.ready {
+            data["snoozedUntil"] = json!(r.until);
+            if let Some(w) = &r.when {
+                data["readyWhen"] = json!(w);
+            }
+        }
         if let Some(w) = c.watch {
             data["watch"] = json!(w);
         }
@@ -2844,15 +2897,16 @@ impl Wf {
     }
 
     pub(crate) fn board_card(&self, c: NewCard) -> Result<String> {
+        let from = c.worker.map(|w| w.thread.as_str());
+        let mine = |o: &Card, t: &str| {
+            o.kind == c.kind && o.ticket.as_deref() == Some(t) && o.worker.as_ref().map(|w| w.thread.as_str()) == from
+        };
         if c.kind == "gate"
             && let Some(t) = c.ticket
         {
-            let from = c.worker.map(|w| w.thread.as_str());
             self.resolve_cards(
                 |o| {
-                    let same_owner = o.kind == "gate"
-                        && o.ticket.as_deref() == Some(t)
-                        && o.worker.as_ref().map(|w| w.thread.as_str()) == from;
+                    let same_owner = mine(o, t);
                     if same_owner && o.pr.as_ref().is_some_and(|p| p.ready) {
                         self.reach.hit(crate::reach::ReachPoint::DeliveryGateOverReadyCard);
                         return self.sentinel(crate::sentinels::Sentinel::BoardCardWipesReady);
@@ -2861,6 +2915,11 @@ impl Wf {
                 },
                 "superseded by a newer gate",
             )?;
+        }
+        if c.kind == "blocker"
+            && let Some(t) = c.ticket
+        {
+            self.resolve_cards(|o| mine(o, t) && o.snoozed_until.is_some(), "superseded by a newer ask")?;
         }
         self.card_add(c)
     }
@@ -2903,6 +2962,7 @@ impl Wf {
             if kind == "gate" && options.is_empty() {
                 out["warning"] = json!(NO_BUTTONS);
             }
+            blocker.snoozed(&mut out);
             return Ok(out);
         }
         self.changed();
@@ -3372,29 +3432,17 @@ impl Wf {
         ready_when: Option<&str>,
         want: &CardRef<'_>,
     ) -> Result<Value> {
-        let wake = parse_ts(until.trim()).ok_or_else(|| {
-            anyhow!("snooze until {until:?} is not a time; send an ISO 8601 time such as 2026-11-17T17:05:00Z")
-        })?;
-        let until = match wake.subsec_nanosecond() {
-            0 => iso(wake),
-            _ => iso(wake.checked_add(jiff::SignedDuration::from_secs(1))?),
-        };
-        let ready_when = ready_when.map(str::trim).filter(|r| !r.is_empty());
-        if ready_when.is_some_and(|r| r.chars().count() > READY_WHEN_MAX) {
-            bail!("readyWhen is longer than {READY_WHEN_MAX} characters");
-        }
+        let r = ready("", "snooze until", until, ready_when)?;
         let _g = self.lock.lock().await;
         let card =
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
         same_card(&card, id, want)?;
-        if wake <= self.clock.now() {
-            bail!("snooze until {} has already passed; send a later time", iso(wake));
-        }
-        if !self.card_snooze(card.seq, Some((&until, ready_when)))? {
+        r.still_ahead("", "snooze until", self.clock.now())?;
+        if !self.card_snooze(card.seq, Some((&r.until, r.when.as_deref())))? {
             bail!("no open board card {id:?}");
         }
         self.changed();
-        Ok(json!({"card": id, "snoozedUntil": until, "readyWhen": ready_when}))
+        Ok(json!({"card": id, "snoozedUntil": r.until, "readyWhen": r.when}))
     }
 
     pub async fn wake_at(&self, id: &str, want: &CardRef<'_>) -> Result<Value> {

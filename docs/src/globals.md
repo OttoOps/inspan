@@ -135,7 +135,7 @@ parent and a child, and the service keeps every link and message in its store.
   brief may give it with no `format`. With it,
   the service merges the PR on the board's answer to its merge card
   ([The board's merge answer](#the-boards-merge-answer)).
-- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?})`, kinds `note | event | gate |
+- `wf.send({kind, body, ask?, cause?, gate?, wake?, options?, readyAt?, readyWhen?})`, kinds `note | event | gate |
   blocker | report | handoff | closed`, to the caller's parent. Returns
   `{handle, delivery}`: `noted`, `sent`, `queued` (the parent is mid-turn, or
   delivery failed; the watcher retries), or `board` when the parent is the
@@ -170,6 +170,19 @@ parent and a child, and the service keeps every link and message in its store.
   repository's failure with the repository and branch. A thread parent
   gets it as the message's closing `Cause:` line. See
   [Blockers with the same cause](board.md#blockers-with-the-same-cause).
+- `readyAt`, on a `gate` or `blocker` only, is an ISO 8601 time still ahead,
+  for an ask that only makes sense later. The card the ask makes on the
+  board starts [snoozed](board.md#snoozing-a-card) until then, and the
+  result carries its `snoozedUntil`. A time with a fraction of a second
+  rounds up to the next whole second, and a time already passed, or one
+  that does not parse, fails the send before anything is stored. `readyWhen`
+  needs `readyAt`. It is the condition the asking thread checks itself, up
+  to 500 characters, shown on the snoozed card and returned as `readyWhen`.
+  The board never runs it. Once it holds, the thread asks again with the
+  fresh numbers: see [An ask that starts snoozed](board.md#an-ask-that-starts-snoozed).
+  An ask that goes to a thread parent, not the board, is delivered at once,
+  with `Ready at: <time>` and `Ready when: <condition>` lines after its body
+  and before any `Cause:` line, and the parent decides what to do with it.
 - `wf.reply`, `wf.gate`, `wf.close`, `wf.inbox`, `wf.show`, `wf.board`,
   `wf.adopt` and `wf.sweep` cover the rest of a link's life.
 - `wf.pause({ child?, paused? })` pauses a link that is parked on purpose:

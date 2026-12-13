@@ -95,6 +95,7 @@ and each is joined the same way.
 | A stop only a person can clear | `await wf.send({ kind: "blocker", ask: "<one question, choices named>?", options: ["<answer>", ...], body: "<evidence>" })`; add `cause: "<repo> <branch> red: <failing check or test>"` when the block is a failure other work shares, such as red `main` |
 | A message to a child | `await wf.reply({ to: "<child id or label>", body })` |
 | You start waiting on a person | `await wf.send({ kind: "gate", gate: "<name>", body: actionLine })`; later `await wf.gate({ clear: true })` |
+| Your question only makes sense later | add `readyAt: "<ISO time>"` and `readyWhen: "<condition you check>"` to that gate or blocker: its board card stays snoozed until `readyAt`. Check the condition yourself; once it holds, send the gate or blocker again with the fresh numbers, which replaces the snoozed card and shows at once |
 | You wait on something else for a long spell, with nothing to send | `await wf.gate({ open: "<what>" })`; `await wf.gate({ clear: true })` when it ends |
 | The work is parked on purpose, with nothing to wait on | `await wf.pause()` (a parent passes `child: "<label>"`); `await wf.pause({ paused: false })` resumes it |
 | Merging a PR on the user's word | `await wf.merge({ repo: "<owner>/<name>", pr: <n>, head: "<sha>", method: "<method>" })` |

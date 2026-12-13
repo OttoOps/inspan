@@ -3407,6 +3407,31 @@ shows the card's ticket, its ask, its ready-when note and when it wakes, with
 a **Wake now** button. At its wake time the card returns to Needs you on its
 own, even before the next board update.
 
+### An ask that starts snoozed
+
+A thread can ask a question that starts snoozed: a `gate` or `blocker` sent
+with [`wf.send`](globals.md#wf) and `readyAt`, the time it becomes relevant,
+and optionally `readyWhen`, the condition it waits for, such as "telemetry
+has at least 5 fetches". The card is stored already snoozed until
+`readyAt`, so it never shows in Needs you, the count or a notification
+before then, and the snooze behaves as one set from the menu: its gate
+stays open, the watcher holds nudges and escalations about its link, and it
+wakes on its own at `readyAt` or early with **Wake now**.
+
+The board never checks `readyWhen`. The asking thread checks its own
+condition and, once it holds, asks again with the fresh numbers. A new gate
+from the same thread replaces its open gate card, snoozed or not, except a
+ready pull request's merge card, which stays; a new
+blocker replaces its snoozed blocker cards, so the new card shows in Needs
+you at once. A thread's awake blocker cards stay as they were. A re-ask that
+carries its own `readyAt` starts snoozed until that time instead.
+
+An ask that goes to a thread parent, such as a ticket under an overseer
+thread or a worker whose ticket has [`relay`](config.md#workflow-layer) off,
+makes no card, so nothing is snoozed: the parent gets the message at once,
+with `Ready at:` and `Ready when:` lines after its body saying when it
+becomes relevant.
+
 ## Remote access
 
 The board is loopback-only by default. To open it from another device over
