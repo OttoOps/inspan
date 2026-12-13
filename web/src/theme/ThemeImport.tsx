@@ -15,6 +15,7 @@ import { resolveDark } from "./prefs";
 import type { ResolvedTheme } from "./resolve";
 import type { Problem } from "./schema";
 import { useSystemDark } from "./ThemePicker";
+import { nearMatch } from "./near";
 import { Wireframe } from "./Wireframe";
 import "./picker.css";
 import "./import.css";
@@ -414,17 +415,18 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
     }
   }, [prepared, result, show]);
 
+  const asked = query.trim();
   useEffect(() => {
-    const q = query.trim();
+    const q = asked;
     if (!q) {
       setFound(null);
       setSearchError("");
       setSearching(false);
       return;
     }
+    setSearching(true);
     const ctl = new AbortController();
     const timer = window.setTimeout(() => {
-      setSearching(true);
       openVsx.search(q, { signal: ctl.signal }).then(
         (got) => {
           if (ctl.signal.aborted) return;
@@ -444,12 +446,21 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
       window.clearTimeout(timer);
       ctl.abort();
     };
-  }, [query, openVsx]);
+  }, [asked, openVsx]);
 
-  const current = found && found.asked === query.trim() ? found : null;
+  const current = found && found.asked === asked ? found : null;
+  const listed = current ? current.results : found && asked ? found.results.filter((ext) => nearMatch(asked, ext)) : [];
+  const closest = listed.length > 0 && found?.fallback === true;
+  const answered = current !== null && !searching;
+  const focusedRow = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!focusedRow.current || focusedRow.current.isConnected) return;
+    focusedRow.current = null;
+    search.current?.focus();
+  }, [listed]);
 
   const more = () => {
-    if (!current || current.nextOffset === null || current.more) return;
+    if (!current || searching || current.nextOffset === null || current.more) return;
     const was = current;
     setFound({ ...was, more: true });
     openVsx.search(was.asked, { offset: was.nextOffset! }).then(
@@ -774,9 +785,28 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
           {searching ? "Searching…" : current && current.results.length === 0 ? `No theme extension matches “${current.asked}”.` : ""}
         </p>
         {searchError ? <p className="ti-status is-fail">{searchError}</p> : null}
-        {current && current.results.length > 0 ? (
-          <ul className="ti-found" aria-label="Open VSX themes">
-            {current.results.map((ext) => {
+        {closest ? (
+          <p className="ti-found-label" id={`${uid}-closest`}>
+            Closest matches
+          </p>
+        ) : null}
+        {listed.length > 0 ? (
+          <ul
+            className="ti-found"
+            aria-label="Open VSX themes"
+            aria-describedby={closest ? `${uid}-closest` : undefined}
+            aria-busy={!answered}
+            onFocus={(e) => {
+              focusedRow.current = e.target;
+            }}
+            onBlur={(e) => {
+              const row = e.target;
+              queueMicrotask(() => {
+                if (row.isConnected && focusedRow.current === row) focusedRow.current = null;
+              });
+            }}
+          >
+            {listed.map((ext) => {
               const key = `${ext.namespace}.${ext.name}`;
               return (
                 <li key={key} className="ti-ext">
@@ -802,7 +832,7 @@ export function ThemeImport({ themes, openVsx, active, focusSeq = 0, painter: gi
             })}
           </ul>
         ) : null}
-        {current?.nextOffset != null ? (
+        {current && answered && current.nextOffset !== null ? (
           <button type="button" className="pbtn quiet" disabled={current.more} onClick={more}>
             {current.more ? "Loading…" : "More results"}
           </button>
