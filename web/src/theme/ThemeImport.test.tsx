@@ -95,7 +95,7 @@ const EXT: OpenVsxResult = {
 
 function fakeOpenVsx(themes: OpenVsxInstall["themes"], fail?: ApiError) {
   const client: OpenVsxClient = {
-    search: vi.fn(async (query: string) => ({ query, offset: 0, nextOffset: null, results: [{ ...EXT, themes: themes.length }] })),
+    search: vi.fn(async (query: string) => ({ query, offset: 0, nextOffset: null, fallback: false, results: [{ ...EXT, themes: themes.length }] })),
     install: vi.fn(async (ext) => {
       if (fail) throw fail;
       return { ...ext, displayName: EXT.displayName, license: "MIT", icon: null, themes };

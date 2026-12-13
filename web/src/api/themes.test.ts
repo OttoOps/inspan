@@ -127,7 +127,7 @@ describe("Open VSX client", () => {
   };
 
   it("searches through the board with the query and offset only", async () => {
-    const { ovsx, calls } = openVsx(() => ({ status: 200, body: { query: "night owl", offset: 16, nextOffset: null, results: [] } }));
+    const { ovsx, calls } = openVsx(() => ({ status: 200, body: { query: "night owl", offset: 16, nextOffset: null, fallback: false, results: [] } }));
     await ovsx.search("night owl & co", { offset: 16 });
     await ovsx.search("");
     expect(calls.map((c) => [c.url, c.init.method, headersOf(c)[CSRF_HEADER]])).toEqual([

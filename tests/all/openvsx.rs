@@ -80,6 +80,14 @@ impl Fake {
         self.seen.lock().unwrap().clone()
     }
 
+    fn search_for(&self, query: &str, page: &Value) {
+        self.set(ORIGIN, &format!("/api/-/search?query={query}"), Reply::json(page));
+    }
+
+    fn searched(&self) -> Vec<String> {
+        self.seen().iter().filter_map(|s| asked(&format!("http://{s}"))).collect()
+    }
+
     fn hosts(&self) -> Vec<String> {
         let mut hosts: Vec<String> = self.seen().iter().map(|s| s.split('/').next().unwrap().to_string()).collect();
         hosts.sort();
@@ -99,7 +107,12 @@ async fn serve(State(fake): State<Arc<Fake>>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     let query = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
     fake.seen.lock().unwrap().push(format!("{host}{path}{query}"));
-    let reply = fake.routes.lock().unwrap().get(&format!("{host}{path}")).cloned();
+    let reply = {
+        let routes = fake.routes.lock().unwrap();
+        asked(&format!("http://fake{path}{query}"))
+            .and_then(|q| routes.get(&format!("{host}{path}?query={q}")).cloned())
+            .or_else(|| routes.get(&format!("{host}{path}")).cloned())
+    };
     let Some(reply) = reply else {
         return Response::builder().status(404).body(Body::from("{\"error\":\"not found\"}")).unwrap();
     };
@@ -118,6 +131,11 @@ async fn serve(State(fake): State<Arc<Fake>>, req: Request) -> Response {
         Body::from(reply.body)
     };
     b.body(body).unwrap()
+}
+
+fn asked(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    url.query_pairs().find(|(k, _)| k == "query").map(|(_, v)| v.into_owned())
 }
 
 async fn fake_openvsx() -> (Arc<Fake>, SocketAddr) {
@@ -802,4 +820,182 @@ async fn a_page_with_one_failed_lookup_keeps_its_place() {
     assert_eq!(code, 200, "{v}");
     assert_eq!((&v["results"], &v["nextOffset"]), (&json!([]), &json!(2)));
     b.fake.assert_only_allowed();
+}
+
+fn catppuccin(b: &Board) -> Ext {
+    let ext = Ext::new("catppuccin", "catppuccin-vsc");
+    ext.publish(&b.fake);
+    let night = Ext::new("acme", "night-owl");
+    night.publish(&b.fake);
+    let mut hit = ext.hit();
+    hit["displayName"] = json!("Catppuccin for VSCode");
+    hit["description"] = json!("Soothing pastel theme for VSCode");
+    b.fake.set(ORIGIN, "/api/-/search", Reply::json(&search_page(&[])));
+    b.fake.search_for("catp", &json!({"offset": 0, "totalSize": 40, "extensions": [night.hit(), hit]}));
+    ext
+}
+
+#[tokio::test]
+async fn a_misspelled_prefix_falls_back_to_the_closest_matches() {
+    for (query, tried) in [("catpu", vec!["catpu", "catp"]), ("catpucc", vec!["catpucc", "catpuc", "catpu", "catp"])] {
+        let b = board().await;
+        catppuccin(&b);
+        let (code, v) = b.search(&format!("q={query}")).await;
+        assert_eq!(code, 200, "{v}");
+        assert_eq!((&v["query"], &v["fallback"], &v["nextOffset"]), (&json!(query), &json!(true), &Value::Null));
+        let names: Vec<&str> = v["results"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["catppuccin-vsc"], "{v}");
+        assert_eq!(b.fake.searched(), tried);
+        assert!(!b.fake.seen().iter().any(|s| s.contains("night-owl")), "{:?}", b.fake.seen());
+        b.fake.assert_only_allowed();
+    }
+}
+
+#[tokio::test]
+async fn a_query_that_matches_nothing_stays_empty() {
+    let b = board().await;
+    let night = Ext::new("acme", "night-owl");
+    night.publish(&b.fake);
+    b.fake.set(ORIGIN, "/api/-/search", Reply::json(&search_page(&[])));
+    b.fake.search_for("zzz", &search_page(&[night.hit()]));
+    let (code, v) = b.search("q=zzzzqqqq").await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!((&v["results"], &v["fallback"]), (&json!([]), &json!(false)));
+    assert_eq!(b.fake.searched(), ["zzzzqqqq", "zzzzqq", "zzzzq", "zzzz", "zzz"]);
+    assert!(!b.fake.seen().iter().any(|s| s.contains("night-owl")), "{:?}", b.fake.seen());
+}
+
+#[tokio::test]
+async fn an_exact_match_and_a_later_page_never_fall_back() {
+    let b = board().await;
+    let night = Ext::new("acme", "night-owl");
+    night.publish(&b.fake);
+    b.fake.set(ORIGIN, "/api/-/search", Reply::json(&search_page(&[])));
+    b.fake.search_for("night", &search_page(&[night.hit()]));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!((code, &v["fallback"], v["results"].as_array().unwrap().len()), (200, &json!(false), 1), "{v}");
+    let (code, v) = b.search("q=catpucc&offset=16").await;
+    assert_eq!((code, &v["fallback"], &v["results"]), (200, &json!(false), &json!([])), "{v}");
+    assert_eq!(b.fake.searched(), ["night", "catpucc"]);
+}
+
+#[tokio::test]
+async fn a_failed_fallback_answers_with_the_empty_search() {
+    let b = board().await;
+    b.fake.set(ORIGIN, "/api/-/search", Reply::json(&search_page(&[])));
+    for q in ["catp", "cat"] {
+        b.fake.set(ORIGIN, &format!("/api/-/search?query={q}"), Reply { status: 500, ..Reply::ok("down") });
+    }
+    let (code, v) = b.search("q=catpu").await;
+    assert_eq!(code, 200, "{v}");
+    assert_eq!((&v["results"], &v["fallback"]), (&json!([]), &json!(false)));
+    assert_eq!(b.fake.searched(), ["catpu", "catp", "cat"]);
+}
+
+#[tokio::test]
+async fn the_fallback_shortens_past_a_failed_or_unrelated_prefix() {
+    let b = board().await;
+    let ext = catppuccin(&b);
+    let night = Ext::new("acme", "night-owl");
+    let mut hit = ext.hit();
+    hit["displayName"] = json!("Catppuccin for VSCode");
+    b.fake.set(ORIGIN, "/api/-/search?query=catpuc", Reply { status: 500, ..Reply::ok("down") });
+    b.fake.search_for("catp", &search_page(&[night.hit()]));
+    b.fake.search_for("cat", &search_page(&[night.hit(), hit]));
+    let (code, v) = b.search("q=catpucc").await;
+    assert_eq!((code, &v["fallback"]), (200, &json!(true)), "{v}");
+    assert_eq!(v["results"][0]["name"], json!("catppuccin-vsc"), "{v}");
+    assert_eq!(b.fake.searched(), ["catpucc", "catpuc", "catpu", "catp", "cat"]);
+}
+
+#[tokio::test]
+async fn a_malformed_search_answer_is_not_kept() {
+    let b = board().await;
+    let night = Ext::new("acme", "night-owl");
+    night.publish(&b.fake);
+    b.fake.search_for("night", &json!({"extensions": null}));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!((code, &v["results"]), (200, &json!([])), "{v}");
+    b.fake.search_for("night", &search_page(&[night.hit()]));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!((code, v["results"].as_array().unwrap().len()), (200, 1), "{v}");
+}
+
+#[tokio::test]
+async fn an_icon_that_failed_to_load_is_fetched_again() {
+    let b = board().await;
+    let night = Ext::new("acme", "night-owl");
+    night.publish(&b.fake);
+    b.fake.search_for("night", &search_page(&[night.hit()]));
+    let icon = format!("/{}/{}/{}/images/icon.png", night.ns, night.name, night.version);
+    for failure in [503, 404] {
+        b.fake.set(FILES, &icon, Reply { status: failure, ..Reply::ok("busy") });
+        let (code, v) = b.search("q=night").await;
+        assert_eq!((code, &v["results"][0]["icon"]), (200, &Value::Null), "{failure}: {v}");
+    }
+    b.fake.set(FILES, &icon, Reply::ok(PNG));
+    let listed = format!("{}/file/images/icon.png", night.api());
+    b.fake.set(ORIGIN, &listed, Reply::redirect(&format!("https://{EVIL}/icon.png")));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!((code, &v["results"][0]["icon"]), (200, &Value::Null), "refused: {v}");
+    b.fake.set(ORIGIN, &listed, Reply::redirect(&format!("https://{FILES}{icon}")));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!(code, 200, "{v}");
+    assert!(v["results"][0]["icon"].as_str().unwrap().starts_with("data:image/png;base64,"), "{v}");
+    let calls = b.fake.seen().len();
+    b.search("q=night").await;
+    assert_eq!(b.fake.seen().len(), calls, "{:?}", &b.fake.seen()[calls..]);
+}
+
+#[tokio::test]
+async fn a_repeated_or_shortened_query_is_answered_from_the_cache() {
+    let b = board().await;
+    catppuccin(&b);
+    let (_, first) = b.search("q=catpucc").await;
+    let calls = b.fake.seen().len();
+    for query in ["catpucc", "catpuc", "catpu"] {
+        let (code, v) = b.search(&format!("q={query}")).await;
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["results"], first["results"], "{query}");
+        assert_eq!(b.fake.seen().len(), calls, "{query}: {:?}", &b.fake.seen()[calls..]);
+    }
+}
+
+#[tokio::test]
+async fn the_fallback_looks_up_each_extension_once() {
+    let b = board().await;
+    let ext = catppuccin(&b);
+    let broken = Ext::new("catppuccin", "catppuccin-broken");
+    b.fake.set(ORIGIN, &broken.api(), Reply { status: 500, ..Reply::ok("down") });
+    for q in ["catpuc", "catpu", "catp"] {
+        b.fake.search_for(q, &search_page(&[broken.hit()]));
+    }
+    let mut shouted = ext.hit();
+    shouted["namespace"] = json!("Catppuccin");
+    b.fake.search_for("cat", &search_page(&[broken.hit(), ext.hit(), shouted, ext.hit()]));
+    let (code, v) = b.search("q=catpucc").await;
+    assert_eq!((code, &v["fallback"]), (200, &json!(true)), "{v}");
+    let names: Vec<&str> = v["results"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["catppuccin-vsc"], "{v}");
+    for e in [&broken, &ext] {
+        let lookups = b.fake.seen().iter().filter(|s| s.ends_with(&e.api())).count();
+        assert_eq!(lookups, 1, "{}: {:?}", e.name, b.fake.seen());
+    }
+    assert!(!b.fake.seen().iter().any(|s| s.contains("/Catppuccin/")), "{:?}", b.fake.seen());
+}
+
+#[tokio::test]
+async fn a_hit_in_another_letter_case_is_listed_under_its_canonical_name() {
+    let b = board().await;
+    let ext = Ext::new("Acme", "night-owl");
+    ext.publish(&b.fake);
+    b.fake.set(ORIGIN, "/api/acme/night-owl/1.2.0", Reply::json(&ext.detail()));
+    let mut hit = ext.hit();
+    hit["namespace"] = json!("acme");
+    b.fake.search_for("night", &search_page(&[hit]));
+    let (code, v) = b.search("q=night").await;
+    assert_eq!(code, 200, "{v}");
+    let r = &v["results"][0];
+    assert_eq!(r["namespace"], json!("Acme"), "{v}");
+    assert!(r["icon"].as_str().unwrap().starts_with("data:image/png;base64,"), "{v}");
 }
