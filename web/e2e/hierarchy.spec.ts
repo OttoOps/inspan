@@ -268,6 +268,12 @@ test("reports each hierarchy regression the audits guard against", async ({ page
     ico.style.opacity = "0";
   });
   expect((await colorOnlyAlarms(page)).map((x) => x.what)).toContain("a pill without its shape and word");
+  await page.evaluate(() => {
+    const ico = document.querySelector<HTMLElement>('[data-pane="issues"] .ix-row .mark.spill.s-fail .mark-ico')!;
+    ico.style.opacity = "";
+    for (const g of ico.querySelectorAll<SVGElement>("path, circle, rect, line, polyline, polygon, ellipse")) g.style.opacity = "0";
+  });
+  expect((await colorOnlyAlarms(page)).map((x) => x.what)).toContain("a pill without its shape and word");
 });
 
 const NAV_THEMES = {
