@@ -254,10 +254,12 @@ does not.
 ## 3. Open the PR and watch it
 
 1. Finish the PR description from the review's draft: bring it up to date
-   with the fixes the review led to, then take it through the Publishing
-   section below, all three steps, before you push. When the brief names an
-   issue, never use `Closes` or `Fixes`: the orchestrator closes the issue
-   after delivery, not at merge.
+   with the fixes the review led to, keeping the `review-loop` sign-off line
+   (`Reviewed with review-loop: ...`) and provenance section intact so
+   reviewers and `inspan-merger` can verify them, then take it through the
+   Publishing section below, all three steps, before you push. When the brief
+   names an issue, never use `Closes` or `Fixes`: the orchestrator closes the
+   issue after delivery, not at merge.
    - With tracker `github-issues`: the description carries `Refs #<number>`
      for each issue the brief names (sub-issue and issue).
    - With a non-GitHub tracker (`jira`, `gitlab-issues`, or another tracker
@@ -343,12 +345,22 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
   notes in `glab api --hostname <host>
   "projects/<enc path>/merge_requests/<iid>/notes?per_page=100&page=<n>"`,
   read until a page holds fewer than 100, one per head it reviewed).
-  - Fix only the Critical and Major findings that still hold against the
-    current code, all of them in one push. After the push, reply on each
-    thread the fix answers with the commit that fixes it, then resolve
-    that thread. When you dispute one, reply once with why, leave the
-    code, and send it as the `review` gate below without waiting for
-    another round.
+  - Address every Critical and Major (High) finding that still holds against
+    the current code by either:
+    - **fixing it in code** (all fixes in one push): after the push, reply on
+      each thread the fix answers with the commit that fixes it, then resolve
+      that thread; or
+    - **filing a tracked follow-up issue** (when the finding is out of scope or
+      deferred with clear justification), reporting it with `wf.issue` and
+      the repo's issue metadata, then replying on the thread with the filed
+      issue link and reason and resolving that thread.
+    When you dispute a Critical or Major finding instead of fixing or filing
+    a ticket for it, reply once with why, leave the code, and send it as the
+    `review` gate below without waiting for another round.
+  - When the bot reviewer reports credit restrictions, quota exhaustion, or
+    rate-limit throttling on the PR, do not loop retrying commands: note the
+    exact notice in a `note` and include it in your `wf.pr ready` `body` so
+    the orchestrator and `inspan-merger` can verify it.
   - Do not change code for a Minor, Trivial or nitpick finding. Reply in
     one line that it is advisory and not fixed, then resolve the thread.
     A finding with no severity counts as Minor unless it names data loss,

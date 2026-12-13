@@ -22,7 +22,8 @@ the root and talks to the user itself.
 
 - This thread edits no code and makes no commits. All repo changes happen in
   a worker's worktree. Merging a PR and pushing a deploy tag are this
-  thread's, and only on the user's word (Gates).
+  thread's: on the user's word (Gates), or for a builtin `merge` stage with
+  `gate: "never"` once the `inspan-merger` skill passes its checks.
 - On GitHub or a tracked GitLab host (step 1 item 3), never merge through
   `gh pr merge`, `glab mr merge`, or T3's own merge button or its PR
   action. On a repo with a merge queue, T3 turns on
@@ -775,6 +776,24 @@ those stages from the active list for this PR. On the last PR of the ticket
 (`n === N`), also compute `await wf.slot("delivery", { files: combinedFiles
 })` across all PRs of the ticket so `ticket`-scoped stages with `paths` are
 filtered on the combined change.
+
+**Autonomous merge (`merge` with `gate: "never"`).** When this is not a
+targeted recovery fix PR and the first active step is the builtin `merge`
+stage with `gate: "never"`, do not open a human merge gate immediately.
+Invoke the bundled `inspan-merger` skill (or read
+`../inspan-merger/SKILL.md` inline when no Skill tool is listed) and run its
+full checklist against the PR at `headRefOid`:
+
+- **PASS:** send the audit `note` `inspan-merger` specifies, then merge at
+  that head using "On the user's word" items 2 to 4 (calling `wf.merge`,
+  handling `merged` / `queued` / `waiting` / `refused`, deleting the remote
+  branch once merged, advancing any later `pr`-scoped delivery stages, and
+  telling the worker to hand off).
+- **RETURN TO WORKER:** reply to the worker via `wf.reply` with the exact
+  actionable gap(s) `inspan-merger` reported and end the turn.
+- **ESCALATE TO HUMAN:** fall through to build and send the human
+  `gate: "merge"` board card below, including the one-line reason
+  `inspan-merger` deferred to a person.
 
 Build the merge gate from the active steps starting at `merge` (keeping
 `gate: "merge"` so the reconcile tracks the PR and holds approval to
