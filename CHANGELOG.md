@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.1](https://github.com/OttoOps/inspan/compare/v0.84.0...v0.84.1) - 2026-12-13
+
+### Fixed
+
+- drop Workflows write from the agent App
+- *(wf)* reset busy spell when run id changes
+
+### Other
+
+- *(flow)* cache PR file lists between scans
+- qualify what a passing ai-review proves
+- list the dispatch path, add workflow scope
+- name the dispatch path the App leaves open
+- *(board)* qualify when a run change resets
+
 ## [0.84.0](https://github.com/OttoOps/inspan/compare/v0.83.0...v0.84.0) - 2026-12-13
 
 ### Added
