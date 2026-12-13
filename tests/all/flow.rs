@@ -3687,6 +3687,73 @@ async fn squash_merged_base_worktree_and_missing_middle_branch_and_paginated_pr_
 }
 
 #[tokio::test]
+async fn a_repeat_scan_reads_an_unchanged_pull_requests_file_pages_once() {
+    let cfg = Config::from_value(json!({
+        "flow": {"repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 4, "launch": "ask", "serializeFileConflicts": true}
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    issue(&h, REPO, 30, &[], 1);
+    issue(&h, REPO, 31, &[FLOW], 2);
+    h.github.set_body(REPO, 31, "## Flow\n- Touches: `src/e.rs`\n");
+    let files = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs"];
+    let mut big = open_pr(300, "main", "feat/30-big", "Closes #30", &[(REPO, 30)], &files);
+    big["baseRefOid"] = json!(format!("{:040x}", 1));
+    h.github.set_pr(REPO, 300, big.clone());
+    h.github.set_pr_file_page(2);
+    ticket(&h, "mcp:t30", "widgets#30").await;
+    let file_pages = |h: &H| h.github.operations().iter().filter(|op| *op == "flowPrFiles").count();
+    let held = |f: &Value| {
+        f["blocked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["label"] == "widgets#31" && b["fileConflicts"][0]["files"] == json!(["src/e.rs"]))
+    };
+
+    let f = flow(&h).await;
+    assert!(held(&f), "the last file page must hold widgets#31: {f}");
+    let first = file_pages(&h);
+    assert_eq!(first, 2, "{:?}", h.github.operations());
+
+    let f = flow(&h).await;
+    assert!(held(&f), "the cached file list must still hold widgets#31: {f}");
+    assert_eq!(file_pages(&h), first, "an unchanged pull request must not page its files again");
+    graph(&h).await;
+    graph(&h).await;
+    assert_eq!(file_pages(&h), first, "a full graph scan must reuse the file list too");
+
+    let mut pushed = open_pr(300, "main", "feat/30-big", "Closes #30", &[(REPO, 30)], &files[..4]);
+    pushed["baseRefOid"] = big["baseRefOid"].clone();
+    pushed["headRefOid"] = json!(format!("{:040x}", 301));
+    h.github.set_pr(REPO, 300, pushed);
+    let f = flow(&h).await;
+    assert_eq!(file_pages(&h), first + 1, "a new head must page its files again");
+    assert!(!held(&f), "the new head no longer touches src/e.rs: {f}");
+}
+
+#[tokio::test]
+async fn a_first_file_page_with_a_null_node_is_not_cached() {
+    let h = flowing(4);
+    issue(&h, REPO, 30, &[], 1);
+    let mut big =
+        open_pr(300, "main", "feat/30-big", "Closes #30", &[(REPO, 30)], &["src/a.rs", "src/b.rs", "src/c.rs"]);
+    big["baseRefOid"] = json!(format!("{:040x}", 1));
+    big["files"]["nodes"].as_array_mut().unwrap().insert(0, Value::Null);
+    h.github.set_pr(REPO, 300, big);
+    h.github.set_pr_file_page(2);
+    let file_pages = |h: &H| h.github.operations().iter().filter(|op| *op == "flowPrFiles").count();
+    graph(&h).await;
+    let first = file_pages(&h);
+    assert!(first > 0, "{:?}", h.github.operations());
+    graph(&h).await;
+    assert_eq!(file_pages(&h), 2 * first, "a list read past a null first-page node must be read again");
+}
+
+#[tokio::test]
 async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_files_and_live_recheck() {
     // 1. Exact paths with spaces/Unicode in GitHub PRs (including page 2) and dirty local worktrees + UTF-8 PR bodies.
     let td = tempfile::tempdir().unwrap();

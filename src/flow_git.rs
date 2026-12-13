@@ -20,11 +20,13 @@ pub(crate) struct OpenPr {
     pub(crate) number: u64,
     pub(crate) body: String,
     pub(crate) base_ref_name: String,
+    pub(crate) base_ref_oid: String,
     pub(crate) head_ref_name: String,
     pub(crate) head_ref_oid: String,
     pub(crate) is_cross_repository: bool,
     pub(crate) closing_issues: Vec<(String, u64)>,
     pub(crate) files: Vec<String>,
+    pub(crate) files_clean: bool,
     pub(crate) files_next_cursor: Option<String>,
 }
 
@@ -122,6 +124,7 @@ fn canonicalize_repo(aliases: &HashMap<String, String>, repo: &str) -> String {
 pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
     let number = v["number"].as_u64()?;
     let base_ref_name = v["baseRefName"].as_str().unwrap_or_default().to_string();
+    let base_ref_oid = v["baseRefOid"].as_str().unwrap_or_default().to_string();
     let head_ref_name = v["headRefName"].as_str().unwrap_or_default().to_string();
     let head_ref_oid = v["headRefOid"].as_str().unwrap_or_default().to_string();
     let is_cross_repository = v["isCrossRepository"].as_bool().unwrap_or(false);
@@ -145,6 +148,7 @@ pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
             files.push(norm);
         }
     }
+    let files_clean = v["files"]["nodes"].as_array().is_some_and(|ns| ns.iter().all(|n| n["path"].is_string()));
     let files_page = &v["files"]["pageInfo"];
     let files_next_cursor =
         (files_page["hasNextPage"] == true).then(|| files_page["endCursor"].as_str().map(String::from)).flatten();
@@ -153,11 +157,13 @@ pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
         number,
         body,
         base_ref_name,
+        base_ref_oid,
         head_ref_name,
         head_ref_oid,
         is_cross_repository,
         closing_issues,
         files,
+        files_clean,
         files_next_cursor,
     })
 }

@@ -19,8 +19,10 @@ use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
 use crate::wf::Wf;
 
 mod cache;
+mod pr_files;
 mod scope;
 pub(crate) use cache::{Fresh, ScanCache};
+pub(crate) use pr_files::PrFiles;
 pub(crate) use scope::{ReadScope, RepoRead};
 
 pub const EXTERNAL: &str = "blocked: external";
@@ -48,7 +50,7 @@ macro_rules! issue_fields {
 
 macro_rules! pr_fields {
     () => {
-        "number title url body baseRefName headRefName headRefOid isCrossRepository
+        "number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
         closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
         files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }"
     };
@@ -3688,14 +3690,37 @@ impl Wf {
         }
     }
 
-    async fn read_pr_files_tail(&self, repo: &str, pr: &mut OpenPr) -> std::result::Result<(), RepoReadError> {
+    async fn read_pr_files(
+        &self,
+        repo: &str,
+        prs: &mut [OpenPr],
+        cached: bool,
+    ) -> std::result::Result<(), RepoReadError> {
+        let paged: Vec<u64> = prs.iter().filter(|p| p.files_next_cursor.is_some()).map(|p| p.number).collect();
+        for pr in prs.iter_mut().filter(|p| p.files_next_cursor.is_some()) {
+            if cached && let Some(files) = self.flow_pr_files.hit(repo, pr, self.clock.now()) {
+                pr.files = files;
+                pr.files_next_cursor = None;
+                continue;
+            }
+            let first = pr.files.len();
+            if self.read_pr_files_tail(repo, pr).await? {
+                self.flow_pr_files.keep(repo, pr, first, self.clock.now());
+            }
+        }
+        self.flow_pr_files.retain(repo, &paged, self.clock.now());
+        Ok(())
+    }
+
+    async fn read_pr_files_tail(&self, repo: &str, pr: &mut OpenPr) -> std::result::Result<bool, RepoReadError> {
         let Some(mut after) = pr.files_next_cursor.take() else {
-            return Ok(());
+            return Ok(false);
         };
         let (owner, name) =
             repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
         let mut seen_cursors: HashSet<String> = HashSet::new();
         seen_cursors.insert(after.clone());
+        let mut whole = true;
         loop {
             let resp = self
                 .github
@@ -3708,7 +3733,11 @@ impl Wf {
                     pr.number
                 )));
             }
-            let files = &resp["data"]["repository"]["pullRequest"]["files"];
+            let node = &resp["data"]["repository"]["pullRequest"];
+            let files = &node["files"];
+            whole &= node["headRefOid"] == pr.head_ref_oid.as_str()
+                && node["baseRefOid"] == pr.base_ref_oid.as_str()
+                && files["nodes"].as_array().is_some_and(|ns| ns.iter().all(|n| n["path"].is_string()));
             for f in files["nodes"].as_array().into_iter().flatten() {
                 if let Some(raw) = f["path"].as_str()
                     && let Some(norm) = flow_git::clean_exact_repo_path(raw)
@@ -3728,7 +3757,7 @@ impl Wf {
                     }
                     after = c.to_string();
                 }
-                _ => return Ok(()),
+                _ => return Ok(whole && page["hasNextPage"] == false),
             }
         }
     }
@@ -3770,13 +3799,9 @@ impl Wf {
             })?;
         }
         if with_pr_files {
-            for pr in &mut prs {
-                if pr.files_next_cursor.is_some() {
-                    self.read_pr_files_tail(full, pr).await.map_err(|e| match e {
-                        RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
-                    })?;
-                }
-            }
+            self.read_pr_files(full, &mut prs, false).await.map_err(|e| match e {
+                RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
+            })?;
         }
         Ok(RepoPrs { default_branch, prs })
     }
@@ -3864,11 +3889,7 @@ impl Wf {
                         self.read_open_prs_tail(repo, &full, pr_cursor, with_pr_files, &mut prs).await?;
                     }
                     if with_pr_files {
-                        for pr in &mut prs {
-                            if pr.files_next_cursor.is_some() {
-                                self.read_pr_files_tail(&full, pr).await?;
-                            }
-                        }
+                        self.read_pr_files(&full, &mut prs, true).await?;
                     }
                     return Ok((full, out, RepoPrs { default_branch, prs }));
                 }
