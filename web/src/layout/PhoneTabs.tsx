@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { GateCue, quietGate } from "./GateCue";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import { countUrgency, type PaneSpec } from "./registry";
@@ -20,7 +21,8 @@ function PhoneTab({
   const lead = count.split("/")[0] ?? "";
   const shown = Number(lead) > 99 ? "99+" : lead;
   const news = usePaneNews(spec.id);
-  const name = count && count !== "0" ? `${spec.title}, ${count.replace("/", " of ")}` : spec.title;
+  const gate = quietGate(summary, spec.quietCount);
+  const name = (count && count !== "0" ? `${spec.title}, ${count.replace("/", " of ")}` : spec.title) + (gate ? `, ${gate}` : "");
   return (
     <button
       type="button"
@@ -41,6 +43,7 @@ function PhoneTab({
           {shown}
         </span>
       ) : null}
+      <GateCue text={gate} />
       {news ? <span className="phone-tab-news" data-urgent={news.urgent ? "" : undefined} aria-hidden="true" /> : null}
     </button>
   );

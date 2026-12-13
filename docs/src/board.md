@@ -138,7 +138,8 @@ count alone. Only the Needs you count fills amber, because it counts
 decisions. Initiatives, Issues in progress and PRs in progress keep a
 neutral count and flag a decision with the diamond and words beside it,
 while a failure still turns their count red. The phone section bar and the
-Workspace sidebar count the same way. A folded pane's header also says what its hidden body would
+Workspace sidebar count the same way, and set the diamond after a neutral
+count while that pane holds a decision, with its words in the tab's name. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
@@ -387,7 +388,8 @@ Each Collapse button reports its state with `aria-expanded`.
   A group with an open card or a failed ticket starts open. Healthy and quiet
   groups start folded, and a folded header still names the initiative, its
   ticket count, the state tally, done of total when the flow knows it,
-  `Stalled 6h` for a silent initiative, and the tickets it holds. An open
+  `Stalled 6h` with pause bars for a silent initiative, and the tickets it
+  holds. An open
   header leaves the state tally to its rows, except for tickets whose pull
   request's pill, such as In review, stands in for their state: `1 idle`
   stays. An open flow run's header
@@ -959,8 +961,11 @@ which docks the open inspector in Focus. While you
 Skip links lead the page and show when focused. On Dispatch they go to Needs
 you, Issues in progress, PRs in progress and Initiatives, and on the other
 views to their own panes. A screen reader hears each group-by switch and each
-group you fold or open. When a live update folds a group whose row has focus,
-focus moves to that group's header.
+group you fold or open. While the pointer or focus is in Issues in progress,
+a live update keeps its groups in their order and each group open or folded
+as it was, and a new ticket waits behind a "Show N new" button, so a group
+whose card resolves folds only after you leave the list. When a live update
+removes the row that has focus, focus moves to that group's header.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under

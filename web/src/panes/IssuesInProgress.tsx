@@ -539,7 +539,12 @@ function Group({
         </span>
         <span className="ix-hd-r num">
           {shown}
-          {stall ? <span className="ix-stall"> · Stalled {stall}</span> : null}
+          {stall ? (
+            <span className="ix-stall">
+              {" · "}
+              <Mark state="pause" word={`Stalled ${stall}`} />
+            </span>
+          ) : null}
         </span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} tickets`} hidden={!open}>
@@ -609,6 +614,7 @@ export function IssuesInProgress() {
   const fresh = useLayoutView(view, by);
   const edge = useLiveEdge<HTMLDivElement>();
   const prior = useRef<Seen[] | null>(null);
+  const wasOpen = useRef(new Map<string, boolean>());
   const gone = useRef(new Map<string, Stand>());
   const known = useRef<Set<string> | null>(null);
   const arriving = useRef(new Map<string, number>());
@@ -620,6 +626,7 @@ export function IssuesInProgress() {
     shape.current = shapeNow;
     prior.current = null;
     known.current = null;
+    wasOpen.current.clear();
   }
   const freshSeen = fresh ? seenOf(fresh) : [];
   const freshKeys = new Set(freshSeen.map((x) => x.key));
@@ -627,15 +634,21 @@ export function IssuesInProgress() {
   const at = Date.now();
   let L = fresh;
   let held: string[] = [];
+  let still = false;
   const stands = new Map<string, Stand[]>();
   if (fresh && view && prior.current && !edge.live && !focusLeft) {
     const was = new Set(prior.current.map((x) => x.key));
     const hold = new Set(freshSeen.filter((x) => !was.has(x.key)).map((x) => x.key));
     held = [...hold];
     const keep = (r: IssueRow) => !hold.has(r.key);
-    const groups = hold.size
-      ? fresh.groups.map((g) => ({ ...g, items: g.items.filter((x) => !x.r || keep(x.r)), rows: g.rows.filter(keep), quiet: g.quiet.filter(keep) })).filter((g) => g.rows.length)
-      : fresh.groups;
+    const rank = new Map<string, number>();
+    for (const p of prior.current) if (!rank.has(p.gid)) rank.set(p.gid, rank.size);
+    const placed = (g: IssueGroup) => rank.get(g.id) ?? rank.size;
+    const groups = (
+      hold.size
+        ? fresh.groups.map((g) => ({ ...g, items: g.items.filter((x) => !x.r || keep(x.r)), rows: g.rows.filter(keep), quiet: g.quiet.filter(keep) })).filter((g) => g.rows.length)
+        : [...fresh.groups]
+    ).sort((a, b) => placed(a) - placed(b));
     for (const p of prior.current) {
       if (freshKeys.has(p.key)) {
         gone.current.delete(p.key);
@@ -649,6 +662,7 @@ export function IssuesInProgress() {
       if (g.until > at) stands.set(g.gid, [...(stands.get(g.gid) ?? []), g]);
     }
     L = { ...fresh, groups };
+    still = true;
   } else gone.current.clear();
   if (L) {
     const shown = seenOf(L);
@@ -777,8 +791,10 @@ export function IssuesInProgress() {
   };
   const isOpen = (g: IssueGroup) => {
     const o = holdOf(g);
-    return o && o.att === g.attention ? o.open : by !== "initiative" || g.attention;
+    if (o && o.att === g.attention) return o.open;
+    return (still ? wasOpen.current.get(g.id) : undefined) ?? (by !== "initiative" || g.attention);
   };
+  wasOpen.current = new Map(L.groups.map((g) => [g.id, isOpen(g)]));
   const quietOpen = (g: IssueGroup) => quiet.get(g.id) === true;
   const allOpen = L.groups.every((g) => isOpen(g) && (!g.quiet.length || quietOpen(g)));
   const hold = (g: IssueGroup, open: boolean): Hold => ({ open, att: g.attention, cards: g.cards });

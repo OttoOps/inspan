@@ -112,7 +112,7 @@
 .pane-signal .ico { flex: none; }
 .pane-signal.is-gate { color: var(--need); background: var(--ochre-bg); }
 .pane-signal.is-blocker { color: var(--fail); background: var(--red-bg); }
-.pane-signal.is-clear { padding: 2px 0; color: var(--done); }
+.pane-signal.is-clear { color: var(--done); background: var(--emerald-bg); }
 
 .pane-slot { flex: 1 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
 .pane-bar:has(> .pane-slot:not(:empty)) .pane-title { flex-shrink: 0; }
@@ -191,6 +191,8 @@
 }
 .side-count[data-urgency="gate"] { background: var(--need-fill); color: var(--need-fill-ink); }
 .side-count[data-urgency="blocker"] { background: var(--red-fill); color: var(--red-ink); }
+.side-gate { display: inline-flex; flex: none; color: var(--need); }
+.sidebar[data-rail] .side-gate { position: absolute; bottom: 2px; right: 3px; }
 .sidebar[data-rail] .side-item { justify-content: center; padding: 0; position: relative; }
 .sidebar[data-rail] .side-label { display: none; }
 .sidebar[data-rail] .side-count { position: absolute; top: 1px; right: 1px; padding: 0 4px; font-size: 10px; }

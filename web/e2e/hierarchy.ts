@@ -85,13 +85,16 @@ export async function serveHierarchy(page: Page, state: object = hierarchyBoard(
   await serveBoard(page, state);
 }
 
-export const ROWS = ".ix-row, .ix-group, .ix-quiet, .ix-sub, .ix-gone, .pr-row, .pr-group, .ini-inv-row, .ini-tab th, .ini-tab td, .ini-tab tr";
-export const ATTENTION_FRAMES = ".mark.spill:is(.s-need, .s-fail, .s-alert, .s-pause), .ix-holds, .ix-err";
-export const TILE_FRAMES = "article.nc, .nc-answer, .nc-pr, .nc-custom, .nc-input, .all-clear";
-export const STRUCTURAL = `${ROWS}, ${ATTENTION_FRAMES}, ${TILE_FRAMES}, button, input, select, textarea`;
+export const STRUCTURAL: readonly (readonly [string, string])[] = [
+  [".ix-row, .ix-group, .ix-quiet, .ix-sub, .ix-gone, .pr-row, .pr-group, .ini-tab th, .ini-tab td, .ini-tab tr", "bottom"],
+  [".ini-inv-row", "top"],
+  [".mark.spill:is(.s-need, .s-fail, .s-alert, .s-pause), .ix-holds, .ix-err", "top,right,bottom,left"],
+  ["article.nc, .nc-answer, .nc-pr, .nc-custom, .nc-input, .all-clear", "top,right,bottom,left"],
+  ["button, input, select, textarea", "top,right,bottom,left"],
+];
 
 export const NAV_AMBER = '.vtab[aria-selected="true"], .side-item[aria-current="page"], .hbtn.is-go';
-export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .pane-signal.is-gate, .mark.s-need, .ask-link, .ini-bar .g-need';
+export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .side-gate, .pane-signal.is-gate, .mark.s-need, .ask-link, .ini-bar .g-need';
 
 export interface Paint {
   where: string;
@@ -117,7 +120,8 @@ export async function strayBorders(page: Page, allowed = STRUCTURAL): Promise<Pa
           return w > 0 && style !== "none" && style !== "hidden" && !/rgba\([^)]*,\s*0\)|transparent/.test(color);
         });
         const inset = /inset/.test(s.boxShadow) && !el.matches(":focus-visible");
-        if ((!drawn.length && !inset) || el.matches(ok)) continue;
+        if (!drawn.length && !inset) continue;
+        if (!inset && ok.some(([sel, room]) => el.matches(sel) && drawn.every((d) => room.split(",").includes(d)))) continue;
         out.push({ where: label(el), text: (el.textContent ?? "").trim().slice(0, 30), what: inset ? "inset shadow" : drawn.join(",") });
       }
       return out;
@@ -136,8 +140,27 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
         probe.style.color = `var(${v})`;
         return getComputedStyle(probe).color;
       };
-      const amber = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--go", "--go-hover", "--need-fill"].map(resolve));
+      const exact = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--go", "--go-hover", "--need-fill"].map(resolve));
       probe.remove();
+      const inBand = (c: string) => {
+        const m = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/.exec(c) ?? /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c);
+        if (!m) return false;
+        const scale = c.startsWith("color(") ? 1 : 255;
+        const alpha = m[4] === undefined ? 1 : Number(m[4]);
+        if (alpha < 0.3) return false;
+        const [r, g, b] = [m[1], m[2], m[3]].map((v) => {
+          const x = Number(v) / scale;
+          return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        }) as [number, number, number];
+        const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+        const mm = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+        const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        const A = 1.9779984951 * l - 2.428592205 * mm + 0.4505937099 * s;
+        const B = 0.0259040371 * l + 0.7827717662 * mm - 0.808675766 * s;
+        const hue = (Math.atan2(B, A) * 180) / Math.PI;
+        return Math.hypot(A, B) >= 0.06 && (hue + 360) % 360 >= 58 && (hue + 360) % 360 <= 95;
+      };
+      const amber = { has: (c: string) => exact.has(c) || inBand(c) };
       const out: { where: string; text: string; what: string }[] = [];
       for (const el of document.querySelectorAll<Element>(".app *")) {
         if (el instanceof SVGElement && !(el instanceof SVGSVGElement)) continue;
@@ -153,7 +176,7 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
         for (const d of ["top", "right", "bottom", "left"]) {
           if (parseFloat(s.getPropertyValue(`border-${d}-width`)) > 0 && s.getPropertyValue(`border-${d}-style`) !== "none" && amber.has(s.getPropertyValue(`border-${d}-color`))) hits.push(`border-${d}`);
         }
-        for (const c of amber) if (s.boxShadow.includes(c)) hits.push("shadow");
+        for (const c of exact) if (s.boxShadow.includes(c)) hits.push("shadow");
         if (!hits.length || el.closest(ok)) continue;
         out.push({ where: label(el), text: (el.textContent ?? "").trim().slice(0, 30), what: hits.join(",") });
       }
@@ -184,7 +207,7 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       return true;
     };
     const out: { where: string; text: string; what: string }[] = [];
-    for (const row of document.querySelectorAll(":is([data-pane] .pane-body) :is(.ix-row, .pr-row, .ini-inv-row, tr[data-init])")) {
+    for (const row of document.querySelectorAll(":is([data-pane] .pane-body) :is(.ix-row, .ix-hd, .pr-row, .pr-hd, .ini-inv-row, tr[data-init])")) {
       if (!seen(row)) continue;
       const tinted = [...row.querySelectorAll("*")].filter((el) => seen(el) && alarm.has(getComputedStyle(el).color));
       if (!tinted.length) continue;

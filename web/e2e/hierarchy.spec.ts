@@ -242,18 +242,39 @@ test("holds an answer and a row action in place while live updates arrive", asyn
   await expect(answer).toBeVisible();
   await answer.hover();
   const before = await answer.boundingBox();
-  const blocker = { ...ASKS[0], id: "c3", kind: "blocker", label: "relay#50", ticket: "th-relay-50", text: "CI is red", handle: "m-c3", token: "tok-c3", options: ["retry", "drop"] };
+  const blocker = { ...ASKS[0], id: "c3", kind: "blocker", label: "gizmo#31", ticket: "th-gizmo-31", text: "CI is red", handle: "m-c3", token: "tok-c3", options: ["retry", "drop"] };
   const tree = hierarchyTree();
   const extra = { ...tree[4]!, thread: "th-ledger-42", label: "ledger#42", issue: "acme/ledger#42", title: "Arrives first" };
   await emit!({ ...first, rev: 2, cards: [blocker, ...ASKS], tree: [extra, ...tree], counts: { ...first.counts, cards: 3 } });
-  await settle(page);
+  await expect(pane(page, "needs").getByRole("button", { name: /^Show 1 new/ })).toBeVisible();
   expect(await answer.boundingBox()).toEqual(before);
+  expect(await under(page, before!)).toBe("c1");
 
-  const act = pane(page, "issues").locator('.ix-row[data-key="th-relay-51"] .ix-act').first();
+  const issues = pane(page, "issues");
+  const act = issues.locator('.ix-row[data-key="th-relay-51"] .ix-act').first();
   await act.scrollIntoViewIfNeeded();
   await act.hover();
   const at = await act.boundingBox();
-  await emit!({ ...first, rev: 3, cards: [blocker, ...ASKS], tree: [{ ...extra, thread: "th-relay-49", label: "relay#49", issue: "acme/relay#49", repo: "acme/relay" }, extra, ...tree] });
+  const order = () => issues.locator(".ix-group").evaluateAll((els) => els.map((el) => el.getAttribute("data-group")));
+  const was = await order();
+  expect(was).toContain("repo:acme/relay");
+  const healed = tree.map((t) => (t.thread === "th-relay-50" ? { ...t, workers: t.workers.map((w) => ({ ...(w as object), status: "running" })) } : t));
+  const late = { ...extra, thread: "th-gizmo-49", label: "gizmo#49", issue: "acme/gizmo#49", repo: "acme/gizmo", title: "Arrives while held" };
+  await emit!({ ...first, rev: 3, cards: [blocker, ...ASKS], tree: [late, extra, ...healed] });
+  await expect(issues.getByRole("button", { name: /^Show 1 new in Issues in progress/ })).toBeVisible();
   await settle(page);
+  expect(await order()).toEqual(was);
   expect(await act.boundingBox()).toEqual(at);
+  expect(await under(page, at!)).toBe("th-relay-51");
+
+  await page.mouse.move(0, 0);
+  await expect(issues.locator('.ix-row[data-key="th-gizmo-49"]')).toHaveCount(1);
+  await expect.poll(order).not.toEqual(was);
 });
+
+async function under(page: Page, b: { x: number; y: number; width: number; height: number }) {
+  return page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y);
+    return el?.closest("article[data-card]")?.getAttribute("data-card") ?? el?.closest(".ix-row")?.getAttribute("data-key") ?? null;
+  }, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+}
