@@ -968,6 +968,13 @@ fn validate_batch(args: FileIssuesArgs) -> Result<(Vec<PlannedIssue>, bool, Opti
     Ok((planned, sync, args.report))
 }
 
+type IssueLock = std::sync::Arc<tokio::sync::Mutex<()>>;
+
+fn shared_lock(locks: &mut HashMap<String, IssueLock>, key: String) -> IssueLock {
+    locks.retain(|k, l| *k == key || std::sync::Arc::strong_count(l) > 1);
+    locks.entry(key).or_default().clone()
+}
+
 impl Wf {
     fn ticket_for(&self, issue: &Issue) -> Result<Option<Value>> {
         if let Some(l) = self
@@ -1742,8 +1749,7 @@ impl Wf {
     pub(crate) fn issue_edit_lock(&self, repo: &str, number: u64) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         let canon = self.canonical_github_repo(repo);
         let key = format!("{}#{number}", canon.to_ascii_lowercase());
-        let mut map = self.issue_edit_locks.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(key).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone()
+        shared_lock(&mut self.issue_edit_locks.lock().unwrap_or_else(|e| e.into_inner()), key)
     }
 
     pub(crate) async fn apply_track_and_priority(
@@ -2389,10 +2395,7 @@ impl Wf {
 
     pub(crate) async fn issue_status_guard(&self, repo: &str, number: u64) -> tokio::sync::OwnedMutexGuard<()> {
         let key = format!("{}#{number}", self.canonical_github_repo(repo).to_ascii_lowercase());
-        let lock = {
-            let mut map = self.issue_status_locks.lock().unwrap_or_else(|e| e.into_inner());
-            map.entry(key).or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(()))).clone()
-        };
+        let lock = { shared_lock(&mut self.issue_status_locks.lock().unwrap_or_else(|e| e.into_inner()), key) };
         match lock.clone().try_lock_owned() {
             Ok(guard) => guard,
             Err(_) => {
@@ -3027,5 +3030,23 @@ mod tests {
         let (planned, _, _) = validate_batch(cyclic).unwrap();
         let err = topo_sort_plan(&planned).unwrap_err().to_string();
         assert!(err.contains("cycle"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn an_issue_lock_nobody_holds_is_dropped() {
+        let mut locks = HashMap::new();
+        let held = shared_lock(&mut locks, "acme/widgets#1".into());
+        let guard = held.lock().await;
+        let waiter = shared_lock(&mut locks, "acme/widgets#1".into());
+        drop(shared_lock(&mut locks, "acme/widgets#2".into()));
+        drop(shared_lock(&mut locks, "acme/widgets#3".into()));
+        let mut keys: Vec<&str> = locks.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["acme/widgets#1", "acme/widgets#3"]);
+        assert!(std::sync::Arc::ptr_eq(&held, &waiter));
+        drop(guard);
+        drop((held, waiter));
+        drop(shared_lock(&mut locks, "acme/widgets#4".into()));
+        assert_eq!(locks.keys().map(String::as_str).collect::<Vec<_>>(), ["acme/widgets#4"]);
     }
 }
