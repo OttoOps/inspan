@@ -741,8 +741,10 @@ refuses to dispatch it on any ref. Keep it disabled, and keep
 gh api repos/OWNER/REPO/actions/workflows/440350885 --jq .state
 ```
 
-Either way, dispatching it must fail:
-`gh workflow run 440350885 -R OWNER/REPO --ref <any old tag>`.
+Either way, GitHub must refuse to dispatch it on `v0.84.1`, a tag that
+carries the old file. The command has to fail with an error from the
+dispatch endpoint (HTTP 422 or 404), not a sign-in or network error:
+`gh workflow run 440350885 -R OWNER/REPO --ref v0.84.1 -f drill='^$' -f stop=1`.
 
 The App can add the `ai-review-skip` label, but the gate ignores a label that
 a bot or GitHub App added last, so the label passes the gate only for a

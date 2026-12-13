@@ -397,7 +397,9 @@ gh workflow run mutants-nightly-v2.yml --ref <branch> -f mode=diff
 `mode` defaults to `full`, so the command the cargo-lane shim prints when it
 refuses a local whole-crate run dispatches a full run once you change its
 `mutants-nightly.yml` to `mutants-nightly-v2.yml`: the shim still names the
-old path, which GitHub refuses to dispatch. `width` sets how many
+old path, which GitHub refuses to dispatch. The branch you dispatch on must
+contain `mutants-nightly-v2.yml`, so rebase a branch from before ADR 0061 on
+`main` first. `width` sets how many
 shards a dispatched run grades at once, `20` (the default) or `55`. Add
 `-f width=55` only for the staged runs of #494's re-enable, or when Paul
 asks for it (ADR 0036): a 55-wide run holds every job slot mutants runs
