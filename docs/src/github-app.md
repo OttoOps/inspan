@@ -472,7 +472,8 @@ over 10 seconds, or prints something the link cannot read, or when an
 argument is not valid UTF-8, the link cannot tell what an alias runs, so it
 also refuses any command, such as an alias or an extension, whose first
 word is not one of the commands, command aliases (such as `gh rs`) or help
-topics (such as `gh reference`) built into `gh` 2.106.1. It refuses a help
+topics (such as `gh reference`) built into `gh` 2.106.1, leaving out the
+completion commands `__complete` and `__completeNoDesc`. It refuses a help
 topic, or `gh actions`, followed by another word too, since `gh` accepts an
 alias such as `reference x` there.
 Run them from your own shell. `gh auth status` without `--show-token`, or
