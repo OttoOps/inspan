@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.2](https://github.com/OttoOps/inspan/compare/v0.84.1...v0.84.2) - 2026-12-13
+
+### Fixed
+
+- *(ci)* ignore ai-review-skip removed after add
+- *(ci)* honor ai-review-skip only from a maintainer
+- *(github)* refuse a word after a gh help topic
+- *(github)* add gh's missing built-ins
+- *(web)* say a card left while its ticket runs
+- *(theme)* fall back when Open VSX finds nothing
+
+### Other
+
+- *(github)* test topics with an inline --repo
+- *(github)* run gh reference with no alias list
+
 ## [0.84.1](https://github.com/OttoOps/inspan/compare/v0.84.0...v0.84.1) - 2026-12-13
 
 ### Fixed
