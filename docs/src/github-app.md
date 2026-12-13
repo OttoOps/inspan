@@ -733,13 +733,16 @@ the fix needed a new path. Every commit from before it carries the old
 `mutants-nightly.yml`, whose report job ran those scripts with Statuses
 write, and an agent can push a new branch from any such commit without
 touching `.github/workflows/`. The old workflow is disabled on GitHub, which
-refuses to dispatch it on any ref. Keep it disabled:
+refuses to dispatch it on any ref. Keep it disabled, and keep
+`mutants-nightly.yml` off `main`. This check prints `disabled_manually`, or
+`deleted` once GitHub notices the file is gone from `main`:
 
 ```sh
-gh api repos/OWNER/REPO/actions/workflows/mutants-nightly.yml --jq .state
+gh api repos/OWNER/REPO/actions/workflows/440350885 --jq .state
 ```
 
-prints `disabled_manually`.
+Either way, dispatching it must fail:
+`gh workflow run 440350885 -R OWNER/REPO --ref <any old tag>`.
 
 The App can add the `ai-review-skip` label, but the gate ignores a label that
 a bot or GitHub App added last, so the label passes the gate only for a
