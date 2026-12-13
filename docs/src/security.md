@@ -254,6 +254,16 @@ records the design.
   `openvsx.eclipsecontent.org`.
 - **Deadlines.** Each request has 10 seconds, the VSIX download 60, a whole
   search 25 and a whole install 120.
+- **Searches.** A search that finds nothing tries shorter prefixes of its
+  text, one search request each, at most 14 for the longest text, and looks up
+  the close hits as any search does, all inside its 25 seconds. The service keeps each answer from Open VSX's search, and what it
+  learned about each extension version, in memory for 5 minutes, at most 64
+  searches and 128 extension versions, so editing a search does not fetch the
+  same extensions again. A failed request, a search answer with no
+  `extensions` list, and a lookup whose icon download failed or ran over
+  its cap are not kept. An icon that is not a PNG, JPEG or WebP image is kept as
+  no icon.
+  Nothing of it is written to disk, and installs always fetch afresh.
 - **Size caps.** Each body is counted while it streams and dropped once it
   passes its cap: 512 KiB for search results, 256 KiB for an extension's detail
   or manifest, 256 bytes for a checksum, 128 KiB for an icon and 20 MiB for a

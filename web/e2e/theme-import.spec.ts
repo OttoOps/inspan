@@ -148,7 +148,7 @@ class FakeBoard {
     const results = Object.values(OPEN_VSX)
       .filter((x) => x.result.displayName.toLowerCase().includes(q))
       .map((x) => x.result);
-    await route.fulfill({ status: 200, json: { query: q, offset: 0, nextOffset: null, results } });
+    await route.fulfill({ status: 200, json: { query: q, offset: 0, nextOffset: null, fallback: false, results } });
   }
 
   private async install(route: Route): Promise<void> {
