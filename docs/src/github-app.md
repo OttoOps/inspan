@@ -480,7 +480,9 @@ group, help topic or `gh actions` followed by a word that is not one of its
 built-in subcommands or their aliases (such as `gh pr ls`) in `gh` 2.106.1.
 A value given to an option before such a word, as in `gh pr -R
 acme/widgets list`, counts as that word, so put options after the
-subcommand.
+subcommand. The link checks the installed `gh` with `gh --version` first, and
+refuses every command while `gh alias list` fails unless that `gh` is
+2.106.1, since another version can take a name in its list as an alias.
 Run them from your own shell. `gh auth status` without `--show-token`, or
 an alias of it, still runs with your own login and masks the token. When
 `gh reference` lists `--no-refresh` for it, the link adds that option unless
