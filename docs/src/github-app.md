@@ -715,8 +715,8 @@ login needs the `workflow` scope first:
 gh auth refresh --hostname github.com --scopes workflow
 ```
 
-The `ai-review` status says the gate passed, which today does not always
-mean an independent review ran. These paths stay open:
+A passing `ai-review` status does not yet prove that the gate passed or
+that an independent review ran. These paths stay open:
 
 - The `ai-review` gate passes a pull request that carries the
   `ai-review-skip` label, and the App's Issues and Pull requests write
