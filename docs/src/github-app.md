@@ -719,16 +719,14 @@ login needs the `workflow` scope first:
 gh auth refresh --hostname github.com --scopes workflow
 ```
 
-A passing `ai-review` status does not yet prove that the gate passed or
-that an independent review ran. This path stays open:
-
-- The App can still push changes to `.github/scripts/`. No workflow that
-  runs on a pull request runs those scripts with Statuses write, but
-  `mutants-nightly` does when someone dispatches it on a branch, so a
-  dispatch on a branch an agent pushed can post any status (#1057). The
-  App's Actions permission is read only, so only a person can dispatch it:
-  do so only on a branch you trust, as the
-  [contribution guide](contributing.md) says.
+The App can still push changes to `.github/scripts/`, but no job that runs
+code from a pull request or a dispatched branch holds Statuses write (ADR
+0061). The `ai-review` gate runs no repository code at all, and
+`mutants-nightly` posts `mutants/full` from a job of its own that checks out
+nothing and runs only its workflow's inline steps. That job takes the
+report job's counts as data and posts nothing unless they match the
+expected form, so a branch's scripts can at most misreport its own commit's
+`mutants/full`, never set another context such as `ai-review`.
 
 The App can add the `ai-review-skip` label, but the gate ignores a label that
 a bot or GitHub App added last, so the label passes the gate only for a

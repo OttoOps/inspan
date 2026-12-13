@@ -403,9 +403,14 @@ share, so while it runs, labelled pull requests and scheduled runs grade
 nothing.
 
 Dispatch only on a branch you trust. A dispatch runs the workflow file and
-`.github/scripts` from that branch, with the workflow's `statuses: write` and
-`issues: write` tokens, so a branch that changes either can post any commit
-status or file issues.
+`.github/scripts` from that branch, and a drill on a branch files the
+survivors issue with an `issues: write` token, so a branch that changes
+either can file issues. No job that runs the branch's code holds
+`statuses: write` (ADR 0061): the `post mutants/full` job checks out nothing,
+takes the report job's counts as data, and posts only when they match the
+form `caught N, missed N, timeout N, unviable N of N`. A branch's scripts can
+still make a run on that branch report counts it did not grade, so a
+branch's `mutants/full` is only as trustworthy as the branch.
 
 Either kind skips a commit that already has a successful `mutants/full`
 status. With `-f force=true`, a full run grades that commit again and posts
