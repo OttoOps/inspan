@@ -76,7 +76,9 @@ stands.
   first full run plans its shards round-robin, and its first scheduled run
   cannot compare ungraded mutants with an earlier one. The survivors job
   alone falls back to the old workflow's runs (id 440350885) for its
-  baseline, so no survivor goes unreported across the move.
+  baseline when no `mutants-nightly-v2.yml` run left one, and fails rather
+  than start a new baseline when it cannot read them, so no survivor goes
+  unreported across the move.
 - Bad: a pull request branch from before the move still counts running
   nightly runs under the old path, so while it grades, it does not see a
   running `mutants-nightly-v2.yml` run's job slots.
