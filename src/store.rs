@@ -273,7 +273,7 @@ pub fn close_call(child: &str) -> String {
 
 const CLOSE_TAIL: &str = " or wf.close({child: ";
 
-fn escalation_about(text: &str, child: &str) -> bool {
+pub(crate) fn escalation_about(text: &str, child: &str) -> bool {
     text.rfind(CLOSE_TAIL).is_some_and(|at| text[at + 4..].starts_with(&format!("{}. Its thread: ", close_call(child))))
 }
 
@@ -2414,6 +2414,30 @@ impl Store {
             )
         })?;
         Ok(())
+    }
+
+    pub fn waiting_snooze(&self, owner: &str, seq: i64, snooze: Option<(&str, Option<&str>)>) -> Result<bool> {
+        let (until, ready_when) = snooze.map_or((None, None), |(u, r)| (Some(u), r));
+        let patch = serde_json::json!({"snoozedUntil": until, "readyWhen": ready_when});
+        let n = self.with(|c| {
+            c.execute(
+                "UPDATE waiting SET data = json_patch(COALESCE(data, '{}'), ?3)
+                 WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
+                params![owner, seq, patch.to_string()],
+            )
+        })?;
+        Ok(n > 0)
+    }
+
+    pub fn waiting_wake_due(&self, owner: &str, now: &str) -> Result<Vec<String>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "UPDATE waiting SET data = json_remove(data, '$.snoozedUntil', '$.readyWhen')
+                 WHERE owner = ?1 AND resolved_at IS NULL AND json_valid(data) AND json_extract(data, '$.snoozedUntil') <= ?2
+                 RETURNING id",
+            )?;
+            st.query_map(params![owner, now], |r| r.get(0))?.collect()
+        })
     }
 
     fn edit_asked<R>(

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
@@ -342,6 +342,12 @@ fn launch_failure(r: &Value, fallback: &str) -> String {
 
 fn watcher_wake(item: &crate::store::OutboxItem) -> bool {
     ["nudge", "escalate"].iter().any(|k| item.text.starts_with(&format!("[inspan {k} from=")))
+}
+
+fn snoozed_wake(item: &crate::store::OutboxItem, snoozed: &HashSet<String>) -> bool {
+    let is = |k: &str| item.text.starts_with(&format!("[inspan {k} from="));
+    (is("nudge") && snoozed.contains(&item.to))
+        || (is("escalate") && snoozed.iter().any(|c| crate::store::escalation_about(&item.text, c)))
 }
 
 pub fn header(kind: &str, from: &str, handle: &str, gate: Option<&str>) -> String {
@@ -2040,6 +2046,13 @@ impl Wf {
             }
         }
         let mut f = Flush { sent: Vec::new(), dropped: Vec::new(), errors: Vec::new() };
+        let all_held = |items: &mut Vec<crate::store::OutboxItem>| -> Result<bool> {
+            if items.iter().any(watcher_wake) {
+                let snoozed = self.snoozed_links()?;
+                items.retain(|i| !snoozed_wake(i, &snoozed));
+            }
+            Ok(items.is_empty())
+        };
         for (to, mut items) in groups {
             if only_to.is_some_and(|o| o != to) {
                 continue;
@@ -2058,7 +2071,13 @@ impl Wf {
                 }
                 items = keep;
             }
+            if all_held(&mut items)? {
+                continue;
+            }
             let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
+            if all_held(&mut items)? {
+                continue;
+            }
             if !force && let Some(th) = &th {
                 let held = self.mins(Some(&items[0].queued)).unwrap_or(0.0);
                 if ACTIVE.contains(&th["status"].as_str().unwrap_or("")) && held < self.config().max_hold_minutes {
@@ -2074,6 +2093,9 @@ impl Wf {
                 if items.is_empty() {
                     continue;
                 }
+            }
+            if all_held(&mut items)? {
+                continue;
             }
             let handles: Vec<String> = items.iter().map(|i| i.handle.clone()).collect();
             let mut text = items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n\n");
@@ -2224,7 +2246,7 @@ impl Wf {
         }
     }
 
-    async fn tick_link(&self, ln: &mut Link, actions: &mut Vec<String>) -> Result<()> {
+    async fn tick_link(&self, ln: &mut Link, snoozed: &HashSet<String>, actions: &mut Vec<String>) -> Result<()> {
         let p = ln.params;
         let now = self.now();
         let th = match self.read_thread(&ln.child).await {
@@ -2297,6 +2319,9 @@ impl Wf {
         }
         if ln.paused_at.is_some() {
             self.reach.hit(ReachPoint::PausedLinkSkipped);
+            return Ok(());
+        }
+        if snoozed.contains(&ln.child) {
             return Ok(());
         }
         let idle = self.mins(updated).unwrap_or(0.0);
@@ -2457,6 +2482,7 @@ impl Wf {
     pub async fn tick(&self) -> Result<Vec<String>> {
         let _g = self.lock.lock().await;
         let mut actions = Vec::new();
+        self.wake_due_cards(&mut actions)?;
         let links = self.store.links_open()?;
         let pending = self.store.pending_all()?;
         self.apply_self_settles(&mut actions).await?;
@@ -2465,9 +2491,10 @@ impl Wf {
             self.changed();
             return Ok(actions);
         }
+        let snoozed = self.snoozed_links()?;
         for ln in links {
             let Some(mut ln) = self.store.link_get(&ln.child)?.filter(|l| !l.closed) else { continue };
-            self.tick_link(&mut ln, &mut actions).await?;
+            self.tick_link(&mut ln, &snoozed, &mut actions).await?;
             self.store.link_save(&ln)?;
         }
         self.retire_stale_escalations()?;
