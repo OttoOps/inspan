@@ -134,7 +134,11 @@ layouts. A folded pane shrinks to its header, which keeps its title and live
 count, and its neighbors take the room. The header gives each count once:
 its words add only what the count does not say, such as `2 need you`,
 `1 failed` or `2 merge gates`, and a pane with nothing to flag shows its
-count alone. A folded pane's header also says what its hidden body would
+count alone. Only the Needs you count fills amber, because it counts
+decisions. Initiatives, Issues in progress and PRs in progress keep a
+neutral count and flag a decision with the diamond and words beside it,
+while a failure still turns their count red. The phone section bar and the
+Workspace sidebar count the same way. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
@@ -431,8 +435,10 @@ Each Collapse button reports its state with `aria-expanded`.
   ...", or "Dismissed: ..." when you dismissed its card. The workers sit at
   the end of
   the row, with finished ones folded into a count that expands. A pull request
-  shows as an outlined pill with its number, and on the ticket's own row its
-  state: open, queued, merged or closed. Once a
+  shows as a pill with its number, and on the ticket's own row its
+  state: open, queued, merged or closed. In Issues in progress and PRs in
+  progress, only a pill that needs you, failed or is paused keeps its
+  outline; a healthy or waiting one shows its mark and word alone. Once a
   [GitHub reconcile](#github-reconcile) has read an open pull request's
   readiness, the pill says where it stands instead:
 
@@ -3045,7 +3051,9 @@ The top level gains:
     no row of their own. An initiative gets a Silent row when its silent
     tickets have gone `stallThresholdMins` without progress and none of its
     other tickets is running, launching or waiting. Each row gives the
-    reason and how long, the initiative, the affected tickets, the open
+    reason and how long after a mark: pause bars for Silent and Stalled, a
+    cross for a failure, a stuck launch or a gone thread, and a triangle for
+    a blocker or an escalation. Then come the initiative, the affected tickets, the open
     issues held downstream through open issues, and Inspect, plus Open ask
     when a card waits and Trace when the graph knows the issue. With the
     launch queue on, the impact also names each other initiative it
