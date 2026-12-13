@@ -6,6 +6,7 @@ import { BUILTIN_IDS, builtinTheme } from "../src/theme/builtins";
 import { parseColor } from "../src/theme/color";
 import { importTheme } from "../src/theme/import";
 import { parseJsonc } from "../src/theme/import/jsonc";
+import { nearMatch } from "../src/theme/near";
 import { checkTheme, resolveTheme, type ResolvedTheme } from "../src/theme/resolve";
 import { boardState, fromMenu, serveBoard, watchCsp } from "./board";
 import { setPrefs } from "./parity";
@@ -91,6 +92,7 @@ class FakeBoard {
   preconditions: Record<string, string>[] = [];
   clock = 0;
   searches: string[] = [];
+  held: Promise<void> | null = null;
   installs: unknown[] = [];
 
   resolved(id: string): ResolvedTheme {
@@ -145,10 +147,12 @@ class FakeBoard {
     expect(Object.keys(route.request().headers())).toContain("x-inspan-csrf");
     const q = (new URL(route.request().url()).searchParams.get("q") ?? "").toLowerCase();
     this.searches.push(q);
-    const results = Object.values(OPEN_VSX)
-      .filter((x) => x.result.displayName.toLowerCase().includes(q))
-      .map((x) => x.result);
-    await route.fulfill({ status: 200, json: { query: q, offset: 0, nextOffset: null, fallback: false, results } });
+    await this.held;
+    const all = Object.values(OPEN_VSX).map((x) => x.result);
+    const plain = all.filter((x) => x.displayName.toLowerCase().includes(q));
+    const near = plain.length === 0 && q.length > 3 ? all.filter((x) => nearMatch(q, x)) : [];
+    const fallback = near.length > 0;
+    await route.fulfill({ status: 200, json: { query: q, offset: 0, nextOffset: null, fallback, results: fallback ? near : plain } });
   }
 
   private async install(route: Route): Promise<void> {
@@ -387,6 +391,31 @@ test("imports Catppuccin from Open VSX and applies one palette in six steps", as
   await expectApplied(page, board, "catppuccin-mocha", "Catppuccin Mocha");
   expect(board.saves).toEqual(["catppuccin-mocha"]);
   steps.atOrUnderT3("importOpenVsx", 6);
+});
+
+test("keeps Catppuccin listed while a misspelled name is typed, and labels the closest matches", async ({ page }) => {
+  const { board, steps } = await openBoard(page);
+  const dlg = await openImport(page, steps);
+  const install = dlg.getByRole("button", { name: "Install Catppuccin for VSCode" });
+  await page.keyboard.type("catp");
+  await expect(install).toBeVisible();
+  await expect(dlg.getByText("Closest matches")).toBeHidden();
+  let release = () => {};
+  board.held = new Promise((done) => {
+    release = done;
+  });
+  await page.keyboard.type("ucc");
+  await expect.poll(() => board.searches).toEqual(["catp", "catpucc"]);
+  await expect(dlg.getByRole("list", { name: "Open VSX themes" })).toHaveAttribute("aria-busy", "true");
+  await expect(install).toBeVisible();
+  await expect(dlg.getByText("Closest matches")).toBeHidden();
+  release();
+  await expect(dlg.getByText("Closest matches")).toBeVisible();
+  await expect(dlg.getByRole("list", { name: "Open VSX themes" })).toHaveAttribute("aria-busy", "false");
+  await expect(dlg.getByRole("button", { name: "More results" })).toBeHidden();
+  await install.click();
+  await expect(dlg.getByRole("heading", { name: "Palettes in Catppuccin for VSCode" })).toBeVisible();
+  expect(board.searches).toEqual(["catp", "catpucc"]);
 });
 
 const CATPPUCCIN_IDS = ["catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "catppuccin-mocha"];

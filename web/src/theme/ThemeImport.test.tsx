@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/errors";
 import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
 import type { OpenVsxResult } from "../api/generated/OpenVsxResult";
+import type { OpenVsxSearch } from "../api/generated/OpenVsxSearch";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import type { ThemePick } from "../api/generated/ThemePick";
 import type { OpenVsxClient, ThemeChoice, ThemeClient, ThemeGuard } from "../api/themes";
@@ -13,6 +14,7 @@ import { parseJsonc } from "./import/jsonc";
 import type { ThemePainter } from "./paint";
 import type { ThemeFile } from "./schema";
 import { ThemeLibrary } from "./library";
+import { nearMatch } from "./near";
 import { ThemeImport } from "./ThemeImport";
 
 const TIMEOUT = 20_000;
@@ -844,17 +846,178 @@ describe("ThemeImport from Open VSX", () => {
     TIMEOUT,
   );
 
+  const CATPPUCCIN: OpenVsxResult = {
+    namespace: "catppuccin",
+    name: "catppuccin-vsc",
+    version: "3.17.0",
+    displayName: "Catppuccin for VSCode",
+    description: "Soothing pastel theme for VSCode",
+    license: "MIT",
+    downloads: 100,
+    themes: 4,
+    icon: null,
+  };
+
+  function heldOpenVsx(answer: (query: string, offset: number) => Pick<OpenVsxSearch, "results" | "nextOffset" | "fallback">) {
+    const asked: { query: string; offset?: number; answered?: boolean; answer: () => void }[] = [];
+    const client: OpenVsxClient = {
+      search: vi.fn(
+        (query: string, opts?: { offset?: number }) =>
+          new Promise<OpenVsxSearch>((done) => {
+            asked.push({ query, offset: opts?.offset, answer: () => done({ query, offset: opts?.offset ?? 0, ...answer(query, opts?.offset ?? 0) }) });
+          }),
+      ),
+      install: vi.fn(),
+    };
+    const answerLast = async (query: string) => {
+      await waitFor(() => expect([asked.at(-1)?.query, asked.at(-1)?.answered]).toEqual([query, undefined]));
+      const last = asked.at(-1)!;
+      last.answered = true;
+      await act(async () => last.answer());
+      await waitFor(() => expect(screen.getByRole("status")).not.toHaveTextContent("Searching…"));
+    };
+    return { client, asked, answerLast };
+  }
+
+  const byName = (query: string) => {
+    const q = query.toLowerCase();
+    if (q.length <= 3) return { results: [CATPPUCCIN, EXT], nextOffset: 16, fallback: false };
+    const plain = [CATPPUCCIN, EXT].filter((x) => x.displayName.toLowerCase().includes(q));
+    if (plain.length > 0) return { results: plain, nextOffset: 16, fallback: false };
+    const near = [CATPPUCCIN, EXT].filter((x) => nearMatch(q, x));
+    return { results: near, nextOffset: null, fallback: near.length > 0 };
+  };
+
   it(
-    "hides results for a query the box no longer holds",
+    "keeps Catppuccin on screen through every keystroke of a misspelled name, and labels the closest matches",
     async () => {
       const user = userEvent.setup();
       const { client } = fakeThemes();
-      mount(client, fakeOpenVsx([{ label: "Acme Night", uiTheme: "vs-dark", theme: vscode(DRACULA) }]));
+      const { client: ovsx, answerLast } = heldOpenVsx(byName);
+      mount(client, ovsx);
+      const box = screen.getByRole("searchbox", { name: "Search Open VSX themes" });
+      const install = () => screen.queryByRole("button", { name: "Install Catppuccin for VSCode" });
+      await user.type(box, "cat");
+      await answerLast("cat");
+      expect(install()).toBeVisible();
+      expect(screen.getByRole("button", { name: "Install Acme Night" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "More results" })).toBeVisible();
+      const gaps: string[] = [];
+      const watch = new MutationObserver(() => {
+        if (!install()) gaps.push(box.getAttribute("value") ?? "");
+        if (screen.queryByText(/No theme extension matches/)) gaps.push(`empty at ${box.getAttribute("value")}`);
+      });
+      watch.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+      for (const [typed, now] of [
+        ["p", "catp"],
+        ["u", "catpu"],
+        ["cc", "catpucc"],
+        ["i", "catpucci"],
+      ] as const) {
+        await user.type(box, typed);
+        expect(install()).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Install Acme Night" })).toBeNull();
+        expect(screen.getByRole("status")).toHaveTextContent("Searching…");
+        expect(screen.getByRole("list", { name: "Open VSX themes" })).toHaveAttribute("aria-busy", "true");
+        expect(screen.queryByRole("button", { name: "More results" })).toBeNull();
+        await answerLast(now);
+        expect(install()).toBeVisible();
+        expect(screen.getByRole("list", { name: "Open VSX themes" })).toHaveAttribute("aria-busy", "false");
+        if (now === "catp") expect(screen.queryByText("Closest matches")).toBeNull();
+        else {
+          expect(screen.getByText("Closest matches")).toBeVisible();
+          expect(screen.getByRole("list", { name: "Open VSX themes" })).toHaveAccessibleDescription("Closest matches");
+          expect(screen.queryByRole("button", { name: "More results" })).toBeNull();
+        }
+      }
+      watch.disconnect();
+      expect(gaps).toEqual([]);
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "drops the kept results that stop matching and says nothing matches only once the search settles",
+    async () => {
+      const user = userEvent.setup();
+      const { client } = fakeThemes();
+      const { client: ovsx, answerLast } = heldOpenVsx(byName);
+      mount(client, ovsx);
       const box = screen.getByRole("searchbox", { name: "Search Open VSX themes" });
       await user.type(box, "acme");
-      await screen.findByRole("button", { name: "Install Acme Night" }, { timeout: 2000 });
-      await user.type(box, "x");
+      await answerLast("acme");
+      expect(screen.getByRole("button", { name: "Install Acme Night" })).toBeVisible();
+      await user.tripleClick(box);
+      await user.keyboard("zzzzqqqq");
       expect(screen.queryByRole("button", { name: "Install Acme Night" })).toBeNull();
+      expect(screen.queryByText(/No theme extension matches/)).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent("Searching…");
+      await answerLast("zzzzqqqq");
+      expect(screen.getByRole("status")).toHaveTextContent("No theme extension matches “zzzzqqqq”.");
+      expect(screen.queryByText("Closest matches")).toBeNull();
+      expect(screen.queryByRole("list", { name: "Open VSX themes" })).toBeNull();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "hides More results while the answered query searches again",
+    async () => {
+      const user = userEvent.setup();
+      const { client } = fakeThemes();
+      const { client: ovsx, answerLast } = heldOpenVsx(byName);
+      mount(client, ovsx);
+      const box = screen.getByRole("searchbox", { name: "Search Open VSX themes" });
+      await user.type(box, "acme");
+      await answerLast("acme");
+      expect(screen.getByRole("button", { name: "More results" })).toBeVisible();
+      await user.type(box, "x");
+      await user.keyboard("{Backspace}");
+      expect(screen.getByRole("button", { name: "Install Acme Night" })).toBeVisible();
+      expect(screen.getByRole("list", { name: "Open VSX themes" })).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByRole("button", { name: "More results" })).toBeNull();
+      await answerLast("acme");
+      expect(screen.getByRole("button", { name: "More results" })).toBeVisible();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "moves focus to the search box when the answer drops the row that had it",
+    async () => {
+      const user = userEvent.setup();
+      const { client } = fakeThemes();
+      const { client: ovsx, answerLast } = heldOpenVsx((query) => ({ results: query === "cat" ? [CATPPUCCIN, EXT] : [], nextOffset: null, fallback: false }));
+      mount(client, ovsx);
+      const box = screen.getByRole("searchbox", { name: "Search Open VSX themes" });
+      await user.type(box, "cat");
+      await answerLast("cat");
+      await user.type(box, "p");
+      const install = screen.getByRole("button", { name: "Install Catppuccin for VSCode" });
+      act(() => install.focus());
+      expect(install).toHaveFocus();
+      await answerLast("catp");
+      expect(screen.queryByRole("button", { name: "Install Catppuccin for VSCode" })).toBeNull();
+      expect(box).toHaveFocus();
+    },
+    TIMEOUT,
+  );
+
+  it(
+    "loads more only for the query that settled, and appends the next page",
+    async () => {
+      const user = userEvent.setup();
+      const { client } = fakeThemes();
+      const { client: ovsx, asked, answerLast } = heldOpenVsx((_query, offset) => (offset === 0 ? { results: [EXT], nextOffset: 16, fallback: false } : { results: [CATPPUCCIN], nextOffset: null, fallback: false }));
+      mount(client, ovsx);
+      const box = screen.getByRole("searchbox", { name: "Search Open VSX themes" });
+      await user.type(box, "acme");
+      await answerLast("acme");
+      await user.click(screen.getByRole("button", { name: "More results" }));
+      expect(asked.at(-1)).toMatchObject({ query: "acme", offset: 16 });
+      await act(async () => asked.at(-1)!.answer());
+      expect(await screen.findByRole("button", { name: "Install Catppuccin for VSCode" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Install Acme Night" })).toBeVisible();
     },
     TIMEOUT,
   );

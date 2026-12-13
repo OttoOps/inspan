@@ -1499,7 +1499,14 @@ Themes with no pack show as before.
 
 - **Open VSX.** Type in the search box to search Open VSX through the service,
   as the [Open VSX routes](#http-routes) describe. Each result shows its id,
-  license and how many palettes it ships, with **Install**. Install saves
+  license and how many palettes it ships, with **Install**. While you type,
+  the last results stay on screen under **Searching…**, keeping only the
+  ones whose name, id or description is still within a few typos of the box,
+  until the new search answers. **No theme extension matches** shows only once a search
+  that found nothing has answered. When Open VSX finds nothing for a longer
+  query, such as a misspelled `catpu`, the service answers with its closest
+  matches, which the list labels **Closest matches**, with no **More
+  results**. Install saves
   nothing. An extension with one palette opens the **Preview** below. An
   extension with several lists them with a small preview of each: pointing at
   one, or moving focus to it, shows it on the whole page, and a click opens it

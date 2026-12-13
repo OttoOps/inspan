@@ -36,6 +36,7 @@
 .ti-wire .tp-wire { width: 112px; height: 72px; grid-template-rows: 12px 1fr; }
 .ti-search { width: 100%; }
 .ti-found, .ti-palettes { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ti-found-label { margin: 0; color: var(--fg-2); font-size: 12px; font-weight: 600; }
 .ti-ext {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
   padding: 6px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
