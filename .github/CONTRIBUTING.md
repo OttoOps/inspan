@@ -273,8 +273,16 @@ decides as if the label were absent, so the release pull request exemption, a
 `/ai-review skip` comment and the reviewer's verdict still apply, and the run
 log says why the label was ignored.
 
-The repository variable `AI_REVIEWER` picks the reviewer, `coderabbit` when it
-is unset. It is set to `heydeer`.
+The repository variable `AI_REVIEWER` picks one reviewer or a comma-separated
+fallback chain (for example `heydeer,coderabbit` or
+`heydeer,coderabbit,codex,copilot`), defaulting to `coderabbit` when unset.
+Any reviewer in the chain passing on the head commit passes `ai-review` as
+long as no reviewer in the chain rejected that commit. When every reviewer in
+the chain is verified as credit-limited or rate-limited on the head commit,
+the gate passes automatically for first-party same-repository pull requests
+whose description carries a `Reviewed with review-loop: <N> rounds with ...`
+line (`N >= 1`, outside fenced code blocks). External and fork pull requests
+never use this fallback.
 
 - `heydeer`: [HeyDeer](https://heydeer.ai/) reviews pull requests that are
   ready for review, and again after each push, up to five automatic reviews per
@@ -283,7 +291,8 @@ is unset. It is set to `heydeer`.
   forks unless a maintainer asks it to review. It posts findings as a review
   with inline comments and reports on its `HeyDeer Review` check run. The
   status passes when that check succeeds on the head commit and fails when it
-  fails; a skipped or cancelled review leaves it pending. It reads `AGENTS.md`
+  fails; a skipped or cancelled review leaves it pending unless it reports
+  credit or rate-limit exhaustion and a fallback applies. It reads `AGENTS.md`
   and `CLAUDE.md` from the pull request and `REVIEW.md` from `main`; its other
   settings are in the HeyDeer app.
 - `coderabbit`: [CodeRabbit](https://www.coderabbit.ai/) reviews pull requests
@@ -299,6 +308,9 @@ is unset. It is set to `heydeer`.
   comments with P0 and P1 findings and keeps a summary comment that records
   which commit it reviewed. The status passes once that review of the head
   commit has finished; comment `@codex review` to ask again.
+- `copilot`: [GitHub Copilot code review](https://docs.github.com/en/copilot/using-github-copilot/code-review/using-copilot-code-review)
+  posts its review as `copilot-pull-request-reviewer[bot]`. The status passes
+  once that review of the head commit is submitted.
 
 Switching reviewers also means turning automatic reviews on for the new one
 (`reviews.auto_review.enabled` in `.coderabbit.yaml`, Codex code review in the
@@ -307,9 +319,9 @@ Every reviewer's inline comments
 are review conversations, so resolve each one, with a fix or a reply, before
 merge.
 
-Changes to the CodeRabbit configuration and to `.github/`, which holds the CI
-workflows and `CODEOWNERS`, also need approval from a code owner listed in
-`.github/CODEOWNERS`.
+Changes to the CodeRabbit configuration, `.inspan.json`, `AGENTS.md`, and
+`.github/`, which holds the CI workflows and `CODEOWNERS`, also need approval
+from a code owner listed in `.github/CODEOWNERS`.
 
 Repository admins are bypass actors on the `main` ruleset and can merge
 without a passing `ai-review` status.

@@ -364,15 +364,21 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
     `review` gate below without waiting for another round.
   - When the repository's configured bot reviewer reports credit restrictions,
     quota exhaustion, or rate-limit throttling on the PR, do not loop retrying
-    commands:
-    - If the base branch requires `ai-review` (so the check stays pending or
-      failing and `wf.pr ready` would hold or reject the PR), send a `review`
-      gate (`wf.send({ kind: "gate", gate: "review", ... })`) quoting the
-      verified notice so a maintainer can apply `ai-review-skip` or merge on
-      the forge, and end the turn.
-    - Otherwise (when `ai-review` is not required on the base branch), note
-      the exact notice in a `note` and include it in your `wf.pr ready` `body`
-      so the orchestrator and `inspan-merger` can verify it.
+    the same reviewer:
+    - Wait for `ai-review gate` to settle first. When `ai-review` names a
+      fallback reviewer in the repository's `AI_REVIEWER` chain (such as
+      `try coderabbit (@coderabbitai review)`), post that fallback reviewer's
+      trigger comment once on the PR and wait for it.
+    - When `ai-review` passes via the workflow's `review-loop` provenance
+      fallback (or when `ai-review` is not required on the base branch), note
+      the exact throttle notice in a `note` and include it in your
+      `wf.pr ready` `body` so the orchestrator and `inspan-merger` can verify
+      it.
+    - Only if `ai-review` is required and still stays pending or failing after
+      fallback attempts, send a `review` gate
+      (`wf.send({ kind: "gate", gate: "review", ... })`) quoting the verified
+      notice so a maintainer can apply `ai-review-skip` or merge on the forge,
+      and end the turn.
   - Do not change code for a Minor, Trivial or nitpick finding. Reply in
     one line that it is advisory and not fixed, then resolve the thread.
     A finding with no severity counts as Minor unless it names data loss,
