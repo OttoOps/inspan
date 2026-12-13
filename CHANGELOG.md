@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.80.1](https://github.com/OttoOps/inspan/compare/v0.80.0...v0.80.1) - 2026-12-13
+
+### Fixed
+
+- *(web)* keep phone tabs on one row at 320 px
+
 ## [0.80.0](https://github.com/OttoOps/inspan/compare/v0.79.0...v0.80.0) - 2026-12-13
 
 ### Added
