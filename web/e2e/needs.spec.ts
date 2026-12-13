@@ -204,7 +204,13 @@ test("asks before sending a truncated answer tapped on a phone, and sends an unt
   await expect(c0.getByText(/^Sending/)).toHaveCount(0);
 
   await long.tap();
-  await c0.locator(".nc-age").tap();
+  const d = (await ask.boundingBox())!;
+  const age = (await c0.locator(".nc-age").boundingBox())!;
+  if (age.y + age.height <= d.y || age.y >= d.y + d.height) await c0.locator(".nc-age").tap();
+  else {
+    const tele = (await page.locator(".tele").boundingBox())!;
+    await page.touchscreen.tap(tele.x + 4, tele.y + tele.height / 2);
+  }
   await expect(ask).toBeHidden();
 
   await long.tap();

@@ -260,11 +260,13 @@
 
 @media (max-width: 479px) {
   .phone-tab > .ico { display: none; }
+  .phone-tab { gap: 4px; padding: 0 4px; }
+  .phone-tab .side-count { padding: 0 4px; }
 }
 @media (max-width: 359px) {
   .phone-bar { gap: 0; padding: 0 2px; }
-  .phone-tab { gap: 3px; padding: 0 4px; font-size: 12.5px; }
-  .phone-tab .side-count { padding: 0 4px; font-size: 10.5px; }
+  .phone-tab { gap: 2px; padding: 0 2px; font-size: 12px; }
+  .phone-tab .side-count { padding: 0 3px; font-size: 10.5px; }
 }
 
 @media (max-width: 720px) {
