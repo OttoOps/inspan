@@ -3143,6 +3143,7 @@ async fn gh_built_ins_run_when_gh_alias_list_fails() {
         &["issue", "artifact", "ls", "7"],
         &["pr", "", "list"],
         &["pr", "--help=false", "list"],
+        &["repo", "list", "--language", "", "acme"],
         &["help", "reference"],
         &["skills", "list"],
         &["a11y"],
@@ -3217,6 +3218,18 @@ async fn the_gh_link_refuses_to_print_your_token_in_an_agent_session() {
     let no_aliases = [with_aliases[0], with_aliases[1], ("GH_FAKE_NO_ALIASES", "1")];
     let (ok, out, err) = gh.run(&cli, &["tok"], &no_aliases).await;
     assert!(!ok && out.is_empty() && err.contains(REFUSES), "an alias with gh alias list unreadable: {out} {err}");
+    for args in [
+        &["", "auth", "token"][..],
+        &["repo", "", "list"],
+        &["repo", "--archived", "", "list"],
+        &["--source", "--source", "", "repo", "list"],
+    ] {
+        let (ok, out, err) = gh.run(&cli, args, &no_aliases).await;
+        assert!(
+            !ok && out.is_empty() && err.contains(REFUSES),
+            "an empty word before the command: {args:?} {out} {err}"
+        );
+    }
     let (ok, out, err) = gh.run(&cli, &["pr", "list"], &no_aliases).await;
     assert!(ok && out == "token=none args=pr list\n", "a built-in with gh alias list unreadable: {out} {err}");
     let (ok, out, err) = gh.run(&cli, &["auth", "status"], &env).await;
