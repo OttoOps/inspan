@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.86.0](https://github.com/OttoOps/inspan/compare/v0.85.2...v0.86.0) - 2026-12-13
+
+### Added
+
+- *(web)* surface waiting decisions in Dispatch
+
+### Fixed
+
+- *(web)* fold the cap note before the bar wraps
+- *(web)* keep shortcuts on the focused decision
+- *(web)* rearm early pane expiration timers
+- *(web)* fit decision rows in tablet layouts
+- *(web)* release a queue after an early wake
+- *(flow)* show a run member stalled on an open issue
+- *(github)* gate the gh fallback on gh 2.106.1
+- *(github)* find refused gh commands as cobra does
+- *(github)* refuse nested aliases when list fails
+
+### Other
+
+- *(web)* clarify board navigation and controls
+
 ## [0.85.2](https://github.com/OttoOps/inspan/compare/v0.85.1...v0.85.2) - 2026-12-13
 
 ### Other
