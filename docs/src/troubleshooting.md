@@ -225,6 +225,26 @@ a warning and moves on. The warning says what was still open at that moment:
   task may still have been running: blocking work such as a `git` or `gh`
   process from a flow scan, or a task busy with synchronous work.
 
+## The service's memory nears `MemoryHigh`
+
+The `Memory:` line of `systemctl --user status inspan` counts everything
+charged to the unit. That includes the page cache and directory entries that
+its `git` and `gh` processes fill as flow scans read your worktrees. The kernel
+frees that cache when the unit reaches `MemoryHigh`, so a reading near 1G
+after an hour or two is normal. The service's own memory is the `anon` line
+of the unit's `memory.stat`:
+
+```bash
+grep -E '^(anon|file|slab_reclaimable) ' \
+  "/sys/fs/cgroup$(systemctl --user show -p ControlGroup --value inspan.service)/memory.stat"
+```
+
+Only `anon` growing for hours points at the service itself. The `git` the
+service runs sets `core.fsmonitor` empty, so its reads start no
+`git fsmonitor--daemon`. Any such daemon that `systemctl --user status inspan`
+lists under the unit was started by an older release, and it stops when the
+service restarts.
+
 ## Still stuck
 
 Search the [issues](https://github.com/OttoOps/inspan/issues), and open one
