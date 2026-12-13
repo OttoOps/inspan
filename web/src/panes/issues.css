@@ -62,6 +62,7 @@
 .ix-hd-keys { color: var(--fg-2); font: 500 11.5px/16px var(--mono); overflow-wrap: anywhere; }
 .ix-hd-r { flex: none; max-width: 55%; text-align: right; }
 .ix-stall { color: var(--pause); font-weight: 600; }
+.ix-stall .mark { vertical-align: -2px; font-weight: inherit; }
 
 .ix-quiet, .ix-sub { background: var(--surface-receded); border-bottom: 1px solid var(--border); }
 .ix-quiet > button { color: var(--fg-2); }

@@ -435,14 +435,17 @@ describe("Issues in progress pane", () => {
     expect(within(r).getByRole("button", { name: "View the decision for catalog#48 in Needs you" })).toBeInTheDocument();
   });
 
-  it("moves focus to the group header when a live update folds the focused row away", async () => {
+  it("keeps a group open under the focused row until focus leaves the list", async () => {
     const gate = card({ ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/81 at d4db97c?" });
     const { emit } = await mount({ tree: [ticket(12)], cards: [gate] });
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
-    act(() => screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" }).focus());
+    const row = screen.getByRole("button", { name: "Inspect widgets#12: Ticket 12" });
+    act(() => row.focus());
     await emit(boardState({ rev: 2, tree: [ticket(12)], cards: [] }));
+    expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "true");
+    expect(row).toHaveFocus();
+    act(() => row.blur());
     expect(head("repo:acme/widgets")).toHaveAttribute("aria-expanded", "false");
-    expect(head("repo:acme/widgets")).toHaveFocus();
   });
 
   it("lets focus move to another row when the list re-renders mid-move", async () => {
