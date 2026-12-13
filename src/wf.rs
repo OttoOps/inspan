@@ -1225,6 +1225,7 @@ impl Wf {
                 bad_run: None,
                 failed_runs: 0,
                 busy_since: None,
+                busy_run: None,
                 settled_at: None,
                 restored_at: None,
                 base: Default::default(),
@@ -2336,8 +2337,14 @@ impl Wf {
         }
         if !busy {
             ln.busy_since = None;
-        } else if ln.busy_since.is_none() {
-            ln.busy_since = Some(now.clone());
+            ln.busy_run = None;
+        } else {
+            let run = th["activeRunId"].as_str().or(latest_run.as_deref()).map(String::from);
+            let new_run = matches!((&ln.busy_run, &run), (Some(was), Some(is)) if was != is);
+            if ln.busy_since.is_none() || new_run {
+                ln.busy_since = Some(now.clone());
+            }
+            ln.busy_run = run.or(ln.busy_run.take());
         }
         if ln.paused_at.is_some() {
             self.reach.hit(ReachPoint::PausedLinkSkipped);

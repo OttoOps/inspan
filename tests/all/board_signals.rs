@@ -108,3 +108,43 @@ async fn an_agents_own_report_carries_no_watch() {
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert!(cards[0].get("watch").is_none(), "{:?}", cards[0]);
 }
+
+#[tokio::test]
+async fn a_new_run_starts_a_new_busy_spell_and_leaves_the_old_stall_behind() {
+    let s = start(H::new()).await;
+    s.h.fake.put(thread(TICKET, "idle", T0));
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.fake.update(TICKET, json!({"status": "running", "latestRunId": "run-a", "updatedAt": at(1)}));
+    s.h.tick(1).await;
+    s.h.tick(482).await;
+    let t = ticket_entry(&s).await;
+    assert_eq!(t["busySince"], at(1), "{t}");
+    let cards = report_cards(&s).await;
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let stall = cards[0]["watch"]["since"].as_str().unwrap().to_string();
+    assert_eq!(stall, at(1));
+
+    s.h.fake.update(TICKET, json!({"latestRunId": "run-b", "updatedAt": at(483)}));
+    s.h.tick(483).await;
+    s.h.tick(484).await;
+    let t = ticket_entry(&s).await;
+    assert_eq!(t["busySince"], at(483), "{t}");
+    let spell = std::cmp::max(t["busySince"].as_str().unwrap(), t["upAt"].as_str().unwrap());
+    assert!(stall.as_str() < spell, "the old stall card still matches the spell from {spell}: {t}");
+}
+
+#[tokio::test]
+async fn a_queued_run_behind_the_active_one_keeps_the_busy_spell() {
+    let s = start(H::new()).await;
+    s.h.fake.put(thread(TICKET, "idle", T0));
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.fake.update(
+        TICKET,
+        json!({"status": "running", "activeRunId": "run-a", "latestRunId": "run-a", "updatedAt": at(1)}),
+    );
+    s.h.tick(1).await;
+    s.h.fake.update(TICKET, json!({"latestRunId": "run-b", "updatedAt": at(2)}));
+    s.h.tick(2).await;
+    let t = ticket_entry(&s).await;
+    assert_eq!(t["busySince"], at(1), "{t}");
+}
