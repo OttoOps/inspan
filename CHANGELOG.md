@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.82.1](https://github.com/OttoOps/inspan/compare/v0.82.0...v0.82.1) - 2026-12-13
+
+### Fixed
+
+- *(web)* count waiting children in watcher status
+
 ## [0.82.0](https://github.com/OttoOps/inspan/compare/v0.81.0...v0.82.0) - 2026-12-13
 
 ### Added
