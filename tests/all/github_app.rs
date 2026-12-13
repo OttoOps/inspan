@@ -3131,6 +3131,34 @@ fn the_gh_link_names_the_commands_it_refuses() {
 }
 
 #[tokio::test]
+async fn gh_built_ins_run_when_gh_alias_list_fails() {
+    let cli = Cli::new().await;
+    let gh = GhLink::new();
+    let no_aliases = [(THREAD, "thread-1"), ("GH_FAKE_NO_ALIASES", "1")];
+    let built_ins: &[&[&str]] = &[
+        &["rs", "list"],
+        &["help", "reference"],
+        &["skills", "list"],
+        &["a11y"],
+        &["accessibility"],
+        &["actions"],
+        &["credits"],
+        &["environment"],
+        &["exit-codes"],
+        &["formatting"],
+        &["mintty"],
+        &["telemetry"],
+        &["send-telemetry"],
+    ];
+    for args in built_ins {
+        let (ok, out, err) = gh.run(&cli, args, &no_aliases).await;
+        assert!(ok && out == format!("token=none args={}\n", args.join(" ")), "{args:?}: {out} {err}");
+    }
+    let (ok, out, err) = gh.run(&cli, &["stack"], &no_aliases).await;
+    assert!(!ok && out.is_empty() && err.contains("may be an alias"), "an official extension's stub: {out} {err}");
+}
+
+#[tokio::test]
 async fn the_gh_link_refuses_to_print_your_token_in_an_agent_session() {
     let cli = Cli::new().await;
     let gh = GhLink::new();
