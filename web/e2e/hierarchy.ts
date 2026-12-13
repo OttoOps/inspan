@@ -143,6 +143,12 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
       const exact = new Set(["--ochre", "--need", "--ochre-bg", "--ochre-bd", "--go", "--go-hover", "--need-fill"].map(resolve));
       probe.remove();
       const inBand = (c: string) => {
+        const k = /oklch\(([\d.]+%?) ([\d.]+) ([\d.]+)(?: \/ ([\d.]+%?))?\)/.exec(c);
+        if (k) {
+          const a = k[4] === undefined ? 1 : k[4].endsWith("%") ? parseFloat(k[4]) / 100 : Number(k[4]);
+          const h = Number(k[3]);
+          return a >= 0.3 && Number(k[2]) >= 0.06 && h >= 58 && h <= 95;
+        }
         const m = /rgba?\(([\d.]+),? ([\d.]+),? ([\d.]+)(?:,? \/? ?([\d.]+))?\)/.exec(c) ?? /color\(srgb ([\d.e-]+) ([\d.e-]+) ([\d.e-]+)(?: \/ ([\d.]+))?\)/.exec(c);
         if (!m) return false;
         const scale = c.startsWith("color(") ? 1 : 255;
@@ -173,10 +179,12 @@ export async function strayAmber(page: Page, allowed: string): Promise<Paint[]> 
         const hits: string[] = [];
         if (own && amber.has(s.color)) hits.push("color");
         if (amber.has(s.backgroundColor)) hits.push("background");
+        const painted = (v: string) => v.match(/(?:rgba?|color|oklch)\([^)]*\)/g) ?? [];
+        if (painted(s.backgroundImage).some((c) => amber.has(c))) hits.push("background-image");
         for (const d of ["top", "right", "bottom", "left"]) {
           if (parseFloat(s.getPropertyValue(`border-${d}-width`)) > 0 && s.getPropertyValue(`border-${d}-style`) !== "none" && amber.has(s.getPropertyValue(`border-${d}-color`))) hits.push(`border-${d}`);
         }
-        for (const c of exact) if (s.boxShadow.includes(c)) hits.push("shadow");
+        if (painted(s.boxShadow).some((c) => amber.has(c))) hits.push("shadow");
         if (!hits.length || el.closest(ok)) continue;
         out.push({ where: label(el), text: (el.textContent ?? "").trim().slice(0, 30), what: hits.join(",") });
       }
@@ -214,8 +222,9 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       const marks = [...row.querySelectorAll(".mark:is(.s-fail, .s-alert, .s-pause)")];
       const shape = marks.some((m) => { const ico = m.querySelector(".mark-ico"); return !!ico && seen(ico); });
       const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; });
-      if (shape && word) continue;
-      out.push({ where: label(row), text: (row.textContent ?? "").trim().slice(0, 40), what: `${shape ? "" : "no shape "}${word ? "" : "no word"}`.trim() });
+      const mute = marks.filter((m) => m.matches(".spill")).filter((m) => { const ico = m.querySelector(".mark-ico"); const w = m.querySelector(".mark-w"); return !!ico && seen(ico) && !(w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? "")); });
+      if (shape && word && !mute.length) continue;
+      out.push({ where: label(row), text: (row.textContent ?? "").trim().slice(0, 40), what: `${shape ? "" : "no shape "}${word && !mute.length ? "" : "no word"}`.trim() });
     }
     return out;
   });
@@ -229,7 +238,13 @@ export async function unequalAnswers(page: Page): Promise<string[]> {
         .filter((b) => b.getBoundingClientRect().width > 0)
         .map((b) => {
           const s = getComputedStyle(b);
-          return [s.fontSize, s.fontWeight, s.color, s.backgroundColor, s.borderTopColor, s.borderTopWidth, Math.round(b.getBoundingClientRect().height)].join(" ");
+          const text = [b, ...b.querySelectorAll<HTMLElement>("*")]
+            .filter((el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== ""))
+            .map((el) => {
+              const t = getComputedStyle(el);
+              return `${el.className}:${t.fontSize}/${t.fontWeight}/${t.fontStyle}/${t.color}/${t.textDecorationLine}`;
+            });
+          return [s.fontSize, s.fontWeight, s.color, s.backgroundColor, s.backgroundImage, s.borderTopColor, s.borderTopWidth, Math.round(b.getBoundingClientRect().height), ...text].join(" ");
         });
       if (new Set(looks).size > 1) out.push(`${tile.getAttribute("data-card")}: ${[...new Set(looks)].join(" | ")}`);
     }

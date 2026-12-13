@@ -294,7 +294,7 @@ function Worker({
       ) : (
         <span className="ix-wn">{name}</span>
       )}
-      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={false} onInspect={open} /> : null}
+      {chip && !same ? <PrLink chip={chip} t={t} owner={w.label ?? name} withState={chip.mark === "fail" || chip.mark === "alert"} onInspect={open} /> : null}
       {w.paused && canPause(w) ? <Mark state="pause" word="paused" pill /> : null}
       <PauseBtn x={w} label={w.label ?? name} ctx={ctx} />
     </span>
