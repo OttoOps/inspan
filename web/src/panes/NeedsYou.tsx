@@ -575,6 +575,7 @@ function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key
       className={card ? "nc-jump" : "nc-jump-gone"}
       data-fit-row=""
       data-jump-card={card?.id}
+      data-jump-key={slot.key}
       onClick={card ? () => jump(slot.key) : undefined}
       aria-disabled={card ? undefined : true}
       style={!card && height.current ? { minHeight: height.current } : undefined}
@@ -582,6 +583,15 @@ function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key
       {card ? <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
     </button>
   );
+}
+
+export function restoreJumpFocus(pane: HTMLElement, key: string): boolean {
+  if (document.activeElement !== document.body) return true;
+  const jump = [...pane.querySelectorAll<HTMLElement>("[data-jump-key]")].find((el) => el.dataset.jumpKey === key);
+  const tile = itemsOf(pane.querySelector(".nc-list")).find((el) => el.dataset.key === key);
+  const target = jump ?? tile?.querySelector<HTMLElement>("article.nc, .nc-gone") ?? pane.querySelector<HTMLElement>(".nc-all, .all-clear, .nc-none");
+  if (target) focusStop(target);
+  return !!target;
 }
 
 function useDecisionColumns(pane: { current: HTMLElement | null }, enabled: boolean) {
@@ -595,7 +605,12 @@ function useDecisionColumns(pane: { current: HTMLElement | null }, enabled: bool
       setColumns(tiles.filter((item) => item.offsetTop === tiles[0]?.offsetTop).length);
     };
     size();
-    const measure = () => flushSync(size);
+    const measure = () => {
+      const active = document.activeElement;
+      const key = active instanceof HTMLElement && el.contains(active) ? active.dataset.jumpKey : null;
+      flushSync(size);
+      if (key) restoreJumpFocus(el, key);
+    };
     const watch = new ResizeObserver(measure);
     watch.observe(el);
     const body = el.closest(".pane-body");
