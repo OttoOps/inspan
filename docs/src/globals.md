@@ -435,7 +435,9 @@ limit gets one nudge saying its limit has reset, which does not count toward
 left off: if it had already used its nudges, it escalates. The watcher also
 holds a child's escalation, and any queued nudge, while the thread it goes to
 is limited, and delivers it after the reset. A launched thread that has not
-joined yet gets its join nudge only once its instance's limit has reset. An escalation after nudged runs
+joined yet gets its join nudge only once its instance's limit has reset. A link whose open board card is
+[snoozed](board.md#snoozing-a-card) gets no nudge, escalation or report
+until the card wakes, and a nudge or escalation already queued for it waits. An escalation after nudged runs
 that each failed says how many runs failed in a row, in place of how long
 the thread sat idle.
 

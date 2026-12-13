@@ -8975,3 +8975,108 @@ async fn nudge_again_after_a_failed_run_waits_before_escalating_that_run_again()
     assert_eq!(h.tick(6).await, vec!["escalate widgets#41 to board"]);
     assert_eq!(cards(&h).remove(0)["escalation"]["failedRuns"], 3);
 }
+
+#[tokio::test]
+async fn a_snoozed_card_survives_a_restart_wakes_on_time_and_holds_its_nudges_until_then() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(TICKET, "send", json!({"kind": "report", "body": "Telemetry has 1 fetch so far"})).await;
+    let card = cards(&s.h)[0].clone();
+    let snooze =
+        json!({"until": at(180), "readyWhen": "telemetry has 5 fetches", "at": card["at"], "token": card["token"]});
+    let r = s.post("/api/cards/a1/snooze", snooze, Some(&s.csrf()), Some(&s.base)).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.json::<Value>().await.unwrap()["snoozedUntil"], at(180));
+    let s = s.restart().await;
+    let card = cards(&s.h)[0].clone();
+    assert_eq!(
+        (card["snoozedUntil"].as_str(), card["readyWhen"].as_str()),
+        (Some(at(180).as_str()), Some("telemetry has 5 fetches"))
+    );
+    for minutes in [45, 90, 135, 179] {
+        assert_eq!(s.h.tick(minutes).await, Vec::<String>::new(), "at {minutes} min");
+    }
+    assert!(sent_to(&s.h, TICKET).is_empty());
+    assert!(cards(&s.h).iter().all(|c| c["kind"] != "escalate"));
+    let actions = s.h.tick(180).await;
+    assert_eq!(actions, ["woke snoozed card a1", "nudge widgets#41 (1/2)"]);
+    let card = cards(&s.h)[0].clone();
+    assert_eq!((card["id"].as_str(), card.get("snoozedUntil"), card.get("readyWhen")), (Some("a1"), None, None));
+}
+
+#[tokio::test]
+async fn a_card_wakes_early_on_request_and_refuses_a_stale_or_past_snooze() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
+    let token = cards(&s.h)[0]["token"].clone();
+    let csrf = s.csrf();
+    for (path, body, status) in [
+        ("a1/snooze", json!({"token": token, "until": at(-1)}), 400),
+        ("a1/snooze", json!({"token": token, "until": "tomorrow"}), 400),
+        ("a1/snooze", json!({"token": token, "until": at(60), "extra": true}), 400),
+        ("a1/snooze", json!({"until": at(60)}), 400),
+        ("a1/snooze", json!({"token": "999", "until": at(60)}), 404),
+        ("z9/snooze", json!({"token": token, "until": at(60)}), 404),
+        ("a1/wake", json!({}), 400),
+        ("a1/wake", json!({"token": "999"}), 404),
+    ] {
+        let r = s.post(&format!("/api/cards/{path}"), body.clone(), Some(&csrf), None).await;
+        assert_eq!(r.status(), status, "{path} {body}");
+    }
+    assert!(cards(&s.h)[0].get("snoozedUntil").is_none());
+    let late = json!({"token": token, "until": "2026-11-17T13:00:00.250Z"});
+    let r = s.post("/api/cards/a1/snooze", late, Some(&csrf), None).await;
+    assert_eq!(r.json::<Value>().await.unwrap()["snoozedUntil"], "2026-11-17T13:00:01Z");
+    let r = s.post("/api/cards/a1/wake", json!({"token": token}), Some(&csrf), None).await;
+    assert_eq!(r.json::<Value>().await.unwrap(), json!({"card": "a1", "woke": true}));
+    assert!(cards(&s.h)[0].get("snoozedUntil").is_none());
+    let r = s.post("/api/cards/a1/wake", json!({"token": token}), Some(&csrf), None).await;
+    assert_eq!(r.json::<Value>().await.unwrap()["woke"], false);
+    let snooze = json!({"token": token, "until": at(60)});
+    assert_eq!(s.post("/api/cards/a1/snooze", snooze, Some(&csrf), None).await.status(), 200);
+    assert_eq!(s.post("/api/cards/a1/answer", json!({"text": "merge"}), Some(&csrf), None).await.status(), 200);
+    let done = s.h.app.wf.cards_with(true).unwrap();
+    assert!(done.iter().all(|c| c.snoozed_until.is_none()), "{done:?}");
+}
+
+#[tokio::test]
+async fn queued_watcher_wakes_about_a_snoozed_worker_wait_until_its_card_wakes() {
+    let s = start(H::new()).await;
+    join_board(&s.h, TICKET, "widgets#41").await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/1", "role": "worker"})).await;
+    let blocker = "**ACTION NEEDED:** sign in to GitHub, then reply \"retry\", here: `gh auth login`";
+    let id =
+        s.h.wf(WORKER, "send", json!({"kind": "blocker", "body": blocker})).await["card"].as_str().unwrap().to_string();
+    let token = cards(&s.h).into_iter().find(|c| c["id"] == id).unwrap()["token"].clone();
+    let snooze = json!({"token": token, "until": at(180)});
+    assert_eq!(s.post(&format!("/api/cards/{id}/snooze"), snooze, Some(&s.csrf()), None).await.status(), 200);
+    let escalation = |about: &str, handle: &str| {
+        format!(
+            "[inspan escalate from=watcher msg={handle}]\n{about} has sat idle for 90 min through 2 nudges, with no \
+             gate open. Look at it (t3.t3_thread_read), then wf.reply, relaunch it, or {}. Its thread: {about}",
+            inspan::store::close_call(about)
+        )
+    };
+    let store = &s.h.app.store;
+    store.outbox_push(WORKER, "[inspan nudge from=watcher msg=m90]\nIdle 45 min.", "m90", &at(0)).unwrap();
+    store.outbox_push(TICKET, &escalation(WORKER, "m91"), "m91", &at(0)).unwrap();
+    store.outbox_push(TICKET, &escalation("mcp:other", "m92"), "m92", &at(0)).unwrap();
+    let texts = |who: &str| -> Vec<String> {
+        sent_to(&s.h, who).iter().map(|m| m["message"].as_str().unwrap().to_string()).collect()
+    };
+    s.h.tick(10).await;
+    assert!(texts(WORKER).iter().all(|m| !m.contains("msg=m90")), "{:?}", texts(WORKER));
+    let ticket = texts(TICKET);
+    assert!(ticket.len() == 1 && ticket[0].contains("msg=m92") && !ticket[0].contains("msg=m91"), "{ticket:?}");
+    s.h.fake.put(thread(TICKET, "running", &at(59)));
+    store.outbox_push(TICKET, "[inspan reply from=board msg=m93]\nFresh.", "m93", &at(59)).unwrap();
+    s.h.tick(60).await;
+    assert_eq!(texts(TICKET).len(), 1, "{:?}", texts(TICKET));
+    s.h.fake.put(thread(TICKET, "idle", &at(170)));
+    let actions = s.h.tick(180).await;
+    assert!(actions.contains(&format!("woke snoozed card {id}")), "{actions:?}");
+    assert!(texts(WORKER).iter().any(|m| m.contains("msg=m90")), "{:?}", texts(WORKER));
+    let ticket = texts(TICKET).join("\n");
+    assert!(ticket.contains("msg=m91") && ticket.contains("msg=m93"), "{ticket}");
+}

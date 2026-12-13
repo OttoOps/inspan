@@ -1031,6 +1031,48 @@ async fn dismiss(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> 
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SnoozeBody {
+    until: String,
+    #[serde(default)]
+    ready_when: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
+    token: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WakeBody {
+    #[serde(default)]
+    at: Option<String>,
+    token: String,
+}
+
+async fn snooze(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let b: SnoozeBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let want = CardRef { at: b.at.as_deref(), token: Some(&b.token) };
+    match web.app.wf.snooze_at(&id, &b.until, b.ready_when.as_deref(), &want).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+async fn wake(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let b: WakeBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.wf.wake_at(&id, &CardRef { at: b.at.as_deref(), token: Some(&b.token) }).await {
+        Ok(v) => json_ok(StatusCode::OK, v),
+        Err(e) => failed(&web.app, e),
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum LaunchItem {
     Ref(String),
@@ -2065,6 +2107,8 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/cards/{id}/answer", post(answer))
         .route("/api/cards/{id}/discuss", post(discuss))
         .route("/api/cards/{id}/dismiss", post(dismiss))
+        .route("/api/cards/{id}/snooze", post(snooze))
+        .route("/api/cards/{id}/wake", post(wake))
         .route("/api/launch", post(launch))
         .route("/api/launch/{id}", get(launch_status))
         .route("/api/ask", post(ask))

@@ -51,6 +51,7 @@ pub const CARD_KINDS: &[&str] = &["gate", "blocker", "report", "escalate"];
 const FEED_KINDS: &[&str] = &["note", "event"];
 const DONE_SHOWN: usize = 20;
 const FEED_MAX: usize = 200;
+const READY_WHEN_MAX: usize = 500;
 const ASKS_SHOWN: usize = 8;
 const SETTLED_SHOWN: usize = 200;
 const MAX_OPTIONS: usize = 8;
@@ -881,6 +882,10 @@ pub struct Card {
     pub cause: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<CardWatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_when: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -2680,6 +2685,7 @@ impl Wf {
     }
 
     pub fn cards_with(&self, all: bool) -> Result<Vec<Card>> {
+        let now = self.clock.now();
         Ok(self
             .store
             .waiting_data(BOARD, all)?
@@ -2693,6 +2699,9 @@ impl Wf {
                 let s = |k: &str| d[k].as_str().map(String::from);
                 let offer: Option<Offer> = serde_json::from_value(d["move"].clone()).ok().flatten();
                 let pr: Option<CardPr> = serde_json::from_value(d["pr"].clone()).ok().flatten();
+                let snoozed_until =
+                    s("snoozedUntil").filter(|u| resolved.is_none() && parse_ts(u).is_some_and(|t| t > now));
+                let ready_when = snoozed_until.as_ref().and(s("readyWhen"));
                 Card {
                     id: w.id,
                     kind: s("kind").unwrap_or_else(|| "item".into()),
@@ -2730,6 +2739,8 @@ impl Wf {
                     ask: s("ask"),
                     cause: s("cause"),
                     watch: serde_json::from_value(d["watch"].clone()).ok().flatten(),
+                    snoozed_until,
+                    ready_when,
                 }
             })
             .map(|c| self.live_escalation(self.live_link(c)))
@@ -3231,6 +3242,8 @@ impl Wf {
         if let Some(o) = data.as_object_mut() {
             o.remove("reply");
             o.remove("moves");
+            o.remove("snoozedUntil");
+            o.remove("readyWhen");
         }
         let mut asked = data["asked"].as_array().cloned().unwrap_or_default();
         if asked.len() >= MAX_ASKS {
@@ -3350,6 +3363,73 @@ impl Wf {
         self.release_relayed(&card)?;
         self.changed();
         Ok(json!({"card": id, "dismissed": true}))
+    }
+
+    pub async fn snooze_at(
+        &self,
+        id: &str,
+        until: &str,
+        ready_when: Option<&str>,
+        want: &CardRef<'_>,
+    ) -> Result<Value> {
+        let wake = parse_ts(until.trim()).ok_or_else(|| {
+            anyhow!("snooze until {until:?} is not a time; send an ISO 8601 time such as 2026-11-17T17:05:00Z")
+        })?;
+        let until = match wake.subsec_nanosecond() {
+            0 => iso(wake),
+            _ => iso(wake.checked_add(jiff::SignedDuration::from_secs(1))?),
+        };
+        let ready_when = ready_when.map(str::trim).filter(|r| !r.is_empty());
+        if ready_when.is_some_and(|r| r.chars().count() > READY_WHEN_MAX) {
+            bail!("readyWhen is longer than {READY_WHEN_MAX} characters");
+        }
+        let _g = self.lock.lock().await;
+        let card =
+            self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        same_card(&card, id, want)?;
+        if wake <= self.clock.now() {
+            bail!("snooze until {} has already passed; send a later time", iso(wake));
+        }
+        if !self.card_snooze(card.seq, Some((&until, ready_when)))? {
+            bail!("no open board card {id:?}");
+        }
+        self.changed();
+        Ok(json!({"card": id, "snoozedUntil": until, "readyWhen": ready_when}))
+    }
+
+    pub async fn wake_at(&self, id: &str, want: &CardRef<'_>) -> Result<Value> {
+        let _g = self.lock.lock().await;
+        let card =
+            self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        same_card(&card, id, want)?;
+        let woke = card.snoozed_until.is_some() && self.card_snooze(card.seq, None)?;
+        if woke {
+            self.changed();
+        }
+        Ok(json!({"card": id, "woke": woke}))
+    }
+
+    pub(crate) fn card_snooze(&self, seq: i64, snooze: Option<(&str, Option<&str>)>) -> Result<bool> {
+        self.store.waiting_snooze(BOARD, seq, snooze)
+    }
+
+    pub(crate) fn wake_due_cards(&self, actions: &mut Vec<String>) -> Result<()> {
+        for id in self.store.waiting_wake_due(BOARD, &self.now())? {
+            actions.push(format!("woke snoozed card {id}"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn snoozed_links(&self) -> Result<HashSet<String>> {
+        Ok(self
+            .cards()?
+            .into_iter()
+            .filter(|c| c.snoozed_until.is_some())
+            .filter_map(|c| match c.worker {
+                Some(w) => Some(w.thread),
+                None => c.ticket,
+            })
+            .collect())
     }
 
     pub fn feed(&self, limit: usize) -> Result<Vec<Value>> {
