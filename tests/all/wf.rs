@@ -826,6 +826,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         project: None,
         paused_at: None,
         busy_since: None,
+        busy_run: None,
         identity: Default::default(),
         brief: None,
         pr: None,

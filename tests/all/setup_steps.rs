@@ -545,6 +545,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             project: None,
             paused_at: None,
             busy_since: None,
+            busy_run: None,
             identity: Default::default(),
             brief: None,
             pr: None,

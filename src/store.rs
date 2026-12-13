@@ -253,6 +253,8 @@ pub struct Link {
     pub paused_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub busy_since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy_run: Option<String>,
     #[serde(flatten)]
     pub identity: Identity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2224,6 +2226,7 @@ impl Store {
                 bad_run: None,
                 failed_runs: 0,
                 busy_since: None,
+                busy_run: None,
                 settled_at: None,
                 ..ln
             };
@@ -4031,6 +4034,7 @@ mod tests {
             project: None,
             paused_at: None,
             busy_since: None,
+            busy_run: None,
             identity: Identity::default(),
             brief: None,
             pr: None,
