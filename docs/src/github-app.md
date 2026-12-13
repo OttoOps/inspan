@@ -720,11 +720,8 @@ gh auth refresh --hostname github.com --scopes workflow
 ```
 
 A passing `ai-review` status does not yet prove that the gate passed or
-that an independent review ran. These paths stay open:
+that an independent review ran. This path stays open:
 
-- The `ai-review` gate passes a pull request that carries the
-  `ai-review-skip` label, and the App's Issues and Pull requests write
-  permissions let it add labels.
 - The App can still push changes to `.github/scripts/`. No workflow that
   runs on a pull request runs those scripts with Statuses write, but
   `mutants-nightly` does when someone dispatches it on a branch, so a
@@ -732,6 +729,12 @@ that an independent review ran. These paths stay open:
   App's Actions permission is read only, so only a person can dispatch it:
   do so only on a branch you trust, as the
   [contribution guide](contributing.md) says.
+
+The App can add the `ai-review-skip` label, but the gate ignores a label that
+a bot or GitHub App added last, so the label passes the gate only for a
+maintainer, as the
+[contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md#ai-review)
+describes.
 
 ## Review threads
 

@@ -265,6 +265,14 @@ before they merged. When the reviewer is unavailable, a maintainer adds the
 `ai-review-skip` label to pass the check, or, on a pull request from a fork,
 comments `/ai-review skip`.
 
+The `ai-review-skip` label counts only when the person who added it last has
+write, maintain or admin permission on the repository and added it
+themselves. A label added by a bot or GitHub App, through a GitHub App acting
+for a person, or by anyone without write permission is ignored: the gate then
+decides as if the label were absent, so the release pull request exemption, a
+`/ai-review skip` comment and the reviewer's verdict still apply, and the run
+log says why the label was ignored.
+
 The repository variable `AI_REVIEWER` picks the reviewer, `coderabbit` when it
 is unset. It is set to `heydeer`.
 
