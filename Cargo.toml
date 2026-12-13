@@ -25,13 +25,14 @@ test-faults = ["rusqlite/hooks"]
 
 [dependencies]
 anyhow = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio", "ws"] }
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
 fancy-regex = "0.21"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
+http-body = "1"
 jiff = "1.0"
 libm = "0.2"
 oxc_allocator = "=0.146.0"

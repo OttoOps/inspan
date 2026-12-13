@@ -892,11 +892,11 @@ fn spawn_release_checks(app: Arc<App>, state_dir: PathBuf) {
 }
 
 async fn shutdown_signal() {
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {},
-        _ = os_shutdown() => {},
-    }
-    tracing::info!("shutting down");
+    let signal = tokio::select! {
+        _ = tokio::signal::ctrl_c() => "interrupt",
+        _ = os_shutdown() => "terminate",
+    };
+    tracing::info!(signal, "shutdown: signal received");
 }
 
 async fn run_config(cmd: ConfigCmd) -> Result<ExitCode> {
@@ -1571,8 +1571,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             if !no_watcher {
                 watcher::spawn(app.clone());
             }
-            server::serve(app.clone(), listener, shutdown_signal()).await?;
-            app.upstreams.shutdown().await;
+            server::run(app, listener, shutdown_signal(), server::Grace::default()).await?;
         }
         Cmd::Stdio { state, watcher: with_watcher } => {
             init_logging(None)?;
@@ -1920,10 +1919,27 @@ async fn run_github_app(cmd: GithubAppCmd) -> Result<ExitCode> {
     }
 }
 
+const RUNTIME_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn finish_runtime(rt: tokio::runtime::Runtime, grace: std::time::Duration) {
+    let started = std::time::Instant::now();
+    rt.shutdown_timeout(grace);
+    let took = started.elapsed();
+    if took >= grace {
+        let ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
+        tracing::warn!(ms, "shutdown: the runtime stop reached its deadline; some tasks may still be running");
+    }
+}
+
 fn main() -> ExitCode {
     platform::adopt_legacy_env();
     match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
-        Ok(rt) => rt.block_on(cli_main()),
+        Ok(rt) => {
+            let code = rt.block_on(cli_main());
+            finish_runtime(rt, RUNTIME_GRACE);
+            tracing::info!("shutdown: done");
+            code
+        }
         Err(e) => {
             eprintln!("{}: cannot start the async runtime: {e}", platform::invoked_name());
             ExitCode::FAILURE
@@ -1966,5 +1982,24 @@ async fn cli_main() -> ExitCode {
             eprintln!("{name}: {e:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn finishing_the_runtime_does_not_wait_out_blocking_work() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let (started, running) = std::sync::mpsc::channel();
+        rt.spawn_blocking(move || {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(60));
+        });
+        running.recv().unwrap();
+        let at = Instant::now();
+        super::finish_runtime(rt, Duration::from_millis(200));
+        assert!(at.elapsed() < Duration::from_secs(5), "took {:?}", at.elapsed());
     }
 }

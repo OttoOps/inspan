@@ -52,6 +52,7 @@ mod sandbox;
 mod settings;
 mod setup;
 mod setup_steps;
+mod shutdown;
 mod skills_install;
 mod slots;
 mod standalone_prs;

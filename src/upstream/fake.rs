@@ -23,6 +23,7 @@ pub struct FakeUpstream {
     changed: AtomicBool,
     delay: Mutex<Duration>,
     shutdowns: AtomicUsize,
+    shutdown_delay: Mutex<Duration>,
     secrets: Mutex<Vec<super::Secret>>,
     exited: AtomicBool,
     list_delay: Mutex<Duration>,
@@ -40,6 +41,7 @@ impl FakeUpstream {
             changed: AtomicBool::new(false),
             delay: Mutex::new(Duration::ZERO),
             shutdowns: AtomicUsize::new(0),
+            shutdown_delay: Mutex::new(Duration::ZERO),
             secrets: Mutex::new(Vec::new()),
             exited: AtomicBool::new(false),
             list_delay: Mutex::new(Duration::ZERO),
@@ -62,6 +64,10 @@ impl FakeUpstream {
 
     pub fn set_delay(&self, d: Duration) {
         *self.delay.lock().unwrap() = d;
+    }
+
+    pub fn set_shutdown_delay(&self, d: Duration) {
+        *self.shutdown_delay.lock().unwrap() = d;
     }
 
     pub fn set_exited(&self, exited: bool) {
@@ -154,6 +160,10 @@ impl Upstream for FakeUpstream {
     fn shutdown(&self) -> BoxFut<'_, ()> {
         Box::pin(async move {
             self.shutdowns.fetch_add(1, Ordering::SeqCst);
+            let delay = *self.shutdown_delay.lock().unwrap();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
         })
     }
 }

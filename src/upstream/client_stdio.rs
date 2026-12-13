@@ -452,9 +452,17 @@ async fn drain_stderr(stderr: ChildStderr, wire: Arc<Wire>) {
     }
 }
 
+struct KillTree(ProcessTree);
+
+impl Drop for KillTree {
+    fn drop(&mut self) {
+        self.0.kill();
+    }
+}
+
 async fn watch_child(
     mut child: Child,
-    tree: ProcessTree,
+    tree: KillTree,
     wire: Arc<Wire>,
     mut kill: oneshot::Receiver<()>,
     stdout: oneshot::Receiver<()>,
@@ -463,12 +471,12 @@ async fn watch_child(
     let status = tokio::select! {
         s = child.wait() => s,
         _ = &mut kill => {
-            tree.kill();
+            tree.0.kill();
             let _ = child.start_kill();
             child.wait().await
         }
     };
-    tree.kill();
+    drop(tree);
     wire.close_stdin();
     let _ = tokio::time::timeout(STDERR_DRAIN, async {
         let _ = stdout.await;
@@ -539,9 +547,9 @@ impl StdioClient {
         let mut child = cmd.spawn().map_err(|e| {
             UpstreamError::Unavailable(spec.redact(format!("{}: cannot start {}: {e}", spec.name, command.display())))
         })?;
-        let tree = ProcessTree::start(&child).map_err(|e| {
+        let tree = KillTree(ProcessTree::start(&child).map_err(|e| {
             UpstreamError::Unavailable(spec.redact(format!("{}: cannot start {}: {e}", spec.name, command.display())))
-        })?;
+        })?);
         let pid = child.id();
         let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

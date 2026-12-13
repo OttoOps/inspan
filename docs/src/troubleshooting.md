@@ -186,6 +186,45 @@ owns it, so it left the service running. Stop that process, pass the service's
 port with `--port` (or `INSPAN_PORT`), or restart the service with the command the
 message names.
 
+## The service is slow to stop
+
+`inspan serve` logs each step of its shutdown, so the log shows where a slow
+stop spent its time:
+
+| Log line | Step |
+| --- | --- |
+| `shutdown: signal received` | The service got its stop signal. |
+| `shutting down` | It refuses new tool calls from here on. |
+| `still serving the board until the tool calls in flight finish` | Tool calls were running when the signal came. |
+| `shutdown: tool calls drained` | Those calls finished. |
+| `shutdown: closing HTTP connections` | Board streams end and open connections get 20 seconds to close. |
+| `shutdown: HTTP server closed` | Every connection closed. |
+| `shutdown: upstream shutdown finished` | The service finished its shutdown steps for one MCP server, named by `upstream`. These steps are best effort: an HTTP server that ignored the session close, or a process that outlived its kill, still counts as finished. |
+| `shutdown: upstreams finished` | It finished them for every MCP server that was connected when this step began. A server still starting then is not counted. |
+| `shutdown: done` | The process exits. |
+
+Each step has a deadline, so a stuck step never holds the service until
+systemd kills it. Tool calls get 40 seconds. Connections then get 20 seconds,
+and MCP servers get what remains of those 20 seconds, but at least 5 seconds.
+The runtime gets 5 seconds after that. When a deadline passes, the service logs
+a warning and moves on. The warning says what was still open at that moment:
+
+- `shutdown: tool calls still running at the drain deadline` gives the number
+  of calls still running. They can still finish while the service closes
+  connections and MCP servers. Any call still running when the service stops
+  its runtime is dropped.
+- `shutdown: HTTP connections still open at the close deadline` lists the
+  `requests` still being handled, as method and route, such as
+  `POST /mcp` or `POST /api/pending/{label}/retry`. An empty list means no
+  handler was still running: a client either never finished sending its
+  request or stopped reading its response.
+- `shutdown: upstreams still closing at the deadline` names the MCP servers
+  left closing.
+- `shutdown: the runtime stop reached its deadline` means stopping the
+  remaining tasks took the full 5 seconds, with `ms` the time it took. Some
+  task may still have been running: blocking work such as a `git` or `gh`
+  process from a flow scan, or a task busy with synchronous work.
+
 ## Still stuck
 
 Search the [issues](https://github.com/OttoOps/inspan/issues), and open one
