@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icons";
 import { PaneNavContext, useRegisterReveal } from "./nav";
-import type { PaneSpec } from "./registry";
+import { countUrgency, type PaneSpec } from "./registry";
 import { usePaneNews } from "../panes/paneNews";
 
 function PhoneTab({
@@ -37,7 +37,7 @@ function PhoneTab({
       <Icon name={spec.icon} />
       <span className="phone-tab-label">{spec.short ?? spec.title}</span>
       {shown && shown !== "0" ? (
-        <span className="side-count num" data-urgency={summary.urgency ?? undefined}>
+        <span className="side-count num" data-urgency={countUrgency(summary, spec.quietCount)}>
           {shown}
         </span>
       ) : null}

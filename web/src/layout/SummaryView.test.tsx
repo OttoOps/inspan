@@ -19,6 +19,16 @@ describe("SummaryView", () => {
     expect(quiet.container.querySelector(".pane-summary-text")).toHaveTextContent(/^1 to investigate$/);
   });
 
+  it("leaves a quiet count neutral for a gate, and red for a blocker", () => {
+    const gate = render(<SummaryView summary={{ count: 4, text: "2 need you", urgency: "gate" }} quietCount />);
+    expect(gate.container.querySelector(".pane-count")).not.toHaveAttribute("data-urgency");
+    expect(gate.container.querySelector(".pane-signal")).toHaveClass("is-gate");
+    const blocker = render(<SummaryView summary={{ count: 4, text: "1 failed", urgency: "blocker" }} quietCount />);
+    expect(blocker.container.querySelector(".pane-count")).toHaveAttribute("data-urgency", "blocker");
+    const needs = render(<SummaryView summary={{ count: 2, text: "Waiting", urgency: "gate" }} />);
+    expect(needs.container.querySelector(".pane-count")).toHaveAttribute("data-urgency", "gate");
+  });
+
   it("keeps words that say more than the count", () => {
     const { container } = render(<SummaryView summary={{ count: 0, text: "None open", urgency: null }} />);
     expect(container.querySelector(".pane-summary")).toHaveTextContent(/^0None open$/);

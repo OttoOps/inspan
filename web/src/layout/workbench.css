@@ -104,15 +104,15 @@
 .pane-signal {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0;
   padding: 2px 8px;
-  border: 1px solid; border-radius: var(--r-sm);
+  border-radius: var(--r-sm);
   font: 700 11px/1.4 var(--mono); letter-spacing: 0.02em; text-transform: uppercase;
   white-space: nowrap;
 }
 .pane-signal-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane-signal .ico { flex: none; }
-.pane-signal.is-gate { color: var(--need); background: var(--ochre-bg); border-color: var(--ochre-bd); }
-.pane-signal.is-blocker { color: var(--fail); background: var(--red-bg); border-color: var(--red-bd); }
-.pane-signal.is-clear { color: var(--done); background: var(--emerald-bg); border-color: var(--emerald-bd); }
+.pane-signal.is-gate { color: var(--need); background: var(--ochre-bg); }
+.pane-signal.is-blocker { color: var(--fail); background: var(--red-bg); }
+.pane-signal.is-clear { padding: 2px 0; color: var(--done); }
 
 .pane-slot { flex: 1 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
 .pane-bar:has(> .pane-slot:not(:empty)) .pane-title { flex-shrink: 0; }

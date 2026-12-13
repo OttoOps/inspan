@@ -38,14 +38,13 @@
 
 .ix-list {
   flex: 0 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  border: 1px solid var(--border); border-radius: var(--r-md);
   overflow: auto; overscroll-behavior: contain;
 }
 .ix-list > .ix-group { flex: none; }
 .ix-group { background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .ix-group:last-child { border-bottom: 0; }
 .ix-group[data-kind="ad_hoc"] { background: var(--surface-receded); }
-.ix-group > [role="list"] { background: var(--surface); border-top: 1px solid var(--border); }
+.ix-group > [role="list"] { background: var(--surface); }
 
 .ix-hd, .ix-quiet > button {
   display: flex; align-items: baseline; gap: 4px 8px;
@@ -139,11 +138,12 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ix-pr .mark.spill { height: auto; min-height: 18px; }
 .ix-pr .mark-w { overflow-wrap: anywhere; }
 .ix-pr:hover .mark-w { text-decoration: underline; }
+.ix-row .mark.spill:not(.s-need, .s-fail, .s-alert, .s-pause) { padding: 0; border-color: transparent; background: none; }
 
 .ix-side { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; min-width: 0; }
 .ix-step {
   display: inline-flex; align-items: center; height: 18px; padding: 0 8px;
-  border: 1px solid var(--blue-bd); border-radius: 9px; background: var(--blue-bg);
+  border-radius: 9px; background: var(--blue-bg);
   color: var(--blue-text); font: 700 11px/16px var(--mono); letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap;
 }
 .ix-holds {
@@ -176,7 +176,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
   color: var(--fg-2); font-size: 12.5px; line-height: 18px;
 }
 .ix-chip { flex: none; padding: 0 5px; border-radius: var(--r-sm); background: var(--code-bg); color: var(--fg-2); font: 500 11px/16px var(--mono); white-space: nowrap; }
-.ix-watch { background: linear-gradient(var(--blue-bg), var(--blue-bg)), var(--surface); box-shadow: inset 0 0 0 1px var(--blue-bd); color: var(--blue-text); }
+.ix-watch { background: linear-gradient(var(--blue-bg), var(--blue-bg)), var(--surface); color: var(--blue-text); }
 .ix-needs { color: var(--need); text-decoration-color: currentColor; }
 .ix-needs[data-tone="fail"] { color: var(--fail); }
 .ix-needs[data-tone="report"] { color: var(--accent); }

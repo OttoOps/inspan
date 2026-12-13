@@ -26,9 +26,14 @@ export interface PaneSpec {
   constraints: PaneConstraints;
   Body: ComponentType;
   useSummary: () => PaneSummary;
+  quietCount?: boolean;
   Tools?: ComponentType;
   useShown?: () => boolean;
   useHold?: () => boolean;
+}
+
+export function countUrgency(summary: PaneSummary, quiet = false): Urgency | undefined {
+  return quiet && summary.urgency === "gate" ? undefined : (summary.urgency ?? undefined);
 }
 
 export const PANE_BAR = 40;

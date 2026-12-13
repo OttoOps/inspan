@@ -1,7 +1,7 @@
 import type { DockviewPanelApi } from "dockview-react";
 import { useEffect, useLayoutEffect, useRef, type UIEvent } from "react";
 import { Icon, type IconName } from "./icons";
-import type { PaneSpec, PaneSummary, Urgency } from "./registry";
+import { countUrgency, type PaneSpec, type PaneSummary, type Urgency } from "./registry";
 import { useWorkbench, useWorkbenchValue } from "./context";
 import { FOCUS_PANE, useTriageFocus } from "./triageFocus";
 import "dockview-react/dist/styles/dockview.css";
@@ -11,13 +11,13 @@ const MIN_TRACKED_HEIGHT = 24;
 
 const SIGNAL: Record<Urgency, IconName> = { blocker: "blocker", gate: "gate", clear: "clear" };
 
-export function SummaryView({ summary: given, folded = false }: { summary: PaneSummary; folded?: boolean }) {
+export function SummaryView({ summary: given, folded = false, quietCount = false }: { summary: PaneSummary; folded?: boolean; quietCount?: boolean }) {
   const text = folded && given.folded ? [given.text, given.folded].filter(Boolean).join(" · ") : given.text;
   const summary = { ...given, text };
   return (
     <p className="pane-summary">
       {summary.count !== null ? (
-        <span className="pane-count num" data-urgency={summary.urgency ?? undefined}>
+        <span className="pane-count num" data-urgency={countUrgency(summary, quietCount)}>
           {summary.count}
         </span>
       ) : null}
@@ -103,7 +103,7 @@ export function PaneFrame({ spec, panel }: { spec: PaneSpec; panel: DockviewPane
           <Icon name={spec.icon} />
           <span className="pane-title-text">{spec.title}</span>
         </h2>
-        <SummaryView summary={summary} folded={folded !== null} />
+        <SummaryView summary={summary} folded={folded !== null} quietCount={spec.quietCount} />
         <div className="pane-slot" />
         {Tools ? <Tools /> : null}
         <div className="pane-actions">
