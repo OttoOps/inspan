@@ -449,9 +449,13 @@ fn plan(delivery: &Value, files: &[String], combined: Option<&[String]>) -> std:
             active.push(step);
         }
     }
-    let first = active.first().filter(|s| s.id == "merge" && s.kind == "builtin");
-    if first.is_none() {
+    let Some(first) = active.first().filter(|s| s.id == "merge" && s.kind == "builtin") else {
         return Err("the delivery slot has no builtin merge stage for this PR".into());
+    };
+    if first.gate == "never" {
+        return Err(
+            "the merge stage has gate \"never\", so the ticket runs the inspan-merger checks before merging".into()
+        );
     }
     let after: Vec<CardStage> = active[1..]
         .iter()
@@ -1283,7 +1287,10 @@ impl Wf {
         };
         let plan = match plan(&delivery, &files, combined.as_deref()) {
             Ok(p) => p,
-            Err(why) => return self.fallback(me, ln, e, &why, None, true).await,
+            Err(why) => {
+                let extra = blocker.as_deref().map(|b| format!("Forge blocks merge: {b}."));
+                return self.fallback(me, ln, e, &why, extra.as_deref(), true).await;
+            }
         };
         let mut body = action_line(e, &head, &plan.options, blocker.as_deref());
         let advisory = pr.change.checks.as_ref().map(|c| c.advisory.clone()).unwrap_or_default();

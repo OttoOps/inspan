@@ -585,9 +585,13 @@ Where the service cannot decide, it sends the ticket the message a worker
 sent before `wf.pr`, with a line saying why, and returns `status: "ticket"`
 and `why`. That covers a ticket under an overseer thread, `relay` off, a
 worker's second PR, a `mergeOnly` brief, `checks: "none"`, no stored format, a
-delivery slot without a builtin `merge` stage, and a PR it cannot read or
-verify. [ADR 0015](https://github.com/OttoOps/inspan/blob/main/docs/adr/0015-structured-pr-events-from-the-worker.md)
-lists every case.
+delivery slot without a builtin `merge` stage, a builtin `merge` stage with
+`gate: "never"` (which hands ready PRs to the ticket to run `inspan-merger`
+checks before merging;
+[ADR 0062](https://github.com/OttoOps/inspan/blob/main/docs/adr/0062-autonomous-merge-through-inspan-merger.md)),
+and a PR it cannot read or verify.
+[ADR 0015](https://github.com/OttoOps/inspan/blob/main/docs/adr/0015-structured-pr-events-from-the-worker.md)
+lists every earlier case.
 
 ```js
 async () => wf.pr({ event: "ready", repo: "acme/widgets", pr: 7, head: "d4db97c" })

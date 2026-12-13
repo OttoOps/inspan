@@ -6,7 +6,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 ROLE_FILES = [SKILLS / "inspan-overseer" / "SKILL.md", SKILLS / "inspan-ticket" / "SKILL.md",
-              SKILLS / "inspan-worker" / "SKILL.md", SKILLS / "inspan-worker" / "procedure.md"]
+              SKILLS / "inspan-worker" / "SKILL.md", SKILLS / "inspan-worker" / "procedure.md",
+              SKILLS / "inspan-merger" / "SKILL.md"]
 TEAM_SKILLS = ["sol-loop", "unslop", "aws-sso-login", "veracity", "narration-author", "audio-pipeline",
                "scene-sync", "paul-voice", "cbrip:"]
 SLOTS_LINK = "../inspan-workflow/slots.md#looking-up-slots-in-a-role"
@@ -836,6 +837,22 @@ class WorkProfileTests(unittest.TestCase):
         setup = self.flat(self.setup_skill)
         self.assertIn("`profiles` by name, where `null` deletes a profile", setup)
         self.assertIn("`models.reviewer`, `profiles.<name>`, `profiles` and `routes`", setup)
+
+    def test_autonomous_merge_routes_through_inspan_merger(self):
+        merger = self.flat((SKILLS / "inspan-merger" / "SKILL.md").read_text())
+        ticket = self.flat((SKILLS / "inspan-ticket" / "SKILL.md").read_text())
+        worker = self.flat((SKILLS / "inspan-worker" / "procedure.md").read_text())
+        slots = self.flat(self.slots)
+        self.assertIn("Reviewed with review-loop:", merger)
+        self.assertIn("isCrossRepository", merger)
+        self.assertIn("wf.merge", merger)
+        self.assertIn("ESCALATE TO HUMAN", merger)
+        self.assertIn("RETURN TO WORKER", merger)
+        self.assertIn("inspan-merger", ticket)
+        self.assertIn('gate: "never"', ticket)
+        self.assertIn("inspan-merger", slots)
+        self.assertIn("filing a tracked follow-up issue", worker)
+        self.assertIn("credit restrictions", worker)
 
 
 if __name__ == "__main__":

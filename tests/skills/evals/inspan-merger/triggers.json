@@ -1,0 +1,39 @@
+[
+  {
+    "query": "check whether PR 42 meets the autonomous merge rules before we call wf.merge",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "verify review-loop provenance and HeyDeer findings on this ready PR so the ticket can merge it",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "run the merger checks on PR 107 at head d4db97c since this repo sets merge gate to never",
+    "should_trigger": true,
+    "form": "plain"
+  },
+  {
+    "query": "audit whether this PR is ready for autonomous merge or needs a human gate",
+    "should_trigger": true,
+    "form": "plain",
+    "env": "plain"
+  },
+  {
+    "query": "run a review loop on my branch before opening a PR",
+    "should_trigger": false
+  },
+  {
+    "query": "work on issue 42 and split it into PRs",
+    "should_trigger": false
+  },
+  {
+    "query": "set up inspan slots for this repository",
+    "should_trigger": false
+  },
+  {
+    "query": "open a pull request from this worktree and watch its checks",
+    "should_trigger": false
+  }
+]

@@ -12,6 +12,7 @@ description: The T3 workflow for T3 Code, and the router to its skills - the lin
 | several issues worked in parallel | the `inspan-overseer` skill |
 | one issue, or issues one after another | the `inspan-ticket` skill |
 | a launch brief for one PR's worker | the `inspan-worker` skill |
+| checking a PR for autonomous merge (`gate: "never"`) | the `inspan-merger` skill |
 | a review of a change by an independent reviewer model, in a loop | the `review-loop` skill |
 | inspan, or installing it | [codemode.md, Installing inspan](codemode.md#installing-inspan) |
 | a thread filed a GitHub issue | [Filed issues](#filed-issues) |
@@ -98,7 +99,7 @@ and each is joined the same way.
 | Your question only makes sense later | add `readyAt: "<ISO time>"` and `readyWhen: "<condition you check>"` to that gate (or blocker): its board card stays snoozed until `readyAt`. Check the condition yourself; once it holds, send the gate again with the fresh numbers (not with `wake: false`), which replaces its card and shows at once. A new blocker never replaces an earlier one |
 | You wait on something else for a long spell, with nothing to send | `await wf.gate({ open: "<what>" })`; `await wf.gate({ clear: true })` when it ends |
 | The work is parked on purpose, with nothing to wait on | `await wf.pause()` (a parent passes `child: "<label>"`); `await wf.pause({ paused: false })` resumes it |
-| Merging a PR on the user's word | `await wf.merge({ repo: "<owner>/<name>", pr: <n>, head: "<sha>", method: "<method>" })` |
+| Merging a PR (on the user's word, or after `inspan-merger` passes for `gate: "never"`) | `await wf.merge({ repo: "<owner>/<name>", pr: <n>, head: "<sha>", method: "<method>" })` |
 | The work is done | `await wf.send({ kind: "handoff", body })` (closes the link) |
 | The work stopped without finishing | `await wf.send({ kind: "closed", body })` (closes the link) |
 | A child's work ends without its handoff | `await wf.close({ child: "<label or thread id>" })` |

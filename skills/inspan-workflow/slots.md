@@ -293,7 +293,14 @@ Each step carries:
     with it; consecutive `"chain"` steps compose into one explicit reply
     option per prefix. Picking a shorter prefix opens `gate: "delivery:<id>"`
     when the next stage is reached.
-  - `"never"`: runs automatically once the previous stage succeeds.
+  - `"never"`: runs automatically once the previous stage succeeds. On the
+    builtin `merge` stage, `wf.pr` `ready` does not open a human merge card
+    on the board; instead it routes the ready PR to the ticket thread, which
+    runs the bundled `inspan-merger` verification skill (checking first-party
+    origin, `review-loop` provenance notation, PR AI-reviewer pass and
+    Critical/High finding dispositions unless credit-limited or throttled,
+    and forge guards) before calling `wf.merge` or falling back to a human
+    `gate: "merge"` card.
 - `scope` (default `"pr"`, must be non-decreasing across `steps`):
   - `"pr"`: runs per PR before the worker hands off; a failure returns to
     that worker as a follow-up PR.

@@ -1898,3 +1898,71 @@ async fn ending_a_ready_wait_leaves_a_wait_at_a_newer_head_alone() {
     let pr = h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap();
     assert!(!pr.waiting && pr.waiting_since.is_none(), "{pr:?}");
 }
+
+#[tokio::test]
+async fn ready_routes_to_ticket_when_merge_gate_is_never() {
+    let h = setup(json!({"delivery": {"steps": [
+        {"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}
+    ]}}));
+    ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "ticket", "{r}");
+    assert!(
+        r["why"].as_str().unwrap().contains("the merge stage has gate \"never\""),
+        "expected gate never reason, got {r}"
+    );
+    assert!(cards(&h).is_empty(), "gate never must not open a human merge card");
+    assert_eq!(gate_of(&h, WORKER).as_deref(), Some("merge"));
+    let woke = to(&h, TICKET);
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert!(woke[0].contains("PR 1/1 ready to merge: #7"), "{}", woke[0]);
+    assert!(woke[0].contains("inspan left this to the ticket: the merge stage has gate \"never\""), "{}", woke[0]);
+}
+
+#[tokio::test]
+async fn ready_with_merge_gate_never_passes_forge_block_to_ticket() {
+    let h = setup(json!({"delivery": {"steps": [
+        {"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}
+    ]}}));
+    ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &[".github/workflows/ci.yml"]);
+    h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED"}));
+
+    let r = pr_event(&h, ready(HEAD)).await;
+
+    assert_eq!(r["status"], "ticket", "{r}");
+    assert!(cards(&h).is_empty(), "gate never must not open a human merge card directly");
+    let woke = to(&h, TICKET);
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert!(
+        woke[0].contains("Forge blocks merge: merge state BLOCKED, review decision REVIEW_REQUIRED."),
+        "{}",
+        woke[0]
+    );
+}
+
+#[tokio::test]
+async fn reconcile_retry_routes_to_ticket_when_merge_gate_is_never() {
+    let h = setup(json!({"delivery": {"steps": [
+        {"id": "merge", "kind": "builtin", "gate": "never", "scope": "pr"}
+    ]}}));
+    ticket_and_worker(&h, "1/1", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.set_checks(REPO, 7, json!([pending_check("test")]));
+
+    let waiting = pr_event(&h, ready(HEAD)).await;
+    assert_eq!(waiting["status"], "waiting", "{waiting}");
+    assert!(to(&h, TICKET).is_empty());
+
+    h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+    h.app.wf.reconcile().await.unwrap();
+
+    assert!(cards(&h).is_empty(), "reconcile must not open a human merge card for gate never");
+    let woke = to(&h, TICKET);
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert!(woke[0].contains("inspan left this to the ticket: the merge stage has gate \"never\""), "{}", woke[0]);
+    assert!(!h.app.store.link_get(WORKER).unwrap().unwrap().pr.unwrap().waiting);
+}

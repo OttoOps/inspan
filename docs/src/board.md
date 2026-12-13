@@ -1987,7 +1987,11 @@ async () => wf.send({
 Picking a shorter prefix runs that prefix and opens the next stage's own
 `gate: "delivery:<id>"` card when reached, such as
 `options: ["deploy and verify", "deploy", "skip deploy"]`. Stages with
-`gate: "never"` run automatically once their predecessor succeeds. Stages with
+`gate: "never"` run automatically once their predecessor succeeds; on the
+builtin `merge` stage, `wf.pr` `ready` routes the PR to the ticket thread
+instead of opening a human merge card, so the ticket runs the `inspan-merger`
+verification checks before calling `wf.merge` or falling back to a human
+merge card. Stages with
 `scope: "post-handoff"` run outside the ticket. Under the default
 `closeAfter: "ticket"`, the ticket posts a note on the issue and includes the
 remaining checklist in a final `report` and its `handoff` body without keeping
