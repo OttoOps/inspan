@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.82.0](https://github.com/OttoOps/inspan/compare/v0.81.0...v0.82.0) - 2026-12-13
+
+### Added
+
+- *(web)* refine Dispatch visual hierarchy
+- *(web)* collapse Q&A on Needs-you cards
+- *(board)* store and serve card snoozes
+
+### Fixed
+
+- *(web)* keep held watcher status and run live
+- *(web)* hold one Issues snapshot per hold
+- *(web)* freeze the held Issues layout
+- *(web)* hold sub-epic blocks, back the gate chip
+- *(web)* hold Issues rows, chip the nav diamond
+- *(web)* word failing worker PRs, tighten audits
+- *(web)* hold Issues groups and keep gate cues
+- *(serve)* bound and log each shutdown phase
+
+### Other
+
+- note quiet counts and investigation marks
+- *(web)* hold the Dispatch hierarchy in e2e
+
 ## [0.81.0](https://github.com/OttoOps/inspan/compare/v0.80.1...v0.81.0) - 2026-12-13
 
 ### Added
