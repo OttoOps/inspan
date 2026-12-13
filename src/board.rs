@@ -2897,16 +2897,15 @@ impl Wf {
     }
 
     pub(crate) fn board_card(&self, c: NewCard) -> Result<String> {
-        let from = c.worker.map(|w| w.thread.as_str());
-        let mine = |o: &Card, t: &str| {
-            o.kind == c.kind && o.ticket.as_deref() == Some(t) && o.worker.as_ref().map(|w| w.thread.as_str()) == from
-        };
         if c.kind == "gate"
             && let Some(t) = c.ticket
         {
+            let from = c.worker.map(|w| w.thread.as_str());
             self.resolve_cards(
                 |o| {
-                    let same_owner = mine(o, t);
+                    let same_owner = o.kind == "gate"
+                        && o.ticket.as_deref() == Some(t)
+                        && o.worker.as_ref().map(|w| w.thread.as_str()) == from;
                     if same_owner && o.pr.as_ref().is_some_and(|p| p.ready) {
                         self.reach.hit(crate::reach::ReachPoint::DeliveryGateOverReadyCard);
                         return self.sentinel(crate::sentinels::Sentinel::BoardCardWipesReady);
@@ -2915,11 +2914,6 @@ impl Wf {
                 },
                 "superseded by a newer gate",
             )?;
-        }
-        if c.kind == "blocker"
-            && let Some(t) = c.ticket
-        {
-            self.resolve_cards(|o| mine(o, t) && o.snoozed_until.is_some(), "superseded by a newer ask")?;
         }
         self.card_add(c)
     }
