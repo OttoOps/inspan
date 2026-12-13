@@ -239,12 +239,14 @@ grep -E '^(anon|file|slab_reclaimable) ' "$cg/memory.stat"
 cat "$cg/memory.events" "$cg/memory.swap.current"
 ```
 
-`anon` is the memory of the service and of the `git` and `gh` processes it
-runs at that moment, and `file` and `slab_reclaimable` are the cache. Only
-`anon` that keeps growing over hours, while no scan is running, points at the
-service itself. The `high` count in `memory.events` is how many times the unit
-went over `MemoryHigh`. When it keeps rising while `anon` stays near the limit,
-the kernel is throttling the service, and a stop or a scan can slow down.
+`anon` is the memory of every process in the unit: the service, the `git` and
+`gh` processes a scan runs, and any MCP server it starts over stdio. `file` and
+`slab_reclaimable` are the cache. `anon` that keeps growing over hours is worth
+a closer look, and `ps` on the processes that `systemctl --user status inspan`
+lists shows which one holds it. The `high` line of `memory.events` counts the
+times the kernel reclaimed or throttled the unit for being over `MemoryHigh`.
+When it keeps rising while `anon` stays near the limit, reclaim is not freeing
+enough, and the service, its stop included, slows down.
 
 The `git` the service runs sets `core.fsmonitor` empty, so its reads start no
 `git fsmonitor--daemon`. Any such daemon that `systemctl --user status inspan`
