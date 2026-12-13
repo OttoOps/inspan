@@ -319,49 +319,109 @@ const FULL = { slotsUsed: 2, slotsCap: 2, slotsFree: 0, activeWorkUsed: 4, activ
 const UNKNOWN = { ...ROUTING, members: [], error: "T3 did not answer" };
 const LONG = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
 
-for (const [width, height] of DESKTOP.slice(0, 2)) {
-  for (const workspace of [false, true]) {
-    const how = workspace ? "in Workspace with T3 down and a long project picked" : "";
-    test(`keeps the dock still under a resting pointer when live status grows at ${width} by ${height} ${how}`.trim(), async ({ page, isMobile }) => {
-      test.skip(isMobile, "Stacked Dispatch runs at desktop width");
-      const state = board(2, workspace);
-      if (workspace) {
-        state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: LONG, issue: `${LONG}#12` } : t));
-        state.cards = state.cards.map((c) => Object.assign({}, c, { repo: LONG }));
-        await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
-      }
-      const emit = await openLive(page, width, height, state);
-      if (workspace) {
-        await page.getByRole("button", { name: "Project filter" }).click();
-        await page.getByRole("group", { name: "Project filter" }).getByText(LONG).click();
-        await page.keyboard.press("Escape");
-        await expect(page.getByRole("button", { name: "Project filter, 1 selected" })).toBeVisible();
-        await page.getByRole("button", { name: "Project filter, 1 selected" }).blur();
-      }
-      const dock = pane(page, "needs");
-      const answer = dock.getByRole("button", { name: /^merge, reply to/ }).last();
-      await expect(answer).toBeVisible();
-      const name = await answer.getAttribute("aria-label");
-      const at = (await answer.boundingBox())!;
-      const x = at.x + at.width / 2;
-      const y = at.y + at.height / 2;
-      await page.mouse.move(x, y);
-      const top = (await dock.boundingBox())!.y;
-      const under = () => page.evaluate(([px, py]: readonly [number, number]) => document.elementFromPoint(px, py)?.closest("button")?.getAttribute("aria-label") ?? null, [x, y] as const);
-      expect(await under()).toBe(name);
-      for (const grown of [{ routing: ROUTING }, { routing: UNKNOWN }, { capacity: FULL }, { routing: ROUTING, capacity: FULL }]) {
-        await emit({ ...state, ...grown } as typeof state);
-        await expect(page.locator(".tele").getByRole("button", { name: /^Capacity/ })).toBeVisible();
-        if (grown.routing) await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
-        if (grown.capacity) await expect(page.locator(".tele .t-wait")).toBeAttached();
-        expect((await dock.boundingBox())!.y, JSON.stringify(Object.keys(grown))).toBe(top);
-        expect(await under()).toBe(name);
-        await emit(state);
-        await expect(page.getByRole("button", { name: /^Launch routing/ })).toHaveCount(0);
-      }
-    });
-  }
+type Still = { width: number; height: number; picks?: readonly (readonly [string, string, string])[]; hidden?: true; open?: string };
+const PROJECT = ["Project", LONG, "a long project"] as const;
+const GATE = ["Card kind", "gate", "the gate card kind"] as const;
+const STILL: readonly Still[] = [
+  ...DESKTOP.slice(0, 2).flatMap(([width, height]) => [{ width, height }, { width, height, picks: [PROJECT] }]),
+  { width: 1280, height: 800, picks: [PROJECT, GATE] },
+  { width: 1220, height: 800, picks: [PROJECT] },
+  { width: 1220, height: 800, picks: [PROJECT], open: "Status" },
+  { width: 1240, height: 800, picks: [PROJECT, ["Status", "needs you", "the needs you status"], GATE], hidden: true },
+];
+
+async function pick(page: Page, facet: string, value: string) {
+  await page.getByRole("button", { name: new RegExp(`^${facet} filter`) }).click();
+  await page.getByRole("group", { name: `${facet} filter` }).getByText(value, { exact: true }).click();
+  await page.keyboard.press("Escape");
+  const picked = page.getByRole("button", { name: `${facet} filter, 1 selected` });
+  await expect(picked).toBeVisible();
+  await picked.blur();
 }
+
+function crowding(page: Page) {
+  return page.evaluate(() => {
+    const short = [...document.querySelectorAll<HTMLElement>(".tele .fb-facets .fb-lbl")]
+      .filter((l) => l.clientWidth + 1 < Math.min(l.scrollWidth, 4 * parseFloat(getComputedStyle(l).fontSize)))
+      .map((l) => `${l.textContent}: ${l.clientWidth}px`);
+    const boxes = [...document.querySelectorAll(".tele .fb-ctls > *, .tele .fb-facets > *")]
+      .filter((el) => el.getClientRects().length && !el.classList.contains("fb-facets"))
+      .map((el) => el.getBoundingClientRect());
+    const overlap = boxes.some((p, i) => boxes.slice(i + 1).some((q) => p.right > q.left + 0.5 && q.right > p.left + 0.5 && p.bottom > q.top + 0.5 && q.bottom > p.top + 0.5));
+    const end = document.querySelector(".tele .t-end")!.getBoundingClientRect();
+    const spill = boxes.some((b) => b.left < end.left - 0.5 || b.right > end.right + 0.5);
+    return { tight: document.querySelector(".tele")!.hasAttribute("data-tight"), short, overlap, spill };
+  });
+}
+
+for (const { width, height, picks, hidden, open } of STILL) {
+  const workspace = !!picks;
+  const how = [
+    picks ? `in Workspace with T3 down and ${picks.map((p) => p[2]).join(" and ")} picked` : "",
+    hidden ? "and a new decision hidden" : "",
+    open ? `with the ${open} menu open` : "",
+  ].filter(Boolean).join(" ");
+  test(`keeps the dock still under a resting pointer when live status grows at ${width} by ${height} ${how}`.trim(), async ({ page, isMobile }) => {
+    test.skip(isMobile, "Stacked Dispatch runs at desktop width");
+    let state = board(2, workspace);
+    if (workspace) {
+      state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: LONG, issue: `${LONG}#12` } : t));
+      state.cards = state.cards.map((c) => Object.assign({}, c, { repo: LONG }));
+      await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+    }
+    const emit = await openLive(page, width, height, state);
+    for (const [facet, value] of picks ?? []) await pick(page, facet, value);
+    if (hidden) {
+      state = { ...state, cards: [...state.cards, { ...ask(2), repo: LONG }] };
+      await emit(state);
+      await expect(page.getByRole("button", { name: /hidden by the filter/ })).toBeVisible();
+    }
+    if (open) {
+      await page.getByRole("button", { name: new RegExp(`^${open} filter`) }).click();
+      await expect(page.getByRole("group", { name: `${open} filter` })).toBeVisible();
+    }
+    const dock = pane(page, "needs");
+    const answer = dock.getByRole("button", { name: /^merge, reply to/ }).last();
+    await expect(answer).toBeVisible();
+    const name = await answer.getAttribute("aria-label");
+    const at = (await answer.boundingBox())!;
+    const x = at.x + at.width / 2;
+    const y = at.y + at.height / 2;
+    await page.mouse.move(x, y);
+    const top = (await dock.boundingBox())!.y;
+    const under = () => page.evaluate(([px, py]: readonly [number, number]) => document.elementFromPoint(px, py)?.closest("button")?.getAttribute("aria-label") ?? null, [x, y] as const);
+    if (!open) expect(await under()).toBe(name);
+    for (const grown of [{ routing: ROUTING }, { routing: UNKNOWN }, { capacity: FULL }, { routing: ROUTING, capacity: FULL }]) {
+      await emit({ ...state, ...grown } as typeof state);
+      await expect(page.locator(".tele").getByRole("button", { name: /^Capacity/ })).toBeVisible();
+      if (grown.routing) await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
+      if (grown.capacity) await expect(page.locator(".tele .t-wait")).toBeAttached();
+      expect((await dock.boundingBox())!.y, JSON.stringify(Object.keys(grown))).toBe(top);
+      expect(await crowding(page)).toMatchObject({ short: [], overlap: false, spill: false });
+      if (open) {
+        const menu = (await page.getByRole("group", { name: `${open} filter` }).boundingBox())!;
+        expect(menu.x + menu.width).toBeLessThanOrEqual(width);
+      } else expect(await under()).toBe(name);
+      await emit(state);
+      await expect(page.getByRole("button", { name: /^Launch routing/ })).toHaveCount(0);
+    }
+  });
+}
+
+test("keeps picked filters at 4em or more, wrapping the filter bar if it must, at 1181 by 800", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the toolbar folds only above 1180 px");
+  let state = board(2, true);
+  state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: LONG, issue: `${LONG}#12` } : t));
+  state.cards = state.cards.map((c) => Object.assign({}, c, { repo: LONG }));
+  await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+  const emit = await openLive(page, 1181, 800, state);
+  for (const [facet, value] of [PROJECT, ["Status", "needs you"], GATE] as const) await pick(page, facet, value);
+  state = { ...state, cards: [...state.cards, { ...ask(2), repo: LONG }] };
+  await emit(Object.assign({}, state, { routing: ROUTING, capacity: FULL }));
+  await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /hidden by the filter/ })).toBeVisible();
+  await expect.poll(() => crowding(page)).toMatchObject({ short: [], overlap: false, spill: false });
+});
 
 test.describe("the Overview on a phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");

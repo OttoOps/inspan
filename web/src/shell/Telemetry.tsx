@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { BoardState } from "../api/generated/BoardState";
+import { cramped } from "../filter/cramped";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
@@ -189,9 +190,10 @@ function useFold(ref: RefObject<HTMLElement | null>) {
     const group = ref.current;
     const bar = group?.parentElement;
     if (!group || !bar) return;
-    const fold = (n: number) => {
+    const fold = (n: number, tight = false) => {
       if (n) group.dataset.fold = FOLDS.slice(0, n).join(" ");
       else group.removeAttribute("data-fold");
+      bar.toggleAttribute("data-tight", tight);
       return bar.offsetHeight;
     };
     const fit = () => {
@@ -202,6 +204,7 @@ function useFold(ref: RefObject<HTMLElement | null>) {
         const h = fold(n);
         if (h < low) [best, low] = [n, h];
       }
+      if (fold(FOLDS.length, true) < low && !cramped(bar)) return;
       fold(best);
     };
     fit();
