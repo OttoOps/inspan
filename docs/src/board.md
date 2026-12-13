@@ -173,8 +173,13 @@ Each Collapse button reports its state with `aria-expanded`.
   wide as the pane fits, and a narrower pane shows one column at its full
   width. Only filled columns take room, so one or two tiles share the
   whole row. Needs you shows the first four tiles. With more waiting,
-  **Show all** under them, whose accessible name gives the total, shows every tile and moves to
-  the first tile it adds, and **Show fewer** goes back to four. A tile past
+  **Up next** follows the first row. It lists the next four decisions in
+  a wide pane or up to six in a one- or two-column pane. Each entry names
+  the action and its target. **Check target** means the board could not
+  identify a single target. Select an entry to focus its full tile without
+  sending a reply. If needed, the board expands the list to reach it.
+  **Show all** gives the total in its accessible name, shows every tile and
+  moves to the first tile it adds. **Show fewer** goes back to four. A tile past
   the first four that holds your draft or a dictation, a reply you can
   still undo, or a failed reply stays in the short list. While the list is
   held, the control stays put, dimmed, even when nothing is left to fold
@@ -906,11 +911,11 @@ picker loads the themes again.
 Some controls show only an icon. Hover one, or move keyboard focus to it, for
 a tooltip with its name; Escape hides the tooltip. **Show text labels** in
 the top bar's Menu puts each such control's name beside its icon, and this
-browser remembers the choice. These controls show only an icon: Ask, Launch
-and Menu in the top bar, where the tooltips of Ask and Launch also show their
-shortcut key; a ticket row's Pause, Resume, Close, Retry and Drop; a card's
-Reply, Discuss and `⋯` More buttons and the dismiss button on a notice;
-and the inspector's Full message button. The card's More menu keeps its words
+browser remembers the choice. Ask, Launch and Menu in the top bar usually
+show only an icon. The tooltips of Ask and Launch also show their
+shortcut key. Text labels also apply to a ticket row's Pause, Resume, Close,
+Retry and Drop, a card's Reply, Discuss and `⋯` More buttons, the dismiss
+button on a notice and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.
 
@@ -997,9 +1002,10 @@ Workspace sidebar and Edit layout are not offered there, and the desktop
 layout, sidebar and preferences come back as they were when the window
 widens again.
 
-The header shrinks to fit too. The view tabs drop their icons, and wrap onto
-a second row rather than overlap their counts when larger text leaves no
-room. The telemetry
+The header shrinks to fit too. On most phones in portrait, Ask and Launch
+keep their names beside their icons when there is room. The view tabs drop
+their icons and wrap onto a second row on small screens or with larger text.
+The telemetry
 line keeps to one row: a dot for a live board, or the connection problem in
 words, without the time of the last data while offline but with the T3 and
 checks details the Workspace layout gives a live board with a problem, then capacity and the launch pool,

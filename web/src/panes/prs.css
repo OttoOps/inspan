@@ -17,6 +17,14 @@
 .pr-seg-btn[aria-pressed="true"] { background: var(--blue-bg); color: var(--fg); }
 .pr-seg-n { color: var(--fg-2); font-weight: 500; }
 
+@container pane (max-width: 600px) {
+  .pane-slot .pr-seg-btn { padding-inline: 6px; }
+}
+
+@media (pointer: coarse) {
+  .phone-pane :is(.pr-seg-btn, .pr-hd) { min-height: 44px; }
+}
+
 .pr-list {
   flex: 0 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0;
   overflow: auto; overscroll-behavior: contain;
@@ -63,7 +71,7 @@
 .pr-t {
   flex: 1 1 200px; min-width: 0; padding: 0;
   border: 0; background: none; color: var(--fg);
-  font: 700 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  font: 600 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere; cursor: pointer;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }

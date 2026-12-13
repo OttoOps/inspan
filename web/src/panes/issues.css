@@ -126,7 +126,7 @@
 .ix-t {
   flex: 1 1 200px; min-width: 0; padding: 0;
   border: 0; background: none; color: var(--fg);
-  font: 700 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere;
+  font: 600 14px/20px var(--sans); text-align: left; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
 }
 button.ix-t { cursor: pointer; }
@@ -167,6 +167,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 :root[data-labels="on"] .ix-act.icon-btn { width: auto; padding: 0 6px; }
 @media (pointer: coarse) {
   .ix-act.icon-btn { min-width: 44px; min-height: 44px; }
+  .phone-pane :is(.ix-seg-btn, .ix-fold, .ix-hd, .ix-quiet > button) { min-height: 44px; }
 }
 .ix-err .ix-act { padding: 0 8px; }
 .ix-age { grid-column: 4; grid-row: 1; min-width: 40px; color: var(--fg-2); font-size: 12px; line-height: 16px; text-align: right; white-space: nowrap; }

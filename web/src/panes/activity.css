@@ -16,7 +16,7 @@
 }
 .af-list > *, .fin-list > * { flex: none; }
 
-.af-row { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--row-pad) 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.af-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: var(--row-pad) 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .af-row:last-child { border-bottom: 0; }
 .af-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .af-row[data-arrive] { animation: af-arrive 1.3s ease-in; }
@@ -36,7 +36,7 @@ button.af-who { cursor: pointer; }
 button.af-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 .af-sub { flex: 0 1 auto; min-width: 0; color: var(--fg-2); font-size: 12.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .af-age, .fin-age { flex: none; margin-left: auto; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
-.af-msg { margin: 0; color: var(--fg); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.af-msg { margin: 0; color: var(--fg); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 .af-more, .fin-more {
   align-self: flex-start; padding: 0; border: 0; background: none;
   color: var(--fg-2); font: 600 12px/18px var(--sans); cursor: pointer;
@@ -140,7 +140,8 @@ button.fin-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 }
 
 @media (pointer: coarse) {
-  .fin-btn, .fin-tab, .af-new { min-height: 36px; }
+  .fin-btn, .fin-tab, .af-new, .af-more, .fin-more { min-height: 44px; }
+  .fin-input { min-height: 44px; font-size: 16px; }
 }
 
 .pair {
