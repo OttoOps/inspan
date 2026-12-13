@@ -255,7 +255,10 @@ impl Wf {
 fn keep_repo_read(cache: &mut HashMap<String, RepoRead>, repo: &str, entry: RepoRead) {
     let now = entry.at;
     cache.retain(|_, r| now.duration_since(r.at) < REPO_READ_FRESH);
-    cache.insert(repo.to_ascii_lowercase(), entry);
+    let key = repo.to_ascii_lowercase();
+    if cache.get(&key).is_none_or(|r| r.at <= now) {
+        cache.insert(key, entry);
+    }
 }
 
 #[cfg(test)]
@@ -287,6 +290,8 @@ mod tests {
         let mut cache = HashMap::new();
         keep_repo_read(&mut cache, "acme/newer", read(10));
         keep_repo_read(&mut cache, "acme/late", read(5));
-        assert!(cache.contains_key("acme/newer"));
+        keep_repo_read(&mut cache, "Acme/Newer", read(5));
+        assert!(cache.contains_key("acme/late"));
+        assert_eq!(cache["acme/newer"].at, read(10).at);
     }
 }
