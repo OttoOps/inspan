@@ -534,6 +534,79 @@ function useLevelTargets(pane: { current: HTMLElement | null }) {
   );
 }
 
+function useDecision(card: PlacedCard) {
+  const pill = tilePr(card);
+  const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
+  const tree = useBoard((s) => s.board?.tree);
+  return decisionOf(card, pill, tree ?? [], pillUrl);
+}
+
+function JumpLabel({ card, now }: { card: PlacedCard; now: number }) {
+  const decision = useDecision(card);
+  const action = tileKind(card) ?? (isMergeGate(card) ? "Merge" : "Decide");
+  const target = decision.target ?? `Check target · ${card.label || card.id}`;
+  const icon = isFail(card) ? "blocker" : !decision.sure ? "warning" : card.kind === "report" ? "report" : "gate";
+  return (
+    <>
+      <span className="sr">Go to </span>
+      <span className="nc-jump-kind" data-tone={toneOf(card)}>
+        <Icon name={icon} small />
+        {action}
+      </span>
+      <span className="nc-jump-target">{target}</span>
+      <span className="sr">, {cardName(card)}</span>
+      <span className="nc-jump-age num">{age(card.at, now)}</span>
+      <Icon name="chevron" small />
+    </>
+  );
+}
+
+function DecisionJump({ slot, now, jump }: { slot: Slot; now: number; jump: (key: string) => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const height = useRef(0);
+  const card = "card" in slot && !slot.stale ? slot.card : null;
+  useLayoutEffect(() => {
+    if (card && button.current?.offsetHeight) height.current = button.current.offsetHeight;
+  });
+  return (
+    <button
+      type="button"
+      ref={button}
+      className={card ? "nc-jump" : "nc-jump-gone"}
+      data-jump-card={card?.id}
+      onClick={card ? () => jump(slot.key) : undefined}
+      aria-disabled={card ? undefined : true}
+      style={!card && height.current ? { minHeight: height.current } : undefined}
+    >
+      {card ? <JumpLabel card={card} now={now} /> : "gone" in slot ? slot.gone : "Decision changed"}
+    </button>
+  );
+}
+
+function useDecisionColumns(pane: { current: HTMLElement | null }, enabled: boolean) {
+  const [columns, setColumns] = useState(1);
+  useLayoutEffect(() => {
+    const el = pane.current;
+    if (!el || !enabled || typeof ResizeObserver === "undefined") return;
+    const size = () => {
+      if (!el.offsetParent) return;
+      const tiles = itemsOf(el.querySelector(".nc-list"));
+      setColumns(tiles.filter((item) => item.offsetTop === tiles[0]?.offsetTop).length);
+    };
+    size();
+    const measure = () => flushSync(size);
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    const body = el.closest(".pane-body");
+    body?.addEventListener(ROOM_EVENT, measure);
+    return () => {
+      watch.disconnect();
+      body?.removeEventListener(ROOM_EVENT, measure);
+    };
+  }, [enabled, pane]);
+  return columns;
+}
+
 function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null }: TileProps) {
   const store = useBoardStore();
   const dict = useOptionalDictation();
@@ -572,10 +645,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   const primary = options.length === 0 && card.kind !== "report" && !!card.ticket;
   const tkey = tileKey(card.label);
   const kind = tileKind(card);
-  const pill = tilePr(card);
-  const pillUrl = useBoard((s) => (pill?.tok && !pill.url && s.board ? boardPrUrl(s.board, { ...pill, tok: pill.tok }) : null));
-  const tree = useBoard((s) => s.board?.tree);
-  const decision = decisionOf(card, pill, tree ?? [], pillUrl);
+  const decision = useDecision(card);
   const { heading, lead, rest } = tileText(card, ask, title);
   const actHeight = useRef(0);
   const actBox = useRef<HTMLDivElement>(null);
@@ -1739,6 +1809,8 @@ export function NeedsYou() {
     setWhole(!whole);
   };
   const pane = useRef<HTMLDivElement>(null);
+  const preview = !whole && allOn.current;
+  const columns = useDecisionColumns(pane, preview);
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
   useLevelTargets(pane);
   useLayoutEffect(() => {
@@ -1871,6 +1943,14 @@ export function NeedsYou() {
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
   const cardIds = new Set(all.map((c) => c.id));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
+  const rows: (Slot | "fold")[] = [...listed];
+  if (allOn.current) rows.splice(whole ? rows.length : columns, 0, "fold");
+  const jump = (key: string) => {
+    if (!backTo(key)) return;
+    if (unlistedKey(key)) setWhole(true);
+    shifted.current = Date.now() + GUARD_MS;
+  };
+  const upNext = preview ? slots.slice(columns, columns + (columns >= 3 ? 4 : 6)) : [];
   const stripHold = { onPointerEnter: hold.body.onPointerEnter, onPointerLeave: hold.body.onPointerLeave, onPointerDown: hold.body.onPointerDown };
   const strip =
     slots.length || heldWord ? (
@@ -1913,7 +1993,30 @@ export function NeedsYou() {
         {strip && !stripSlot ? strip : null}
         {slots.length ? (
             <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
-              {listed.map((x) => {
+              {rows.map((x) => {
+                if (x === "fold") {
+                  return (
+                    <li key="fold" role="none" className={whole ? "nc-fold" : "nc-inline-next"} data-fit-row={whole ? undefined : ""}>
+                      <div className="nc-next" role="group" aria-label={whole ? undefined : "Up next"}>
+                        {preview ? <span className="nc-next-head">Up next</span> : null}
+                        {upNext.map((item) => <DecisionJump key={item.key} slot={item} now={now} jump={jump} />)}
+                        <button
+                          ref={allBtn}
+                          type="button"
+                          className="nc-btn nc-quiet nc-all"
+                          aria-label={whole ? undefined : `Show all ${slots.length}`}
+                          aria-expanded={whole}
+                          aria-controls={listId}
+                          aria-disabled={canFold ? undefined : true}
+                          data-hidden={JSON.stringify(hidden)}
+                          onClick={canFold ? toggleAll : undefined}
+                        >
+                          {whole ? "Show fewer" : "Show all"}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                }
                 if ("gone" in x) {
                   const h = sizes.current.get(x.key);
                   const text = store.draft(x.key);
@@ -1978,11 +2081,6 @@ export function NeedsYou() {
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>
         )}
-        {allOn.current ? (
-          <button ref={allBtn} type="button" className="nc-btn nc-quiet nc-all" aria-label={whole ? undefined : `Show all ${slots.length}`} aria-expanded={whole} aria-controls={listId} aria-disabled={canFold ? undefined : true} data-hidden={JSON.stringify(hidden)} onClick={canFold ? toggleAll : undefined}>
-            {whole ? "Show fewer" : "Show all"}
-          </button>
-        ) : null}
         {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
         <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />
         {kept.length ? (

@@ -391,3 +391,45 @@ test.describe("the Overview on a phone", () => {
     });
   }
 });
+
+for (const [width, height] of [...DESKTOP, [390, 844] as const]) {
+  for (const theme of ["dark", "light"]) {
+    test(`first-screen decisions at ${width} by ${height} in ${theme}`, async ({ page, isMobile }, info) => {
+      test.skip(isMobile !== (width === 390));
+      await page.addInitScript((mode) => localStorage.setItem("t3board.theme", mode), theme);
+      const state = board(7, isMobile);
+      await openLive(page, width, height, state);
+      await blur(page);
+      await expect(pane(page, "needs").locator("article.nc")).toHaveCount(4);
+      await page.evaluate(() => document.fonts.ready);
+      const targets = Array.from({ length: 7 }, (_, i) => ask(i)).map((card) => ({
+        id: card.id,
+        action: card.kind === "blocker" ? "Blocker" : "Merge",
+        target: `PR ${card.repo}#${card.text.match(/pull\/(\d+)/)![1]}`,
+      }));
+      const hidden = () => pane(page, "needs").evaluate((root, expected) => {
+        function readable(el: HTMLElement) {
+          const range = document.createRange();
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const words = [];
+          for (let node = text.nextNode(); node; node = text.nextNode()) {
+            if (!node.textContent?.trim()) continue;
+            range.selectNodeContents(node);
+            const rects = [...range.getClientRects()];
+            if (rects.length && rects.every((r) => [r.left + 1, r.right - 1].every((x) =>
+              [r.top + 1, r.bottom - 1].every((y) => el.contains(document.elementFromPoint(x, y))),
+            ))) words.push(node.textContent);
+          }
+          return words.join(" ").replace(/\s+/g, " ");
+        }
+        const entries = [...root.querySelectorAll<HTMLElement>("article.nc, button[data-jump-card]")].map((el) => ({
+          id: el.dataset.card ?? el.dataset.jumpCard,
+          text: el.matches("article") ? [...el.querySelectorAll<HTMLElement>(".nc-top, .nc-target")].map(readable).join(" ") : readable(el),
+        }));
+        return expected.filter((t) => !entries.some((e) => e.id === t.id && e.text.includes(t.action) && e.text.includes(t.target)));
+      }, targets);
+      await expect.soft.poll(hidden, { timeout: 2500 }).toEqual([]);
+      await page.screenshot({ scale: "css", path: info.outputPath("dispatch.png") });
+    });
+  }
+}
