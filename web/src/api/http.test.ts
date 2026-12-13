@@ -148,6 +148,18 @@ describe("createBoardApi", () => {
     expect(JSON.parse(String(f.calls[2]?.init.body))).toEqual({ at: c.at, token: c.token });
   });
 
+  it("snoozes and wakes a card with its instance stamp and a deadline", async () => {
+    const f = fakeFetch(() => ({ status: 200, body: { ok: true } }));
+    const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
+    const c = card({ id: "c1" });
+    await api.snoozeCard(c, "2026-12-01T11:00:00.000Z", "CI is green");
+    await api.wakeCard(c);
+    expect(f.calls.map((x) => x.url)).toEqual(["/api/cards/c1/snooze", "/api/cards/c1/wake"]);
+    expect(JSON.parse(String(f.calls[0]?.init.body))).toEqual({ until: "2026-12-01T11:00:00.000Z", readyWhen: "CI is green", at: c.at, token: c.token });
+    expect(JSON.parse(String(f.calls[1]?.init.body))).toEqual({ at: c.at, token: c.token });
+    expect(f.calls.every((x) => x.init.signal instanceof AbortSignal)).toBe(true);
+  });
+
   it("reads the snapshots from their routes", async () => {
     const f = fakeFetch(() => ({ status: 200, body: {} }));
     const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));

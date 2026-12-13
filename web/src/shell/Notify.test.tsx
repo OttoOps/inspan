@@ -122,6 +122,30 @@ describe("new decision notifications", () => {
     expect(FakeNotification.shown).toHaveLength(2);
   });
 
+  it("leaves a snoozed card out, and notifies a card that arrived snoozed once it wakes", async () => {
+    FakeNotification.permission = "granted";
+    tabHidden = true;
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    const { emit } = renderWithStore(<Bell />);
+    await emit({ cards: [card()] });
+    await emit({ cards: [card(), { ...blocker, snoozedUntil: later }] });
+    expect(FakeNotification.shown).toEqual([]);
+    await emit({ cards: [card(), blocker] });
+    expect(FakeNotification.shown.map((n) => n.title)).toEqual(["widgets#14 blocker (c2)"]);
+  });
+
+  it("waits for the board to wake a snoozed card, whatever the browser clock says", async () => {
+    FakeNotification.permission = "granted";
+    tabHidden = true;
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const { emit } = renderWithStore(<Bell />);
+    await emit({ cards: [card()] });
+    await emit({ cards: [card(), { ...blocker, snoozedUntil: past }] });
+    expect(FakeNotification.shown).toEqual([]);
+    await emit({ cards: [card(), blocker] });
+    expect(FakeNotification.shown.map((n) => n.title)).toEqual(["widgets#14 blocker (c2)"]);
+  });
+
   it("announces new decisions but does not notify while the tab is visible", async () => {
     FakeNotification.permission = "granted";
     const { emit } = renderWithStore(<Bell />);

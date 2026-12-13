@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { filterOf } from "../filter/contexts";
 import { useFilterController } from "../filter/FilterProvider";
 import { cardDesc, extOf, filterCtx, matches } from "../filter/match";
@@ -36,7 +36,8 @@ function useAnnounce(): [string, (text: string) => void] {
 }
 
 export function useNotifyNew(onUnsupported: () => void): string {
-  const cards = useBoard((s) => s.board?.cards);
+  const all = useBoard((s) => s.board?.cards);
+  const cards = useMemo(() => all?.filter((c) => !c.snoozedUntil), [all]);
   const auth = useBoard((s) => s.auth);
   const store = useBoardStore();
   const filters = useFilterController();

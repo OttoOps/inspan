@@ -12,8 +12,9 @@ import { FullProvider } from "../panes/FullMessage";
 import { InspectProvider, subjectElement, useInspector } from "../panes/inspect";
 import { FOCUS_KEY, TriageFocusContext, type TriageFocus } from "../layout/triageFocus";
 import { useShowFinished } from "../panes/Finished";
+import { useSnoozeSplit } from "../panes/snooze";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
-import { REPLY_SLOT, showAllFor } from "../panes/NeedsYou";
+import { REPLY_SLOT, showAllFor, snoozedHeadFor } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import type { OpenVsxClient, ThemeClient } from "../api/themes";
@@ -294,7 +295,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
   );
   const [alarm, setAlarm] = useState("");
   const offline = useBoard((s) => s.board !== null && s.connection !== "live");
-  const cardCount = useBoard((s) => s.board?.cards.length ?? 0);
+  const cardCount = useSnoozeSplit().awake?.length ?? 0;
   useEffect(() => setAlarm(offline ? "Disconnected from the board. Reconnecting." : ""), [offline]);
   useEffect(() => {
     if (!auth) document.title = `${cardCount ? `(${cardCount}) ` : ""}Inspan`;
@@ -639,7 +640,12 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
             then?.(card);
             return true;
           }
-          const more = key ? ([...pane.querySelectorAll<HTMLElement>("[data-reveal]")].find((el) => el.dataset.reveal === id) ?? pane.querySelector<HTMLElement>(".nc-new") ?? showAllFor(pane, key)) : null;
+          const row = key ? [...pane.querySelectorAll<HTMLElement>(".nc-snz")].find((el) => el.dataset.key === key) : undefined;
+          if (row) {
+            focusStop(row);
+            return true;
+          }
+          const more = key ? ([...pane.querySelectorAll<HTMLElement>("[data-reveal]")].find((el) => el.dataset.reveal === id) ?? snoozedHeadFor(pane, key) ?? pane.querySelector<HTMLElement>(".nc-new") ?? showAllFor(pane, key)) : null;
           if (more) {
             more.click();
             return false;

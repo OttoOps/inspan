@@ -9,6 +9,7 @@ import type { Ticket, TicketGroup } from "../panes/tickets";
 import { modalOpen, typingInto } from "../shell/keys";
 import { useBoard, useBoardStore } from "../store/react";
 import { browserStorage, normSpec, specOf, type CtxStorage } from "./contexts";
+import { useSnoozeSplit } from "../panes/snooze";
 import { cardSeen, FilterController, type FilterSnapshot } from "./controller";
 import {
   cardDesc,
@@ -137,7 +138,7 @@ export function useBoardFilter(): BoardFilter {
 
 export function useHiddenCards(): PlacedCard[] {
   const { base } = useFilterState();
-  const cards = useBoard((s) => s.board?.cards);
+  const cards = useSnoozeSplit().awake;
   const f = useBoardFilter();
   return useMemo(() => (f.on && cards ? cards.filter((c) => !f.card(c) && !base?.has(cardSeen(c))) : []), [f, cards, base]);
 }

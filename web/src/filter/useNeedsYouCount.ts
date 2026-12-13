@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { useBoard } from "../store/react";
+import { useSnoozeSplit } from "../panes/snooze";
 import { useBoardFilter } from "./FilterProvider";
 
 export function useNeedsYouCount(): number {
-  const cards = useBoard((s) => s.board?.cards);
+  const { awake } = useSnoozeSplit();
   const f = useBoardFilter();
-  return useMemo(() => (cards ? cards.filter(f.card).length : 0), [cards, f]);
+  return useMemo(() => (awake ? awake.filter(f.card).length : 0), [awake, f]);
 }

@@ -41,6 +41,8 @@ function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     answerCard: vi.fn(async () => ({ ok: true })),
     discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
+    snoozeCard: vi.fn(async () => ({ ok: true })),
+    wakeCard: vi.fn(async () => ({ woke: true })),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
     openLink: vi.fn(async () => ({ opened: true })),
@@ -80,6 +82,19 @@ function setup(opts: { loopback?: boolean; api?: Partial<BoardApi>; layouts?: Pa
 describe("board store", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it("holds one snooze per card until its request settles, then lets it be tried again", async () => {
+    const snoozeCard = vi.fn().mockRejectedValueOnce(new ApiError("network", "The board could not reach inspan.", 0, null)).mockResolvedValue({ ok: true });
+    const { store } = setup({ api: { snoozeCard } });
+    const c = card();
+    const first = store.snoozeCard(c, Date.now() + 3600_000);
+    expect(store.getState().snoozeBusy).toHaveLength(1);
+    expect(await store.snoozeCard(c, Date.now() + 7200_000)).toBe(false);
+    expect(await first).toBe(false);
+    expect(store.getState().snoozeBusy).toEqual([]);
+    expect(await store.snoozeCard(c, Date.now() + 7200_000)).toBe(true);
+    expect(snoozeCard).toHaveBeenCalledTimes(2);
+  });
 
   it("opens the event stream and goes live on the first state event", async () => {
     const { store, sources, api, layouts } = setup();
