@@ -300,6 +300,69 @@ test("keeps the toolbar on one line with a long project picked at 1280 by 800", 
   await expect.poll(() => clipped(page, DOCK)).toEqual([]);
 });
 
+const ROUTING = {
+  mode: "pool",
+  pool: "claude",
+  strategy: "weighted",
+  shareBasis: "picks",
+  picks: 12,
+  window: "24h",
+  error: null,
+  runningError: null,
+  members: [
+    { instanceId: "claude-b", status: "reserve", share: 0.6, reason: "held at its reserve", running: 2 },
+    { instanceId: "claude-a", status: "limited", share: 0.4, reason: "limited until 21:00", running: 0, limitedUntilLocal: "21:00 UTC", limitReason: "5h window" },
+  ],
+};
+const FULL = { slotsUsed: 2, slotsCap: 2, slotsFree: 0, activeWorkUsed: 4, activeWorkCap: 4, activeWorkFree: 0, activeRunningWorkers: 13, waitingPersonOpenTickets: 2, waitingPersonLaunchOffers: 3 };
+
+const UNKNOWN = { ...ROUTING, members: [], error: "T3 did not answer" };
+const LONG = "acme/a-repository-name-long-enough-to-crowd-the-toolbar";
+
+for (const [width, height] of DESKTOP.slice(0, 2)) {
+  for (const workspace of [false, true]) {
+    const how = workspace ? "in Workspace with T3 down and a long project picked" : "";
+    test(`keeps the dock still under a resting pointer when live status grows at ${width} by ${height} ${how}`.trim(), async ({ page, isMobile }) => {
+      test.skip(isMobile, "Stacked Dispatch runs at desktop width");
+      const state = board(2, workspace);
+      if (workspace) {
+        state.tree = state.tree.map((t, i) => (i === 0 ? { ...t, repo: LONG, issue: `${LONG}#12` } : t));
+        state.cards = state.cards.map((c) => Object.assign({}, c, { repo: LONG }));
+        await page.addInitScript(() => localStorage.setItem("t3board.layout", "workspace"));
+      }
+      const emit = await openLive(page, width, height, state);
+      if (workspace) {
+        await page.getByRole("button", { name: "Project filter" }).click();
+        await page.getByRole("group", { name: "Project filter" }).getByText(LONG).click();
+        await page.keyboard.press("Escape");
+        await expect(page.getByRole("button", { name: "Project filter, 1 selected" })).toBeVisible();
+        await page.getByRole("button", { name: "Project filter, 1 selected" }).blur();
+      }
+      const dock = pane(page, "needs");
+      const answer = dock.getByRole("button", { name: /^merge, reply to/ }).last();
+      await expect(answer).toBeVisible();
+      const name = await answer.getAttribute("aria-label");
+      const at = (await answer.boundingBox())!;
+      const x = at.x + at.width / 2;
+      const y = at.y + at.height / 2;
+      await page.mouse.move(x, y);
+      const top = (await dock.boundingBox())!.y;
+      const under = () => page.evaluate(([px, py]: readonly [number, number]) => document.elementFromPoint(px, py)?.closest("button")?.getAttribute("aria-label") ?? null, [x, y] as const);
+      expect(await under()).toBe(name);
+      for (const grown of [{ routing: ROUTING }, { routing: UNKNOWN }, { capacity: FULL }, { routing: ROUTING, capacity: FULL }]) {
+        await emit({ ...state, ...grown } as typeof state);
+        await expect(page.locator(".tele").getByRole("button", { name: /^Capacity/ })).toBeVisible();
+        if (grown.routing) await expect(page.getByRole("button", { name: /^Launch routing/ })).toBeVisible();
+        if (grown.capacity) await expect(page.locator(".tele .t-wait")).toBeAttached();
+        expect((await dock.boundingBox())!.y, JSON.stringify(Object.keys(grown))).toBe(top);
+        expect(await under()).toBe(name);
+        await emit(state);
+        await expect(page.getByRole("button", { name: /^Launch routing/ })).toHaveCount(0);
+      }
+    });
+  }
+}
+
 test.describe("the Overview on a phone", () => {
   test.skip(({ isMobile }) => !isMobile, "the phone tab bar runs at 390 px");
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { BoardState } from "../api/generated/BoardState";
 import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { Icon } from "../layout/icons";
@@ -182,6 +182,45 @@ function NeedsJump({ onNeedsJump }: { onNeedsJump: () => void }) {
   );
 }
 
+const FOLDS = ["words", "route", "wait", "facts"] as const;
+
+function useFold(ref: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const group = ref.current;
+    const bar = group?.parentElement;
+    if (!group || !bar) return;
+    const fold = (n: number) => {
+      if (n) group.dataset.fold = FOLDS.slice(0, n).join(" ");
+      else group.removeAttribute("data-fold");
+      return bar.offsetHeight;
+    };
+    const fit = () => {
+      if (getComputedStyle(bar).flexWrap !== "nowrap") return void fold(0);
+      let best = 0;
+      let low = fold(0);
+      for (let n = 1; n <= FOLDS.length; n += 1) {
+        const h = fold(n);
+        if (h < low) [best, low] = [n, h];
+      }
+      fold(best);
+    };
+    fit();
+    const mutations = new MutationObserver(fit);
+    mutations.observe(bar, { childList: true, subtree: true, characterData: true });
+    let frame = 0;
+    const sizes = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    sizes.observe(bar);
+    return () => {
+      mutations.disconnect();
+      sizes.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [ref]);
+}
+
 export interface TelemetryProps {
   onNeedsJump: () => void;
   onQueue?: () => boolean;
@@ -199,10 +238,12 @@ export function Telemetry({ onNeedsJump, onQueue, children }: TelemetryProps) {
   const live = board && !auth ? board : null;
   const labels = useBoard((s) => s.models.data?.instanceLabels);
   const routing = useMemo(() => routingOf(live?.routing, labels), [live?.routing, labels]);
+  const group = useRef<HTMLDivElement>(null);
+  useFold(group);
 
   return (
     <section className="tele" aria-label="Live status and filters">
-      <div className="t-group">
+      <div className="t-group" ref={group}>
         {live ? <NeedsJump onNeedsJump={onNeedsJump} /> : null}
         <span className="conn" data-tone={conn.tone} title={conn.title}>
           <span className="dot" aria-hidden="true" />

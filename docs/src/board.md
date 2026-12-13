@@ -36,6 +36,16 @@ summary, what waits, where the next ticket launch goes, as
 [Launch routing](#launch-routing) describes, and the
 [filter bar](#filtering-the-page) with search. Below 1180 px the line wraps.
 
+Above 1180 px, a status item that would make the line taller, as when a
+live update adds one, makes the status items give up detail instead, so the
+panes below stay where the pointer left them. In order: the capacity summary
+shortens to "3/4 slots · 2 running", Launch routing shows only its dot, what
+waits leaves the line, and the connection's details leave the line. The
+capacity details still count what waits, and the connection's tooltip still
+holds its details. The board takes the fewest of these steps that make the
+line as short as it can be. A filter bar that is already full to its wrap
+point can still wrap when a status item arrives, and then the panes move.
+
 The connection reads **Offline, reconnecting** when the live stream drops,
 and its tooltip names the time of the last data shown. The board also counts
 a stream as dropped when nothing arrives on it for 55 seconds, as when a
@@ -1710,6 +1720,9 @@ the default.
   its [reserve](config.md#instance-reserves), it adds both, as in
   `claudeAgent (no pool) · 6% left, 10% reserve`, with an amber dot. In a
   narrow window the chip moves to its own line so the figures stay in view.
+  Above 1180 px, when the toolbar's line runs short of room, the chip shows
+  only its dot, and its name still carries the figures for a screen reader.
+  Hover over or focus it to open the routing details.
   Launches still go there: the warning only tells you the instance is
   running low.
 
