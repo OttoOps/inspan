@@ -40,11 +40,14 @@ Above 1180 px, a status item that would make the line taller, as when a
 live update adds one, makes the status items give up detail instead, so the
 panes below stay where the pointer left them. In order: the capacity summary
 shortens to "3/4 slots · 2 running", Launch routing shows only its dot, what
-waits leaves the line, and the connection's details leave the line. The
-capacity details still count what waits, and the connection's tooltip still
-holds its details. The board takes the fewest of these steps that make the
-line as short as it can be. A filter bar that is already full to its wrap
-point can still wrap when a status item arrives, and then the panes move.
+waits leaves the line, the connection's details leave the line, and "ticket
+cap full" leaves the capacity summary. The capacity details still count what
+waits and say when the ticket cap is full, the capacity dot keeps its warning
+ring, and the connection's tooltip still holds its details. The board takes
+the fewest of these steps that make the line as short as it can be. A
+filter bar with less spare room than these steps free, as with several
+filters picked or a window just above 1180 px, can still wrap when a status
+item arrives, and then the panes move.
 
 The connection reads **Offline, reconnecting** when the live stream drops,
 and its tooltip names the time of the last data shown. The board also counts
@@ -81,13 +84,16 @@ Click the summary, or press Enter or Space on it, for its details:
 - a link to Queue, which moves focus into the Queue view.
 
 Escape, a click elsewhere, moving focus out or opening Launch routing closes
-them. The button's name is its visible text, and its description spells the
-counts out in words.
+them. Above 640 px, the button's name is its full text, words a crowded line
+folds away included; at 640 px and below it uses the short wording, such as
+"4/4 slots full · 13 running". Its description spells the counts out in
+words.
 
 Both counts come from `capacity` in `/api/state`. Full limits show while
 the details are closed. A full execution budget reads "4/4 execution slots
-full", a full ticket cap adds "ticket cap full", and the dot turns to a
-warning ring, which stays as a grey ring while offline. With flow launching
+full", a full ticket cap adds "ticket cap full" unless a crowded line folds
+it away, and the dot turns to a warning ring, which stays as a grey ring
+while offline. With flow launching
 on, the flow then holds its next pick, and at the ticket cap new launches are
 refused too.
 

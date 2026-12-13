@@ -182,7 +182,7 @@ function NeedsJump({ onNeedsJump }: { onNeedsJump: () => void }) {
   );
 }
 
-const FOLDS = ["words", "route", "wait", "facts"] as const;
+const FOLDS = ["words", "route", "wait", "facts", "full"] as const;
 
 function useFold(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
