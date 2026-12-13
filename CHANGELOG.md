@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.85.0](https://github.com/OttoOps/inspan/compare/v0.84.2...v0.85.0) - 2026-12-13
+
+### Added
+
+- route gate-never merges to inspan-merger
+
+### Fixed
+
+- harden inspan-merger checks and CODEOWNERS
+- *(ci)* fail survivors on a legacy lookup error
+- *(ci)* seed survivors from the old workflow
+- *(ci)* move mutants-nightly to a new path
+- *(ci)* take the posted mode from the trigger
+- *(ci)* post mutants/full from trusted code only
+- *(web)* keep the dock still when status grows
+
+### Other
+
+- pin the retirement probe to v0.84.1
+- check the old workflow by id
+- retire the old mutants-nightly path
+- close the mutants dispatch path, ADR 0061
+
 ## [0.84.2](https://github.com/OttoOps/inspan/compare/v0.84.1...v0.84.2) - 2026-12-13
 
 ### Fixed
