@@ -178,6 +178,9 @@ Each Collapse button reports its state with `aria-expanded`.
   the action and its target. **Check target** means the board could not
   identify a single target. Select an entry to focus its full tile without
   sending a reply. If needed, the board expands the list to reach it.
+  With an entry focused, `r` opens its reply. On desktop, `f` opens its
+  details in Focus mode if the inspector was closed. If a decision changes
+  while you are on its entry, the shortcuts wait for you to pick a live one.
   **Show all** gives the total in its accessible name, shows every tile and
   moves to the first tile it adds. **Show fewer** goes back to four. A tile past
   the first four that holds your draft or a dictation, a reply you can

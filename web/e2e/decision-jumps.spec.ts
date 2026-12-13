@@ -49,6 +49,57 @@ test("a phone or tablet can reach a listed card without expanding the queue", as
   await expect(needs.getByRole("button", { name: "Show all 7" })).toHaveAttribute("aria-expanded", "false");
 });
 
+for (const key of ["r", "f"]) {
+  test(`${key} follows the focused jump to the exact hidden decision`, async ({ page, isMobile }) => {
+    test.skip(isMobile && key === "f", "Focus mode uses the desktop workbench");
+    const state = boardState(gateCards(9));
+    await serveBoard(page, state);
+    await holdStream(page, state);
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await needs.locator('article[data-card="c0"]').focus();
+    const jump = needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#86/ });
+    await jump.press(key);
+    if (key === "r") {
+      await expect(needs.getByRole("textbox", { name: "Reply to c6 widgets#16" })).toBeFocused();
+    } else {
+      await expect(page.locator(".insp[data-docked]").getByRole("heading", { level: 2 })).toHaveText(/PR #86 /);
+    }
+  });
+}
+
+test("resizing preserves the focused decision or lands on Show all when it leaves the preview", async ({ page, isMobile }) => {
+  test.skip(isMobile, "resizes the desktop workbench");
+  const state = boardState(gateCards(9));
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#82/ }).focus();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(needs.locator('article[data-card="c2"]')).toBeFocused();
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#87/ }).focus();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(needs.getByRole("button", { name: "Show all 9" })).toBeFocused();
+  const kept = needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#85/ });
+  await kept.focus();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(needs.locator("button[data-jump-card]").first()).toHaveAttribute("data-jump-card", "c4");
+  await expect(kept).toBeFocused();
+  await needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#87/ }).focus();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(needs.getByRole("button", { name: "Show all 9" })).toBeFocused();
+  await needs.getByRole("button", { name: /Go to Merge PR acme\/widgets#83/ }).focus();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await expect(needs.locator('article[data-card="c3"]')).toBeFocused();
+  await kept.focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(needs.locator("button[data-jump-card]").first()).toHaveAttribute("data-jump-card", "c1");
+  await expect(kept).toBeFocused();
+});
+
 test("a replacement under a focused jump never opens as the original decision", async ({ page }) => {
   const cards = gateCards(7);
   cards[5]!.text = "Merge https://github.com/acme/shipping-labels-and-carrier-integrations-for-international-orders/pull/85?";
@@ -67,6 +118,11 @@ test("a replacement under a focused jump never opens as the original decision", 
   await expect(notice).toBeFocused();
   await expect(notice).toBeDisabled();
   expect(await notice.boundingBox()).toEqual(before);
+  await page.keyboard.press("r");
+  await expect(notice).toBeFocused();
+  await expect(needs.getByRole("textbox", { name: /Reply to/ })).toHaveCount(0);
+  await page.keyboard.press("f");
+  await expect(page.locator(".app")).not.toHaveAttribute("data-focus", "");
   await page.keyboard.press("Enter");
   await expect(needs.locator('article[data-card="c5"]')).toHaveCount(0);
   await expect(needs.locator(".nc-undo")).toHaveCount(0);

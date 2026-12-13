@@ -14,7 +14,7 @@ import { FOCUS_KEY, TriageFocusContext, type TriageFocus } from "../layout/triag
 import { useShowFinished } from "../panes/Finished";
 import { useSnoozeSplit } from "../panes/snooze";
 import { TICKET_SHOW_KEY, useTixBy } from "../panes/IssuesInProgress";
-import { REPLY_SLOT, showAllFor, snoozedHeadFor } from "../panes/NeedsYou";
+import { REPLY_SLOT, restoreJumpFocus, showAllFor, snoozedHeadFor } from "../panes/NeedsYou";
 import { TIX_BY_WORD, type TixBy } from "../panes/issues";
 import { PaneMemoryProvider, usePaneMemory } from "../panes/memory";
 import type { OpenVsxClient, ThemeClient } from "../api/themes";
@@ -140,6 +140,7 @@ const GO_PANES: Readonly<Record<string, readonly [string, string]>> = {
 const GROUP_KEYS: Readonly<Record<string, TixBy>> = { i: "initiative", s: "state", r: "repo" };
 
 const LIVE_CARD = "article.nc[data-card]";
+const DECISION_JUMP = "button[data-jump-key]";
 const itemKey = (card: Element) => card.closest<HTMLElement>(".nc-item")?.dataset.key ?? null;
 
 function shownCard(el: Element | null): el is HTMLElement {
@@ -422,24 +423,41 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     [closeInspector, reveal, pickTixBy],
   );
   const lastCard = useRef<{ id: string; key: string | null } | null>(null);
+  const resizeJump = useRef<string | undefined>(undefined);
   useEffect(() => {
     const onFocus = (e: FocusEvent) => {
-      const card = e.target instanceof Element ? e.target.closest<HTMLElement>(LIVE_CARD) : null;
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>(`${LIVE_CARD}, ${DECISION_JUMP}`) : null;
       if (card?.dataset.card) lastCard.current = { id: card.dataset.card, key: itemKey(card) };
+      else if (card?.dataset.jumpCard && card.dataset.jumpKey) lastCard.current = { id: card.dataset.jumpCard, key: card.dataset.jumpKey };
+    };
+    const onResize = () => {
+      const jump = document.activeElement;
+      resizeJump.current = jump instanceof HTMLElement ? jump.dataset.jumpKey : undefined;
     };
     document.addEventListener("focusin", onFocus);
-    return () => document.removeEventListener("focusin", onFocus);
+    window.addEventListener("resize", onResize, true);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      window.removeEventListener("resize", onResize, true);
+    };
   }, []);
-  const replyCard = useCallback((from: EventTarget | null): HTMLElement | { more: HTMLElement; key: string } | null => {
+  useEffect(() => {
+    const key = resizeJump.current;
+    resizeJump.current = undefined;
+    if (key) whenPane("needs", (pane) => restoreJumpFocus(pane, key), () => {});
+  }, [bucket]);
+  const replyCard = useCallback((from: EventTarget | null): HTMLElement | { reveal: HTMLElement; key: string } | null => {
     const inCard = from instanceof Element ? from.closest<HTMLElement>(LIVE_CARD) : null;
     if (inCard) return inCard;
+    const jump = from instanceof Element ? from.closest<HTMLElement>(DECISION_JUMP) : null;
+    if (jump) return jump.dataset.jumpCard && jump.dataset.jumpKey ? { reveal: jump, key: jump.dataset.jumpKey } : null;
     const cards = [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].filter(shownCard);
     const last = lastCard.current;
     const kept = last && cards.find((c) => (last.key ? itemKey(c) === last.key : c.dataset.card === last.id));
     if (kept) return kept;
     const needs = document.querySelector('[data-pane="needs"]');
     const more = last?.key && needs ? showAllFor(needs, last.key) : null;
-    if (more && last?.key) return { more, key: last.key };
+    if (more && last?.key) return { reveal: more, key: last.key };
     return cards[0] ?? null;
   }, []);
 
@@ -452,6 +470,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     if (!canFocus || editing || focusOnRef.current) return;
     const active = document.activeElement;
     const from = onScreen(active) ? active : null;
+    if (from?.matches(DECISION_JUMP) && !from.dataset.jumpCard) return;
     const entry: FocusEntry = { open: inspectedRef.current !== null, active: from, moved: null, navigated: false, stop: () => {} };
     const onIn = (e: FocusEvent) => {
       if (e.target instanceof Element && e.target !== entry.moved && e.target.closest(LIVE_CARD)) entry.navigated = true;
@@ -462,15 +481,13 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
     focusOnRef.current = true;
     setFocusOn(true);
     setSaid("Focused on Needs you and details. Escape goes back to the overview.");
-    const remembered = lastCard.current?.id ?? null;
     requestAnimationFrame(() => {
       if (!focusOnRef.current) return;
       let picked: HTMLElement | null = null;
       if (inspectedRef.current === null) {
         const target = replyCard(from);
         picked = target instanceof HTMLElement ? target : null;
-        const live = (boardStore.getState().board?.cards ?? []).some((c) => c.id === remembered);
-        const id = picked?.dataset.card ?? (target && live ? remembered : null);
+        const id = target instanceof HTMLElement ? target.dataset.card : target && boardStore.getState().board?.cards.find((c) => cardKey(c) === target.key)?.id;
         if (id) inspectNow({ kind: "card", key: id }, picked);
       }
       if (onScreen(document.activeElement)) return;
@@ -585,7 +602,7 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
         const n = ++replySeek.current;
         if (target instanceof HTMLElement) target.dispatchEvent(new CustomEvent(REPLY_EVENT));
         else {
-          target.more.click();
+          target.reveal.click();
           const from = document.activeElement;
           const moved = () => {
             const now = document.activeElement;
@@ -600,7 +617,8 @@ function Shell({ initialPrefs, storage, themes, openVsx, reveal, canReveal, view
               return !!card;
             },
             () => {
-              if (!moved()) [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].find(shownCard)?.dispatchEvent(new CustomEvent(REPLY_EVENT));
+              if (target.reveal.matches(DECISION_JUMP) || moved()) return;
+              [...document.querySelectorAll<HTMLElement>(`[data-pane="needs"] ${LIVE_CARD}`)].find(shownCard)?.dispatchEvent(new CustomEvent(REPLY_EVENT));
             },
           );
         }
