@@ -132,7 +132,7 @@ pub const FLOW_OPEN_PRS: &str =
     pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title url body baseRefName headRefName headRefOid isCrossRepository
+        number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
         closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
         files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }
       }
@@ -143,6 +143,7 @@ pub const FLOW_OPEN_PRS: &str =
 pub const FLOW_PR_FILES: &str = "query FlowPrFiles($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      headRefOid baseRefOid
       files(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes { path }

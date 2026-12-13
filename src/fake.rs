@@ -1748,6 +1748,7 @@ fn full_pr_node(st: &GhState, display_repo: &str, number: u64, pr: &Value, with_
         "url": pr["url"].as_str().map(String::from).unwrap_or_else(|| format!("https://github.com/{display_repo}/pull/{number}")),
         "body": pr["body"].as_str().unwrap_or(""),
         "baseRefName": base_ref,
+        "baseRefOid": pr["baseRefOid"].as_str().unwrap_or(""),
         "headRefName": head_ref,
         "headRefOid": pr["headRefOid"].as_str().unwrap_or(""),
         "isCrossRepository": pr["isCrossRepository"].as_bool().unwrap_or(false),
@@ -1791,7 +1792,11 @@ fn flow_pr_files(st: &GhState, variables: &Value) -> Value {
         return json!({"data": {"repository": {"pullRequest": null}}});
     };
     let files = pr_files_page(st, pr, variables["after"].as_str());
-    json!({"data": {"repository": {"pullRequest": {"files": files}}}})
+    json!({"data": {"repository": {"pullRequest": {
+        "headRefOid": pr["headRefOid"].as_str().unwrap_or(""),
+        "baseRefOid": pr["baseRefOid"].as_str().unwrap_or(""),
+        "files": files,
+    }}}})
 }
 
 fn flow_branch_merged(st: &GhState, variables: &Value) -> Value {
