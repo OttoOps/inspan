@@ -94,7 +94,7 @@ export const STRUCTURAL: readonly (readonly [string, string])[] = [
 ];
 
 export const NAV_AMBER = '.vtab[aria-selected="true"], .side-item[aria-current="page"], .hbtn.is-go';
-export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .side-gate, .pane-signal.is-gate, .mark.s-need, .ask-link, .ini-bar .g-need';
+export const ATTENTION_AMBER = '.vtab-n[data-hot], [data-pane="needs"] .pane-count, .side-count[data-urgency="gate"], .pane-signal.is-gate, .mark.s-need, .ask-link, .ini-bar .g-need';
 
 export interface Paint {
   where: string;
@@ -274,48 +274,4 @@ export async function unequalAnswers(page: Page): Promise<string[]> {
     }
     return out;
   });
-}
-
-export async function faintIcons(page: Page, selector: string): Promise<string[]> {
-  return page.evaluate((sel) => {
-    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-    const rgba = (c: string) => {
-      ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = "#000";
-      ctx.fillStyle = c;
-      ctx.fillRect(0, 0, 1, 1);
-      return [...ctx.getImageData(0, 0, 1, 1).data];
-    };
-    const lum = (c: number[]) =>
-      c
-        .slice(0, 3)
-        .map((v) => v / 255)
-        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-        .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i]!, 0);
-    const out: string[] = [];
-    for (const el of document.querySelectorAll<HTMLElement>(sel)) {
-      const r = el.getBoundingClientRect();
-      if (r.width < 1 || r.height < 1) continue;
-      const layers: number[][] = [];
-      for (let n: Element | null = el; n; n = n.parentElement) {
-        const s = getComputedStyle(n);
-        const stop = /(?:rgba?|hsla?|hwb|oklab|oklch|lab|lch|color)\([^)]*\)/.exec(s.backgroundImage)?.[0];
-        const paint = [...(stop ? [stop] : []), s.backgroundColor].map(rgba).filter((c) => c[3]! > 0);
-        layers.push(...paint);
-        if (paint.some((c) => c[3] === 255)) break;
-      }
-      let back = [255, 255, 255];
-      for (const [r = 0, g = 0, b = 0, a8 = 255] of layers.reverse()) {
-        const a = a8 / 255;
-        back = [r * a + back[0]! * (1 - a), g * a + back[1]! * (1 - a), b * a + back[2]! * (1 - a)];
-      }
-      const [fr = 0, fg = 0, fb = 0, fa8 = 255] = rgba(getComputedStyle(el).color);
-      const fa = fa8 / 255;
-      const fore = [fr * fa + back[0]! * (1 - fa), fg * fa + back[1]! * (1 - fa), fb * fa + back[2]! * (1 - fa)];
-      const [hi, lo] = [lum(fore), lum(back)].sort((a, b) => b - a);
-      const ratio = (hi! + 0.05) / (lo! + 0.05);
-      if (ratio < 3) out.push(`${el.className} ${ratio.toFixed(2)}`);
-    }
-    return out;
-  }, selector);
 }
