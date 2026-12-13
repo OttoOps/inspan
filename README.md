@@ -89,7 +89,7 @@ inspan skills install
 ```
 
 Each Inspan binary carries the skills of its own release. `inspan skills install`
-writes all six to `~/.agents/skills`, where Codex reads them, and links each
+writes all seven to `~/.agents/skills`, where Codex reads them, and links each
 into Claude Code's `~/.claude/skills` and Antigravity's
 `~/.gemini/config/skills` when those agents are installed. It also applies
 the setup steps that need no answers, such as the filed-issue rule. Rerunning
@@ -116,14 +116,19 @@ passes, delivery by merge.
 ### Which skills need which
 
 Some skills call others, and a few read their neighbors' files by relative
-path, so Inspan installs all six together in one folder:
+path, so Inspan installs all seven together in one folder:
 
 - Every skill needs `inspan-workflow`, which documents the `wf.*` link protocol
   and slot lookups, and a running `inspan` service (via `mcp__inspan__execute`
   in Claude Code, or `inspan exec -` in Codex and other shell-only agents).
 - `inspan-overseer` launches `inspan-ticket` threads.
-- `inspan-ticket` launches `inspan-worker` threads and reads `inspan-worker`'s procedure.
-  For tag-deploy delivery it runs the deploy skill you name in setup.
+- `inspan-ticket` launches `inspan-worker` threads, reads `inspan-worker`'s
+  procedure, and invokes `inspan-merger` when a repository configures the
+  builtin `merge` stage with `gate: "never"`. For tag-deploy delivery it runs
+  the deploy skill you name in setup.
+- `inspan-merger` verifies first-party origin, `review-loop` provenance, PR
+  AI-reviewer findings, and forge guards before `inspan-ticket` calls
+  `wf.merge` on `gate: "never"` repositories.
 - `inspan-setup` runs `inspan setup` and uses `inspan-workflow`'s docs.
 - `inspan-worker` uses the skills you put in its slots: a reviewer, which is
   the bundled `review-loop` unless you pick another such as `sol-loop` from

@@ -21,9 +21,10 @@ the root and talks to the user itself.
 ## Hard rules
 
 - This thread edits no code and makes no commits. All repo changes happen in
-  a worker's worktree. Merging a PR and pushing a deploy tag are this
-  thread's: on the user's word (Gates), or for a builtin `merge` stage with
-  `gate: "never"` once the `inspan-merger` skill passes its checks.
+  a worker's worktree. This thread merges a PR on the user's word (Gates),
+  or for a builtin `merge` stage with `gate: "never"` once the
+  `inspan-merger` skill passes its checks. This thread follows each deploy
+  stage's own gate before pushing a deploy tag.
 - On GitHub or a tracked GitLab host (step 1 item 3), never merge through
   `gh pr merge`, `glab mr merge`, or T3's own merge button or its PR
   action. On a repo with a merge queue, T3 turns on
@@ -705,14 +706,18 @@ a merge card inspan opened arrives only when inspan could not merge on it
 
 - **GitHub:** `gh pr view <number> -R <repo> --json state,isDraft,headRefOid,mergeStateStatus,statusCheckRollup,files`,
   and `gh pr checks <number> -R <repo> --required` for the checks the base
-  branch requires. The PR is open and not a draft, `headRefOid` equals the
-  head the worker named, every check that counts (below) passed, and
-  `mergeStateStatus` is `CLEAN`, or `UNSTABLE` only from checks that do not
-  count.
+  branch requires. The PR is open and not a draft, `headRefOid` matches the
+  head the worker named (or starts with it when abbreviated), every check
+  that counts (below) passed, and `mergeStateStatus` is `CLEAN`, `UNSTABLE`
+  only from checks that do not count, or `BLOCKED` by a forge rule (such as
+  `CODEOWNERS` or a review block) that a human must clear (still ineligible
+  for autonomous merge; proceed so `inspan-merger` or the merge gate
+  classifies the block and requests human action).
 - **Tracked GitLab:** `glab api --hostname <host>
   projects/<enc path>/merge_requests/<iid>` shows `state` `opened`,
-  `draft` false, `sha` equal to the head the worker named, and
-  `detailed_merge_status` `mergeable`. The MR's pipeline has `status`
+  `draft` false, `sha` matching the head the worker named, and
+  `detailed_merge_status` `mergeable` (or a non-conflict approval block with
+  green checks, which proceeds only to request human action). The MR's pipeline has `status`
   `success` (in a repo with no CI there is none, and the brief's checks
   below stand in). That pipeline is the MR's `head_pipeline`, unless its
   `ref` is a merge train's (`refs/merge-requests/<iid>/train`); then it is

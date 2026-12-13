@@ -70,29 +70,40 @@ Chosen: option 1.
   builtin `merge` stage has `gate: "never"` (excluding recovery targeted-fix
   PRs). `inspan-merger` reads the PR fresh from the forge and verifies three
   gates before permitting `wf.merge`:
-  1. **Origin and provenance:** same-repository branch from a trusted
-     first-party author (never an external fork), with an explicit
-     `Reviewed with review-loop: <N> rounds ...` notation (`N >= 1`) and
-     completed provenance section.
+  1. **Origin, co-author signoff, and provenance:** same-repository branch
+     from a trusted first-party author (never an external fork), matching
+     `Signed-off-by` trailers for any human `Co-authored-by` trailers, an
+     explicit `Reviewed with review-loop: <N> rounds ...` notation (`N >= 1`),
+     and a completed provenance section.
   2. **PR AI reviewer and findings disposition:** at least one completed pass
-     by the configured PR AI reviewer (HeyDeer, CodeRabbit, or Codex) with
-     every Critical or High/Major finding addressed either by a fix commit or
-     a filed follow-up issue linked in the resolved thread - unless explicit
-     credit-restriction or throttling evidence (or a maintainer skip) explains
-     why no pass ran.
+     by the configured PR AI reviewer (HeyDeer verified by `app.slug`,
+     CodeRabbit, or Codex) with every Critical or High/Major finding addressed
+     either by a fix commit or (for non-security findings) a filed follow-up
+     issue linked in the resolved thread - unless a maintainer skip or
+     verified credit-restriction/throttling notice from the configured
+     reviewer explains why no pass ran. Security-sensitive deferrals follow
+     `.github/SECURITY.md` private disclosure and escalate to a human rather
+     than filing public issues.
   3. **Safety and forge guards:** no `BLOCKED` forge state (such as
-     `CODEOWNERS` or a required `ai-review` check held pending by throttling),
+     `CODEOWNERS` or a required `ai-review` check held pending/failing by
+     throttling), no modifications to `.inspan.json` or `.t3-workflow.json`,
      no open human change requests, no unapproved review-loop disputes, and
      no explicit `Door: one-way` irreversible change.
 - **Fail-closed outcomes.** `inspan-merger` produces one of three outcomes:
-  `PASS` (post a concise audit `note` and call `wf.merge`), `RETURN TO WORKER`
-  (reply to the worker with the exact actionable gap), or `ESCALATE TO HUMAN`
-  (open the standard `gate: "merge"` board card naming the exact reason).
-  Agents never self-bypass a repository's required `ai-review` check.
+  `PASS` (record a concise audit note - via `wf.send` when linked, or in the
+  thread on a root ticket - and call `wf.merge`), `RETURN TO WORKER` (reply
+  to the worker with the exact actionable gap), or `ESCALATE TO HUMAN` (open
+  the standard `gate: "merge"` board card, or show the action line directly
+  on a root ticket, naming the exact reason). Agents never self-bypass a
+  repository's required `ai-review` check.
 - **Worker alignment (`skills/inspan-worker/procedure.md`).** Workers may
-  address Critical/Major bot-review findings either by fixing them in code or
-  by filing a tracked follow-up issue and linking it in the resolved thread,
-  and report verified bot-reviewer throttling or credit limits to the ticket.
+  address non-security Critical/Major bot-review findings either by fixing
+  them in code or by filing a tracked follow-up issue and linking it in the
+  resolved thread (routing security deferrals through `.github/SECURITY.md`
+  and a `review` gate). When the configured reviewer hits credit limits or
+  throttling on a repository whose base branch requires `ai-review`, the
+  worker escalates directly via a `review` gate (which inspan relays to the
+  board) rather than stalling in `wf.pr ready`.
 
 ### Consequences
 
