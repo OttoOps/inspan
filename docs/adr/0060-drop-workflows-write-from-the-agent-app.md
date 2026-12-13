@@ -32,8 +32,8 @@ request's head commit. Code owner review stops the pull request that changes
 Chosen option 1. The App has no Workflows permission, in
 `docs/src/github-app-manifest.json` and on the live installation. GitHub
 refuses a push through the App that creates or changes a file under
-`.github/workflows/`, so every workflow on a branch an agent pushed came from
-`main` or from a person's push. A change to a workflow is pushed by the user
+`.github/workflows/`, so every workflow definition on a branch an agent
+pushed came from `main` or from a person's push. A change to a workflow is pushed by the user
 from a terminal outside T3 Code with their own login, and code owner review
 already asks for their approval of `.github/`.
 
@@ -46,15 +46,17 @@ This amends the App bullet of ADR 0029. The rest of it stands.
 
 ### Consequences
 
-- Good: a branch workflow can no longer forge `ai-review`, because no branch
-  an agent pushed carries a workflow a person did not push.
+- Good: a workflow definition on a branch can no longer forge `ai-review`,
+  because no branch an agent pushed carries a workflow a person did not
+  push.
 - Bad: an agent cannot push a branch that changes `.github/workflows/`. The
   user pushes it.
 - Bad: the App can still push changes to `.github/scripts/`, which
   `mutants-nightly` runs with Statuses write when someone dispatches it on a
   branch. Only a person can dispatch it, since the App's Actions permission
   is read only, and the contribution guide says to dispatch only on a
-  trusted branch.
+  trusted branch. Issue #1057 moves the status out of the job that runs
+  branch code.
 - Neutral: a branch pushed before the change can still carry a workflow the
   App pushed. When this was written, no branch on `origin`
   changed `.github/workflows/` from `main`.

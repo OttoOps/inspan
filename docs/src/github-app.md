@@ -701,26 +701,33 @@ posts its statuses as GitHub Actions, the gate and a branch's own workflow
 alike. Code owner review stops the pull request that changes the workflow
 from merging, but not the run on its branch. So the App has no Workflows
 permission (ADR 0060), and GitHub refuses any push through it that creates
-or changes a file under `.github/workflows/`. Each workflow on a branch an
-agent pushed came from `main` or from a person's own push, never from the
-App.
+or changes a file under `.github/workflows/`. Each workflow definition on a
+branch an agent pushed came from `main` or from a person's own push, never
+from the App.
 
 An agent can still edit a workflow in its worktree, but it cannot push the
 change. You push that branch from a terminal outside T3 Code with your own
 login, and code owner review asks for your approval of the `.github/` change
-before it merges.
+before it merges. Over HTTPS with `gh` as git's credential helper, your
+login needs the `workflow` scope first:
 
-The App can still push changes to `.github/scripts/`. No workflow that runs
-on a pull request runs those scripts with Statuses write, but
-`mutants-nightly` does when someone dispatches it on a branch. Dispatch it
-only on a branch you trust, as the
-[contribution guide](contributing.md) says. The App's Actions permission is
-read only, so an agent cannot dispatch it through the App.
+```sh
+gh auth refresh --hostname github.com --scopes workflow
+```
 
 The `ai-review` status says the gate passed, which today does not always
-mean an independent review ran. One path stays open: the gate passes a pull
-request that carries the `ai-review-skip` label, and the App's Issues and
-Pull requests write permissions let it add labels.
+mean an independent review ran. These paths stay open:
+
+- The `ai-review` gate passes a pull request that carries the
+  `ai-review-skip` label, and the App's Issues and Pull requests write
+  permissions let it add labels.
+- The App can still push changes to `.github/scripts/`. No workflow that
+  runs on a pull request runs those scripts with Statuses write, but
+  `mutants-nightly` does when someone dispatches it on a branch, so a
+  dispatch on a branch an agent pushed can post any status (#1057). The
+  App's Actions permission is read only, so only a person can dispatch it:
+  do so only on a branch you trust, as the
+  [contribution guide](contributing.md) says.
 
 ## Review threads
 
