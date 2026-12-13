@@ -2114,7 +2114,7 @@ let ignored = \"src/ignored.rs\";
         assert_eq!(parsed[1].head_oid.as_deref(), Some("2222222"));
     }
 
-    fn fixture_git(repo: &Path, args: &[&str]) -> std::process::Output {
+    fn fixture_git(repo: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
         let mut cmd = std::process::Command::new("git");
         for var in crate::platform::GIT_REPO_ENV {
             cmd.env_remove(var);
@@ -2126,14 +2126,13 @@ let ignored = \"src/ignored.rs\";
             .env("GIT_COMMITTER_EMAIL", "test@example.com")
             .args(args)
             .output()
-            .unwrap()
     }
 
     struct StopDaemon<'a>(&'a Path);
 
     impl Drop for StopDaemon<'_> {
         fn drop(&mut self) {
-            fixture_git(self.0, &["fsmonitor--daemon", "stop"]);
+            let _ = fixture_git(self.0, &["fsmonitor--daemon", "stop"]);
         }
     }
 
@@ -2144,7 +2143,7 @@ let ignored = \"src/ignored.rs\";
         let _stop = StopDaemon(repo);
         let quiet = |args: &[&str]| {
             let full: Vec<&str> = ["-c", "core.fsmonitor="].iter().chain(args).copied().collect();
-            assert!(fixture_git(repo, &full).status.success(), "git {args:?}");
+            assert!(fixture_git(repo, &full).unwrap().status.success(), "git {args:?}");
         };
         quiet(&["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("f.txt"), "0\n").unwrap();
@@ -2153,14 +2152,14 @@ let ignored = \"src/ignored.rs\";
         quiet(&["config", "core.fsmonitor", "true"]);
         std::fs::write(repo.join("f.txt"), "1\n").unwrap();
         std::fs::write(repo.join("new.txt"), "n\n").unwrap();
-        let watching = || fixture_git(repo, &["fsmonitor--daemon", "status"]).status.success();
+        let watching = || fixture_git(repo, &["fsmonitor--daemon", "status"]).unwrap().status.success();
         assert!(!watching(), "the fixture started a git fsmonitor daemon");
 
         let files = worktree_modified_files(repo, None).await;
 
         assert_eq!(files, ["f.txt", "new.txt"]);
         assert!(!watching(), "a flow read started a git fsmonitor daemon");
-        fixture_git(repo, &["status", "--porcelain"]);
+        fixture_git(repo, &["status", "--porcelain"]).unwrap();
         if !watching() {
             eprintln!("skipped: this git starts no fsmonitor daemon, so the check above proves nothing");
         }
