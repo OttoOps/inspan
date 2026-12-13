@@ -636,10 +636,16 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
     const el = pane.current;
     const body = el?.closest<HTMLElement>(".pane-body");
     if (!el || !body || !enabled || typeof ResizeObserver === "undefined") return setPin(false);
+    let live = true;
+    let shown: boolean | null = null;
+    let sync = false;
     const decide = (on: boolean, cover = 0) => {
       if (on) body.style.scrollPaddingBottom = `${Math.ceil(cover)}px`;
       else body.style.removeProperty("scroll-padding-bottom");
-      setPin(on);
+      if (on === shown) return;
+      shown = on;
+      if (sync) flushSync(() => setPin(on));
+      else setPin(on);
     };
     const measure = () => {
       const list = el.querySelector<HTMLElement>(".nc-list");
@@ -660,16 +666,18 @@ function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean):
       decide(below(lead) + room > limit + 0.5 && keep + room <= limit + 0.5, next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
       if (list.dataset.pin !== undefined) revealFocus(el);
     };
-    const now = () => flushSync(measure);
+    const now = () => {
+      if (live) measure();
+    };
     const watch = new ResizeObserver(now);
     measure();
+    sync = true;
     watch.observe(el);
     watch.observe(body);
-    body.addEventListener(ROOM_EVENT, now);
     void document.fonts?.ready.then(now);
     return () => {
+      live = false;
       watch.disconnect();
-      body.removeEventListener(ROOM_EVENT, now);
       body.style.removeProperty("scroll-padding-bottom");
     };
   }, [enabled, pane]);
