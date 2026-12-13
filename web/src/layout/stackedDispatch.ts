@@ -56,7 +56,7 @@ export function fitHeight({ natural, rows, room }: Fit): number {
   return cuts.length ? Math.max(...cuts) : (rows[0] ?? room);
 }
 
-function layoutTop(el: HTMLElement): number {
+export function layoutTop(el: HTMLElement): number {
   let y = 0;
   for (let n: Element | null = el; n instanceof HTMLElement; n = n.offsetParent) y += n.offsetTop;
   return y;
@@ -65,6 +65,15 @@ function layoutTop(el: HTMLElement): number {
 export function measureFit(body: HTMLElement): Measured | null {
   const content = body.querySelector<HTMLElement>(":scope > [data-fit]");
   if (!content || body.hidden) return null;
+  body.dataset.fitting = "";
+  try {
+    return measureRows(body, content);
+  } finally {
+    delete body.dataset.fitting;
+  }
+}
+
+function measureRows(body: HTMLElement, content: HTMLElement): Measured {
   const style = getComputedStyle(body);
   const inset = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
   const top = layoutTop(content);
