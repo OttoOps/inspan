@@ -350,17 +350,29 @@ through `gh`, `glab`, `wf.merge`, or T3's merge button or PR action.
     - **fixing it in code** (all fixes in one push): after the push, reply on
       each thread the fix answers with the commit that fixes it, then resolve
       that thread; or
-    - **filing a tracked follow-up issue** (when the finding is out of scope or
-      deferred with clear justification), reporting it with `wf.issue` and
-      the repo's issue metadata, then replying on the thread with the filed
-      issue link and reason and resolving that thread.
+    - **filing a tracked follow-up issue** (for non-security findings that are
+      out of scope or deferred with clear justification), reporting it with
+      `wf.issue` and the repo's issue metadata, then replying on the thread
+      with the filed issue link and reason and resolving that thread.
+    For a Critical or Major security vulnerability covered by
+    `.github/SECURITY.md` that is not fixed in this PR, do **not** file a
+    public issue or publish exploit details on the PR: follow the repository's
+    private disclosure process and send a `review` gate to the orchestrator
+    without exposing sensitive details.
     When you dispute a Critical or Major finding instead of fixing or filing
     a ticket for it, reply once with why, leave the code, and send it as the
     `review` gate below without waiting for another round.
-  - When the bot reviewer reports credit restrictions, quota exhaustion, or
-    rate-limit throttling on the PR, do not loop retrying commands: note the
-    exact notice in a `note` and include it in your `wf.pr ready` `body` so
-    the orchestrator and `inspan-merger` can verify it.
+  - When the repository's configured bot reviewer reports credit restrictions,
+    quota exhaustion, or rate-limit throttling on the PR, do not loop retrying
+    commands:
+    - If the base branch requires `ai-review` (so the check stays pending or
+      failing and `wf.pr ready` would hold or reject the PR), send a `review`
+      gate (`wf.send({ kind: "gate", gate: "review", ... })`) quoting the
+      verified notice so a maintainer can apply `ai-review-skip` or merge on
+      the forge, and end the turn.
+    - Otherwise (when `ai-review` is not required on the base branch), note
+      the exact notice in a `note` and include it in your `wf.pr ready` `body`
+      so the orchestrator and `inspan-merger` can verify it.
   - Do not change code for a Minor, Trivial or nitpick finding. Reply in
     one line that it is advisory and not fixed, then resolve the thread.
     A finding with no severity counts as Minor unless it names data loss,
