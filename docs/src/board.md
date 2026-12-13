@@ -3422,18 +3422,21 @@ blocker wakes, the watcher checks that link as usual again.
 
 The board never checks `readyWhen`. The asking thread checks its own
 condition and, once it holds, asks again with the fresh numbers. A new gate
-from the same thread replaces its open gate card, snoozed or awake, except a
-ready pull request's merge card, which stays, so the new card shows in
-Needs you at once. A re-ask that carries its own `readyAt` starts snoozed
+from the same thread that reaches the board replaces its open gate card,
+snoozed or awake, except a ready pull request's merge card, which stays, so
+the new card shows in Needs you at once. A worker's re-ask sent with
+`wake: false` is only stored and reaches no card, so it replaces nothing. A re-ask that carries its own `readyAt` starts snoozed
 until that time instead. A blocker is a card of its own: a new blocker never
 replaces an earlier one, so send an ask the thread will re-ask as a gate.
 
 An ask that goes to a thread parent, such as a ticket under an overseer
 thread or a worker whose ticket has [`relay`](config.md#workflow-layer) off,
 makes no card, so nothing is snoozed and nothing waits for `readyAt`. The
-message follows the link's usual wake policy, and the stored message and
-any wake carry `Ready at:` and `Ready when:` lines after its body saying
-when it becomes relevant.
+message follows the link's usual wake policy. The stored message, and the
+wake when the send makes one, carry `Ready at:` and `Ready when:` lines after
+its body saying when it becomes relevant. A send that only lands in the
+parent's digest shows the start of the body there, and `wf.show` returns the
+whole message with its Ready lines.
 
 ## Remote access
 

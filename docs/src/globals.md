@@ -181,10 +181,12 @@ parent and a child, and the service keeps every link and message in its store.
   The board never runs it. Once it holds, the thread asks again with the
   fresh numbers: see [An ask that starts snoozed](board.md#an-ask-that-starts-snoozed).
   An ask that goes to a thread parent, not the board, makes no card and is
-  not held until `readyAt`: it follows the link's usual wake policy, and
-  the stored message and any wake carry `Ready at: <time>` and
-  `Ready when: <condition>` lines after its body and before any `Cause:`
-  line. The parent decides what to do with it.
+  not held until `readyAt`: it follows the link's usual wake policy. The
+  stored message, and the wake when the send makes one, carry
+  `Ready at: <time>` and `Ready when: <condition>` lines after its body and
+  before any `Cause:` line; a send that only lands in the parent's digest
+  keeps them in the message `wf.show` returns. The parent decides what to do
+  with it.
 - `wf.reply`, `wf.gate`, `wf.close`, `wf.inbox`, `wf.show`, `wf.board`,
   `wf.adopt` and `wf.sweep` cover the rest of a link's life.
 - `wf.pause({ child?, paused? })` pauses a link that is parked on purpose:
