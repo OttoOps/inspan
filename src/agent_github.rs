@@ -968,16 +968,208 @@ const GH_COMMANDS: &[&str] = &[
     "workflow",
 ];
 
-const GH_TOPICS: &[&str] = &["actions", "environment", "exit-codes", "formatting", "mintty", "reference", "telemetry"];
+const GH_GROUP_ALIASES: &[(&str, &str)] = &[
+    ("at", "attestation"),
+    ("cs", "codespace"),
+    ("ext", "extension"),
+    ("extensions", "extension"),
+    ("rs", "ruleset"),
+    ("skills", "skill"),
+];
+
+const GH_GROUPS: &[(&str, &[&str])] = &[
+    ("actions", &[]),
+    ("alias", &["delete", "import", "list", "ls", "set"]),
+    ("attestation", &["download", "inspect", "trusted-root", "verify"]),
+    ("auth", &["git-credential", "login", "logout", "refresh", "setup-git", "status", "switch", "token"]),
+    ("cache", &["delete", "list", "ls"]),
+    (
+        "codespace",
+        &[
+            "code", "cp", "create", "delete", "edit", "jupyter", "list", "logs", "ls", "ports", "rebuild", "select",
+            "ssh", "stop", "view",
+        ],
+    ),
+    ("config", &["clear-cache", "get", "list", "ls", "set"]),
+    ("discussion", &["comment", "create", "edit", "list", "ls", "view"]),
+    ("environment", &[]),
+    ("event", &["listen", "subscription"]),
+    ("event subscription", &["create", "delete", "list", "ls", "view"]),
+    ("exit-codes", &[]),
+    ("extension", &["browse", "create", "exec", "install", "list", "ls", "remove", "search", "uninstall", "upgrade"]),
+    ("formatting", &[]),
+    ("gist", &["clone", "create", "delete", "edit", "list", "ls", "new", "rename", "view"]),
+    ("gpg-key", &["add", "delete", "list", "ls"]),
+    (
+        "issue",
+        &[
+            "artifact", "close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin",
+            "reopen", "status", "transfer", "unlock", "unpin", "view",
+        ],
+    ),
+    ("issue artifact", &["create", "delete", "download", "edit", "list", "ls", "new", "view"]),
+    ("label", &["clone", "create", "delete", "edit", "list", "ls"]),
+    ("mintty", &[]),
+    ("org", &["list", "ls"]),
+    (
+        "pr",
+        &[
+            "checkout",
+            "checks",
+            "close",
+            "co",
+            "comment",
+            "create",
+            "diff",
+            "edit",
+            "list",
+            "lock",
+            "ls",
+            "merge",
+            "new",
+            "ready",
+            "reopen",
+            "revert",
+            "review",
+            "status",
+            "unlock",
+            "update-branch",
+            "view",
+        ],
+    ),
+    ("preview", &["prompter"]),
+    (
+        "project",
+        &[
+            "close",
+            "copy",
+            "create",
+            "delete",
+            "edit",
+            "field-create",
+            "field-delete",
+            "field-list",
+            "item-add",
+            "item-archive",
+            "item-create",
+            "item-delete",
+            "item-edit",
+            "item-list",
+            "link",
+            "list",
+            "ls",
+            "mark-template",
+            "unlink",
+            "view",
+        ],
+    ),
+    ("reference", &[]),
+    (
+        "release",
+        &[
+            "create",
+            "delete",
+            "delete-asset",
+            "download",
+            "edit",
+            "list",
+            "ls",
+            "new",
+            "upload",
+            "verify",
+            "verify-asset",
+            "view",
+        ],
+    ),
+    (
+        "repo",
+        &[
+            "archive",
+            "autolink",
+            "clone",
+            "create",
+            "credits",
+            "delete",
+            "deploy-key",
+            "edit",
+            "fork",
+            "gitignore",
+            "license",
+            "list",
+            "ls",
+            "new",
+            "read-dir",
+            "read-file",
+            "rename",
+            "set-default",
+            "sync",
+            "unarchive",
+            "view",
+        ],
+    ),
+    ("repo autolink", &["create", "delete", "list", "ls", "new", "view"]),
+    ("repo deploy-key", &["add", "delete", "list", "ls"]),
+    ("repo gitignore", &["list", "ls", "view"]),
+    ("repo license", &["list", "ls", "view"]),
+    ("ruleset", &["check", "list", "ls", "view"]),
+    ("run", &["cancel", "delete", "download", "list", "ls", "rerun", "view", "watch"]),
+    ("search", &["code", "commits", "issues", "prs", "repos"]),
+    ("secret", &["delete", "list", "ls", "remove", "set"]),
+    ("skill", &["add", "install", "list", "ls", "preview", "publish", "search", "show", "update"]),
+    ("ssh-key", &["add", "delete", "list", "ls"]),
+    ("telemetry", &[]),
+    ("variable", &["delete", "get", "list", "ls", "remove", "set"]),
+    ("workflow", &["disable", "enable", "list", "ls", "run", "view"]),
+];
 
 fn unknown_command(args: &[String]) -> Option<String> {
-    let lists = [command_words(args), positionals(args)];
-    lists
-        .iter()
-        .filter_map(|words| words.first())
-        .find(|word| !GH_COMMANDS.contains(word))
-        .map(|word| word.to_string())
-        .or_else(|| lists.iter().find(|w| w.len() > 1 && GH_TOPICS.contains(&w[0])).map(|w| w[..2].join(" ")))
+    let lists = [found_words(args, &["help", "version"]), found_words(args, &["help"]), positionals(args)];
+    lists.iter().find_map(|words| unknown_in(words))
+}
+
+fn found_words<'a>(args: &'a [String], root_bools: &[&str]) -> Vec<&'a str> {
+    let mut rest: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut words = Vec::new();
+    while let Some(at) = first_command_word(&rest, if words.is_empty() { root_bools } else { &["help"] }) {
+        words.push(rest.remove(at));
+    }
+    words
+}
+
+fn first_command_word(args: &[&str], bools: &[&str]) -> Option<usize> {
+    let mut at = 0;
+    while let Some(&a) = args.get(at) {
+        let takes_value = !a.contains('=')
+            && match a.strip_prefix("--") {
+                Some(long) => !bools.contains(&long),
+                None => a.len() == 2 && a.starts_with('-'),
+            };
+        match a {
+            "--" => return None,
+            _ if takes_value => at += 2,
+            _ if !a.is_empty() && !a.starts_with('-') => return Some(at),
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+fn unknown_in(words: &[&str]) -> Option<String> {
+    let words: Vec<&str> = words.iter().copied().filter(|w| !w.is_empty()).collect();
+    let first = *words.first()?;
+    if !GH_COMMANDS.contains(&first) {
+        return Some(first.to_string());
+    }
+    let mut group =
+        GH_GROUP_ALIASES.iter().find(|(alias, _)| *alias == first).map_or(first, |(_, name)| name).to_string();
+    for (at, word) in words.iter().enumerate().skip(1) {
+        let (_, subcommands) = GH_GROUPS.iter().find(|(name, _)| *name == group)?;
+        if !subcommands.contains(word) {
+            return Some(words[..=at].join(" "));
+        }
+        group = format!("{group} {word}");
+    }
+    None
 }
 
 pub fn refused_command(args: &[String]) -> Option<String> {

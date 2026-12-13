@@ -473,9 +473,14 @@ argument is not valid UTF-8, the link cannot tell what an alias runs, so it
 also refuses any command, such as an alias or an extension, whose first
 word is not one of the commands, command aliases (such as `gh rs`) or help
 topics (such as `gh reference`) built into `gh` 2.106.1, leaving out the
-completion commands `__complete` and `__completeNoDesc`. It refuses a help
-topic, or `gh actions`, followed by another word too, since `gh` accepts an
-alias such as `reference x` there.
+completion commands `__complete` and `__completeNoDesc`. `gh` also accepts
+an alias nested under a command group that cannot run by itself, such as
+`pr x`, `repo deploy-key x` or `reference x`, so the link refuses a command
+group, help topic or `gh actions` followed by a word that is not one of its
+built-in subcommands or their aliases (such as `gh pr ls`) in `gh` 2.106.1.
+A value given to an option before such a word, as in `gh pr -R
+acme/widgets list`, counts as that word, so put options after the
+subcommand.
 Run them from your own shell. `gh auth status` without `--show-token`, or
 an alias of it, still runs with your own login and masks the token. When
 `gh reference` lists `--no-refresh` for it, the link adds that option unless
