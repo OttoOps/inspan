@@ -226,6 +226,7 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
           const s = getComputedStyle(n);
           if (s.visibility === "hidden" || s.display === "none" || Number(s.opacity) < 0.1) return false;
         }
+        if (g instanceof SVGGeometryElement && !(g.getTotalLength() > 0)) return false;
         const s = getComputedStyle(g);
         const stroke = s.stroke !== "none" && parseFloat(s.strokeWidth) > 0 && Number(s.strokeOpacity) * alpha(s.stroke) >= 0.1;
         const fill = s.fill !== "none" && Number(s.fillOpacity) * alpha(s.fill) >= 0.1;

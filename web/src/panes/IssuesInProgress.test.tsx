@@ -179,6 +179,53 @@ describe("Issues in progress pane", () => {
     expect(rowKeys(group(EPIC))).not.toEqual(was);
   });
 
+  it("keeps a held row's indent when it leaves its sub-epic", async () => {
+    const tree = (moved: boolean) => [
+      ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+      ticket(50, { parentIssue: "acme/widgets#100", title: "Sub epic 50" }),
+      ticket(21, { parentIssue: moved ? "acme/widgets#100" : "acme/widgets#50", status: "running" }),
+      ticket(22, { parentIssue: "acme/widgets#50", status: "running" }),
+    ];
+    const ask = card({ id: "c22", ticket: "th-22", label: "widgets#22" });
+    const { emit } = await mount({ tree: tree(false), cards: [ask] });
+    expect(row("th-21")).toHaveAttribute("data-rel", "nested");
+    const target = screen.getByRole("button", { name: "Inspect widgets#22: Ticket 22" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree(true), cards: [ask] }));
+    expect(row("th-21")).toHaveAttribute("data-rel", "nested");
+    act(() => target.blur());
+    expect(row("th-21")).toHaveAttribute("data-rel", "child");
+  });
+
+  it("keeps a ticket that goes idle in place while focus rests on another standalone ticket", async () => {
+    const tree = (idle: boolean) => [ticket(1, { repo: null, status: idle ? "idle" : "running" }), ticket(2, { repo: null, status: "running" }), ticket(3, { repo: null, status: "running" })];
+    const { emit } = await mount({ tree: tree(false) });
+    if (head("ad_hoc").getAttribute("aria-expanded") === "false") fireEvent.click(head("ad_hoc"));
+    const was = rowKeys(group("ad_hoc"));
+    const target = screen.getByRole("button", { name: "Inspect widgets#2: Ticket 2" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree(true) }));
+    expect(rowKeys(group("ad_hoc"))).toEqual(was);
+    expect(row("th-1")).toBeVisible();
+    expect(within(group("ad_hoc")).queryByRole("button", { name: /idle ticket/ })).toBeNull();
+    act(() => target.blur());
+    expect(row("th-1")).not.toBeVisible();
+  });
+
+  it("gives a ticket that leaves and returns during a hold its slot back", async () => {
+    const tree = [ticket(1, { repo: null, status: "running" }), ticket(2, { repo: null, status: "running" }), ticket(3, { repo: null, status: "running" })];
+    const { emit } = await mount({ tree });
+    if (head("ad_hoc").getAttribute("aria-expanded") === "false") fireEvent.click(head("ad_hoc"));
+    const was = rowKeys(group("ad_hoc"));
+    const target = screen.getByRole("button", { name: "Inspect widgets#3: Ticket 3" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree.slice(1) }));
+    expect(rowKeys(group("ad_hoc"))).not.toContain("th-1");
+    await emit(boardState({ rev: 3, tree }));
+    expect(rowKeys(group("ad_hoc"))).toEqual(was);
+    expect(target).toHaveFocus();
+  });
+
   it("folds healthy groups on Fold healthy while the pointer rests in the list", async () => {
     const { user } = await mount({ tree: epicTree(), cards: [blocker] });
     await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));

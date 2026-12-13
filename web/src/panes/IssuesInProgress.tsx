@@ -641,18 +641,29 @@ export function IssuesInProgress() {
   let still = false;
   const stands = new Map<string, Stand[]>();
   if (fresh && view && prior.current && shownL.current && !edge.live && !focusLeft) {
-    const was = new Set(prior.current.map((x) => x.key));
-    const hold = new Set(freshSeen.filter((x) => !was.has(x.key)).map((x) => x.key));
-    held = [...hold];
+    const frame = shownL.current;
     const byKey = new Map(fresh.groups.flatMap((g) => g.items.flatMap((x) => (x.r ? [[x.r.key, x.r] as const] : []))));
+    const kept = new Map<string, IssueRow>();
+    for (const g of frame.groups) {
+      for (const x of g.items) {
+        const r = x.r && byKey.get(x.r.key);
+        if (x.r && r) kept.set(r.key, { ...r, rel: x.r.rel, chip: x.r.chip, chipHide: x.r.chipHide, quiet: x.r.quiet });
+      }
+    }
+    held = freshSeen.filter((x) => !kept.has(x.key)).map((x) => x.key);
     const fg = new Map(fresh.groups.map((g) => [g.id, g]));
-    const groups = (shownL.current?.groups ?? []).flatMap((pg) => {
-      const items = pg.items.flatMap((x): IssueItem[] => (x.sub ? [x] : byKey.has(x.r.key) ? [{ r: byKey.get(x.r.key)! }] : []));
+    const groups = frame.groups.flatMap((pg) => {
+      const items = pg.items.flatMap((x): IssueItem[] => (x.sub ? [x] : kept.has(x.r.key) ? [{ r: kept.get(x.r.key)! }] : []));
       const rows = items.flatMap((x) => (x.r ? [x.r] : []));
       if (!rows.length) return [];
-      const quiet = pg.quiet.flatMap((r) => byKey.get(r.key) ?? []);
+      const quiet = pg.quiet.flatMap((r) => kept.get(r.key) ?? []);
       return [{ ...(fg.get(pg.id) ?? pg), items, rows, quiet }];
     });
+    const deco = new Map(fresh.deco);
+    for (const k of kept.keys()) {
+      const d = frame.deco.get(k);
+      if (d) deco.set(k, d);
+    }
     for (const p of prior.current) {
       if (freshKeys.has(p.key)) {
         gone.current.delete(p.key);
@@ -665,10 +676,10 @@ export function IssuesInProgress() {
       }
       if (g.until > at) stands.set(g.gid, [...(stands.get(g.gid) ?? []), g]);
     }
-    L = { ...fresh, groups };
+    L = { ...fresh, groups, deco };
     still = true;
   } else gone.current.clear();
-  shownL.current = L;
+  if (!still) shownL.current = L;
   if (L) {
     const shown = seenOf(L);
     prior.current = [...shown, ...[...stands.values()].flat()];
