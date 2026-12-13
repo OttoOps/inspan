@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.81.0](https://github.com/OttoOps/inspan/compare/v0.80.1...v0.81.0) - 2026-12-13
+
+### Added
+
+- *(web)* add a focused triage mode to Dispatch
+
+### Other
+
+- record Focus in the board guide and ADR 0059
+
 ## [0.80.1](https://github.com/OttoOps/inspan/compare/v0.80.0...v0.80.1) - 2026-12-13
 
 ### Fixed
