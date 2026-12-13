@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ import { FullProvider } from "./FullMessage";
 import { InspectProvider, type InspectTarget } from "./inspect";
 import { GUARD_MS, IDLE_MS } from "./liveEdge";
 import { NeedsYou, useNeedsYouSummary } from "./NeedsYou";
+import { FOLD_KEY, forgetAskFolds } from "./askFold";
 import { OPT_EVENT } from "./RefChip";
 import { setShortcutsOn } from "../shell/shortcuts";
 import { DoneToasts } from "../shell/DoneToasts";
@@ -876,14 +877,23 @@ describe("Needs you pane", () => {
       expect(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
     });
 
+    const openAll = async (user: ReturnType<typeof userEvent.setup>) => {
+      const row = screen.getByRole("button", { name: /questions? asked/ });
+      if (row.getAttribute("aria-expanded") === "false") await user.click(row);
+      for (const q of screen.queryAllByRole("button", { name: /^You asked/ })) if (q.getAttribute("aria-expanded") === "false") await user.click(q);
+    };
+
     it("shows each question with its time and the thread's answer under it", async () => {
-      await mount(boardState({ cards: [card({ asked: asked() })] }));
+      const { user } = await mount(boardState({ cards: [card({ asked: asked() })] }));
       const c = screen.getByRole("article");
       expect(c).toHaveAttribute("data-asked", "answered");
       expect(within(c).getByText("Answered")).toBeInTheDocument();
       const thread = within(c).getByRole("region", { name: "Your questions on this card" });
-      expect(within(thread).getByText("You asked")).toBeInTheDocument();
-      expect(within(thread).getByText("10m")).toHaveAttribute("datetime", "2026-12-01T10:20:00Z");
+      expect(within(thread).getByRole("button", { name: "1 question asked · 10m" })).toHaveAttribute("aria-expanded", "false");
+      await openAll(user);
+      const pair = within(thread).getByRole("listitem");
+      expect(within(pair).getByText("You asked")).toBeInTheDocument();
+      expect(within(pair).getByText("10m")).toHaveAttribute("datetime", "2026-12-01T10:20:00Z");
       expect(within(thread).getByText("What's the purpose of the bootlog check?")).toBeInTheDocument();
       expect(within(thread).getByText("widgets#12 answered")).toBeInTheDocument();
       expect(within(thread).getByText("5m")).toHaveAttribute("title", "2026-12-01 03:25");
@@ -891,8 +901,236 @@ describe("Needs you pane", () => {
       expect(within(c).getByRole("button", { name: "merge, reply to c1 widgets#12" })).toBeInTheDocument();
     });
 
+    describe("folding", () => {
+      const older = { id: "a0", text: "Is the canary green?", at: "2026-12-01T10:05:00Z", atLocal: "", answer: { text: "Yes, since 10:00.", by: "widgets#12", at: "2026-12-01T10:08:00Z", atLocal: "" } };
+      const pairs = (answered = true) => [older, { ...asked(answered)[0]! }];
+      const summary = () => screen.getByRole("button", { name: /questions? asked/ });
+      const newest = () => screen.getByRole("button", { name: /What's the purpose/ });
+      const oldest = () => screen.getByRole("button", { name: /Is the canary green\?/ });
+      const reload = () => {
+        cleanup();
+        forgetAskFolds();
+      };
+
+      it("starts questions already on the card folded into one row that one tap opens and a second closes", async () => {
+        const { user } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveTextContent("2 questions asked · last 10m");
+        expect(summary()).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByText("What's the purpose of the bootlog check?")).toBeNull();
+        await user.click(summary());
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("What's the purpose of the bootlog check?")).toBeInTheDocument();
+        await user.click(summary());
+        expect(summary()).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByText("What's the purpose of the bootlog check?")).toBeNull();
+      });
+
+      it("shows each pair as its question line until a tap opens its answer", async () => {
+        const { user } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        await user.click(summary());
+        expect(oldest()).toHaveAttribute("aria-expanded", "false");
+        expect(oldest()).toHaveTextContent("answered");
+        expect(screen.queryByText("Yes, since 10:00.")).toBeNull();
+        await user.click(oldest());
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("Yes, since 10:00.")).toBeInTheDocument();
+      });
+
+      it("opens the newest pair when its answer arrives on a live update", async () => {
+        const { emit } = await mount(boardState({ cards: [card({ asked: pairs(false) })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "false");
+        await emit(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(newest()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("It proves the canary booted before the merge.")).toBeInTheDocument();
+        expect(oldest()).toHaveAttribute("aria-expanded", "false");
+      });
+
+      it("opens an answer that arrives in the same second as the newest question", async () => {
+        const early = { ...older, answer: null };
+        const { emit } = await mount(boardState({ cards: [card({ asked: [early, asked(false)[0]!] })] }));
+        await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...early, answer: { ...older.answer, at: "2026-12-01T10:20:00Z" } }, asked(false)[0]!] })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("Yes, since 10:00.")).toBeInTheDocument();
+      });
+
+      it("opens an answer that arrived while the page was closed", async () => {
+        await mount(boardState({ cards: [card({ asked: pairs(false) })] }));
+        reload();
+        await mount(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("It proves the canary booted before the merge.")).toBeInTheDocument();
+      });
+
+      it("opens a question sent from this page on a card that had none", async () => {
+        const { emit } = await mount(boardState({ cards: [card()] }));
+        await emit(boardState({ rev: 2, cards: [card({ asked: asked(false) })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("Waiting for widgets#12 to answer")).toBeInTheDocument();
+      });
+
+      it("keeps the fold and a whole answer through a moved card, a failed browser write and a reload", async () => {
+        const long = "The bootlog check reads the canary's boot log. ".repeat(10).trim();
+        const answered = [older, { ...asked()[0]!, answer: { ...asked()[0]!.answer!, text: long } }];
+        const { user, emit } = await mount(boardState({ cards: [card({ asked: answered })] }));
+        await user.click(summary());
+        await user.click(oldest());
+        await user.click(newest());
+        await user.click(screen.getByRole("button", { name: "Show the whole answer" }));
+        const write = vi.spyOn(Storage.prototype, "setItem");
+        write.mockImplementation(() => {
+          throw new Error("QuotaExceededError");
+        });
+        await user.click(oldest());
+        await away(user);
+        await emit(boardState({ rev: 2, cards: [card({ token: "tok-1.1", asked: answered })] }));
+        await tick(IDLE_MS);
+        expect(document.querySelector('[data-key*="tok-1.1"]')).not.toBeNull();
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(oldest()).toHaveAttribute("aria-expanded", "false");
+        expect(screen.getByText(long)).toHaveAttribute("data-whole");
+        write.mockRestore();
+        await user.click(oldest());
+        reload();
+        await mount(boardState({ rev: 3, cards: [card({ token: "tok-1.2", asked: answered })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText(long)).toHaveAttribute("data-whole");
+      });
+
+      it("opens a corrected answer to a question already seen", async () => {
+        const { emit } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "false");
+        await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...older, answer: { ...older.answer, text: "No, it went red at 10:07." } }, asked()[0]!] })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(screen.getByText("No, it went red at 10:07.")).toBeInTheDocument();
+      });
+
+      it("opens every pair with something new when two arrive together", async () => {
+        const early = { ...older, answer: null };
+        const { emit } = await mount(boardState({ cards: [card({ asked: [early] })] }));
+        await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...early, answer: { ...older.answer, at: "2026-12-01T10:20:00Z" } }, asked(false)[0]!] })] }));
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+        expect(newest()).toHaveAttribute("aria-expanded", "true");
+      });
+
+      it("saves nothing for a card without questions, and does not overwrite another tab's fold on a passive remount", async () => {
+        const { emit } = await mount(boardState({ cards: [card()] }));
+        expect(window.localStorage.getItem(FOLD_KEY) ?? "{}").toBe("{}");
+        await emit(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        const saved = JSON.parse(window.localStorage.getItem(FOLD_KEY)!);
+        const key = Object.keys(saved)[0]!;
+        window.localStorage.setItem(FOLD_KEY, JSON.stringify({ [key]: { ...saved[key], open: false, pairs: { a0: true } } }));
+        await emit(boardState({ rev: 3, cards: [card({ token: "tok-1.1", asked: pairs() })] }));
+        await tick(IDLE_MS);
+        expect(JSON.parse(window.localStorage.getItem(FOLD_KEY)!)[key].pairs).toEqual({ a0: true });
+      });
+
+      it("keeps another tab's saved pairs when an answer arrives in this tab", async () => {
+        const { emit } = await mount(boardState({ cards: [card({ asked: pairs(false) })] }));
+        const saved = JSON.parse(window.localStorage.getItem(FOLD_KEY)!);
+        const key = Object.keys(saved)[0]!;
+        window.localStorage.setItem(FOLD_KEY, JSON.stringify({ [key]: { ...saved[key], open: true, pairs: { a0: true }, whole: { a0: true } } }));
+        await emit(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        const now = JSON.parse(window.localStorage.getItem(FOLD_KEY)!)[key];
+        expect(now.pairs).toEqual({ a0: true, a1: true });
+        expect(now.whole).toEqual({ a0: true });
+      });
+
+      it("saves a fold whose browser write failed on the next write that succeeds", async () => {
+        const { user } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("QuotaExceededError");
+        });
+        await user.click(summary());
+        write.mockRestore();
+        await user.click(oldest());
+        reload();
+        await mount(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+      });
+
+      it("leaves a fold another tab already made on an answer this tab sees late", async () => {
+        const { emit } = await mount(boardState({ cards: [card({ asked: pairs(false) })] }));
+        const saved = JSON.parse(window.localStorage.getItem(FOLD_KEY)!);
+        const key = Object.keys(saved)[0]!;
+        const answered = pairs();
+        const theirs = { ...saved[key], open: false, pairs: { a1: false } };
+        await emit(boardState({ rev: 2, cards: [card({ token: "tok-x", asked: answered })] }));
+        const seenByThem = JSON.parse(window.localStorage.getItem(FOLD_KEY)!)[Object.keys(JSON.parse(window.localStorage.getItem(FOLD_KEY)!)).find((k) => k !== key)!].seen;
+        window.localStorage.setItem(FOLD_KEY, JSON.stringify({ [key]: { ...theirs, seen: seenByThem } }));
+        await emit(boardState({ rev: 3, cards: [card({ asked: answered })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        const now = JSON.parse(window.localStorage.getItem(FOLD_KEY)!)[key];
+        expect(now.open).toBe(false);
+        expect(now.pairs).toEqual({ a1: false });
+      });
+
+      it("keeps a fold pending while the browser refuses storage access", async () => {
+        const { user } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        const blocked = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+          throw new Error("SecurityError");
+        });
+        await user.click(summary());
+        blocked.mockRestore();
+        await user.click(oldest());
+        reload();
+        await mount(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(oldest()).toHaveAttribute("aria-expanded", "true");
+      });
+
+      it("saves an answer's opening over a fold whose browser write failed before the answer arrived", async () => {
+        const { user, emit } = await mount(boardState({ cards: [card({ asked: pairs(false) })] }));
+        await user.click(summary());
+        await user.click(newest());
+        const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("QuotaExceededError");
+        });
+        await user.click(newest());
+        await user.click(summary());
+        await away(user);
+        await emit(boardState({ rev: 2, cards: [card({ asked: pairs() })] }));
+        await tick(IDLE_MS);
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        write.mockRestore();
+        await emit(boardState({ rev: 3, cards: [card({ asked: pairs() })] }));
+        reload();
+        await mount(boardState({ rev: 4, cards: [card({ asked: pairs() })] }));
+        expect(summary()).toHaveAttribute("aria-expanded", "true");
+        expect(newest()).toHaveAttribute("aria-expanded", "true");
+      });
+
+      it("keeps a card shown again in this tab when the 200 saved cards are full and a new one is saved", async () => {
+        const { user } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        await user.click(summary());
+        const saved = JSON.parse(window.localStorage.getItem(FOLD_KEY)!);
+        const fill = Object.fromEntries(Array.from({ length: 199 }, (_, i) => [`dfill-${i}`, { open: false, pairs: {}, whole: {}, seen: ["x"], used: 1000 + i }]));
+        window.localStorage.setItem(FOLD_KEY, JSON.stringify({ ...fill, ...Object.fromEntries(Object.entries(saved).map(([k, v]) => [k, { ...(v as object), used: 1 }])) }));
+        reload();
+        const { emit } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        await emit(boardState({ rev: 2, cards: [card({ asked: pairs() }), card({ id: "c2", token: "tok-2", asked: [{ ...older, id: "z0" }] })] }));
+        expect(Object.keys(JSON.parse(window.localStorage.getItem(FOLD_KEY)!))).toContain("dtok-1");
+      });
+
+      it("starts a new decision that reuses a card id folded, with nothing open from the old one", async () => {
+        const { user, emit } = await mount(boardState({ cards: [card({ asked: pairs() })] }));
+        await user.click(summary());
+        await user.click(oldest());
+        await away(user);
+        await emit(boardState({ rev: 2, cards: [] }));
+        await tick(IDLE_MS);
+        await emit(boardState({ rev: 3, cards: [card({ token: "tok-9", at: "2026-12-01T10:28:00Z", asked: [{ ...older, id: "b0" }] })] }));
+        await tick(IDLE_MS);
+        expect(summary()).toHaveAttribute("aria-expanded", "false");
+      });
+    });
+
     it("marks a card asked while the thread has not answered", async () => {
-      await mount(boardState({ cards: [card({ asked: asked(false) })] }));
+      const { user } = await mount(boardState({ cards: [card({ asked: asked(false) })] }));
+      await openAll(user);
       const c = screen.getByRole("article");
       expect(c).toHaveAttribute("data-asked", "waiting");
       expect(within(c).getByText("Asked")).toBeInTheDocument();
@@ -902,6 +1140,7 @@ describe("Needs you pane", () => {
     it("folds a long answer and shows the whole of it on request", async () => {
       const long = "The bootlog check reads the canary's boot log. ".repeat(10).trim();
       const { user } = await mount(boardState({ cards: [card({ asked: [{ ...asked()[0]!, answer: { text: long, by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] })] }));
+      await openAll(user);
       const more = screen.getByRole("button", { name: "Show the whole answer" });
       expect(screen.getByText(long)).not.toHaveAttribute("data-whole");
       await user.click(more);
@@ -922,7 +1161,8 @@ describe("Needs you pane", () => {
     it("links a card the thread's answer names when it opened after the question's card", async () => {
       const later = card({ id: "c2", token: "tok-2", label: "widgets#13", ticket: "thread-2", at: "2026-12-01T10:10:00Z" });
       const answer = { text: "It waits on [[card:c2]].", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" };
-      await mount(boardState({ cards: [card({ asked: [{ ...asked()[0]!, answer }] }), later] }));
+      const { user } = await mount(boardState({ cards: [card({ asked: [{ ...asked()[0]!, answer }] }), later] }));
+      await openAll(user);
       const thread = screen.getByRole("region", { name: "Your questions on this card" });
       expect(within(thread).getByRole("button", { name: /^Go to card c2/ })).toBeInTheDocument();
     });
