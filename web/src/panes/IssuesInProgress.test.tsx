@@ -688,6 +688,18 @@ describe("Issues in progress pane", () => {
       expect(lines()).toEqual(["th-14"]);
     });
 
+    it("expires a held ticket's stand-in even when the timer wakes early", async () => {
+      const { user, emit } = await mount({ tree: base() });
+      await user.click(head("repo:acme/widgets"));
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [ticket(13)] }));
+      vi.setSystemTime(Date.now() - 1);
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(list().querySelector("[data-gone]")).toHaveTextContent("widgets#12 left the board");
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(list().querySelector("[data-gone]")).toBeNull();
+    });
+
     it("drops the stand-ins and shows held tickets once the pointer leaves", async () => {
       const { user, emit } = await mount({ tree: base() });
       await user.click(head("repo:acme/widgets"));

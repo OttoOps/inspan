@@ -11,7 +11,7 @@ import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { useBoard, useBoardStore } from "../store/react";
 import type { ArchiveAction, TicketAction } from "../store/store";
 import { canSettleAll, closedAskCount, doneFind, doneTickets, holdList, longAnswer, settledItems, type Ask, type SettledItem, type SettledTicket } from "./activity";
-import { AGE_TICK_MS, useNow } from "./hooks";
+import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import { lastAt, prChip, type PrChip } from "./issues";
 import { Mark } from "./Mark";
@@ -400,11 +400,7 @@ function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty
   prior.current = slots.map((x) => x.key);
   for (const x of slots) if ("it" in x) last.current.set(x.key, x.it);
   const next = slots.reduce((m, x) => ("gone" in x ? Math.min(m, x.gone.until) : m), Infinity);
-  useEffect(() => {
-    if (next === Infinity) return;
-    const t = window.setTimeout(bump, Math.max(0, next - Date.now()));
-    return () => window.clearTimeout(t);
-  }, [next]);
+  useDeadline(next, bump);
   useLayoutEffect(() => {
     const list = edge.el();
     const k = focusKey.current;
