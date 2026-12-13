@@ -411,11 +411,9 @@ jobs:
     needs: [gate, plan, mutants, leftovers, finish]
     if: ${{ !cancelled() && needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      statuses: write
     outputs:
       lost: ${{ steps.merge.outputs.lost }}
+      summary: ${{ steps.merge.outputs.summary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -508,27 +506,39 @@ jobs:
           name: mutants-nightly-state
           path: state/
           retention-days: 14
-      - name: Post mutants/full
-        if: needs.gate.outputs.mode == 'full' && !inputs.drill && steps.download.outcome == 'success' && steps.merge.outputs.lost == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          SUMMARY: ${{ steps.merge.outputs.summary }}
-          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=mutants/full \
-            -f description="${SUMMARY:0:130} (actions)" -f target_url="$URL" --silent
-          echo "Posted mutants/full on $SHA." >>"$GITHUB_STEP_SUMMARY"
       - name: Fail on a shard download error
         if: steps.download.outcome != 'success'
         run: |
           echo "**A shard artifact failed to download**, so this run posts no \`mutants/full\` and its counts may be partial." >>"$GITHUB_STEP_SUMMARY"
           exit 1
 
+  status:
+    name: post mutants/full
+    needs: [gate, report]
+    if: ${{ !cancelled() && needs.report.result == 'success' && needs.gate.outputs.mode == 'full' && !inputs.drill && needs.report.outputs.lost == '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Post mutants/full
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          SUMMARY: ${{ needs.report.outputs.summary }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ ! $SUMMARY =~ ^caught\ [0-9]{1,7},\ missed\ [0-9]{1,7},\ timeout\ [0-9]{1,7},\ unviable\ [0-9]{1,7}\ of\ [0-9]{1,7}$ ]]; then
+            echo "::error::The report job's summary is not in the expected form, so this run posts no mutants/full."
+            exit 1
+          fi
+          gh api -X POST "repos/$REPO/statuses/$SHA" -f state=success -f context=mutants/full \
+            -f description="$SUMMARY (actions)" -f target_url="$URL" --silent
+          echo "Posted mutants/full on $SHA." >>"$GITHUB_STEP_SUMMARY"
+
   alert:
     name: file the failure
-    needs: [gate, tool, plan, mutants, leftovers, finish, report]
+    needs: [gate, tool, plan, mutants, leftovers, finish, report, status]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     concurrency:
