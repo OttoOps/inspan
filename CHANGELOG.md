@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.84.0](https://github.com/OttoOps/inspan/compare/v0.83.0...v0.84.0) - 2026-12-13
+
+### Added
+
+- *(wf)* let an ask carry a ready-when time
+
+### Fixed
+
+- *(web)* drop nav diamonds, unify card controls
+- *(wf)* keep earlier blockers on a new blocker
+
+### Other
+
+- *(wf)* scope ready-when re-ask and digest claims
+
 ## [0.83.0](https://github.com/OttoOps/inspan/compare/v0.82.1...v0.83.0) - 2026-12-13
 
 ### Added
