@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
-import { InspectProvider, useInspector, type Inspector } from "./inspect";
+import { InspectProvider, isInspected, useInspector, type Inspector } from "./inspect";
 
 let api: Inspector | null = null;
 
@@ -36,5 +36,15 @@ describe("InspectProvider focus on close", () => {
     act(() => screen.getByRole("button", { name: "drop n1" }).click());
     act(() => api?.close());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "inspect n2" }));
+  });
+});
+
+describe("isInspected", () => {
+  it("shades a card only for the decision the inspector resolved", () => {
+    const cur = { kind: "ticket", key: "th-12", worker: null, card: "c1", decision: "7" } as const;
+    const card = { kind: "card", key: "c1" } as const;
+    expect(isInspected(cur, card, "7")).toBe(true);
+    expect(isInspected(cur, card, "9")).toBe(false);
+    expect(isInspected({ ...cur, decision: null }, card, "9")).toBe(true);
   });
 });

@@ -28,7 +28,9 @@ import {
   cardLabel,
   cardView,
   BODY_TITLE,
+  cardLeftSaid,
   ctxOf,
+  isTargetCard,
   depsOf,
   downRows,
   downWhere,
@@ -507,7 +509,7 @@ function DownSec({ n, env }: { n: GraphNode | null; env: Env }) {
   );
 }
 
-function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; env: Env }) {
+function TicketBody({ t, settled, sub, left, env }: { t: Ticket; settled: boolean; sub: InspectTarget & { kind: "ticket" }; left: string; env: Env }) {
   const { ctx } = env;
   const cards = ticketCards(t, ctx, settled);
   const st = settled ? "done" : ticketState(t, cards);
@@ -558,11 +560,12 @@ function TicketBody({ t, settled, sub, env }: { t: Ticket; settled: boolean; sub
         {!settled && t.done && t.thread ? <ActBtn action={{ kind: "settle", thread: t.thread }} text="Settle" label={`Settle ${t.label}`} env={env} /> : null}
         {settled && t.thread ? <ActBtn action={{ kind: "restore", thread: t.thread }} text="Restore" label={`Restore ${t.label}`} env={env} /> : null}
       </div>
+      {left ? <p className="insp-gone">{left}</p> : null}
       {cards.length ? (
         <Sec uid={env.uid} name="needs" title="Needs you" n={cards.length}>
           <ul className="insp-list">
             {cards.map((c) => (
-              <CardItem key={c.id} c={c} inspected={sub.card === c.id} env={env} />
+              <CardItem key={c.id} c={c} inspected={sub.card === c.id && isTargetCard(sub, c)} env={env} />
             ))}
           </ul>
         </Sec>
@@ -1008,6 +1011,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const body = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
   const liveKey = useRef("");
+  const lastNotice = useRef("");
   const dockedRef = useRef(docked);
   dockedRef.current = docked;
 
@@ -1025,6 +1029,8 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const live = swapped ? null : found;
   const shown: Shown | null = live && ctx && sub ? { key: subjectKey(sub), hit: live, ctx } : sub && last.current?.key === subjectKey(sub) ? last.current : null;
   const gone = !live && !!shown;
+  const leftText = live && ctx && sub ? cardLeftSaid(sub, live, ctx) : "";
+  const notice = gone && sub ? goneText(sub) : leftText;
   liveKey.current = fresh;
 
   useLayoutEffect(() => {
@@ -1047,6 +1053,13 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
       setSaid(goneSaid(sub));
     }
   }, [current, ctx, sub, shown, close]);
+
+  useEffect(() => {
+    const was = lastNotice.current;
+    lastNotice.current = notice;
+    if (notice) setSaid(notice);
+    else if (was) setSaid((s) => (s === was ? "" : s));
+  }, [notice]);
 
   const shownHit = shown?.hit ?? null;
   const shownCtx = shown?.ctx ?? null;
@@ -1193,7 +1206,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   );
 
   const cardId = sub?.kind === "card" ? sub.key : sub?.kind === "ticket" ? sub.card : null;
-  const hidden = !!cardId && !!awake?.some((c) => c.id === cardId);
+  const hidden = !!cardId && !!awake?.some((c) => (sub?.kind === "ticket" ? isTargetCard(sub, c) && c.ticket === sub.key : c.id === cardId));
   const queueText = waiting > 0 ? "No card in Needs you matches the filter." : "Nothing needs you right now.";
   const leave = onLeave ?? (() => close(true));
   const dismiss = docked
@@ -1314,14 +1327,12 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
           </div>
           <div ref={body} className="insp-body">
             {gone ? (
-              <p className="insp-gone" role="status">
-                {goneText(sub)}
-              </p>
+              <p className="insp-gone">{notice}</p>
             ) : null}
             {shownHit.kind === "init" ? (
               <InitBody hit={shownHit} env={env} />
             ) : shownHit.kind === "ticket" && sub.kind === "ticket" ? (
-              <TicketBody t={shownHit.t} settled={shownHit.settled} sub={sub} env={env} />
+              <TicketBody t={shownHit.t} settled={shownHit.settled} sub={sub} left={leftText} env={env} />
             ) : shownHit.kind === "card" ? (
               <CardBody c={shownHit.c} env={env} />
             ) : shownHit.kind === "issue" ? (

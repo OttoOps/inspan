@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { setPaneNews } from "./paneNews";
-import { cardInstance, cardKey } from "../api/board";
+import { cardInstance, cardKey, decisionOf as decisionSeq } from "../api/board";
 import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -911,7 +911,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
       data-stale={stale ? "" : undefined}
       data-kind={card.kind}
       data-asked={card.asked?.length ? (card.asked.every((a) => a.answer) ? "answered" : "waiting") : undefined}
-      data-inspected={isInspected(inspected, target) ? "true" : undefined}
+      data-inspected={isInspected(inspected, target, decisionSeq(card.token)) ? "true" : undefined}
       aria-label={label}
     >
       <p className="nc-top nc-open" onClick={openDetails}>

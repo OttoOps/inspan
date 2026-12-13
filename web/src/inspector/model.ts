@@ -3,6 +3,7 @@ import type { GraphEdge } from "../api/generated/GraphEdge";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { NewIssueView } from "../api/generated/NewIssueView";
 import type { PlacedCard } from "../api/generated/PlacedCard";
+import { decisionOf } from "../api/board";
 import { gitlabIssueUrl, onForge } from "../forge";
 import { initRows, type InitRow } from "../panes/initiatives";
 import type { InspectTarget } from "../panes/inspect";
@@ -61,7 +62,7 @@ export function subjectKey(t: InspectTarget): string {
 export function resolve(t: InspectTarget, c: Ctx): InspectTarget {
   if (t.kind !== "card") return t;
   const card = c.board.cards.find((x) => x.id === t.key);
-  return card?.ticket && c.d.tickets.some((x) => x.thread === card.ticket) ? { kind: "ticket", key: card.ticket, worker: null, card: card.id } : t;
+  return card?.ticket && c.d.tickets.some((x) => x.thread === card.ticket) ? { kind: "ticket", key: card.ticket, worker: null, card: card.id, decision: decisionOf(card.token) } : t;
 }
 
 export const graphNode = (c: Ctx, id: string | null | undefined): GraphNode | null => (id ? (c.fx.nodes.get(refKey(id)) ?? null) : null);
@@ -106,6 +107,16 @@ export function goneSaid(t: InspectTarget): string {
 }
 
 export const goneText = (t: InspectTarget) => `${goneSaid(t)} Its last known state is below.`;
+
+export const isTargetCard = (t: InspectTarget & { kind: "ticket" }, x: PlacedCard) =>
+  t.decision ? decisionOf(x.token) === t.decision : x.id === t.card && x.ticket === t.key;
+
+export function cardLeftSaid(t: InspectTarget, h: Hit | null, c: Ctx): string {
+  if (t.kind !== "ticket" || !t.card || h?.kind !== "ticket") return "";
+  const now = c.board.cards.find((x) => isTargetCard(t, x));
+  if (now?.ticket === t.key) return "";
+  return `${now ? `Card ${t.card} moved to another ticket.` : goneSaid({ kind: "card", key: t.card })} This ticket's details are below.`;
+}
 
 export interface GhIssue {
   ref: string;

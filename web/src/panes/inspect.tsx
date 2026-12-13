@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 
 export type InspectTarget =
   | { kind: "init"; key: string }
-  | { kind: "ticket"; key: string; worker: string | null; card?: string | null; pr?: string | null }
+  | { kind: "ticket"; key: string; worker: string | null; card?: string | null; decision?: string | null; pr?: string | null }
   | { kind: "card"; key: string }
   | { kind: "issue"; key: string }
   | { kind: "new"; key: string };
@@ -123,9 +123,9 @@ export function sameTarget(a: InspectTarget | null, b: InspectTarget | null): bo
   return true;
 }
 
-export function isInspected(current: InspectTarget | null, target: InspectTarget): boolean {
+export function isInspected(current: InspectTarget | null, target: InspectTarget, decision?: string): boolean {
   if (!current) return false;
-  if (target.kind === "card" && current.kind === "ticket" && current.card === target.key) return true;
+  if (target.kind === "card" && current.kind === "ticket" && current.card === target.key) return !decision || !current.decision || current.decision === decision;
   if (current.kind !== target.kind || current.key !== target.key) return false;
   if (current.kind !== "ticket" || target.kind !== "ticket") return true;
   if (current.pr && target.pr && current.pr !== target.pr) return false;
