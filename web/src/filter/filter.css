@@ -13,6 +13,9 @@
 @media (min-width: 641px) {
   .fb-ctls > .fb-ctx > .fb-pop { left: auto; right: 0; }
 }
+[data-tight] .fb-ctls { flex-wrap: nowrap; justify-content: flex-start; }
+[data-tight] .fb-facets > .fb-facet:not(:has(> .fb-btn[data-on])) { flex-shrink: 0; }
+[data-tight] .fb-facets > .fb-facet:has(> .fb-btn[data-on]) { min-width: calc(4em + 18px); }
 .fb-facet { position: relative; min-width: 0; max-width: 100%; }
 .fb-facet > .fb-btn { max-width: 100%; }
 

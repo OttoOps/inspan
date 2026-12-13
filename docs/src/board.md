@@ -44,10 +44,14 @@ waits leaves the line, the connection's details leave the line, and "ticket
 cap full" leaves the capacity summary. The capacity details still count what
 waits and say when the ticket cap is full, the capacity dot keeps its warning
 ring, and the connection's tooltip still holds its details. The board takes
-the fewest of these steps that make the line as short as it can be. A
-filter bar with less spare room than these steps free, as with several
-filters picked or a window just above 1180 px, can still wrap when a status
-item arrives, and then the panes move.
+the fewest of these steps that make the line as short as it can be. When
+every step together still leaves the line taller, the board takes all of them
+and keeps the filter bar on one row by shortening the labels of the picked
+filters, each down to its first few letters. Only a filter bar that still
+does not fit, as with every filter picked and new decisions hidden in a
+window just above 1180 px, wraps to a second row, and then the panes move.
+The wrapped line keeps only the fewest steps that make it as short as it can
+be, so status details can come back when the filter bar wraps.
 
 The connection reads **Offline, reconnecting** when the live stream drops,
 and its tooltip names the time of the last data shown. The board also counts
