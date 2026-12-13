@@ -80,11 +80,11 @@ jobs:
           }
           can_write() { [[ $1 == admin || $1 == maintain || $1 == write ]]; }
           skip_label_by() {
-            local events last login type app permission
+            local events last event login type app permission
             label_by=
             if ! events=$(gh api --paginate "repos/$REPO/issues/$PR/events?per_page=100" \
-              --jq '.[] | select(.event == "labeled" and .label.name == "ai-review-skip")
-                    | {id, login: (.actor.login // ""), type: (.actor.type // ""),
+              --jq '.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == "ai-review-skip")
+                    | {id, event, login: (.actor.login // ""), type: (.actor.type // ""),
                        app: (if .performed_via_github_app == null then ""
                              else .performed_via_github_app.slug // "unnamed" end)} | @json'); then
               echo "Could not read the label events of #$PR; ai-review-skip label ignored"
@@ -93,6 +93,11 @@ jobs:
             last=$(jq -cs 'max_by(.id) // empty' <<<"$events")
             if [[ -z $last ]]; then
               echo "No labeled event for ai-review-skip on #$PR; label ignored"
+              return 1
+            fi
+            event=$(jq -r .event <<<"$last")
+            if [[ $event != labeled ]]; then
+              echo "The ai-review-skip label on #$PR was removed after it was last added; label ignored"
               return 1
             fi
             login=$(jq -r .login <<<"$last")
