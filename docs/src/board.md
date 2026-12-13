@@ -136,14 +136,15 @@ its words add only what the count does not say, such as `2 need you`,
 `1 failed` or `2 merge gates`, and a pane with nothing to flag shows its
 count alone. Only the Needs you count fills amber, because it counts
 decisions. Initiatives, Issues in progress and PRs in progress keep a
-neutral count and flag a decision with the diamond and words beside it,
+neutral count and flag a decision with the diamond and words beside it in
+the pane header,
 while red still marks a blocker: an initiative with an open blocker, error or
 escalation card turns the Initiatives count red, and a failed or blocked
 ticket turns the Issues in progress count red. A failed worker with no such
 card shows under Needs investigation and leaves the Initiatives count neutral. PRs in progress
 counts stay neutral, since a failing PR shows on its row. The phone section bar and the
-Workspace sidebar count the same way, and set the diamond on a small amber
-chip after a neutral count while that pane holds a decision, with its words in the tab's name. A folded pane's header also says what its hidden body would
+Workspace sidebar count the same way and add no mark of their own: the
+Needs you count already says a decision waits. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
@@ -231,8 +232,8 @@ Each Collapse button reports its state with `aria-expanded`.
   grows past the most height Needs you can take; a maximized Needs you shows
   them all. A card too narrow to fit **Preview run**, the age and More beside a
   short answer moves **Preview run** into the More menu. Under the ask, every card shows a
-  **Full message** button with a document icon, labelled at every text-label
-  setting, that opens [the full message](#the-full-message). A card with
+  **Full message** button with a document icon, labelled like its neighbors
+  once text labels are on, that opens [the full message](#the-full-message). A card with
   a ticket adds a speech bubble, **Reply in your own words**, and two bubbles, **Discuss this
   card**. The card's More menu and its [menu](#context-menus) have the same
   two items. The More menu also [snoozes the card](#snoozing-a-card). A flow card and a pool's `move`/`wait` card, which `/api/state`

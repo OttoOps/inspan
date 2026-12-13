@@ -376,15 +376,13 @@ test("gives the card's Full message a 44px target on the phone", async ({ page }
 
 const tipOf = (page: Page, id: string) => card(page, id).locator(".icon-btn-wrap:has(> .nc-rep) > .icon-btn-tip");
 
-test("labels the card's Full message and draws its reply as an icon with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
+test("draws the card's Full message and reply as icons with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
   await serveCards(page, gateCards(1));
   const fullBtn = card(page, "c0").getByRole("button", { name: "Open full message" });
-  await expect(fullBtn.locator(".icon-btn-text")).toHaveText("Full message");
-  await expect(fullBtn.locator(".icon-btn-text")).toBeVisible();
+  await expect(fullBtn.locator(".icon-btn-text")).toBeHidden();
   await fullBtn.hover();
-  await page.waitForTimeout(400);
-  await expect(card(page, "c0").locator(".icon-btn-wrap:has(> .nc-full) > .icon-btn-tip")).toBeHidden();
+  await expect(card(page, "c0").locator(".icon-btn-wrap:has(> .nc-full) > .icon-btn-tip")).toHaveText("Open full message");
   const icon = card(page, "c0").getByRole("button", { name: /^Reply in your own words to / });
   const tip = tipOf(page, "c0");
   await expect(icon).toBeVisible();
@@ -614,23 +612,24 @@ test("opens the reply box from the card's reply icon", async ({ page }) => {
   await expect(c0.getByRole("textbox", { name: "Reply to c0 widgets#10" })).toBeFocused();
 });
 
-test("labels Full message with text labels off, and the reply icon once they are on, after a reload too", async ({ page }) => {
+test("labels Full message and the reply icon once text labels are on, after a reload too", async ({ page }) => {
   await serveCards(page, gateCards(1));
   const full = card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text");
   const reply = card(page, "c0").getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text");
-  await expect(full).toBeVisible();
-  await expect(full).toHaveText("Full message");
+  await expect(full).toBeHidden();
   await expect(reply).toBeHidden();
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "false");
   await fromMenu(page, "Show text labels");
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await expect(full).toBeVisible();
+  await expect(full).toHaveText("Full message");
   await expect(reply).toBeVisible();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-labels", "on");
   await expect(await menuItem(page, "Show text labels")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
+  await expect(card(page, "c0").getByRole("button", { name: "Open full message" }).locator(".icon-btn-text")).toBeVisible();
   await expect(card(page, "c0").getByRole("button", { name: "Reply in your own words to c0 widgets#10" }).locator(".icon-btn-text")).toBeVisible();
 });
 

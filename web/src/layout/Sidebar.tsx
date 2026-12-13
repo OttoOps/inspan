@@ -1,7 +1,6 @@
 import { useCallback, useContext, useEffect, useState, type MouseEvent } from "react";
 import { BrandMark } from "../shell/Brand";
 import { useWorkbench, useWorkbenchValue } from "./context";
-import { GateCue, quietGate } from "./GateCue";
 import { Icon } from "./icons";
 import { PaneNavHostContext, useRevealPane } from "./nav";
 import { countUrgency, type PaneSpec } from "./registry";
@@ -26,8 +25,7 @@ export function sideLabel(spec: PaneSpec, count: number | string | null): string
 
 function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean; current: boolean; onGo: () => void }) {
   const summary = spec.useSummary();
-  const gate = quietGate(summary, spec.quietCount);
-  const label = sideLabel(spec, summary.count) + (gate ? `, ${gate}` : "");
+  const label = sideLabel(spec, summary.count);
   return (
     <li>
       <button
@@ -45,7 +43,6 @@ function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean
             {summary.count}
           </span>
         ) : null}
-        <GateCue text={gate} />
       </button>
     </li>
   );

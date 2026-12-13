@@ -1179,7 +1179,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         ) : null}
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick">
-          <IconButton icon="message" label="Full message" name="Open full message" labelled className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+          <IconButton icon="message" label="Full message" name="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
           {card.ticket ? (
             <IconButton
               icon="reply"
