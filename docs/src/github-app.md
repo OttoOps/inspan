@@ -18,9 +18,10 @@ These steps need an owner of the OttoOps organization. Each one is done once.
 
 1. **Create the App from the manifest.**
    [`github-app-manifest.json`](github-app-manifest.json) describes the App:
-   no webhook, Contents, Pull requests, Issues and Workflows read and write,
-   and Checks, Statuses, Actions and Metadata read only. GitHub takes a
-   manifest only as a form post, so build a one-button page from it and open
+   no webhook, Contents, Pull requests and Issues read and write, and Checks,
+   Statuses, Actions and Metadata read only. It has no Workflows permission,
+   as [Rulesets that hold the App](#rulesets-that-hold-the-app) explains.
+   GitHub takes a manifest only as a form post, so build a one-button page from it and open
    that page in a browser:
 
    ```sh
@@ -692,16 +693,27 @@ token=$(inspan github-app token --repo OWNER/REPO) &&
   GH_TOKEN=$token gh api repos/OWNER/REPO/rulesets/ID --jq .current_user_can_bypass
 ```
 
-The `ai-review` status says the gate passed, which today does not always
-mean an independent review ran. These rules leave two paths open:
+The `ai-review` gate runs its workflow from the pull request's own branch,
+with Statuses write. A workflow on a branch could therefore post a passing
+`ai-review` status on another pull request's head commit. Pinning the check
+to GitHub Actions cannot stop it, because every workflow in the repository
+posts its statuses as GitHub Actions, the gate and a branch's own workflow
+alike. Code owner review stops the pull request that changes the workflow
+from merging, but not the run on its branch. So the App has no Workflows
+permission (ADR 0060), and GitHub refuses any push through it that creates
+or changes a file under `.github/workflows/`. Each workflow on a branch an
+agent pushed came from `main` or from a person's own push, never from the
+App.
 
-- The `ai-review` gate passes a pull request that carries the
-  `ai-review-skip` label, and the App's Issues and Pull requests write
-  permissions let it add labels.
-- The gate runs the workflow from the pull request's own branch, and the
-  App's Workflows write permission lets it push a changed workflow there.
-  Code owner review stops that pull request from merging, but its run can
-  post a status on another commit.
+An agent can still edit a workflow in its worktree, but it cannot push the
+change. You push that branch from a terminal outside T3 Code with your own
+login, and code owner review asks for your approval of the `.github/` change
+before it merges.
+
+The `ai-review` status says the gate passed, which today does not always
+mean an independent review ran. One path stays open: the gate passes a pull
+request that carries the `ai-review-skip` label, and the App's Issues and
+Pull requests write permissions let it add labels.
 
 ## Review threads
 
