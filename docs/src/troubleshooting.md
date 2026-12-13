@@ -239,14 +239,16 @@ grep -E '^(anon|file|slab_reclaimable) ' "$cg/memory.stat"
 cat "$cg/memory.events" "$cg/memory.swap.current"
 ```
 
-`anon` is the memory of every process in the unit: the service, the `git` and
-`gh` processes a scan runs, and any MCP server it starts over stdio. `file` and
-`slab_reclaimable` are the cache. `anon` that keeps growing over hours is worth
-a closer look, and `ps` on the processes that `systemctl --user status inspan`
-lists shows which one holds it. The `high` line of `memory.events` counts the
-times the kernel reclaimed or throttled the unit for being over `MemoryHigh`.
-When it keeps rising while `anon` stays near the limit, reclaim is not freeing
-enough, and the service, its stop included, slows down.
+`anon` is the anonymous memory of every process in the unit: the service, the
+`git` and `gh` processes a scan runs, and any MCP server it starts over stdio.
+`file` and `slab_reclaimable` are the cache. `anon` that keeps growing over
+hours is worth a closer look, and the `RssAnon` line of `/proc/<pid>/status`
+for each process that `systemctl --user status inspan` lists shows which one
+holds it. The `high` line of `memory.events` counts the times the unit went over
+`MemoryHigh` and the kernel reclaimed memory from it, which happens often while
+the cache sits at the limit. To see whether that reclaim slows the service,
+read `$cg/memory.pressure`: rising `some` and `full` averages mean its
+processes are waiting on memory.
 
 The `git` the service runs sets `core.fsmonitor` empty, so its reads start no
 `git fsmonitor--daemon`. Any such daemon that `systemctl --user status inspan`
