@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, contrast, holdStream, pane, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, holdStream, liveStream, pane, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -224,6 +224,35 @@ test.describe("desktop", () => {
     await expect(d.getByRole("heading", { level: 2 })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(d).toHaveCount(0);
+  });
+
+  test("says a card answered elsewhere left and keeps its running ticket, focus and buttons in place", async ({ page }) => {
+    const { state: base, flow } = fixture();
+    const state = { ...base, tree: base.tree.map((t) => (t.thread === "th-13" ? { ...t, status: "running" } : t)) };
+    await serveBoard(page, state);
+    await page.route(/\/api\/flow/, (route) => route.fulfill({ status: 200, json: flow }));
+    const emit = await liveStream(page, state);
+    await page.goto("./");
+    await expect(page.locator("[data-pane] .pane-body").first()).toBeVisible();
+    await page.locator("body").press("j");
+    await expect(pane(page, "needs").locator('article.nc[data-card="c1"]')).toBeFocused();
+    await page.keyboard.press(" ");
+    const d = drawer(page);
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText(/Widgets ticket 13/);
+    await expect.poll(async () => d.evaluate((el) => el.getBoundingClientRect().right)).toBe(1400);
+    const pause = d.getByRole("button", { name: "Pause widgets#13" });
+    await pause.focus();
+    const before = await pause.boundingBox();
+    await emit({ ...state, rev: 2, cards: [], counts: { ...state.counts, cards: 0 } });
+    await expect(d.locator(".insp-gone")).toHaveText("Card c1 was resolved. This ticket's details are below.");
+    await expect(page.locator("p.sr[role=status]").filter({ hasText: "Card c1 was resolved. This ticket's details are below." })).toHaveCount(1);
+    await expect(d).not.toHaveAttribute("data-gone");
+    await expect(d.getByRole("heading", { level: 2 })).toHaveText(/Widgets ticket 13/);
+    await expect(d.locator(".insp-pills").first()).toContainText("running");
+    await expect(pause).toBeFocused();
+    await expect(pause).not.toHaveAttribute("aria-disabled");
+    await expect(pause).toBeInViewport({ ratio: 1 });
+    expect(await pause.boundingBox()).toEqual(before);
   });
 
   test("the telemetry Needs you button works over the open drawer", async ({ page }) => {

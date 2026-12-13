@@ -246,6 +246,38 @@ test("new arrivals never switch modes, and a selected card resolved elsewhere st
   expect(before.needs).not.toBeNull();
 });
 
+test("a selected card answered elsewhere says so and keeps its running ticket, focus and buttons in place", async ({ page }) => {
+  const tree = [{ thread: "thread-1", label: "widgets#11", title: "Widgets ticket 11", repo: "acme/widgets", status: "running", done: false, workers: [] }];
+  const s = await open(page, gateCards(3), new FakeLayouts(), undefined, { tree });
+  await card(page, "c1").focus();
+  await page.keyboard.press("f");
+  await inFocus(page);
+  const heading = docked(page).getByRole("heading", { level: 2 });
+  await expect(heading).toHaveText("Widgets ticket 11");
+  const pause = docked(page).getByRole("button", { name: "Pause widgets#11" });
+  await pause.focus();
+  const before = await pause.boundingBox();
+  await s.emit({ ...s.state, rev: 2, cards: s.state.cards.filter((c) => (c as { id: string }).id !== "c1"), counts: { ...s.state.counts, cards: 2 } });
+  await expect(docked(page).locator(".insp-gone")).toHaveText("Card c1 was resolved. This ticket's details are below.");
+  await expect(page.locator("p.sr[role=status]").filter({ hasText: "Card c1 was resolved. This ticket's details are below." })).toHaveCount(1);
+  await expect(pause).toBeInViewport({ ratio: 1 });
+  expect(await pause.boundingBox()).toEqual(before);
+  await expect(docked(page)).not.toHaveAttribute("data-gone");
+  await expect(heading).toHaveText("Widgets ticket 11");
+  await expect(pause).toBeFocused();
+  await expect(pause).not.toHaveAttribute("aria-disabled");
+  await inFocus(page);
+
+  const rest = s.state.cards.filter((c) => (c as { id: string }).id !== "c1");
+  const reused = { ...(s.state.cards[1] as object), token: "tok-99", text: "Merge #99?" };
+  await s.emit({ ...s.state, rev: 3, cards: [...rest, reused], counts: { ...s.state.counts, cards: 3 } });
+  await expect(docked(page).locator(".insp-gone")).toHaveText("Card c1 was resolved. This ticket's details are below.");
+  await page.getByRole("searchbox", { name: "Search the board" }).fill("no-such-card");
+  await expect(pane(page, "needs").locator("article.nc")).toHaveCount(0);
+  await expect(heading).toHaveText("Widgets ticket 11");
+  await expect(pause).toBeVisible();
+});
+
 test("an answer and its Undo in focus keep focus mode", async ({ page }) => {
   await open(page, gateCards(3));
   await card(page, "c0").focus();

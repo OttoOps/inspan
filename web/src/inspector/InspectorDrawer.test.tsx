@@ -438,6 +438,55 @@ describe("Inspector drawer", () => {
     expect(goToCard).toHaveBeenCalledWith("c1");
   });
 
+  it("says a card left the board when its ticket keeps running, and keeps focus and the ticket's buttons", async () => {
+    const tree = [ticket(12, { status: "running" })];
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+    const { user, emit } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    const pause = within(drawer()).getByRole("button", { name: "Pause widgets#12" });
+    pause.focus();
+    await emit(boardState({ tree, cards: [], rev: 2 }));
+    const d = drawer();
+    expect(d.querySelector(".insp-gone")).toHaveTextContent("Card c1 was resolved. This ticket's details are below.");
+    expect(announced()).toContain("Card c1 was resolved. This ticket's details are below.");
+    expect(d).not.toHaveAttribute("data-gone");
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    expect(pause).toHaveFocus();
+    expect(pause).not.toHaveAttribute("aria-disabled");
+    await emit(boardState({ tree: [], cards: [], rev: 3 }));
+    expect(announced()).toContain("This ticket is no longer on the board. Its last known state is below.");
+    expect(announced()).not.toContain("Card c1 was resolved.");
+  });
+
+  it("still says a card left when a new card reuses its id, on its ticket or another", async () => {
+    const tree = [ticket(12, { status: "running" }), ticket(13, { status: "running" })];
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+    const { user, emit } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    for (const [rev, th] of [[2, "th-12"], [3, "th-13"]] as const) {
+      const reused = card({ id: "c1", ticket: th, label: "widgets#12", text: "Merge #82 at d4db97c?", token: "tok-9" });
+      await emit(boardState({ tree, cards: [reused], rev }));
+      expect(drawer().querySelector(".insp-gone")).toHaveTextContent("Card c1 was resolved.");
+      expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+      expect(drawer().querySelector("[data-inspected]")).toBeNull();
+    }
+  });
+
+  it("says a card moved when another ticket adopts it", async () => {
+    const tree = [ticket(12, { status: "running" }), ticket(13, { status: "running" })];
+    const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+    const { user, emit } = await mount({ tree, cards: [c] }, { openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+    await user.click(screen.getByRole("button", { name: "card c1" }));
+    await emit(boardState({ tree, cards: [{ ...c, ticket: "th-13", token: "tok-1.1" }], rev: 2 }));
+    expect(drawer().querySelector(".insp-gone")).toHaveTextContent("Card c1 moved to another ticket. This ticket's details are below.");
+    expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    await emit(boardState({ tree, cards: [{ ...c, token: "tok-1.2" }], rev: 3 }));
+    expect(drawer().querySelector(".insp-gone")).toBeNull();
+    expect(announced()).not.toContain("moved");
+    await emit(boardState({ tree, cards: [{ ...c, ticket: "th-13", token: "tok-1.3" }], rev: 4 }));
+    expect(announced()).toContain("Card c1 moved to another ticket.");
+  });
+
   describe("Full message", () => {
     let unstub: () => void = () => {};
     beforeEach(() => {
