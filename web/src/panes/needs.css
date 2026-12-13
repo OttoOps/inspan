@@ -30,6 +30,7 @@
 @keyframes nc-arrive { 0%, 40% { background-color: var(--flash); } }
 @media (prefers-reduced-motion: reduce) {
   .nc-item[data-arrive] > .nc { animation: none; background-color: var(--flash); }
+  .nc-asked-sum .ico, .nc-ask-head .ico { transition: none; }
 }
 .nc-gone {
   display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 6px 10px;
@@ -91,9 +92,26 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   color: var(--blue-text); font: 700 11.5px/1 var(--sans); white-space: nowrap;
 }
 
-.nc-asked { min-width: 0; margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--border); }
-.nc-asked > ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.nc-asked { min-width: 0; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
+.nc-asked > ol { display: grid; gap: 10px; margin: 4px 0 0; padding: 0; list-style: none; }
+.nc-asked-sum, .nc-ask-head {
+  min-width: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.nc-asked-sum {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px;
+  color: var(--fg-2); font-size: 12.5px; font-weight: 600; white-space: nowrap;
+}
+.nc-asked-sum:hover, .nc-ask-head:hover .nc-ask-who { color: var(--fg); }
+.nc-asked-sum:focus-visible, .nc-ask-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nc-asked-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nc-asked-text .nc-ask-at { font-weight: 400; }
+.nc-asked-sum .ico, .nc-ask-head .ico { flex: none; color: var(--fg-3); transition: transform 120ms; }
+:is(.nc-asked-sum, .nc-ask-head)[aria-expanded="false"] .ico { transform: rotate(-90deg); }
 .nc-ask { display: grid; gap: 2px; min-width: 0; }
+.nc-ask-head { display: grid; gap: 2px; }
+.nc-ask:not([data-open]) .nc-ask-q { -webkit-line-clamp: 1; line-clamp: 1; }
+.nc-ask-state { flex: none; color: var(--fg-3); font-weight: 400; }
 .nc-ask-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; font-size: 12px; line-height: 16px; }
 .nc-ask-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-weight: 600; }
 .nc-ask-at { flex: none; color: var(--fg-3); }
@@ -372,4 +390,5 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .phone-pane .nc-q:empty { display: none; }
 @media (pointer: coarse) {
   .phone-pane .nc-btn.nc-answer { min-height: 44px; }
+  .phone-pane .nc-asked-sum { min-height: 44px; }
 }

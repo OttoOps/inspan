@@ -2461,6 +2461,94 @@ test("discusses a worker card from the icon, More menu and row menu, keeps it op
   expect(posts[1]?.postDataJSON()).toMatchObject({ text: "merge" });
 });
 
+test("folds a phone card's questions into one row, and keeps the fold through a live refresh", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  const long = "The canary is still collecting boot logs on the new head, so leave it running. ".repeat(4).trim();
+  const answer = (at: string) => ({ text: long, by: "widgets#10", at, atLocal: "" });
+  const asked = [
+    { id: "a0", text: "Where do we stand currently on the canary and the boot log check?", at: "2026-12-01T09:20:00Z", atLocal: "", answer: answer("2026-12-01T09:25:00Z") },
+    { id: "a1", text: "Am I supposed to leave it collecting, or merge now and watch the next deploy?", at: "2026-12-01T09:40:00Z", atLocal: "", answer: answer("2026-12-01T09:45:00Z") },
+    { id: "a2", text: "Does the hold change anything for the release tonight?", at: "2026-12-01T09:50:00Z", atLocal: "", answer: answer("2026-12-01T09:55:00Z") },
+  ];
+  const cards = gateCards(1);
+  const state = boardState([{ ...cards[0], asked }]);
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  await page.goto("./");
+  const c0 = card(page, "c0");
+  const summary = c0.getByRole("button", { name: /^3 questions asked · last / });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(c0.locator(".nc-ask")).toHaveCount(0);
+  const view = page.viewportSize()!;
+  const folded = (await c0.boundingBox())!;
+  expect(folded.y).toBeGreaterThanOrEqual(0);
+  expect(folded.y + folded.height).toBeLessThanOrEqual(view.height);
+  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+  await summary.tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  for (const q of await c0.locator(".nc-ask-head").all()) await q.tap();
+  await expect(c0.locator(".nc-ans")).toHaveCount(3);
+  const open = (await c0.boundingBox())!;
+  expect(open.y + open.height).toBeGreaterThan(view.height);
+  const q0 = c0.getByRole("button", { name: /^You asked .*Where do we stand/ });
+  await q0.tap();
+  await expect(q0).toHaveAttribute("aria-expanded", "false");
+
+  await letGo(page);
+  await push({ ...state, rev: 2, cards: [{ ...cards[0], token: "tok-0.1", asked }] });
+  await expect(page.locator('[data-pane="needs"] .nc-item[data-key*="tok-0.1"]')).toHaveCount(1, { timeout: 10000 });
+  await expect(summary).toHaveAttribute("aria-expanded", "true");
+  await expect(q0).toHaveAttribute("aria-expanded", "false");
+  await expect(c0.locator(".nc-ans")).toHaveCount(2);
+
+  await page.waitForTimeout(450);
+  await summary.tap();
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(c0.locator(".nc-ask")).toHaveCount(0);
+});
+
+for (const held of [true, false]) {
+  test(`ignores a tap on a card that ${held ? "a held" : "a live"} answer's opened fold moved under the finger`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 390, height: 950 });
+    const cards = gateCards(3);
+    const long = "The canary is still collecting boot logs on the new head. ".repeat(6).trim();
+    const done = { id: "a0", text: "Where do we stand currently?", at: "2026-12-01T10:13:00Z", atLocal: "", answer: { text: long, by: "widgets#10", at: "2026-12-01T10:13:00Z", atLocal: "" } };
+    const waiting = { id: "a1", text: "Am I supposed to leave it collecting, or merge now?", at: "2026-12-01T10:14:00Z", atLocal: "" };
+    const state = { ...boardState([{ ...cards[0], asked: [done, waiting] }, ...cards.slice(1)]), service: { undoSecs: 1 } };
+    await serveBoard(page, state);
+    const push = await liveStream(page, state);
+    const posts: Request[] = [];
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, async (route) => {
+      posts.push(route.request());
+      await route.fulfill({ status: 200, json: { ok: true } });
+    });
+    await page.goto("./");
+    const first = card(page, "c0");
+    const summary = first.locator(".nc-asked-sum");
+    const next = page.getByRole("button", { name: "merge, reply to c1 widgets#11" });
+    const third = page.getByRole("button", { name: "merge, reply to c2 widgets#12" });
+    await expect(summary).toHaveAttribute("aria-expanded", "false");
+    const old = (await next.boundingBox())!;
+    const aim = (await third.boundingBox())!;
+    if (held) await summary.focus();
+    await push({ ...state, rev: 2, cards: [{ ...cards[0], asked: [done, { ...waiting, answer: { ...done.answer, at: "2026-12-01T10:15:00Z" } }] }, ...cards.slice(1)] });
+    if (held) await page.getByRole("tab", { name: /Needs you,.*update.*waiting/ }).tap();
+    await expect(first.locator(".nc-ans")).toHaveCount(1);
+    const moved = (await next.boundingBox())!;
+    expect(moved.y - old.y).toBeGreaterThan(40);
+    const low = Math.max(aim.y, moved.y);
+    const high = Math.min(aim.y + aim.height, moved.y + moved.height);
+    expect(high).toBeGreaterThan(low);
+    await page.touchscreen.tap(aim.x + aim.width / 2, (high + low) / 2);
+    await page.waitForTimeout(600);
+    await expect(page.getByRole("button", { name: /^Undo reply/ })).toHaveCount(0);
+    expect(posts).toHaveLength(0);
+  });
+}
+
 test("keeps focus on the title-bar new button after the pointer leaves", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone keeps the strip above the cards");
   const cards = gateCards(2);

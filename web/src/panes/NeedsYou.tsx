@@ -15,6 +15,7 @@ import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { age, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
 import { AGE_TICK_MS, useNow } from "./hooks";
+import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
 import { BottleneckBadge } from "./BottleneckBadge";
@@ -1117,7 +1118,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
           ) : null}
         </span>
       </div>
-      {card.asked?.length ? <AskedThread asked={card.asked} now={now} who={who} /> : null}
+      <AskedThread fold={foldKey(card.token)} asked={card.asked ?? []} now={now} who={who} />
     </article>
     </RefTime>
   );
@@ -1133,8 +1134,7 @@ function heldAsks(kept: CardAsk[], now: CardAsk[], mine: ReadonlySet<string>): C
 
 const discussable = (card: PlacedCard) => !!card.ticket && !card.flow && !card.moveOffer;
 
-function AskedAnswer({ text }: { text: string }) {
-  const [whole, setWhole] = useState(false);
+function AskedAnswer({ text, whole, onWhole }: { text: string; whole: boolean; onWhole: () => void }) {
   const long = text.length > LONG_ANSWER || text.split("\n").length > 4;
   return (
     <>
@@ -1142,7 +1142,7 @@ function AskedAnswer({ text }: { text: string }) {
         <RefText text={text} />
       </p>
       {long ? (
-        <button type="button" className="nc-btn nc-quiet nc-ask-more" aria-expanded={whole} onClick={() => setWhole((v) => !v)}>
+        <button type="button" className="nc-btn nc-quiet nc-ask-more" aria-expanded={whole} onClick={onWhole}>
           {whole ? "Show less" : "Show the whole answer"}
         </button>
       ) : null}
@@ -1150,40 +1150,70 @@ function AskedAnswer({ text }: { text: string }) {
   );
 }
 
-function AskedThread({ asked, now, who }: { asked: CardAsk[]; now: number; who: string }) {
+function AskedThread({ fold: key, asked, now, who }: { fold: string; asked: CardAsk[]; now: number; who: string }) {
+  const fold = useAskFold(key, asked);
+  const list = useId();
+  if (!asked.length) return null;
+  const last = asked.reduce((m, a) => (Date.parse(a.at) > Date.parse(m.at) ? a : m), asked[0]!);
+  const ago = age(last.at, now) || last.atLocal;
+  const n = asked.length;
   return (
     <section className="nc-asked" aria-label="Your questions on this card">
-      <ol>
-        {asked.map((a) => (
-          <li key={a.id} className="nc-ask">
-            <p className="nc-ask-line">
-              <span className="nc-ask-who">You asked</span>
-              <time className="nc-ask-at num" dateTime={a.at} title={a.atLocal || undefined}>
-                {age(a.at, now) || a.atLocal}
-              </time>
-            </p>
-            <p className="nc-ask-text nc-ask-q" data-whole="">
-              {a.text}
-            </p>
-            {a.answer ? (
-              <div className="nc-ans">
-                <p className="nc-ask-line">
-                  <span className="nc-ask-who">{a.answer.by} answered</span>
-                  <time className="nc-ask-at num" dateTime={a.answer.at} title={a.answer.atLocal || undefined}>
-                    {age(a.answer.at, now) || a.answer.atLocal}
-                  </time>
-                </p>
-                <RefTime at={a.answer.at}>
-                  <AskedAnswer text={a.answer.text} />
-                </RefTime>
-              </div>
-            ) : (
-              <p className="nc-ask-wait">Waiting for {who} to answer</p>
-            )}
-          </li>
-        ))}
-      </ol>
+      <button type="button" className="nc-asked-sum" aria-expanded={fold.open} aria-controls={fold.open ? list : undefined} onClick={fold.toggle}>
+        <Icon name="chevron" small />
+        <span className="nc-asked-text">
+          {`${n} ${n === 1 ? "question" : "questions"} asked · ${n === 1 ? "" : "last "}`}
+          <time className="nc-ask-at num" dateTime={last.at} title={last.atLocal || undefined}>
+            {ago}
+          </time>
+        </span>
+      </button>
+      {fold.open ? (
+        <ol id={list}>
+          {asked.map((a) => (
+            <AskedPair key={a.id} ask={a} now={now} who={who} open={fold.pairOpen(a.id)} onToggle={() => fold.togglePair(a.id)} whole={fold.wholeOpen(a.id)} onWhole={() => fold.toggleWhole(a.id)} />
+          ))}
+        </ol>
+      ) : null}
     </section>
+  );
+}
+
+function AskedPair({ ask: a, now, who, open, onToggle, whole, onWhole }: { ask: CardAsk; now: number; who: string; open: boolean; onToggle: () => void; whole: boolean; onWhole: () => void }) {
+  const body = useId();
+  return (
+    <li className="nc-ask" data-open={open ? "" : undefined}>
+      <button type="button" className="nc-ask-head" aria-expanded={open} aria-controls={open ? body : undefined} onClick={onToggle}>
+        <span className="nc-ask-line">
+          <Icon name="chevron" small />
+          <span className="nc-ask-who">You asked</span>
+          <time className="nc-ask-at num" dateTime={a.at} title={a.atLocal || undefined}>
+            {age(a.at, now) || a.atLocal}
+          </time>
+          {open ? null : <span className="nc-ask-state">{a.answer ? "answered" : "waiting"}</span>}
+        </span>
+        <span className="nc-ask-text nc-ask-q" data-whole={open ? "" : undefined}>
+          {a.text}
+        </span>
+      </button>
+      {!open ? null : a.answer ? (
+        <div className="nc-ans" id={body}>
+          <p className="nc-ask-line">
+            <span className="nc-ask-who">{a.answer.by} answered</span>
+            <time className="nc-ask-at num" dateTime={a.answer.at} title={a.answer.atLocal || undefined}>
+              {age(a.answer.at, now) || a.answer.atLocal}
+            </time>
+          </p>
+          <RefTime at={a.answer.at}>
+            <AskedAnswer text={a.answer.text} whole={whole} onWhole={onWhole} />
+          </RefTime>
+        </div>
+      ) : (
+        <p className="nc-ask-wait" id={body}>
+          Waiting for {who} to answer
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -1410,6 +1440,8 @@ export function NeedsYou() {
     }
     for (const n of fullIds.current) if (!fails.some((f) => f.id === n)) fullIds.current.delete(n);
   }
+  const opening = slots.filter((x) => "card" in x && baselineAsks(x.card.token, x.card.asked ?? [])).length > 0;
+  if (opening && !firsts.current) firsts.current = boxesOf(hold.list.el());
   const keyed = new Set(slots.map((x) => x.key));
   const pinned = (x: Slot) => "card" in x && (x.stale || holding.has(x.key) || store.draft(x.key) !== "" || sends.some((s) => s.id === x.card.id && s.inst === cardInstance(x.card)));
   const wasListed = listedKeys.current;
@@ -1525,6 +1557,7 @@ export function NeedsYou() {
     }
     pane.current?.querySelector<HTMLElement>(`.nc-alert[data-notice="${to}"] button`)?.focus();
   });
+  useEffect(flushAskFolds);
   useLayoutEffect(() => {
     wasHeld.current = held;
     asked.current = false;

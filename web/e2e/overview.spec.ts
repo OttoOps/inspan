@@ -191,8 +191,11 @@ test("keeps the first rows in view at 1280 by 800 with an answered follow-up", a
   test.skip(isMobile, "Stacked Dispatch runs at desktop width");
   const state = board(2);
   const answer = { text: "The canary is still booting.", by: "widgets#12", at: ago(2), atLocal: "03:28" };
-  state.cards = state.cards.map((c, i) => (i === 0 ? Object.assign({}, c, { asked: [{ id: "a1", text: "Why hold?", at: ago(4), atLocal: "03:26", answer }] }) : c));
-  await openLive(page, 1280, 800, state);
+  const ask = { id: "a1", text: "Why hold?", at: ago(4), atLocal: "03:26" };
+  const withAsk = (a: object) => ({ ...state, cards: state.cards.map((c, i) => (i === 0 ? Object.assign({}, c, { asked: [a] }) : c)) });
+  const emit = await openLive(page, 1280, 800, withAsk(ask));
+  await expect(pane(page, "needs").getByRole("button", { name: /^1 question asked/ })).toHaveAttribute("aria-expanded", "false");
+  await emit(withAsk({ ...ask, answer }));
   await expect(pane(page, "needs").getByText(answer.text)).toBeVisible();
   await blur(page);
   await expect.poll(() => clipped(page, ["initiatives", "issues", "prs"])).toEqual([]);

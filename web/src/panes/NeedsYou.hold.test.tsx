@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
 import { boardState, card } from "../test/fixtures";
@@ -6,6 +6,7 @@ import { mountPane, NOW } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
 import { GONE_MS, GUARD_MS, IDLE_MS, TOUCH_MS } from "./liveEdge";
 import { NeedsYou, TILE_LIMIT, showAllFor } from "./NeedsYou";
+import { forgetAskFolds } from "./askFold";
 
 const c1 = card();
 const c2 = card({ id: "c2", token: "t2", label: "widgets#13", ticket: "th-13", at: "2026-12-01T10:10:00Z" });
@@ -57,7 +58,7 @@ describe("Needs you live updates", () => {
     fireEvent.pointerEnter(list());
     await emit(boardState({ rev: 2, cards: [card({ asked: [{ ...ask, answer: { text: "The canary is still booting.", by: "widgets#12", at: "2026-12-01T10:25:00Z", atLocal: "" } }] }), c2] }));
     expect(screen.queryByText("The canary is still booting.")).toBeNull();
-    expect(screen.getByText("Waiting for widgets#12 to answer")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 question asked · 10m" })).toHaveAttribute("aria-expanded", "false");
     fireEvent.pointerLeave(list());
     await wait(IDLE_MS);
     expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
@@ -530,6 +531,18 @@ describe("Needs you live updates", () => {
       expect(screen.getByText("First answer.")).toBeInTheDocument();
       expect(screen.getByText("Sixth answer.")).toBeInTheDocument();
       expect(document.activeElement).toBe(item("c1").querySelector("article"));
+    });
+
+    it("opens an answer that reached a tile past the bound while the page was closed", async () => {
+      const ask = { id: "a1", text: "Why hold?", at: "2026-12-01T10:20:00Z", atLocal: "" };
+      const cards = many(6);
+      const withAsk = (answer?: { text: string; by: string; at: string; atLocal: string }) => ({ ...cards[5]!, asked: [{ ...ask, ...(answer ? { answer } : {}) }] });
+      await mountPane(<NeedsYou />, boardState({ cards: [...cards.slice(0, 5), withAsk()] }));
+      cleanup();
+      forgetAskFolds();
+      await mountPane(<NeedsYou />, boardState({ rev: 2, cards: [...cards.slice(0, 5), withAsk({ text: "The canary is still booting.", by: "widgets#26", at: "2026-12-01T10:25:00Z", atLocal: "" })] }));
+      fireEvent.click(screen.getByRole("button", { name: /^Show all/ }));
+      expect(screen.getByText("The canary is still booting.")).toBeInTheDocument();
     });
 
     it("shows and focuses a held card update on a tile past the bound", async () => {

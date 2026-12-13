@@ -299,12 +299,24 @@ Each Collapse button reports its state with `aria-expanded`.
   <card>", the card stays open marked as asked, with the question and its
   time, and the ticket answers on the card with `wf.cardReply`, so the
   answer shows under the question. The card's top line carries an `Asked`
-  tag, `Answered` once every question has its answer. Under the ask, each
-  question shows how long ago you asked it, then the thread's answer with
-  who sent it and when, or "Waiting for <ticket> to answer". A long
-  answer folds to four lines, with "Show the whole answer" to open it. The card then waits for your answer as
-  before, and its ticket and worker are not nudged meanwhile. A card holds
-  at most 20 questions.
+  tag, `Answered` once every question has its answer. Under the ask, the
+  questions fold into one row, such as "2 questions asked · last 1h 38m",
+  so the card stays short. A tap, or Enter on the
+  focused row, opens the questions, and a second one folds them again. Each
+  question then shows as one line with how long ago you asked it and
+  whether it is answered, and a tap on that line opens the thread's answer
+  with who sent it and when, or "Waiting for <ticket> to answer". A long
+  answer folds to four lines, with "Show the whole answer" to open it.
+  The card then waits for your answer as before, and its ticket and worker
+  are not nudged meanwhile. A card holds at most 20 questions.
+  Questions already on a card the first time this browser shows them
+  start folded. A question or an answer that arrives while the page is
+  open, or while it is closed on a card whose questions this browser has
+  shown, opens the row with each question that has something new open
+  under it, and a corrected answer counts as new. The page keeps what you
+  opened or folded for each card in this browser, including a whole
+  answer, so a live update, a card moving to another ticket, or a reload
+  leaves it as it was.
   A reply inspan sent as an answer can still turn out to be a question.
   The ticket, or the worker the card relays, then calls
   `wf.reviveCard("<id>", { answer })`. The card comes back on Needs you
