@@ -21,6 +21,7 @@ this path as open. Issue #1057.
   Statuses write.
 - A branch can still be graded, and a full run still posts `mutants/full`.
 - No change to who may dispatch the workflow.
+- The fix holds on every ref, not only on commits that contain it.
 
 ## Considered options
 
@@ -36,9 +37,19 @@ Chosen option 1. The report job keeps only Contents read and passes its
 counts as a job output. A new `post mutants/full` job holds Statuses write,
 checks out no code, downloads no artifact, and posts `mutants/full` on the
 run's commit only when the counts match
-`caught N, missed N, timeout N, unviable N of N`. Its context, state and
-target are fixed in the workflow, which ADR 0060 keeps out of an agent's
-reach.
+`caught N, missed N, timeout N, unviable N of N`, and only for a full run as
+the dispatch input or the schedule names it, never as the branch's scripts
+report it. Its context, state and target are fixed in the workflow, which
+ADR 0060 keeps out of an agent's reach.
+
+GitHub runs a dispatched workflow from the file on the dispatched ref, so a
+fix to `mutants-nightly.yml` reaches only the commits that contain it. Every
+older commit still carries the old report job, and an agent can push a new
+branch from any of them, with changed scripts, without touching
+`.github/workflows/`. So the workflow moves to `mutants-nightly-v2.yml`, and
+the old `mutants-nightly.yml` workflow is disabled on GitHub. GitHub tracks a
+workflow by its path, so a disabled path stays disabled on every ref, old
+commits included, and only a person with Actions write can enable it again.
 
 Option 2 keeps the token in a job beside the branch's checkout and its
 shards' artifacts, where one step that runs a branch file hands it over, and
@@ -61,6 +72,12 @@ stands.
   claim a clean grade. A branch's `mutants/full` is only as trustworthy as
   the branch, and the contribution guide still says to dispatch only on a
   trusted branch.
+- Bad: the new path starts without the old workflow's run history. Its
+  first full run plans its shards round-robin, its first run on `main`
+  records the survivors baseline and files no new survivors, and its first
+  scheduled run cannot compare ungraded mutants with an earlier one.
+- Bad: cargo-lane's hint for a refused local whole-crate run still names
+  `mutants-nightly.yml`, which GitHub now refuses to dispatch.
 - Neutral: the jobs that file issues (`file the failure` and
   `file new survivors`) still run branch scripts with Issues write. They run
   only on scheduled runs, on `main`, or on a drill.

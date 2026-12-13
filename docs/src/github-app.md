@@ -722,11 +722,24 @@ gh auth refresh --hostname github.com --scopes workflow
 The App can still push changes to `.github/scripts/`, but no job that runs
 code from a pull request or a dispatched branch holds Statuses write (ADR
 0061). The `ai-review` gate runs no repository code at all, and
-`mutants-nightly` posts `mutants/full` from a job of its own that checks out
-nothing and runs only its workflow's inline steps. That job takes the
-report job's counts as data and posts nothing unless they match the
+`mutants-nightly-v2.yml` posts `mutants/full` from a job of its own that
+checks out nothing and runs only its workflow's inline steps. That job takes
+the report job's counts as data and posts nothing unless they match the
 expected form, so a branch's scripts can at most misreport its own commit's
 `mutants/full`, never set another context such as `ai-review`.
+
+GitHub runs a dispatched workflow from the file on the dispatched ref, so
+the fix needed a new path. Every commit from before it carries the old
+`mutants-nightly.yml`, whose report job ran those scripts with Statuses
+write, and an agent can push a new branch from any such commit without
+touching `.github/workflows/`. The old workflow is disabled on GitHub, which
+refuses to dispatch it on any ref. Keep it disabled:
+
+```sh
+gh api repos/OWNER/REPO/actions/workflows/mutants-nightly.yml --jq .state
+```
+
+prints `disabled_manually`.
 
 The App can add the `ai-review-skip` label, but the gate ignores a label that
 a bot or GitHub App added last, so the label passes the gate only for a

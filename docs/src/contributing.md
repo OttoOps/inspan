@@ -285,7 +285,7 @@ request.
 
 A plan job diffs the two commits and stops when none of the changed files is
 in `.cargo/mutants.toml`'s `examine_globs`. It also stops, and its summary says
-to try again later, when a scheduled `mutants-nightly.yml` run is in
+to try again later, when a scheduled `mutants-nightly-v2.yml` run is in
 progress, as a dispatched nightly run does, or when other mutants runs hold
 all 55 job slots they share (see "Sharing the runners" below). Otherwise it
 lists the mutants in the changed lines and splits them into shards of 9,
@@ -367,7 +367,7 @@ comment says why.
 
 ### Nightly mutation grading
 
-`.github/workflows/mutants-nightly.yml` grades the mutants in
+`.github/workflows/mutants-nightly-v2.yml` grades the mutants in
 `.cargo/mutants.toml`'s `examine_globs` with the same setup as the diff
 check: the `mutants` profile, the whole `--test all` suite under nextest, and
 a 10 GiB memory cap on each shard. For now it runs only when dispatched;
@@ -390,8 +390,8 @@ and a nightly diff run on a schedule. A run is one of two kinds:
 To dispatch one:
 
 ```bash
-gh workflow run mutants-nightly.yml --ref <branch> -f mode=full
-gh workflow run mutants-nightly.yml --ref <branch> -f mode=diff
+gh workflow run mutants-nightly-v2.yml --ref <branch> -f mode=full
+gh workflow run mutants-nightly-v2.yml --ref <branch> -f mode=diff
 ```
 
 `mode` defaults to `full`, so the command the cargo-lane shim prints when it
@@ -411,6 +411,11 @@ takes the report job's counts as data, and posts only when they match the
 form `caught N, missed N, timeout N, unviable N of N`. A branch's scripts can
 still make a run on that branch report counts it did not grade, so a
 branch's `mutants/full` is only as trustworthy as the branch.
+
+The workflow lived at `mutants-nightly.yml` until ADR 0061, and every older
+commit still carries that file with the report job that held
+`statuses: write`. That workflow is disabled on GitHub, which refuses to
+dispatch it on any ref. Leave it disabled.
 
 Either kind skips a commit that already has a successful `mutants/full`
 status. With `-f force=true`, a full run grades that commit again and posts
@@ -529,7 +534,7 @@ on any other branch without a drill files nothing. A drill plans from the
 branch's earlier full runs, or else from `main`'s.
 
 ```bash
-gh workflow run mutants-nightly.yml --ref <branch> -f drill='in headings$'
+gh workflow run mutants-nightly-v2.yml --ref <branch> -f drill='in headings$'
 ```
 
 To test the finish job, add `-f stop=<minutes>`, from 1 to 80, which stops
