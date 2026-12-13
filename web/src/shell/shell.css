@@ -30,8 +30,8 @@
   border: 0; border-bottom: 2px solid transparent; background: none;
   color: var(--header-muted); font: 600 13px/1.3 var(--sans); white-space: nowrap; cursor: pointer;
 }
-.vtab:hover { color: var(--header-fg); }
-.vtab[aria-selected="true"] { color: var(--header-fg); border-bottom-color: var(--go); }
+.vtab:hover { color: var(--header-fg); background: var(--header-hover); }
+.vtab[aria-selected="true"] { color: var(--header-fg); border-bottom-color: var(--go); background: color-mix(in srgb, var(--header-veil) 6%, transparent); }
 .vtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: var(--r-md); }
 @media (max-width: 1439px) {
   .vtab-long { display: none; }
@@ -322,12 +322,22 @@ a.hbtn { text-decoration: none; }
   .tele .fbar { flex: 1 1 auto; margin-left: 0; justify-content: flex-end; }
   .tele .t-end:has(.fbar:is([data-open], [data-typed]), .fb-btn[data-on], .fb-new, .fb-miss) .fbar { justify-content: flex-start; }
 }
+@media (min-width: 360px) and (max-width: 640px) and (orientation: portrait) {
+  :root:not([data-labels="on"]) .top:not(:has(.upd:not([data-empty]))) {
+    h1 { position: static; width: auto; height: auto; clip-path: none; }
+    .hbtn[data-composer] { width: auto; padding-inline: 10px; }
+    .hbtn[data-composer] .icon-btn-text { display: inline; }
+    .hbtn[data-composer] + .icon-btn-tip { display: none; }
+  }
+}
+
 @media (max-width: 479px) {
   .route-btn .rm > :is(.route-label, .route-note) { display: none; }
 }
 @media (max-width: 359px) {
   .views { gap: 0; }
-  .vtab { padding: 0 3px; gap: 3px; }
+  .vtab { padding: 0 2px; gap: 2px; font-size: 12px; }
+  .vtab-n { padding: 0 3px; }
 }
 @media (max-height: 500px) and (pointer: coarse) and (max-width: 1120px) and (orientation: landscape) {
   .views { order: 0; flex: 0 1 auto; margin: 0; padding: 0; border-top: 0; }

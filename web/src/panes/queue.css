@@ -8,7 +8,6 @@
 .pane.stack-pane { flex: none; height: auto; width: 100%; max-width: var(--workspace-max); margin-inline: auto; overflow: visible; }
 .stack-pane > .pane-body { overflow: visible; }
 .stack-pane > .pane-body:empty { display: none; }
-.stack-pane > .pane-bar { border-bottom-color: var(--rule-top); }
 .stack-pane:has(> .pane-body:empty) > .pane-bar { border-bottom-color: transparent; }
 .meta { color: var(--fg-2); font-size: 12.5px; line-height: 18px; }
 
@@ -52,7 +51,7 @@ button.fq-h[aria-expanded="false"] { border-bottom: 0; }
 .fq-l a { color: inherit; }
 .fq-t {
   flex: 1 1 12em; min-width: 0; padding: 0; border: 0; background: none;
-  font: 600 13.5px/20px var(--sans); color: var(--fg); text-align: left; overflow-wrap: anywhere; cursor: pointer;
+  font: 600 14px/20px var(--sans); color: var(--fg); text-align: left; overflow-wrap: anywhere; cursor: pointer;
 }
 .fq-t:hover { text-decoration: underline; }
 .fq-t-plain { cursor: default; }
@@ -151,8 +150,11 @@ span.fq-chip { cursor: default; border-style: dashed; color: var(--fg-2); }
   .stack { padding: var(--sp-sm) 0 0; }
   .stack-pane { border-radius: 0; border-inline: 0; }
   .fq-strip { grid-template-columns: minmax(0, 1fr); }
+  .fq-1 { row-gap: 6px; }
+  .fq-t { flex-basis: 100%; font-size: 15px; }
+  .fq-row { row-gap: 6px; }
 }
 
 @media (pointer: coarse) {
-  .fq-chip { min-height: 32px; align-items: center; }
+  button.fq-h, button.fq-chip { min-height: 44px; align-items: center; }
 }
