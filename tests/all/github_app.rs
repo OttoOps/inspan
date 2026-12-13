@@ -92,7 +92,7 @@ impl Fake {
     fn granted(&self) -> Value {
         self.granted.lock().unwrap().clone().unwrap_or_else(|| {
             json!({"actions": "read", "checks": "read", "contents": "write", "issues": "write", "metadata": "read",
-                   "pull_requests": "write", "statuses": "read", "workflows": "write"})
+                   "pull_requests": "write", "statuses": "read"})
         })
     }
 
