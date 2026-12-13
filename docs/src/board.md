@@ -137,11 +137,13 @@ its words add only what the count does not say, such as `2 need you`,
 count alone. Only the Needs you count fills amber, because it counts
 decisions. Initiatives, Issues in progress and PRs in progress keep a
 neutral count and flag a decision with the diamond and words beside it,
-while a failed or blocked ticket still turns the Initiatives and Issues in
-progress counts red. PRs in progress counts stay neutral, since a failing PR
-shows on its row. The phone section bar and the
-Workspace sidebar count the same way, and set the diamond after a neutral
-count while that pane holds a decision, with its words in the tab's name. A folded pane's header also says what its hidden body would
+while red still marks a blocker: an initiative with an open blocker, error or
+escalation card turns the Initiatives count red, and a failed or blocked
+ticket turns the Issues in progress count red. A failed worker with no such
+card shows under Needs investigation and leaves the Initiatives count neutral. PRs in progress
+counts stay neutral, since a failing PR shows on its row. The phone section bar and the
+Workspace sidebar count the same way, and set the diamond on a small amber
+chip after a neutral count while that pane holds a decision, with its words in the tab's name. A folded pane's header also says what its hidden body would
 have shown, such as Initiatives' `1 to investigate`, even in a narrow
 column whose open header drops its words. A maximized pane keeps
 the same header. Expand opens it again. Collapse is
@@ -952,8 +954,8 @@ Skip links lead the page and show when focused. On Dispatch they go to Needs
 you, Issues in progress, PRs in progress and Initiatives, and on the other
 views to their own panes. A screen reader hears each group-by switch and each
 group you fold or open. While the pointer or focus is in Issues in progress,
-a live update keeps its groups in their order and each group open or folded
-as it was, and a new ticket waits behind a "Show N new" button, so a group
+a live update keeps its groups, and the tickets in each, in their order and
+each group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
 whose card resolves folds only after you leave the list. When a live update
 removes the row that has focus, focus moves to that group's header.
 

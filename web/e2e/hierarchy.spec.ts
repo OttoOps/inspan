@@ -4,6 +4,7 @@ import {
   ASKS,
   ATTENTION_AMBER,
   colorOnlyAlarms,
+  faintIcons,
   hierarchyBoard,
   hierarchyTree,
   NAV_AMBER,
@@ -13,7 +14,8 @@ import {
   unequalAnswers,
 } from "./hierarchy";
 import { contrastMisses, overflow, setPrefs } from "./parity";
-import { FakeThemes } from "./themes";
+import { FakeThemes, resolved } from "./themes";
+import type { ThemeFile } from "../src/theme/schema";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -42,14 +44,16 @@ interface Open {
   skin?: "dispatch" | "workspace";
   state?: object;
   live?: boolean;
+  themes?: FakeThemes;
 }
 
-async function open(page: Page, { width, height, theme = "dark", skin = "dispatch", state = hierarchyBoard(), live = false }: Open) {
+async function open(page: Page, { width, height, theme = "dark", skin = "dispatch", state = hierarchyBoard(), live = false, themes }: Open) {
   violations = await watchCsp(page);
   await page.setViewportSize({ width, height });
   await setPrefs(page, theme === "light" ? "light" : "dark", skin);
   await serveHierarchy(page, state);
-  if (theme === "custom") await new FakeThemes({ light: "quay-night", dark: "quay-night" }).serve(page);
+  if (themes) await themes.serve(page);
+  else if (theme === "custom") await new FakeThemes({ light: "quay-night", dark: "quay-night" }).serve(page);
   const emit = live ? await liveStream(page, state) : (await holdStream(page, state), null);
   await page.goto("./");
   await expect(page.locator("html")).toHaveAttribute("data-layout", skin);
@@ -235,16 +239,63 @@ test("keeps the hierarchy in the Workspace skin and a custom theme", async ({ pa
   await audit(page, "workspace custom");
 });
 
+test("reports each hierarchy regression the audits guard against", async ({ page, isMobile }) => {
+  test.skip(isMobile, "one desktop pass covers the audit code");
+  await open(page, { width: 1440, height: 900 });
+  await settle(page);
+  const amber = `${NAV_AMBER}, ${ATTENTION_AMBER}`;
+  const run = async () => ({ borders: await strayBorders(page), amber: await strayAmber(page, amber), alarms: await colorOnlyAlarms(page), answers: await unequalAnswers(page) });
+  expect(await run()).toEqual({ borders: [], amber: [], alarms: [], answers: [] });
+  const hid = await page.evaluate(() => {
+    const sheet = document.styleSheets[0]!;
+    sheet.insertRule(".ix-row { border: 1px solid #888 !important }", sheet.cssRules.length);
+    sheet.insertRule(".pr-row { background-image: linear-gradient(90deg, color-mix(in oklab, var(--need) 75%, transparent), transparent) !important }", sheet.cssRules.length);
+    sheet.insertRule("article.nc .nc-answer:first-child .nc-opt-text { font-weight: 800 !important }", sheet.cssRules.length);
+    const ico = document.querySelector<HTMLElement>('[data-pane="issues"] .ix-row .mark.spill.s-fail .mark-ico');
+    if (ico) ico.style.display = "none";
+    return !!ico;
+  });
+  expect(hid).toBe(true);
+  await settle(page);
+  const after = await run();
+  expect(after.borders.map((x) => x.where)).toContain("div.ix-row");
+  expect(after.amber.map((x) => `${x.where} ${x.what}`)).toContain("div.pr-row background-image");
+  expect(after.alarms.map((x) => x.what)).toContain("a pill without its shape and word");
+  expect(after.answers.length).toBeGreaterThan(0);
+});
+
+test("shows the navigation gate diamond on its own validated fill", async ({ page, isMobile }) => {
+  const brass = { version: 1, name: "Dim Brass", appearance: "dark", canvas: "#101820", accent: "#4ea1e8", colors: { text: "#ffffff", "text-2": "#f2f2f2", "text-3": "#e6e6e6", "border-strong": "#c8c8c8", "interrupt-text": "#b08020", "surface-receded": "#515151", "surface-raised": "#515151" } } as const;
+  resolved("dim-brass", brass);
+  const themes = new FakeThemes({ light: "dim-brass", dark: "dim-brass" });
+  themes.library.set("dim-brass", brass as unknown as ThemeFile);
+  await open(page, isMobile ? { ...PHONE, themes } : { width: 1440, height: 900, skin: "workspace", themes });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--theme-surface-receded").trim())).toBe("#515151");
+  await expect(page.locator(".side-gate").first()).toBeVisible();
+  expect(await faintIcons(page, ".side-gate")).toEqual([]);
+  if (isMobile) return;
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(page.locator(".sidebar[data-rail] .side-gate").first()).toBeVisible();
+  expect(await faintIcons(page, ".side-gate")).toEqual([]);
+});
+
 test("holds an answer and a row action in place while live updates arrive", async ({ page, isMobile }) => {
   test.skip(isMobile, "the pointer rests on desktop panes");
-  const first = hierarchyBoard();
+  const base = hierarchyTree();
+  const sibling = { ...base[6]!, thread: "th-relay-52", label: "relay#52", issue: "acme/relay#52", title: "Sync the price cache", pr: undefined };
+  const first = { ...hierarchyBoard(), tree: [...base, sibling] };
+  const posts: string[] = [];
+  await page.route("**/api/links/**", async (route) => {
+    posts.push(new URL(route.request().url()).pathname);
+    await route.fulfill({ status: 200, json: { ok: true } });
+  });
   const emit = await open(page, { width: 1440, height: 900, live: true, state: first });
   const answer = pane(page, "needs").locator('article[data-card="c1"] .nc-answer').first();
   await expect(answer).toBeVisible();
   await answer.hover();
   const before = await answer.boundingBox();
   const blocker = { ...ASKS[0], id: "c3", kind: "blocker", label: "gizmo#31", ticket: "th-gizmo-31", text: "CI is red", handle: "m-c3", token: "tok-c3", options: ["retry", "drop"] };
-  const tree = hierarchyTree();
+  const tree = [...base, sibling];
   const extra = { ...tree[4]!, thread: "th-ledger-42", label: "ledger#42", issue: "acme/ledger#42", title: "Arrives first" };
   await emit!({ ...first, rev: 2, cards: [blocker, ...ASKS], tree: [extra, ...tree], counts: { ...first.counts, cards: 3 } });
   await expect(pane(page, "needs").getByRole("button", { name: /^Show 1 new/ })).toBeVisible();
@@ -257,20 +308,29 @@ test("holds an answer and a row action in place while live updates arrive", asyn
   await act.hover();
   const at = await act.boundingBox();
   const order = () => issues.locator(".ix-group").evaluateAll((els) => els.map((el) => el.getAttribute("data-group")));
+  const rows = () => issues.locator('[data-group="repo:acme/relay"] .ix-row').evaluateAll((els) => els.map((el) => el.getAttribute("data-key")));
   const was = await order();
   expect(was).toContain("repo:acme/relay");
+  const wasRows = await rows();
+  expect(wasRows.indexOf("th-relay-51")).toBeLessThan(wasRows.indexOf("th-relay-52"));
   const healed = tree.map((t) => (t.thread === "th-relay-50" ? { ...t, workers: t.workers.map((w) => ({ ...(w as object), status: "running" })) } : t));
   const late = { ...extra, thread: "th-gizmo-49", label: "gizmo#49", issue: "acme/gizmo#49", repo: "acme/gizmo", title: "Arrives while held" };
-  await emit!({ ...first, rev: 3, cards: [blocker, ...ASKS], tree: [late, extra, ...healed] });
+  const ask = { ...ASKS[1], id: "c4", label: "relay#52", ticket: "th-relay-52", handle: "m-c4", token: "tok-c4" };
+  await emit!({ ...first, rev: 3, cards: [blocker, ...ASKS, ask], tree: [late, extra, ...healed] });
   await expect(issues.getByRole("button", { name: /^Show 1 new in Issues in progress/ })).toBeVisible();
+  await expect(issues.locator('.ix-row[data-key="th-relay-52"] .ix-needs')).toBeAttached();
   await settle(page);
   expect(await order()).toEqual(was);
+  expect(await rows()).toEqual(wasRows);
   expect(await act.boundingBox()).toEqual(at);
   expect(await under(page, at!)).toBe("th-relay-51");
+  await page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2);
+  await expect.poll(() => posts).toEqual(["/api/links/th-relay-51/pause"]);
 
   await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(issues.locator('.ix-row[data-key="th-gizmo-49"]')).toHaveCount(1);
-  await expect.poll(order).not.toEqual(was);
+  await expect.poll(rows).not.toEqual(wasRows);
 });
 
 async function under(page: Page, b: { x: number; y: number; width: number; height: number }) {
