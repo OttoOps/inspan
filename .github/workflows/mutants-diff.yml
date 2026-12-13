@@ -86,7 +86,7 @@ jobs:
             } >>"$GITHUB_STEP_SUMMARY"
             exit 0
           }
-          nightly=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json event,displayTitle)
+          nightly=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -s in_progress -L 20 --json event,displayTitle)
           prs=$(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 20 --json databaseId \
             --jq "[.[] | select(.databaseId != $RUN_ID)] | length")
           slots=$(python3 .github/scripts/mutants_nightly.py pr-width "$nightly" "$prs")

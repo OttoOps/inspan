@@ -77,7 +77,7 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          nightly=$(gh run list -R "$REPO" -w mutants-nightly.yml -s in_progress -L 20 --json databaseId,event,displayTitle \
+          nightly=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -s in_progress -L 20 --json databaseId,event,displayTitle \
             --jq "[.[] | select(.databaseId != $RUN_ID)]")
           prs=$(gh run list -R "$REPO" -w mutants-diff.yml -s in_progress -L 20 --json databaseId --jq length)
           plan=$(python3 .github/scripts/mutants_nightly.py run-type "$EVENT" "$SCHEDULE" "$MODE" "$SWITCH" "$WIDTH" "$nightly" "$prs")
@@ -220,7 +220,7 @@ jobs:
           [[ -n $DRILL && $BRANCH != main ]] && branches+=(main)
           times="" source=""
           for branch in "${branches[@]}"; do
-            runs=$(gh run list -R "$REPO" -w mutants-nightly.yml -b "$branch" -s completed -L 50 --json databaseId,displayTitle) || runs="[]"
+            runs=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -b "$branch" -s completed -L 50 --json databaseId,displayTitle) || runs="[]"
             for run in $(python3 .github/scripts/mutants_nightly.py earlier "$runs" "$GITHUB_RUN_ID"); do
               kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
                 --jq '[.artifacts[] | select(.name == "mutants-nightly" and (.expired | not))] | length') || continue
@@ -563,11 +563,11 @@ jobs:
           MODE: ${{ needs.gate.outputs.mode }}
           SHA: ${{ github.sha }}
           TITLE: "mutants-nightly: a scheduled run needs attention"
-          INTRO: "A scheduled `mutants-nightly.yml` run failed or was cancelled, or left mutants ungraded on two scheduled runs in a row. Each later run that does the same adds a comment here. Close this issue once the cause is fixed."
+          INTRO: "A scheduled `mutants-nightly-v2.yml` run failed or was cancelled, or left mutants ungraded on two scheduled runs in a row. Each later run that does the same adds a comment here. Close this issue once the cause is fixed."
         run: |
           prev_lost="" prev_url=""
           if [[ -n $LOST ]]; then
-            prev=$(gh run list -R "$REPO" -w mutants-nightly.yml -e schedule -L 100 --json databaseId,number,status,url \
+            prev=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -e schedule -L 100 --json databaseId,number,status,url \
               --jq "[.[] | select(.number < $RUN_NUMBER)] | max_by(.number) // empty | select(.status == \"completed\") | \"\(.databaseId) \(.url)\"" || true)
             if [[ -n $prev ]]; then
               read -r prev_id prev_url <<<"$prev"
@@ -617,11 +617,11 @@ jobs:
           DRILL: ${{ inputs.drill }}
           SHA: ${{ github.sha }}
           TITLE: "mutants-nightly: new survivors"
-          INTRO: "Each `mutants-nightly.yml` run on `main` adds the survivors that no earlier report had. A survivor is a mutant that no test in the suite notices: add a test that does, or simplify the line so it does nothing a test could see. Close this issue once they are handled; the next new survivor opens a new one."
+          INTRO: "Each `mutants-nightly-v2.yml` run on `main` adds the survivors that no earlier report had. A survivor is a mutant that no test in the suite notices: add a test that does, or simplify the line so it does nothing a test could see. Close this issue once they are handled; the next new survivor opens a new one."
         run: |
           mkdir -p state
           prev_url=""
-          runs=$(gh run list -R "$REPO" -w mutants-nightly.yml -b "$BRANCH" -L 50 --json databaseId,number \
+          runs=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -b "$BRANCH" -L 50 --json databaseId,number \
             --jq ".[] | select(.number < $RUN_NUMBER) | .databaseId")
           for run in $runs; do
             kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
