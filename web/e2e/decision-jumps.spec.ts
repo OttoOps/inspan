@@ -32,6 +32,23 @@ test("Up next opens the exact decision without answering it", async ({ page, isM
   expect(await violations()).toEqual([]);
 });
 
+test("a phone or tablet can reach a listed card without expanding the queue", async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 768, height: 1024 });
+  const state = boardState(gateCards(7));
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  const jumps = needs.locator("button[data-jump-card]");
+  await expect(jumps).toHaveCount(isMobile ? 6 : 5);
+  for (const jump of await jumps.all()) await expect(jump).toBeInViewport({ ratio: 1 });
+  if (isMobile) await jumps.first().tap();
+  else await jumps.first().press("Enter");
+  await expect(needs.locator(`article[data-card="${isMobile ? "c1" : "c2"}"]`)).toBeFocused();
+  await expect(needs.locator("article.nc")).toHaveCount(4);
+  await expect(needs.getByRole("button", { name: "Show all 7" })).toHaveAttribute("aria-expanded", "false");
+});
+
 test("a replacement under a focused jump never opens as the original decision", async ({ page }) => {
   const cards = gateCards(7);
   cards[5]!.text = "Merge https://github.com/acme/shipping-labels-and-carrier-integrations-for-international-orders/pull/85?";
