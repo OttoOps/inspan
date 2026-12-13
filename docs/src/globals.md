@@ -1064,7 +1064,21 @@ on:
 | A ticket's `handoff` or `closed` message closes its link while its issue is closed | Done, or Not planned when GitHub's `stateReason` is `NOT_PLANNED` |
 
 The ticket's issue is its link's `issue`, else the `parentIssue` or `issue` of
-a worker it launched. An issue the ticket left open keeps its Status.
+a worker it launched. An issue the ticket left open keeps its Status, and
+the service never closes it. Instead, in any GitHub repository, with or
+without planning statuses, it opens a `report` card on the board for the
+ticket, naming the issue and linking it, and returns
+`openIssue: {issue, card}` on the `handoff` or `closed` send. The card's
+answers are **closed it**, which checks that the issue is now closed, then
+resolves the card and moves the Status as above, and **launch again**, which
+launches a new ticket for the issue to finish what remains. Any other reply
+launches the new ticket with that reply in its brief as what remains
+([Open-issue cards](board.md#open-issue-cards)). A later ticket that closes on
+the same issue replaces its card, or resolves it once the issue is closed.
+When the ticket recorded the issue's GitHub node and its `owner/repo#N` now
+answers with another node, as after a repository moved and another took its
+name, the closing move writes nothing and opens no card, with
+`reason: "otherIssue"`.
 Filing never moves an issue back: Backlog and Todo apply only to an issue with
 no Status yet, or one at Backlog. No move except the closing one touches a
 closed issue, so a late In review or In progress never overwrites Done; the

@@ -950,11 +950,14 @@ impl Wf {
                 };
                 let mut out = Box::pin(self.send(me, a)).await?;
                 warn_long_options(&mut out, asked);
-                if closing
-                    && out.is_object()
-                    && let Some(v) = self.settle_ticket_status(me).await
-                {
-                    out["issueStatus"] = v;
+                if closing && out.is_object() {
+                    let settled = self.settle_ticket_status(me).await;
+                    if let Some(v) = settled.status {
+                        out["issueStatus"] = v;
+                    }
+                    if let Some(v) = settled.open_issue {
+                        out["openIssue"] = v;
+                    }
                 }
                 Ok(out)
             }

@@ -37,6 +37,7 @@ fn args(n: u64) -> LaunchArgs {
         model: None,
         effort: None,
         profile: None,
+        note: None,
     }
 }
 

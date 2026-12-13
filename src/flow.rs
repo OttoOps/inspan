@@ -4882,6 +4882,7 @@ impl Wf {
                     model: None,
                     effort: None,
                     profile,
+                    note: None,
                 };
                 match Box::pin(self.launch_unlocked(args, Prelaunch::flow(claim, epic))).await {
                     Ok((r, moved)) if r["ok"] == true => {
@@ -5047,6 +5048,7 @@ impl Wf {
                 model: None,
                 effort: None,
                 profile,
+                note: None,
             };
             let claim = self.claim_launch(&args.issue, args.node.as_deref()).await?;
             let own: Vec<u64> = claim.iter().map(|c| c.id()).collect();

@@ -105,6 +105,7 @@ fn launch_args() -> LaunchArgs {
         model: None,
         effort: None,
         profile: None,
+        note: None,
     }
 }
 

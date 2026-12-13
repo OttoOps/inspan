@@ -271,6 +271,7 @@ impl Wf {
                 model: None,
                 effort: None,
                 profile: None,
+                note: None,
             };
             out.push(match self.launch_ticket(args).await {
                 Ok(v) => {

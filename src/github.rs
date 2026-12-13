@@ -632,6 +632,7 @@ pub enum IssueStatusOutcome {
     NoStatuses,
     UnknownStatus { wanted: String, available: Vec<String> },
     StillOpen,
+    OtherIssue,
     IssueClosed { status: Option<String> },
 }
 
@@ -642,7 +643,7 @@ pub const STATUS_NOT_PLANNED: &str = "Not planned";
 pub enum StatusMove<'a> {
     To(&'a str),
     WhileOpen { status: &'a str, only_from: Option<&'a [&'a str]> },
-    Closed,
+    Closed { node: Option<&'a str> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -968,6 +969,34 @@ pub async fn move_issue_status(
     as_repos(&[&format!("{owner}/{name}")], move_issue_status_as(gh, owner, name, number, mv)).await
 }
 
+pub struct IssueState {
+    pub node: Option<String>,
+    pub open: bool,
+}
+
+pub async fn issue_state(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+) -> std::result::Result<IssueState, GraphQlError> {
+    let read = async {
+        let resp = gh
+            .graphql(ISSUE_STATUS, json!({"owner": owner, "name": name, "number": number}))
+            .await
+            .map_err(GraphQlError::from_transport)?;
+        if let Some(err) = graphql_error(&resp) {
+            return Err(err);
+        }
+        let issue = &resp["data"]["repository"]["issue"];
+        match issue["state"].as_str() {
+            Some(state) => Ok(IssueState { node: issue["id"].as_str().map(String::from), open: state != "CLOSED" }),
+            None => Err(GraphQlError::new(format!("{owner}/{name}#{number} was not found"), false)),
+        }
+    };
+    as_repos(&[&format!("{owner}/{name}")], read).await
+}
+
 async fn move_issue_status_as(
     gh: &dyn GitHub,
     owner: &str,
@@ -995,12 +1024,23 @@ async fn move_issue_status_as(
         .flatten()
         .filter_map(|n| Some((n["id"].as_str()?, n["name"].as_str()?)))
         .collect();
+    let issue = &repo["issue"];
+    let closed = issue["state"] == "CLOSED";
+    if let StatusMove::Closed { node: Some(node) } = mv
+        && issue["id"].as_str().is_some_and(|id| id != node)
+    {
+        return Ok(IssueStatusOutcome::OtherIssue);
+    }
+    if let StatusMove::Closed { .. } = mv
+        && !closed
+        && issue["id"].is_string()
+    {
+        return Ok(IssueStatusOutcome::StillOpen);
+    }
     if statuses.is_empty() {
         return Ok(IssueStatusOutcome::NoStatuses);
     }
-    let issue = &repo["issue"];
     let missing = || GraphQlError::new(format!("{owner}/{name}#{number} was not found"), false);
-    let closed = issue["state"] == "CLOSED";
     if let StatusMove::WhileOpen { .. } = mv
         && closed
     {
@@ -1008,10 +1048,9 @@ async fn move_issue_status_as(
     }
     let wanted = match mv {
         StatusMove::To(status) | StatusMove::WhileOpen { status, .. } => status.trim(),
-        StatusMove::Closed if issue["id"].as_str().is_none() => return Err(missing()),
-        StatusMove::Closed if !closed => return Ok(IssueStatusOutcome::StillOpen),
-        StatusMove::Closed if issue["stateReason"] == "NOT_PLANNED" => STATUS_NOT_PLANNED,
-        StatusMove::Closed => STATUS_DONE,
+        StatusMove::Closed { .. } if issue["id"].as_str().is_none() => return Err(missing()),
+        StatusMove::Closed { .. } if issue["stateReason"] == "NOT_PLANNED" => STATUS_NOT_PLANNED,
+        StatusMove::Closed { .. } => STATUS_DONE,
     };
     let Some(&(status_id, status_name)) = statuses.iter().find(|(_, n)| n.trim().eq_ignore_ascii_case(wanted)) else {
         return Ok(IssueStatusOutcome::UnknownStatus {

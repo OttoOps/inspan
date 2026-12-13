@@ -296,6 +296,10 @@ export function cardOptions(card: Pick<PlacedCard, "options" | "escalation" | "l
   return card.options.filter((o) => (o === DISMISS ? e.recovered : o !== OPEN_THREAD || !!safeUrl(card.link)));
 }
 
+export const answerable = (card: Pick<PlacedCard, "ticket" | "flow" | "openIssue">) => !!(card.ticket || card.flow || card.openIssue);
+
+export const replyable = (card: Pick<PlacedCard, "ticket" | "openIssue">) => !!(card.ticket || card.openIssue);
+
 export const dismissable = (card: Pick<PlacedCard, "escalation">) => !card.escalation || card.escalation.recovered;
 
 export const optNo = (card: Pick<PlacedCard, "options">, option: string) => card.options.indexOf(option) + 1;

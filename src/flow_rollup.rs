@@ -1334,6 +1334,7 @@ mod tests {
             ask: None,
             cause: None,
             watch: None,
+            open_issue: None,
             snoozed_until: None,
             ready_when: None,
         }

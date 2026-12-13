@@ -1798,6 +1798,7 @@ async fn recreated_old_repo_evicts_cached_alias_during_launch_routing() {
             model: None,
             effort: None,
             profile: None,
+            note: None,
         })
         .await
         .unwrap();
@@ -1852,6 +1853,7 @@ async fn pre_rename_open_ticket_matches_canonical_issue_in_plan_graph_and_launch
             model: None,
             effort: None,
             profile: None,
+            note: None,
         })
         .await;
     assert!(dup.is_err(), "duplicate launch of renamed issue must fail: {dup:?}");

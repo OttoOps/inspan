@@ -1195,6 +1195,7 @@ async fn launch_line(web: &Web, e: &LaunchEntry) -> Option<Value> {
         model: None,
         effort: None,
         profile: None,
+        note: None,
     };
     let mut r = match wf.launch_ticket(args).await {
         Ok(v) => v,

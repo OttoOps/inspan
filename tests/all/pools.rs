@@ -2145,6 +2145,7 @@ async fn a_launch_refused_at_its_reservation_rolls_back_its_pick() {
         model: None,
         effort: None,
         profile: None,
+        note: None,
     };
     hold_and_drop(h.app.wf.launch_ticket(args), &gate).await;
     let request =
