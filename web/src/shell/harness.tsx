@@ -33,6 +33,8 @@ export function fakeApi(overrides: Partial<BoardApi> = {}): BoardApi {
     answerCard: vi.fn(),
     discussCard: vi.fn(),
     dismissCard: vi.fn(),
+    snoozeCard: vi.fn(),
+    wakeCard: vi.fn(),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({ message: "" })),
     openLink: vi.fn(async () => ({ opened: true })),

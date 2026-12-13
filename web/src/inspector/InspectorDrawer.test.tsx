@@ -177,6 +177,16 @@ describe("Inspector drawer", () => {
       expect(screen.getAllByRole("region", { name: "Details" }).at(-1)).toHaveTextContent("Nothing needs you right now.");
     });
 
+    it("keeps the selected card's details when that last awake card is snoozed", async () => {
+      const c = card({ id: "c1", ticket: "th-12", label: "widgets#12", text: "Merge #81 at d4db97c?" });
+      const { user, emit } = await mount({ tree: [ticket(12)], cards: [c] }, { docked: vi.fn(), openers: [[{ kind: "card", key: "c1" }, "card c1"]] });
+      await user.click(screen.getByRole("button", { name: "card c1" }));
+      await emit(boardState({ rev: 2, tree: [ticket(12)], cards: [{ ...c, snoozedUntil: new Date(NOW + 3600_000).toISOString() }] }));
+      const d = document.querySelector(".insp[data-docked]");
+      expect(d).not.toHaveAttribute("data-empty");
+      expect(within(d as HTMLElement).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
+    });
+
     it("keeps an item that is not a card and says the queue is empty", async () => {
       const { tree, flow } = epic();
       const { user } = await mount({ flow: true, tree }, { flow, docked: vi.fn() });

@@ -531,7 +531,7 @@ test("draws a card's More menu over the pane, upward near its bottom, with every
   expect(box.y + box.height).toBeLessThanOrEqual(btn!.y);
   expect(box.y).toBeGreaterThanOrEqual(0);
   const items = menu.getByRole("menuitem");
-  await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Discuss this card", "Dismiss"].map((t) => new RegExp(t)));
+  await expect(items).toHaveText(["Full message", "Review PR #85", "Open the thread", "Reply in your own words", "Discuss this card", "Snooze 1 hour", "Snooze 4 hours", "Snooze until tomorrow", "Snooze until…", "Dismiss"].map((t) => new RegExp(t)));
   for (const item of await items.all()) expect(await hitsItself(item)).toBe(true);
   await page.getByRole("menuitem", { name: "Dismiss c5 widgets#15" }).click();
   await expect(last.getByRole("button", { name: "Undo dismiss of c5" })).toBeVisible();
@@ -2756,4 +2756,55 @@ test.describe("decision target", () => {
     await expect(dialog).toBeHidden();
     await expect(x.getByRole("button", { name: "Open full message" })).toBeFocused();
   });
+});
+
+test("snoozes a card from its more menu, keeps it in Snoozed (1), and brings it back at the wake time", async ({ page, isMobile }) => {
+  await page.clock.install({ time: Date.parse("2026-12-01T10:30:00Z") });
+  const cards = gateCards(2);
+  const state = boardState(cards);
+  await serveBoard(page, state);
+  const push = await liveStream(page, state);
+  const posts: Request[] = [];
+  await page.route(/\/api\/cards\/[^/]+\/snooze$/, async (route) => {
+    posts.push(route.request());
+    await route.fulfill({ status: 200, json: { card: "c0" } });
+  });
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  const c0 = card(page, "c0");
+  const press = (l: Locator) => (isMobile ? l.tap() : l.click());
+  await expect(c0).toBeVisible();
+  await expect(page).toHaveTitle("(2) Inspan");
+
+  await press(c0.getByRole("button", { name: "More for c0 widgets#10" }));
+  await press(page.getByRole("menuitem", { name: "Snooze 1 hour, c0 widgets#10" }));
+  await expect.poll(() => posts.length).toBe(1);
+  expect(posts[0]?.url()).toMatch(/\/api\/cards\/c0\/snooze$/);
+  const sent = posts[0]?.postDataJSON() as { until: string; token: string; at: string };
+  expect(sent.token).toBe("tok-0");
+  expect(sent.at).toBe("2026-12-01T10:00:00Z");
+  const until = Date.parse(sent.until);
+  expect(until - (await page.evaluate(() => Date.now()))).toBeGreaterThan(59 * 60_000);
+
+  await push({ ...state, rev: 2, cards: [{ ...cards[0]!, snoozedUntil: sent.until, readyWhen: "the canary finishes" }, cards[1]] });
+  await expect(page).toHaveTitle("(1) Inspan");
+  await letGo(page);
+  await page.clock.runFor(5000);
+  await expect(c0).toHaveCount(0);
+  await expect(card(page, "c1")).toBeVisible();
+
+  const head = needs.getByRole("button", { name: "Snoozed (1)" });
+  await expect(head).toBeVisible();
+  await press(head);
+  const row = needs.getByRole("list", { name: "Snoozed" }).getByRole("listitem");
+  await expect(row).toContainText("widgets#10");
+  await expect(row).toContainText("Ready when: the canary finishes");
+  await expect(row).toContainText(/Wakes in (59m|1h 0m), at \d\d:\d\d/);
+  await expect(row.getByRole("button", { name: "Wake c0 widgets#10 now" })).toBeVisible();
+
+  await letGo(page);
+  await page.clock.runFor(until - (await page.evaluate(() => Date.now())) + 1000);
+  await expect(c0).toBeVisible();
+  await expect(page).toHaveTitle("(2) Inspan");
+  await expect(needs.getByRole("button", { name: /^Snoozed/ })).toHaveCount(0);
 });

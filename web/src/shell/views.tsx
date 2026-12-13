@@ -8,6 +8,7 @@ import { ACTIVITY_PANES, DISPATCH_PANES, DOCKABLE_PANES, NEW_ISSUES_PANE, QUEUE_
 import { doneTickets } from "../panes/activity";
 import { activityHash, tabFromHash } from "../panes/Finished";
 import { readyCount } from "../panes/queue";
+import { useSnoozeSplit } from "../panes/snooze";
 import type { BoardStoreState } from "../store/store";
 import type { PrefStorage } from "../theme/prefs";
 
@@ -25,13 +26,13 @@ export interface ViewSpec {
   stack: boolean;
   pair?: boolean;
   dock?: readonly PaneSpec[];
-  count: (b: BoardState, s: BoardStoreState) => number;
+  count: (b: BoardState, s: BoardStoreState, awake: number) => number;
   countWord: string;
   hot: boolean;
 }
 
 export const VIEWS: readonly ViewSpec[] = [
-  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, dock: DOCKABLE_PANES, solo: null, stack: false, count: (b) => b.cards.length, countWord: "waiting on you", hot: true },
+  { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, dock: DOCKABLE_PANES, solo: null, stack: false, count: (_b, _s, awake) => awake, countWord: "waiting on you", hot: true },
   {
     id: "issues",
     title: "New issues",
@@ -147,7 +148,8 @@ export function saveView(id: ViewId, storage: PrefStorage | null): void {
 }
 
 function ViewTab({ v, selected, onPick }: { v: ViewSpec; selected: boolean; onPick: (e: MouseEvent<HTMLButtonElement>) => void }) {
-  const n = useBoard((s) => (s.board ? v.count(s.board, s) : 0));
+  const awake = useSnoozeSplit().awake?.length ?? 0;
+  const n = useBoard((s) => (s.board ? v.count(s.board, s, awake) : 0));
   return (
     <button
       type="button"

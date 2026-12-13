@@ -4,6 +4,7 @@ import { useNeedsYouCount } from "../filter/useNeedsYouCount";
 import { Icon } from "../layout/icons";
 import { AGE_TICK_MS, useNow } from "../panes/hooks";
 import { useInspector } from "../panes/inspect";
+import { useSnoozeSplit } from "../panes/snooze";
 import { prRows } from "../panes/prs";
 import { isWatcher, ticketsOf } from "../panes/tickets";
 import { useBoard } from "../store/react";
@@ -15,7 +16,8 @@ import { connectionView, slotsOf, WAIT_SPOKEN, waitingOf, waitParts, type SlotsV
 
 function useWaiting(board: BoardState) {
   const flow = useBoard((s) => s.flow.data);
-  return waitingOf(board, flow);
+  const snoozed = useSnoozeSplit().snoozed.length;
+  return waitingOf(board, flow, snoozed);
 }
 
 function Row({ term, full, children, title }: { term: string; full?: boolean; children: ReactNode; title?: string }) {

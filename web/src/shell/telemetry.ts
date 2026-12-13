@@ -107,10 +107,10 @@ function holdsOnWork(b: BlockedIssue): boolean {
   return b.external || b.moreBlockers || [b.blockers, b.unresolved, b.prStack, b.fileConflicts].some((x) => (x?.length ?? 0) > 0);
 }
 
-export function waitingOf(board: BoardState, flow: FlowView | null): WaitingView {
+export function waitingOf(board: BoardState, flow: FlowView | null, snoozed = 0): WaitingView {
   const c = board.capacity;
   const offers = c.waitingPersonLaunchOffers;
-  const person = c.waitingPersonOpenTickets + offers;
+  const person = Math.max(0, c.waitingPersonOpenTickets + offers - snoozed);
   const v = board.flow && flow?.enabled ? flow : null;
   if (!v) return { person, dep: null, slot: null, flowUnknown: board.flow };
   const w = v.waitingByCause;

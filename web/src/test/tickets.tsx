@@ -120,6 +120,8 @@ export async function mountPane(ui: ReactNode, state: BoardState, opts: { flow?:
     answerCard: vi.fn(async () => ({ ok: true })),
     discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
+    snoozeCard: vi.fn(async () => ({ ok: true })),
+    wakeCard: vi.fn(async () => ({ woke: true })),
     message: vi.fn(async () => ({ body: "" })),
     cardContext: vi.fn(async () => ({})),
     openLink: vi.fn(async () => ({ opened: true })),

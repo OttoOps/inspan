@@ -19,6 +19,7 @@ import type { JsonValue } from "./generated/serde_json/JsonValue";
 import type { HttpClient, RequestOptions } from "./http";
 
 export const OPEN_TIMEOUT_MS = 3000;
+export const SNOOZE_TIMEOUT_MS = 15_000;
 
 export type UsageWindow = "1h" | "24h" | "7d" | "all";
 
@@ -322,6 +323,8 @@ export interface BoardApi {
   answerCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   discussCard(card: PlacedCard, reply: CardReply): Promise<unknown>;
   dismissCard(card: PlacedCard): Promise<unknown>;
+  snoozeCard(card: PlacedCard, until: string, readyWhen: string | null): Promise<unknown>;
+  wakeCard(card: PlacedCard): Promise<{ woke?: boolean }>;
   message(handle: string, options?: RequestOptions): Promise<CardMessage>;
   cardContext(id: string, options?: RequestOptions): Promise<CardContext>;
   openLink(link: string): Promise<{ opened?: boolean }>;
@@ -355,7 +358,7 @@ export interface BoardApi {
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
-  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss") => `/api/cards/${encodeURIComponent(id)}/${action}`;
+  const cardPath = (id: string, action: "answer" | "discuss" | "dismiss" | "snooze" | "wake") => `/api/cards/${encodeURIComponent(id)}/${action}`;
   const contextPath = (id: string) => `/api/contexts/${encodeURIComponent(id)}`;
   return {
     state: (options) => http.get<BoardState>("/api/state", options),
@@ -379,6 +382,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     discussCard: (card, reply) =>
       http.request("POST", cardPath(card.id, "discuss"), { body: { text: reply.text, at: card.at, token: card.token } }),
     dismissCard: (card) => http.request("POST", cardPath(card.id, "dismiss"), { body: { at: card.at, token: card.token } }),
+    snoozeCard: (card, until, readyWhen) =>
+      http.request("POST", cardPath(card.id, "snooze"), { body: { until, ...(readyWhen ? { readyWhen } : {}), at: card.at, token: card.token }, signal: AbortSignal.timeout(SNOOZE_TIMEOUT_MS) }),
+    wakeCard: (card) => http.request<{ woke?: boolean }>("POST", cardPath(card.id, "wake"), { body: { at: card.at, token: card.token }, signal: AbortSignal.timeout(SNOOZE_TIMEOUT_MS) }),
     message: (handle, options) => http.get<CardMessage>(`/api/msg/${encodeURIComponent(handle)}`, options),
     cardContext: (id, options) => http.get<CardContext>(`/api/cards/${encodeURIComponent(id)}/context`, options),
     openLink: (link) => http.request("POST", "/api/open", { body: { link }, signal: AbortSignal.timeout(OPEN_TIMEOUT_MS) }),

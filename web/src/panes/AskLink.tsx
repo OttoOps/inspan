@@ -8,7 +8,7 @@ import { PaneNavHostContext, useRevealPane, type RevealPane } from "../layout/na
 import { BACK_MARK } from "../shell/backStep";
 import { focusFirst, rowIn } from "./focusBack";
 import { FAIL_KINDS } from "./needs";
-import { showAllFor } from "./NeedsYou";
+import { showAllFor, snoozedHeadFor } from "./NeedsYou";
 import "./askLink.css";
 
 const JUMP_FRAMES = 30;
@@ -116,7 +116,7 @@ export function useAskJump(say?: (text: string) => void): (card: PlacedCard, fro
         } else if (left-- > 0) {
           const more = [...document.querySelectorAll<HTMLElement>('[data-pane="needs"] [data-reveal]')].find((x) => x.dataset.reveal === card.id);
           const needs = document.querySelector('[data-pane="needs"]');
-          (more ?? needs?.querySelector<HTMLElement>(".nc-new") ?? (needs ? showAllFor(needs, cardKey(card)) : null))?.click();
+          (more ?? (needs ? snoozedHeadFor(needs, key) : null) ?? needs?.querySelector<HTMLElement>(".nc-new") ?? (needs ? showAllFor(needs, key) : null))?.click();
           requestAnimationFrame(seek);
         } else say?.(`${card.id} is no longer waiting in Needs you.`);
       };

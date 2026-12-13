@@ -765,6 +765,16 @@ describe("shell parity with the full board", () => {
     expect(document.title).toBe("Inspan");
   });
 
+  it("leaves snoozed cards out of the page title", async () => {
+    const { sources } = renderApp();
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    await act(async () => sources.last().emit("state", boardState({ cards: [card(), card({ id: "c2", snoozedUntil: later })] })));
+    expect(document.title).toBe("(1) Inspan");
+    expect(screen.getByRole("tab", { name: "Dispatch, 1 waiting on you" })).toBeInTheDocument();
+    await act(async () => sources.last().emit("state", boardState({ rev: 2, cards: [card(), card({ id: "c2" })] })));
+    expect(document.title).toBe("(2) Inspan");
+  });
+
   it("alerts and marks the view busy while the board is offline", async () => {
     const { sources } = renderApp();
     await act(async () => sources.last().emit("state", boardState()));

@@ -31,6 +31,7 @@ import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
+import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
 import { DictBox, MicButton, useDictSlot, useDictSlots, useOptionalDictation, useOptionalDictSnapshot } from "../voice/Voice";
 
 export const REPLY_SLOT = "reply:";
@@ -608,6 +609,19 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     if (failed && !held) setEditFor(failed);
   }, [failed, held]);
   const earlier = store.keptDrafts().find((d) => d.id === card.id && d.key !== key);
+  const [snoozing, setSnoozing] = useState(false);
+  const [snoozeErr, setSnoozeErr] = useState("");
+  const snoozeSending = useBoard((s) => s.snoozeBusy.includes(key));
+  const snoozeAt = useRef<HTMLInputElement>(null);
+  const snoozeWhy = useRef<HTMLInputElement>(null);
+  const holdFor = useRef(onMenu);
+  holdFor.current = onMenu;
+  useEffect(() => {
+    if (!snoozing) return;
+    holdFor.current(true);
+    snoozeAt.current?.focus();
+    return () => holdFor.current(false);
+  }, [snoozing]);
 
   const setDraft = (value: string, mode: BoxMode = box ?? "reply") => {
     setDraftText(value);
@@ -689,6 +703,50 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
   };
   const openReply = () => openBox("reply");
   const openDiscuss = () => openBox("discuss");
+
+  const snooze = async (until: number, readyWhen = "") => {
+    const ok = await store.snoozeCard(card, until, readyWhen);
+    if (ok) announce(`Snoozed ${who}. It wakes ${wakeText(until, Date.now())}.`);
+    return ok;
+  };
+  const openSnooze = () => {
+    if (blocked) return;
+    setSnoozeErr("");
+    setSnoozing(true);
+  };
+  const closeSnooze = () => {
+    if (snoozeSending) return;
+    setSnoozing(false);
+    setSnoozeErr("");
+    root.current?.querySelector<HTMLElement>(".nc-dots")?.focus();
+  };
+  const submitSnooze = (e: FormEvent) => {
+    e.preventDefault();
+    if (blocked || snoozeSending) return;
+    const until = fromLocalInput(snoozeAt.current?.value ?? "");
+    const note = snoozeWhy.current?.value ?? "";
+    let bad = "";
+    let field = snoozeAt;
+    if (until === null) bad = "Pick a date and time that exists on your clock.";
+    else if (until <= Date.now()) bad = "Pick a time later than now.";
+    else if (tooLong(note)) {
+      bad = `Keep the note to ${READY_WHEN_MAX} characters.`;
+      field = snoozeWhy;
+    }
+    if (bad || until === null) {
+      setSnoozeErr(bad);
+      field.current?.focus();
+      return;
+    }
+    setSnoozeErr("");
+    void snooze(until, note).then((ok) => {
+      if (!ok) return setSnoozeErr("The board did not snooze it. Change the time or try again.");
+      const form = root.current?.querySelector(".nc-snooze");
+      const inside = !!form && form.contains(document.activeElement);
+      setSnoozing(false);
+      if (inside) root.current?.querySelector<HTMLElement>(".nc-dots")?.focus();
+    });
+  };
 
   const later = useRef<BoxMode | null>(null);
   const send_ = (mode: BoxMode = box ?? "reply") => {
@@ -835,6 +893,8 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
     ...(card.ticket ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
     ...(canDiscuss ? [{ key: "discuss", label: "Discuss this card", icon: "discuss" as const, aria: `Discuss ${name}`, disabled: stale, onSelect: openDiscuss }] : []),
+    ...snoozePresets(now).map((p): MenuItem => ({ key: p.key, label: p.label, icon: "snooze", aria: `${p.label}, ${name}`, disabled: blocked || snoozeSending, onSelect: () => void snooze(p.until(Date.now())) })),
+    { key: "snooze:custom", label: "Snooze until…", icon: "snooze", aria: `Snooze ${name} until a time you pick`, disabled: blocked || snoozeSending, onSelect: openSnooze },
     ...(dismissable(card) ? [{ key: "dismiss", label: "Dismiss", icon: "dismiss" as const, aria: `Dismiss ${name}`, disabled: blocked, onSelect: () => start("dismiss", "") }] : []),
   ];
 
@@ -1046,6 +1106,41 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
             {asking ? "Ask" : "Send"}
           </button>
           {dict ? <DictBox slot={slot} onFocusField={() => input.current?.focus()} /> : null}
+        </form>
+      ) : null}
+      {snoozing && !stale ? (
+        <form
+          className="nc-snooze"
+          aria-label={`Snooze ${name}`}
+          onSubmit={submitSnooze}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            e.stopPropagation();
+            closeSnooze();
+          }}
+        >
+          <label className="nc-snooze-field">
+            <span>Wake at</span>
+            <input ref={snoozeAt} type="datetime-local" required defaultValue={localInput(tomorrowAt(Date.now()))} aria-invalid={snoozeErr ? "true" : undefined} />
+          </label>
+          <label className="nc-snooze-field nc-snooze-why">
+            <span>Ready when (optional)</span>
+            <input ref={snoozeWhy} type="text" autoComplete="off" placeholder="What it waits for" />
+          </label>
+          <span className="nc-snooze-btns">
+            <button type="submit" className="nc-btn" aria-label={`Snooze ${name} until that time`} aria-disabled={blocked || snoozeSending ? "true" : undefined}>
+              Snooze
+            </button>
+            <button type="button" className="nc-btn nc-quiet" aria-label={`Cancel snoozing ${name}`} aria-disabled={snoozeSending ? "true" : undefined} onClick={closeSnooze}>
+              Cancel
+            </button>
+          </span>
+          {snoozeErr ? (
+            <p className="nc-err" role="alert">
+              {snoozeErr}
+            </p>
+          ) : null}
         </form>
       ) : null}
       {failed && !parked ? (
@@ -1266,6 +1361,106 @@ function KeptDraftLine({ draft, announce, onDrop }: { draft: KeptDraft; announce
   );
 }
 
+export function snoozedHeadFor(root: ParentNode, key: string): HTMLElement | null {
+  const group = root.querySelector<HTMLElement>(".nc-snoozed");
+  if (!group || !(JSON.parse(group.dataset.keys ?? "[]") as string[]).includes(key)) return null;
+  return group.querySelector<HTMLElement>('.nc-snz-head[aria-expanded="false"]');
+}
+
+function SnoozedGroup({ cards, now, announce, onBack }: { cards: readonly PlacedCard[]; now: number; announce: Announce; onBack: (key: string) => boolean }) {
+  const store = useBoardStore();
+  const tree = useBoard((s) => s.board?.tree);
+  const [open, setOpen] = useState(false);
+  const [waking, setWaking] = useState<ReadonlySet<string>>(new Set());
+  const [stuck, setStuck] = useState<ReadonlySet<string>>(new Set());
+  const section = useRef<HTMLElement>(null);
+  const stayIn = useRef<HTMLElement | null>(null);
+  const head = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const id = useId();
+  const keys = cards.map(cardKey);
+  const sig = keys.join("\n");
+  const listed = useRef<string[]>([]);
+  const had = useRef<string | null>(null);
+  stayIn.current = section.current?.closest<HTMLElement>(".nc-pane") ?? stayIn.current;
+  const active = document.activeElement;
+  had.current = active && section.current?.contains(active) ? (active.closest<HTMLElement>(".nc-snz")?.dataset.key ?? "") : null;
+  useLayoutEffect(() => {
+    const before = listed.current;
+    listed.current = keys;
+    setStuck((was) => ([...was].every((k) => keys.includes(k)) ? was : new Set([...was].filter((k) => keys.includes(k)))));
+    const f = had.current;
+    const now = document.activeElement;
+    if (f === null || (now && now !== document.body && now.isConnected)) return;
+    const gone = before.filter((k) => !keys.includes(k));
+    const back = f && gone.includes(f) ? f : gone[0];
+    if (back && onBack(back)) return;
+    const stay = list.current?.querySelector<HTMLElement>(".nc-snz") ?? head.current;
+    if (stay) return stay.focus({ preventScroll: true });
+    stayIn.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus({ preventScroll: true });
+  }, [sig]);
+  useEffect(() => {
+    if (!cards.length) setOpen(false);
+  }, [cards.length]);
+  if (!cards.length) return null;
+  const wake = (card: PlacedCard) => {
+    const key = cardKey(card);
+    if (waking.has(key)) return;
+    setWaking((was) => new Set(was).add(key));
+    setStuck((was) => new Set([...was].filter((k) => k !== key)));
+    const who = card.label ?? card.id;
+    void store.wakeCard(card).then((r) => {
+      setWaking((was) => new Set([...was].filter((k) => k !== key)));
+      if (r === "woke") announce(`Woke ${who}. It is back in Needs you.`);
+      else if (r === "awake") announce(`${who} was already awake. It comes back with the next board update.`);
+      else if (listed.current.includes(key)) setStuck((was) => new Set(was).add(key));
+    });
+  };
+  return (
+    <section ref={section} className="nc-snoozed" aria-label="Snoozed cards" data-keys={JSON.stringify(keys)}>
+      <button ref={head} type="button" className="nc-btn nc-quiet nc-snz-head" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen((o) => !o)}>
+        <Icon name={open ? "collapse" : "expand"} small />
+        Snoozed <span className="num">({cards.length})</span>
+      </button>
+      {open ? (
+        <ul ref={list} id={id} className="nc-snz-list" aria-label="Snoozed">
+          {cards.map((card) => {
+            const key = cardKey(card);
+            const name = cardName(card);
+            const parsed = parseAsk(card, true);
+            const t = tileText(card, parsed, tree ? ticketTitle(ticketOf(card, tree)) : "");
+            const ask = (isMergeGate(card) ? parsed.ask : "") || (t.heading ? t.rest : t.lead === card.id ? "" : t.lead) || parsed.ask;
+            const until = wakeAt(card);
+            return (
+              <li key={key} className="nc-snz" tabIndex={-1} data-card={card.id} data-key={key}>
+                <span className="nc-snz-what">
+                  <span className="nc-snz-key">{card.label ?? card.id}</span>
+                  {t.heading ? <span className="nc-snz-title">{untok(t.heading)}</span> : null}
+                </span>
+                {ask ? <span className="nc-snz-ask">{untok(ask)}</span> : null}
+                {card.readyWhen ? <span className="nc-snz-ready">Ready when: {card.readyWhen}</span> : null}
+                {until !== null ? (
+                  <span className="nc-snz-at num" title={new Date(until).toLocaleString()}>
+                    Wakes {wakeText(until, Math.max(now, Date.now()))}
+                  </span>
+                ) : null}
+                <button type="button" className="nc-btn nc-snz-wake" aria-label={`Wake ${name} now`} aria-disabled={waking.has(key) ? "true" : undefined} onClick={() => wake(card)}>
+                  Wake now
+                </button>
+                {stuck.has(key) ? (
+                  <p className="nc-err nc-snz-err" role="alert">
+                    The board did not wake it. Try again.
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 export function NeedsYou() {
   const board = useBoard((s) => s.board);
   const flow = useBoard((s) => s.flow.data);
@@ -1280,7 +1475,8 @@ export function NeedsYou() {
   const open = useOpenFull();
   const openFull = useCallback((card: PlacedCard, from: HTMLElement) => open(cardKey(card), from), [open]);
 
-  const cards = board?.cards;
+  const split = useSnoozeSplit();
+  const cards = split.awake;
   const tree = board?.tree;
   const flowOn = board?.flow === true;
   const fx = useMemo(() => new FlowIndex(flowOn ? flow : null), [flow, flowOn]);
@@ -1288,6 +1484,8 @@ export function NeedsYou() {
   const causes = board?.causes;
   const all = useMemo(() => (cards && tree ? keepCausesTogether(sortCards(cards, fx, tree), causes) : []), [cards, tree, fx, causes]);
   const sorted = useMemo(() => all.filter(filter.card), [all, filter]);
+  const snoozed = useMemo(() => split.snoozed.filter(filter.card), [split.snoozed, filter]);
+  const snoozedIds = new Set(split.snoozed.map(cardKey));
   const dictSnap = useOptionalDictSnapshot();
   const seen = useRef(new Map<string, { card: PlacedCard; at: number }>());
   const holding = useMemo(() => new Set([dictSnap.session?.slot, ...Object.keys(dictSnap.notes)].filter((x): x is string => !!x?.startsWith(REPLY_SLOT)).map((x) => x.slice(REPLY_SLOT.length))), [dictSnap]);
@@ -1373,6 +1571,7 @@ export function NeedsYou() {
   const shifted = useRef(0);
   const fullIds = useRef(new Set<number>());
   const bnKept = useRef<{ cardId: string; text: string; target: InspectTarget } | null>(null);
+  const snoozedLast = useRef<ReadonlySet<string>>(new Set());
   if (sig.current !== filter.sig) {
     sig.current = filter.sig;
     prior.current = null;
@@ -1404,9 +1603,11 @@ export function NeedsYou() {
     const was = new Set(prior.current);
     const ids = new Set(prior.current.map((k) => last.current.get(k)?.id));
     const swaps = new Map<string, typeof shown>();
+    const returning: typeof shown = [];
     for (const x of shown) {
       if (was.has(cardKey(x.card))) continue;
       if (ids.has(x.card.id)) swaps.set(x.card.id, [...(swaps.get(x.card.id) ?? []), x]);
+      else if (!x.stale && snoozedLast.current.has(cardKey(x.card))) returning.push(x);
       else if (!x.stale) arrivals.push(x.card);
     }
     const lis = new Map(itemsOf(hold.list.el()).map((li) => [li.dataset.key, li]));
@@ -1434,12 +1635,14 @@ export function NeedsYou() {
       }
       const li = lis.get(k);
       if (li && li.dataset.gone === undefined) sizes.current.set(k, li.getBoundingClientRect().height);
-      const text = swap.length ? `${old.id} changed` : all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : `${old.id} resolved`;
+      const text = swap.length ? `${old.id} changed` : all.some((c) => cardKey(c) === k) ? `${old.id} hidden by the filter` : snoozedIds.has(k) ? `${old.id} snoozed` : `${old.id} resolved`;
       slots.push({ key: k, gone: text, id: old.id, changed: swap.length > 0 });
       changes += swap.length;
     }
+    for (const x of returning) slots.push({ key: cardKey(x.card), ...x });
     for (const n of fullIds.current) if (!fails.some((f) => f.id === n)) fullIds.current.delete(n);
   }
+  snoozedLast.current = snoozedIds;
   const opening = slots.filter((x) => "card" in x && baselineAsks(x.card.token, x.card.asked ?? [])).length > 0;
   if (opening && !firsts.current) firsts.current = boxesOf(hold.list.el());
   const keyed = new Set(slots.map((x) => x.key));
@@ -1491,6 +1694,12 @@ export function NeedsYou() {
   useEffect(() => {
     if (heldSay) announce(heldSay);
   }, [heldSay, announce]);
+  const backTo = (key: string) => {
+    if (!slots.some((x) => "card" in x && x.key === key)) return false;
+    land.current = { key };
+    bump();
+    return true;
+  };
   const request = (to: "card" | number) => {
     prior.current = null;
     asked.current = true;
@@ -1547,7 +1756,11 @@ export function NeedsYou() {
     land.current = null;
     if (typeof to === "object") {
       const card = [...itemsOf(hold.list.el())].find((li) => li.dataset.key === to.key)?.querySelector<HTMLElement>("article.nc");
-      if (card) focusStop(card);
+      if (card) return focusStop(card);
+      const all = pane.current ? showAllFor(pane.current, to.key) : null;
+      if (!all) return;
+      all.click();
+      land.current = to;
       return;
     }
     if (to === "card") {
@@ -1772,6 +1985,7 @@ export function NeedsYou() {
           </button>
         ) : null}
         {!slots.length && !all.length && filter.on ? <p className="pane-note nc-none">No cards match the filter.</p> : null}
+        <SnoozedGroup cards={snoozed} now={now} announce={announce} onBack={backTo} />
         {kept.length ? (
           <ul className="nc-kept-list" aria-label="Kept drafts">
             {kept.map((d) => (
@@ -1793,7 +2007,7 @@ export function useNeedsYouHold(): boolean {
 }
 
 export function useNeedsYouSummary(): PaneSummary {
-  const all = useBoard((s) => s.board?.cards);
+  const all = useSnoozeSplit().awake;
   const refused = useBoard((s) => s.notices.filter((n) => n.tone === "fail").length);
   const filter = useBoardFilter();
   return useMemo(() => {

@@ -110,6 +110,8 @@ async function mount(state: BoardState, opts: { flow?: FlowView; loopback?: bool
     answerCard: vi.fn(async () => ({ ok: true })),
     discussCard: vi.fn(async () => ({ ok: true, asked: true })),
     dismissCard: vi.fn(async () => ({ ok: true })),
+    snoozeCard: vi.fn(async () => ({ ok: true })),
+    wakeCard: vi.fn(async () => ({ woke: true })),
     message: vi.fn(async () => ({ body: "Full body of the ask.\nSecond line.", from: "worker-1" })),
     cardContext: vi.fn(async () => ({ thread: "worker-1", message: "The thread said this last." })),
     openLink: vi.fn(async () => ({ opened: true })),
@@ -586,12 +588,12 @@ describe("Needs you pane", () => {
     await user.click(more);
     expect(more).toHaveAttribute("aria-expanded", "true");
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card", "Dismiss"]);
+    expect(items.map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card", "Snooze 1 hour", "Snooze 4 hours", "Snooze until tomorrow 09:00", "Snooze until…", "Dismiss"]);
     expect(items[0]).toHaveFocus();
     await user.keyboard("{ArrowDown}");
     expect(items[1]).toHaveFocus();
     await user.keyboard("{ArrowUp}{ArrowUp}");
-    expect(items[4]).toHaveFocus();
+    expect(items[8]).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(more).toHaveFocus();
@@ -3112,7 +3114,7 @@ describe("Needs you pane", () => {
       expect(within(c).queryByRole("button", { name: /^Dismiss, reply/ })).toBeNull();
       noCode(c);
       await user.click(within(c).getByRole("button", { name: "More for c1 widgets#12" }));
-      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card"]);
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Full message", "Open the thread", "Reply in your own words", "Discuss this card", "Snooze 1 hour", "Snooze 4 hours", "Snooze until tomorrow 09:00", "Snooze until…"]);
       await user.keyboard("{Escape}");
       await tick(31 * 60_000);
       expect(within(c).getByText("Idle 1h 1m · 2 nudges unanswered")).toBeInTheDocument();

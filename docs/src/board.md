@@ -235,7 +235,7 @@ Each Collapse button reports its state with `aria-expanded`.
   setting, that opens [the full message](#the-full-message). A card with
   a ticket adds a speech bubble, **Reply in your own words**, and two bubbles, **Discuss this
   card**. The card's More menu and its [menu](#context-menus) have the same
-  two items. A flow card and a pool's `move`/`wait` card, which `/api/state`
+  two items. The More menu also [snoozes the card](#snoozing-a-card). A flow card and a pool's `move`/`wait` card, which `/api/state`
   marks `moveOffer`, have no Discuss.
   The card holding the flow's top bottleneck adds a red **Top bottleneck**
   badge at the right end of that icon row, so it keeps the same height as
@@ -3396,6 +3396,16 @@ the gate and nudge count it had before the snooze. `POST /api/cards/{id}/wake` w
 wakes a card early. Answering or dismissing a snoozed card resolves it as usual, and a
 revived card comes back awake. The snooze is stored with the card, so it
 survives a board reload and a restart.
+
+On the board, a card's `⋯` More menu offers **Snooze 1 hour**, **Snooze 4
+hours**, **Snooze until tomorrow** at 09:00 local time, and **Snooze
+until…**, which opens a form under the card for a wake time and an optional
+**Ready when** note. A snoozed card leaves the Needs you list. It no longer
+counts toward the Needs you count, the page title, or browser notifications.
+It waits in a collapsed **Snoozed (N)** group under the list. Each row there
+shows the card's ticket, its ask, its ready-when note and when it wakes, with
+a **Wake now** button. At its wake time the card returns to Needs you on its
+own, even before the next board update.
 
 ## Remote access
 

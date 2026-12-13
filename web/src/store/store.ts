@@ -112,6 +112,7 @@ export interface BoardStoreState {
   readonly sends: readonly CardSend[];
   readonly notices: readonly Notice[];
   readonly issueBusy: readonly string[];
+  readonly snoozeBusy: readonly string[];
   readonly flowBusy: boolean;
   readonly flowEdits: number;
 }
@@ -153,6 +154,7 @@ export function initialState(): BoardStoreState {
     sends: [],
     notices: [],
     issueBusy: [],
+    snoozeBusy: [],
     flowBusy: false,
     flowEdits: 0,
   };
@@ -246,6 +248,8 @@ export interface BoardStore {
   answerCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   discussCard(card: PlacedCard, text: string): Promise<UndoOutcome> | null;
   dismissCard(card: PlacedCard): Promise<UndoOutcome> | null;
+  snoozeCard(card: PlacedCard, until: number, readyWhen?: string): Promise<boolean>;
+  wakeCard(card: PlacedCard): Promise<"woke" | "awake" | null>;
   undo(key: string): boolean;
   dismissNotice(id: number): void;
   holdNotice(id: number, held: boolean): void;
@@ -844,6 +848,17 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     }
   }
 
+  async function cardCall(card: PlacedCard, what: string, call: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await read(call);
+      return true;
+    } catch (error) {
+      const why = isApiError(error) ? error.message : String(error);
+      notify("fail", `${card.id}: could not ${what} it: ${why.replace(/\.+$/, "")}.`);
+      return false;
+    }
+  }
+
   async function owner<T>(fetcher: () => Promise<T>): Promise<T> {
     try {
       return await fetcher();
@@ -965,6 +980,21 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
     answerCard: (card, text) => sendLater(card, "answer", text, () => options.api.answerCard(card, { text })),
     discussCard: (card, text) => sendLater(card, "discuss", text, () => options.api.discussCard(card, { text })),
     dismissCard: (card) => sendLater(card, "dismiss", "", () => options.api.dismissCard(card)),
+    async snoozeCard(card, until, readyWhen) {
+      const key = cardKey(card);
+      if (state.snoozeBusy.includes(key)) return false;
+      set({ snoozeBusy: [...state.snoozeBusy, key] });
+      try {
+        return await cardCall(card, "snooze", () => options.api.snoozeCard(card, new Date(until).toISOString(), readyWhen?.trim() || null));
+      } finally {
+        set({ snoozeBusy: state.snoozeBusy.filter((k) => k !== key) });
+      }
+    },
+    async wakeCard(card) {
+      let woke = true;
+      const ok = await cardCall(card, "wake", async () => (woke = (await options.api.wakeCard(card))?.woke !== false));
+      return ok ? (woke ? "woke" : "awake") : null;
+    },
     undo: (key) => undo.cancel(key),
     dismissNotice: dropNotice,
     holdNotice(id, held) {

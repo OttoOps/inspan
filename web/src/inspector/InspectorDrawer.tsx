@@ -12,6 +12,7 @@ import { markOf, pendingActs, stateWord, WORDS } from "../panes/issues";
 import { Mark, type MarkState } from "../panes/Mark";
 import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
+import { useSnoozeSplit } from "../panes/snooze";
 import { mdBlocks } from "../panes/markdown";
 import { actKey, coverOf, coversOf, DONE_WORD, newLabels } from "../panes/newIssues";
 import { CoverBadge } from "../panes/NewIssues";
@@ -989,8 +990,8 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   const now = useNow(AGE_TICK_MS);
   const view = useDispatch(now);
   const needs = useNeedsYouCount();
-  const cards = useBoard((s) => s.board?.cards);
-  const waiting = cards?.length ?? 0;
+  const awake = useSnoozeSplit().awake;
+  const waiting = awake?.length ?? 0;
   const uid = useId();
   const titleId = `${uid}-title`;
   const [said, setSaid] = useState("");
@@ -1192,7 +1193,7 @@ export function InspectorDrawer({ onGoToCard, docked = false, onLeave }: Inspect
   );
 
   const cardId = sub?.kind === "card" ? sub.key : sub?.kind === "ticket" ? sub.card : null;
-  const hidden = !!cardId && !!cards?.some((c) => c.id === cardId);
+  const hidden = !!cardId && !!awake?.some((c) => c.id === cardId);
   const queueText = waiting > 0 ? "No card in Needs you matches the filter." : "Nothing needs you right now.";
   const leave = onLeave ?? (() => close(true));
   const dismiss = docked

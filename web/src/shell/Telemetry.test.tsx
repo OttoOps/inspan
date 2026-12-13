@@ -129,6 +129,15 @@ describe("Telemetry strip", () => {
     expect(row("Waiting")).toHaveTextContent("1 on a person · flow waits unknown");
   });
 
+  it("leaves a snoozed card out of the cards waiting on a person", async () => {
+    const user = userEvent.setup();
+    const { emit } = renderStrip({ api: { flow: vi.fn(() => new Promise<never>(() => {})) } });
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    await emit({ flow: true, cards: [card({ snoozedUntil: later })], capacity: { ...capacity, waitingPersonOpenTickets: 1 } });
+    await user.click(slots());
+    expect(row("Waiting").querySelector("dd")).toHaveTextContent(/^0 on a person · flow waits unknown$/);
+  });
+
   it("treats a disabled flow snapshot as unknown once the board turns the flow on", async () => {
     const user = userEvent.setup();
     const { emit } = renderStrip({ flow: flowView({ enabled: false }) });
