@@ -618,6 +618,7 @@ export function IssuesInProgress() {
   const edge = useLiveEdge<HTMLDivElement>();
   const prior = useRef<Seen[] | null>(null);
   const wasOpen = useRef(new Map<string, boolean>());
+  const shownL = useRef<IssueLayout | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const known = useRef<Set<string> | null>(null);
   const arriving = useRef(new Map<string, number>());
@@ -639,36 +640,19 @@ export function IssuesInProgress() {
   let held: string[] = [];
   let still = false;
   const stands = new Map<string, Stand[]>();
-  if (fresh && view && prior.current && !edge.live && !focusLeft) {
+  if (fresh && view && prior.current && shownL.current && !edge.live && !focusLeft) {
     const was = new Set(prior.current.map((x) => x.key));
     const hold = new Set(freshSeen.filter((x) => !was.has(x.key)).map((x) => x.key));
     held = [...hold];
-    const keep = (r: IssueRow) => !hold.has(r.key);
-    const rank = new Map<string, number>();
-    for (const p of prior.current) if (!rank.has(p.gid)) rank.set(p.gid, rank.size);
-    const placed = (g: IssueGroup) => rank.get(g.id) ?? rank.size;
-    const idx = new Map(prior.current.map((p, i) => [p.key, i]));
-    const pos = (r: IssueRow) => idx.get(r.key) ?? Number.MAX_SAFE_INTEGER;
-    const steady = (items: IssueItem[]) => {
-      const units: IssueItem[][] = [];
-      for (const x of items) {
-        const unit = units.at(-1);
-        if (x.r && x.r.rel === "nested" && unit?.[0]?.sub) unit.push(x);
-        else units.push([x]);
-      }
-      const first = (u: IssueItem[]) => Math.min(...u.map((x) => (x.r ? pos(x.r) : Number.MAX_SAFE_INTEGER)));
-      return units
-        .map((u) => (u[0]?.sub ? [u[0], ...u.slice(1).sort((a, b) => pos(a.r!) - pos(b.r!))] : u))
-        .sort((a, b) => first(a) - first(b))
-        .flat();
-    };
-    const groups = (
-      hold.size
-        ? fresh.groups.map((g) => ({ ...g, items: g.items.filter((x) => !x.r || keep(x.r)), rows: g.rows.filter(keep), quiet: g.quiet.filter(keep) })).filter((g) => g.rows.length)
-        : fresh.groups
-    )
-      .map((g) => ({ ...g, items: steady(g.items), quiet: [...g.quiet].sort((a, b) => pos(a) - pos(b)) }))
-      .sort((a, b) => placed(a) - placed(b));
+    const byKey = new Map(fresh.groups.flatMap((g) => g.items.flatMap((x) => (x.r ? [[x.r.key, x.r] as const] : []))));
+    const fg = new Map(fresh.groups.map((g) => [g.id, g]));
+    const groups = (shownL.current?.groups ?? []).flatMap((pg) => {
+      const items = pg.items.flatMap((x): IssueItem[] => (x.sub ? [x] : byKey.has(x.r.key) ? [{ r: byKey.get(x.r.key)! }] : []));
+      const rows = items.flatMap((x) => (x.r ? [x.r] : []));
+      if (!rows.length) return [];
+      const quiet = pg.quiet.flatMap((r) => byKey.get(r.key) ?? []);
+      return [{ ...(fg.get(pg.id) ?? pg), items, rows, quiet }];
+    });
     for (const p of prior.current) {
       if (freshKeys.has(p.key)) {
         gone.current.delete(p.key);
@@ -684,6 +668,7 @@ export function IssuesInProgress() {
     L = { ...fresh, groups };
     still = true;
   } else gone.current.clear();
+  shownL.current = L;
   if (L) {
     const shown = seenOf(L);
     prior.current = [...shown, ...[...stands.values()].flat()];

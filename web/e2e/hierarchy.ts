@@ -210,19 +210,40 @@ export async function colorOnlyAlarms(page: Page): Promise<Paint[]> {
       }
       return true;
     };
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const alpha = (c: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "#000";
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3]! / 255;
+    };
+    const drawn = (ico: Element | null) =>
+      !!ico &&
+      seen(ico) &&
+      [...ico.querySelectorAll("path, circle, rect, line, polyline, polygon, ellipse")].some((g) => {
+        for (let n: Element | null = g; n && n !== ico; n = n.parentElement) {
+          const s = getComputedStyle(n);
+          if (s.visibility === "hidden" || s.display === "none" || Number(s.opacity) < 0.1) return false;
+        }
+        const s = getComputedStyle(g);
+        const stroke = s.stroke !== "none" && parseFloat(s.strokeWidth) > 0 && Number(s.strokeOpacity) * alpha(s.stroke) >= 0.1;
+        const fill = s.fill !== "none" && Number(s.fillOpacity) * alpha(s.fill) >= 0.1;
+        return stroke || fill;
+      });
     const out: { where: string; text: string; what: string }[] = [];
     for (const row of document.querySelectorAll(":is([data-pane] .pane-body) :is(.ix-row, .ix-hd, .pr-row, .pr-hd, .ini-inv-row, tr[data-init])")) {
       if (!seen(row)) continue;
       const tinted = [...row.querySelectorAll("*")].filter((el) => seen(el) && alarm.has(getComputedStyle(el).color));
       if (!tinted.length) continue;
       const marks = [...row.querySelectorAll(".mark:is(.s-fail, .s-alert, .s-pause)")];
-      const shape = marks.some((m) => { const ico = m.querySelector(".mark-ico"); return !!ico && seen(ico); });
+      const shape = marks.some((m) => drawn(m.querySelector(".mark-ico")));
       const word = marks.some((m) => { const w = m.querySelector(".mark-w"); return !!w && seen(w) && (w.textContent ?? "").trim().length > 1; });
       const half = marks.filter((m) => {
         if (!m.matches(".spill") || !seen(m)) return false;
         const ico = m.querySelector(".mark-ico");
         const w = m.querySelector(".mark-w");
-        return !(ico && seen(ico) && w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? ""));
+        return !(drawn(ico) && w && seen(w) && /\p{L}{2}/u.test(w.textContent ?? ""));
       });
       if (shape && word && !half.length) continue;
       const what = [shape ? "" : "no shape", word ? "" : "no word", half.length ? "a pill without its shape and word" : ""];

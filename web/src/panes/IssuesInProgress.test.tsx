@@ -155,6 +155,30 @@ describe("Issues in progress pane", () => {
     expect(rowKeys(group(EPIC)).indexOf("th-31")).toBeLessThan(rowKeys(group(EPIC)).indexOf("th-21"));
   });
 
+  it("keeps rows under their sub-epic while focus rests on a row and a ticket moves to another sub-epic", async () => {
+    const tree = (moved: boolean) => [
+      ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+      ticket(50, { parentIssue: "acme/widgets#100", title: "Sub epic 50" }),
+      ticket(60, { parentIssue: "acme/widgets#100", title: "Sub epic 60" }),
+      ticket(21, { parentIssue: moved ? "acme/widgets#60" : "acme/widgets#50", status: "running" }),
+      ticket(22, { parentIssue: "acme/widgets#50", status: "running" }),
+      ticket(31, { parentIssue: "acme/widgets#60", status: "running" }),
+    ];
+    const ask = card({ id: "c21", ticket: "th-21", label: "widgets#21" });
+    const { emit } = await mount({ tree: tree(false), cards: [ask] });
+    const subs = () => [...group(EPIC).querySelectorAll(".ix-sub b")].map((b) => b.textContent);
+    const was = rowKeys(group(EPIC));
+    const wasSubs = subs();
+    const target = screen.getByRole("button", { name: "Inspect widgets#22: Ticket 22" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree(true), cards: [ask] }));
+    expect(rowKeys(group(EPIC))).toEqual(was);
+    expect(subs()).toEqual(wasSubs);
+    expect(target).toHaveFocus();
+    act(() => target.blur());
+    expect(rowKeys(group(EPIC))).not.toEqual(was);
+  });
+
   it("folds healthy groups on Fold healthy while the pointer rests in the list", async () => {
     const { user } = await mount({ tree: epicTree(), cards: [blocker] });
     await user.click(screen.getByRole("button", { name: "Expand every group in Issues in progress" }));
