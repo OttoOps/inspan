@@ -468,9 +468,7 @@ test.describe("phone", () => {
     test(`reaches every Dispatch section in one tap at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page, phoneBoard());
-      await firstTile(page).waitFor();
-      const geo = await page.evaluate(() => [...document.querySelectorAll("header.top, header.top > *, .views > *, .tele, .tele > *, .tele .t-group > *, .tele .fb-ctls > *, .phone-bar, .phone-bar > *, .phone-pane, .pane-body, .nc-pane, .nc-hold, .nc-strip, .nc-list")].map((e) => { const b = e.getBoundingClientRect(); return `${e.tagName}.${e.className} ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.width)}x${Math.round(b.height)} ${getComputedStyle(e).fontFamily.slice(0, 30)}`; }).join("\n"));
-      expect((await box(firstTile(page))).y, geo).toBeLessThan(200);
+      expect((await box(firstTile(page))).y).toBeLessThan(200);
       await answersInView(page, firstTile(page));
       await tabsFit(page);
       await noSideScroll(page);
