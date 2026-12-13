@@ -163,7 +163,10 @@ export function RouteIndicator({ routing }: { routing: Routing }) {
             {note ? <span className="route-note">{` · ${note}`}</span> : null}
           </span>
         ) : (
-          <span className="route-label">routing unknown</span>
+          <span className="rm">
+            <span className="rdot" data-status="unknown" aria-hidden="true" />
+            <span className="route-label">routing unknown</span>
+          </span>
         )}
         <Icon name="chevron" small />
       </button>
