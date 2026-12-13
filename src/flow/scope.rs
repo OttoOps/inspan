@@ -248,6 +248,40 @@ impl Wf {
 
     pub(super) fn repo_read_keep(&self, repo: &str, full: &str, reads: &[Read], prs: &RepoPrs) {
         let entry = RepoRead { at: self.clock.now(), full: full.to_string(), reads: reads.to_vec(), prs: prs.clone() };
-        self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.to_ascii_lowercase(), entry);
+        keep_repo_read(&mut self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()), repo, entry);
+    }
+}
+
+fn keep_repo_read(cache: &mut HashMap<String, RepoRead>, repo: &str, entry: RepoRead) {
+    let now = entry.at;
+    cache.retain(|_, r| {
+        let age = now.duration_since(r.at);
+        !age.is_negative() && age < REPO_READ_FRESH
+    });
+    cache.insert(repo.to_ascii_lowercase(), entry);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(secs: i64) -> RepoRead {
+        RepoRead {
+            at: Timestamp::from_second(1_800_000_000 + secs).unwrap(),
+            full: String::new(),
+            reads: Vec::new(),
+            prs: RepoPrs::default(),
+        }
+    }
+
+    #[test]
+    fn keeping_a_repo_read_drops_the_reads_that_expired() {
+        let mut cache = HashMap::new();
+        keep_repo_read(&mut cache, "Acme/Old", read(0));
+        keep_repo_read(&mut cache, "acme/recent", read(30));
+        keep_repo_read(&mut cache, "acme/new", read(REPO_READ_FRESH.as_secs()));
+        let mut kept: Vec<&str> = cache.keys().map(String::as_str).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, ["acme/new", "acme/recent"]);
     }
 }
