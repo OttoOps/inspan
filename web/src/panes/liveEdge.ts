@@ -159,7 +159,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   const [focus, setFocus] = useState(false);
   const [touchUntil, setTouchUntil] = useState(0);
   const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
-  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const [wake, bump] = useReducer((x: number) => x + 1, 0);
   const end = useRef(-Infinity);
 
   const inside = useCallback(
@@ -220,7 +220,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
     if (!held || until === Infinity) return;
     const t = window.setTimeout(bump, Math.max(0, until - Date.now()));
     return () => window.clearTimeout(t);
-  }, [held, until]);
+  }, [held, until, wake]);
 
   return {
     held,

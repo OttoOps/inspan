@@ -86,6 +86,16 @@ describe("usePaneHold", () => {
     expect(held()).toBe("false");
   });
 
+  it("releases the queue if the idle timer wakes just before the deadline", async () => {
+    const { rerender } = render(<Pane busy />);
+    rerender(<Pane />);
+    vi.setSystemTime(Date.now() - 1);
+    await wait(IDLE_MS);
+    expect(held()).toBe("true");
+    await wait(1);
+    expect(held()).toBe("false");
+  });
+
   it("keeps the hold while a done toast covers the pointer and lets go once the pointer moves off the pane", async () => {
     render(
       <>
