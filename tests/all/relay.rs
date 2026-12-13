@@ -565,7 +565,7 @@ async fn a_relayed_card_opens_only_its_worker_across_moves() {
 }
 
 #[tokio::test]
-async fn a_relayed_blocker_can_start_snoozed_and_a_fresh_blocker_replaces_it() {
+async fn a_relayed_blocker_can_start_snoozed_and_a_later_blocker_leaves_it_alone() {
     let h = H::new();
     board_ticket_with_worker(&h).await;
     let ask = json!({"kind": "blocker", "ask": "Launch now, or wait for telemetry?", "options": ["launch", "wait"],
@@ -584,20 +584,19 @@ async fn a_relayed_blocker_can_start_snoozed_and_a_fresh_blocker_replaces_it() {
     }
     assert!(to(&h, WORKER).is_empty() && to(&h, TICKET).is_empty());
 
-    let fresh = json!({"kind": "blocker", "ask": "Telemetry has 6 fetches: launch now?", "options": ["launch"],
-        "body": "share_worktrees logged 6 fetches."});
-    let r = h.wf(WORKER, "send", fresh).await;
+    let r = h.wf(WORKER, "send", json!({"kind": "blocker", "body": BLOCKED})).await;
     let open = open_cards(&h);
-    assert_eq!(open.len(), 1, "{open:?}");
-    assert!(open[0]["id"] == r["card"] && open[0]["id"] != first && open[0].get("snoozedUntil").is_none());
+    assert_eq!(open.len(), 2, "{open:?}");
+    let snoozed = open.iter().find(|c| c["id"] == first).unwrap();
+    assert_eq!(snoozed["snoozedUntil"], at(90));
+    assert!(open.iter().any(|c| c["id"] == r["card"] && c.get("snoozedUntil").is_none()));
+    assert!(h.tick(90).await.contains(&format!("woke snoozed card {}", first.as_str().unwrap())));
+    assert!(open_cards(&h).iter().all(|c| c.get("snoozedUntil").is_none()));
     assert_eq!(gate_of(&h, WORKER).as_deref(), Some("relay:blocker"));
-    let other = json!({"kind": "blocker", "body": BLOCKED});
-    h.wf(WORKER, "send", other).await;
-    assert_eq!(open_cards(&h).len(), 2, "an awake blocker stays when the thread asks something else");
 }
 
 #[tokio::test]
-async fn an_ask_with_ready_at_to_a_thread_parent_arrives_now_and_says_when() {
+async fn an_ask_with_ready_at_to_a_thread_parent_makes_no_card_and_says_when() {
     let h = H::new();
     h.wf(BOSS, "init", json!({"role": "overseer"})).await;
     h.wf(TICKET, "join", json!({"parent": BOSS, "label": "widgets#41", "role": "ticket"})).await;
@@ -619,6 +618,11 @@ async fn an_ask_with_ready_at_to_a_thread_parent_arrives_now_and_says_when() {
     let stored = h.wf(TICKET, "show", json!({"handle": handle})).await;
     assert!(stored["body"].as_str().unwrap().contains(&format!("Ready at: {}\nReady when: main is green", at(90))));
     assert!(open_cards(&h).is_empty());
+    let quiet = json!({"kind": "gate", "gate": "review", "body": REVIEW, "wake": false, "readyAt": at(150)});
+    let r = h.wf(WORKER, "send", quiet).await;
+    assert_eq!(r["delivery"], "noted");
+    let stored = h.wf(TICKET, "show", json!({"handle": r["handle"]})).await;
+    assert!(stored["body"].as_str().unwrap().ends_with(&format!("\n\nReady at: {}", at(150))), "{stored}");
     let gate = json!({"kind": "gate", "gate": "review", "body": REVIEW, "readyAt": at(120)});
     assert_eq!(h.wf(TICKET, "send", gate).await["delivery"], "sent");
     assert!(to(&h, BOSS).iter().any(|m| m.ends_with(&format!("\n\nReady at: {}", at(120)))), "{:?}", to(&h, BOSS));
