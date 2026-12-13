@@ -13,7 +13,7 @@ import { useBoardStore } from "../store/react";
 import type { TicketAction } from "../store/store";
 import { safeStorage } from "../theme/prefs";
 import { AskLink, askWord, useAskJump } from "./AskLink";
-import { AGE_TICK_MS, useNow } from "./hooks";
+import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
 import {
   canClose,
@@ -696,15 +696,10 @@ export function IssuesInProgress() {
   }
   const ghosts = L ? [...stands].filter(([gid]) => !L?.groups.some((g) => g.id === gid)) : [];
   const wake = Math.min(...[...stands.values()].flat().map((x) => x.until), ...arriving.current.values());
-  useEffect(() => {
-    if (wake === Infinity) return;
-    const t = window.setTimeout(() => {
-      const now = Date.now();
-      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
-      bump();
-    }, Math.max(0, wake - Date.now()));
-    return () => window.clearTimeout(t);
-  }, [wake]);
+  useDeadline(wake, (now) => {
+    for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
+    bump();
+  });
   const showHeld = () => {
     land.current = held[0] ?? null;
     prior.current = null;

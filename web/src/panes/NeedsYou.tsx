@@ -14,7 +14,7 @@ import { placeMenu, useMenuDismiss, useRowMenu, type MenuSpec } from "../shell/R
 import { useBoard, useBoardStore } from "../store/react";
 import type { CardSend, DraftMode, KeptDraft } from "../store/store";
 import { age, answerable, bottleneckOf, cardName, cardOptions, decisionOf, dismissable, optNo, escalationFacts, escalationHead, opensThread, FlowIndex, isFail, isMergeGate, keepCausesTogether, parseAsk, plain, refKey, replyable, safeUrl, shortRef, sortCards, ticketOf, ticketTitle, tileAsk, tileKey, tileKind, tilePr, pillTakes, sameCause, toneOf, type SameCause, type TilePr, untok, type Ask } from "./needs";
-import { AGE_TICK_MS, useNow } from "./hooks";
+import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { baselineAsks, flushAskFolds, foldKey, useAskFold } from "./askFold";
 import { splitLabel } from "./markdown";
 import { useOpenFull } from "./FullMessage";
@@ -1733,15 +1733,10 @@ export function NeedsYou() {
   for (const x of slots) if ("card" in x && known && !known.has(x.key)) arriving.current.set(x.key, at + flashMs());
   if (board && tree) seenKeys.current = new Set([...(known ?? []), ...slots.map((x) => x.key)]);
   const wake = Math.min(...arriving.current.values());
-  useEffect(() => {
-    if (wake === Infinity) return;
-    const t = window.setTimeout(() => {
-      const now = Date.now();
-      for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
-      bump();
-    }, Math.max(0, wake - Date.now()));
-    return () => window.clearTimeout(t);
-  }, [wake]);
+  useDeadline(wake, (now) => {
+    for (const [k, until] of arriving.current) if (until <= now) arriving.current.delete(k);
+    bump();
+  });
   const bnShown = held ? bnKept.current : bn;
   const full = fails.filter((n) => fullIds.current.has(n.id));
   const counted = fails.filter((n) => !fullIds.current.has(n.id));

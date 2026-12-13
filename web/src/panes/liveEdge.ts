@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from "react";
+import { useDeadline } from "./hooks";
 
 const EDGE = 2;
 
@@ -159,7 +160,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   const [focus, setFocus] = useState(false);
   const [touchUntil, setTouchUntil] = useState(0);
   const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
-  const [wake, bump] = useReducer((x: number) => x + 1, 0);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
   const end = useRef(-Infinity);
 
   const inside = useCallback(
@@ -216,11 +217,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   const until = Math.max(end.current, touchUntil) + IDLE_MS;
   const held = !hidden && now < until;
 
-  useEffect(() => {
-    if (!held || until === Infinity) return;
-    const t = window.setTimeout(bump, Math.max(0, until - Date.now()));
-    return () => window.clearTimeout(t);
-  }, [held, until, wake]);
+  useDeadline(held ? until : Infinity, bump);
 
   return {
     held,
