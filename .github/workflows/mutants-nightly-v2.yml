@@ -623,6 +623,7 @@ jobs:
           prev_url=""
           runs=$(gh run list -R "$REPO" -w mutants-nightly-v2.yml -b "$BRANCH" -L 50 --json databaseId,number \
             --jq ".[] | select(.number < $RUN_NUMBER) | .databaseId")
+          runs+=" $(gh api "repos/$REPO/actions/workflows/440350885/runs?branch=$BRANCH&per_page=50" --jq '.workflow_runs[].id' || true)"
           for run in $runs; do
             kept=$(gh api "repos/$REPO/actions/runs/$run/artifacts" \
               --jq '[.artifacts[] | select(.name == "mutants-nightly-survivors" and (.expired | not))] | length')
