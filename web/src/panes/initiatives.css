@@ -1,9 +1,9 @@
 .ini-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ini-fresh { align-self: flex-end; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
-.ini-inv { display: flex; flex-direction: column; min-width: 0; border-bottom: 1px solid var(--border-strong); padding-bottom: 4px; }
+.ini-inv { display: flex; flex-direction: column; min-width: 0; padding-bottom: 6px; }
 .ini-inv-hd { display: flex; align-items: center; gap: 6px; margin: 0; padding: 3px 8px; color: var(--fg); font-size: 12px; line-height: 16px; font-weight: 700; }
-.ini-inv-n { padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--r-sm); color: var(--fg-2); font-size: 11px; line-height: 14px; font-weight: 600; }
+.ini-inv-n { padding: 0 5px; border-radius: var(--r-sm); background: var(--code-bg); color: var(--code-fg); font-size: 11px; line-height: 16px; font-weight: 700; }
 .ini-inv-note { margin: 0; padding: 0 8px 2px; color: var(--fg-2); font-size: 11px; line-height: 15px; }
 .ini-inv-list {
   display: grid; grid-template-columns: max-content minmax(0, 0.8fr) minmax(0, 1.4fr) auto;
@@ -11,15 +11,16 @@
 }
 .ini-inv-row {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center;
-  column-gap: 8px; padding: 3px 8px; font-size: 12px; line-height: 16px;
+  column-gap: 8px; padding: 4px 8px; font-size: 12px; line-height: 18px;
   border-top: 1px solid var(--border);
 }
 .ini-inv-row:first-child { border-top: 0; }
 .ini-inv-row[data-inspected] { background: var(--surface-hover); }
-.ini-inv-why { white-space: nowrap; font-weight: 600; color: var(--fg-2); }
+.ini-inv-why { display: inline-flex; white-space: nowrap; font-weight: 600; color: var(--fg-2); }
+.ini-inv-why .mark { color: inherit; font-weight: inherit; }
 .ini-inv-why.a-blk { color: var(--fail); }
 .ini-inv-why.a-stall { color: var(--pause); }
-.ini-inv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; color: var(--fg); }
+.ini-inv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--fg); }
 .ini-inv-work { min-width: 0; overflow-wrap: anywhere; color: var(--fg-2); }
 .ini-inv-ref { color: var(--fg); }
 .ini-inv-acts { display: flex; justify-content: flex-end; gap: 2px; }
@@ -42,12 +43,12 @@
   position: sticky; top: 0; z-index: 1; background: var(--surface);
 }
 .ini-tab td {
-  padding: 3px 8px; vertical-align: middle;
+  padding: 6px 8px; vertical-align: middle;
   border-bottom: 1px solid var(--border);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .ini-tab tbody tr:last-child td { border-bottom: 0; }
-.ini-tab tfoot td { background: var(--surface-receded); border-top: 1px solid var(--border); border-bottom: 0; }
+.ini-tab tfoot td { background: var(--surface-receded); border-bottom: 0; }
 .ini-tab tfoot .ini-name { font-weight: 600; }
 .ini-tab tr[data-init] { cursor: pointer; }
 .ini-tab tr[data-init]:hover td, .ini-tab tr[data-inspected] td { background: var(--surface-hover); }
@@ -60,12 +61,13 @@
 .ini-tab .ini-c-go { width: 36px; }
 .ini-tab td.ini-c-go { padding: 0 6px; text-align: right; overflow: visible; }
 
-.ini-name { font-weight: 700; color: var(--fg); }
+.ini-name { font-size: 13px; font-weight: 700; color: var(--fg); }
+.ini-c-health .s-adv .mark-w { color: var(--fg-2); font-weight: 500; }
 .ini-meta { margin-left: 6px; color: var(--fg-2); font-size: 11px; }
 .ini-tag {
   margin-left: 6px; padding: 0 5px;
-  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
-  color: var(--fg-2); font-size: 10.5px; line-height: 14px;
+  border-radius: var(--r-sm); background: var(--code-bg);
+  color: var(--code-fg); font-size: 10.5px; line-height: 16px;
 }
 
 .ini-prog { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -125,7 +127,7 @@
     border-bottom: 1px solid var(--border);
   }
   .ini-tab tbody tr:last-child { border-bottom: 0; }
-  .ini-tab tfoot tr[data-init] { background: var(--surface-receded); border-top: 1px solid var(--border); border-bottom: 0; }
+  .ini-tab tfoot tr[data-init] { background: var(--surface-receded); border-bottom: 0; }
   .ini-tab tr[data-init]:hover, .ini-tab tr[data-inspected] { background: var(--surface-hover); }
   .ini-tab tr[data-init] > td { display: block; width: auto; padding: 0; border: 0; background: none; }
   .ini-tab tr[data-init] > td:is(.ini-c-open, .ini-c-slots) { display: none; }

@@ -19,14 +19,13 @@
 
 .pr-list {
   flex: 0 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  border: 1px solid var(--border); border-radius: var(--r-md);
   overflow: auto; overscroll-behavior: contain;
 }
 .pr-list > .pr-group { flex: none; }
 .pr-group { background: var(--surface-2); border-bottom: 1px solid var(--border); }
 .pr-group:last-child { border-bottom: 0; }
 .pr-group[data-kind="ad_hoc"] { background: var(--surface-receded); }
-.pr-group > [role="list"] { background: var(--surface); border-top: 1px solid var(--border); }
+.pr-group > [role="list"] { background: var(--surface); }
 
 .pr-hd {
   display: flex; align-items: baseline; gap: 4px 8px;
@@ -69,6 +68,7 @@
 }
 .pr-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .pr-v { flex: none; display: inline-flex; }
+.pr-row .mark.spill:not(.s-need, .s-fail, .s-alert, .s-pause) { padding: 0; border-color: transparent; background: none; }
 .pr-2 {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0;
   color: var(--fg-2); font-size: 12px; line-height: 16px;

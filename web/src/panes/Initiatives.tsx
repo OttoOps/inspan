@@ -61,6 +61,16 @@ const SINCE: Record<Investigation["kind"], [string, string]> = {
   stalled: ["Busy with nothing sent for", ""],
 };
 
+const SHAPE: Record<Investigation["kind"], "pause" | "fail" | "alert"> = {
+  silent: "pause",
+  stalled: "pause",
+  failed: "fail",
+  stuck: "fail",
+  gone: "fail",
+  escalated: "alert",
+  blocker: "alert",
+};
+
 function targetOf(x: Investigation): InspectTarget {
   if (x.thread) return { kind: "ticket", key: x.thread, worker: x.worker, card: x.ask };
   return x.pending ? { kind: "issue", key: x.pending } : { kind: "init", key: x.init };
@@ -100,8 +110,8 @@ function Investigate({
           const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
           return (
             <li key={x.key} className="ini-inv-row" data-fit-row="" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-              <span className={`ini-inv-why num ${x.kind === "silent" || x.kind === "stalled" ? "a-stall" : "a-blk"}`} title={since}>
-                {why}
+              <span className={`ini-inv-why num ${SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
+                <Mark state={SHAPE[x.kind]} word={why} />
               </span>
               <span className="ini-inv-name">{x.name}</span>
               <span className="ini-inv-work">

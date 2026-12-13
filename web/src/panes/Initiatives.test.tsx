@@ -388,6 +388,7 @@ describe("Needs investigation", () => {
   });
 
   const group = () => screen.queryByRole("region", { name: /^Needs investigation/ });
+  const why = (text: string) => within(group()!).getByText(text).closest(".ini-inv-why");
   const items = () => [...document.querySelectorAll<HTMLElement>(".ini-inv-row")].map((li) => [li.dataset.inv, li.querySelector(".ini-inv-why")?.textContent, li.querySelector(".ini-inv-name")?.textContent, li.querySelector(".ini-inv-work")?.textContent]);
 
   it("lists an initiative silent for hours with no card, but not a healthy watcher, a paused ticket, a gated one or advancing work", async () => {
@@ -402,7 +403,8 @@ describe("Needs investigation", () => {
     await mount({ tree })();
     expect(group()).toBeInTheDocument();
     expect(items()).toEqual([["silent:epic:acme/widgets#20", "Silent 42h", "Ticket 20", "widgets#21"]]);
-    expect(within(group()!).getByText("Silent 42h")).toHaveAttribute("title", "No progress and no open card for 42h");
+    expect(why("Silent 42h")).toHaveAttribute("title", "No progress and no open card for 42h");
+    expect(why("Silent 42h")?.querySelector("[data-mark]")).toHaveAttribute("data-mark", "pause");
     expect(row("repo:acme/ledger")).toBeInTheDocument();
     expect(cells("repo:acme/ledger")[1]).toBe("Advancing");
     expect(screen.getByTestId("summary")).toHaveTextContent(/^4 \(folded: 1 to investigate\)$/);
@@ -532,7 +534,8 @@ describe("Needs investigation", () => {
     const flow = flowWith([], [node(14, null, { unlocks: ["acme/widgets#20"] }), node(20, null, { ticket: null })], { enabled: false });
     await mount({ tree, cards })({ flow });
     expect(items()).toEqual([["escalated:th-13", "Idle, escalated · 6h", "acme/widgets", "widgets#13"]]);
-    expect(within(group()!).getByText("Idle, escalated · 6h")).toHaveAttribute("title", "Idle for 6h in total, and the watcher escalated it");
+    expect(why("Idle, escalated · 6h")).toHaveAttribute("title", "Idle for 6h in total, and the watcher escalated it");
+    expect(why("Idle, escalated · 6h")?.querySelector("[data-mark]")).toHaveAttribute("data-mark", "alert");
     expect(screen.getByRole("button", { name: "Open the ask on widgets#13" })).toBeInTheDocument();
   });
 
@@ -619,8 +622,8 @@ describe("Needs investigation", () => {
     ];
     await mount({ tree: [...tree, ticket(15, { status: "running" })], cards })();
     expect(items()).toEqual([["stalled:th-12", "Stalled · 5h", "acme/widgets", "widgets#12"]]);
-    expect(within(group()!).getByText("Stalled · 5h")).toHaveAttribute("title", "Busy with nothing sent for 5h");
-    expect(within(group()!).getByText("Stalled · 5h")).toHaveClass("a-stall");
+    expect(why("Stalled · 5h")).toHaveAttribute("title", "Busy with nothing sent for 5h");
+    expect(why("Stalled · 5h")).toHaveClass("a-stall");
     expect(screen.getByRole("button", { name: "Open the ask on widgets#12" })).toBeInTheDocument();
     await act(async () => void screen.getByRole("button", { name: "Inspect widgets#12 in acme/widgets" }).click());
     expect(document.querySelector('[data-inv="stalled:th-12"]')).toHaveAttribute("data-inspected", "true");

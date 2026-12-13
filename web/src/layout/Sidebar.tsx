@@ -3,7 +3,7 @@ import { BrandMark } from "../shell/Brand";
 import { useWorkbench, useWorkbenchValue } from "./context";
 import { Icon } from "./icons";
 import { PaneNavHostContext, useRevealPane } from "./nav";
-import type { PaneSpec } from "./registry";
+import { countUrgency, type PaneSpec } from "./registry";
 
 const NOUN: Readonly<Record<string, readonly [string, string]>> = {
   needs: ["waiting", "waiting"],
@@ -39,7 +39,7 @@ function SideItem({ spec, rail, current, onGo }: { spec: PaneSpec; rail: boolean
         <Icon name={spec.icon} />
         <span className="side-label">{spec.title}</span>
         {summary.count !== null ? (
-          <span className="side-count num" data-urgency={summary.urgency ?? undefined}>
+          <span className="side-count num" data-urgency={countUrgency(summary, spec.quietCount)}>
             {summary.count}
           </span>
         ) : null}

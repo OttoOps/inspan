@@ -31,6 +31,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     constraints: { minimumWidth: 240, minimumHeight: 96, maximumHeight: 320 },
     Body: Initiatives,
     useSummary: useInitiativesSummary,
+    quietCount: true,
   },
   {
     id: "issues",
@@ -40,6 +41,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     constraints: { minimumWidth: 160, minimumHeight: 120 },
     Body: IssuesInProgress,
     useSummary: useIssuesSummary,
+    quietCount: true,
   },
   {
     id: "prs",
@@ -49,6 +51,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     constraints: { minimumWidth: 160, minimumHeight: 120 },
     Body: PrsInProgress,
     useSummary: usePrsSummary,
+    quietCount: true,
   },
 ];
 
