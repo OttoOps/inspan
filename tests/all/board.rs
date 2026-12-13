@@ -9080,3 +9080,73 @@ async fn queued_watcher_wakes_about_a_snoozed_worker_wait_until_its_card_wakes()
     let ticket = texts(TICKET).join("\n");
     assert!(ticket.contains("msg=m91") && ticket.contains("msg=m93"), "{ticket}");
 }
+
+#[tokio::test]
+async fn a_gate_sent_with_ready_at_stays_snoozed_until_then_and_a_fresh_ask_wakes_it() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    let gate = json!({"kind": "gate", "body": GATE, "readyAt": at(120), "readyWhen": " telemetry has 5 fetches "});
+    let r = h.wf(TICKET, "send", gate).await;
+    assert_eq!(
+        (r["card"].as_str(), r["snoozedUntil"].as_str(), r["readyWhen"].as_str()),
+        (Some("a1"), Some(at(120).as_str()), Some("telemetry has 5 fetches"))
+    );
+    for minutes in [30, 60, 119] {
+        assert_eq!(h.tick(minutes).await, Vec::<String>::new(), "at {minutes} min");
+        let card = cards(&h).remove(0);
+        assert_eq!(card["snoozedUntil"], at(120), "at {minutes} min");
+        assert_eq!(card["readyWhen"], "telemetry has 5 fetches");
+    }
+    assert!(sent_to(&h, TICKET).is_empty());
+    assert_eq!(h.tick(120).await, ["woke snoozed card a1"]);
+    let card = cards(&h).remove(0);
+    assert_eq!((card["id"].as_str(), card.get("snoozedUntil"), card.get("readyWhen")), (Some("a1"), None, None));
+
+    let again = json!({"kind": "gate", "body": GATE, "readyAt": at(300)});
+    assert_eq!(h.wf(TICKET, "send", again).await["snoozedUntil"], at(300));
+    let fresh = "Telemetry has 6 fetches now.\n**ACTION NEEDED:** reply \"launch\" to launch, here: https://github.com/o/widgets/pull/81";
+    let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": fresh})).await;
+    assert!(r.get("snoozedUntil").is_none(), "{r}");
+    let open = cards(&h);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!((open[0]["id"] == r["card"], open[0].get("snoozedUntil")), (true, None));
+    assert_eq!(open[0]["options"], json!(["launch"]));
+    let snoozed = json!({"kind": "gate", "body": GATE, "readyAt": at(400)});
+    let r = h.wf(TICKET, "send", snoozed).await;
+    let open = cards(&h);
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert_eq!((open[0]["id"] == r["card"], open[0]["snoozedUntil"].as_str()), (true, Some(at(400).as_str())));
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate.as_deref(), Some("user"));
+}
+
+#[tokio::test]
+async fn ready_at_is_checked_before_anything_is_sent_and_rounds_up_to_a_second() {
+    let h = H::new();
+    join_board(&h, TICKET, "widgets#41").await;
+    let long = "x".repeat(501);
+    for (args, want) in [
+        (
+            json!({"kind": "gate", "body": GATE, "readyAt": at(-1)}),
+            "wf.send: readyAt 2026-11-17T11:59:00Z has already passed",
+        ),
+        (json!({"kind": "gate", "body": GATE, "readyAt": at(0)}), "has already passed"),
+        (
+            json!({"kind": "gate", "body": GATE, "readyAt": "after 17:05"}),
+            "wf.send: readyAt \"after 17:05\" is not a time",
+        ),
+        (json!({"kind": "gate", "body": GATE, "readyWhen": "telemetry is in"}), "wf.send: readyWhen needs readyAt"),
+        (json!({"kind": "gate", "body": GATE, "readyAt": at(60), "readyWhen": long}), "readyWhen is longer than 500"),
+        (json!({"kind": "report", "body": GATE, "readyAt": at(60)}), "apply only to kinds gate and blocker"),
+        (json!({"kind": "note", "body": "x", "readyWhen": "later"}), "apply only to kinds gate and blocker"),
+    ] {
+        let err = h.wf_err(TICKET, "send", args.clone()).await;
+        assert!(err.contains(want), "{args}: {err}");
+    }
+    assert!(cards(&h).is_empty());
+    assert_eq!(h.app.store.link_get(TICKET).unwrap().unwrap().gate, None);
+    let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE, "readyAt": "2026-11-17T13:00:00.250Z"})).await;
+    assert_eq!(r["snoozedUntil"], "2026-11-17T13:00:01Z");
+    let ok = "é".repeat(500);
+    let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE, "readyAt": at(60), "readyWhen": ok})).await;
+    assert_eq!(r["readyWhen"].as_str().map(|w| w.chars().count()), Some(500));
+}

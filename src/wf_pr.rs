@@ -924,8 +924,18 @@ impl Wf {
             body.push_str(x);
         }
         body.push_str(&format!("\n\ninspan left this to the ticket: {why}."));
-        let args =
-            SendArgs { kind: kind.into(), body, ask: None, cause: None, gate, wake: None, options: None, expect_pr };
+        let args = SendArgs {
+            kind: kind.into(),
+            body,
+            ask: None,
+            cause: None,
+            gate,
+            wake: None,
+            options: None,
+            ready_at: None,
+            ready_when: None,
+            expect_pr,
+        };
         let mut out = Box::pin(self.send(me, args)).await?;
         if out["status"] == "superseded" {
             return Ok(out);

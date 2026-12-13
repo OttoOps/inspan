@@ -99,6 +99,10 @@ pub(crate) struct SendArgs {
     pub(crate) gate: Option<String>,
     pub(crate) wake: Option<bool>,
     pub(crate) options: Option<Vec<String>>,
+    #[serde(default, rename = "readyAt")]
+    pub(crate) ready_at: Option<String>,
+    #[serde(default, rename = "readyWhen")]
+    pub(crate) ready_when: Option<String>,
     #[serde(skip)]
     pub(crate) expect_pr: Option<Option<crate::store::LinkPr>>,
 }
@@ -1277,7 +1281,18 @@ impl Wf {
             Some(c) => Some(checked_cause(c)?),
             None => None,
         };
-        let blocker = Blocker { ask: ask.as_deref(), cause: cause.as_deref() };
+        let ready = match (&a.ready_at, &a.ready_when) {
+            (None, None) => None,
+            _ if !matches!(a.kind.as_str(), "gate" | "blocker") => {
+                bail!("wf.send: readyAt and readyWhen apply only to kinds gate and blocker")
+            }
+            (None, Some(_)) => bail!(
+                "wf.send: readyWhen needs readyAt, the time the card comes back on its own if this thread has not \
+                 asked again by then"
+            ),
+            (Some(t), w) => Some(crate::board::ready("wf.send: ", "readyAt", t, w.as_deref())?),
+        };
+        let blocker = Blocker { ask: ask.as_deref(), cause: cause.as_deref(), ready: ready.as_ref() };
         if a.kind == "blocker" && ask.is_none() && !has_action_line(&a.body) {
             bail!(
                 "wf.send: a blocker needs an ask: pass ask, the decision as one short question with the choices named \
@@ -1313,6 +1328,9 @@ impl Wf {
         if a.expect_pr.as_ref().is_some_and(|seen| ln.pr != *seen) {
             return Ok(json!({"status": "superseded", "detail": "a newer head of this PR was recorded first"}));
         }
+        if let Some(r) = &ready {
+            r.still_ahead("wf.send: ", "readyAt", self.clock.now())?;
+        }
         if a.expect_pr.is_some()
             && let Some(p) = ln.pr.as_mut()
         {
@@ -1336,8 +1354,10 @@ impl Wf {
             ln.gate_since = Some(now.clone());
             self.store.waiting_unrevive(BOARD, me, &self.revive_since())?;
         }
+        let ready_lines = ready.as_ref().filter(|_| ln.parent != BOARD).map(|r| r.lines()).unwrap_or_default();
         let stored = match &cause {
-            Some(c) if ln.parent != BOARD => format!("{body}\n\nCause: {c}"),
+            Some(c) if ln.parent != BOARD => format!("{body}{ready_lines}\n\nCause: {c}"),
+            _ if ln.parent != BOARD => format!("{body}{ready_lines}"),
             _ => body.clone(),
         };
         let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
@@ -1406,6 +1426,7 @@ impl Wf {
             header(&a.kind, &ln.label, &handle, ln.gate.as_deref()),
             capped(&body, &handle, policy.body_cap.max(ask_line(&body, ask.is_some())))
         );
+        text.push_str(&ready_lines);
         if let Some(c) = &cause {
             text.push_str(&format!("\nCause: {c}"));
         }
@@ -1474,6 +1495,7 @@ impl Wf {
         if kind == "gate" && options.is_empty() {
             out["warning"] = json!(NO_BUTTONS);
         }
+        blocker.snoozed(&mut out);
         Ok(out)
     }
 
