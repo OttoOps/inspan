@@ -145,7 +145,7 @@ Identify the repository's configured automated PR AI reviewer from
 `.github/CONTRIBUTING.md` or `.github/workflows/ai-review-gate.yml` (such as
 HeyDeer, CodeRabbit, or Codex).
 
-1. **Check whether the configured AI reviewer completed a pass on this PR:**
+1. **Check whether any configured AI reviewer completed a pass on this PR:**
    - **HeyDeer:** a completed check run on `headRefOid` named `HeyDeer Review`
      whose publisher `app.slug` matches `heydeer` (case-insensitively) and
      whose `conclusion` is `"success"` (and its review/inline comments read).
@@ -154,9 +154,11 @@ HeyDeer, CodeRabbit, or Codex).
    - **CodeRabbit:** a submitted `coderabbitai[bot]` review on `headRefOid`
      (`APPROVED`, or a completed review whose findings were addressed and
      threads resolved with the `ai-review` status passing).
-   - **Codex or another configured PR reviewer:** a completed review from
-     that reviewer's official bot/app on `headRefOid`.
-2. **If at least one AI reviewer pass ran, audit every Critical and High/Major finding:**
+   - **Codex or Copilot (or another configured PR reviewer in the repo's
+     `AI_REVIEWER` chain):** a completed review from that reviewer's official
+     bot/app on `headRefOid` (such as `chatgpt-codex-connector[bot]` or
+     `copilot-pull-request-reviewer[bot]`).
+2. **If at least one AI reviewer pass ran (on this head or an earlier commit of this PR), audit every Critical and High/Major finding:**
    - Read every review body and review thread opened by the AI reviewer
      across the PR (including resolved threads, with all comment pages read).
    - Identify every finding rated **Critical**, **High**, **Major**, **P0**,
