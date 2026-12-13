@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.80.0](https://github.com/OttoOps/inspan/compare/v0.79.0...v0.80.0) - 2026-12-13
+
+### Added
+
+- *(web)* put Dispatch decisions in reach on phones
+- *(web)* move pane controls into the title bar
+- *(web)* size Overview panes to their first rows
+
+### Fixed
+
+- *(web)* shrink search before the filter wraps
+- *(web)* keep filter controls inside the viewport
+- *(web)* wrap filter controls instead of overlapping
+- *(web)* count the thread's gap out of answer room
+- *(web)* hold answer room until the pointer moves
+- *(web)* keep filter controls on one row
+- *(web)* leave question threads out of answer room
+- *(web)* hold Needs room only while it is in use
+- *(web)* wrap the filter bar for a miss notice
+- *(web)* reserve the wider fold label
+- *(web)* let Needs you yield to its answers
+- *(web)* fit Issues controls without a reserve
+- *(web)* keep title-bar placement while folded
+- *(web)* shrink long facets instead of wrapping
+- *(web)* hold Issues title-bar controls still
+- *(web)* keep focus on the title-bar new button
+- *(web)* keep the Dispatch fallback in the dock
+- *(web)* keep the filter bar on one line
+- *(board)* let the Ask agent read flow runs
+- *(web)* doubt a cut or conflicting PR target
+
+### Other
+
+- *(web)* log phone header geometry on CI
+- *(web)* check Needs answers with a long title
+- *(web)* wait for PR controls and dock to settle
+- *(web)* check every first-row tile on Overview
+- say Needs you yields first on short screens
+- describe first-row sizing on Dispatch
+- *(web)* cover the Overview at four viewports
+
 ## [0.79.0](https://github.com/OttoOps/inspan/compare/v0.78.0...v0.79.0) - 2026-12-12
 
 ### Added
