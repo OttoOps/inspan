@@ -667,7 +667,7 @@ export function IssuesInProgress() {
         const d = frame.deco.get(r.key);
         const now = fresh.deco.get(r.key);
         if (!d || !now) continue;
-        const inherit = r === lead && !r.cards.length && fresh.by === "initiative" ? inheritedStatus(g.rows) : null;
+        const inherit = r === lead && !r.cards.length && fresh.by === "initiative" ? inheritedStatus(fg.get(g.id)?.rows ?? g.rows) : null;
         deco.set(r.key, { ...d, watch: now.watch, run: now.run, holds: now.holds, inherit });
       }
     }

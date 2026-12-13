@@ -215,6 +215,23 @@ describe("Issues in progress pane", () => {
     expect(row("th-100")).toHaveAttribute("aria-label", expect.stringMatching(/failed/i));
   });
 
+  it("counts a child that waits behind Show new in a held watcher's status", async () => {
+    const tree = (later: boolean) => [
+      ticket(100, { isEpicWatcher: true, status: "running", title: "Epic 100" }),
+      ticket(12, { parentIssue: "acme/widgets#100", status: later ? "running" : "failed" }),
+      ticket(13, { parentIssue: "acme/widgets#100", status: "running" }),
+      ...(later ? [ticket(14, { parentIssue: "acme/widgets#100", status: "failed" })] : []),
+    ];
+    const { emit, user } = await mount({ tree: tree(false) });
+    if (head(EPIC).getAttribute("aria-expanded") === "false") await user.click(head(EPIC));
+    expect(within(row("th-100")).getByText("Failed")).toBeInTheDocument();
+    const target = screen.getByRole("button", { name: "Inspect widgets#13: Ticket 13" });
+    act(() => target.focus());
+    await emit(boardState({ rev: 2, tree: tree(true) }));
+    expect(rowKeys(group(EPIC))).not.toContain("th-14");
+    expect(within(row("th-100")).getByText("Failed")).toBeInTheDocument();
+  });
+
   it("keeps a held watcher's run line live", async () => {
     const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1"), node(13, "run-1")]);
     const tree = [
