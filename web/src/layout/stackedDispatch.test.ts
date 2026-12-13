@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ROOM_EVENT, fitHeight, planStack, setRoom } from "./stackedDispatch";
+import { ROOM_EVENT, fitHeight, measureFit, planStack, setRoom } from "./stackedDispatch";
 
 describe("fitHeight", () => {
   it("takes the whole content when it fits the room", () => {
@@ -35,6 +35,25 @@ describe("setRoom", () => {
     expect(heard).toHaveBeenCalledTimes(2);
     setRoom(body, null);
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("measureFit", () => {
+  it("reads the pane with pinned rows back in place and pins them again after", () => {
+    const body = document.createElement("div");
+    const content = document.createElement("div");
+    content.dataset.fit = "";
+    body.append(content);
+    document.body.append(body);
+    const seen: (string | undefined)[] = [];
+    content.getBoundingClientRect = () => {
+      seen.push(body.dataset.fitting);
+      return new DOMRect(0, 0, 100, 240);
+    };
+    expect(measureFit(body)?.natural).toBe(240);
+    expect(seen).toEqual([""]);
+    expect(body.dataset.fitting).toBeUndefined();
+    body.remove();
   });
 });
 

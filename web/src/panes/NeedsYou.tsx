@@ -28,7 +28,7 @@ import { ctlItem } from "./rowItems";
 import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
-import { ROOM_EVENT } from "../layout/stackedDispatch";
+import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
 import { usePaneSlot } from "../layout/paneSlot";
 import { singleKey } from "../shell/keys";
 import { fromLocalInput, localInput, READY_WHEN_MAX, snoozePresets, tomorrowAt, tooLong, useSnoozeSplit, wakeAt, wakeText } from "./snooze";
@@ -621,6 +621,63 @@ function useDecisionColumns(pane: { current: HTMLElement | null }, enabled: bool
     };
   }, [enabled, pane]);
   return columns;
+}
+
+const PIN_COVER = 8;
+
+function revealFocus(pane: HTMLElement) {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && pane.contains(active) && !active.closest(".nc-inline-next")) active.scrollIntoView({ block: "nearest" });
+}
+
+function usePinnedNext(pane: { current: HTMLElement | null }, enabled: boolean): boolean {
+  const [pin, setPin] = useState(false);
+  useLayoutEffect(() => {
+    const el = pane.current;
+    const body = el?.closest<HTMLElement>(".pane-body");
+    if (!el || !body || !enabled || typeof ResizeObserver === "undefined") return setPin(false);
+    const decide = (on: boolean, cover = 0) => {
+      if (on) body.style.scrollPaddingBottom = `${Math.ceil(cover)}px`;
+      else body.style.removeProperty("scroll-padding-bottom");
+      setPin(on);
+    };
+    const measure = () => {
+      const list = el.querySelector<HTMLElement>(".nc-list");
+      const next = list?.querySelector<HTMLElement>(":scope > .nc-inline-next");
+      const tiles = itemsOf(list);
+      const lead = tiles.filter((item) => item.offsetTop === tiles[0]?.offsetTop);
+      if (!list || !next || !lead.length || !el.offsetParent || body.closest(".phone-pane")) return decide(false);
+      const s = getComputedStyle(body);
+      const padTop = parseFloat(s.paddingTop) || 0;
+      const padBottom = parseFloat(s.paddingBottom) || 0;
+      const origin = layoutTop(el) - padTop;
+      const below = (els: HTMLElement[]) => Math.max(0, ...els.map((e) => layoutTop(e) + e.offsetHeight - origin));
+      const limit = body.clientHeight - padBottom;
+      const room = next.offsetHeight + (parseFloat(getComputedStyle(list).rowGap) || 0);
+      const keeps = lead.flatMap((item) => [...item.querySelectorAll<HTMLElement>("[data-fit-keep]")]);
+      for (const item of [...lead, ...keeps]) watch.observe(item);
+      const keep = below(keeps);
+      decide(below(lead) + room > limit + 0.5 && keep + room <= limit + 0.5, next.offsetHeight + (parseFloat(getComputedStyle(next).marginBottom) || 0) + PIN_COVER + padBottom);
+      if (list.dataset.pin !== undefined) revealFocus(el);
+    };
+    const now = () => flushSync(measure);
+    const watch = new ResizeObserver(now);
+    measure();
+    watch.observe(el);
+    watch.observe(body);
+    body.addEventListener(ROOM_EVENT, now);
+    void document.fonts?.ready.then(now);
+    return () => {
+      watch.disconnect();
+      body.removeEventListener(ROOM_EVENT, now);
+      body.style.removeProperty("scroll-padding-bottom");
+    };
+  }, [enabled, pane]);
+  const on = enabled && pin;
+  useLayoutEffect(() => {
+    if (on && pane.current) revealFocus(pane.current);
+  }, [on, pane]);
+  return on;
 }
 
 function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now, announce, openFull, acts, held, onMenu, stale = false, group = null }: TileProps) {
@@ -1822,6 +1879,7 @@ export function NeedsYou() {
   const pane = useRef<HTMLDivElement>(null);
   const preview = !whole && allOn.current;
   const columns = useDecisionColumns(pane, preview);
+  const pinNext = usePinnedNext(pane, preview);
   const stripSlot = usePaneSlot(pane, STRIP_ROOM, false);
   useLevelTargets(pane);
   useLayoutEffect(() => {
@@ -2003,7 +2061,7 @@ export function NeedsYou() {
         })}
         {strip && !stripSlot ? strip : null}
         {slots.length ? (
-            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" {...menuOn} onClickCapture={guardClick}>
+            <ul ref={hold.list.ref} id={listId} className="nc-list" aria-label="Needs you" data-pin={pinNext ? "" : undefined} {...menuOn} onClickCapture={guardClick}>
               {rows.map((x) => {
                 if (x === "fold") {
                   return (
