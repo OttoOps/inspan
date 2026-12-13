@@ -50,5 +50,14 @@ This amends the App bullet of ADR 0029. The rest of it stands.
   an agent pushed carries a workflow a person did not push.
 - Bad: an agent cannot push a branch that changes `.github/workflows/`. The
   user pushes it.
-- Neutral: the live App's permissions change in the organization's settings,
-  and each installation must accept the change.
+- Bad: the App can still push changes to `.github/scripts/`, which
+  `mutants-nightly` runs with Statuses write when someone dispatches it on a
+  branch. Only a person can dispatch it, since the App's Actions permission
+  is read only, and the contribution guide says to dispatch only on a
+  trusted branch.
+- Neutral: a branch pushed before the change can still carry a workflow the
+  App pushed. When this was written, no branch on `origin`
+  changed `.github/workflows/` from `main`.
+- Neutral: the live App's permissions change in the organization's settings.
+  GitHub applies a removed permission to every installation at once, with no
+  approval, and merging the manifest changes no live installation.
