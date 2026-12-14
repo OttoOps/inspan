@@ -170,12 +170,12 @@ function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stan
     const rows = slots.flatMap((x) => ("r" in x ? [x.r] : []));
     return [{ ...(fresh.get(pg.id) ?? pg), rows, attention: rows.some(attentive), slots }];
   });
-  return { groups, held: v.shown.filter((r) => !kept.has(r.key)).map((r) => r.key) };
+  return { groups, held: v.groups.flatMap((g) => g.rows.filter((r) => !kept.has(r.key)).map((r) => r.key)) };
 }
 
 function GoneLine({ k, s }: { k: string; s: Stand }) {
   return (
-    <div role="listitem" className="pr-gone" data-key={k} data-gone="" style={s.h ? { minHeight: s.h } : undefined}>
+    <div role="listitem" className="pr-gone" data-key={k} data-gone="" data-fit-row="" style={s.h ? { minHeight: s.h } : undefined}>
       {s.text}
     </div>
   );
