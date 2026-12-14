@@ -90,6 +90,22 @@ test.describe("PRs in progress holds while in use", () => {
     expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
   });
 
+  test("keeps updating once the window loses focus with the pointer and focus left on a row", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await expect(prs.locator(".pr-row")).toHaveCount(2);
+    await prs.locator(`.pr-row[data-key="${key(11)}"] .pr-age`).hover();
+    await prs.locator(`.pr-row[data-key="${key(11)}"] .pr-t`).focus();
+    await blurWindow(page);
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10, "failing"), withPr(12, 1)] });
+    await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toBeVisible();
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toHaveCount(0);
+    expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
+  });
+
   test("Show N new stays until the pointer reaches it and focuses the new pull request", async ({ page }) => {
     const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
     const emit = await liveStream(page, first);
