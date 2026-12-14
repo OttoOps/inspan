@@ -766,7 +766,7 @@ pull request rule holds a repository's default branch, an agent can push
 straight to it unless some other rule blocks the push. This audit lists the
 repositories the installation reaches and prints each one whose default
 branch has no active pull request rule that the App cannot bypass. It reads with an installation
-token, so `current_user_can_bypass` answers for the App, and it sees
+token, so `current_user_can_bypass` describes the App, and it covers
 organization rulesets as well as repository ones, because GitHub returns
 every active rule that applies to the branch. Replace `OWNER` with the
 account the App is installed on:
@@ -807,18 +807,19 @@ account the App is installed on:
 
 The audit runs in a subshell, so a failure ends the audit and leaves your
 terminal open, and it turns off shell tracing so the token is never
-printed. It works in bash and zsh. It asks `github.com` whatever `GH_HOST`
-says, and runs `gh` with an empty config directory, so no `http_unix_socket`
-or `api_host` in your `gh` config can send the token elsewhere. It exits 0
+printed. It works in bash and zsh. It sends every request to `github.com`
+whatever `GH_HOST` is set to, and runs `gh` with an empty config directory,
+so no `http_unix_socket` or `api_host` in your `gh` config can send the
+token elsewhere. It exits 0
 only when it has checked at least one repository and found no exception. A
 failed mint, a refused or failed API read, a failed temporary directory, or
 an installation that reaches no repository stops it with exit 1 and the
-error, never with a pass, even inside an `if`. It checks the pull request
-rule and its bypass, not the rest of the table above; read a repository's
-rulesets for those.
+error, never with a pass, even inside an `if`. It checks only the pull
+request rule and its bypass, so read a repository's rulesets for the rest of
+the table above.
 
-The audit sees an organization ruleset only through the rules it applies to
-a branch. To read the organization's rulesets themselves, sign in as an
+The audit reads an organization ruleset only through the rules it applies
+to a branch. To read the organization's rulesets themselves, sign in as an
 organization owner and open
 `https://github.com/organizations/OWNER/settings/rules`, or from a terminal
 outside T3 Code, with a login that has the `admin:org` scope:
@@ -828,8 +829,8 @@ gh auth refresh --hostname github.com --scopes admin:org
 gh api --hostname github.com --paginate orgs/OWNER/rulesets --jq '.[] | {id, name, target, enforcement}'
 ```
 
-Without that scope GitHub answers 404 Not Found. That means the read
-failed, not that the organization has no rulesets.
+Without that scope GitHub answers 404 Not Found, which means the read
+failed and says nothing about whether the organization has rulesets.
 
 On OttoOps, as of December 2026, the installation is set to selected
 repositories, six of them, and the audit prints no exception. The
