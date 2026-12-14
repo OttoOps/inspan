@@ -868,7 +868,9 @@ compact.
 The button under the list edits the highlighted theme by hand: **Customize**
 for Default or a built-in, which saves a copy under a new name and never
 changes the built-in, and **Edit** for a theme saved to the board, which saves
-over it. Dispatch and Workspace keep colors outside the checks, so a copy of
+over it. The foot of the picker stays on one row: the button fills the room the
+other buttons leave, so its width does not follow the name under the pointer,
+and a long name ends in an ellipsis, with the whole name in its tooltip. Dispatch and Workspace keep colors outside the checks, so a copy of
 either starts from its canvas and accent, and some of its colors differ. The
 editor sets the theme's name, its canvas and accent, and any single color role
 by hand, for the mode its **Editing** row names, with a color swatch and a hex

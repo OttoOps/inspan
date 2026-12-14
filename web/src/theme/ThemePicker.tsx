@@ -611,6 +611,7 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
     ) : null;
   const activeDescendant = lit ? optId(lit.key) : undefined;
   const litNext = lit ? sibling(lit, 1) : null;
+  const editLabel = lit ? `${lit.group === "library" ? "Edit" : "Customize"} ${lit.baseName}…` : "Customize…";
   const base = lit ?? entries.find((e) => e.key === current) ?? null;
   const noBase = () => (library === null ? NOT_LOADED : "Could not ask for the change: pick a theme to change first.");
   useEffect(() => {
@@ -716,21 +717,22 @@ export function ThemePicker({ themes, asks, prefs, setPrefs, open, onOpenChange,
               <button
                 type="button"
                 className="pbtn quiet tp-import"
+                title="Import a theme…"
                 onClick={() => {
                   close(false);
                   onImport(back.current);
                 }}
               >
-                Import a theme…
+                <span className="tp-foot-label">Import a theme…</span>
               </button>
             ) : null}
             {litNext && lit?.pack ? (
-              <button type="button" className="pbtn quiet tp-next" aria-label={`Show the next palette of ${lit.pack.label}: ${litNext.name}`} onClick={() => moveTo(litNext)}>
-                Next palette
+              <button type="button" className="pbtn quiet tp-next" aria-label={`Show the next palette of ${lit.pack.label}: ${litNext.name}`} title="Next palette" onClick={() => moveTo(litNext)}>
+                <span className="tp-foot-label">Next palette</span>
               </button>
             ) : null}
-            <button type="button" className="pbtn" disabled={!lit || busy} onClick={customize}>
-              {lit ? `${lit.group === "library" ? "Edit" : "Customize"} ${lit.baseName}…` : "Customize…"}
+            <button type="button" className="pbtn tp-edit" title={editLabel} disabled={!lit || busy} onClick={customize}>
+              <span className="tp-foot-label">{editLabel}</span>
             </button>
           </div>
         </div>

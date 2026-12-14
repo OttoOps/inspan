@@ -39,8 +39,10 @@
 .te-delete { color: var(--red-text); }
 .te-confirm { display: grid; flex-basis: 100%; gap: 6px; justify-items: start; }
 .te-warn { margin: 0; color: var(--red-text); font-size: 12.5px; line-height: 17px; }
-.tp-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; padding-top: var(--sp-sm); border-top: 1px solid var(--border); }
-.tp-foot .pbtn { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tp-foot { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 4px; padding-top: var(--sp-sm); border-top: 1px solid var(--border); }
+.tp-foot .pbtn { flex: 0 1 auto; min-width: 0; }
+.tp-foot .tp-edit { flex: 1 1 0; min-width: min(6em, 12%); }
+.tp-foot-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top :is(.te) :focus-visible { outline-color: var(--accent); }
 
 @media (max-width: 640px) {

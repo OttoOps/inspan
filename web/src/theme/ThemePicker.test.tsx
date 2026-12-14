@@ -189,6 +189,46 @@ describe("ThemePicker", () => {
     expect(onImport).toHaveBeenCalledWith(button);
   });
 
+  it("keeps one footer row as the pointer crosses short, long and pack themes", async () => {
+    const user = userEvent.setup();
+    const themes = fakeThemes(null);
+    const stored = (id: string, name: string, canvas: string, source?: StoredTheme["file"]["source"]): StoredTheme => ({
+      id,
+      name,
+      updatedAt: "2026-12-01T00:00:00Z",
+      version: "v1",
+      file: { version: 1, name, appearance: "dark", canvas, accent: "#89b4fa", ...(source ? { source } : {}) },
+    });
+    const palette = (palette: string) => ({ kind: "openvsx" as const, label: "Catppuccin for VSCode", pack: { extension: "catppuccin.catppuccin-vsc", version: "3.17.0", palette } });
+    themes.add(stored("catppuccin-mocha", "Catppuccin Mocha", "#1e1e2e"));
+    themes.add(stored("catppuccin-mocha-livelier", "Catppuccin Mocha, livelier accents", "#1e1e2f"));
+    themes.add(stored("catppuccin-latte", "Catppuccin Latte", "#eff1f5", palette("Catppuccin Latte")));
+    themes.add(stored("catppuccin-frappe", "Catppuccin Frappé", "#303446", palette("Catppuccin Frappé")));
+    render(<Harness themes={themes.client} painter={fakePainter().painter} onImport={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Themes" }));
+    const dialog = screen.getByRole("dialog", { name: "Themes" });
+    const foot = dialog.querySelector(".tp-foot")!;
+    const pack = await within(dialog).findByRole("option", { name: /Catppuccin Latte/ });
+    const visits = [
+      [await within(dialog).findByRole("option", { name: "Catppuccin Mocha" }), "Edit Catppuccin Mocha…"],
+      [await within(dialog).findByRole("option", { name: "Catppuccin Mocha, livelier accents" }), "Edit Catppuccin Mocha, livelier accents…"],
+      [pack, "Edit Catppuccin Latte…"],
+      [within(dialog).getByRole("option", { name: /^Fjord/ }), "Customize Fjord…"],
+    ] as const;
+    for (const [option, label] of visits) {
+      await user.hover(option);
+      const edit = within(foot as HTMLElement).getByRole("button", { name: label });
+      expect(edit).toHaveClass("tp-edit");
+      expect(edit).toHaveAttribute("title", label);
+      expect(edit.children).toHaveLength(1);
+      expect(edit.firstElementChild).toHaveClass("tp-foot-label");
+      expect(edit.firstElementChild).toHaveTextContent(label);
+      expect(within(foot as HTMLElement).getByRole("button", { name: "Import a theme…" })).toHaveClass("tp-import");
+      expect(within(foot as HTMLElement).queryByRole("button", { name: /^Show the next palette/ }) !== null).toBe(option === pack);
+      expect(dialog.querySelector(".tp-foot")).toBe(foot);
+    }
+  });
+
   it("offers no import without an import flow", async () => {
     const { user, button } = setup();
     await user.click(button);
