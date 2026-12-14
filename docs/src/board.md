@@ -323,9 +323,14 @@ records these layouts at each reference size.
   tab lets go of the focus and the pointer left in the pane, so it takes new
   cards while you work elsewhere. Moving the pointer over it holds it again,
   even while another window has focus, and focus left in it, or in a menu or
-  dialog it opened, holds it again once you come back to the window. A new
-  card waits behind an "N new" button on
-  a line of its own, in the pane's title bar when it has room or else above
+  dialog it opened, holds it again once you come back to the window. Focus
+  on the "All clear" line, on "No cards match the filter", or on the dashed
+  lines cards left behind when no card or kept draft remains in the pane
+  does not count as use. A card that arrives while the pane is empty, with
+  no card, dashed line, kept draft, Snoozed group or refused reply showing,
+  appears at once, even while the pane is in use, and focus on "All clear"
+  moves to it. Otherwise a new card waits behind an "N new" button on a
+  line of its own, in the pane's title bar when it has room or else above
   the cards, which also counts a held blocker. A card
   that resolves or changes leaves a dashed line of its own height in its
   place, a card whose rank changes keeps its slot, and a new question or
@@ -346,8 +351,9 @@ records these layouts at each reference size.
   held changes at once and focuses the first card. A changed card's dashed
   line has "Show the new card". A reply draft stays with the card it was
   written for, so the new version of that card offers "Use your earlier
-  draft" in place of filling it in, and a draft whose card is gone stays
-  under the cards with Copy and Discard.
+  draft" in place of filling it in, and a draft whose card is gone or not
+  shown, such as hidden by the filter or held behind "N new", stays under
+  the cards with Copy and Discard.
   Answering a card sends the ticket one reply and resolves the card. A ticket
   that clears its gate, or sends a newer `gate` message, resolves its older
   gate cards, and its handoff resolves all of its open cards.
