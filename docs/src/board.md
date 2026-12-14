@@ -174,9 +174,23 @@ puts the others back. The board saves each fold with the layout, and a jump
 into a folded pane, such as Go to card, a ticket chip or a `g` key, opens it.
 Each Collapse button reports its state with `aria-expanded`.
 
-**Dispatch** is the first view, with three sections:
+**Dispatch** is the first view. Its four panes are Needs you, Initiatives,
+which [Initiatives, bottlenecks and waiting causes](#initiatives-bottlenecks-and-waiting-causes)
+describes, Issues in progress and PRs in progress:
 
-![Inspan Dispatch board showing Needs you cards, Initiatives rollup, Issues in progress, and PRs in progress](screenshots/01-dispatch-board.png)
+![Dispatch with a blocker, two merges and a question in Needs you, Up next below them, Needs investigation at the top of Initiatives, and Issues in progress beside PRs in progress](screenshots/01-dispatch-board.png)
+
+The panes are ordered for two glances. In the first, look at Needs you: each
+tile's decision line names what its answers act on, such as `Merge PR
+acme/storefront#807?`, and every answer shows whole beside it, so a decision
+and its target read without a hover. In the second, look at the top of
+Initiatives: Needs investigation lists the work that has stopped, each row
+with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
+and its count shows even when the pane is short. Capacity is the telemetry
+line's `8/24 execution slots · 4 workers running`, and healthy work sits
+below, quiet. The
+[verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
+records these layouts at each reference size.
 
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
@@ -960,7 +974,7 @@ highlight follows the pane you went to last. `[` or the sidebar's own button shr
 a rail of icons. Both layouts render the same state and send the same
 answers, with the same undo, so switching loses nothing.
 
-![Workspace layout with left navigation sidebar](screenshots/04-workspace-layout.png)
+![Workspace layout with the left navigation sidebar beside the same Dispatch panes](screenshots/04-workspace-layout.png)
 
 Addresses from older versions of the page still open the right place:
 `#decisions` and `#needs` open Needs you, `#prs` PRs in progress, `#tickets`
