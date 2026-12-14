@@ -207,6 +207,21 @@ test.describe("the Initiatives pane in Stacked Dispatch", () => {
     await openLive(page, 1280, 525, evidenceBoard(ASKS_BY_COUNT[0]));
     await blur(page);
     await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
+    const short = () =>
+      pane(page, "initiatives").evaluate((root) => {
+        const body = root.querySelector<HTMLElement>(".pane-body")?.getBoundingClientRect();
+        const row = root.querySelector<HTMLElement>("[data-fit-row]:not([data-fit-row='head'])")?.getBoundingClientRect();
+        return body && row ? { height: Math.round(body.height), need: Math.ceil(row.bottom - body.top) + 12 } : null;
+      });
+    const at = await short();
+    expect(at).not.toBeNull();
+    await page.setViewportSize({ width: 1280, height: 525 + (at?.need ?? 0) - 6 - (at?.height ?? 0) });
+    await expect
+      .poll(async () => {
+        const now = await short();
+        return !!now && now.height < now.need && now.height >= now.need - 12;
+      }, { message: "Initiatives leaves less than its first row and its bottom padding, but room for the row" })
+      .toBe(true);
     await expect.poll(async () => (await paintedRows(page))[0]?.state).toBe("whole");
   });
 
