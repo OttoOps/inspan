@@ -9,6 +9,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { IDLE_MS } from "./liveEdge";
 import { PrsInProgress, usePrsSummary } from "./PrsInProgress";
 
 function Summary() {
@@ -43,6 +44,10 @@ const head = (id: string) => group(id).querySelector<HTMLButtonElement>(".pr-hd"
 const groupIds = () => [...document.querySelectorAll<HTMLElement>(".pr-list > [data-group]")].map((g) => g.dataset.group);
 const rowKeys = (el: ParentNode) => [...el.querySelectorAll<HTMLElement>(".pr-row")].map((r) => r.dataset.key);
 const url = (n: number) => `pr:https://github.com/acme/widgets/pull/${n}`;
+const idle = async () => {
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => vi.advanceTimersByTimeAsync(IDLE_MS));
+};
 
 function tree() {
   return [
@@ -289,6 +294,7 @@ describe("PRs in progress pane", () => {
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
     expect(title).toHaveFocus();
     act(() => title.blur());
+    await idle();
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -319,6 +325,7 @@ describe("PRs in progress pane", () => {
       expect(group("repo:acme/ledger").querySelector(`[data-key="${url(96)}"]`)).toHaveAttribute("data-kind", "blocked");
       expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
       fireEvent.pointerLeave(list());
+      await idle();
       expect(rowKeys(group("repo:acme/ledger"))).toEqual([url(96), url(97), url(95)]);
       expect(newButton()).toBeNull();
     });
@@ -333,6 +340,7 @@ describe("PRs in progress pane", () => {
       await emit(boardState({ rev: 2, tree, cards: [blocker] }));
       expect(groupIds()).toEqual(["repo:acme/gizmo", "repo:acme/ledger"]);
       fireEvent.pointerLeave(list());
+      await idle();
       expect(groupIds()).toEqual(["repo:acme/ledger", "repo:acme/gizmo"]);
     });
 
@@ -364,6 +372,7 @@ describe("PRs in progress pane", () => {
       expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
       act(() => head("repo:acme/ledger").blur());
       fireEvent.pointerLeave(list());
+      await idle();
       await emit(boardState({ rev: 2, tree: ledger(pr(96, { verdict: "failing" }), pr(95)) }));
       expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
       act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
@@ -391,6 +400,25 @@ describe("PRs in progress pane", () => {
       expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/)]);
       await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(lines()).toEqual([url(97)]);
+    });
+
+    it("keeps the stand-in lines while held when every pull request it showed has left", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(97)) }));
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      expect(lines()).toEqual([expect.stringMatching(/#96 left PRs in progress$/), expect.stringMatching(/#95 left PRs in progress$/)]);
+      expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
+    });
+
+    it("holds a pull request that comes back after its stand-in line expired", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(95), pr(96, { state: "closed", verdict: "closed" }), pr(97)) }));
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      await emit(boardState({ rev: 3, tree: ledger(pr(95), pr(96), pr(97)) }));
+      expect(rowKeys(list())).toEqual([url(97), url(95)]);
+      expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
     });
 
     it("keeps a stand-in line for a pull request that leaves or merges while held", async () => {

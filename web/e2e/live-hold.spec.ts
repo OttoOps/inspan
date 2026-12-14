@@ -90,6 +90,35 @@ test.describe("PRs in progress holds while in use", () => {
     expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
   });
 
+  test("Show N new stays until the pointer reaches it and focuses the new pull request", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await prs.locator(`.pr-row[data-key="${key(11)}"] .pr-age`).hover();
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10), withPr(12, 1)] });
+    await prs.getByRole("button", { name: "Show 1 new in PRs in progress" }).click();
+    await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toBeFocused();
+  });
+
+  test("a stand-in line keeps the height of the row it replaces", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    const row = prs.locator(`.pr-row[data-key="${key(11)}"]`);
+    const box = await row.boundingBox();
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height - 2);
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5, "merged"), withPr(11, 10), withPr(12, 1)] });
+    await expect(prs.locator(".pr-gone")).toHaveText(/#90 merged$/);
+    await frames(page);
+    expect((await row.boundingBox())?.y).toBe(box?.y);
+    await page.waitForTimeout(1500);
+    await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toHaveCount(0);
+  });
+
   test("keeps a held row in place when Show N new appears in a narrow window", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };

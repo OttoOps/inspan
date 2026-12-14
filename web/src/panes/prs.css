@@ -128,4 +128,4 @@
   .pr-hd-r { max-width: none; text-align: left; flex: 1 1 100%; padding-left: 18px; }
   .pr-age { display: none; }
 }
-.pane-slot > .pr-seg { align-self: center; }
+.pane-slot > .pr-ctl { align-self: center; }
