@@ -100,12 +100,23 @@ export function evidenceTree() {
     ticket("atlas", 349, "Pick the graph's default layout", { status: "idle", lastProgressAt: ago(90 * 60), upAt: ago(90 * 60) }),
     ticket("jobs", 143, "Batch worker retries", { status: "idle", lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
     ticket("jobs", 150, "Count cancelled runs in the retry budget", { status: "idle", lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
-    ticket("inventory", 21, "Reconcile outstanding orders"),
-    ticket("inventory", 114, "Rebuild the inventory snapshot", { pr: pr("inventory", 212, "open") }),
+    ticket("inventory", 21, "Reconcile outstanding orders", {
+      workers: [
+        { thread: "w-21a", label: "inventory#21 PR 1/2", status: "running", pr: pr("inventory", 215, "open"), upAt: ago(4) },
+        { thread: "w-21b", label: "inventory#21 PR 2/2", status: "running", pr: pr("inventory", 216, "draft"), upAt: ago(6) },
+      ],
+    }),
+    ticket("inventory", 114, "Rebuild the inventory snapshot", {
+      pr: pr("inventory", 212, "open"),
+      workers: [{ thread: "w-114", label: "inventory#114 PR 1/1", status: "running", pr: pr("inventory", 212, "open"), upAt: ago(5) }],
+    }),
     ticket("themes", 120, "Read saved theme settings", {
       workers: [{ thread: "w-120", label: "themes#120 PR 1/1", status: "failed", pr: pr("themes", 131, "checksFailing"), upAt: ago(25) }],
     }),
-    ticket("themes", 121, "Theme the console header", { pr: pr("themes", 132, "draft") }),
+    ticket("themes", 121, "Theme the console header", {
+      pr: pr("themes", 132, "draft"),
+      workers: [{ thread: "w-121", label: "themes#121 PR 1/1", status: "running", pr: pr("themes", 132, "draft"), upAt: ago(12) }],
+    }),
   ];
 }
 
