@@ -996,12 +996,14 @@ Skip links lead the page and show when focused. On Dispatch they go to Needs
 you, Issues in progress, PRs in progress and Initiatives, and on the other
 views to their own panes. A screen reader hears each group-by switch and each
 group you fold or open. While the pointer or focus is in Issues in progress,
-a live update keeps its groups, and the tickets in each, in their order,
+or the top of its list is scrolled out of view, by the list's own scroll or
+the pane's, a live update keeps its groups, and the tickets in each, in their order,
 each ticket under the group and sub-epic it showed under with the same indent
 and idle fold, a ticket that leaves and comes back in its old place, and each
 group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
 whose card resolves folds only after you leave the list. When a live update
-removes the row that has focus, focus moves to that group's header.
+removes the row that has focus, focus moves to that group's header, and the
+held changes, new tickets included, land at once.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
