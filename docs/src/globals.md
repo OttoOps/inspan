@@ -239,7 +239,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool, avoidDriver?, avoidFamily? })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver?, avoidFamily?, avoidDrivers?, avoidFamilies? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -257,7 +257,9 @@ parent and a child, and the service keeps every link and message in its store.
   `same family as caller`. A model id stands for its own family. With both,
   a member whose family its model id shows is judged by family alone, so
   `avoidDriver` then skips only members of that driver whose family is
-  unknown.
+  unknown. `avoidFamilies` and `avoidDrivers` take a set, such as every
+  family the work under review was built on, and skip a member like any
+  of them; each adds to its singular form.
 - `wf.picked({ pick, thread })` records the thread a pick launched, so
   [`inspan doctor --repair`](getting-started.md#slots) does not give the pick
   back as one that launched nothing. The board offers to move a thread to
@@ -340,7 +342,7 @@ parent and a child, and the service keeps every link and message in its store.
   `skills`, the check of the installed Inspan workflow skills and setup steps
   described in [Install the skills with Inspan](getting-started.md#install-the-skills-with-inspan).
   It needs no caller and reads the skills fresh.
-- `wf.slot(name, { repo?, instance?, skills?, files?, profile? })` returns one
+- `wf.slot(name, { repo?, instance?, skills?, files?, profile?, avoidFamilies?, avoidDrivers? })` returns one
   [slot](getting-started.md#slots), `review`, `passes`, `delivery`, `models` or
   `credentials`, resolved for the caller's T3 instance and project: its
   `source` layer, each skill with `how` to run it (`Skill tool`, or
@@ -364,10 +366,14 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.slot("review")` also returns `args`, the review skill's own
   arguments (`null` when unset), and `model`, the `models.reviewer` slot
   with its `modelSelection`, or `null` when unset so the review skill uses
-  its own default. When that is a mixed pool with members of another
-  driver than the caller's, and the call names no `instance`, its
-  `modelSelection` is `{ pool, avoidDriver, pick }`, with the caller's
-  driver to pass to `wf.pick`. When `model` is a pool that `wf.pick` could
+  its own default. When that is a pool with a member unlike the caller,
+  its `modelSelection` adds the caller's `avoidFamily` and `avoidDriver`
+  to pass to `wf.pick`, as a pool in a list does. When every member is
+  like the caller, `model.warning` says so, and a mixed pool with members
+  of another driver than the caller's gets `{ pool, avoidDriver, pick }`,
+  with the caller's driver to pass to `wf.pick`. A call that names an
+  `instance` gets neither hint for a lone pool, from `review` or `models`,
+  unless it passes `avoidFamilies` or `avoidDrivers`. When `model` is a pool that `wf.pick` could
   not pick from (it is not configured, or no member can run), the
   selection is `null` with a `problem` saying why. The reviewer runs on
   the same T3 provider instances as any other thread; see
@@ -383,7 +389,30 @@ parent and a child, and the service keeps every link and message in its store.
   `wf.pick` judges it) is skipped. A chosen pool's `modelSelection` adds
   `avoidFamily` and `avoidDriver`, the caller's. When every entry that can
   run shares the caller's family, `model.warning` says so and `warnings`
-  repeats it.
+  repeats it. A lone reviewer, not a list, whose family (or, where no
+  family shows, driver) is the caller's is still taken, and `model.warning`
+  says the review is not independent.
+- `wf.slot("review")` and `wf.slot("models")` take `avoidFamilies` and
+  `avoidDrivers`, a set of model families and drivers that replaces the
+  caller's own family and driver, for a review of work other threads built,
+  such as `avoidFamilies: ["claude", "gpt"]` for work built on both. Each
+  replaces only its own half: `avoidFamilies` alone keeps the caller's
+  driver. The reviewer is judged against the whole set, `caller` reads
+  `{ from: "the avoid set", family, families, driver, drivers }` (`family`
+  and `driver` are `null` when the set holds more than one, which
+  `families` and `drivers` then list), and a pool's `modelSelection`, a
+  lone pool's included, carries the set to pass to `wf.pick`: `avoidFamily`
+  and `avoidDriver` for one value, `avoidFamilies` and `avoidDrivers` for
+  more. A lone pool whose every member that can run is like the set is
+  still taken, without the set, and warns. With a set, a list entry whose
+  family and driver cannot be told apart from it (a model, or a pool with
+  no member known to be unlike it) is skipped for one known to be unlike
+  it, and taken with a warning only when none can run; a lone pool like
+  that is taken with a warning. A
+  lone reviewer reports `caller` too. With no reviewer model set,
+  `warnings` says the review skill's own default goes unchecked against
+  the set. An explicit empty set avoids nothing, with no fall back to
+  `models.worker`. Any other slot throws on either.
   `wf.slot("models")` and `wf.slots` choose the `reviewer` the same way.
   `wf.slots` also repeats each work profile's reviewer warning in `warnings`,
   as `profile <name>: model reviewer: <warning>`.

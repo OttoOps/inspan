@@ -265,21 +265,32 @@ async fn a_single_spec_a_single_pool_and_null_resolve_as_before() {
         {"instanceId": "codex-a", "model": SOL, "effort": "high"}]}}));
     let repo = configure(&h, json!({"models": {"reviewer": {"model": GEMINI, "effort": "high"}}}));
     let r = slot_as(&h, "gemini-a", GEMINI, &slot("review", &repo)).await;
+    let warning = "the only reviewer, gemini-4-neon effort high, has the same model family as the caller (gemini), \
+                   so the review is not independent";
     assert_eq!(
         r["model"],
         json!({"slot": "model.reviewer", "source": "user", "spec": {"model": GEMINI, "effort": "high"},
-               "modelSelection": selection("gemini-a", GEMINI)}),
-        "a lone spec is taken as configured, whatever the caller"
+               "warning": warning, "modelSelection": selection("gemini-a", GEMINI)}),
+        "a lone spec is taken as configured, whatever the caller, and warns when it is like the caller"
     );
+    assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")]);
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert!(r["model"].get("warning").is_none(), "{r}");
+    assert!(reviewer_warnings(&r).is_empty(), "{r}");
 
     configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
     let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
     assert_eq!(
         r["model"]["modelSelection"],
-        json!({"pool": "frontier", "avoidDriver": "claudeAgent",
-               "pick": "wf.pick({ pool: \"frontier\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"})
+        json!({"pool": "frontier", "avoidFamily": "claude", "avoidDriver": "claudeAgent",
+               "pick": "wf.pick({ pool: \"frontier\", avoidFamily: \"claude\", avoidDriver: \"claudeAgent\" }) gives the modelSelection"}),
+        "a lone pool carries the caller's hints the way a pool in a list does"
     );
     assert!(r["model"].get("chain").is_none());
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("models", &repo)).await;
+    assert_eq!(r["reviewer"]["modelSelection"]["avoidFamily"], "claude", "{r}");
+    let pick = "async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude', avoidDriver: 'claudeAgent' })";
+    assert_eq!(result(&h.exec_as(WORKER, pick).await)["instanceId"], "codex-a");
 
     configure(&h, json!({"models": {"reviewer": null}}));
     let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
@@ -700,4 +711,284 @@ async fn the_review_slot_resolves_onto_an_instance_that_holds_github_credentials
     let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
     assert_eq!(r["model"]["modelSelection"], json!(null), "{r}");
     assert!(r["model"]["problem"].as_str().is_some_and(|p| p.contains("nowhere")), "{r}");
+}
+
+fn slot_avoiding(name: &str, repo: &str, avoid: &str) -> String {
+    format!("wf.slot({name:?}, {{ repo: {repo:?}, {avoid} }})")
+}
+
+fn three_families() -> Value {
+    json!({"models": {"reviewer": [{"model": CLAUDE, "effort": "high"}, {"model": SOL, "effort": "high"},
+                                   {"model": GEMINI, "effort": "high"}]}})
+}
+
+#[tokio::test]
+async fn a_review_of_work_built_on_two_families_binds_a_third() {
+    let h = harness(json!({}));
+    let repo = configure(&h, three_families());
+
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(r["model"]["chosen"], 1, "without a set the caller's family alone is avoided: {r}");
+
+    let call = slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']");
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    let m = &r["model"];
+    assert_eq!(m["chosen"], 2, "{r}");
+    assert_eq!(m["modelSelection"], selection("gemini-a", GEMINI));
+    assert_eq!(
+        m["caller"],
+        json!({"from": "the avoid set", "family": null, "families": ["claude", "gpt"], "driver": "claudeAgent"})
+    );
+    let reasons: Vec<&str> = m["skipped"].as_array().unwrap().iter().map(|s| s["reason"].as_str().unwrap()).collect();
+    assert_eq!(reasons, ["same model family as the avoid set (claude)", "same model family as the avoid set (gpt)"]);
+    assert!(m.get("warning").is_none(), "{m}");
+    assert!(reviewer_warnings(&r).is_empty(), "{r}");
+
+    let r =
+        slot_as(&h, "gemini-a", GEMINI, &slot_avoiding("models", &repo, "avoidFamilies: ['opus', ' gpt-6.2-sol ']"))
+            .await;
+    assert_eq!(r["reviewer"]["chosen"], 2, "model ids and padding name their family: {r}");
+}
+
+#[tokio::test]
+async fn a_review_with_every_family_avoided_warns_that_it_is_not_independent() {
+    let h = harness(json!({}));
+    let repo = configure(
+        &h,
+        json!({"models": {"reviewer": [{"model": CLAUDE, "effort": "high"}, {"model": SOL, "effort": "high"}]}}),
+    );
+    let r = slot_as(&h, "gemini-a", GEMINI, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    let m = &r["model"];
+    assert_eq!(m["chosen"], 0, "{r}");
+    let warning = "every reviewer candidate that can run is like the avoid set, so the review is not independent; \
+                   using [0] claude-opus-5-5 effort high";
+    assert_eq!(m["warning"], warning);
+    assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")]);
+
+    configure(&h, json!({"models": {"reviewer": {"model": SOL, "effort": "high"}}}));
+    let r = slot_as(&h, "gemini-a", GEMINI, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    let warning = "the only reviewer, gpt-6.2-sol effort high, has the same model family as the avoid set (gpt), \
+                   so the review is not independent";
+    assert_eq!(r["model"]["warning"], warning, "{r}");
+    assert_eq!(r["model"]["modelSelection"], selection("codex-a", SOL), "a lone reviewer still runs");
+}
+
+#[tokio::test]
+async fn a_pool_reviewer_carries_the_avoid_set_to_wf_pick() {
+    let h = harness(json!({"frontier": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "codex-a", "model": SOL, "effort": "high"},
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "frontier"}]}}));
+    let avoid = "avoidFamilies: ['claude', 'gpt'], avoidDrivers: ['claudeAgent', 'codex']";
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, avoid)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "frontier", "avoidFamilies": ["claude", "gpt"], "avoidDrivers": ["claudeAgent", "codex"],
+               "pick": "wf.pick({ pool: \"frontier\", avoidFamilies: [\"claude\",\"gpt\"], avoidDrivers: [\"claudeAgent\",\"codex\"] }) gives the modelSelection"}),
+        "{r}"
+    );
+    let pick = format!("async () => wf.pick({{ pool: 'frontier', {avoid} }})");
+    let picked = result(&h.exec_as(WORKER, &pick).await);
+    assert_eq!(picked["instanceId"], "gemini-a", "{picked}");
+    assert_eq!(
+        picked["skipped"],
+        json!([{"instanceId": "claude-a", "reason": "same family as caller"},
+               {"instanceId": "codex-a", "reason": "same family as caller"}])
+    );
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    let sel = &r["model"]["modelSelection"];
+    assert_eq!(sel["avoidFamilies"], json!(["claude", "gpt"]), "a lone pool carries the set too: {r}");
+    assert_eq!(sel["avoidDriver"], "claudeAgent");
+    let pick =
+        "async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'], avoidDriver: 'claudeAgent' })";
+    assert_eq!(result(&h.exec_as(WORKER, pick).await)["instanceId"], "gemini-a");
+}
+
+#[tokio::test]
+async fn a_pool_reviewer_with_every_member_avoided_warns_and_still_picks() {
+    let h = harness(json!({"frontier": {"mixed": true, "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "codex-a", "model": SOL, "effort": "high"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h, "gemini-a", GEMINI, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    let m = &r["model"];
+    assert_eq!(
+        m["warning"],
+        "every member of pool frontier that can run is like the avoid set, so the review is not independent",
+        "{r}"
+    );
+    assert!(m["problem"].is_null(), "{m}");
+    assert_eq!(m["modelSelection"]["pool"], "frontier");
+    assert!(m["modelSelection"].get("avoidFamilies").is_none(), "{m}");
+
+    let out = h.exec("async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude', avoidFamilies: ['gpt'] })").await;
+    assert!(
+        err_text(&out).contains("pool frontier has no member outside the claude and gpt model families"),
+        "the singular and the set add up: {}",
+        out.text
+    );
+    let out = h.exec("async () => wf.pick({ pool: 'frontier', avoidDrivers: ['claudeAgent', 'codex'] })").await;
+    assert!(
+        err_text(&out).contains("pool frontier has no member that is not a claudeAgent or codex instance"),
+        "{}",
+        out.text
+    );
+}
+
+#[tokio::test]
+async fn the_avoid_set_is_only_for_the_review_and_models_slots() {
+    let h = harness(json!({}));
+    let repo = configure(&h, three_families());
+    let out =
+        h.exec_as(WORKER, &format!("async () => {}", slot_avoiding("passes", &repo, "avoidFamilies: ['gpt']"))).await;
+    assert!(
+        err_text(&out).contains("avoidFamilies and avoidDrivers are only supported for the review and models slots"),
+        "{}",
+        out.text
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_set_is_reported_on_a_lone_reviewer_and_an_empty_set_avoids_nothing() {
+    let h = harness(json!({}));
+    let repo = configure(&h, json!({"models": {"reviewer": {"model": GEMINI, "effort": "high"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    assert_eq!(
+        r["model"]["caller"],
+        json!({"from": "the avoid set", "family": null, "families": ["claude", "gpt"], "driver": "claudeAgent"}),
+        "{r}"
+    );
+    assert!(r["model"].get("warning").is_none(), "{r}");
+
+    let repo = configure(
+        &h,
+        json!({"models": {"worker": {"model": CLAUDE}, "reviewer": [{"model": CLAUDE, "effort": "high"},
+                                                                      {"model": SOL, "effort": "high"}]}}),
+    );
+    let v = result(&h.exec(&format!("async () => {}", slot("review", &repo))).await);
+    assert_eq!(v["model"]["chosen"], 1, "with no caller the worker's family is avoided: {v}");
+    let call = format!("async () => {}", slot_avoiding("review", &repo, "avoidFamilies: [], avoidDrivers: []"));
+    let v = result(&h.exec(&call).await);
+    assert_eq!(v["model"]["chosen"], 0, "an explicit empty set does not fall back to models.worker: {v}");
+    assert_eq!(v["model"]["caller"]["from"], "the avoid set");
+}
+
+#[tokio::test]
+async fn a_review_with_no_reviewer_model_warns_that_the_avoid_set_is_unchecked() {
+    let h = harness(json!({}));
+    let repo = configure(&h, json!({"models": {"reviewer": null}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']")).await;
+    assert_eq!(r["model"], json!(null), "{r}");
+    assert_eq!(
+        reviewer_warnings(&r),
+        ["model reviewer: no reviewer model is set, so the review skill runs its own default, which inspan cannot \
+          check against the avoid set"]
+    );
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert!(reviewer_warnings(&r).is_empty(), "without a set nothing changes: {r}");
+}
+
+#[tokio::test]
+async fn an_avoid_set_prefers_a_known_third_family_to_an_unclassified_model() {
+    let h = harness(json!({}));
+    h.fake
+        .set_providers(vec![provider("house-a", "codex", &["house-model"]), provider("gemini-a", "gemini", &[GEMINI])]);
+    let repo =
+        configure(&h, json!({"models": {"reviewer": [{"model": "house-model"}, {"model": GEMINI, "effort": "high"}]}}));
+    let call = format!("async () => {}", slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']"));
+    let v = result(&h.exec(&call).await);
+    let m = &v["model"];
+    assert_eq!(m["chosen"], 1, "{v}");
+    assert_eq!(m["skipped"][0]["reason"], "model family and driver cannot be told apart from the avoid set");
+
+    configure(&h, json!({"models": {"reviewer": [{"model": "house-model"}]}}));
+    let v = result(&h.exec(&call).await);
+    assert_eq!(v["model"]["chosen"], 0, "{v}");
+    assert_eq!(
+        v["model"]["warning"],
+        "no reviewer candidate that can run is known to be unlike the avoid set, so the review may not be \
+         independent; using [0] house-model, whose model family and driver cannot be told apart from it"
+    );
+}
+
+#[tokio::test]
+async fn an_inconclusive_family_probe_leaves_a_lone_pool_runnable_without_hints() {
+    let h = harness(json!({"claudes": {"driver": "claudeAgent", "model": CLAUDE, "effort": "high",
+                                       "members": [{"instanceId": "claude-a"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "claudes"}}}));
+    h.fake.fault(Rule::on("orchestrator_capabilities").target(CLAUDE).call(2).fail(Failure::down("T3 is busy")));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "claudes", "pick": "wf.pick({ pool: \"claudes\" }) gives the modelSelection"}),
+        "a failed probe is not evidence of an unlike member: {r}"
+    );
+    assert!(r["model"]["problem"].is_null(), "{r}");
+}
+
+#[tokio::test]
+async fn an_avoid_set_passes_over_a_pool_of_unclassified_models() {
+    let h = harness(json!({"house": {"driver": "codex", "model": "house-model",
+                                     "members": [{"instanceId": "house-a"}]}}));
+    h.fake
+        .set_providers(vec![provider("house-a", "codex", &["house-model"]), provider("gemini-a", "gemini", &[GEMINI])]);
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "house"}, {"model": GEMINI, "effort": "high"}]}}));
+    let call = format!("async () => {}", slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']"));
+    let v = result(&h.exec(&call).await);
+    assert_eq!(v["model"]["chosen"], 1, "{v}");
+    assert_eq!(v["model"]["skipped"][0]["reason"], "model family and driver cannot be told apart from the avoid set");
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "house"}}}));
+    let v = result(&h.exec(&call).await);
+    assert_eq!(
+        v["model"]["warning"],
+        "no member of pool house that can run is known to be unlike the avoid set, so the review may not be independent",
+        "{v}"
+    );
+    assert_eq!(v["model"]["modelSelection"]["avoidFamilies"], json!(["claude", "gpt"]));
+}
+
+#[tokio::test]
+async fn an_explicit_empty_set_takes_the_first_reviewer_without_a_warning() {
+    let h = harness(json!({}));
+    let repo = configure(&h, three_families());
+    let call = slot_avoiding("review", &repo, "avoidFamilies: [], avoidDrivers: []");
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert_eq!(r["model"]["chosen"], 0, "{r}");
+    assert!(r["model"].get("warning").is_none(), "{r}");
+    assert_eq!(r["model"]["skipped"], json!([]));
+}
+
+#[tokio::test]
+async fn a_named_instance_gets_no_lone_pool_hint_from_either_slot_unless_it_passes_a_set() {
+    let h = harness(json!({"frontier": {"mixed": true, "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "codex-a", "model": SOL, "effort": "high"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    for name in ["review", "models"] {
+        let sel = |r: &Value| {
+            if name == "review" {
+                r["model"]["modelSelection"].clone()
+            } else {
+                r["reviewer"]["modelSelection"].clone()
+            }
+        };
+        let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding(name, &repo, "instance: 'codex-a'")).await;
+        assert_eq!(
+            sel(&r),
+            json!({"pool": "frontier", "pick": "wf.pick({ pool: \"frontier\" }) gives the modelSelection"}),
+            "{name}: {r}"
+        );
+        let r = slot_as(
+            &h,
+            "claude-a",
+            CLAUDE,
+            &slot_avoiding(name, &repo, "instance: 'codex-a', avoidFamilies: ['claude']"),
+        )
+        .await;
+        assert_eq!(sel(&r)["avoidFamily"], "claude", "{name}: an explicit set still applies: {r}");
+    }
 }

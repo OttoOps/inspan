@@ -200,11 +200,12 @@ result:
    resolve its `modelSelection`. A
    `{ pool, pick }` selection means
    `await wf.pick({ pool, avoidDriver, avoidFamily })`, passing
-   `avoidDriver` and `avoidFamily` only when the selection carries them;
+   `avoidDriver` and `avoidFamily` only when the selection carries them,
+   and `avoidDrivers` and `avoidFamilies` the same way;
    use the pick's `modelSelection`. When `models.reviewer` is a list,
-   `model` is the entry inspan chose for this thread's model family; a
-   `warning` on it (every entry that can run shares that family) goes into
-   the PR description. The arguments
+   `model` is the entry inspan chose for this thread's model family. A
+   `warning` on `model` (every entry that can run shares that family, or a
+   lone reviewer is of it) goes into the PR description. The arguments
    open with `provider=<instanceId> model=<model>`, then
    `effort=<value>` when its `options` hold an effort (a pick also returns
    it as `effort`). A `modelSelection` of `null` means T3 does not offer the

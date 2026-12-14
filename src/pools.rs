@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
-use crate::family::{family_name, model_family};
+use crate::family::model_family;
 use crate::field::{self, invalid, within};
 use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
+use crate::slots::{avoid_set, phrase};
 use crate::store::{Limit, LimitStop, PickHold, PickRecord, Store};
 use crate::usage::{Readings, Usage, UsageSource, next_read};
 use crate::wf::{ACTIVE, Wf};
@@ -864,38 +865,33 @@ impl Wf {
         self.pick_avoiding(name, None).await
     }
 
-    pub async fn pick_unlike(
-        &self,
-        name: &str,
-        avoid_driver: Option<&str>,
-        avoid_family: Option<&str>,
-    ) -> Result<Picked> {
-        let driver = avoid_driver.map(str::trim).filter(|d| !d.is_empty());
-        let family = avoid_family.map(str::trim).filter(|f| !f.is_empty()).map(family_name);
-        self.pick_from(name, None, driver, family.as_deref()).await
+    pub async fn pick_unlike(&self, name: &str, avoid_drivers: &[String], avoid_families: &[String]) -> Result<Picked> {
+        let drivers = avoid_set(avoid_drivers.iter().cloned(), false);
+        let families = avoid_set(avoid_families.iter().cloned(), true);
+        self.pick_from(name, None, &drivers, &families).await
     }
 
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
-        self.pick_from(name, avoid, None, None).await
+        self.pick_from(name, avoid, &[], &[]).await
     }
 
     pub(crate) async fn could_pick(
         &self,
         name: &str,
-        avoid_driver: Option<&str>,
-        avoid_family: Option<&str>,
+        avoid_drivers: &[String],
+        avoid_families: &[String],
     ) -> Result<()> {
-        self.plan(name, None, avoid_driver, avoid_family, false).await.map(|_| ())
+        self.plan(name, None, avoid_drivers, avoid_families, false).await.map(|_| ())
     }
 
     async fn pick_from(
         &self,
         name: &str,
         avoid: Option<Avoid<'_>>,
-        avoid_driver: Option<&str>,
-        avoid_family: Option<&str>,
+        avoid_drivers: &[String],
+        avoid_families: &[String],
     ) -> Result<Picked> {
-        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_driver, avoid_family, true).await?;
+        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_drivers, avoid_families, true).await?;
         let pool = &pool;
         let at = self.now();
         let debit: BTreeMap<String, i64> = c
@@ -938,38 +934,42 @@ impl Wf {
         &self,
         name: &str,
         avoid: Option<Avoid<'_>>,
-        avoid_driver: Option<&str>,
-        avoid_family: Option<&str>,
+        avoid_drivers: &[String],
+        avoid_families: &[String],
         lock: bool,
     ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
         let mut pool = self.pool(name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         let mut avoided = Vec::new();
-        if avoid_family.is_some() || avoid_driver.is_some() {
+        if !avoid_families.is_empty() || !avoid_drivers.is_empty() {
             let config = pool.clone();
             pool.members.retain(|m| {
                 let driver = provider(&caps, &m.instance_id).and_then(|p| p["driverKind"].as_str());
-                let reason = match (avoid_family, model_family(config.model_of(m))) {
-                    (Some(want), Some(family)) => (want == family).then_some(SAME_FAMILY),
-                    _ => (avoid_driver.is_some() && driver == avoid_driver).then_some(SAME_DRIVER),
+                let reason = match (avoid_families.is_empty(), model_family(config.model_of(m))) {
+                    (false, Some(family)) => avoid_families.iter().any(|f| f == family).then_some(SAME_FAMILY),
+                    _ => driver.is_some_and(|d| avoid_drivers.iter().any(|x| x == d)).then_some(SAME_DRIVER),
                 };
                 avoided.extend(reason.map(|r| Skipped { instance_id: m.instance_id.clone(), reason: r.into() }));
                 reason.is_none()
             });
             if pool.members.is_empty() {
-                let why = match (avoid_family, avoid_driver) {
-                    (Some(family), None) => {
-                        format!("pool {name} has no member outside the {family} model family, the caller's")
+                let families = match avoid_families {
+                    [one] => format!("the {one} model family"),
+                    many => format!("the {} model families", phrase(many)),
+                };
+                let drivers = match avoid_drivers {
+                    [one] => format!("the {one} driver"),
+                    many => format!("the {} drivers", phrase(many)),
+                };
+                let why = match (avoid_families, avoid_drivers) {
+                    ([one], []) => format!("pool {name} has no member outside the {one} model family, the caller's"),
+                    (_, []) => format!("pool {name} has no member outside {families}"),
+                    ([], [one]) => {
+                        format!("pool {name} has no member that is not a {one} instance, the caller's driver")
                     }
-                    (None, Some(driver)) => {
-                        format!("pool {name} has no member that is not a {driver} instance, the caller's driver")
-                    }
-                    (family, driver) => format!(
-                        "pool {name} has no member unlike the caller (the {} model family, the {} driver)",
-                        family.unwrap_or_default(),
-                        driver.unwrap_or_default()
-                    ),
+                    ([], many) => format!("pool {name} has no member that is not a {} instance", many.join(" or ")),
+                    _ => format!("pool {name} has no member unlike the caller ({families}, {drivers})"),
                 };
                 return Err(NoMember(why).into());
             }

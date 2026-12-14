@@ -88,6 +88,10 @@ struct SlotArgs {
     skills: Option<Vec<String>>,
     files: Option<Vec<String>>,
     profile: Option<String>,
+    #[serde(rename = "avoidFamilies")]
+    avoid_families: Option<Vec<String>>,
+    #[serde(rename = "avoidDrivers")]
+    avoid_drivers: Option<Vec<String>>,
 }
 
 const FILE_SLOTS: &[&str] = &["delivery", "review", "models", "passes"];
@@ -459,7 +463,10 @@ impl Wf {
     }
 
     pub(crate) async fn choose_reviewers(&self, thread: &Caller, eff: &mut Value, caps: &Caps) {
-        let has_chain = |models: &Value| models[slots::REVIEWER_ROLE]["chain"].is_array();
+        let has_chain = |models: &Value| {
+            let reviewer = &models[slots::REVIEWER_ROLE];
+            reviewer["chain"].is_array() || thread.known() || thread.explicit
+        };
         let mut sets: Vec<&Value> = vec![&eff["models"]];
         sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
         sets.retain(|m| has_chain(m));
@@ -470,31 +477,36 @@ impl Wf {
         let mut names = BTreeSet::new();
         let mut searched = Searches::new();
         for models in &sets {
-            let worker_pool = match models["worker"]["spec"]["pool"].as_str() {
+            let chained = models[slots::REVIEWER_ROLE]["chain"].is_array();
+            let worker_pool = match models["worker"]["spec"]["pool"].as_str().filter(|_| chained) {
                 Some(p) => self.pool_sides(p, caps, &mut searched).await,
                 None => None,
             };
             callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
-            let chain = models[slots::REVIEWER_ROLE]["chain"].as_array().into_iter().flatten();
-            names.extend(chain.filter_map(|c| c["spec"]["pool"].as_str()).map(String::from));
+            let reviewer = &models[slots::REVIEWER_ROLE];
+            let chain = reviewer["chain"].as_array().into_iter().flatten().map(|c| &c["spec"]);
+            names.extend(chain.chain([&reviewer["spec"]]).filter_map(|s| s["pool"].as_str()).map(String::from));
         }
         let mut base: BTreeMap<String, Option<std::result::Result<(), String>>> = BTreeMap::new();
-        let mut unlike: BTreeMap<(String, Option<String>, Option<String>), bool> = BTreeMap::new();
+        let mut unlike: BTreeMap<LookKey, (bool, bool)> = BTreeMap::new();
         for name in &names {
             if !self.config().pools.contains_key(name) {
                 base.insert(name.clone(), None);
                 continue;
             }
-            let can = match self.could_pick(name, None, None).await {
+            let can = match self.could_pick(name, &[], &[]).await {
                 Err(e) if pools::refused(&e) => Err(format!("{e:#}")),
                 _ => Ok(()),
             };
             if can.is_ok() {
-                for c in callers.iter().chain([thread]).filter(|c| c.family.is_some() || c.driver.is_some()) {
-                    let key = (name.clone(), c.family.clone(), c.driver.clone());
+                let sides = self.pool_sides(name, caps, &mut searched).await.unwrap_or_default();
+                for c in callers.iter().chain([thread]).filter(|c| c.known()) {
+                    let key = (name.clone(), c.families.clone(), c.drivers.clone());
                     if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                        let refused = self.could_pick(name, c.driver.as_deref(), c.family.as_deref()).await;
-                        slot.insert(!refused.is_err_and(|e| pools::refused(&e)));
+                        let probe = self.could_pick(name, &c.drivers, &c.families).await;
+                        let refused = probe.as_ref().is_err_and(pools::refused);
+                        let known = sides.iter().filter(|s| s.unready.is_none()).any(|s| slots::is_unlike(s, c));
+                        slot.insert((!refused, probe.is_ok() && known));
                     }
                 }
             }
@@ -503,9 +515,13 @@ impl Wf {
         let look = |pool: &str, c: &Caller| match base.get(pool) {
             None | Some(None) => PoolLook::Missing,
             Some(Some(Err(why))) => PoolLook::Unrunnable(why.clone()),
-            Some(Some(Ok(()))) => PoolLook::Ready {
-                unlike: unlike.get(&(pool.to_string(), c.family.clone(), c.driver.clone())).copied().unwrap_or(true),
-            },
+            Some(Some(Ok(()))) => {
+                let (unlike, verified) = unlike
+                    .get(&(pool.to_string(), c.families.clone(), c.drivers.clone()))
+                    .copied()
+                    .unwrap_or((true, false));
+                PoolLook::Ready { unlike, verified }
+            }
         };
         let mut workers = callers.into_iter();
         let mut choose = |models: &mut Value| {
@@ -513,8 +529,12 @@ impl Wf {
                 return;
             }
             let worker = workers.next().unwrap_or_default();
-            let who = if thread.family.is_some() || thread.driver.is_some() { thread } else { &worker };
             let entry = &mut models[slots::REVIEWER_ROLE];
+            if !entry["chain"].is_array() {
+                slots::judge_reviewer(entry, thread, caps, &look);
+                return;
+            }
+            let who = if thread.known() || thread.explicit { thread } else { &worker };
             let mut against_worker = entry.clone();
             slots::choose_reviewer(&mut against_worker, &worker, caps, &look);
             slots::choose_reviewer(entry, who, caps, &look);
@@ -590,6 +610,11 @@ impl Wf {
                 if a.profile.is_some() && !profiled {
                     bail!("wf.slot: profile is only supported for the {} slots", PROFILE_SLOTS.join(", "));
                 }
+                if (a.avoid_families.is_some() || a.avoid_drivers.is_some())
+                    && !matches!(a.name.as_str(), "review" | "models")
+                {
+                    bail!("wf.slot: avoidFamilies and avoidDrivers are only supported for the review and models slots");
+                }
                 let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), a.instance.as_deref()).await?;
                 let r = self.resolve_slots(&ctx, &a.skills.unwrap_or_default()).await?;
                 let mut warnings = ctx.warnings.clone();
@@ -612,8 +637,19 @@ impl Wf {
                     _ => Caps::Unchecked,
                 };
                 let mut eff = view.base_json(&caps);
+                let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
                 if matches!(a.name.as_str(), "review" | "models") {
-                    self.choose_reviewers(&ctx.caller(), &mut eff, &caps).await;
+                    self.choose_reviewers(&caller, &mut eff, &caps).await;
+                    let reviewer = &mut eff["models"][slots::REVIEWER_ROLE];
+                    if a.instance.is_some()
+                        && !caller.explicit
+                        && !reviewer["chain"].is_array()
+                        && let Some(o) = reviewer.as_object_mut()
+                    {
+                        for k in ["avoidFamily", "avoidFamilies", "avoidDriver", "avoidDrivers"] {
+                            o.remove(k);
+                        }
+                    }
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
@@ -626,8 +662,11 @@ impl Wf {
                         m["modelSelection"] = model_selection(reviewer, ctx.instance.as_deref(), &caps);
                         m
                     };
+                    let lone = out["model"]["chain"].is_null();
                     if a.instance.is_none()
-                        && out["model"]["chain"].is_null()
+                        && !caller.explicit
+                        && lone
+                        && slots::avoid_hints(&out["model"]["modelSelection"]) == (Vec::new(), Vec::new())
                         && let (Some(driver), Some(pool)) =
                             (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
                         && self.pool_has_other_driver(pool, driver).await
@@ -639,9 +678,9 @@ impl Wf {
                         });
                     }
                     let sel = out["model"]["modelSelection"].clone();
+                    let (families, drivers) = slots::avoid_hints(&sel);
                     if let Some(pool) = sel["pool"].as_str()
-                        && let Err(e) =
-                            self.could_pick(pool, sel["avoidDriver"].as_str(), sel["avoidFamily"].as_str()).await
+                        && let Err(e) = self.could_pick(pool, &drivers, &families).await
                     {
                         out["model"]["modelSelection"] = Value::Null;
                         out["model"]["problem"] = json!(format!("{e:#}"));
@@ -657,7 +696,8 @@ impl Wf {
                 };
                 out["line"] = json!(line);
                 warnings.extend(r.problems().into_iter().map(|p| format!("config problem (ignored): {p}")));
-                let chosen = if a.name == "review" { &out["model"] } else { &out[slots::REVIEWER_ROLE] };
+                let chosen =
+                    if a.name == "review" { &eff["models"][slots::REVIEWER_ROLE] } else { &out[slots::REVIEWER_ROLE] };
                 if let Some(w) = chosen["warning"].as_str() {
                     warnings.push(format!("model reviewer: {w}"));
                 }
@@ -701,10 +741,10 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
     if let Some(pool) = spec["pool"].as_str() {
         let mut sel = json!({"pool": pool});
         let mut args = format!("pool: {pool:?}");
-        for k in ["avoidFamily", "avoidDriver"] {
-            if let Some(v) = m[k].as_str() {
-                sel[k] = json!(v);
-                args.push_str(&format!(", {k}: {v:?}"));
+        for k in ["avoidFamily", "avoidFamilies", "avoidDriver", "avoidDrivers"] {
+            if !m[k].is_null() {
+                sel[k] = m[k].clone();
+                args.push_str(&format!(", {k}: {}", m[k]));
             }
         }
         sel["pick"] = json!(format!("wf.pick({{ {args} }}) gives the modelSelection"));
@@ -721,8 +761,9 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
         })
     };
     let mut offers = slots::model_offers(caps, model, spec["provider"].as_str());
-    if let Some(avoid) = m["avoidDriver"].as_str() {
-        offers.retain(|(id, _)| slots::instance_driver(caps, id).as_deref() != Some(avoid));
+    let (_, avoid) = slots::avoid_hints(m);
+    if !avoid.is_empty() {
+        offers.retain(|(id, _)| slots::instance_driver(caps, id).is_none_or(|d| !avoid.contains(&d)));
     }
     let fitting: Vec<&(String, Value)> =
         offers.iter().filter(|(_, e)| effort.is_some_and(|want| slots::offers_effort(e, want))).collect();
@@ -799,6 +840,8 @@ fn reviewer_warnings(v: &Value) -> Vec<String> {
     });
     warning(&v["models"]).into_iter().chain(profiles).collect()
 }
+
+type LookKey = (String, Vec<String>, Vec<String>);
 
 type Searches = BTreeMap<String, std::result::Result<Value, String>>;
 
