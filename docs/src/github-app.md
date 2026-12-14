@@ -759,6 +759,77 @@ maintainer, as the
 [contribution guide](https://github.com/OttoOps/inspan/blob/main/.github/CONTRIBUTING.md#ai-review)
 describes.
 
+### Audit every repository the App reaches
+
+The App can push to every repository its installation reaches, so a
+repository with no pull request rule on its default branch lets an agent
+push straight to that branch. This audit lists the repositories the
+installation reaches and prints each one whose default branch has no active
+pull request rule that the App cannot bypass. It reads with an installation
+token, so `current_user_can_bypass` answers for the App, and it sees
+organization rulesets as well as repository ones, because GitHub returns
+every active rule that applies to the branch. Replace `OWNER` with the
+account the App is installed on:
+
+```sh
+(
+  set -euo pipefail
+  owner=OWNER
+  export GH_TOKEN
+  GH_TOKEN=$(inspan github-app token --owner "$owner")
+  repos=$(gh api --paginate /installation/repositories \
+    --jq '.repositories[] | [.full_name, .default_branch] | @tsv')
+  [ -n "$repos" ] || { echo "the installation reaches no repository" >&2; exit 1; }
+  checked=0 exceptions=0
+  while IFS=$'\t' read -r repo branch <&3; do
+    checked=$((checked + 1))
+    ids=$(gh api --paginate "repos/$repo/rules/branches/$(jq -rn --arg b "$branch" '$b | @uri')" \
+      --jq '.[] | select(.type == "pull_request") | .ruleset_id')
+    held=no
+    for id in $ids; do
+      bypass=$(gh api "repos/$repo/rulesets/$id" --jq .current_user_can_bypass)
+      [ "$bypass" = never ] && held=yes
+    done
+    if [ "$held" = no ]; then
+      exceptions=$((exceptions + 1))
+      echo "$repo: no pull request rule the App cannot bypass on $branch"
+    fi
+  done 3<<<"$repos"
+  echo "$checked repositories checked, $exceptions exceptions"
+  [ "$exceptions" -eq 0 ]
+)
+```
+
+The audit runs in a subshell, so a failure ends the audit and leaves your
+terminal open. It exits 0 only when it has checked at least one repository
+and found no exception. A failed mint, a refused or failed API read, or an
+installation that reaches no repository stops it with exit 1 and GitHub's
+error, never with a pass. It checks the pull request rule and its bypass,
+not the rest of the table above; read a repository's rulesets for those.
+
+The audit sees an organization ruleset only through the rules it applies to
+a branch. To read the organization's rulesets themselves, sign in as an
+organization owner and open
+`https://github.com/organizations/OWNER/settings/rules`, or from a terminal
+outside T3 Code, with a login that has the `admin:org` scope:
+
+```sh
+gh auth refresh --hostname github.com --scopes admin:org
+gh api --paginate orgs/OWNER/rulesets --jq '.[] | {id, name, target, enforcement}'
+```
+
+Without that scope GitHub answers 404 Not Found. That means the read
+failed, not that the organization has no rulesets.
+
+On OttoOps, as of December 2026, the installation is set to selected
+repositories, six of them, and the audit prints no exception. The
+organization's rulesets page, read as an organization owner, lists no
+rulesets, so repository rulesets do the enforcement. Each of the six has
+one active on its default branch, with `current_user_can_bypass` set to
+`never` for the App. Two apply the full set of rules above. The other four
+require a pull request with no approving review, restrict deletions, block
+force pushes, and keep any status checks they already required.
+
 ## Review threads
 
 A review thread runs on the same T3 provider instances as every other agent
