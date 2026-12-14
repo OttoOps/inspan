@@ -847,6 +847,7 @@ impl App {
             "wf.show",
             "wf.slot",
             "wf.slots",
+            "wf.skill",
             "wf.usageStats",
             "wf.limits",
             "wf.status",

@@ -405,8 +405,9 @@ parent and a child, and the service keeps every link and message in its store.
   no Skill tool (Antigravity), so a leaf worker there can read a repo-local
   domain skill as `how` says. A session-listed skill with no `SKILL.md` on
   disk has a `null` path and stays `skill`, so for such a caller its `how` is
-  a skip. It throws, to retry, when T3 does not report the driver of the
-  caller's instance. `repo` overrides the project's workspace root, as with
+  a skip. It throws, to retry, when T3 cannot say which provider instance
+  and driver the caller's thread runs on, and records no config folder
+  then; a call with no caller thread resolves as a Skill-tool harness. `repo` overrides the project's workspace root, as with
   `wf.slot`.
 - `wf.slots({ repo?, instance?, skills?, files?, profile? })` returns every
   slot at once, as `inspan slots --json` prints it, with the caller `context`

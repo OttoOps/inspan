@@ -2038,4 +2038,19 @@ async fn wf_skill_throws_when_the_callers_driver_is_unknown() {
     skill(&s.repo.join(".claude/skills"), "widgets-schema", false);
     let out = s.run(Some(ME), r#"async () => wf.skill({ name: "widgets-schema" })"#, Reported::default()).await;
     assert!(format!("{out:?}").contains("did not report the driver of instance ghost"), "{out:?}");
+    assert!(s.h.app.store.instance_folder("ghost").unwrap().is_none(), "a refused lookup records no folder");
+    let out =
+        s.run(Some(ME), r#"async () => wf.skill({ name: "widgets-schema" })"#, own(&s.home.join(".claude"))).await;
+    assert!(format!("{out:?}").contains("retry"), "{out:?}");
+    assert!(s.h.app.store.instance_folder("ghost").unwrap().is_none(), "a reported folder is not recorded either");
+
+    let mut th = thread("mcp:no-instance", "running", common::T0);
+    th["projectId"] = json!("proj:widgets");
+    s.h.fake.put(th);
+    let code = format!("async () => wf.skill({{ name: \"widgets-schema\", repo: {:?} }})", s.repo.to_string_lossy());
+    let out = s.run(Some("mcp:no-instance"), &code, Reported::default()).await;
+    assert!(format!("{out:?}").contains("names no provider instance"), "{out:?}");
+
+    let out = s.run(None, &code, Reported::default()).await;
+    assert_eq!(ok_json(&out)["result"]["invoke"], "skill", "a call with no caller thread resolves as wf.slot does");
 }
