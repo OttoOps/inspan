@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardKey } from "../api/board";
+import { FilterBar } from "../filter/FilterBar";
+import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
 import { mountPane, NOW } from "../test/tickets";
 import { PRESS_MS } from "../shell/RowMenu";
@@ -306,14 +308,139 @@ describe("Needs you live updates", () => {
     expect(screen.queryByRole("button", { name: "Use your earlier draft for c1 widgets#12" })).toBeNull();
   });
 
-  it("shows N new over an empty pane that focus holds", async () => {
+  it("shows a card that arrives over an empty pane at once, though focus and the pointer are on All clear", async () => {
     const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [] }));
     act(() => document.querySelector<HTMLElement>(".all-clear")!.focus());
+    fireEvent.pointerEnter(document.querySelector(".nc-hold")!);
     await emit(boardState({ rev: 2, cards: [c3] }));
-    expect(document.querySelector(".all-clear")).toHaveFocus();
-    expect(screen.queryByText("No cards match the filter.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" }));
     expect(keys()).toEqual(["c3"]);
+    expect(screen.queryByRole("button", { name: /new .*in Needs you/ })).toBeNull();
+    expect(screen.queryByText("No cards match the filter.")).toBeNull();
+    expect(document.activeElement).toBe(item("c3").querySelector("article"));
+  });
+
+  it("holds a card that arrives while focus is on a kept draft's Copy and no card is listed", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    await emit(boardState({ rev: 2, cards: [] }));
+    act(() => screen.getByRole("button", { name: "Copy your draft for widgets#12, “Merge #81 at d4db97c?”" }).focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 3, cards: [c2] }));
+    expect(keys()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+  });
+
+  it("holds a new version of a kept draft's card while focus is on its Copy, and keeps Copy", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    await emit(boardState({ rev: 2, cards: [] }));
+    const copy = screen.getByRole("button", { name: "Copy your draft for widgets#12, “Merge #81 at d4db97c?”" });
+    act(() => copy.focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 3, cards: [{ ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z" }] }));
+    expect(keys()).toEqual([]);
+    expect(copy).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+  });
+
+  it("keeps a kept draft's focused Copy when a new version of its card arrives hidden by the filter", async () => {
+    const { emit, store, user } = await mountPane(
+      <FilterProvider storage={null}>
+        <FilterBar />
+        <NeedsYou />
+      </FilterProvider>,
+      boardState({ cards: [c1] }),
+    );
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    await emit(boardState({ rev: 2, cards: [] }));
+    await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "widgets#13");
+    await wait(200);
+    const copy = screen.getByRole("button", { name: "Copy your draft for widgets#12, “Merge #81 at d4db97c?”" });
+    act(() => copy.focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 3, cards: [{ ...c1, token: "tok-1b", at: "2026-12-01T10:25:00Z" }, c2] }));
+    await wait(IDLE_MS * 2);
+    expect(copy).toHaveFocus();
+    expect(keys()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+  });
+
+  it("holds a card that arrives while focus is on a refused reply's notice and no card is listed", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }), {
+      api: { answerCard: vi.fn(async () => Promise.reject(new Error("the ticket is closed"))) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 1 });
+    await wait(5000);
+    const away = document.body.appendChild(document.createElement("button"));
+    act(() => away.focus());
+    await wait(IDLE_MS);
+    await emit(boardState({ rev: 2, cards: [] }));
+    expect(keys()).toEqual([]);
+    act(() => document.querySelector<HTMLElement>(".nc-alert.is-fail button")!.focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 3, cards: [c2] }));
+    expect(keys()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+    away.remove();
+  });
+
+  it("shows an awake card at once when it arrives over All clear with a snoozed one", async () => {
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [] }));
+    act(() => document.querySelector<HTMLElement>(".all-clear")!.focus());
+    fireEvent.pointerEnter(document.querySelector(".nc-hold")!);
+    await emit(boardState({ rev: 2, cards: [card({ snoozedUntil: new Date(NOW + 3600_000).toISOString() }), c2] }));
+    expect(keys()).toEqual(["c2"]);
+    expect(document.activeElement).toBe(item("c2").querySelector("article"));
+  });
+
+  it("holds a card that arrives while focus is on Snoozed and no card is listed", async () => {
+    const asleep = card({ snoozedUntil: new Date(NOW + 3600_000).toISOString() });
+    const { emit } = await mountPane(<NeedsYou />, boardState({ cards: [asleep] }));
+    act(() => screen.getByRole("button", { name: "Snoozed (1)" }).focus());
+    await wait(IDLE_MS * 2);
+    await emit(boardState({ rev: 2, cards: [asleep, c2] }));
+    expect(keys()).toEqual([]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
+  });
+
+  it("lets go of the stand-in for the last card answered, then shows the next card at once", async () => {
+    const { emit, api } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
+    const body = document.querySelector(".nc-hold")!;
+    fireEvent.pointerEnter(body);
+    fireEvent.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }), { detail: 1 });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Undo reply “merge” to c1" }));
+    await wait(5000);
+    expect(api.answerCard).toHaveBeenCalled();
+    await emit(boardState({ rev: 2, cards: [] }));
+    expect(keys()).toEqual(["gone:c1 resolved"]);
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS);
+    expect(document.querySelector(".all-clear")).toHaveFocus();
+    await wait(IDLE_MS * 3);
+    await emit(boardState({ rev: 3, cards: [c2] }));
+    expect(keys()).toEqual(["c2"]);
+    expect(document.activeElement).toBe(item("c2").querySelector("article"));
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.pointerEnter(body);
+    await emit(boardState({ rev: 4, cards: [c2, c3] }));
+    expect(keys()).toEqual(["c2"]);
+    expect(screen.getByRole("button", { name: "Show 1 new - 1 blocker in Needs you" })).toBeInTheDocument();
+  });
+
+  it("keeps holding while focus is on a lone stand-in that keeps a draft", async () => {
+    const { emit, store } = await mountPane(<NeedsYou />, boardState({ cards: [c1] }));
+    store.setDraft(cardKey(c1), "ship it Friday", "widgets#12, “Merge #81 at d4db97c?”");
+    const body = document.querySelector(".nc-hold")!;
+    fireEvent.pointerEnter(body);
+    act(() => item("c1").querySelector<HTMLElement>("article")!.focus());
+    await emit(boardState({ rev: 2, cards: [] }));
+    expect(document.activeElement).toBe(document.querySelector(".nc-gone"));
+    fireEvent.pointerLeave(body);
+    await wait(IDLE_MS * 3);
+    await emit(boardState({ rev: 3, cards: [c2] }));
+    expect(keys()).toEqual(["gone:c1 resolvedYour draft for widgets#12, “Merge #81 at d4db97c?”: “ship it Friday”CopyDiscard"]);
+    expect(screen.getByRole("button", { name: "Show 1 new in Needs you" })).toBeInTheDocument();
   });
 
   it("holds while a card's action menu is open", async () => {

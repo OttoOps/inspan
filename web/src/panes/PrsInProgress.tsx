@@ -229,18 +229,18 @@ export function PrsInProgress() {
   const loaded = v !== null;
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
   const jump = useAskJump(setSaid);
-  const chrome = useRef<HTMLElement | null>(null);
-  const hold = usePaneHold<HTMLDivElement, HTMLDivElement>(false, chrome);
+  const hold = usePaneHold<HTMLDivElement, HTMLDivElement, HTMLElement>(false);
   const holdRef = hold.body.ref;
+  const chromeRef = hold.also.ref;
   const paneRef = useCallback(
     (el: HTMLDivElement | null) => {
       pane.current = el;
-      chrome.current = el?.closest<HTMLElement>(".pane") ?? null;
+      chromeRef(el?.closest<HTMLElement>(".pane") ?? null);
       holdRef(el);
     },
-    [holdRef],
+    [holdRef, chromeRef],
   );
-  const { onPointerEnter, onPointerLeave, onPointerDown } = hold.body;
+  const { onPointerEnter, onPointerLeave, onPointerDown, onPointerOver } = hold.body;
   const frame = useRef<Frame | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const wasOpen = useRef(new Map<string, boolean>());
@@ -386,6 +386,7 @@ export function PrsInProgress() {
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onPointerDown={onPointerDown}
+      onPointerOver={onPointerOver}
     >
       <p className="sr" role="status" aria-live="polite">
         {said}

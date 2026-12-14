@@ -25,7 +25,7 @@ import "./needs.css";
 import { CardLink, OPT_EVENT, REPLY_EVENT, RefTab, RefText, RefTime, TicketGo } from "./RefChip";
 import { refIndex, tokPrs } from "./refs";
 import { ctlItem } from "./rowItems";
-import { GUARD_MS, MOVE_MS, usePaneHold } from "./liveEdge";
+import { GUARD_MS, HOLD_FREE, MOVE_MS, usePaneHold } from "./liveEdge";
 import { flashMs } from "./NewIssues";
 import { focusStop } from "../layout/rowNav";
 import { ROOM_EVENT, layoutTop } from "../layout/stackedDispatch";
@@ -1692,8 +1692,7 @@ export function NeedsYou() {
   const allOn = useRef(false);
   const onCardMenu = useCallback((open: boolean) => setCardMenus((n) => n + (open ? 1 : -1)), []);
   const busy = sends.some((s) => s.phase === "waiting" && !!cards?.some((c) => c.id === s.id && cardInstance(c) === s.inst)) || !!dictSnap.session?.slot?.startsWith(REPLY_SLOT) || menu !== null || cardMenus > 0;
-  const stripRef = useRef<HTMLDivElement>(null);
-  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy, stripRef);
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
   const held = hold.held;
   const prior = useRef<string[] | null>(null);
   const last = useRef(new Map<string, PlacedCard>());
@@ -1714,6 +1713,7 @@ export function NeedsYou() {
   const fullIds = useRef(new Set<number>());
   const bnKept = useRef<{ cardId: string; text: string; target: InspectTarget } | null>(null);
   const snoozedLast = useRef<ReadonlySet<string>>(new Set());
+  const bareLast = useRef(false);
   if (sig.current !== filter.sig) {
     sig.current = filter.sig;
     prior.current = null;
@@ -1735,7 +1735,7 @@ export function NeedsYou() {
   let talk = 0;
   const talkKeys: string[] = [];
   const slots: Slot[] = [];
-  if (!held || !prior.current) {
+  if (!held || !prior.current || (bareLast.current && !prior.current.length)) {
     reveal.current.clear();
     bnKept.current = bn;
     fullIds.current = new Set(fails.map((n) => n.id));
@@ -1877,6 +1877,13 @@ export function NeedsYou() {
     setWhole(!whole);
   };
   const pane = useRef<HTMLDivElement>(null);
+  const onStatus = useRef(false);
+  onStatus.current = !!document.activeElement?.matches(".all-clear, .nc-none") && !!pane.current?.contains(document.activeElement);
+  useLayoutEffect(() => {
+    const a = document.activeElement;
+    if (!onStatus.current || (a && a !== document.body)) return;
+    pane.current?.querySelector<HTMLElement>("article.nc, .nc-gone, .all-clear, .nc-none")?.focus({ preventScroll: true });
+  });
   const preview = !whole && allOn.current;
   const columns = useDecisionColumns(pane, preview);
   const pinNext = usePinnedNext(pane, preview);
@@ -2010,8 +2017,11 @@ export function NeedsYou() {
   };
 
   if (!board || !tree) return <p className="pane-note">Loading the board.</p>;
-  const cardIds = new Set(all.map((c) => c.id));
+  const cardIds = new Set(listed.flatMap((x) => ("card" in x ? [x.card.id] : [])));
   const kept = store.keptDrafts().filter((d) => !keyed.has(d.key) && !cardIds.has(d.id));
+  bareLast.current = !slots.length && !kept.length && !snoozed.length && !full.length;
+  const goneOnly = !kept.length && slots.every((x) => "gone" in x && !x.changed && !store.draft(x.key));
+  const freeMark = { [HOLD_FREE]: "" };
   const rows: (Slot | "fold")[] = [...listed];
   if (allOn.current) rows.splice(whole ? rows.length : columns, 0, "fold");
   const jump = (key: string) => {
@@ -2020,10 +2030,10 @@ export function NeedsYou() {
     shifted.current = Date.now() + GUARD_MS;
   };
   const upNext = preview ? slots.slice(columns, columns + (columns >= 3 ? 4 : 6)) : [];
-  const stripHold = { onPointerEnter: hold.body.onPointerEnter, onPointerLeave: hold.body.onPointerLeave, onPointerDown: hold.body.onPointerDown };
+  const stripHold = { onPointerEnter: hold.also.onPointerEnter, onPointerLeave: hold.also.onPointerLeave, onPointerDown: hold.also.onPointerDown, onPointerOver: hold.also.onPointerOver };
   const strip =
     slots.length || heldWord ? (
-      <div ref={stripRef} className="nc-strip" {...(stripSlot ? stripHold : {})}>
+      <div ref={hold.also.ref} className="nc-strip" {...(stripSlot ? stripHold : {})}>
         {heldWord ? (
           <button type="button" className="nc-new" data-urgent={urgent ? "" : undefined} aria-label={`Show ${heldWord} in Needs you`} onClick={showHeld}>
             {heldWord}
@@ -2048,7 +2058,7 @@ export function NeedsYou() {
         {said}
       </p>
       {strip && stripSlot ? createPortal(strip, stripSlot) : null}
-      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown}>
+      <div ref={hold.body.ref} className="nc-hold" onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown} onPointerOver={hold.body.onPointerOver}>
         {fails.map((n) => {
           const shownFull = full.includes(n);
           return (
@@ -2091,7 +2101,7 @@ export function NeedsYou() {
                   const text = store.draft(x.key);
                   return (
                     <li key={x.key} className="nc-item" data-key={x.key} data-gone="" data-fit-row="">
-                      <div className="nc-gone" role="group" tabIndex={-1} aria-label={x.gone} style={h ? { blockSize: h } : undefined}>
+                      <div className="nc-gone" role="group" tabIndex={-1} aria-label={x.gone} style={h ? { blockSize: h } : undefined} {...(goneOnly ? freeMark : {})}>
                         <span className="nc-gone-text">{x.gone}</span>
                         {bnShown?.cardId === x.id ? <BottleneckBadge who={x.id} text={bnShown.text} /> : null}
                         {x.changed ? (
@@ -2141,11 +2151,11 @@ export function NeedsYou() {
               })}
             </ul>
         ) : all.length > arrivals.length ? (
-          <p className="pane-note nc-none" role="status" tabIndex={-1}>
+          <p className="pane-note nc-none" role="status" tabIndex={-1} {...freeMark}>
             No cards match the filter.
           </p>
         ) : (
-          <p className="all-clear" role="status" tabIndex={-1}>
+          <p className="all-clear" role="status" tabIndex={-1} {...freeMark}>
             <Icon name="clear" small />
             <span className="all-clear-text">All clear. Nothing is waiting on you.</span>
           </p>

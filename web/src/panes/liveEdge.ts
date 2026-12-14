@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import { useDeadline } from "./hooks";
 
 const EDGE = 2;
@@ -11,6 +11,10 @@ export const MOVE_MS = 200;
 
 const POPUP = 'dialog, [role="dialog"], [role="menu"]';
 const OVERLAY = ".done-dock";
+
+export const HOLD_FREE = "data-hold-free";
+
+const free = (t: EventTarget | null) => t instanceof Element && t.hasAttribute(HOLD_FREE);
 
 function shownBox(el: HTMLElement): { left: number; right: number; top: number; bottom: number } {
   const r = el.getBoundingClientRect();
@@ -201,27 +205,32 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
   };
 }
 
-export interface PaneHold<P extends HTMLElement, L extends HTMLElement> {
+interface HoldArea<E extends HTMLElement> {
+  ref: (el: E | null) => void;
+  onPointerEnter: (e: PointerEvent<E>) => void;
+  onPointerLeave: (e: PointerEvent<E>) => void;
+  onPointerDown: (e: PointerEvent<E>) => void;
+  onPointerOver: (e: PointerEvent<E>) => void;
+}
+
+export interface PaneHold<P extends HTMLElement, L extends HTMLElement, S extends HTMLElement = HTMLDivElement> {
   held: boolean;
   list: Pick<LiveEdge<L>, "ref" | "el" | "toTop">;
-  body: {
-    ref: (el: P | null) => void;
-    onPointerEnter: (e: PointerEvent<P>) => void;
-    onPointerLeave: (e: PointerEvent<P>) => void;
-    onPointerDown: (e: PointerEvent<P>) => void;
-  };
+  body: HoldArea<P>;
+  also: HoldArea<S>;
 }
 
 const popup = (t: EventTarget | null) => t instanceof Element && !!t.closest(POPUP);
 
-export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean, also?: RefObject<HTMLElement | null>): PaneHold<P, L> {
+export function usePaneHold<P extends HTMLElement, L extends HTMLElement, S extends HTMLElement = HTMLDivElement>(busy: boolean): PaneHold<P, L, S> {
   const edge = useLiveEdge<L>();
   const node = useRef<P | null>(null);
-  const inside = useCallback(
-    (t: EventTarget | null) => t instanceof Node && (!!node.current?.contains(t) || !!also?.current?.contains(t)),
-    [also],
-  );
-  const [pointer, setPointer, leave, enter] = useHover(inside);
+  const alsoNode = useRef<S | null>(null);
+  const onAlso = useRef(false);
+  const seen = useRef<Event | null>(null);
+  const within = useCallback((t: EventTarget | null) => t instanceof Node && (!!node.current?.contains(t) || !!alsoNode.current?.contains(t)), []);
+  const inside = useCallback((t: EventTarget | null) => within(t) && !free(t), [within]);
+  const [pointer, setPointer, leave, hover] = useHover(within);
   const away = useAway();
   const [focus, setFocus] = useState(false);
   const [touchUntil, setTouchUntil] = useState(0);
@@ -273,6 +282,43 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
     setFocus(false);
   }, []);
 
+  const alsoRef = useCallback((el: S | null) => {
+    alsoNode.current = el;
+    if (el || !onAlso.current) return;
+    onAlso.current = false;
+    setPointer(false);
+  }, []);
+
+  const enter = (over: boolean) => (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") return touch();
+    onAlso.current = over;
+    hover();
+  };
+  const exit = (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch") return;
+    if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest(OVERLAY))) onAlso.current = false;
+    leave(e);
+  };
+  const down = (e: PointerEvent<HTMLElement>) => {
+    if (e.pointerType === "touch" || e.pointerType === "pen") touch();
+  };
+
+  const mark = (e: PointerEvent<HTMLElement>) => {
+    seen.current = e.nativeEvent;
+  };
+
+  useEffect(() => {
+    if (!pointer) return;
+    const stray = (e: globalThis.PointerEvent) => {
+      if (e.pointerType === "touch" || e === seen.current) return;
+      if (e.target instanceof Element && e.target.closest(`${OVERLAY}, ${POPUP}`)) return;
+      onAlso.current = false;
+      setPointer(false);
+    };
+    document.addEventListener("pointerover", stray);
+    return () => document.removeEventListener("pointerover", stray);
+  }, [pointer, setPointer]);
+
   const now = Date.now();
   if (pointer || (focus && !away) || busy || !edge.live) end.current = Infinity;
   else if (end.current === Infinity) end.current = now;
@@ -284,15 +330,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   return {
     held,
     list: { ref: edge.ref, el: edge.el, toTop: edge.toTop },
-    body: {
-      ref,
-      onPointerEnter: (e) => (e.pointerType === "touch" ? touch() : enter()),
-      onPointerLeave: (e) => {
-        if (e.pointerType !== "touch") leave(e);
-      },
-      onPointerDown: (e) => {
-        if (e.pointerType === "touch" || e.pointerType === "pen") touch();
-      },
-    },
+    body: { ref, onPointerEnter: enter(false), onPointerLeave: exit, onPointerDown: down, onPointerOver: mark },
+    also: { ref: alsoRef, onPointerEnter: enter(true), onPointerLeave: exit, onPointerDown: down, onPointerOver: mark },
   };
 }

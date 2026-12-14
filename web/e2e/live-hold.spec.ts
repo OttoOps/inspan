@@ -40,6 +40,34 @@ test("holds new cards while the pointer rests on Needs you and keeps a line for 
   await expect(needs.locator(".nc-gone")).toHaveCount(0);
 });
 
+test("shows a card that arrives after the last card was answered, with no refresh", async ({ page }) => {
+  const [c0, c1, c2] = gateCards(3);
+  const first = { ...boardState([c0]), tree: [ticket(10), ticket(11), ticket(12)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  const answer = needs.getByRole("button", { name: "merge, reply to c0 widgets#10" });
+  await answer.click();
+  await expect(needs.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible({ timeout: 8000 });
+  await emit({ ...first, rev: 2, cards: [] });
+  await expect(needs.locator(".nc-gone")).toHaveText("c0 resolved");
+  await page.mouse.move(0, 0);
+  await expect(needs.locator(".all-clear")).toBeVisible({ timeout: 9000 });
+  await emit({ ...first, rev: 3, cards: [c1] });
+  await expect(needs.locator('article[data-card="c1"]')).toBeVisible();
+  await expect(needs.getByRole("button", { name: /new .*in Needs you/ })).toHaveCount(0);
+  await needs.locator('article[data-card="c1"] .nc-top').hover();
+  await emit({ ...first, rev: 4, cards: [] });
+  await expect(needs.locator(".nc-gone")).toHaveText("c1 resolved");
+  await page.mouse.move(0, 0);
+  await expect(needs.locator(".all-clear")).toBeVisible({ timeout: 9000 });
+  await needs.locator(".all-clear").hover();
+  await emit({ ...first, rev: 5, cards: [c2] });
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+});
+
 test("holds a new ticket while the pointer rests on Issues in progress", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone shows one pane at a time and has no hover");
   const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
