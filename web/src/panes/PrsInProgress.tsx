@@ -7,13 +7,13 @@ import type { PaneSummary } from "../layout/registry";
 import { focusStop } from "../layout/rowNav";
 import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AskLink, useAskJump } from "./AskLink";
-import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
+import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
-import { GONE_MS, usePaneHold } from "./liveEdge";
+import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
-import { loosePrs, prBadge, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
+import { loosePrs, prBadge, prIdentity, prKeys, prParent, prTally, prTitle, prView, PR_FILTERS, type PrFilter, type PrGroup, type PrRow, type PrView } from "./prs";
 import { ctlItem, linkItem } from "./rowItems";
 import { titleOf } from "./tickets";
 import { useShownDispatch, type ShownDispatch } from "./useDispatch";
@@ -31,7 +31,6 @@ interface Spot {
 
 interface Stand {
   text: string;
-  until: number;
   h: number;
 }
 
@@ -140,36 +139,31 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
   );
 }
 
+const prId = (r: PrRow) => (r.pr ? prIdentity(r.pr.url) : r.key);
+
 function goneText(old: PrRow, v: PrView): string {
   const name = `${prBadge(old)}${old.pr ? forgeTag(old.pr.url) : ""}`;
-  const now = v.all.find((r) => r.key === old.key);
+  const now = v.all.find((r) => prId(r) === prId(old));
   return now?.merged ? `${name} merged` : now?.closed ? `${name} closed` : `${name} left PRs in progress`;
 }
 
-function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, at: number, height: (key: string) => number): { groups: HeldGroup[]; held: string[] } {
-  const once = slotsAt(v, frame, gone, at, height);
-  return once.groups.length || !frame.length ? once : slotsAt(v, frame, gone, -Infinity, height);
-}
-
-function slotsAt(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, at: number, height: (key: string) => number): { groups: HeldGroup[]; held: string[] } {
-  const byKey = new Map(v.shown.map((r) => [r.key, r]));
+function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, height: (key: string) => number): { groups: HeldGroup[]; held: string[] } {
+  const byId = new Map(v.shown.map((r) => [prId(r), r]));
   const fresh = new Map(v.groups.map((g) => [g.id, g]));
   const kept = new Set<string>();
   const groups = frame.flatMap((pg) => {
     const slots = pg.rows.flatMap((old): Slot[] => {
-      const r = byKey.get(old.key);
-      let g = gone.get(old.key);
-      if (r && !(g && g.until <= at)) {
+      const r = byId.get(prId(old));
+      if (r && !gone.has(old.key)) {
         kept.add(r.key);
-        gone.delete(r.key);
         return [{ key: r.key, r }];
       }
-      if (r) return [];
+      let g = gone.get(old.key);
       if (!g) {
-        g = { text: goneText(old, v), until: Date.now() + GONE_MS, h: height(old.key) };
+        g = { text: goneText(old, v), h: height(old.key) };
         gone.set(old.key, g);
       }
-      return g.until > at ? [{ key: old.key, gone: g }] : [];
+      return [{ key: old.key, gone: g }];
     });
     if (!slots.length) return [];
     const rows = slots.flatMap((x) => ("r" in x ? [x.r] : []));
@@ -245,7 +239,6 @@ export function PrsInProgress() {
     [holdRef],
   );
   const { onPointerEnter, onPointerLeave, onPointerDown } = hold.body;
-  const pointer = { onPointerEnter, onPointerLeave, onPointerDown };
   const frame = useRef<Frame | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const wasOpen = useRef(new Map<string, boolean>());
@@ -253,13 +246,12 @@ export function PrsInProgress() {
   const [, bump] = useReducer((x: number) => x + 1, 0);
 
   const shape = `${mode}|${view?.filter.sig ?? ""}`;
-  const at = Date.now();
   const was = frame.current?.shape === shape ? frame.current.groups : null;
   const still = !!v && !!was && hold.held;
   const height = (key: string) => [...(hold.list.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => r.dataset.key === key)?.offsetHeight ?? 0;
   let groups: HeldGroup[] = [];
   let held: string[] = [];
-  if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, at, height));
+  if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, height));
   else {
     gone.current.clear();
     if (v) {
@@ -268,8 +260,6 @@ export function PrsInProgress() {
     }
   }
   if (!was) wasOpen.current.clear();
-  const wake = Math.min(...[...gone.current.values()].flatMap((g) => (g.until > at ? [g.until] : [])));
-  useDeadline(wake, bump);
 
   useLayoutEffect(() => {
     const k = land.current;
@@ -391,15 +381,16 @@ export function PrsInProgress() {
       data-short={short ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
-      {...pointer}
-      {...menuOn}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onPointerDown={onPointerDown}
     >
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
       {slot ? (
         createPortal(
-          <div ref={ctl} className="pr-ctl" {...pointer}>
+          <div ref={ctl} className="pr-ctl">
             {fresh}
             {seg}
           </div>,
@@ -412,7 +403,7 @@ export function PrsInProgress() {
         </div>
       )}
       {groups.length ? (
-        <div ref={hold.list.ref} className="pr-list" role="list" aria-label="Pull requests">
+        <div ref={hold.list.ref} className="pr-list" role="list" aria-label="Pull requests" {...menuOn}>
           {groups.map((g) => (
             <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} />
           ))}
