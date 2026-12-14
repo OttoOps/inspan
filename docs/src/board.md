@@ -181,8 +181,8 @@ Each Collapse button reports its state with `aria-expanded`.
 - **Needs you.** Gates, blockers, reports and the watcher's escalations each
   become a tile, blockers first. Tiles fill as many columns at least 340 px
   wide as the pane fits, and a narrower pane shows one column at its full
-  width. Only filled columns take room, so one or two tiles share the
-  whole row. Needs you shows the first four tiles. With more waiting,
+  width. A tile keeps its column's width when fewer tiles than columns
+  wait, so one or two tiles sit at the left at card size. Needs you shows the first four tiles. With more waiting,
   **Up next** follows the first row. It lists the next four decisions in
   a wide pane or up to six in a one- or two-column pane. Each entry names
   the action and its target. **Check target** means the board could not

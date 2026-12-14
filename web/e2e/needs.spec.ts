@@ -986,7 +986,7 @@ test.describe("container reflow", () => {
   });
 
   for (const count of [1, 3]) {
-    test(`spreads ${count} card${count > 1 ? "s" : ""} across the whole row with no empty column`, async ({ page }) => {
+    test(`keeps ${count} card${count > 1 ? "s" : ""} at a full row's card width, left-aligned`, async ({ page }) => {
       await page.setViewportSize({ width: 2000, height: 1250 });
       await serveCards(page, gateCards(count));
       const tiles = page.locator('[data-pane="needs"] article.nc');
@@ -996,8 +996,8 @@ test.describe("container reflow", () => {
         const r = el.getBoundingClientRect();
         return { x: r.left, width: el.clientWidth, gap: parseFloat(getComputedStyle(el).columnGap) };
       });
-      expect(Math.floor((grid.width + grid.gap) / (340 + grid.gap))).toBeGreaterThan(3);
-      const cols = count;
+      const cols = Math.floor((grid.width + grid.gap) / (340 + grid.gap));
+      expect(cols).toBeGreaterThan(3);
       const rowCard = (grid.width - grid.gap * (cols - 1)) / cols;
       const boxes = await tiles.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()).map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })));
       boxes.forEach((b, i) => {
@@ -1398,17 +1398,17 @@ test.describe("answers that overflow the row", () => {
   test("keeps an open More menu on screen when narrowing moves answers into it", async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
     const cards = gateCards(1);
-    cards[0] = { ...cards[0]!, options: Array.from({ length: 8 }, (_, i) => `Deploy option ${"ABCDEFGH"[i]!.repeat(2)} now`) };
+    cards[0] = { ...cards[0]!, options: Array.from({ length: 4 }, (_, i) => `Deploy option ${"ABCD"[i]!.repeat(2)} now`) };
     await serveCards(page, cards);
     await slot(page, 900);
-    await expect(answer(page, 8)).toBeVisible();
+    await expect(answer(page, 4)).toBeVisible();
     await c0(page).getByRole("button", { name: "More for c0 widgets#10" }).focus();
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu", { name: "More for c0 widgets#10" });
     await expect(menu.getByRole("menuitem").first()).toBeFocused();
     await slot(page, 240);
     await expect(chip(page)).toBeVisible();
-    await expect(menu.getByRole("menuitem", { name: "Deploy option HH now, reply to c0 widgets#10" })).toBeAttached();
+    await expect(menu.getByRole("menuitem", { name: "Deploy option DD now, reply to c0 widgets#10" })).toBeAttached();
     await expect
       .poll(() => menu.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight && (el.scrollHeight > el.clientHeight || el.lastElementChild!.getBoundingClientRect().bottom <= window.innerHeight)))
       .toBe(true);
@@ -2595,7 +2595,7 @@ test("fits a held blocker and a card update in the strip of a 240 px Needs you p
 });
 
 for (const n of [1, 2, 6]) {
-  test(`fills the Needs you row with ${n} ${n === 1 ? "ask" : "asks"} and leaves no empty grid track`, async ({ page, isMobile }) => {
+  test(`${n > 4 ? "fills" : "keeps"} the Needs you row with ${n} ${n === 1 ? "ask" : "asks"}${n > 4 ? " and leaves no empty grid track" : " at card width"}`, async ({ page, isMobile }) => {
     test.skip(isMobile, "measures a wide desktop grid");
     await page.setViewportSize({ width: 2000, height: 1250 });
     await serveCards(page, gateCards(n));
@@ -2609,7 +2609,8 @@ for (const n of [1, 2, 6]) {
       return { right: l!.x + l!.width, last: Math.max(...first.map((b) => b.right)) };
     };
     const fit = await row();
-    expect(Math.abs(fit.right - fit.last), `the first row ends at the list's edge`).toBeLessThan(1.5);
+    if (n > 4) expect(Math.abs(fit.right - fit.last), `the first row ends at the list's edge`).toBeLessThan(1.5);
+    else expect(fit.right - fit.last, `empty columns keep their room`).toBeGreaterThan(340);
     const all = page.getByRole("button", { name: /^Show all / });
     if (n <= 4) {
       await expect(all).toHaveCount(0);
