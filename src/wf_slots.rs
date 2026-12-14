@@ -92,10 +92,12 @@ struct SlotArgs {
     avoid_families: Option<Vec<String>>,
     #[serde(rename = "avoidDrivers")]
     avoid_drivers: Option<Vec<String>>,
+    role: Option<String>,
 }
 
-const FILE_SLOTS: &[&str] = &["delivery", "review", "models", "passes"];
-const PROFILE_SLOTS: &[&str] = &["review", "models", "passes"];
+const ROLE_SLOT: &str = "role";
+const FILE_SLOTS: &[&str] = &["delivery", "review", "models", "passes", ROLE_SLOT];
+const PROFILE_SLOTS: &[&str] = &["review", "models", "passes", ROLE_SLOT];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -752,6 +754,7 @@ impl Wf {
                 let caps = self.caps_for(&r).await;
                 let mut v = r.all_with(&caps, active.as_ref());
                 self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
+                slots::refresh_roles(&mut v);
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -760,8 +763,14 @@ impl Wf {
             }
             "slot" => {
                 let a: SlotArgs = parse(method, args)?;
-                if !slots::SLOTS.contains(&a.name.as_str()) {
-                    bail!("wf.slot: no slot {:?}; slots are {}", a.name, slots::SLOTS.join(", "));
+                let is_role = a.name == ROLE_SLOT;
+                if !slots::SLOTS.contains(&a.name.as_str()) && !is_role {
+                    bail!("wf.slot: no slot {:?}; slots are {}, {ROLE_SLOT}", a.name, slots::SLOTS.join(", "));
+                }
+                match (is_role, a.role.as_deref().map(str::trim)) {
+                    (true, None | Some("")) => bail!("wf.slot: the {ROLE_SLOT} slot needs {{ role }}, a role name"),
+                    (false, Some(_)) => bail!("wf.slot: role is only supported for the {ROLE_SLOT} slot"),
+                    _ => {}
                 }
                 if a.files.is_some() && !FILE_SLOTS.contains(&a.name.as_str()) {
                     bail!("wf.slot: files is only supported for the {} slots", FILE_SLOTS.join(", "));
@@ -786,7 +795,7 @@ impl Wf {
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
                 let caps = match a.name.as_str() {
-                    "models" => self.caps_for(&view).await,
+                    "models" | ROLE_SLOT => self.caps_for(&view).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
                         Some(m) if m.chain.is_some() => self.caps_for(&view).await,
                         Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
@@ -800,11 +809,11 @@ impl Wf {
                 let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
                 let reviewer_chained = view.models.iter().any(|m| m.role == slots::REVIEWER_ROLE && m.chain.is_some());
                 let launch = match (a.name.as_str(), reviewer_chained) {
-                    ("models", _) => LAUNCH_ROLES,
+                    ("models" | ROLE_SLOT, _) => LAUNCH_ROLES,
                     (_, true) => REVIEW_LAUNCH_ROLES,
                     _ => &[],
                 };
-                if matches!(a.name.as_str(), "review" | "models") {
+                if matches!(a.name.as_str(), "review" | "models" | ROLE_SLOT) {
                     self.choose_reviewers(&caller, &mut eff, &caps, launch).await;
                     let reviewer = &mut eff["models"][slots::REVIEWER_ROLE];
                     if a.instance.is_some()
@@ -819,6 +828,23 @@ impl Wf {
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
+                if is_role {
+                    let want = a.role.as_deref().unwrap_or_default().trim();
+                    let catalog = json!({"roles": view.roles});
+                    let Some(role) = slots::find_role(&catalog, want) else {
+                        let names = slots::role_names(&catalog);
+                        let problems = r.problems();
+                        let known = if !names.is_empty() {
+                            format!("roles are {}", names.join(", "))
+                        } else if problems.is_empty() {
+                            format!("{} declares no roles", slots::REPO_CONFIG_FILE)
+                        } else {
+                            format!("no catalog loaded; config problems: {}", problems.join("; "))
+                        };
+                        bail!("wf.slot: no role {want:?}; {known}");
+                    };
+                    out = slots::role_view(role, &out);
+                }
                 if a.name == "review" {
                     let reviewer = &eff["models"][slots::REVIEWER_ROLE];
                     out["model"] = if reviewer["spec"].is_null() {
@@ -857,13 +883,18 @@ impl Wf {
                 }
                 let line = if a.name == "delivery" {
                     slots::delivery_line(&out)
+                } else if is_role {
+                    slots::role_line(&out)
                 } else {
                     slots::slot_line(&eff, &a.name).join("\n")
                 };
                 out["line"] = json!(line);
                 warnings.extend(r.problems().into_iter().map(|p| format!("config problem (ignored): {p}")));
-                let chosen =
-                    if a.name == "review" { &eff["models"][slots::REVIEWER_ROLE] } else { &out[slots::REVIEWER_ROLE] };
+                let chosen = match a.name.as_str() {
+                    "review" => &eff["models"][slots::REVIEWER_ROLE],
+                    ROLE_SLOT => &out,
+                    _ => &out[slots::REVIEWER_ROLE],
+                };
                 if let Some(w) = chosen["warning"].as_str() {
                     warnings.push(format!("model reviewer: {w}"));
                 }

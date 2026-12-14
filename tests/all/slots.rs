@@ -2057,3 +2057,339 @@ async fn wf_skill_throws_when_the_callers_driver_is_unknown() {
     let out = s.run(None, &code, Reported::default()).await;
     assert_eq!(ok_json(&out)["result"]["invoke"], "skill", "a call with no caller thread resolves as wf.slot does");
 }
+
+fn role_catalog() -> Value {
+    json!({
+        "design": {"description": "Senior authoring and design", "side": "worker", "tier": "senior", "needs": ["vision"]},
+        "build-grade": {"description": "Per-scene grade", "side": "reviewer", "tier": "mid", "needs": ["vision"]},
+        "image-gen": {"description": "Cover and thumbnail art", "side": "worker", "needs": ["imagegen"]},
+        "blind-judge": {"description": "3-seat blind panel", "side": "reviewer", "seats": 3, "minFamilies": 2, "needs": ["vision"]}
+    })
+}
+
+fn doctor_json(home: &Path, repo: &Path) -> (Option<i32>, Value) {
+    let out = inspan(home).args(["doctor", "--no-t3", "--json", "--repo"]).arg(repo).output().unwrap();
+    (out.status.code(), serde_json::from_slice(&out.stdout).unwrap())
+}
+
+#[test]
+fn a_role_catalog_passes_doctor_on_a_bare_machine_and_lists_in_slots() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let (bare_code, bare) = doctor_json(home.path(), &repo);
+
+    repo_config(&repo, json!({"version": 1, "roles": role_catalog()}));
+    assert_eq!((bare_code, &bare["problems"]), (Some(0), &json!([])), "{bare}");
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!((code, &v["problems"]), (Some(0), &json!([])), "{v}");
+    assert_eq!(
+        v["info"],
+        json!([
+            "role design: no binding and no default for tier senior, so it resolves through models.worker",
+            "role build-grade: no binding and no default for tier mid, so it resolves through models.reviewer",
+            "role image-gen: no binding, so it resolves through models.worker",
+            "role blind-judge: no binding, so it resolves through models.reviewer"
+        ])
+    );
+    assert_eq!(bare["info"], json!([]));
+
+    let out = inspan(home.path()).args(["doctor", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("info: role image-gen: no binding, so it resolves through models.worker"), "{text}");
+    assert!(!text.contains("PROBLEM: .inspan.json"), "{text}");
+
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let roles = v["roles"].as_array().unwrap();
+    let names: Vec<&str> = roles.iter().filter_map(|r| r["role"].as_str()).collect();
+    assert_eq!(names, ["design", "build-grade", "image-gen", "blind-judge"]);
+    let judge = &roles[3];
+    assert_eq!(
+        (&judge["side"], &judge["seats"], &judge["minFamilies"], &judge["tier"], &judge["via"], &judge["binding"]),
+        (&json!("reviewer"), &json!(3), &json!(2), &json!(null), &json!("models.reviewer"), &json!(null))
+    );
+    assert_eq!(
+        (&judge["catalog"], &judge["slot"], &judge["spec"]),
+        (&json!(".inspan.json"), &json!("role.blind-judge"), &json!(null))
+    );
+    let image = &roles[2];
+    assert_eq!((&image["needs"], &image["seats"], &image["minFamilies"]), (&json!(["imagegen"]), &json!(1), &json!(1)));
+    assert_eq!(image["source"], v["models"]["worker"]["source"]);
+
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("role design: worker side, tier senior, needs vision; models.worker: "), "{text}");
+    assert!(
+        text.contains("role blind-judge: reviewer side, needs vision, 3 seats, 2 families; models.reviewer: unset"),
+        "{text}"
+    );
+
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let art = json!({"profiles": {"art": {"models": {"worker": {"model": "claude-sonnet-5-5"}}}}});
+    std::fs::write(&cfg, art.to_string()).unwrap();
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--profile", "art", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("  role image-gen: worker side, needs imagegen; models.worker: claude-sonnet-5-5"), "{text}");
+}
+
+#[test]
+fn the_role_catalog_is_checked_and_belongs_only_in_the_repo_config() {
+    use inspan::slots::{validate_config, validate_repo_config};
+    let cfg = |v: Value| v.as_object().unwrap().clone();
+    assert_eq!(validate_repo_config(&cfg(json!({"roles": role_catalog()})), ".inspan.json"), Vec::<String>::new());
+    assert_eq!(validate_repo_config(&cfg(json!({"roles": {}})), ".inspan.json"), Vec::<String>::new());
+
+    let problems = validate_repo_config(
+        &cfg(json!({"roles": {
+            "Worker": {"description": "x", "side": "worker"},
+            "bad name": {"description": "x", "side": "worker"},
+            "a": {"side": "builder", "extra": 1},
+            "b": {"description": "", "tier": 3, "needs": ["ok", "OK", 7], "seats": 0, "minFamilies": 1},
+            "c": {"description": "x", "side": "reviewer", "seats": 2, "minFamilies": 3},
+            "C": {"description": "x", "side": "reviewer", "needs": "vision", "minFamilies": 1.5},
+            "d": "worker"
+        }})),
+        ".inspan.json",
+    );
+    let want = [
+        ".inspan.json.roles.Worker: 'Worker' is a built-in model role; set it under models, or pick another name",
+        ".inspan.json.roles.bad name: 'bad name' is not a role name (letters, digits, `-`, `_`, `.`)",
+        ".inspan.json.roles.a: unknown keys ['extra']; keys are description, side, tier, needs, seats, minFamilies",
+        ".inspan.json.roles.a.description: must be a non-empty string",
+        ".inspan.json.roles.a.side: 'builder' is not one of worker, reviewer",
+        ".inspan.json.roles.b.description: must be a non-empty string",
+        ".inspan.json.roles.b.side: must be one of worker, reviewer",
+        ".inspan.json.roles.b.tier: must be a tier name (letters, digits, `-`, `_`, `.`)",
+        ".inspan.json.roles.b.needs[1]: duplicate tag 'OK'",
+        ".inspan.json.roles.b.needs[2]: 7 is not a capability tag (letters, digits, `-`, `_`, `.`)",
+        ".inspan.json.roles.b.seats: 0 must be a whole number from 1 to 64",
+        ".inspan.json.roles.c.minFamilies: 3 is more than the role's 2 seat(s)",
+        ".inspan.json.roles.C: duplicate role name 'C' (names ignore case)",
+        ".inspan.json.roles.C.needs: must be a list of capability tags",
+        ".inspan.json.roles.C.minFamilies: 1.5 must be a whole number from 1 to 64",
+        ".inspan.json.roles.d: must be an object with description and side",
+    ];
+    assert_eq!(problems, want);
+    assert_eq!(
+        validate_repo_config(
+            &cfg(json!({"roles": {"e": {"description": "x", "side": "worker", "seats": 65}}})),
+            ".inspan.json"
+        ),
+        [".inspan.json.roles.e.seats: 65 must be a whole number from 1 to 64"]
+    );
+    assert_eq!(
+        validate_repo_config(&cfg(json!({"roles": []})), ".inspan.json"),
+        [".inspan.json.roles: must be an object keyed by role name"]
+    );
+    assert_eq!(
+        validate_config(&cfg(json!({"roles": role_catalog()})), "workflow.json"),
+        [
+            "workflow.json.roles: a role catalog belongs in a repository's .inspan.json; workflow.json binds no roles yet"
+        ]
+    );
+}
+
+#[test]
+fn a_bad_role_catalog_sets_the_repo_config_aside_in_doctor() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    repo_config(&repo, json!({"roles": {"design": {"description": "x", "side": "both"}}}));
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!(code, Some(1), "{v}");
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        problems.contains(&".inspan.json.roles.design.side: 'both' is not one of worker, reviewer"),
+        "{problems:?}"
+    );
+    assert_eq!(v["settings"]["roles"], json!([]));
+}
+
+#[tokio::test]
+async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    s.config(json!({
+        "models": {
+            "worker": {"provider": "claude-2", "model": "claude-opus-5-5", "effort": "high"},
+            "reviewer": [{"provider": "codex", "model": "gpt-6.2-sol"}, {"provider": "claude-2", "model": "claude-opus-5-5"}]
+        },
+        "profiles": {"art": {"models": {"worker": {"provider": "claudeAgent", "model": "claude-opus-5-5"}}}}
+    }));
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+
+    let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    for (name, side) in
+        [("design", "worker"), ("build-grade", "reviewer"), ("image-gen", "worker"), ("blind-judge", "reviewer")]
+    {
+        let code = format!("async () => wf.slot(\"role\", {{ role: {name:?} }})");
+        let one = s.call(&code, own(&mine)).await;
+        for k in ["source", "spec", "problem", "note", "chain", "chosen", "modelSelection"] {
+            assert_eq!(one[k], models[side][k], "{name} {k}: {one}");
+        }
+        assert_eq!((&one["role"], &one["side"]), (&json!(name), &json!(side)));
+    }
+    let design = s.call("async () => wf.slot(\"role\", { role: \"design\" })", own(&mine)).await;
+    assert_eq!(design["modelSelection"]["instanceId"], "claude-2", "{design}");
+    assert_eq!(
+        (&design["role"], &design["description"], &design["side"], &design["tier"], &design["needs"]),
+        (
+            &json!("design"),
+            &json!("Senior authoring and design"),
+            &json!("worker"),
+            &json!("senior"),
+            &json!(["vision"])
+        )
+    );
+    assert_eq!(
+        (&design["via"], &design["binding"], &design["slot"]),
+        (&json!("models.worker"), &json!(null), &json!("role.design"))
+    );
+    assert_eq!(
+        design["info"],
+        json!(["role design: no binding and no default for tier senior, so it resolves through models.worker"])
+    );
+    assert!(
+        design["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("role design: worker side, tier senior, needs vision; models.worker: ")
+    );
+    assert_eq!(design["profile"], json!(null));
+
+    let judge = s.call("async () => wf.slot(\"role\", { role: \"Blind-Judge\" })", own(&mine)).await;
+    assert_eq!(judge["role"], "blind-judge");
+    assert_eq!(judge["modelSelection"], json!({"instanceId": "codex", "model": "gpt-6.2-sol"}), "{judge}");
+    assert_eq!(judge["chain"].as_array().map(Vec::len), Some(2), "{judge}");
+    assert_eq!((&judge["seats"], &judge["minFamilies"]), (&json!(3), &json!(2)));
+
+    let art = s.call("async () => wf.slot(\"role\", { role: \"image-gen\", profile: \"art\" })", own(&mine)).await;
+    let art_models = s.call("async () => wf.slot(\"models\", { profile: \"art\" })", own(&mine)).await;
+    assert_eq!(art["source"], "profile art");
+    assert_eq!(art["spec"]["provider"], "claudeAgent", "{art}");
+    assert_eq!(
+        (&art["spec"], &art["modelSelection"]),
+        (&art_models["worker"]["spec"], &art_models["worker"]["modelSelection"])
+    );
+    assert_eq!(art["profile"], json!({"name": "art", "source": "argument"}));
+
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let names: Vec<&str> = all["roles"].as_array().unwrap().iter().filter_map(|r| r["role"].as_str()).collect();
+    assert_eq!(names, ["design", "build-grade", "image-gen", "blind-judge"]);
+    assert_eq!(all["roles"][1]["spec"], json!({"provider": "codex", "model": "gpt-6.2-sol"}));
+    assert_eq!((&all["roles"][1]["chain"], &all["roles"][1]["modelSelection"]), (&json!(null), &json!(null)));
+
+    let out = s.run(Some(ME), "async () => wf.slot(\"role\", { role: \"scout\" })", own(&mine)).await;
+    assert!(
+        out.is_error && out.text.contains("no role \"scout\"; roles are design, build-grade, image-gen, blind-judge"),
+        "{}",
+        out.text
+    );
+    let out = s.run(Some(ME), "async () => wf.slot(\"role\")", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("the role slot needs { role }"), "{}", out.text);
+    let out = s.run(Some(ME), "async () => wf.slot(\"models\", { role: \"design\" })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("role is only supported for the role slot"), "{}", out.text);
+
+    repo_config(&s.repo, json!({}));
+    let out = s.run(Some(ME), "async () => wf.slot(\"role\", { role: \"design\" })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("no role \"design\"; .inspan.json declares no roles"), "{}", out.text);
+}
+
+#[test]
+fn listed_roles_keep_a_long_problem_short() {
+    let long = "x".repeat(5000);
+    let source = format!("profile {}", "p".repeat(300));
+    let mut eff = json!({
+        "models": {"reviewer": {"source": source, "spec": null, "problem": long, "warning": long,
+                                "chain": [{"spec": {"pool": "p"}}]}},
+        "roles": [{"role": "judge", "description": "d", "side": "reviewer", "tier": null, "needs": [], "seats": 1,
+                   "minFamilies": 1, "catalog": ".inspan.json"}]
+    });
+    inspan::slots::refresh_roles(&mut eff);
+    let role = &eff["roles"][0];
+    assert_eq!(role["problem"], "models.reviewer cannot run; its problem says why");
+    assert_eq!(role["warning"], format!("{}... (in full under models.reviewer)", "x".repeat(200)));
+    assert_eq!((&role["chain"], &role["source"]), (&json!(null), &json!(source)));
+}
+
+#[test]
+fn a_role_catalog_is_kept_small_enough_to_list() {
+    use inspan::slots::validate_repo_config;
+    let cfg = |v: Value| v.as_object().unwrap().clone();
+    let many: serde_json::Map<String, Value> =
+        (0..65).map(|i| (format!("r{i}"), json!({"description": "x", "side": "worker"}))).collect();
+    assert_eq!(
+        validate_repo_config(&cfg(json!({ "roles": many })), ".inspan.json"),
+        [".inspan.json.roles: declares 65 roles; at most 64"]
+    );
+    let long = "a".repeat(65);
+    let tags: Vec<String> = (0..17).map(|i| format!("t{i}")).collect();
+    let problems = validate_repo_config(
+        &cfg(json!({"roles": {
+            long.clone(): {"description": "x", "side": "worker"},
+            "a": {"description": "é".repeat(201), "side": "worker", "tier": long, "needs": tags},
+            "b": {"description": "é".repeat(200), "side": "worker", "needs": ["a".repeat(65)]}
+        }})),
+        ".inspan.json",
+    );
+    let want = [
+        format!(".inspan.json.roles.{}: a role name has at most 64 characters", "a".repeat(65)),
+        ".inspan.json.roles.a.description: must be at most 200 characters".to_string(),
+        ".inspan.json.roles.a.tier: a tier name has at most 64 characters".to_string(),
+        ".inspan.json.roles.a.needs: lists 17 tags; at most 16".to_string(),
+        ".inspan.json.roles.b.needs[0]: a capability tag has at most 64 characters".to_string(),
+    ];
+    assert_eq!(problems, want);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_lists_a_full_role_catalog_through_the_service() {
+    let s = S::new("claudeAgent");
+    let (port, _stop) = serve(&s).await;
+    let roles: serde_json::Map<String, Value> = (0..64)
+        .map(|i| {
+            let needs: Vec<String> = (0..16).map(|t| format!("tag-{t}")).collect();
+            (
+                format!("role-{i:02}"),
+                json!({"description": "é".repeat(200), "side": "reviewer", "tier": "senior", "needs": needs}),
+            )
+        })
+        .collect();
+    repo_config(&s.repo, json!({ "roles": roles }));
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["slots", "--json", "--port", &port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let listed: Vec<&str> = v["roles"].as_array().unwrap().iter().map(|r| r["role"].as_str().unwrap()).collect();
+    let want: Vec<String> = (0..64).map(|i| format!("role-{i:02}")).collect();
+    assert_eq!(listed, want);
+    assert!(serde_json::to_string(&v["roles"]).unwrap().len() > 24_000);
+    assert_eq!(v["roles"][63]["description"], "é".repeat(200));
+}
+
+#[tokio::test]
+async fn a_role_lookup_in_a_set_aside_catalog_names_the_problem() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    repo_config(
+        &s.repo,
+        json!({"roles": {"design": {"description": "x", "side": "worker"}, "judge": {"description": "x", "side": "both"}}}),
+    );
+    let out = s.run(Some(ME), "async () => wf.slot(\"role\", { role: \"design\" })", own(&claude)).await;
+    assert!(out.is_error, "{}", out.text);
+    assert!(
+        out.text.contains(
+            "wf.slot: no role \"design\"; no catalog loaded; config problems: .inspan.json.roles.judge.side: 'both' is not one of worker, reviewer"
+        ),
+        "{}",
+        out.text
+    );
+}

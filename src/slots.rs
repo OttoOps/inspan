@@ -36,6 +36,7 @@ const TOP_KEYS: &[&str] = &[
     "writtenBy",
     "steps",
     USER_REPOS_KEY,
+    ROLES_KEY,
 ];
 pub const USER_REPOS_KEY: &str = "repos";
 pub const USER_REPO_SOURCE: &str = "user repo override";
@@ -49,6 +50,15 @@ pub const DEFAULT_CLOSE_AFTER: &str = "ticket";
 const DELIVERY_STEP_KEYS: &[&str] = &["id", "kind", "skill", "prompt", "gate", "scope", "paths", "watch"];
 pub const MODEL_ROLES: &[&str] = &["ticket", "worker", "reviewer"];
 pub const REVIEWER_ROLE: &str = "reviewer";
+pub const ROLES_KEY: &str = "roles";
+pub const ROLE_SIDES: &[&str] = &["worker", "reviewer"];
+const ROLE_KEYS: &[&str] = &["description", "side", "tier", "needs", "seats", "minFamilies"];
+pub const MAX_SEATS: u64 = 64;
+pub const MAX_ROLES: usize = 64;
+const MAX_NEEDS: usize = 16;
+const ROLE_WORD_CAP: usize = 64;
+const ROLE_LIST_KEYS: &[&str] = &["source", "spec", "problem", "note", "warning"];
+const ROLE_META: &[&str] = &["role", "description", "side", "tier", "needs", "seats", "minFamilies", "catalog"];
 pub const PROFILE_KEYS: &[&str] = &["models", "review", "passes"];
 const REVIEW_KEYS: &[&str] = &["skill", "args"];
 const REVIEWER_DEFAULT_NOTE: &str = "the review skill's own default";
@@ -1212,6 +1222,227 @@ fn routes_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
     }
 }
 
+fn positive_int(v: &Value) -> Option<u64> {
+    v.as_u64().filter(|n| (1..=MAX_SEATS).contains(n))
+}
+
+fn roles_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    let Some(roles) = v.as_object() else {
+        problems.push(Some(format!("{at}.{ROLES_KEY}: must be an object keyed by role name")));
+        return;
+    };
+    if roles.len() > MAX_ROLES {
+        problems.push(Some(format!("{at}.{ROLES_KEY}: declares {} roles; at most {MAX_ROLES}", roles.len())));
+    }
+    let mut seen = HashSet::new();
+    for (name, entry) in roles {
+        let w = format!("{at}.{ROLES_KEY}.{name}");
+        if !step_id_ok(name) {
+            problems.push(Some(format!("{w}: {} is not a role name (letters, digits, `-`, `_`, `.`)", py_str(name))));
+        } else if name.len() > ROLE_WORD_CAP {
+            problems.push(Some(format!("{w}: a role name has at most {ROLE_WORD_CAP} characters")));
+        } else if MODEL_ROLES.iter().any(|r| r.eq_ignore_ascii_case(name)) {
+            problems.push(Some(format!(
+                "{w}: {} is a built-in model role; set it under models, or pick another name",
+                py_str(name)
+            )));
+        } else if !seen.insert(name.to_ascii_lowercase()) {
+            problems.push(Some(format!("{w}: duplicate role name {} (names ignore case)", py_str(name))));
+        }
+        let Some(o) = entry.as_object() else {
+            problems.push(Some(format!("{w}: must be an object with description and side")));
+            continue;
+        };
+        let mut extra: Vec<String> = o.keys().filter(|k| !ROLE_KEYS.contains(&k.as_str())).cloned().collect();
+        if !extra.is_empty() {
+            extra.sort();
+            problems.push(Some(format!("{w}: unknown keys {}; keys are {}", py_list(&extra), ROLE_KEYS.join(", "))));
+        }
+        match o.get("description").and_then(Value::as_str) {
+            Some(d) if d.chars().count() > ROLE_TEXT_CAP => {
+                problems.push(Some(format!("{w}.description: must be at most {ROLE_TEXT_CAP} characters")))
+            }
+            Some(d) if !d.is_empty() => {}
+            _ => problems.push(Some(format!("{w}.description: must be a non-empty string"))),
+        }
+        match o.get("side") {
+            Some(s) if s.as_str().is_some_and(|s| ROLE_SIDES.contains(&s)) => {}
+            Some(s) => problems.push(Some(format!("{w}.side: {} is not one of {}", py_repr(s), ROLE_SIDES.join(", ")))),
+            None => problems.push(Some(format!("{w}.side: must be one of {}", ROLE_SIDES.join(", ")))),
+        }
+        if let Some(t) = o.get("tier")
+            && !t.as_str().is_some_and(step_id_ok)
+        {
+            problems.push(Some(format!("{w}.tier: must be a tier name (letters, digits, `-`, `_`, `.`)")));
+        } else if o.get("tier").and_then(Value::as_str).is_some_and(|t| t.len() > ROLE_WORD_CAP) {
+            problems.push(Some(format!("{w}.tier: a tier name has at most {ROLE_WORD_CAP} characters")));
+        }
+        if let Some(n) = o.get("needs") {
+            match n.as_array() {
+                None => problems.push(Some(format!("{w}.needs: must be a list of capability tags"))),
+                Some(tags) => {
+                    if tags.len() > MAX_NEEDS {
+                        problems.push(Some(format!("{w}.needs: lists {} tags; at most {MAX_NEEDS}", tags.len())));
+                    }
+                    let mut seen_tags = HashSet::new();
+                    for (i, t) in tags.iter().enumerate() {
+                        match t.as_str().filter(|t| step_id_ok(t)) {
+                            None => problems.push(Some(format!(
+                                "{w}.needs[{i}]: {} is not a capability tag (letters, digits, `-`, `_`, `.`)",
+                                py_repr(t)
+                            ))),
+                            Some(t) if t.len() > ROLE_WORD_CAP => problems.push(Some(format!(
+                                "{w}.needs[{i}]: a capability tag has at most {ROLE_WORD_CAP} characters"
+                            ))),
+                            Some(t) if !seen_tags.insert(t.to_ascii_lowercase()) => {
+                                problems.push(Some(format!("{w}.needs[{i}]: duplicate tag {}", py_str(t))))
+                            }
+                            Some(_) => {}
+                        }
+                    }
+                }
+            }
+        }
+        let seats = match o.get("seats") {
+            None => Some(1),
+            Some(s) => {
+                let n = positive_int(s);
+                if n.is_none() {
+                    problems
+                        .push(Some(format!("{w}.seats: {} must be a whole number from 1 to {MAX_SEATS}", py_repr(s))));
+                }
+                n
+            }
+        };
+        if let Some(f) = o.get("minFamilies") {
+            match (positive_int(f), seats) {
+                (None, _) => problems.push(Some(format!(
+                    "{w}.minFamilies: {} must be a whole number from 1 to {MAX_SEATS}",
+                    py_repr(f)
+                ))),
+                (Some(n), Some(seats)) if n > seats => {
+                    problems.push(Some(format!("{w}.minFamilies: {n} is more than the role's {seats} seat(s)")))
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn role_catalog(cfg: &Map<String, Value>, label: &str) -> Vec<Value> {
+    let Some(roles) = cfg.get(ROLES_KEY).and_then(Value::as_object) else { return Vec::new() };
+    roles
+        .iter()
+        .map(|(name, o)| {
+            json!({
+                "role": name,
+                "description": o["description"],
+                "side": o["side"],
+                "tier": o.get("tier").cloned().unwrap_or(Value::Null),
+                "needs": o.get("needs").cloned().unwrap_or_else(|| json!([])),
+                "seats": o.get("seats").cloned().unwrap_or_else(|| json!(1)),
+                "minFamilies": o.get("minFamilies").cloned().unwrap_or_else(|| json!(1)),
+                "catalog": label,
+            })
+        })
+        .collect()
+}
+
+pub fn role_info(role: &Value) -> Vec<String> {
+    let name = role["role"].as_str().unwrap_or_default();
+    let side = role["side"].as_str().unwrap_or_default();
+    let line = match role["tier"].as_str() {
+        Some(tier) => {
+            format!("role {name}: no binding and no default for tier {tier}, so it resolves through models.{side}")
+        }
+        None => format!("role {name}: no binding, so it resolves through models.{side}"),
+    };
+    vec![line]
+}
+
+pub fn role_view(role: &Value, models: &Value) -> Value {
+    let side = role["side"].as_str().unwrap_or("worker");
+    let mut out = match &models[side] {
+        Value::Object(m) => Value::Object(m.clone()),
+        _ => json!({"source": "default", "spec": null}),
+    };
+    role_meta(&mut out, role, side);
+    out
+}
+
+fn role_list_entry(role: &Value, models: &Value) -> Value {
+    let side = role["side"].as_str().unwrap_or("worker");
+    let entry = &models[side];
+    let mut out = json!({"source": "default", "spec": null});
+    for k in ROLE_LIST_KEYS {
+        if let Some(v) = entry.get(*k) {
+            out[*k] = match (*k, v.as_str()) {
+                ("problem", Some(_)) => json!(format!("models.{side} cannot run; its problem says why")),
+                ("note" | "warning", Some(text)) => json!(capped(text, side)),
+                _ => v.clone(),
+            };
+        }
+    }
+    role_meta(&mut out, role, side);
+    out
+}
+
+const ROLE_TEXT_CAP: usize = 200;
+
+fn capped(text: &str, side: &str) -> String {
+    match text.char_indices().nth(ROLE_TEXT_CAP) {
+        None => text.to_string(),
+        Some((end, _)) => format!("{}... (in full under models.{side})", &text[..end]),
+    }
+}
+
+fn role_meta(out: &mut Value, role: &Value, side: &str) {
+    out["slot"] = json!(format!("role.{}", role["role"].as_str().unwrap_or_default()));
+    for k in ROLE_META {
+        out[*k] = role[*k].clone();
+    }
+    out["binding"] = Value::Null;
+    out["via"] = json!(format!("models.{side}"));
+    out["info"] = json!(role_info(role));
+}
+
+pub fn refresh_roles(eff: &mut Value) {
+    let Some(roles) = eff["roles"].as_array().cloned() else { return };
+    let fresh: Vec<Value> = roles.iter().map(|r| role_list_entry(r, &eff["models"])).collect();
+    eff["roles"] = json!(fresh);
+}
+
+pub fn role_names(eff: &Value) -> Vec<String> {
+    eff["roles"].as_array().into_iter().flatten().filter_map(|r| r["role"].as_str()).map(String::from).collect()
+}
+
+pub fn find_role<'a>(eff: &'a Value, name: &str) -> Option<&'a Value> {
+    eff["roles"].as_array()?.iter().find(|r| r["role"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
+}
+
+pub fn role_line(r: &Value) -> String {
+    let mut about = vec![format!("{} side", r["side"].as_str().unwrap_or_default())];
+    if let Some(t) = r["tier"].as_str() {
+        about.push(format!("tier {t}"));
+    }
+    let needs = strings(&r["needs"]);
+    if !needs.is_empty() {
+        about.push(format!("needs {}", needs.join(", ")));
+    }
+    let seats = r["seats"].as_u64().unwrap_or(1);
+    if seats > 1 {
+        about.push(format!("{seats} seats, {} families", r["minFamilies"].as_u64().unwrap_or(1)));
+    }
+    format!(
+        "role {}: {}; {}: {} [{}]",
+        r["role"].as_str().unwrap_or_default(),
+        about.join(", "),
+        r["via"].as_str().unwrap_or_default(),
+        model_text(r),
+        r["source"].as_str().unwrap_or_default()
+    )
+}
+
 pub fn validate_slots(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     let mut problems: Vec<Option<String>> = Vec::new();
     if let Some(r) = cfg.get("review") {
@@ -1326,6 +1557,11 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     if let Some(r) = cfg.get(USER_REPOS_KEY) {
         problems.extend(repos_problems(at, r));
     }
+    if cfg.contains_key(ROLES_KEY) {
+        problems.push(format!(
+            "{at}.{ROLES_KEY}: a role catalog belongs in a repository's {REPO_CONFIG_FILE}; {USER_CONFIG_FILE} binds no roles yet"
+        ));
+    }
     problems
 }
 
@@ -1338,7 +1574,13 @@ pub fn validate_repo_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
     }
     let mut rest = cfg.clone();
     rest.shift_remove(USER_REPOS_KEY);
+    let roles = rest.shift_remove(ROLES_KEY);
     problems.extend(validate_config(&rest, at));
+    if let Some(r) = roles {
+        let mut found = Vec::new();
+        roles_problems(at, &r, &mut found);
+        problems.extend(found.into_iter().flatten());
+    }
     problems
 }
 
@@ -2105,6 +2347,8 @@ pub struct Resolved {
     pub profiles: Vec<Value>,
     #[serde(default)]
     pub routes: Vec<Value>,
+    #[serde(default)]
+    pub roles: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2687,6 +2931,7 @@ impl Resolved {
             repo_json = Map::new();
         }
         repo_problems.extend(repo_json_problems);
+        let roles = role_catalog(&repo_json, &repo_label);
         let user_label = file_label(config_file);
         let own = repo_key.and_then(|key| user_repo_entry(&user, key));
         let user_repo = own.map(|(_, entry)| entry.clone()).unwrap_or_default();
@@ -2762,6 +3007,7 @@ impl Resolved {
             route_problems,
             profiles,
             routes,
+            roles,
         }
     }
 
@@ -2901,6 +3147,8 @@ impl Resolved {
         out["profiles"] = json!(self.profile_views(caps));
         out["routes"] = json!(self.routes);
         out["profile"] = active.map_or(Value::Null, ActiveProfile::to_json);
+        out["roles"] = json!(self.roles);
+        refresh_roles(&mut out);
         out
     }
 
@@ -3764,7 +4012,7 @@ fn strings(v: &Value) -> Vec<String> {
 
 fn model_text(m: &Value) -> String {
     let s = &m["spec"];
-    let mut t = if s.is_null() && m["slot"] == "model.reviewer" {
+    let mut t = if s.is_null() && (m["slot"] == "model.reviewer" || m["side"] == REVIEWER_ROLE) {
         "unset".to_string()
     } else if s.is_null() {
         "provider default".to_string()
@@ -3907,6 +4155,7 @@ pub fn report_lines(eff: &Value) -> Vec<String> {
             r["source"].as_str().unwrap_or_default()
         ));
     }
+    lines.extend(eff["roles"].as_array().into_iter().flatten().map(role_line));
     lines
 }
 
@@ -3923,6 +4172,7 @@ pub fn profile_lines(eff: &Value) -> Vec<String> {
     for slot in ["review", "passes", "models"] {
         lines.extend(slot_line(eff, slot).into_iter().map(|l| format!("  {l}")));
     }
+    lines.extend(eff["roles"].as_array().into_iter().flatten().map(|r| format!("  {}", role_line(r))));
     lines
 }
 
