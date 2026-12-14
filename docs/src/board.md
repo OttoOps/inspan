@@ -136,8 +136,11 @@ pane's width changes, never on a live update.
 As asks arrive and resolve, Needs you grows or shrinks to match, but not
 while the pointer or focus is in a pane below it, on a border between panes,
 or in a menu or dialog, so nothing moves under you. It fits once you move
-away. While the pointer or focus is in Needs you, it grows at once but
-shrinks only when the pointer and the focused control stay inside it. While
+away, or once you switch to another window or hide the tab: the focus left
+in a pane then counts again only when you come back to the window, and the
+pointer left on one only when it moves again. While
+the pointer or focus is in Needs you, it grows at once but shrinks only
+when the pointer and the focused control stay inside it. While
 a pane is folded or maximized, or while you edit the layout, the height
 stays as it is. Drag the line between two panes to resize them. Once you
 resize, hide or show a pane, or open or save a preset of your own, Needs you
@@ -316,7 +319,12 @@ records these layouts at each reference size.
   mouse or pen is over it, while focus is in it or in a menu or dialog it
   opened, while an answer waits out its Undo, while a reply is being
   dictated, for 5 seconds after a touch or a scroll in it, and while its list
-  is scrolled away from the top. A new card waits behind an "N new" button on
+  is scrolled away from the top. Switching to another window or hiding the
+  tab lets go of the focus and the pointer left in the pane, so it takes new
+  cards while you work elsewhere. Moving the pointer over it holds it again,
+  even while another window has focus, and focus left in it, or in a menu or
+  dialog it opened, holds it again once you come back to the window. A new
+  card waits behind an "N new" button on
   a line of its own, in the pane's title bar when it has room or else above
   the cards, which also counts a held blocker. A card
   that resolves or changes leaves a dashed line of its own height in its
@@ -1020,7 +1028,10 @@ the pane's, a live update keeps its groups, and the tickets in each, in their or
 each ticket under the group and sub-epic it showed under with the same indent
 and idle fold, a ticket that leaves and comes back in its old place, and each
 group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
-whose card resolves folds only after you leave the list. When a live update
+whose card resolves folds only after you leave the list. As in Needs you,
+switching to another window or hiding the tab lets go of the pointer and
+focus left here, and in Activity and Finished, until the pointer moves over
+the list again or you come back to the window. When a live update
 removes the row that has focus, focus moves to that group's header, and the
 held changes, new tickets included, land at once.
 
