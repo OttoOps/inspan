@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
 import type { PaneSummary } from "../layout/registry";
+import { measureFit } from "../layout/stackedDispatch";
 import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
@@ -223,6 +224,25 @@ function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean
   );
 }
 
+function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
+  useLayoutEffect(() => {
+    const el = pane.current;
+    const body = el?.parentElement;
+    if (!el || !body || typeof ResizeObserver === "undefined") return;
+    const check = () => {
+      const m = measureFit(body);
+      body.toggleAttribute("data-tight", !!m && m.first > body.clientHeight);
+    };
+    const watch = new ResizeObserver(check);
+    watch.observe(body);
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      body.removeAttribute("data-tight");
+    };
+  }, [pane, ready]);
+}
+
 export function Initiatives() {
   const now = useNow(AGE_TICK_MS);
   const store = useBoardStore();
@@ -232,6 +252,8 @@ export function Initiatives() {
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
   const jump = useAskJump(setSaid);
+  const pane = useRef<HTMLDivElement>(null);
+  useTightBody(pane, !!shown);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
   const { rows, inv, asOf } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
@@ -241,7 +263,7 @@ export function Initiatives() {
   const foot = rows.filter((x) => x.foot);
   const row = (x: InitRow) => <Row key={x.id} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
   return (
-    <div className="ini-pane" data-fit="">
+    <div ref={pane} className="ini-pane" data-fit="">
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>

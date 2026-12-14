@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { ASKS_BY_COUNT, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -65,7 +66,7 @@ function board(asks: number, degraded = false) {
   };
 }
 
-async function openLive(page: Page, width: number, height: number, state: ReturnType<typeof board>) {
+async function openLive<S extends object>(page: Page, width: number, height: number, state: S) {
   await page.setViewportSize({ width, height });
   violations = await watchCsp(page);
   const emit = await liveStream(page, state);
@@ -74,7 +75,7 @@ async function openLive(page: Page, width: number, height: number, state: Return
   await page.goto("./");
   await expect(pane(page, "needs")).toBeVisible();
   let rev = 1;
-  return (next: ReturnType<typeof board>) => emit({ ...next, rev: (rev += 1) });
+  return (next: S) => emit({ ...next, rev: (rev += 1) });
 }
 
 type Clip = { pane: string; what: string; top: number; bottom: number; viewTop: number; viewBottom: number };
@@ -161,6 +162,93 @@ test.describe("the default Overview at desktop sizes", () => {
       await expect.poll(() => clipped(page, DOCK)).toEqual([]);
     });
   }
+});
+
+type Painted = { text: string; state: "whole" | "hidden" | "partial"; top: number; bottom: number; shown: number };
+
+async function paintedRows(page: Page, only?: "focused"): Promise<Painted[]> {
+  return pane(page, "initiatives").evaluate((root, focused) => {
+    const view = root.querySelector<HTMLElement>(".pane-body")?.getBoundingClientRect();
+    const all = [...root.querySelectorAll<HTMLElement>("[data-fit-row]")].filter((r) => r.offsetParent !== null && r.dataset.fitRow !== "head");
+    const active = document.activeElement?.closest<HTMLElement>("[data-fit-row]");
+    const rows = focused ? all.filter((r) => r === active) : all;
+    if (!view) return [];
+    return rows.map((r) => {
+      const { top, bottom, left, right } = r.getBoundingClientRect();
+      const x = (Math.max(left, view.left) + Math.min(right, view.right)) / 2;
+      let shown = 0;
+      for (let y = Math.floor(top); y < Math.ceil(bottom); y += 1) if (r.contains(document.elementFromPoint(x, y + 0.5))) shown += 1;
+      const state = shown === 0 ? "hidden" : shown >= Math.ceil(bottom) - Math.floor(top) - 1 ? "whole" : "partial";
+      return { text: (r.textContent ?? "").trim().slice(0, 40), state, top, bottom, shown };
+    });
+  }, only);
+}
+
+async function initiativesCut(page: Page) {
+  const rows = await paintedRows(page);
+  return { cut: rows.some((r) => r.state === "whole") && rows.some((r) => r.state === "hidden"), partial: rows.filter((r) => r.state === "partial") };
+}
+
+test.describe("the Initiatives pane in Stacked Dispatch", () => {
+  test.skip(({ isMobile }) => isMobile, "Stacked Dispatch runs at desktop width");
+
+  for (const [width, height] of DESKTOP) {
+    for (const count of [0, 2, 6] as const) {
+      test(`shows no part of a row past its last whole row at ${width} by ${height} with ${count} asks`, async ({ page }) => {
+        await openLive(page, width, height, evidenceBoard(ASKS_BY_COUNT[count]));
+        await blur(page);
+        await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
+        await expect.poll(() => initiativesCut(page)).toEqual({ cut: true, partial: [] });
+      });
+    }
+  }
+
+  test("keeps the first row whole when a short window leaves less than its first row", async ({ page }) => {
+    await openLive(page, 1280, 525, evidenceBoard(ASKS_BY_COUNT[0]));
+    await blur(page);
+    await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
+    await expect.poll(async () => (await paintedRows(page))[0]?.state).toBe("whole");
+  });
+
+  test("keeps the first row whole when the window shrinks while Initiatives has focus", async ({ page }) => {
+    await openLive(page, 1280, 800, evidenceBoard(ASKS_BY_COUNT[0]));
+    await blur(page);
+    await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
+    await page.getByRole("link", { name: "Skip to Initiatives" }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => paintedRows(page, "focused").then((r) => r.length)).toBe(1);
+    const body = pane(page, "initiatives").locator(".pane-body");
+    const tall = await body.evaluate((el) => el.getBoundingClientRect().height);
+    await page.setViewportSize({ width: 1280, height: 625 });
+    await expect.poll(() => body.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(tall);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect((await paintedRows(page))[0]?.state).toBe("whole");
+  });
+
+  test("shows the whole row that arrow keys move to", async ({ page }) => {
+    await openLive(page, 1280, 800, evidenceBoard(ASKS_BY_COUNT[2]));
+    await blur(page);
+    await expect.poll(() => initiativesCut(page)).toEqual({ cut: true, partial: [] });
+    await page.getByRole("link", { name: "Skip to Initiatives" }).focus();
+    await page.keyboard.press("Enter");
+    const body = pane(page, "initiatives").locator(".pane-body");
+    await body.hover();
+    await page.mouse.wheel(0, 24);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(24);
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await paintedRows(page, "focused")).map((r) => r.state)).toEqual(["whole"]);
+  });
+
+  test("scrolls the list from a wheel over its bottom edge", async ({ page }) => {
+    await openLive(page, 1280, 800, evidenceBoard(ASKS_BY_COUNT[2]));
+    await blur(page);
+    await expect.poll(() => initiativesCut(page)).toEqual({ cut: true, partial: [] });
+    const body = pane(page, "initiatives").locator(".pane-body");
+    const box = await body.boundingBox();
+    await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height - 4);
+    await page.mouse.wheel(0, 50);
+    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  });
 });
 
 test("keeps the first rows in view at 1280 by 800 with a 201-character title", async ({ page, isMobile }) => {

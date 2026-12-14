@@ -1,4 +1,5 @@
 .ini-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pane:not(.phone-pane) > .pane-body:has(> .ini-pane):not([data-tight]) { padding-bottom: 0; border-bottom: var(--sp-md) solid transparent; }
 .ini-fresh { align-self: flex-end; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
 .ini-inv { display: flex; flex-direction: column; min-width: 0; padding-bottom: 6px; }
