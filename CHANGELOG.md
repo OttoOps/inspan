@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.87.0](https://github.com/OttoOps/inspan/compare/v0.86.2...v0.87.0) - 2026-12-14
+
+### Added
+
+- avoid a set of model families
+- *(sandbox)* add wf.skill lookup for any skill
+
+### Fixed
+
+- judge a lone reviewer like a chain entry
+- *(sandbox)* check slot folders before T3 reads
+- *(sandbox)* read wf.skill's caller once
+- *(sandbox)* check wf.skill's caller first
+- *(sandbox)* fail wf.skill on an unknown driver
+- *(sandbox)* match wf.skill to the slot scan
+
+### Other
+
+- *(web)* tighten evidence checks per review
+- plain wording in Dispatch evidence
+- record the Dispatch e2e suite result
+- name the Initiatives hold gap and budget
+- *(web)* charge evidence slots as the board does
+- mark partial Dispatch checks plainly
+- *(web)* check answer controls and menu order
+- match Dispatch evidence to what ships
+- *(web)* run the evidence fixture's four workers
+- *(web)* check exact Dispatch targets and answers
+- refresh Dispatch guide, screenshots, DESIGN
+- record Dispatch verification evidence
+- *(web)* capture Dispatch evidence screenshots
+- *(web)* check the row stays held until scroll
+- say Issues holds while scrolled down
+- *(web)* scroll Issues back before held rows land
+
 ## [0.86.2](https://github.com/OttoOps/inspan/compare/v0.86.1...v0.86.2) - 2026-12-14
 
 ### Fixed
