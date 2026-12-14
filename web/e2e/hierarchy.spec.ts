@@ -332,6 +332,7 @@ test("holds an answer and a row action in place while live updates arrive", asyn
 
   await page.mouse.move(0, 0);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await issues.evaluate((pane) => pane.querySelectorAll("*").forEach((el) => el.scrollTop > 0 && el.scrollTo(0, 0)));
   await expect(issues.locator('.ix-row[data-key="th-gizmo-49"]')).toHaveCount(1);
   await expect.poll(rows).not.toEqual(wasRows);
 });
