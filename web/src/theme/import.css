@@ -61,7 +61,6 @@
   color: var(--fg-2); font-size: 13px;
 }
 .ti-drop.is-over { border-color: var(--accent); background: var(--surface-hover); color: var(--fg); }
-.tp-foot .tp-import { margin-inline-end: auto; }
 
 @media (max-width: 640px) {
   .ti-ext { grid-template-columns: auto minmax(0, 1fr); }

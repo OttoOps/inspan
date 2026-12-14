@@ -519,6 +519,141 @@ async function expectSwitched(page: Page, board: FakeBoard, id: string, name: st
   await expect(page.locator("body")).toHaveCSS("background-color", rgb(board.resolved(id).dark.canvas));
 }
 
+test("keeps the picker's footer and list still while the pointer crosses short, long and pack themes", async ({ page, isMobile }) => {
+  const { board } = await openBoard(page);
+  const stored = (id: string, name: string, canvas: string, source?: unknown): Stored => ({
+    id,
+    name,
+    updatedAt: "2026-12-01T00:00:00Z",
+    version: "v1",
+    file: { version: 1, name, appearance: "dark", canvas, accent: "#89b4fa", ...(source ? { source } : {}) },
+  });
+  board.library = [
+    ...["Harbor Dusk", "Moorland", "Quay Night", "Slate Ink", "Tidewater"].map((name, i) => stored(name.toLowerCase().replace(" ", "-"), name, `#1${i}1820`)),
+    stored("catppuccin-latte", "Catppuccin Latte, livelier accents", "#eff1f5", catppuccinPack("Catppuccin Latte, livelier accents")),
+    stored("catppuccin-frappe", "Catppuccin Frappé", "#303446", catppuccinPack("Catppuccin Frappé")),
+    stored("dracula-at-night", "Dracula At Night", "#21222c"),
+    stored("catppuccin-mocha-contrast", "Catppuccin Mocha, higher row contrast", "#1e1e2d"),
+    stored("catppuccin-mocha", "Catppuccin Mocha", "#1e1e2e"),
+    stored("catppuccin-mocha-livelier", "Catppuccin Mocha, livelier accents", "#1e1e2f"),
+  ];
+  await page.keyboard.press("Shift+T");
+  const picker = page.getByRole("dialog", { name: "Themes" });
+  const list = picker.getByRole("listbox", { name: "Themes" });
+  const short = list.getByRole("option", { name: "Catppuccin Mocha", exact: true });
+  const long = list.getByRole("option", { name: "Catppuccin Mocha, livelier accents" });
+  const pack = list.locator('[role="option"][data-pack-key]');
+  await expect(long).toBeVisible();
+  await expect(pack).toHaveCount(1);
+  await list.evaluate((l) => {
+    l.scrollTop = l.scrollHeight;
+  });
+  const layout = () =>
+    picker.evaluate((pop) => {
+      const box = (el: Element) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      };
+      const l = pop.querySelector(".tp-list")!;
+      return {
+        pop: box(pop),
+        foot: box(pop.querySelector(".tp-foot")!),
+        list: box(l),
+        overflows: l.scrollHeight > l.clientHeight,
+        scrollTop: l.scrollTop,
+        buttons: [...pop.querySelectorAll(".tp-foot .pbtn")].map(box),
+        edit: box(pop.querySelector(".tp-edit")!),
+        labels: [...pop.querySelectorAll(".tp-foot-label")].map((el) => ({
+          text: el.textContent,
+          width: el.clientWidth,
+          clipped: el.scrollWidth > el.clientWidth,
+          ellipsis: getComputedStyle(el).textOverflow === "ellipsis",
+        })),
+      };
+    });
+  const settled = (id: string) =>
+    list.evaluate(
+      (l, want) =>
+        new Promise<string[]>((done) => {
+          const seen: string[] = [];
+          const frame = () => {
+            seen.push(l.getAttribute("aria-activedescendant") ?? "");
+            if (seen.length < 12) requestAnimationFrame(frame);
+            else done(seen.filter((s) => s !== want));
+          };
+          requestAnimationFrame(frame);
+        }),
+      id,
+    );
+  const visit = async (option: typeof short, edit: string, at = option) => {
+    const r = (await at.boundingBox())!;
+    await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+    await expect(picker.getByRole("button", { name: edit })).toBeVisible();
+    const id = (await option.getAttribute("id"))!;
+    await expect(list).toHaveAttribute("aria-activedescendant", id);
+    expect(await settled(id)).toEqual([]);
+    return layout();
+  };
+
+  const first = await visit(short, "Edit Catppuccin Mocha…");
+  expect(first.overflows).toBe(true);
+  expect(first.scrollTop).toBeGreaterThan(0);
+  const packEdit = "Edit Catppuccin Latte, livelier accents…";
+  const frappe = pack.locator('[data-palette-key="theme:catppuccin-frappe"]');
+  const tours = [
+    [long, "Edit Catppuccin Mocha, livelier accents…"],
+    [short, "Edit Catppuccin Mocha…"],
+    [pack, packEdit],
+    [long, "Edit Catppuccin Mocha, livelier accents…"],
+    [pack, packEdit],
+    [pack, "Edit Catppuccin Frappé…", frappe],
+    [short, "Edit Catppuccin Mocha…"],
+  ] as const;
+  const whole = (now: Awaited<ReturnType<typeof layout>>) => {
+    for (const text of ["Import a theme…", "Next palette"]) expect(now.labels.find((l) => l.text === text)).toMatchObject({ clipped: false });
+  };
+  const inside = (now: Awaited<ReturnType<typeof layout>>) => {
+    for (const b of now.buttons) {
+      expect(b.x).toBeGreaterThanOrEqual(now.pop.x - 0.5);
+      expect(b.x + b.width).toBeLessThanOrEqual(now.pop.x + now.pop.width + 0.5);
+      expect(b.y).toBe(now.buttons[0]!.y);
+    }
+  };
+  let packWidth: number | null = null;
+  for (const [option, edit, at] of tours) {
+    const now = await visit(option, edit, at);
+    expect(now.foot).toEqual(first.foot);
+    expect(now.list).toEqual(first.list);
+    expect(now.scrollTop).toBe(first.scrollTop);
+    if (option === pack) {
+      await expect(picker.getByRole("button", { name: "Import a theme…" })).toBeVisible();
+      await expect(picker.getByRole("button", { name: /^Show the next palette of Catppuccin for VSCode/ })).toBeVisible();
+      expect(now.buttons).toHaveLength(3);
+      expect(now.edit.width).toBe((packWidth ??= now.edit.width));
+      whole(now);
+    } else expect(now.edit.width).toBe(first.edit.width);
+    const label = now.labels.find((l) => l.text === edit)!;
+    if (edit.includes("livelier")) expect(label).toMatchObject({ clipped: true, ellipsis: true });
+    inside(now);
+  }
+
+  if (isMobile) await page.setViewportSize({ width: 320, height: 844 });
+  const narrow = await visit(pack, packEdit);
+  expect(narrow.buttons).toHaveLength(3);
+  inside(narrow);
+  whole(narrow);
+  for (const size of [18, 48]) {
+    await picker.evaluate((pop, px) => {
+      for (const b of pop.querySelectorAll<HTMLElement>(".tp-foot .pbtn")) b.style.fontSize = `${px}px`;
+    }, size);
+    const big = await layout();
+    expect(big.buttons).toHaveLength(3);
+    inside(big);
+    expect(big.edit.width).toBeGreaterThanOrEqual(Math.min(6 * size, 0.12 * big.foot.width) - 0.5);
+    for (const l of big.labels) expect(l.width).toBeGreaterThan(0);
+  }
+});
+
 test("switches Catppuccin palettes from Settings and the top-bar picker, and saves one more from its entry", async ({ page, isMobile }) => {
   const { board, steps } = await openBoard(page);
   const dlg = await openImport(page, steps);
