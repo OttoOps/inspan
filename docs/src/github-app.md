@@ -700,7 +700,7 @@ token first, so that a failed mint stops the read instead of falling back to
 your login:
 
 ```sh
-token=$(inspan github-app token --repo OWNER/REPO) &&
+token=$(inspan github-app token --repo OWNER/REPO --read-only) &&
   GH_TOKEN=$token gh api repos/OWNER/REPO/rulesets/ID --jq .current_user_can_bypass
 ```
 
@@ -787,7 +787,7 @@ installed on:
   checked=0 exceptions=0
   while IFS=$'\t' read -r login repo branch <&3; do
     login=$(printf %s "$login" | tr '[:upper:]' '[:lower:]') || exit 1
-    [ "$login" = "$lower" ] || { echo "$repo is not owned by $owner" >&2; exit 1; }
+    [ "$login" = "$lower" ] || { echo "the installation returned a repository outside $owner" >&2; exit 1; }
     checked=$((checked + 1))
     encoded=$(jq -rn --arg b "$branch" '$b | @uri') || exit 1
     ids=$(gh api --hostname github.com --paginate "repos/$repo/rules/branches/$encoded" \
