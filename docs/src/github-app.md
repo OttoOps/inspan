@@ -775,7 +775,9 @@ account the App is installed on:
 (
   set +x -euo pipefail
   owner=OWNER
-  export GH_TOKEN
+  export GH_CONFIG_DIR GH_TOKEN
+  GH_CONFIG_DIR=$(mktemp -d)
+  trap 'rm -rf "$GH_CONFIG_DIR"' EXIT
   GH_TOKEN=$(inspan github-app token --owner "$owner")
   repos=$(gh api --hostname github.com --paginate /installation/repositories \
     --jq '.repositories[] | [.full_name, .default_branch] | @tsv')
@@ -804,9 +806,10 @@ account the App is installed on:
 
 The audit runs in a subshell, so a failure ends the audit and leaves your
 terminal open, and it turns off shell tracing so the token is never
-printed. It works in bash and zsh, and asks `github.com` whatever `GH_HOST`
-says. It exits 0 only when it has checked at least one repository and found
-no exception. A failed mint, a refused or failed API read, or an
+printed. It works in bash and zsh. It asks `github.com` whatever `GH_HOST`
+says, and runs `gh` with an empty config directory, so no `http_unix_socket`
+or `api_host` in your `gh` config can send the token elsewhere. It exits 0
+only when it has checked at least one repository and found no exception. A failed mint, a refused or failed API read, or an
 installation that reaches no repository stops it with exit 1 and GitHub's
 error, never with a pass. It checks the pull request rule and its bypass,
 not the rest of the table above; read a repository's rulesets for those.
