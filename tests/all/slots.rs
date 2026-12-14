@@ -1992,6 +1992,7 @@ async fn wf_skill_is_inline_with_a_readable_path_for_a_caller_with_no_skill_tool
         .call(r#"async () => wf.skill({ name: "session-only", skills: ["session-only"] })"#, Reported::default())
         .await;
     assert_eq!((listed["where"].as_str(), listed["invoke"].as_str()), (Some("session"), Some("skill")));
+    assert!(listed["how"].as_str().unwrap().starts_with("skip: session-only: listed for this session"), "{listed}");
 
     s.thread("mcp:claude-user", "claudeAgent");
     let out = s
@@ -2011,4 +2012,22 @@ async fn wf_skill_needs_a_name() {
     assert!(format!("{out:?}").contains("wf.skill: name is empty"), "{out:?}");
     let out = s.run(Some(ME), r#"async () => wf.skill({ name: "x", extra: 1 })"#, own(&s.home.join(".claude"))).await;
     assert!(format!("{out:?}").contains("unknown field"), "{out:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn wf_skill_leaves_out_an_unreadable_skill_file_as_wf_slot_does() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    let path = skill(&s.repo.join(".claude/skills"), "locked", false);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&path).is_ok() {
+        return;
+    }
+    let v = s.call(r#"async () => wf.skill({ name: "locked" })"#, own(&claude)).await;
+    s.config(json!({"passes": ["locked"]}));
+    let slot = s.call(r#"async () => wf.slot("passes")"#, own(&claude)).await;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!((v["status"].as_str(), slot["skills"][0]["status"].as_str()), (Some("missing"), Some("missing")));
 }

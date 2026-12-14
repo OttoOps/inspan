@@ -2408,8 +2408,8 @@ pub fn in_skill_tool_harness() -> bool {
 }
 
 pub fn lookup_skill(folders: &Folders, root: &Path, listed: &[String], reference: &str, skill_tool: bool) -> Value {
-    let enabled = Enabled::load(&folders.claude, root);
-    let mut e = Resolver::new(&search_roots(folders, root, &enabled), listed).resolve(reference);
+    let snap = Snapshot::capture(folders, root, listed);
+    let mut e = Resolver::from_disk(snap.skills, &snap.listed).resolve(reference);
     if !skill_tool {
         inline_paths(&mut e);
     }

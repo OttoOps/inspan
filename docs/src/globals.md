@@ -390,19 +390,21 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
-- `wf.skill({ name, repo?, instance?, skills? })` looks up any skill by name,
+- `wf.skill({ name, repo?, skills? })` looks up any skill by name,
   configured in a slot or not, through the same search the slots use: the
   session-listed `skills` you pass, then `~/.claude/skills`,
   `~/.agents/skills`, the project's `.claude/skills`, `~/.codex/skills`, the
-  Gemini config skills and the enabled plugin caches. It returns
+  Gemini config skills and the enabled plugin caches, leaving out any
+  `SKILL.md` it cannot read. It returns
   `{ ref, status, name, path, where, invoke, how, others?, warnings }`, the
   shape of a slot's skill entry. `status` is `ok`, `ambiguous` (the first
   match, with `others`) or `missing` (with `others` naming same-named skills
   under another plugin), and a `plugin:skill` name matches only that plugin.
   `invoke` is `inline`, with a readable `path`, when the caller's harness has
   no Skill tool (Antigravity), so a leaf worker there can read a repo-local
-  domain skill as `how` says. `repo` overrides the project's workspace root,
-  as with `wf.slot`.
+  domain skill as `how` says. A session-listed skill with no `SKILL.md` on
+  disk has a `null` path and stays `skill`, so for such a caller its `how` is
+  a skip. `repo` overrides the project's workspace root, as with `wf.slot`.
 - `wf.slots({ repo?, instance?, skills?, files?, profile? })` returns every
   slot at once, as `inspan slots --json` prints it, with the caller `context`
   and `warnings`. `profile`, or a route matching `files`, overlays a work

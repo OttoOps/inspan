@@ -106,7 +106,6 @@ struct RenewalArgs {
 struct SkillArgs {
     name: String,
     repo: Option<String>,
-    instance: Option<String>,
     skills: Option<Vec<String>>,
 }
 
@@ -695,14 +694,14 @@ impl Wf {
                 if name.is_empty() {
                     bail!("wf.skill: name is empty");
                 }
-                let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), a.instance.as_deref()).await?;
+                let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), None).await?;
                 let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
                 let mut e = tokio::task::spawn_blocking(move || {
                     slots::lookup_skill(&folders, &root, &listed, &name, skill_tool)
                 })
                 .await?;
-                e["how"] = json!(skill_lookup_how(&e));
+                e["how"] = json!(skill_lookup_how(&e, skill_tool));
                 e["warnings"] = json!(ctx.warnings);
                 Ok(e)
             }
@@ -711,13 +710,19 @@ impl Wf {
     }
 }
 
-fn skill_lookup_how(e: &Value) -> String {
-    if e["status"] != "missing" {
-        return slots::skill_how(e);
+fn skill_lookup_how(e: &Value, skill_tool: bool) -> String {
+    let reference = e["ref"].as_str().unwrap_or_default();
+    if e["status"] == "missing" {
+        let others: Vec<&str> = e["others"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let alt = if others.is_empty() { String::new() } else { format!(" (installed: {})", others.join(", ")) };
+        return format!("skip: {reference}: no installed skill has this name{alt}");
     }
-    let others: Vec<&str> = e["others"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    let alt = if others.is_empty() { String::new() } else { format!(" (installed: {})", others.join(", ")) };
-    format!("skip: {}: no installed skill has this name{alt}", e["ref"].as_str().unwrap_or_default())
+    if !skill_tool && e["invoke"] == "skill" {
+        return format!(
+            "skip: {reference}: listed for this session, but no SKILL.md on disk to read, and this harness has no Skill tool"
+        );
+    }
+    slots::skill_how(e)
 }
 
 fn with_how(e: &Value) -> Value {
