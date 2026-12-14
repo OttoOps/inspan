@@ -127,7 +127,7 @@ export function evidenceBoard(asks: readonly object[] = TWO_ASKS, degraded = fal
   return {
     ...base,
     tree,
-    counts: { cards: asks.length, tickets: tree.length, running: 4, settled: 0, newIssues: 0 },
+    counts: { cards: asks.length, tickets: tree.length, running: tree.filter((t) => t.status === "running").length, settled: 0, newIssues: 0 },
     openTickets: tree.length,
     maxTicketsTotal: 24,
     maxActiveWork: 24,
