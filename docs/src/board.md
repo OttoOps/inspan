@@ -1030,7 +1030,7 @@ and idle fold, a ticket that leaves and comes back in its old place, and each
 group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
 whose card resolves folds only after you leave the list. As in Needs you,
 switching to another window or hiding the tab lets go of the pointer and
-focus left here, and in Activity and Finished, until the pointer moves over
+focus left here, and in PRs in progress, Activity and Finished, until the pointer moves over
 the list again or you come back to the window. When a live update
 removes the row that has focus, focus moves to that group's header, and the
 held changes, new tickets included, land at once.
