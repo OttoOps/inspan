@@ -18,6 +18,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use crate::app::App;
 use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_issue, parse_launch_issue};
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
+use crate::board_theme_sessions::{SessionError, ThemeTurnBody};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
 use crate::board_workflow::{RepoOverrideBody, RepoOverrideClearBody, StaleRev, WorkflowSlotBody};
 use crate::clock::iso;
@@ -1800,6 +1801,67 @@ async fn describe_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
     }
 }
 
+fn session_failed(app: &App, e: anyhow::Error) -> Response {
+    let status = match e.downcast_ref::<SessionError>() {
+        Some(SessionError::Invalid(_)) => StatusCode::BAD_REQUEST,
+        Some(SessionError::Missing(_)) => StatusCode::NOT_FOUND,
+        Some(SessionError::Busy(_)) => StatusCode::CONFLICT,
+        None => return failed(app, e),
+    };
+    error(status, app.t3.redact(format!("{e:#}")))
+}
+
+fn redact_replies(app: &App, mut session: Value) -> Value {
+    if let Some(turns) = session["turns"].as_array_mut() {
+        for turn in turns {
+            if let Some(reply) = turn["reply"].as_str() {
+                turn["reply"] = json!(app.redact(reply.to_string()));
+            }
+        }
+    }
+    session
+}
+
+async fn start_theme_session(State(web): State<Web>, raw: Bytes) -> Response {
+    let b: ThemeDescribeBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let file = match web.app.wf.describe_base(&b) {
+        Ok(file) => file,
+        Err(e) => return theme_failed(&web.app, e),
+    };
+    match web.app.theme_session(&b.request, b.based_on.as_deref(), &file).await {
+        Ok(v) => json_ok(StatusCode::CREATED, redact_replies(&web.app, v)),
+        Err(e) => session_failed(&web.app, e),
+    }
+}
+
+async fn get_theme_session(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.theme_session(&id) {
+        Ok(s) => json_ok(StatusCode::OK, redact_replies(&web.app, json!(s))),
+        Err(e) => session_failed(&web.app, e),
+    }
+}
+
+async fn end_theme_session(State(web): State<Web>, Path(id): Path<String>) -> Response {
+    match web.app.wf.end_theme_session(&id).await {
+        Ok(gone) => json_ok(StatusCode::OK, json!(gone)),
+        Err(e) => session_failed(&web.app, e),
+    }
+}
+
+async fn theme_session_turn(State(web): State<Web>, Path(id): Path<String>, raw: Bytes) -> Response {
+    let b: ThemeTurnBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    match web.app.theme_session_turn(&id, b).await {
+        Ok(v) => json_ok(StatusCode::OK, redact_replies(&web.app, v)),
+        Err(e) => session_failed(&web.app, e),
+    }
+}
+
 async fn pick_board_theme(State(web): State<Web>, raw: Bytes) -> Response {
     match web.app.wf.pick_board_theme(&raw) {
         Ok(picked) => json_ok(StatusCode::OK, json!(picked)),
@@ -2162,6 +2224,9 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
             put(put_board_theme).delete(delete_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)),
         )
         .route("/api/board/theme/describe", post(describe_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
+        .route("/api/board/theme/sessions", post(start_theme_session).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
+        .route("/api/board/theme/sessions/{id}", get(get_theme_session).delete(end_theme_session))
+        .route("/api/board/theme/sessions/{id}/turns", post(theme_session_turn))
         .route("/api/board/theme", put(pick_board_theme).layer(DefaultBodyLimit::max(THEME_BODY_LIMIT)))
         .route("/api/board/theme.css", get(app::theme_css))
         .route("/api/board/themes/openvsx/search", get(openvsx_search))

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::board::{GitRemotes, Remotes};
+use crate::board_theme_sessions::ThemeTurnBody;
 use crate::catalog::{Catalog, aliases};
 use crate::clock::{Clock, iso};
 use crate::config::{Config, MIN_TIMEOUT_MS, OpenLinks, RemoteMode};
@@ -617,6 +618,54 @@ impl App {
                 Ok(v)
             })
             .await
+    }
+
+    pub async fn theme_session(
+        self: &Arc<Self>,
+        request: &str,
+        based_on: Option<&str>,
+        file: &ThemeFile,
+    ) -> anyhow::Result<Value> {
+        let (app, request, based_on, file) =
+            (self.clone(), request.to_string(), based_on.map(str::to_string), file.clone());
+        self.wf
+            .detached("theme session", move |_| async move {
+                let (session, seq) = app.wf.theme_session_inline(&request, based_on.as_deref(), &file).await?;
+                if let Some(seq) = seq {
+                    app.spawn_ask_poll(seq);
+                }
+                if session.thread.is_some() {
+                    app.spawn_theme_session_poll(&session.id);
+                }
+                Ok(serde_json::to_value(session)?)
+            })
+            .await
+    }
+
+    pub async fn theme_session_turn(self: &Arc<Self>, id: &str, body: ThemeTurnBody) -> anyhow::Result<Value> {
+        let (app, id) = (self.clone(), id.to_string());
+        self.wf
+            .detached("theme session turn", move |_| async move {
+                let session = app.wf.theme_session_turn(&id, &body).await?;
+                app.spawn_theme_session_poll(&id);
+                Ok(serde_json::to_value(session)?)
+            })
+            .await
+    }
+
+    fn spawn_theme_session_poll(self: &Arc<Self>, id: &str) {
+        let (app, id) = (self.clone(), id.to_string());
+        let every = Duration::from_secs(self.config().board.ask_poll_secs.max(1));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(every).await;
+                match app.wf.check_theme_sessions(Some(&id)).await {
+                    Ok(false) => break,
+                    Ok(true) => {}
+                    Err(e) => tracing::warn!("theme session {id} check failed: {}", app.t3.redact(e.to_string())),
+                }
+            }
+        });
     }
 
     pub async fn resolve_launch_lines(

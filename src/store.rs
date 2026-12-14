@@ -2714,16 +2714,23 @@ impl Store {
         self.ask_launch_refund_settling(request, None)
     }
 
-    pub fn ask_launch_refund_settling(&self, request: &str, settled: Option<&Value>) -> Result<bool> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    fn ask_launch_refund_in(tx: &rusqlite::Transaction, request: &str) -> Result<bool> {
         let raw: Option<String> =
             tx.query_row("SELECT data FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()?;
         let Some(a) = raw.map(|s| serde_json::from_str::<AskLaunch>(&s)).transpose()? else { return Ok(false) };
         if let Some(h) = &a.pick {
-            rollback_pick(&tx, h.seq, &h.pool, &h.debit)?;
+            rollback_pick(tx, h.seq, &h.pool, &h.debit)?;
         }
         tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
+        Ok(true)
+    }
+
+    pub fn ask_launch_refund_settling(&self, request: &str, settled: Option<&Value>) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !Self::ask_launch_refund_in(&tx, request)? {
+            return Ok(false);
+        }
         if let Some(data) = settled {
             tx.execute("INSERT INTO asks (thread, open, data) VALUES ('', 0, ?1)", [data.to_string()])?;
         }
@@ -3056,6 +3063,18 @@ impl Store {
         row.map(|(seq, open, d)| Ok((seq, open, serde_json::from_str(&d)?))).transpose()
     }
 
+    pub fn ask_of_request(&self, request: &str) -> Result<Option<(i64, Value)>> {
+        let row: Option<(i64, String)> = self.with(|c| {
+            c.query_row(
+                "SELECT seq, data FROM asks WHERE json_extract(data, '$.request') = ?1 ORDER BY seq DESC LIMIT 1",
+                params![request],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        row.map(|(seq, d)| Ok((seq, serde_json::from_str(&d)?))).transpose()
+    }
+
     pub fn ask_thread(&self, thread: &str) -> Result<bool> {
         self.with(|c| {
             c.query_row("SELECT EXISTS (SELECT 1 FROM asks WHERE thread = ?1)", params![thread], |r| r.get(0))
@@ -3377,13 +3396,24 @@ impl Store {
         at: &str,
         make: impl FnOnce(&[LayoutRow]) -> std::result::Result<Vec<(String, String, Option<String>)>, E>,
     ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
+        self.board_theme_batch_cancelling(at, |rows| make(rows).map(|w| (w, Vec::new())))
+    }
+
+    pub fn board_theme_batch_cancelling<E>(
+        &self,
+        at: &str,
+        make: impl FnOnce(&[LayoutRow]) -> std::result::Result<(Vec<(String, String, Option<String>)>, Vec<String>), E>,
+    ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let rows = Self::board_rows_in(&tx, BoardTable::Themes)?;
-        let writes = match make(&rows) {
-            Ok(writes) => writes,
+        let (writes, cancels) = match make(&rows) {
+            Ok(made) => made,
             Err(e) => return Ok(Err(e)),
         };
+        for request in &cancels {
+            Self::ask_launch_refund_in(&tx, request)?;
+        }
         for (kind, id, data) in writes {
             match data {
                 Some(data) => tx.execute(

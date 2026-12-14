@@ -59,7 +59,7 @@ const MAX_OPTION_CHARS: usize = 60;
 const SHORT_OPTION_CHARS: usize = 24;
 pub(crate) const NO_BUTTONS: &str = "this gate's card has no reply buttons, so the user must type an answer; \
     send it again with options: [\"<answer>\", ...], or quote each answer after reply on its **ACTION NEEDED:** line";
-const MAX_TEXT: usize = 2000;
+pub(crate) const MAX_TEXT: usize = 2000;
 const DISPATCH_TOPIC: usize = 40;
 const REPO_CHECK_TRIES: usize = 3;
 const ANSWER_CAP: usize = 1500;
@@ -1590,7 +1590,7 @@ fn asked_text<'a>(text: &'a str, what: &str) -> Result<&'a str> {
     Ok(q)
 }
 
-pub fn theme_ask_brief(request: &str, based_on: Option<&str>, file: &ThemeFile) -> Result<String> {
+pub fn theme_ask_brief(request: &str, based_on: Option<&str>, file: &ThemeFile, follow_ups: bool) -> Result<String> {
     let json = serde_json::to_string_pretty(file)?;
     let base = match based_on {
         Some(id) => format!("the theme {id:?}"),
@@ -1612,10 +1612,16 @@ pub fn theme_ask_brief(request: &str, based_on: Option<&str>, file: &ThemeFile) 
          3. Propose it with async () => {propose}. A refusal names each failing role and ratio: fix the file and \
          propose again, at most 5 times.\n\
          4. Answer in one line, with no URLs, naming the theme you proposed, or why you could not propose one.\n\n\
+         {more}\
          The user applies the draft on the board. Do not pick, save or delete a theme, and do not message, answer, \
-         change or launch anything else."
+         change or launch anything else.",
+        more = if follow_ups { THEME_FOLLOW_UPS } else { "" },
     ))
 }
+
+const THEME_FOLLOW_UPS: &str = "The user may send more changes to this thread after your answer. Each one starts a \
+     new turn: make that change, propose a whole updated theme file the same way, and answer in one line again. Each \
+     proposal is a new draft revision, and the user can go back to an earlier one.\n\n";
 
 pub fn triage_dag_brief(context: &str, projects: Option<&[Value]>) -> String {
     let listed = format_ask_projects(projects);
@@ -1841,6 +1847,7 @@ pub struct BoardState {
     pub stall_threshold_mins: u64,
     pub service: ServiceView,
     pub routing: Value,
+    pub theme_sessions: Vec<crate::board_theme_sessions::ThemeSession>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -5254,7 +5261,7 @@ impl Wf {
         let q = asked_text(request, "request")?;
         let since = self.now();
         let question = format!("Theme: {q}");
-        let mut out = match self.launch_ask(&question, theme_ask_brief(q, based_on, file)?, started).await {
+        let mut out = match self.launch_ask(&question, theme_ask_brief(q, based_on, file, false)?, started).await {
             Err(e) => match e.downcast_ref::<Unconfirmed>() {
                 Some(u) => json!({"pending": true, "request": u.request, "question": question,
                                   "note": "T3 did not confirm the launch; inspan resends it until T3 answers"}),
@@ -5266,7 +5273,58 @@ impl Wf {
         Ok(out)
     }
 
+    pub(crate) async fn theme_session_inline(
+        &self,
+        request: &str,
+        based_on: Option<&str>,
+        file: &ThemeFile,
+    ) -> Result<(crate::board_theme_sessions::ThemeSession, Option<i64>)> {
+        use crate::board_theme_sessions::{SessionError, first_session, new_session_id};
+        let started = std::time::Instant::now();
+        tracing::info!("board theme session starting");
+        let q = asked_text(request, "request")?;
+        let brief = theme_ask_brief(q, based_on, file, true)?;
+        let id = new_session_id();
+        let request_id = format!("inspan-ask-{}", random_id());
+        self.create_theme_session(&id, &first_session(based_on, &request_id, q, &self.now()))?;
+        self.changed();
+        let seq = match self.launch_ask_as(&format!("Theme: {q}"), brief, started, request_id.clone()).await {
+            Ok(v) => v["seq"].as_i64(),
+            Err(e) if e.downcast_ref::<Unconfirmed>().is_some() => {
+                let ended = match self.theme_session(&id) {
+                    Ok(_) => false,
+                    Err(e) if matches!(e.downcast_ref::<SessionError>(), Some(SessionError::Missing(_))) => true,
+                    Err(e) => return Err(e),
+                };
+                if ended && let Err(e) = self.store.ask_launch_refund(&request_id) {
+                    tracing::warn!("theme session {id}: cancelling the launch of an ended session failed: {e:#}");
+                }
+                None
+            }
+            Err(e) => {
+                if let Err(gone) = self.drop_theme_session(&id) {
+                    tracing::warn!("theme session {id}: dropping it after its failed launch failed: {gone:#}");
+                }
+                return Err(e);
+            }
+        };
+        if let Err(e) = self.prune_theme_sessions().await {
+            tracing::warn!("theme session {id}: dropping the oldest sessions failed: {e:#}");
+        }
+        Ok((self.theme_session(&id)?, seq))
+    }
+
     async fn launch_ask(&self, q: &str, brief: String, started: std::time::Instant) -> Result<Value> {
+        self.launch_ask_as(q, brief, started, format!("inspan-ask-{}", random_id())).await
+    }
+
+    async fn launch_ask_as(
+        &self,
+        q: &str,
+        brief: String,
+        started: std::time::Instant,
+        request_id: String,
+    ) -> Result<Value> {
         let resolved = match self.resolve_ask_model().await {
             Ok(r) => r,
             Err(e) => {
@@ -5275,7 +5333,6 @@ impl Wf {
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
-        let request_id = format!("inspan-ask-{}", random_id());
         let launch = ModelSelection::from_json(&resolved.selection).map(|model| Launch {
             place: Place::Scratch,
             title: format!(
@@ -5377,6 +5434,7 @@ impl Wf {
             .store
             .ask_launch_finish(request_id, thread, &data, None)?
             .ok_or_else(|| anyhow!("board question: launch request {request_id} was already recorded"))?;
+        self.bind_theme_session(request_id, thread, link.as_str(), data["at"].as_str().unwrap_or_default());
         Ok((seq, data))
     }
 
@@ -5409,6 +5467,7 @@ impl Wf {
                         return;
                     }
                 }
+                self.fail_theme_session_launch(id);
                 if let Err(e) = self.launch_failed("ask", &format!("Launching the board question failed: {why}")) {
                     tracing::warn!("board question: recording its failure failed: {e:#}");
                 }
@@ -5871,7 +5930,10 @@ impl Wf {
                     if is_triage && unbriefed && answer.is_some() {
                         self.supersede_triages(seq)?;
                     }
-                    if archive && self.harness().organize(&thread, Organize::Archive).await.is_ok() {
+                    if archive
+                        && !self.theme_session_thread(&thread)
+                        && self.harness().organize(&thread, Organize::Archive).await.is_ok()
+                    {
                         self.store.ask_mark_archived(seq)?;
                     }
                     self.changed();
@@ -5939,6 +6001,9 @@ impl Wf {
             }
         }
         self.check_asks(None).await?;
+        if let Err(e) = self.check_theme_sessions(None).await {
+            tracing::warn!("checking theme sessions failed: {e:#}");
+        }
         match self.reconcile_if_due().await {
             Ok(a) if !a.is_empty() => tracing::info!(actions = ?a, "github reconcile"),
             Ok(_) => {}
@@ -6466,6 +6531,7 @@ impl Wf {
             stall_threshold_mins: STALL_THRESHOLD_MINS,
             service: self.service_state(),
             routing: self.routing_view(),
+            theme_sessions: self.theme_sessions()?,
         })
     }
 
