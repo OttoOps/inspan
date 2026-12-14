@@ -139,7 +139,8 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
   );
 }
 
-const prId = (r: PrRow) => (r.pr ? prIdentity(r.pr.url) : r.key);
+const idOf = (key: string) => (key.startsWith("pr:") ? prIdentity(key.slice(3)) : key);
+const prId = (r: PrRow) => idOf(r.key);
 
 function goneText(old: PrRow, v: PrView): string {
   const name = `${prBadge(old)}${old.pr ? forgeTag(old.pr.url) : ""}`;
@@ -207,7 +208,7 @@ function Group({ g, open, onToggle, now, jump }: { g: HeldGroup; open: boolean; 
         <span className="pr-hd-r num">{shown}</span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
-        {g.slots.map((x) => ("r" in x ? <Row key={x.key} r={x.r} now={now} jump={jump} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
+        {g.slots.map((x) => ("r" in x ? <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
       </div>
     </div>
   );
@@ -248,7 +249,7 @@ export function PrsInProgress() {
   const shape = `${mode}|${view?.filter.sig ?? ""}`;
   const was = frame.current?.shape === shape ? frame.current.groups : null;
   const still = !!v && !!was && hold.held;
-  const height = (key: string) => [...(hold.list.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => r.dataset.key === key)?.offsetHeight ?? 0;
+  const height = (key: string) => [...(hold.list.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => idOf(r.dataset.key ?? "") === idOf(key))?.offsetHeight ?? 0;
   let groups: HeldGroup[] = [];
   let held: string[] = [];
   if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, height));

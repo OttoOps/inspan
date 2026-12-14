@@ -429,6 +429,14 @@ describe("PRs in progress pane", () => {
       expect(newButton()).toBeNull();
     });
 
+    it("keeps focus in a held row whose URL spelling changes", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
+      const title = screen.getByRole("button", { name: /^Inspect PR acme\/widgets#96/ });
+      act(() => title.focus());
+      await emit(boardState({ rev: 2, tree: ledger(pr(95), pr(96, { url: "https://GitHub.com/acme/widgets/pull/96/" })) }));
+      expect(title).toHaveFocus();
+    });
+
     it("keeps a stand-in line for a pull request that leaves or merges while held", async () => {
       const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
       fireEvent.pointerEnter(list());
