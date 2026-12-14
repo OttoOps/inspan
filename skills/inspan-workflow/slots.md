@@ -150,6 +150,19 @@ taken with a warning. With no reviewer model
 set, `warnings` says the review skill's own default goes unchecked
 against the set.
 
+### A list on the ticket or worker model
+
+`models.ticket` and `models.worker` take the same ordered list. inspan
+returns the role as the first entry that can run (T3 offers its model and
+effort, or its pool has a member `wf.pick` would take), with `chain`,
+`chosen`, `skipped` and `reason`. Its `spec` and `modelSelection` are the
+chosen entry's, so launch on `modelSelection` as for a single model, or
+pick from its pool as [A pool on a model slot](#a-pool-on-a-model-slot)
+says. When `skipped` is not empty, name the chosen entry and the `reason`
+in the line that reports the launch. When none can run, `chosen` and
+`modelSelection` are `null` and `problem` names each entry's reason: a
+skip, as any `problem` on a model slot is.
+
 ## Work profiles
 
 A **work profile** is a named overlay on the `models`, `review` and

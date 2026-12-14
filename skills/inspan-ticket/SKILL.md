@@ -465,8 +465,11 @@ For PR n:
    has none), as
    [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
    says. Its `worker` entry carries `modelSelection` (or `null` for
-   provider default, or `{ pool: "<name>" }` for a pool). A `problem` on it
-   is a skip, and the worker gets the provider default. For a pool, pick
+   provider default, or `{ pool: "<name>" }` for a pool). When
+   `models.worker` is a list, the entry is the chosen one: read
+   `modelSelection` the same way, and name `reason` when `skipped` is not
+   empty ([A list on the ticket or worker model](../inspan-workflow/slots.md#a-list-on-the-ticket-or-worker-model)).
+   A `problem` on it is a skip, and the worker gets the provider default. For a pool, pick
    the instance now with `await wf.pick({ pool: "<name>" })`, as
    [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
    says.

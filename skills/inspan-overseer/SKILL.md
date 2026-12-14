@@ -47,7 +47,10 @@ waiting list, so this thread only starts the work:
    model applies. When a launch throws that `board.pool` error, launch
    that ticket again with neither, and tell the user that the board's pool
    sets the model and effort in place of the slot's, and that the first
-   try left an error card. For a pool (`spec.pool`), pass neither:
+   try left an error card. When `models.ticket` is a list (the `ticket`
+   entry has `chain`), pass neither: the board resolves the list itself at
+   launch and takes the first entry that can run then. For a pool
+   (`spec.pool`), pass neither:
    `wf.launchTicket` takes no pool, so the board launches from
    `board.pool`, or on its own instance when that is unset. Tell the user
    so, and that `board.pool` in the inspan config is where the board's pool
@@ -74,8 +77,11 @@ tickets (with `repo` set to the repo's workspace root, because a repo's
 [Looking up slots in a role](../inspan-workflow/slots.md#looking-up-slots-in-a-role)
 says, and tell the user any skip or no-config line. The overseer uses the
 `ticket` entry: its `modelSelection` is ready for `t3_thread_launch`,
-`null` for provider default, or `{ pool: "<name>" }` for a pool. A
-`problem` on it is a skip, and tickets get the provider default. A pool is
+`null` for provider default, or `{ pool: "<name>" }` for a pool. When
+`models.ticket` is a list, the entry is the chosen one: read
+`modelSelection` the same way, and name `reason` when `skipped` is not
+empty ([A list on the ticket or worker model](../inspan-workflow/slots.md#a-list-on-the-ticket-or-worker-model)).
+A `problem` on it is a skip, and tickets get the provider default. A pool is
 picked from at each launch, as
 [A pool on a model slot](../inspan-workflow/slots.md#a-pool-on-a-model-slot)
 says.

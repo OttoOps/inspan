@@ -38,6 +38,7 @@ mod merge;
 mod merge_answer;
 #[cfg(not(windows))]
 mod migrate;
+mod model_chains;
 mod openvsx;
 mod peer;
 mod pending;

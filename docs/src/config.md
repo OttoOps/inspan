@@ -164,6 +164,19 @@ keys carry it, beside the base slots:
   caller's own family and driver; a chosen pool then passes the set on as
   `avoidFamilies` and `avoidDrivers`. Unset or `null`, it resolves to
   `null`, and the review skill picks its own reviewer.
+- `models.ticket` and `models.worker`, in the base slots or a profile's
+  overlay, take the same ordered list. With no family to compare, the slot
+  takes the first entry that can run: T3 offers its model and effort, or
+  its pool has a member `wf.pick` would take. A model entry is skipped
+  when T3 can't be reached to confirm it. The slot returns `chain`,
+  `chosen`, `skipped` and `reason` as the reviewer does, with `spec` and
+  `modelSelection` from the chosen entry, so a launch reads it as it would
+  a single model or pool. Board ticket launches and `wf.launchTicket`
+  resolve the list again at launch, with stricter rules. An entry that
+  names a `provider` runs only on that exact instance. When the launch
+  sets an `effort`, a mixed pool is passed over, and any other pool with a
+  different effort is checked as its model at the launch's effort. When no entry can run, they
+  launch nothing and name each entry's reason.
 - `profiles` maps a name to an overlay that sets one or more of `models`,
   `review` and `passes`. Names use letters, digits, `-`, `_` and `.`,
   start with a letter or digit, and are unique ignoring case. In an overlay, a `null` model role clears the
@@ -216,10 +229,11 @@ gives a flow launch its profile. `inspan slots --profile <name>` or
 `--files <path,...>` prints the overlay. `inspan doctor` checks each
 profile's schema, skills, models, efforts and pools, each route's globs and
 target, and warns when a worker and its reviewer resolve to the same
-driver, in the base slots or in a profile that sets either. For a reviewer
-list it checks every entry, and warns when no entry differs from the worker
-in model family or driver. `inspan slots` prints the list, the entry
-chosen for the worker model, and why each earlier entry was skipped. `inspan setup
+driver, in the base slots or in a profile that sets either. For a list on
+any role it checks every entry and names a bad one by its index, as
+`models.worker[1]`, and for a reviewer list it warns when no entry differs
+from the worker in model family or driver. `inspan slots` prints each list,
+the entry chosen, and why each earlier entry was skipped. `inspan setup
 write` merges `profiles` by name, where `null` deletes one, and `--unset`
 takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
 [ADR 0027](https://github.com/OttoOps/inspan/blob/main/docs/adr/0027-first-class-workflow-profiles.md)

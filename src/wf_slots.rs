@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::family::model_family;
 use crate::harness::to_json;
 use crate::pools::{self, PoolConfig, PoolMember};
-use crate::slots::{self, Caller, Caps, Folders, PoolLook, Resolved, Side};
+use crate::slots::{self, Caller, Caps, Folders, ModelSlot, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
 use crate::wf::Wf;
 
@@ -411,13 +411,16 @@ impl Wf {
     }
 
     pub(crate) async fn caps_for(&self, r: &Resolved) -> Caps {
+        self.caps_for_specs(&r.checked_specs()).await
+    }
+
+    pub(crate) async fn caps_for_specs(&self, specs: &[Option<serde_json::Map<String, Value>>]) -> Caps {
         let mut base = match self.harness().capabilities(None).await {
             Ok(c) => to_json(&c),
             Err(e) => return Caps::Failed(e.to_string()),
         };
-        let searches = r.model_searches();
+        let searches = slots::model_searches(specs);
         if !searches.is_empty() {
-            let specs = r.checked_specs();
             let needs_search = |caps: &Value, model: &str| {
                 specs.iter().any(|spec| match spec {
                     None => model == slots::DEFAULT_MODEL && slots::default_model_needs_search(caps),
@@ -497,11 +500,144 @@ impl Wf {
         }
     }
 
-    pub(crate) async fn choose_reviewers(&self, thread: &Caller, eff: &mut Value, caps: &Caps) {
-        let has_chain = |models: &Value| {
-            let reviewer = &models[slots::REVIEWER_ROLE];
-            reviewer["chain"].is_array() || thread.known() || thread.explicit
+    async fn pool_bases(&self, names: &BTreeSet<String>) -> PoolBases {
+        let mut base = PoolBases::new();
+        for name in names {
+            if !self.config().pools.contains_key(name) {
+                base.insert(name.clone(), None);
+                continue;
+            }
+            let can = self.could_pick(name, &[], &[]).await.map_err(|e| (format!("{e:#}"), pools::refused(&e)));
+            base.insert(name.clone(), Some(can));
+        }
+        base
+    }
+
+    pub(crate) async fn settle_slot(&self, slot: &ModelSlot) -> std::result::Result<ModelSlot, String> {
+        self.settle_slot_with(slot, None).await
+    }
+
+    pub(crate) async fn settle_slot_with(
+        &self,
+        slot: &ModelSlot,
+        effort: Option<&str>,
+    ) -> std::result::Result<ModelSlot, String> {
+        let Some(chain) = &slot.chain else { return Ok(slot.clone()) };
+        let config = self.config();
+        let mut chain = chain.clone();
+        let mut rejected = BTreeMap::new();
+        let mut checks = BTreeMap::new();
+        if let Some(effort) = effort {
+            for (i, spec) in chain.iter_mut().enumerate() {
+                let Some(p) = spec.get("pool").and_then(Value::as_str).map(String::from) else {
+                    spec.insert("effort".into(), json!(effort));
+                    continue;
+                };
+                match config.pools.get(&p) {
+                    Some(c) if c.mixed => {
+                        rejected.insert(i, format!("pool {p} is a mixed pool, which takes no effort {effort}"));
+                    }
+                    Some(c) if c.effort.as_deref() != Some(effort) => {
+                        let mut m = serde_json::Map::new();
+                        m.insert("model".into(), json!(c.model.clone().unwrap_or_default()));
+                        if let Some(d) = &c.driver {
+                            m.insert("provider".into(), json!(d));
+                        }
+                        m.insert("effort".into(), json!(effort));
+                        checks.insert(p, m);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let slot = ModelSlot { chain: Some(chain.clone()), ..slot.clone() };
+        let mut specs: Vec<Option<serde_json::Map<String, Value>>> = chain.iter().cloned().map(Some).collect();
+        specs.extend(checks.values().cloned().map(Some));
+        let caps = self.caps_for_specs(&specs).await;
+        let names = chain.iter().filter_map(|s| s.get("pool").and_then(Value::as_str)).map(String::from).collect();
+        let mut base = self.pool_bases(&names).await;
+        for (p, m) in &checks {
+            let why = match caps.get() {
+                Some(c) => slots::check_model(m, c),
+                None => Some(format!("unverified: {}", caps.why())),
+            };
+            let can = match why {
+                None => Ok(()),
+                Some(why) => Err((format!("pool {p} launches its model at effort {}: {why}", m["effort"]), true)),
+            };
+            base.insert(p.clone(), Some(can));
+        }
+        let mut entry = slots::model_entry(&slot, &caps);
+        require_caps(&mut entry, &caps);
+        let exact = slot.role == "ticket";
+        for (i, c) in entry["chain"].as_array_mut().into_iter().flatten().enumerate() {
+            if let Some(why) = rejected.get(&i) {
+                c["problem"] = json!(why);
+            }
+            if !c["problem"].is_null() {
+                continue;
+            }
+            if let Some(pool) = c["spec"]["pool"].as_str() {
+                if matches!(base.get(pool), Some(Some(Ok(())))) {
+                    break;
+                }
+                continue;
+            }
+            let Some(spec) = c["spec"].as_object().cloned() else { continue };
+            let Some(id) = spec.get("provider").and_then(Value::as_str).map(String::from).filter(|_| exact) else {
+                break;
+            };
+            let problem = match self.caps_for_spec(Some(&spec), true).await {
+                Caps::Got(found) => slots::check_model(&spec, &found),
+                other => Some(format!("unverified: {}", other.why())),
+            };
+            match problem {
+                Some(problem) => c["problem"] = json!(format!("{problem}; a launch runs only on instance {id}")),
+                None => break,
+            }
+        }
+        slots::choose_reviewer(&mut entry, &Caller::default(), &caps, &|pool, _| launch_look(&base, pool));
+        match entry["chosen"].as_u64().and_then(|i| chain.get(i as usize)) {
+            Some(spec) => Ok(ModelSlot { spec: Some(spec.clone()), chain: None, ..slot.clone() }),
+            None => Err(entry["problem"].as_str().unwrap_or("no list entry can run").to_string()),
+        }
+    }
+
+    pub(crate) async fn choose_reviewers(&self, thread: &Caller, eff: &mut Value, caps: &Caps, launch: &[&str]) {
+        let chained = |models: &Value, role: &str| models[role]["chain"].is_array();
+        let has_chain = |models: &Value| chained(models, slots::REVIEWER_ROLE) || thread.known() || thread.explicit;
+        let pools_of = |entry: &Value| -> Vec<String> {
+            let chain = entry["chain"].as_array().into_iter().flatten().map(|c| &c["spec"]);
+            chain.chain([&entry["spec"]]).filter_map(|s| s["pool"].as_str()).map(String::from).collect()
         };
+        let mut names = BTreeSet::new();
+        {
+            let mut all: Vec<&Value> = vec![&eff["models"]];
+            all.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
+            for models in all {
+                for role in launch.iter().copied().filter(|r| chained(models, r)) {
+                    names.extend(pools_of(&models[role]));
+                }
+                if has_chain(models) {
+                    names.extend(pools_of(&models[slots::REVIEWER_ROLE]));
+                }
+            }
+        }
+        let base = self.pool_bases(&names).await;
+        let settle = |models: &mut Value| {
+            for role in launch.iter().copied().filter(|r| *r != slots::REVIEWER_ROLE) {
+                if chained(models, role) {
+                    require_caps(&mut models[role], caps);
+                    slots::choose_reviewer(&mut models[role], &Caller::default(), caps, &|pool, _| {
+                        launch_look(&base, pool)
+                    });
+                }
+            }
+        };
+        settle(&mut eff["models"]);
+        for p in eff["profiles"].as_array_mut().into_iter().flatten() {
+            settle(&mut p["models"]);
+        }
         let mut sets: Vec<&Value> = vec![&eff["models"]];
         sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
         sets.retain(|m| has_chain(m));
@@ -509,48 +645,37 @@ impl Wf {
             return;
         }
         let mut callers: Vec<Caller> = Vec::new();
-        let mut names = BTreeSet::new();
+        let mut reviewer_pools = BTreeSet::new();
         let mut searched = Searches::new();
         for models in &sets {
-            let chained = models[slots::REVIEWER_ROLE]["chain"].is_array();
-            let worker_pool = match models["worker"]["spec"]["pool"].as_str().filter(|_| chained) {
-                Some(p) => self.pool_sides(p, caps, &mut searched).await,
-                None => None,
-            };
+            let worker_pool =
+                match models["worker"]["spec"]["pool"].as_str().filter(|_| chained(models, slots::REVIEWER_ROLE)) {
+                    Some(p) => self.pool_sides(p, caps, &mut searched).await,
+                    None => None,
+                };
             callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
-            let reviewer = &models[slots::REVIEWER_ROLE];
-            let chain = reviewer["chain"].as_array().into_iter().flatten().map(|c| &c["spec"]);
-            names.extend(chain.chain([&reviewer["spec"]]).filter_map(|s| s["pool"].as_str()).map(String::from));
+            reviewer_pools.extend(pools_of(&models[slots::REVIEWER_ROLE]));
         }
-        let mut base: BTreeMap<String, Option<std::result::Result<(), String>>> = BTreeMap::new();
         let mut unlike: BTreeMap<LookKey, (bool, bool)> = BTreeMap::new();
-        for name in &names {
-            if !self.config().pools.contains_key(name) {
-                base.insert(name.clone(), None);
+        for name in &reviewer_pools {
+            if !matches!(base.get(name), Some(Some(Ok(()) | Err((_, false))))) {
                 continue;
             }
-            let can = match self.could_pick(name, &[], &[]).await {
-                Err(e) if pools::refused(&e) => Err(format!("{e:#}")),
-                _ => Ok(()),
-            };
-            if can.is_ok() {
-                let sides = self.pool_sides(name, caps, &mut searched).await.unwrap_or_default();
-                for c in callers.iter().chain([thread]).filter(|c| c.known()) {
-                    let key = (name.clone(), c.families.clone(), c.drivers.clone());
-                    if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                        let probe = self.could_pick(name, &c.drivers, &c.families).await;
-                        let refused = probe.as_ref().is_err_and(pools::refused);
-                        let known = sides.iter().filter(|s| s.unready.is_none()).any(|s| slots::is_unlike(s, c));
-                        slot.insert((!refused, probe.is_ok() && known));
-                    }
+            let sides = self.pool_sides(name, caps, &mut searched).await.unwrap_or_default();
+            for c in callers.iter().chain([thread]).filter(|c| c.known()) {
+                let key = (name.clone(), c.families.clone(), c.drivers.clone());
+                if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
+                    let probe = self.could_pick(name, &c.drivers, &c.families).await;
+                    let refused = probe.as_ref().is_err_and(pools::refused);
+                    let known = sides.iter().filter(|s| s.unready.is_none()).any(|s| slots::is_unlike(s, c));
+                    slot.insert((!refused, probe.is_ok() && known));
                 }
             }
-            base.insert(name.clone(), Some(can));
         }
         let look = |pool: &str, c: &Caller| match base.get(pool) {
             None | Some(None) => PoolLook::Missing,
-            Some(Some(Err(why))) => PoolLook::Unrunnable(why.clone()),
-            Some(Some(Ok(()))) => {
+            Some(Some(Err((why, true)))) => PoolLook::Unrunnable(why.clone()),
+            Some(Some(Ok(()) | Err((_, false)))) => {
                 let (unlike, verified) = unlike
                     .get(&(pool.to_string(), c.families.clone(), c.drivers.clone()))
                     .copied()
@@ -626,7 +751,7 @@ impl Wf {
                     .await?;
                 let caps = self.caps_for(&r).await;
                 let mut v = r.all_with(&caps, active.as_ref());
-                self.choose_reviewers(&ctx.caller(), &mut v, &caps).await;
+                self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -673,8 +798,14 @@ impl Wf {
                 };
                 let mut eff = view.base_json(&caps);
                 let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
+                let reviewer_chained = view.models.iter().any(|m| m.role == slots::REVIEWER_ROLE && m.chain.is_some());
+                let launch = match (a.name.as_str(), reviewer_chained) {
+                    ("models", _) => LAUNCH_ROLES,
+                    (_, true) => REVIEW_LAUNCH_ROLES,
+                    _ => &[],
+                };
                 if matches!(a.name.as_str(), "review" | "models") {
-                    self.choose_reviewers(&caller, &mut eff, &caps).await;
+                    self.choose_reviewers(&caller, &mut eff, &caps, launch).await;
                     let reviewer = &mut eff["models"][slots::REVIEWER_ROLE];
                     if a.instance.is_some()
                         && !caller.explicit
@@ -919,6 +1050,30 @@ fn reviewer_warnings(v: &Value) -> Vec<String> {
 type LookKey = (String, Vec<String>, Vec<String>);
 
 type Searches = BTreeMap<String, std::result::Result<Value, String>>;
+
+type PoolBases = BTreeMap<String, Option<std::result::Result<(), (String, bool)>>>;
+
+pub(crate) const LAUNCH_ROLES: &[&str] = &["ticket", "worker"];
+pub(crate) const REVIEW_LAUNCH_ROLES: &[&str] = &["worker"];
+
+fn require_caps(entry: &mut Value, caps: &Caps) {
+    if caps.get().is_some() {
+        return;
+    }
+    for c in entry["chain"].as_array_mut().into_iter().flatten() {
+        if c["problem"].is_null() && c["spec"]["model"].is_string() {
+            c["problem"] = json!(format!("unverified: {}", caps.why()));
+        }
+    }
+}
+
+fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
+    match base.get(pool) {
+        None | Some(None) => PoolLook::Missing,
+        Some(Some(Err((why, _)))) => PoolLook::Unrunnable(why.clone()),
+        Some(Some(Ok(()))) => PoolLook::Ready { unlike: true, verified: true },
+    }
+}
 
 fn provider_in<'a>(caps: &'a Value, id: &str) -> Option<&'a Value> {
     caps["providers"].as_array()?.iter().find(|p| p["providerInstanceId"].as_str() == Some(id))

@@ -289,7 +289,7 @@ impl Wf {
         let config = self.config();
         let running = self.running_by_instance().await;
         let base = match self.resolve_project_slots(None).await {
-            Ok(r) => Self::user_ticket_base(&config, &r),
+            Ok(r) => self.user_ticket_base(&config, &r).await,
             Err(e) => Err(("user".into(), format!("{e:#}"))),
         };
         let now = self.clock.now();

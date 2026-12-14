@@ -415,6 +415,14 @@ parent and a child, and the service keeps every link and message in its store.
   the set. An explicit empty set avoids nothing, with no fall back to
   `models.worker`. Any other slot throws on either.
   `wf.slot("models")` and `wf.slots` choose the `reviewer` the same way.
+- When `models.ticket` or `models.worker` is a list, `wf.slot("models")`
+  and `wf.slots` return that role with the same `chain`, `chosen`,
+  `skipped` and `reason`, choosing the first entry that can run with no
+  family comparison, so `caller` is `null` and there is no `warning`.
+  `spec` is the chosen entry's, and `wf.slot("models")` adds its
+  `modelSelection`: a pool entry's is its `{ pool, pick }` hint. When none
+  can run, `spec` and `modelSelection` are `null` and `problem` names each
+  entry's reason.
   `wf.slots` also repeats each work profile's reviewer warning in `warnings`,
   as `profile <name>: model reviewer: <warning>`.
 - `wf.renewal({ output, repo? })` matches a failed command's output against

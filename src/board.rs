@@ -3911,8 +3911,18 @@ impl Wf {
             .models
             .iter()
             .find(|m| m.role == "ticket")
-            .filter(|m| m.spec.is_some() || !m.source.starts_with("profile "));
-        let base = match ticket_slot {
+            .filter(|m| m.spec.is_some() || m.chain.is_some() || !m.source.starts_with("profile "));
+        let ticket_slot = match ticket_slot {
+            Some(slot) if slot.chain.is_some() && slot.source != "default" => {
+                match self.settle_slot_with(slot, effort_arg.filter(|_| model_arg.is_none())).await {
+                    Ok(settled) => Some(settled),
+                    Err(_) if model_arg.is_some() => Some(slots::ModelSlot { spec: None, chain: None, ..slot.clone() }),
+                    Err(e) => bail!("models.ticket ({}): {e}", slot.source),
+                }
+            }
+            other => other.cloned(),
+        };
+        let base = match ticket_slot.as_ref() {
             Some(slot) if slot.source != "default" => match &slot.spec {
                 Some(s) if s.contains_key("pool") => {
                     let pool = s
@@ -6781,7 +6791,8 @@ impl Wf {
         }
     }
 
-    pub(crate) fn user_ticket_base(
+    pub(crate) async fn user_ticket_base(
+        &self,
         config: &Config,
         resolved: &slots::Resolved,
     ) -> std::result::Result<BaseSpec, (String, String)> {
@@ -6790,10 +6801,16 @@ impl Wf {
         }
         match resolved.models.iter().find(|m| m.role == "ticket") {
             Some(slot) if slot.source != "default" => {
-                Self::base_spec_from_slot(slot).map_err(|e| (slot.source.clone(), e))
+                self.slot_base_spec(slot).await.map_err(|e| (slot.source.clone(), e))
             }
             _ => Ok(Self::legacy_ticket_base(config)),
         }
+    }
+
+    async fn slot_base_spec(&self, slot: &slots::ModelSlot) -> std::result::Result<BaseSpec, String> {
+        let settled =
+            self.settle_slot(slot).await.map_err(|e| format!("models.{} ({}): {e}", slot.role, slot.source))?;
+        Self::base_spec_from_slot(&settled)
     }
 
     fn base_spec_from_slot(slot: &slots::ModelSlot) -> std::result::Result<BaseSpec, String> {
@@ -6860,7 +6877,7 @@ impl Wf {
                     || m.source == slots::USER_REPO_SOURCE
                     || slots::REPO_CONFIG_FILES.contains(&m.source.as_str()))
         })?;
-        Some(match Self::base_spec_from_slot(slot) {
+        Some(match self.slot_base_spec(slot).await {
             Ok(b) => self.inspect_base_spec(config, b, caps_base, caps_err).await,
             Err(err) => model_error(&slot.source, err),
         })
@@ -7031,7 +7048,7 @@ impl Wf {
                     })
                 })
                 .collect();
-            let mut ticket = match Self::user_ticket_base(&config, &user_resolved) {
+            let mut ticket = match self.user_ticket_base(&config, &user_resolved).await {
                 Ok(b) => self.inspect_base_spec(&config, b, caps_base.as_mut(), caps_err.as_deref()).await,
                 Err((src, err)) => model_error(&src, err),
             };
@@ -7041,7 +7058,7 @@ impl Wf {
                 model_error("user", format!("workflow config problem: {}", user_resolved.config_problems.join("; ")))
             } else {
                 match user_resolved.models.iter().find(|m| m.role == "worker") {
-                    Some(slot) if slot.source != "default" => match Self::base_spec_from_slot(slot) {
+                    Some(slot) if slot.source != "default" => match self.slot_base_spec(slot).await {
                         Ok(b) => self.inspect_base_spec(&config, b, caps_base.as_mut(), caps_err.as_deref()).await,
                         Err(err) => model_error(&slot.source, err),
                     },
