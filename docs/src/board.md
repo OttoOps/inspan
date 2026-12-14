@@ -120,7 +120,9 @@ Needs you's first row of tiles, or one line when nothing waits; Initiatives'
 first initiative, or the first item or notice under Needs investigation; and
 the first ticket and pull request below, at least 120 px. Needs you then
 takes more whole rows while the room lasts, and Initiatives fits whole rows
-up to 168 px, so no pane shows a row cut in half. When the window is too short
+up to 168 px. Initiatives' bottom padding can still show the top 12 px of the
+row after its last whole one
+([#1104](https://github.com/OttoOps/inspan/issues/1104)). When the window is too short
 for every first row, Needs you gives up room first, down to the bottom of
 the answers on its first row of tiles; the titles, text and question threads
 below the answers then scroll within Needs you, and the answers keep their
@@ -184,8 +186,8 @@ The panes are ordered for two glances. In the first, look at Needs you: each
 tile's decision line names what its answers act on, such as `Merge PR
 acme/storefront#807?`, and its answers sit under it, a long one wrapped
 rather than cut, so a decision and its target read without a hover. Only an
-answer over five lines, a set taller than four rows, or a short window sends
-answers to the More menu or behind a `+N` button, as Needs you below
+answer over five lines is cut short, and only a set taller than four rows or
+a short window puts answers behind a `+N` button, as Needs you below
 describes. In the second, look at the top of
 Initiatives: Needs investigation lists the work that has stopped, each row
 with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
