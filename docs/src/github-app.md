@@ -761,29 +761,33 @@ describes.
 
 ### Audit every repository the App reaches
 
-The App can push to every repository its installation reaches. Where no
-pull request rule holds a repository's default branch, an agent can push
-straight to it unless some other rule blocks the push. This audit lists the
-repositories the installation reaches and prints each one whose default
-branch has no active pull request rule that the App cannot bypass. It reads with an installation
-token, so `current_user_can_bypass` describes the App, and it covers
-organization rulesets as well as repository ones, because GitHub returns
-every active rule that applies to the branch. Replace `OWNER` with the
-account the App is installed on:
+The App can push to every repository its installation reaches. Where no pull
+request rule holds a repository's default branch, an agent can push straight
+to it, unless the repository is archived or some other rule blocks the push.
+This audit lists the repositories the installation reaches and prints each
+one whose default branch has no active pull request rule that the App cannot
+bypass. It reads with a read-only installation token, so
+`current_user_can_bypass` describes the App, and it covers organization
+rulesets as well as repository ones, because GitHub returns every active
+rule that applies to the branch. Replace `OWNER` with the account the App is
+installed on:
 
 ```sh
 (
   set +x -euo pipefail
   owner=OWNER
+  lower=$(printf %s "$owner" | tr '[:upper:]' '[:lower:]') || exit 1
   export GH_CONFIG_DIR GH_TOKEN
   GH_CONFIG_DIR=$(mktemp -d) || exit 1
   trap 'rm -rf -- "$GH_CONFIG_DIR"' EXIT
-  GH_TOKEN=$(inspan github-app token --owner "$owner") || exit 1
+  GH_TOKEN=$(inspan github-app token --owner "$owner" --read-only) || exit 1
   repos=$(gh api --hostname github.com --paginate /installation/repositories \
-    --jq '.repositories[] | [.full_name, .default_branch] | @tsv') || exit 1
+    --jq '.repositories[] | [.owner.login, .full_name, .default_branch] | @tsv') || exit 1
   [ -n "$repos" ] || { echo "the installation reaches no repository" >&2; exit 1; }
   checked=0 exceptions=0
-  while IFS=$'\t' read -r repo branch <&3; do
+  while IFS=$'\t' read -r login repo branch <&3; do
+    login=$(printf %s "$login" | tr '[:upper:]' '[:lower:]') || exit 1
+    [ "$login" = "$lower" ] || { echo "$repo is not owned by $owner" >&2; exit 1; }
     checked=$((checked + 1))
     encoded=$(jq -rn --arg b "$branch" '$b | @uri') || exit 1
     ids=$(gh api --hostname github.com --paginate "repos/$repo/rules/branches/$encoded" \
@@ -806,17 +810,17 @@ account the App is installed on:
 ```
 
 The audit runs in a subshell, so a failure ends the audit and leaves your
-terminal open, and it turns off shell tracing so the token is never
-printed. It works in bash and zsh. It sends every request to `github.com`
-whatever `GH_HOST` is set to, and runs `gh` with an empty config directory,
-so no `http_unix_socket` or `api_host` in your `gh` config can send the
-token elsewhere. It exits 0
-only when it has checked at least one repository and found no exception. A
-failed mint, a refused or failed API read, a failed temporary directory, or
-an installation that reaches no repository stops it with exit 1 and the
-error, never with a pass, even inside an `if`. It checks only the pull
-request rule and its bypass, so read a repository's rulesets for the rest of
-the table above.
+terminal open, and it turns off shell tracing so the token is never printed.
+It works in bash and zsh. It sends every request to `github.com` whatever
+`GH_HOST` is set to, and runs `gh` with an empty config directory, so no
+`http_unix_socket` or `api_host` in your `gh` config can send the token
+elsewhere. It exits 0 only when it has checked at least one repository and
+found no exception. A failed mint, a refused or failed API read, a failed
+temporary directory, or an installation that reaches no repository stops it
+with exit 1 and the error, never with a pass, even inside an `if`. So does a
+repository whose owner is not `OWNER`, which means the token came from
+another account's installation. It checks only the pull request rule and its
+bypass, so read a repository's rulesets for the rest of the table above.
 
 The audit reads an organization ruleset only through the rules it applies
 to a branch. To read the organization's rulesets themselves, sign in as an
