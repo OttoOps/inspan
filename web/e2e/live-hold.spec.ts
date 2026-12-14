@@ -61,6 +61,54 @@ test("holds a new ticket while the pointer rests on Issues in progress", async (
   await expect(issues.locator(".ix-gone")).toHaveCount(0);
 });
 
+test.describe("PRs in progress holds while in use", () => {
+  test.skip(({ isMobile }) => isMobile, "the phone shows one pane at a time and has no hover");
+
+  const withPr = (n: number, m: number, verdict = "review") => ({
+    ...ticket(n),
+    upAt: ago(m),
+    pr: { url: `https://github.com/acme/widgets/pull/${n + 80}`, number: n + 80, state: "open", verdict },
+  });
+  const key = (n: number) => `pr:https://github.com/acme/widgets/pull/${n + 80}`;
+  const order = (prs: ReturnType<typeof pane>) => prs.locator(".pr-row").evaluateAll((els) => els.map((el) => el.getAttribute("data-key")));
+
+  test("keeps rows still under the pointer, updates them in place and holds a new pull request", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await expect(prs.locator(".pr-row")).toHaveCount(2);
+    expect(await order(prs)).toEqual([key(10), key(11)]);
+    await prs.locator(`.pr-row[data-key="${key(11)}"] .pr-age`).hover();
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10, "failing"), withPr(12, 1)] });
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toBeVisible();
+    await expect(prs.locator(`.pr-row[data-key="${key(11)}"]`)).toHaveAttribute("data-kind", "blocked");
+    expect(await order(prs)).toEqual([key(10), key(11)]);
+    await page.mouse.move(0, 0);
+    await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toBeVisible();
+    expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
+  });
+
+  test("holds while a row has focus, then shows the new pull request once focus leaves", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await page.mouse.move(0, 0);
+    const title = prs.locator(`.pr-row[data-key="${key(11)}"] .pr-t`);
+    await title.focus();
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10, "failing"), withPr(12, 1)] });
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toBeVisible();
+    expect(await order(prs)).toEqual([key(10), key(11)]);
+    await expect(title).toBeFocused();
+    await title.blur();
+    await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toBeVisible();
+    expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
+  });
+});
+
 test("Go to card shows a card held behind N new", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone shows one pane at a time");
   const cards = gateCards(3);
