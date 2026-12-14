@@ -116,6 +116,20 @@ test.describe("PRs in progress holds while in use", () => {
     expect(await order(prs)).toEqual([key(10), key(11)]);
   });
 
+  test("holds while focus is on the pane's Maximize button", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await page.mouse.move(0, 0);
+    await page.getByRole("button", { name: "Maximize PRs in progress" }).focus();
+    await page.waitForTimeout(1500);
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10), withPr(12, 1)] });
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toBeVisible();
+    expect(await order(prs)).toEqual([key(10), key(11)]);
+  });
+
   test("a stand-in line keeps the height of the row it replaces", async ({ page }) => {
     const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
     const emit = await liveStream(page, first);

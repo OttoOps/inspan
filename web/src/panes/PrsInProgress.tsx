@@ -229,12 +229,13 @@ export function PrsInProgress() {
   const loaded = v !== null;
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
   const jump = useAskJump(setSaid);
-  const ctl = useRef<HTMLDivElement>(null);
-  const hold = usePaneHold<HTMLDivElement, HTMLDivElement>(false, ctl);
+  const chrome = useRef<HTMLElement | null>(null);
+  const hold = usePaneHold<HTMLDivElement, HTMLDivElement>(false, chrome);
   const holdRef = hold.body.ref;
   const paneRef = useCallback(
     (el: HTMLDivElement | null) => {
       pane.current = el;
+      chrome.current = el?.closest<HTMLElement>(".pane") ?? null;
       holdRef(el);
     },
     [holdRef],
@@ -298,7 +299,7 @@ export function PrsInProgress() {
       group?.querySelector<HTMLElement>(".pr-hd") ??
       pick(".pr-hd") ??
       pick(".pr-seg-btn[aria-pressed='true']");
-    if (next && next !== a) next.focus();
+    if (next && next !== a) next.focus({ preventScroll: hold.held });
   });
 
   if (!v || !view) return <p className="pane-note">Loading the board.</p>;
@@ -391,14 +392,14 @@ export function PrsInProgress() {
       </p>
       {slot ? (
         createPortal(
-          <div ref={ctl} className="pr-ctl">
+          <div className="pr-ctl">
             {fresh}
             {seg}
           </div>,
           slot,
         )
       ) : (
-        <div ref={ctl} className="pr-ctl">
+        <div className="pr-ctl">
           {fresh}
           {seg}
         </div>
