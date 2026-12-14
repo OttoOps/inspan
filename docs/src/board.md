@@ -1027,11 +1027,12 @@ list, or the top of the list is scrolled out of view, a live update keeps its
 groups, and the pull requests in each, in their order, and each group open or
 folded as it was. A row's pill, decision link and age still update in place.
 A new pull request waits behind a "Show N new" button beside the Active,
-Merged and All buttons, and selecting it shows the new pull requests and
-moves focus to the first. A pull request that merges, closes or leaves the
-list keeps a line in its place for a few seconds, such as `PR #95 merged`.
-When a live update removes the row that has focus, focus moves to that
-group's header, and the held changes land at once.
+Merged and All buttons, and selecting it shows the new pull requests, opens
+the group of the first, and moves focus to it. A pull request that merges,
+closes or leaves the list keeps a line in its place for a few seconds, such
+as `PR #95 merged`.
+When a live update removes the row that has focus, a line takes its place,
+focus moves to that group's header, and the list stays held.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
