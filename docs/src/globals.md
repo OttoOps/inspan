@@ -1272,7 +1272,10 @@ it checks a theme the board saves through
 - **Passing.** The file is saved as a new theme, under an id made from its
   name, such as `harbor-night-warmer` for "Harbor Night, warmer!". A taken
   or reserved id takes the next free `-2`, `-3` suffix, so a proposal never
-  replaces a theme. A file with no `source` gets `{ kind: "ai" }`. The
+  replaces a theme. The one exception is a
+  theme session's thread (see [the session routes](board.md#http-routes)): its proposal is the session's
+  next revision, and it revises the session's last draft in place while
+  that draft is still unapplied. A file with no `source` gets `{ kind: "ai" }`. The
   result is `{ status: "proposed", theme, active, rev }`, where `theme`
   carries `proposal: { thread, basedOn, at }`. `thread` is the calling
   thread, or `null` when there is none or its id is over 200 characters. It
