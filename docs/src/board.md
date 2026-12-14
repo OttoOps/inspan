@@ -1024,20 +1024,20 @@ whose card resolves folds only after you leave the list. When a live update
 removes the row that has focus, focus moves to that group's header, and the
 held changes, new tickets included, land at once.
 
-PRs in progress holds the same way. While the pointer or focus is in its list
-or on its Active, Merged, All and "Show N new" buttons (not the pane's own
-Maximize), for a second after they leave, for a few seconds after a touch or a
-scroll, or while the top of its list is scrolled out of view, a live update
-keeps its groups, and the pull requests in each, in their order, and each
-group open or folded as it was. A row's pill, decision link and age still
-update in place. A new pull request waits behind a "Show N new" button beside
-the Active, Merged and All buttons, and selecting it shows the new pull
-requests, opens the group of the first, and moves focus to it. A pull request
-that leaves the list you picked, such as one that merges while Active is
-picked, keeps a line of the same height in its place until the hold ends, such
-as `PR #95 merged`, and one that comes back meanwhile waits behind "Show N
-new" too. When a live update removes the row that has focus, a line takes its
-place, focus moves to that group's header, and the list stays held.
+PRs in progress holds the same way. While the pointer is in its list or on its
+Active, Merged, All and "Show N new" buttons, or focus is anywhere in the
+pane, its header buttons included, for a second after they leave, for a few
+seconds after a touch or a scroll, or while the top of its list is scrolled
+out of view, a live update keeps its groups, and the pull requests in each, in
+their order, and each group open or folded as it was. A row's pill, decision
+link and age still update in place. A new pull request waits behind a "Show N
+new" button beside the Active, Merged and All buttons, and selecting it shows
+the new pull requests, opens the group of the first, and moves focus to it. A
+pull request that leaves the list you picked, such as one that merges while
+Active is picked, keeps a line of the same height in its place until the hold
+ends, such as `PR #95 merged`, and one that comes back meanwhile waits behind
+"Show N new" too. When a live update removes the row that has focus, a line
+takes its place, focus moves to that group's header, and the list stays held.
 
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under

@@ -360,9 +360,11 @@ describe("PRs in progress pane", () => {
       const { emit } = await mount({ tree: ledger(pr(96), pr(95)) });
       act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
       fireEvent.pointerEnter(list());
+      const focus = vi.spyOn(head("repo:acme/ledger"), "focus");
       await emit(boardState({ rev: 2, tree: ledger(pr(96), pr(97)) }));
       expect(rowKeys(list())).toEqual([url(96)]);
       expect(head("repo:acme/ledger")).toHaveFocus();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
       expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
     });
 
