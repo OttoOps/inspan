@@ -250,10 +250,30 @@ test.describe("desktop", () => {
     await expect(ix.locator(".ix-pane")).toHaveAttribute("data-short", "");
     const body = ix.locator(".pane-body");
     await expect.poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-    const list = await ix.locator(".ix-list").boundingBox();
-    await page.mouse.move(list!.x + 20, list!.y + 10);
-    for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 200);
-    await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const list = ix.locator(".ix-list");
+    await page.evaluate(() => {
+      const w = window as unknown as { wheels: boolean[] };
+      w.wheels = [];
+      const handle = (e: WheelEvent) => {
+        const top = document.querySelector('[data-pane="issues"] .pane-body')?.scrollTop;
+        w.wheels.push(e.target instanceof Element && !!e.target.closest('[data-pane="issues"] .ix-list') && top === 0);
+      };
+      document.addEventListener("wheel", handle, { capture: true, passive: false });
+    });
+    const wheels = () => page.evaluate(() => (window as unknown as { wheels: boolean[] }).wheels);
+    await expect(async () => {
+      await body.evaluate((el) => {
+        el.scrollTop = 0;
+        (window as unknown as { wheels: boolean[] }).wheels = [];
+      });
+      const box = await list.boundingBox();
+      await page.mouse.move(box!.x + 20, box!.y + 10);
+      await page.mouse.wheel(0, 200);
+      await expect.poll(() => body.evaluate((el) => el.scrollTop), { timeout: 1000 }).toBeGreaterThan(0);
+      const seen = await wheels();
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen).not.toContain(false);
+    }).toPass({ timeout: 5000 });
   });
 });
 
