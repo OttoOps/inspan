@@ -278,7 +278,7 @@ describe("PRs in progress pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent(/^4$/);
   });
 
-  it("moves focus to the group header when a live update folds the focused row away", async () => {
+  it("keeps a group open while focus holds it, then folds it once focus leaves", async () => {
     const quiet = (prs: ReturnType<typeof pr>[]) => [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", workers: prs.map((p, i) => worker(`w-${i}`, { pr: p })) })];
     const gate = card({ ticket: "th-40", text: "Merge https://github.com/acme/widgets/pull/95 at d4db97c?" });
     const { emit } = await mount({ tree: quiet([pr(95, { verdict: "ready" })]), cards: [gate] });
@@ -286,8 +286,72 @@ describe("PRs in progress pane", () => {
     const title = screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ });
     act(() => title.focus());
     await emit(boardState({ rev: 2, tree: quiet([pr(95, { verdict: "ready" })]), cards: [] }));
+    expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    expect(title).toHaveFocus();
+    act(() => title.blur());
     expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("moves focus to the group header when the focused row leaves", async () => {
+    const both = [worker("w-0", { pr: pr(95), upAt: minsAgo(5) }), worker("w-1", { pr: pr(96), upAt: minsAgo(10) })];
+    const tree = (workers: ReturnType<typeof worker>[]) => [ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", workers })];
+    const { emit } = await mount({ tree: tree(both) });
+    act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
+    await emit(boardState({ rev: 2, tree: tree(both.slice(1)) }));
+    expect(rowKeys(group("repo:acme/ledger"))).toEqual([url(96)]);
     expect(head("repo:acme/ledger")).toHaveFocus();
+  });
+
+  describe("live hold", () => {
+    const list = () => screen.getByRole("list", { name: "Pull requests" });
+    const ledger = (...prs: ReturnType<typeof pr>[]) => [
+      ticket(40, { issue: "acme/ledger#40", label: "ledger#40", repo: "acme/ledger", workers: prs.map((p, i) => worker(`w-${p.number}`, { pr: p, upAt: minsAgo(10 - i) })) }),
+    ];
+    const lines = () => [...group("repo:acme/ledger").querySelectorAll<HTMLElement>("[data-key]")].map((el) => (el.dataset.gone === undefined ? el.dataset.key : el.textContent));
+    const newButton = () => screen.queryByRole("button", { name: /new in PRs in progress$/ });
+
+    it("keeps group and row order while the pointer is over the list, updates rows in place, and holds a new pull request", async () => {
+      const { emit } = await mount({ tree: ledger(pr(96), pr(95)) });
+      expect(rowKeys(group("repo:acme/ledger"))).toEqual([url(95), url(96)]);
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(96, { verdict: "failing" }), pr(95), pr(97)) }));
+      expect(rowKeys(group("repo:acme/ledger"))).toEqual([url(95), url(96)]);
+      expect(group("repo:acme/ledger").querySelector(`[data-key="${url(96)}"]`)).toHaveAttribute("data-kind", "blocked");
+      expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
+      fireEvent.pointerLeave(list());
+      expect(rowKeys(group("repo:acme/ledger"))).toEqual([url(96), url(97), url(95)]);
+      expect(newButton()).toBeNull();
+    });
+
+    it("keeps group order while held", async () => {
+      const gizmo = (verdict: string) => ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90", verdict }) });
+      const { emit } = await mount({ tree: [...ledger(pr(95)), gizmo("review")] });
+      const before = groupIds();
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [...ledger(pr(95)), gizmo("failing")] }));
+      expect(groupIds()).toEqual(before);
+    });
+
+    it("shows held pull requests from N new and focuses the first", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(95), pr(97)) }));
+      expect(rowKeys(list())).toEqual([url(95)]);
+      fireEvent.click(newButton()!);
+      const row = list().querySelector<HTMLElement>(`[data-key="${url(97)}"]`);
+      expect(row).not.toBeNull();
+      expect(document.activeElement).toBe(row);
+      expect(newButton()).toBeNull();
+    });
+
+    it("keeps a stand-in line for a pull request that leaves or merges while held", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(95, { state: "merged", verdict: "merged" }), pr(97)) }));
+      expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/), expect.stringMatching(/#95 merged$/)]);
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(lines()).toEqual([url(97)]);
+    });
   });
 
   it("lets focus move to another row when a live update lands mid-move", async () => {
