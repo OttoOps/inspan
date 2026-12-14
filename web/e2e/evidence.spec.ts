@@ -38,6 +38,10 @@ async function open(page: Page, { width, height, state = evidenceBoard(), theme 
   return emit;
 }
 
+async function settled(page: Page) {
+  await expect(page.locator(".nc-item[data-arrive]")).toHaveCount(0, { timeout: 10_000 });
+}
+
 async function shoot(page: Page, name: string) {
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, scale: "css" });
@@ -45,44 +49,57 @@ async function shoot(page: Page, name: string) {
 
 interface Unread {
   id: string;
-  missing: string[];
+  line: string;
+  shown: string[];
+  over: string[];
   scrolls: boolean;
   more: boolean;
 }
 
-async function unreadTargets(page: Page, scroll = false): Promise<Unread[]> {
-  return pane(page, "needs").evaluate((root, { expected, scroll }) => {
+async function unreadTargets(page: Page): Promise<Unread[]> {
+  return pane(page, "needs").evaluate((root, ids) => {
+    function seen(el: Element) {
+      for (let x: Element | null = el; x && x !== root; x = x.parentElement) {
+        const s = getComputedStyle(x);
+        if (s.visibility !== "visible" || Number(s.opacity) === 0) return false;
+      }
+      return true;
+    }
     function readable(el: Element) {
       const range = document.createRange();
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const words: string[] = [];
       for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-        if (!node.textContent?.trim()) continue;
+        if (!node.textContent?.trim() || !node.parentElement || !seen(node.parentElement)) continue;
         range.selectNodeContents(node);
         const rects = [...range.getClientRects()];
-        const seen = rects.length > 0 && rects.every((r) => [r.left + 1, r.right - 1].every((x) => [r.top + 1, r.bottom - 1].every((y) => el.contains(document.elementFromPoint(x, y)))));
-        if (seen && rects.every((r) => r.top >= 0 && r.bottom <= window.innerHeight)) words.push(node.textContent);
+        const whole = rects.length > 0 && rects.every((r) => [r.left + 1, r.right - 1].every((x) => [r.top + 1, r.bottom - 1].every((y) => el.contains(document.elementFromPoint(x, y)))));
+        if (whole && rects.every((r) => r.top >= 0 && r.bottom <= window.innerHeight)) words.push(node.textContent);
       }
-      return words.join(" ").replace(/\s+/g, " ");
+      return words.join("").replace(/\s+/g, " ").trim();
     }
-    return expected.map(({ id, target, answers }) => {
+    return ids.map((id) => {
       const tile = root.querySelector<HTMLElement>(`article.nc[data-card="${id}"]`);
-      if (!tile) return { id, missing: ["tile"], scrolls: false, more: false };
-      if (scroll) tile.scrollIntoView({ block: "nearest" });
-      const line = tile.querySelector(".nc-target");
-      const shown = [...tile.querySelectorAll(".nc-answer")].map(readable);
-      const missing = [
-        ...(line && readable(line).includes(target) ? [] : [target]),
-        ...answers.filter((a) => !shown.some((s) => s.includes(a))),
-      ];
+      if (!tile) return { id, line: "", shown: [], over: [], scrolls: false, more: false };
+      const line = tile.querySelector(".nc-target-text");
+      const answers = [...tile.querySelectorAll<HTMLElement>(".nc-opts > .nc-answer")];
+      const label = (el: HTMLElement) => el.querySelector(".nc-opt-text")?.textContent?.trim() ?? "";
+      const live = (el: HTMLElement) => !el.classList.contains("nc-over") && el.getAttribute("aria-disabled") !== "true" && seen(el);
       const scrolls = [tile, ...tile.querySelectorAll<HTMLElement>("*")].some((el) => {
         const s = getComputedStyle(el);
         return /auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
       });
-      const more = [...tile.querySelectorAll<HTMLElement>(".nc-plus")].some((el) => el.getClientRects().length > 0);
-      return { id, missing, scrolls, more };
+      const more = [...tile.querySelectorAll<HTMLElement>(".nc-plus")].some((el) => el.getClientRects().length > 0 && seen(el) && !(el as HTMLButtonElement).disabled);
+      return {
+        id,
+        line: line ? readable(line) : "",
+        shown: answers.filter(live).map((el) => (readable(el) === label(el) ? label(el) : `unreadable: ${label(el)}`)),
+        over: answers.filter((el) => el.classList.contains("nc-over")).map(label),
+        scrolls,
+        more,
+      };
     });
-  }, { expected: TARGETS, scroll });
+  }, TARGETS.map(({ id }) => id));
 }
 
 const DESKTOP = [
@@ -98,21 +115,32 @@ test.describe("the prototype's two representative asks", () => {
     test(`show both targets and every answer without hover or a scroll at ${size.width} by ${size.height}`, async ({ page }) => {
       await open(page, size);
       await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
-      await expect.poll(() => unreadTargets(page)).toEqual(TARGETS.map(({ id }) => ({ id, missing: [], scrolls: false, more: false })));
+      await expect.poll(() => unreadTargets(page)).toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, shown: answers, over: [], scrolls: false, more: false })));
       await expect(pane(page, "initiatives").getByRole("region", { name: /^Needs investigation/ }).locator(".ini-inv-row").first()).toBeInViewport();
       await shoot(page, `overview-${size.width}x${size.height}-2-asks`);
     });
   }
 
   for (const zoom of [125, 150]) {
-    test(`keep both targets and the first answer readable, the rest behind a +N chip, at ${zoom} percent zoom of 1440 by 900`, async ({ page }) => {
+    test(`keep both targets and the first answer readable, the rest in the +N menu, at ${zoom} percent zoom of 1440 by 900`, async ({ page }) => {
       await open(page, { width: 1440, height: 900, zoom });
       await expect
-        .poll(async () => (await unreadTargets(page, true)).map(({ id, missing, scrolls, more }) => ({ id, target: !missing.includes(TARGETS.find((t) => t.id === id)!.target), first: !missing.includes(TARGETS.find((t) => t.id === id)!.answers[0]!), rest: missing.length === 0 || more, scrolls })))
-        .toEqual(TARGETS.map(({ id }) => ({ id, target: true, first: true, rest: true, scrolls: false })));
+        .poll(async () =>
+          (await unreadTargets(page)).map(({ id, line, shown, over, scrolls, more }) => {
+            const want = TARGETS.find((t) => t.id === id)!;
+            return { id, line, first: shown[0], whole: [...shown, ...over].join("|") === want.answers.join("|"), more: more === over.length > 0, scrolls };
+          }),
+        )
+        .toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, first: answers[0], whole: true, more: true, scrolls: false })));
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await pane(page, "needs").locator(".pane-body").evaluate((el) => el.scrollTo(0, 0));
       await shoot(page, `overview-1440x900-2-asks-zoom-${zoom}`);
+      for (const { id, over } of await unreadTargets(page)) {
+        if (!over.length) continue;
+        await pane(page, "needs").locator(`article.nc[data-card="${id}"] .nc-plus`).click();
+        for (const a of over) await expect(page.getByRole("menuitem", { name: new RegExp(`^${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, `) })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await page.mouse.move(0, 0);
+      }
     });
   }
 });
@@ -127,15 +155,15 @@ test.describe("evidence captures", () => {
     await shoot(page, "overview-1280x800-0-asks");
     await emit(evidenceBoard(ASKS_BY_COUNT[1]));
     await expect(pane(page, "needs").locator("article.nc")).toHaveCount(1);
-    await page.waitForTimeout(2000);
+    await settled(page);
     await shoot(page, "overview-1280x800-1-ask");
     await emit(evidenceBoard(ASKS_BY_COUNT[6]));
     await expect(pane(page, "needs").locator("article.nc")).toHaveCount(4);
-    await page.waitForTimeout(2000);
+    await settled(page);
     await shoot(page, "overview-1280x800-6-asks");
     await emit(evidenceBoard(ASKS_BY_COUNT[2], true));
     await expect(pane(page, "initiatives").getByText("T3 is not connected", { exact: false })).toBeVisible();
-    await page.waitForTimeout(2000);
+    await settled(page);
     await shoot(page, "overview-1280x800-t3-down");
   });
 
@@ -169,12 +197,19 @@ test.describe("evidence captures", () => {
     await shoot(page, "phone-390x844-2-asks");
   });
 
-  test("captures the board guide's Dispatch and Workspace screenshots", async ({ page, isMobile }) => {
+  test("captures the board guide's Dispatch screenshot", async ({ page, isMobile }) => {
     test.skip(isMobile, "desktop");
     await open(page, { width: 1640, height: 1040, state: evidenceBoard(ASKS_BY_COUNT[6]) });
+    await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(4);
     await shoot(page, "01-dispatch-board");
-    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+
+  test("captures the board guide's Workspace screenshot", async ({ page, isMobile }) => {
+    test.skip(isMobile, "desktop");
     await open(page, { width: 1640, height: 1040, state: evidenceBoard([BLOCKER, ...ASKS_BY_COUNT[2]]), skin: "workspace" });
+    await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(1);
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(3);
     await shoot(page, "04-workspace-layout");
   });
 });
