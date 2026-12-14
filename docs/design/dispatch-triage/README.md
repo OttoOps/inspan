@@ -19,7 +19,7 @@ This study covers decision layout, investigation, overview and focus transitions
 
 ## What shipped
 
-The epic's sub-issues shipped this design into the existing Dispatch panes rather than as a separate page. Needs you tiles name each decision's exact target and show its answers, wrapping a long one; only an answer over five lines is cut short, and only a set taller than four rows or a short window puts some behind a `+N` chip. Up next lists the decisions past the first row, and Focus docks the selected decision's details beside the queue. Needs investigation sits at the top of Initiatives, with a mark, a word and a time on each row. [evidence.md](evidence.md) compares the shipped board with these reference views at the same sizes, and records the epic's integrated checks. The [board guide](../../src/board.md) describes the shipped behavior.
+The epic's sub-issues shipped this design into the existing Dispatch panes rather than as a separate page. Needs you tiles name each decision's exact target and show its answers, wrapping a long one; only an answer over five lines is cut short, and only a set taller than four rows of one-line answers, or a short window, puts some behind a `+N` chip. Up next lists the decisions past the first row, and Focus docks the selected decision's details beside the queue. Needs investigation sits at the top of Initiatives, with a mark, a word and a time on each row. [evidence.md](evidence.md) compares the shipped board with these reference views at the same sizes, and records the epic's integrated checks. The [board guide](../../src/board.md) describes the shipped behavior.
 
 ## Reference views
 

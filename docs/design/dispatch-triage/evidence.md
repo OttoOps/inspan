@@ -20,7 +20,7 @@ The page has two kinds of evidence, kept in separate sections:
 Every screenshot and check here uses synthetic data with made-up `acme/*`
 repositories. No live T3 Code service ran.
 [`web/e2e/evidence.ts`](../../../web/e2e/evidence.ts) keeps the prototype's
-two decisions and its capacity, and adapts the rest of the workload, so
+two decisions and its four running workers, and adapts the rest of the workload, so
 some differences between the screenshots come from the data, not the
 layout.
 
@@ -32,7 +32,7 @@ Kept from the prototype:
   The fixture writes its answers in full, `close console#985 as duplicate of
   console#982`, `launch anyway` and `hold`.
 - One initiative has been silent for 90 hours and one for 42 hours.
-- 8 of 24 execution slots are in use and 4 workers run.
+- 4 workers run.
 
 Adapted:
 
@@ -43,14 +43,17 @@ Adapted:
   prototype listed four.
 - The six-ask board adds its own blocker, a second merge and two questions,
   not the prototype's four extra asks.
+- 11 of 24 execution slots are in use, where the prototype showed 8. The
+  board charges each open ticket at least one slot, and one per worker
+  beyond that, so ten open tickets with two workers on one use 11.
 - One addition: a `themes#120` worker has failed with its checks red. The
   prototype had no failure. A failure sorts first in Needs investigation and
   in Issues in progress, so it takes the row the prototype gave to a silent
   initiative.
 
 The fixture's capacity line and popover come from its own tickets: 10 open
-tickets of 24, execution slots summed from each ticket, and running workers
-counted from the tree.
+tickets of 24, execution slots summed from each ticket as the board charges
+them, and running workers counted from the tree.
 
 To capture the screenshots again, from `web/`:
 
@@ -81,7 +84,7 @@ What matches:
 - All five answers show whole and at equal weight with no hover. The long
   duplicate answer wraps inside its button.
 - The capacity line keeps execution slots and running workers apart, as
-  `8/24 execution slots · 4 workers running`.
+  `11/24 execution slots · 4 workers running`.
 - Stopped work is listed apart from progress, under Needs investigation. Each
   row has a mark, a word and a time, such as the pause bars of `Silent 90h`
   and the cross of `Worker failed`.
@@ -151,7 +154,7 @@ Playwright's Desktop Chrome and Pixel 7 profiles, on 2026-12-14.
 | Degraded data | `overview.spec.ts`: first rows in view with T3 down. `dispatch.spec.ts`: the first decision under 200 px when a full, pooled board goes offline. `evidence.spec.ts`: T3-down capture | Passed |
 | Filters | `overview.spec.ts`: first rows in view under a search and a search that misses. `filter.spec.ts`: search, facets, contexts, and a search that survives maximize and collapse. `focus.spec.ts`: a filter that hides the queue | Passed |
 | New arrivals and undo | `live-hold.spec.ts`: held cards and tickets, Go to card behind `N new`. `needs.spec.ts`: Undo before a reply sends. `dispatch.spec.ts`: Undo while a header change holds taps | Passed |
-| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | Partial: Needs you and Issues in progress pass. PRs in progress has no hold ([#1105](https://github.com/OttoOps/inspan/issues/1105)) |
+| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | Partial: Needs you and Issues in progress pass. PRs in progress ([#1105](https://github.com/OttoOps/inspan/issues/1105)) and Initiatives ([#1110](https://github.com/OttoOps/inspan/issues/1110)) have no hold |
 | 1280 by 800, 1440 by 900, 1920 by 1080 and 390 by 844 | `hierarchy.spec.ts` and `overview.spec.ts` at all four, `parity.spec.ts` at 1280, 1440 and 390, `focus.spec.ts` at the three desktop sizes | Passed |
 | Zoom | `hierarchy.spec.ts`: reflow at 640 by 400, 720 by 450 and 960 by 540 CSS px. `needs.spec.ts`: duplicate answers whole at 200 and 400 percent. `dispatch.spec.ts`: 130 percent text size on a phone. `evidence.spec.ts`: 125 and 150 percent of 1440 by 900, as the smaller CSS viewport a browser zoom gives, with each `+N` menu opened | Passed |
 | Keyboard | `hierarchy.spec.ts`: a visible focus ring on every Dispatch control reached by Tab. `needs.spec.ts`: Tab order through answers, numbered answers. `decision-jumps.spec.ts`: Up next by key. `focus.spec.ts`: `f`, `j`, `k`, Enter and Escape | Passed |
@@ -206,6 +209,9 @@ the guide promises first rows at, and Initiatives gives up room down to its
 - [#1105](https://github.com/OttoOps/inspan/issues/1105): PRs in progress
   does not hold still while it is in use, as Needs you and Issues in progress
   do. The no-movement checks above cover those two panes, not this one.
+- [#1110](https://github.com/OttoOps/inspan/issues/1110): Initiatives has no
+  hold either, so a live update can move an Inspect button under a resting
+  pointer.
 
 ## Timed observations
 
@@ -230,7 +236,7 @@ complete answer.
    the live board from the same fixture with no asks, and ask: "Which work
    has stopped and why, how much capacity is in use, and what is moving?" A
    pass names, within ten seconds, the failed `themes` worker, `atlas` silent
-   90 hours, `jobs` stalled 42 hours, 8 of 24 execution slots with 4 workers
+   90 hours, `jobs` stalled 42 hours, 11 of 24 execution slots with 4 workers
    running, and `inventory` or `themes#121` as work in progress. On that
    screenshot `jobs` shows as `Stalled 42h` on its folded group in Issues in
    progress, since its Needs investigation row is cut

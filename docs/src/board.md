@@ -186,13 +186,13 @@ The panes are ordered for two glances. In the first, look at Needs you: each
 tile's decision line names what its answers act on, such as `Merge PR
 acme/storefront#807?`, and its answers sit under it, a long one wrapped
 rather than cut, so a decision and its target read without a hover. Only an
-answer over five lines is cut short, and only a set taller than four rows or
-a short window puts answers behind a `+N` button, as Needs you below
+answer over five lines is cut short, and only a set taller than four rows of
+one-line answers, or a short window, puts answers behind a `+N` button, as Needs you below
 describes. In the second, look at the top of
 Initiatives: Needs investigation lists the work that has stopped, each row
 with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
 and its count shows even when the pane is short. Capacity is the telemetry
-line's `8/24 execution slots · 4 workers running`, and healthy work sits
+line's `11/24 execution slots · 4 workers running`, and healthy work sits
 below, quiet. The
 [verification evidence](https://github.com/OttoOps/inspan/blob/main/docs/design/dispatch-triage/evidence.md)
 records these layouts at each reference size.
