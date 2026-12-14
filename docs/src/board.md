@@ -182,8 +182,11 @@ describes, Issues in progress and PRs in progress:
 
 The panes are ordered for two glances. In the first, look at Needs you: each
 tile's decision line names what its answers act on, such as `Merge PR
-acme/storefront#807?`, and every answer shows whole beside it, so a decision
-and its target read without a hover. In the second, look at the top of
+acme/storefront#807?`, and its answers sit under it, a long one wrapped
+rather than cut, so a decision and its target read without a hover. Only an
+answer over five lines, a set taller than four rows, or a short window sends
+answers to the More menu or behind a `+N` button, as Needs you below
+describes. In the second, look at the top of
 Initiatives: Needs investigation lists the work that has stopped, each row
 with a mark, a word and how long, such as `Silent 90h` or `Worker failed`,
 and its count shows even when the pane is short. Capacity is the telemetry

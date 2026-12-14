@@ -19,17 +19,21 @@ The page has two kinds of evidence, kept in separate sections:
 
 Every screenshot and check here uses synthetic data with made-up `acme/*`
 repositories. No live T3 Code service ran.
-[`web/e2e/evidence.ts`](../../../web/e2e/evidence.ts) mirrors the prototype's
-sample data:
+[`web/e2e/evidence.ts`](../../../web/e2e/evidence.ts) follows the prototype's
+sample data, with one addition:
 
 - `catalog#48` asks to merge a pull request in another repository,
   `acme/storefront#807`, on step 7 of 8.
 - `console#985` asks whether `console#982` already covers its CI timeout. Its
   three answers are `close console#985 as duplicate of console#982`, `launch
   anyway` and `hold`.
-- `atlas` has been silent for 90 hours and `jobs` for 42 hours, and a
-  `themes` worker has failed.
-- `inventory` is healthy, and `themes#121` has a draft pull request.
+- `atlas` has been silent for 90 hours and `jobs` for 42 hours.
+- Four workers run, two on `inventory#21`, one on `inventory#114` and one on
+  `themes#121`, and 8 of 24 execution slots are in use.
+- The addition: a `themes#120` worker has failed with its checks red. The
+  prototype had no failure. A failure sorts first in Needs investigation and
+  in Issues in progress, so it takes the row the prototype gave to a silent
+  initiative.
 
 The six-ask board adds a blocker, a second merge and two questions.
 
@@ -59,7 +63,7 @@ What matches:
 - Each tile leads with the ticket number and repository. The decision line
   names the exact target, `Merge PR acme/storefront#807?`, owner and
   repository included, beside a `catalog` ticket.
-- Every answer shows whole and at equal weight with no hover. The long
+- All five answers show whole and at equal weight with no hover. The long
   duplicate answer wraps inside its button.
 - The capacity line keeps execution slots and running workers apart, as
   `8/24 execution slots · 4 workers running`.
@@ -72,20 +76,24 @@ What differs:
 - The prototype gave Needs investigation its own column beside Initiatives.
   The shipped board keeps the existing panes and puts Needs investigation at
   the top of Initiatives. At 1280 by 800 with two asks, one of its three rows
-  shows whole, where the prototype showed two. The group's count, `3`, is
-  always in view.
+  shows whole, where the prototype showed two, and it is the fixture's added
+  failure. The group's count, `3`, is always in view.
 - The prototype's decision line was the question, `Does console#982 already
   cover this CI timeout?`. The shipped line names the target, `Your call on
   issue acme/console#985` (ADR 0058), and the question follows the title
   under the answers.
 - Answers keep the agent's exact reply words, such as `merge` and `hold`, not
-  title-case labels. A tap sends those words.
+  title-case labels. Clicking one swaps the answers for those words, `Undo`
+  and a countdown, and the reply goes when the countdown ends. An answer
+  that opens the thread is a link, and a cut-short answer tapped on a touch
+  screen asks before it sends.
 - The prototype listed Issues and PRs flat. The shipped lists group by
-  initiative: groups holding a blocker or another open card come first, and
-  healthy and quiet groups start folded to one line. A folded group still
-  names a stall, such as `Stalled 90h`.
-- Navigation is the board's own: view tabs, the filter bar, and the
-  Collapse, Maximize and Focus buttons on each pane. The prototype's demo
+  initiative: groups with a blocked or failed ticket come first, then groups
+  with another open card, then stalled ones, and healthy and quiet groups
+  start folded to one line. A folded group still names a stall, such as
+  `Stalled 90h`.
+- Navigation is the board's own: view tabs, the filter bar, Collapse and
+  Maximize on each pane, and Focus on Needs you. The prototype's demo
   controls are not shipped.
 
 ### Focused triage at 1280 by 800 with six asks
@@ -121,18 +129,18 @@ Playwright's Desktop Chrome and Pixel 7 profiles, on 2026-12-14.
 
 | Check | Where it is tested | Result |
 |---|---|---|
-| Default layout with 0, 1, 2 and many asks | `overview.spec.ts`: every pane's first row and every ask's target at 1280 by 800, 1440 by 900 and 1920 by 1080 for 0, 1, 2 and 7 asks, and at 390 by 844 for the same counts. `evidence.spec.ts`: captures for 0, 1, 2 and 6 asks | RESULT-DEFAULT |
-| Custom layouts | `layouts.spec.ts`: presets, saved presets, hidden and restored panes, resized and saved Needs you heights, with and without the Workspace sidebar for 0, 1, 2 and 6 asks. `hierarchy.spec.ts`: the hierarchy in each built-in preset and in the Workspace skin | RESULT-CUSTOM |
-| Degraded data | `overview.spec.ts`: first rows in view with T3 down. `dispatch.spec.ts`: the first decision under 200 px when a full, pooled board goes offline. `evidence.spec.ts`: T3-down capture | RESULT-DEGRADED |
-| Filters | `overview.spec.ts`: first rows in view under a search and a search that misses. `filter.spec.ts`: search, facets, contexts, and a search that survives maximize and collapse. `focus.spec.ts`: a filter that hides the queue | RESULT-FILTERS |
-| New arrivals and undo | `live-hold.spec.ts`: held cards and tickets, Go to card behind `N new`. `needs.spec.ts`: Undo before a reply sends. `dispatch.spec.ts`: Undo while a header change holds taps | RESULT-ARRIVALS |
-| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | RESULT-STILL |
-| 1280 by 800, 1440 by 900, 1920 by 1080 and 390 by 844 | `hierarchy.spec.ts` and `overview.spec.ts` at all four, `parity.spec.ts` at 1280, 1440 and 390, `focus.spec.ts` at the three desktop sizes | RESULT-SIZES |
-| Zoom | `hierarchy.spec.ts`: reflow at 640 by 400, 720 by 450 and 960 by 540 CSS px. `needs.spec.ts`: duplicate answers whole at 200 and 400 percent. `dispatch.spec.ts`: 130 percent text size on a phone. `evidence.spec.ts`: 125 and 150 percent of 1440 by 900 | RESULT-ZOOM |
-| Keyboard | `hierarchy.spec.ts`: a visible focus ring on every Dispatch control reached by Tab. `needs.spec.ts`: Tab order through answers, numbered answers. `decision-jumps.spec.ts`: Up next by key. `focus.spec.ts`: `f`, `j`, `k`, Enter and Escape | RESULT-KEYS |
-| Touch | `needs.spec.ts`: long press, the `+N` chip, a truncated answer that asks before it sends, a duplicate answer sent and undone by tap. `dispatch.spec.ts`: 40 px tabs, taps ignored after the layout moved. `decision-jumps.spec.ts`: a listed card reached on a phone | RESULT-TOUCH |
-| Two representative desktop asks show both targets and their options without hover or a scroll inside a tile | `evidence.spec.ts`, with the prototype's two asks at 1280 by 800, 1440 by 900 and 1920 by 1080. `needs.spec.ts`: each tile's exact target in full | RESULT-TWO |
-| Contrast, reduced motion, custom themes and text labels | `hierarchy.spec.ts` in dark, light and a custom theme at each size, with reduced motion and with text labels on. `parity.spec.ts`: every view at AA contrast | RESULT-HIERARCHY |
+| Default layout with 0, 1, 2 and many asks | `overview.spec.ts`: at 1280 by 800, 1440 by 900 and 1920 by 1080 for 0, 1, 2 and 7 asks, every pane's first row in view, with the target of each tile when two or fewer show and of each tile on the first row when more do; at 390 by 844 for the same counts, each pane's first row and the first ask's target. `evidence.spec.ts`: captures for 0, 1, 2 and 6 asks | Passed |
+| Custom layouts | `layouts.spec.ts`: built-in and saved presets, dragged, stacked, hidden and restored panes, resized and saved Needs you heights, and, in the default preset with and without the Workspace sidebar, the first Needs you row whole for 0, 1, 2 and 6 asks. `hierarchy.spec.ts`: the hierarchy in each built-in preset and in the Workspace skin | Passed |
+| Degraded data | `overview.spec.ts`: first rows in view with T3 down. `dispatch.spec.ts`: the first decision under 200 px when a full, pooled board goes offline. `evidence.spec.ts`: T3-down capture | Passed |
+| Filters | `overview.spec.ts`: first rows in view under a search and a search that misses. `filter.spec.ts`: search, facets, contexts, and a search that survives maximize and collapse. `focus.spec.ts`: a filter that hides the queue | Passed |
+| New arrivals and undo | `live-hold.spec.ts`: held cards and tickets, Go to card behind `N new`. `needs.spec.ts`: Undo before a reply sends. `dispatch.spec.ts`: Undo while a header change holds taps | Passed |
+| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | Passed |
+| 1280 by 800, 1440 by 900, 1920 by 1080 and 390 by 844 | `hierarchy.spec.ts` and `overview.spec.ts` at all four, `parity.spec.ts` at 1280, 1440 and 390, `focus.spec.ts` at the three desktop sizes | Passed |
+| Zoom | `hierarchy.spec.ts`: reflow at 640 by 400, 720 by 450 and 960 by 540 CSS px. `needs.spec.ts`: duplicate answers whole at 200 and 400 percent. `dispatch.spec.ts`: 130 percent text size on a phone. `evidence.spec.ts`: 125 and 150 percent of 1440 by 900, as the smaller CSS viewport a browser zoom gives, with each `+N` menu opened | Passed |
+| Keyboard | `hierarchy.spec.ts`: a visible focus ring on every Dispatch control reached by Tab. `needs.spec.ts`: Tab order through answers, numbered answers. `decision-jumps.spec.ts`: Up next by key. `focus.spec.ts`: `f`, `j`, `k`, Enter and Escape | Passed |
+| Touch | `needs.spec.ts`: long press, the `+N` chip, a truncated answer that asks before it sends, a duplicate answer sent and undone by tap. `dispatch.spec.ts`: 40 px tabs, taps ignored after the layout moved. `decision-jumps.spec.ts`: a listed card reached on a phone | Passed |
+| Two representative desktop asks show both targets and their options without hover or a scroll inside a tile | `evidence.spec.ts`, with the prototype's two asks at 1280 by 800, 1440 by 900 and 1920 by 1080: each decision line reads exactly as expected, each answer is a visible, enabled button whose label reads whole and exactly, no `+N` chip shows, and nothing in a tile scrolls. `needs.spec.ts`: each tile's exact target in full | Passed |
+| Contrast, reduced motion, custom themes and text labels | `hierarchy.spec.ts` in dark, light and a custom theme at each size, with reduced motion and with text labels on. `parity.spec.ts`: every view at AA contrast | Passed |
 
 The whole browser suite, RESULT-SUITE.
 
@@ -169,8 +177,10 @@ the guide promises first rows at, and Initiatives gives up room down to its
 | Six asks, 1280 by 800 | T3 not connected, 1280 by 800 |
 | ![A new blocker held behind 1 new in the title bar while the pointer rests on an answer](evidence/held-arrival-1440x900.png) | ![Dispatch at 1440 by 900 with two asks](evidence/overview-1440x900-2-asks.png) |
 | A new blocker held behind `1 new · 1 blocker` in the title bar while the pointer rests on an answer, 1440 by 900 | Two asks, 1440 by 900 |
-| ![Dispatch at 1920 by 1080 with two asks](evidence/overview-1920x1080-2-asks.png) | ![Dispatch at 150 percent zoom of 1440 by 900, the later answers behind +N chips](evidence/overview-1440x900-2-asks-zoom-150.png) |
-| Two asks, 1920 by 1080 | Two asks at 150 percent zoom of 1440 by 900 |
+| ![Dispatch at 1920 by 1080 with two asks](evidence/overview-1920x1080-2-asks.png) | ![Dispatch at 125 percent zoom of 1440 by 900, the later answers behind +N chips](evidence/overview-1440x900-2-asks-zoom-125.png) |
+| Two asks, 1920 by 1080 | Two asks at 125 percent zoom of 1440 by 900 |
+| ![Dispatch at 150 percent zoom of 1440 by 900, the later answers behind +N chips](evidence/overview-1440x900-2-asks-zoom-150.png) | |
+| Two asks at 150 percent zoom of 1440 by 900 | |
 
 ### Follow-ups
 
@@ -198,12 +208,17 @@ complete answer.
    ask: "Which repository does the merge land in, and which issue would close
    as a duplicate, of which?" A pass names `acme/storefront` and `console#985`
    as a duplicate of `console#982` within three seconds, with no hover.
-2. **Health scan, ten seconds.** Show the live board from the same fixture,
-   or [overview-1280x800-0-asks.png](evidence/overview-1280x800-0-asks.png),
-   and ask: "Which work has stopped, why, and how much capacity is in use?"
-   A pass names the failed `themes` worker, `atlas` silent 90 hours, `jobs`
-   silent 42 hours, and 8 of 24 execution slots, within ten seconds. Scrolling
-   a pane counts toward the time.
+2. **Health scan, ten seconds.** Show
+   [overview-1280x800-0-asks.png](evidence/overview-1280x800-0-asks.png), or
+   the live board from the same fixture with no asks, and ask: "Which work
+   has stopped and why, how much capacity is in use, and what is moving?" A
+   pass names, within ten seconds, the failed `themes` worker, `atlas` silent
+   90 hours, `jobs` stalled 42 hours, 8 of 24 execution slots with 4 workers
+   running, and `inventory` or `themes#121` as work in progress. On that
+   screenshot `jobs` shows as `Stalled 42h` on its folded group in Issues in
+   progress, since its Needs investigation row is cut
+   ([#1104](https://github.com/OttoOps/inspan/issues/1104)). On the live
+   board, scrolling a pane counts toward the time.
 
 ### Results
 
