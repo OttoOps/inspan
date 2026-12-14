@@ -695,6 +695,11 @@ impl Wf {
                     bail!("wf.skill: name is empty");
                 }
                 let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), None).await?;
+                if let (Some(i), None) = (&ctx.instance, &ctx.driver) {
+                    bail!(
+                        "wf.skill: T3 did not report the driver of instance {i}, so the invoke mode is unknown; retry"
+                    );
+                }
                 let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
                 let mut e = tokio::task::spawn_blocking(move || {

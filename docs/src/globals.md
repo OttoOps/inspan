@@ -394,7 +394,8 @@ parent and a child, and the service keeps every link and message in its store.
   configured in a slot or not, through the same search the slots use: the
   session-listed `skills` you pass, then `~/.claude/skills`,
   `~/.agents/skills`, the project's `.claude/skills`, `~/.codex/skills`, the
-  Gemini config skills and the enabled plugin caches, leaving out any
+  Gemini config skills, the Claude plugins its settings enable and the Codex
+  plugin cache, leaving out any
   `SKILL.md` it cannot read. It returns
   `{ ref, status, name, path, where, invoke, how, others?, warnings }`, the
   shape of a slot's skill entry. `status` is `ok`, `ambiguous` (the first
@@ -404,7 +405,9 @@ parent and a child, and the service keeps every link and message in its store.
   no Skill tool (Antigravity), so a leaf worker there can read a repo-local
   domain skill as `how` says. A session-listed skill with no `SKILL.md` on
   disk has a `null` path and stays `skill`, so for such a caller its `how` is
-  a skip. `repo` overrides the project's workspace root, as with `wf.slot`.
+  a skip. It throws, to retry, when T3 does not report the driver of the
+  caller's instance. `repo` overrides the project's workspace root, as with
+  `wf.slot`.
 - `wf.slots({ repo?, instance?, skills?, files?, profile? })` returns every
   slot at once, as `inspan slots --json` prints it, with the caller `context`
   and `warnings`. `profile`, or a route matching `files`, overlays a work
