@@ -145,7 +145,8 @@ driver, `model.caller.from` reads `the avoid set`, and a pool's
 `wf.pick`. With a set, a list entry whose family and driver cannot be told
 apart from it (a model, or a pool with no member known to be unlike it)
 is passed over for one known to be unlike it, and taken with a warning
-only when no such entry can run. With no reviewer model
+only when no such entry can run. A lone model or pool like that is
+taken with a warning. With no reviewer model
 set, `warnings` says the review skill's own default goes unchecked
 against the set.
 
