@@ -185,7 +185,7 @@ otherwise.
 
 At zoom the window is short, so the board moves the answers after the first
 behind a `+N` chip rather than let a tile outgrow Needs you, as the
-[board guide](../../src/board.md) describes. They need a click, not a hover.
+[board guide](../../src/board.md) describes. A click on the chip opens them.
 At 150 percent, 960 by 600 CSS px, the window is smaller than the 1280 by 800
 the guide promises first rows at, and Initiatives gives up room down to its
 96 px floor, which cuts its first row.
@@ -211,7 +211,7 @@ the guide promises first rows at, and Initiatives gives up room down to its
   the top 12 px of the row after its last whole row, at every size measured.
 - [#1105](https://github.com/OttoOps/inspan/issues/1105): PRs in progress
   does not hold still while it is in use, as Needs you and Issues in progress
-  do. The no-movement checks above cover those two panes, not this one.
+  do. The no-movement checks above cover only those two panes.
 - [#1110](https://github.com/OttoOps/inspan/issues/1110): Initiatives has no
   hold either, so a live update can move an Inspect button under a resting
   pointer.
