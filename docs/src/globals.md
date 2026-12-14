@@ -391,7 +391,8 @@ parent and a child, and the service keeps every link and message in its store.
   run shares the caller's family, `model.warning` says so and `warnings`
   repeats it. A lone reviewer, not a list, whose family (or, where no
   family shows, driver) is the caller's is still taken, and `model.warning`
-  says the review is not independent.
+  says the review is not independent. A lone model told apart only by
+  driver adds `avoidDriver`, so it binds off the caller's driver.
 - `wf.slot("review")` and `wf.slot("models")` take `avoidFamilies` and
   `avoidDrivers`, a set of model families and drivers that replaces the
   caller's own family and driver, for a review of work other threads built,
@@ -407,8 +408,8 @@ parent and a child, and the service keeps every link and message in its store.
   still taken, without the set, and warns. With a set, a list entry whose
   family and driver cannot be told apart from it (a model, or a pool with
   no member known to be unlike it) is skipped for one known to be unlike
-  it, and taken with a warning only when none can run; a lone pool like
-  that is taken with a warning. A
+  it, and taken with a warning only when none can run; a lone model or
+  pool like that is taken with a warning. A
   lone reviewer reports `caller` too. With no reviewer model set,
   `warnings` says the review skill's own default goes unchecked against
   the set. An explicit empty set avoids nothing, with no fall back to

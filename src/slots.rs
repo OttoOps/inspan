@@ -3646,12 +3646,18 @@ pub fn judge_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &d
                     "the only reviewer, {}, has the {why}, so the review is not independent",
                     spec_label(&spec)
                 )),
-                Likeness::Other if caller.explicit && (caller.families.is_empty() || side.family.is_none()) => {
+                Likeness::Other if caller.families.is_empty() || side.family.is_none() => {
                     let shared: Vec<String> =
                         caller.drivers.iter().filter(|d| side.drivers.contains(d)).cloned().collect();
                     put_avoid(&mut avoid, "avoidDriver", "avoidDrivers", &shared, false);
                     None
                 }
+                Likeness::Unknown if caller.explicit => Some(format!(
+                    "the only reviewer, {}, has a model family and driver that cannot be told apart from {}, so the \
+                     review may not be independent",
+                    spec_label(&spec),
+                    caller.from
+                )),
                 _ => None,
             }
         }

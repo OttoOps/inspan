@@ -186,6 +186,11 @@ async fn a_reviewer_told_apart_by_driver_launches_off_the_callers_driver() {
     let r = slot_as(&h, "house-a", "house-model", &slot("review", &repo)).await;
     assert_eq!(r["model"]["chosen"], 0, "{r}");
     assert_eq!(r["model"]["modelSelection"], selection("other-a", "mystery-1"));
+
+    configure(&h, json!({"models": {"reviewer": {"model": "mystery-1", "effort": "high"}}}));
+    let r = slot_as(&h, "house-a", "house-model", &slot("review", &repo)).await;
+    assert_eq!(r["model"]["modelSelection"], selection("other-a", "mystery-1"), "a lone reviewer too: {r}");
+    assert!(r["model"]["warning"].is_null(), "{r}");
 }
 
 #[tokio::test]
@@ -911,6 +916,15 @@ async fn an_avoid_set_prefers_a_known_third_family_to_an_unclassified_model() {
         v["model"]["warning"],
         "no reviewer candidate that can run is known to be unlike the avoid set, so the review may not be \
          independent; using [0] house-model, whose model family and driver cannot be told apart from it"
+    );
+
+    configure(&h, json!({"models": {"reviewer": {"model": "house-model"}}}));
+    let v = result(&h.exec(&call).await);
+    assert_eq!(
+        v["model"]["warning"],
+        "the only reviewer, house-model, has a model family and driver that cannot be told apart from the avoid set, \
+         so the review may not be independent",
+        "{v}"
     );
 }
 
