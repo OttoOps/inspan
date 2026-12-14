@@ -120,10 +120,8 @@ Needs you's first row of tiles, or one line when nothing waits; Initiatives'
 first initiative, or the first item or notice under Needs investigation; and
 the first ticket and pull request below, at least 120 px. Needs you then
 takes more whole rows while the room lasts, and Initiatives fits whole rows
-up to 168 px. Initiatives' bottom padding can still show the top 12 px of the
-row after its last whole one
-([#1104](https://github.com/OttoOps/inspan/issues/1104)). When the window is too short
-for every first row, Needs you gives up room first, down to the bottom of
+up to 168 px, with no part of the next row in view. When the window is too
+short for every first row, Needs you gives up room first, down to the bottom of
 the answers on its first row of tiles; the titles, text and question threads
 below the answers then scroll within Needs you, and the answers keep their
 room. Initiatives gives up room next, down to 96 px. At 1280 by 800 and
