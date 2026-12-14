@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, FakeLayouts, fromMenu, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { blurWindow, boardState, contrast, FakeLayouts, fromMenu, liveStream, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -169,6 +169,36 @@ test("holds new activity while the list is scrolled away from the top", async ({
   await show.click();
   await expect(list.locator(".af-row").first()).toHaveAttribute("data-key", "m200");
   await expect(list.locator(".af-row").first()).toBeFocused();
+});
+
+test("keeps Activity updating once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone has no hover and no second window");
+  const emit = await liveStream(page, state());
+  await serveBoard(page, state());
+  await openActivity(page);
+  const feed = pane(page, "activity");
+  await feed.locator(".af-row").first().hover();
+  await feed.locator(".af-row button").first().focus();
+  await blurWindow(page);
+  await emit(state({ feed: [ev("m200", "widgets#9", 9, "opened PR 90", 0), ...FEED] }));
+  await expect(feed.locator(".af-row").first()).toHaveAttribute("data-key", "m200");
+  await expect(feed.getByRole("button", { name: "Show 1 new in Activity" })).toHaveCount(0);
+});
+
+test("keeps Finished updating once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone has no hover and no second window");
+  const emit = await liveStream(page, state());
+  await serveBoard(page, state());
+  await openActivity(page);
+  const fin = pane(page, "finished");
+  await expect(fin.locator('.fin-row[data-thread="th-12"]')).toBeVisible();
+  await fin.locator('.fin-row[data-thread="th-12"]').hover();
+  await fin.locator('.fin-row[data-thread="th-12"] button').first().focus();
+  await blurWindow(page);
+  const base = state();
+  await emit({ ...base, tree: [...base.tree, ticket(14, { done: true, title: "Fresh finish" })] });
+  await expect(fin.locator('.fin-row[data-thread="th-14"]')).toBeVisible();
+  await expect(fin.getByRole("button", { name: /^Show 1 new in / })).toHaveCount(0);
 });
 
 test.describe("docking", () => {

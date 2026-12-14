@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardApi } from "../api/board";
 import { ApiError } from "../api/errors";
 import type { BoardState } from "../api/generated/BoardState";
@@ -22,7 +22,10 @@ import { CACHE_PREFIX } from "./document";
 import { PaneNavContext } from "./nav";
 import { SummaryView } from "./PaneFrame";
 import { TriageFocusContext } from "./triageFocus";
-import { Workbench, type WorkbenchProps } from "./Workbench";
+import type { DockviewApi } from "dockview-react";
+import type { WorkbenchController } from "./controller";
+import type { LayoutStore } from "./useLayoutStore";
+import { watchFit, Workbench, type WorkbenchProps } from "./Workbench";
 import { composerFakes, settingsFakes } from "../test/apiFakes";
 
 interface Setup {
@@ -807,5 +810,174 @@ describe("SummaryView", () => {
     const css = readFileSync(resolve(__dirname, "workbench.css"), "utf8");
     for (const rule of css.matchAll(/@container pane \(max-width: \d+px\) \{[^@]*/g))
       for (const hide of rule[0].matchAll(/[^{}]*\.pane-(summary-text|signal-word)[^{}]*\{[^}]*display: none/g)) expect(hide[0]).toMatch(/:not\(\[data-folded(="height")?\]\)/);
+  });
+});
+
+describe("fitting Needs you while the window is unfocused", () => {
+  let stop = () => {};
+  afterEach(() => {
+    stop();
+    vi.restoreAllMocks();
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+  });
+
+  function fitBench() {
+    const root = document.createElement("div");
+    root.innerHTML = `<div data-pane="needs"><div class="pane-body"><button type="button">In Needs you</button></div></div><div data-pane="issues"><div class="pane-body"><button type="button">In Issues</button><a href="#t">A link in Issues</a></div></div>`;
+    document.body.append(root);
+    const fit = vi.fn((): "fitted" => "fitted");
+    const layout = { fitting: () => "needs", fit } as unknown as LayoutStore;
+    const controller = { anyMaximized: () => false, foldedSizes: () => [], isEditing: () => false, subscribe: () => () => {} } as unknown as WorkbenchController;
+    const watch = watchFit(root, { width: 800, height: 600 } as DockviewApi, controller, () => layout);
+    const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    const lower = within(root).getByRole("button", { name: "In Issues" });
+    stop = () => {
+      watch.stop();
+      root.remove();
+    };
+    return { watch, fit, frame, lower };
+  }
+
+  const blurWindow = () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+  };
+
+  it("fits arriving asks once the window loses focus with focus left in a pane below", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    lower.focus();
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+    blurWindow();
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    window.dispatchEvent(new Event("focus"));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("fits arriving asks once the window loses focus with the pointer left on a pane below", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    lower.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+    blurWindow();
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+    fit.mockClear();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("fits arriving asks when a pane below slides under a still pointer while the window is unfocused", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    lower.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it("fits arriving asks once Needs you slides under a still pointer that last moved on a pane below", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+    within(lower.ownerDocument.body).getByRole("button", { name: "In Needs you" }).dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a pane below still when a live update puts a new control under the pointer that moved there while the window is unfocused", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    lower.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    within(lower.ownerDocument.body).getByText("A link in Issues").dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pane below still when a live update replaces the control under the pointer that moved there while the window is unfocused", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    const link = within(lower.ownerDocument.body).getByText("A link in Issues");
+    link.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: 400 }));
+    const note = lower.ownerDocument.createElement("span");
+    link.replaceWith(note);
+    note.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pane below still when the control under a still pointer is replaced and the fit runs before any pointerover", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    const link = within(lower.ownerDocument.body).getByText("A link in Issues");
+    link.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 20, clientY: 400 }));
+    const note = lower.ownerDocument.createElement("span");
+    link.replaceWith(note);
+    const hit = vi.fn((x: number, y: number): Element | null => (x === 20 && y === 400 ? note : null));
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: hit });
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+  });
+
+  it("fits arriving asks when the control under a still pointer is replaced and Needs you now lies under it", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    blurWindow();
+    const link = within(lower.ownerDocument.body).getByText("A link in Issues");
+    link.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 20, clientY: 400 }));
+    link.remove();
+    const needs = within(lower.ownerDocument.body).getByRole("button", { name: "In Needs you" });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => needs });
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
+  });
+
+  it("fits arriving asks once the tab is hidden with the pointer left on a pane below", async () => {
+    const { watch, fit, frame, lower } = fitBench();
+    await frame();
+    lower.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, clientY: 400 }));
+    fit.mockClear();
+    watch.request();
+    await frame();
+    expect(fit).not.toHaveBeenCalled();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await frame();
+    expect(fit).toHaveBeenCalledTimes(1);
   });
 });

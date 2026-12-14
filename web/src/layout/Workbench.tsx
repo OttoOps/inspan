@@ -99,22 +99,37 @@ function inFocus(controller: WorkbenchController): boolean {
 
 const POPUP = '[role="menu"], [role="dialog"], [role="listbox"], dialog[open]';
 
-function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchController, layout: () => LayoutStore) {
+export function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchController, layout: () => LayoutStore) {
   const doc = root.ownerDocument;
+  const win = doc.defaultView;
   let wanted = false;
   let frame = 0;
   let under: Element | null = null;
+  let underPane: Element | null = null;
+  const point = (el: Element | null) => {
+    under = el;
+    underPane = el?.closest("[data-pane]") ?? null;
+  };
+  let pointerX: number | null = null;
   let pointerY: number | null = null;
   let pressed = false;
+  let away = !doc.hasFocus() || doc.visibilityState === "hidden";
+  const active = () => (doc.hasFocus() ? doc.activeElement : null);
   const still = (el: Element | null, home: Element | null) => {
     if (!el || el === doc.body) return true;
     if (!root.contains(el)) return !el.closest(POPUP);
     return !!home?.contains(el) && (home.querySelector(".pane-body")?.scrollTop ?? 0) === 0;
   };
+  const reread = () => {
+    if (!under || under.isConnected || pointerX === null || pointerY === null) return;
+    const hit = doc.elementFromPoint?.(pointerX, pointerY) ?? null;
+    if (hit && underPane && hit.closest("[data-pane]") === underPane) under = hit;
+    else point(null);
+  };
   const stays = (home: Element, from: number, to: number) => {
     if (to >= from) return true;
     const bottom = home.getBoundingClientRect().bottom - (from - to);
-    const focus = doc.activeElement;
+    const focus = active();
     if (under && home.contains(under) && pointerY !== null && pointerY >= bottom) return false;
     return !(focus && home.contains(focus) && focus.getBoundingClientRect().bottom > bottom);
   };
@@ -129,7 +144,8 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
     const parked = controller.anyMaximized() || controller.foldedSizes().length > 0;
     if (parked) for (const el of root.querySelectorAll<HTMLElement>(".pane-body[data-room]")) setRoom(el, null);
     const busy = pressed || !!doc.querySelector("dialog:modal") || controller.isEditing() || parked;
-    wanted = busy || !still(under, home) || !still(doc.activeElement, home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
+    reread();
+    wanted = busy || !still(under, home) || !still(active(), home) || layout().fit(api, (from, to) => stays(home, from, to)) === "held";
   };
   const request = () => {
     cancelAnimationFrame(frame);
@@ -152,19 +168,39 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
   mutations.observe(root, { childList: true, subtree: true });
   scan();
   const over = (e: PointerEvent) => {
-    under = e.target instanceof Element ? e.target : null;
+    const to = e.target instanceof Element ? e.target : null;
+    if (!away) point(to);
+    else if (to && underPane && to.closest("[data-pane]") === underPane) under = to;
+    else point(null);
+    pointerX = e.clientX;
     pointerY = e.clientY;
     retry();
   };
   const move = (e: PointerEvent) => {
+    point(e.target instanceof Element ? e.target : null);
+    pointerX = e.clientX;
     pointerY = e.clientY;
     retry();
   };
   const leave = () => {
-    under = null;
+    point(null);
+    pointerX = null;
     pointerY = null;
     retry();
   };
+  const leaveWindow = () => {
+    away = true;
+    point(null);
+    pointerX = null;
+    pointerY = null;
+    pressed = false;
+    retry();
+  };
+  const back = () => {
+    away = !doc.hasFocus() || doc.visibilityState === "hidden";
+    retry();
+  };
+  const vis = () => (doc.visibilityState === "hidden" ? leaveWindow() : back());
   const down = () => {
     pressed = true;
   };
@@ -181,6 +217,9 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
   doc.addEventListener("focusin", retry);
   doc.addEventListener("focusout", retry);
   doc.addEventListener("close", retry, true);
+  doc.addEventListener("visibilitychange", vis);
+  win?.addEventListener("blur", leaveWindow);
+  win?.addEventListener("focus", back);
   root.addEventListener("scroll", retry, true);
   const unsubscribe = controller.subscribe(retry);
   return {
@@ -198,6 +237,9 @@ function watchFit(root: HTMLElement, api: DockviewApi, controller: WorkbenchCont
       doc.removeEventListener("focusin", retry);
       doc.removeEventListener("focusout", retry);
       doc.removeEventListener("close", retry, true);
+      doc.removeEventListener("visibilitychange", vis);
+      win?.removeEventListener("blur", leaveWindow);
+      win?.removeEventListener("focus", back);
       root.removeEventListener("scroll", retry, true);
       unsubscribe();
     },

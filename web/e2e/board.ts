@@ -266,3 +266,10 @@ export async function fits(page: Page, id: string) {
   expect(p).not.toBeNull();
   expect(inner).toBe(true);
 }
+
+export async function blurWindow(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+    window.dispatchEvent(new Event("blur"));
+  });
+}

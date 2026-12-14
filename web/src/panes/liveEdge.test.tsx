@@ -2,6 +2,21 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDLE_MS, TOUCH_MS, useLiveEdge, usePaneHold } from "./liveEdge";
 
+function blurWindow() {
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  fireEvent(window, new Event("blur"));
+}
+
+function focusWindow() {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  fireEvent(window, new Event("focus"));
+}
+
+function hideTab() {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  fireEvent(document, new Event("visibilitychange"));
+}
+
 function Probe({ show }: { show: boolean }) {
   const edge = useLiveEdge<HTMLOListElement>();
   return (
@@ -9,6 +24,21 @@ function Probe({ show }: { show: boolean }) {
       <p data-testid="live">{String(edge.live)}</p>
       {show ? <ol ref={edge.ref} data-testid="list" /> : null}
     </div>
+  );
+}
+
+function Feed() {
+  const edge = useLiveEdge<HTMLOListElement>();
+  return (
+    <>
+      <p data-testid="live">{String(edge.live)}</p>
+      <button type="button">Elsewhere</button>
+      <ol ref={edge.ref} data-testid="list" {...edge.props}>
+        <li>
+          <button type="button">In the list</button>
+        </li>
+      </ol>
+    </>
   );
 }
 
@@ -40,6 +70,58 @@ describe("useLiveEdge", () => {
     vi.spyOn(HTMLOListElement.prototype, "getBoundingClientRect").mockReturnValue({ top: -40 } as DOMRect);
     view.rerender(<Probe show />);
     expect(screen.getByTestId("live")).toHaveTextContent("false");
+  });
+
+  const live = () => screen.getByTestId("live").textContent;
+
+  it("goes live when the window loses focus with focus left in the list, and holds again when the window comes back", () => {
+    render(<Feed />);
+    act(() => screen.getByRole("button", { name: "In the list" }).focus());
+    expect(live()).toBe("false");
+    act(() => blurWindow());
+    expect(live()).toBe("true");
+    act(() => focusWindow());
+    expect(live()).toBe("false");
+  });
+
+  it("goes live when the window loses focus with the pointer left on the list, and holds again once the pointer moves back in", () => {
+    render(<Feed />);
+    const list = screen.getByTestId("list");
+    fireEvent.pointerEnter(list);
+    expect(live()).toBe("false");
+    act(() => blurWindow());
+    expect(live()).toBe("true");
+    fireEvent.pointerLeave(list);
+    fireEvent.pointerEnter(list);
+    expect(live()).toBe("true");
+    fireEvent.pointerMove(list, { pointerType: "mouse" });
+    expect(live()).toBe("false");
+  });
+
+  it("holds again when the pointer moves on the list after the window lost focus", () => {
+    render(<Feed />);
+    const list = screen.getByTestId("list");
+    fireEvent.pointerEnter(list);
+    act(() => blurWindow());
+    expect(live()).toBe("true");
+    fireEvent.pointerMove(list, { pointerType: "mouse" });
+    expect(live()).toBe("false");
+  });
+
+  it("goes live when the tab is hidden with the pointer and focus left in the list", () => {
+    render(<Feed />);
+    fireEvent.pointerEnter(screen.getByTestId("list"));
+    act(() => screen.getByRole("button", { name: "In the list" }).focus());
+    expect(live()).toBe("false");
+    act(() => hideTab());
+    expect(live()).toBe("true");
+  });
+
+  it("does not hold for focus that moves into the list while the window is unfocused", () => {
+    render(<Feed />);
+    act(() => blurWindow());
+    act(() => screen.getByRole("button", { name: "In the list" }).focus());
+    expect(live()).toBe("true");
   });
 });
 
@@ -193,6 +275,85 @@ describe("usePaneHold", () => {
   it("does not hold for a popup when focus did not come from the pane", async () => {
     render(<Pane menu />);
     act(() => screen.getByRole("menuitem").focus());
+    expect(held()).toBe("false");
+  });
+
+  it("lets go one idle second after the window loses focus with focus left in the pane, and holds again when it comes back", async () => {
+    render(<Pane />);
+    act(() => screen.getByRole("button", { name: "In the pane" }).focus());
+    expect(held()).toBe("true");
+    act(() => blurWindow());
+    await wait(IDLE_MS - 1);
+    expect(held()).toBe("true");
+    await wait(1);
+    expect(held()).toBe("false");
+    act(() => focusWindow());
+    expect(held()).toBe("true");
+  });
+
+  it("lets go after the window loses focus with the pointer left on the pane, and holds again once the pointer moves back in", async () => {
+    render(<Pane />);
+    const body = screen.getByTestId("body");
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    act(() => blurWindow());
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+    fireEvent.pointerLeave(body, { pointerType: "mouse" });
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    fireEvent.pointerMove(body, { pointerType: "mouse" });
+    expect(held()).toBe("true");
+  });
+
+  it("lets go of a pointer that entered just before the window lost focus", async () => {
+    render(<Pane />);
+    act(() => {
+      fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+      blurWindow();
+    });
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("does not hold when the pane grows under a still pointer while the window is unfocused", async () => {
+    render(<Pane />);
+    act(() => blurWindow());
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    await wait(0);
+    expect(held()).toBe("false");
+  });
+
+  it("holds again for a popup the pane opened when the window comes back with focus still in it", async () => {
+    render(<Pane menu />);
+    act(() => screen.getByRole("button", { name: "In the pane" }).focus());
+    act(() => screen.getByRole("menuitem").focus());
+    act(() => blurWindow());
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+    act(() => focusWindow());
+    expect(held()).toBe("true");
+  });
+
+  it("holds again when the pointer moves on the pane after the window lost focus, and lets go when it leaves", async () => {
+    render(<Pane />);
+    const body = screen.getByTestId("body");
+    fireEvent.pointerEnter(body, { pointerType: "mouse" });
+    act(() => blurWindow());
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+    fireEvent.pointerMove(screen.getByRole("button", { name: "In the pane" }), { pointerType: "mouse" });
+    expect(held()).toBe("true");
+    fireEvent.pointerLeave(body, { pointerType: "mouse" });
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+    fireEvent.pointerMove(body, { pointerType: "mouse" });
+    expect(held()).toBe("false");
+  });
+
+  it("does not hold for focus that moves into the pane while the window is unfocused", async () => {
+    render(<Pane />);
+    act(() => blurWindow());
+    act(() => screen.getByRole("button", { name: "In the pane" }).focus());
+    await wait(0);
     expect(held()).toBe("false");
   });
 

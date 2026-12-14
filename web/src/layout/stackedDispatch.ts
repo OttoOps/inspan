@@ -180,6 +180,11 @@ function pointedKeep(doc: Document): Element | null {
     doc.addEventListener("pointerout", (e) => {
       if (!e.relatedTarget) pointed.set(doc, null);
     });
+    const away = () => pointed.set(doc, null);
+    doc.defaultView?.addEventListener("blur", away);
+    doc.addEventListener("visibilitychange", () => {
+      if (doc.visibilityState === "hidden") away();
+    });
   }
   return pointed.get(doc) ?? null;
 }
@@ -196,7 +201,8 @@ function fitStack(api: DockviewApi, group: DockviewGroupPanel, allow?: (from: nu
   const size = view ? `${view.innerWidth}x${view.innerHeight}` : "";
   const live = roomView.get(body) === size;
   const keep = pointedKeep(body.ownerDocument);
-  const using = body.contains(body.ownerDocument.activeElement) || (!!keep && body.contains(keep));
+  const doc = body.ownerDocument;
+  const using = (doc.hasFocus() && body.contains(doc.activeElement)) || (!!keep && body.contains(keep));
   if (allow && live && was !== undefined && Math.floor(room) !== Number(was) && using) return "held";
   roomView.set(body, size);
   setRoom(body, room);

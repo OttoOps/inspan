@@ -26,14 +26,68 @@ function shownBox(el: HTMLElement): { left: number; right: number; top: number; 
   return box;
 }
 
-function useHover(): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElement>) => void] {
+const tabHidden = () => document.visibilityState === "hidden";
+
+function watchAway(away: () => void, back: () => void): () => void {
+  const vis = () => (tabHidden() ? away() : back());
+  window.addEventListener("blur", away);
+  window.addEventListener("focus", back);
+  document.addEventListener("visibilitychange", vis);
+  return () => {
+    window.removeEventListener("blur", away);
+    window.removeEventListener("focus", back);
+    document.removeEventListener("visibilitychange", vis);
+  };
+}
+
+function useAway(): boolean {
+  const [away, setAway] = useState(() => tabHidden() || !document.hasFocus());
+  useEffect(
+    () =>
+      watchAway(
+        () => setAway(true),
+        () => setAway(tabHidden() || !document.hasFocus()),
+      ),
+    [],
+  );
+  return away;
+}
+
+function useHover(inside: (t: EventTarget | null) => boolean): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElement>) => void, () => void] {
   const [pointer, setPointer] = useState(false);
+  const pointing = useRef(false);
+  const dropped = useRef(false);
+  const away = useRef(false);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
   const set = useCallback((v: boolean) => {
     stop.current?.();
+    dropped.current = false;
+    pointing.current = v;
     setPointer(v);
   }, []);
+  useEffect(() => {
+    const move = (e: globalThis.PointerEvent) => {
+      if (dropped.current && e.pointerType !== "touch" && inside(e.target)) set(true);
+    };
+    document.addEventListener("pointermove", move, { passive: true });
+    away.current = tabHidden() || !document.hasFocus();
+    const unwatch = watchAway(
+      () => {
+        away.current = true;
+        if (!pointing.current) return;
+        set(false);
+        dropped.current = true;
+      },
+      () => {
+        away.current = tabHidden() || !document.hasFocus();
+      },
+    );
+    return () => {
+      document.removeEventListener("pointermove", move);
+      unwatch();
+    };
+  }, [inside, set]);
   const leave = useCallback(
     (e: PointerEvent<HTMLElement>) => {
       const el = e.currentTarget;
@@ -57,7 +111,12 @@ function useHover(): [boolean, (v: boolean) => void, (e: PointerEvent<HTMLElemen
     },
     [set],
   );
-  return [pointer, set, leave];
+  const enter = useCallback(() => {
+    if (!away.current) return set(true);
+    stop.current?.();
+    dropped.current = true;
+  }, [set]);
+  return [pointer, set, leave, enter];
 }
 
 function clipped(el: HTMLElement): boolean {
@@ -83,7 +142,9 @@ export interface LiveEdge<T extends HTMLElement> {
 
 export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
   const node = useRef<T | null>(null);
-  const [pointer, setPointer, leave] = useHover();
+  const within = useCallback((t: EventTarget | null) => t instanceof Node && !!node.current?.contains(t), []);
+  const [pointer, setPointer, leave, enter] = useHover(within);
+  const away = useAway();
   const [focus, setFocus] = useState(false);
   const [atTop, setAtTop] = useState(true);
   const [past, setPast] = useState(false);
@@ -125,11 +186,11 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
   }, []);
 
   return {
-    live: atTop && !past && !pointer && !(focus && !!node.current?.contains(document.activeElement)),
+    live: atTop && !past && !pointer && !(focus && !away && !!node.current?.contains(document.activeElement)),
     ref,
     el: () => node.current,
     props: {
-      onPointerEnter: () => setPointer(true),
+      onPointerEnter: enter,
       onPointerLeave: leave,
       onFocus: () => setFocus(true),
       onBlur: (e) => {
@@ -156,17 +217,18 @@ const popup = (t: EventTarget | null) => t instanceof Element && !!t.closest(POP
 export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: boolean, also?: RefObject<HTMLElement | null>): PaneHold<P, L> {
   const edge = useLiveEdge<L>();
   const node = useRef<P | null>(null);
-  const [pointer, setPointer, leave] = useHover();
-  const [focus, setFocus] = useState(false);
-  const [touchUntil, setTouchUntil] = useState(0);
-  const [hidden, setHidden] = useState(() => document.visibilityState === "hidden");
-  const [, bump] = useReducer((x: number) => x + 1, 0);
-  const end = useRef(-Infinity);
-
   const inside = useCallback(
     (t: EventTarget | null) => t instanceof Node && (!!node.current?.contains(t) || !!also?.current?.contains(t)),
     [also],
   );
+  const [pointer, setPointer, leave, enter] = useHover(inside);
+  const away = useAway();
+  const [focus, setFocus] = useState(false);
+  const [touchUntil, setTouchUntil] = useState(0);
+  const [hidden, setHidden] = useState(tabHidden);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const end = useRef(-Infinity);
+
   const touch = useCallback(() => setTouchUntil(Date.now() + TOUCH_MS), []);
   const recheck = useCallback(() => {
     const a = document.activeElement;
@@ -174,7 +236,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   }, [inside]);
 
   useEffect(() => {
-    const vis = () => setHidden(document.visibilityState === "hidden");
+    const vis = () => setHidden(tabHidden());
     const into = (e: Event) => setFocus((f) => inside(e.target) || (f && popup(e.target)));
     const out = (e: Event) => {
       if ((e as globalThis.FocusEvent).relatedTarget === null) window.setTimeout(recheck, 0);
@@ -212,7 +274,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
   }, []);
 
   const now = Date.now();
-  if (pointer || focus || busy || !edge.live) end.current = Infinity;
+  if (pointer || (focus && !away) || busy || !edge.live) end.current = Infinity;
   else if (end.current === Infinity) end.current = now;
   const until = Math.max(end.current, touchUntil) + IDLE_MS;
   const held = !hidden && now < until;
@@ -224,7 +286,7 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement>(busy: 
     list: { ref: edge.ref, el: edge.el, toTop: edge.toTop },
     body: {
       ref,
-      onPointerEnter: (e) => (e.pointerType === "touch" ? touch() : setPointer(true)),
+      onPointerEnter: (e) => (e.pointerType === "touch" ? touch() : enter()),
       onPointerLeave: (e) => {
         if (e.pointerType !== "touch") leave(e);
       },
