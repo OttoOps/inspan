@@ -454,6 +454,18 @@ parent and a child, and the service keeps every link and message in its store.
   entry's reason.
   `wf.slots` also repeats each work profile's reviewer warning in `warnings`,
   as `profile <name>: model reviewer: <warning>`.
+- `wf.slot("role", { role, repo?, instance?, files?, profile? })` resolves
+  one role from the [role catalog](config.md#role-catalog) in the
+  repository's `.inspan.json`, named ignoring case. An unknown name throws,
+  listing the declared roles, and `role` on any other slot throws. The
+  result has the shape of one role in `wf.slot("models")`: `source`,
+  `spec`, `problem` or `note`, `chain` and `modelSelection`. It also has
+  the declared `role`, `description`, `side`, `tier`, which is `null` when unset,
+  `needs`, `seats`, `minFamilies` and `catalog`, the file that declares it.
+  With no binding yet, a role resolves as its side's model, `via` is
+  `models.worker` or `models.reviewer`, `binding` is `null`, and `info`
+  says so. `profile` and `files` pick the work profile as they do for
+  `models`.
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
@@ -483,6 +495,11 @@ parent and a child, and the service keeps every link and message in its store.
   `profiles` lists every configured profile with its `source`, the slots it
   `sets`, a `summary`, and the `review`, `passes` and `models` it resolves
   to; `routes` lists the routes in match order, `.inspan.json` first.
+  `roles` lists every declared role in the catalog's order, in a compact
+  form: the declared fields, `via`, `source` and `spec`, a `problem` that
+  points to the side's model slot when that slot cannot run, and any
+  `note` or `warning`, cut to 200 characters. `wf.slot("role")` returns
+  one role in full, with `chain` and `modelSelection`.
 - `wf.waiting.add`, `wf.waiting.resolve` and `wf.waiting.list` keep an overseer
   thread's waiting list.
 - `wf.flow()` returns the [flow](config.md#flow)'s ready queue, the flow

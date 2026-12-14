@@ -23,12 +23,14 @@ use crate::tailscale::{TailscaleRunner, check_serve_listener, proxy_matches_loca
 pub struct Findings {
     pub problems: Vec<String>,
     pub warnings: Vec<String>,
+    pub info: Vec<String>,
 }
 
 impl Findings {
     pub fn extend(&mut self, other: Findings) {
         self.problems.extend(other.problems);
         self.warnings.extend(other.warnings);
+        self.info.extend(other.info);
     }
 }
 
@@ -883,6 +885,7 @@ fn released(d: &DroppedLaunch) -> String {
 
 pub fn lines(eff: &Value, f: &Findings) -> Vec<String> {
     let mut out = slots::report_lines(eff);
+    out.extend(f.info.iter().map(|i| format!("info: {i}")));
     out.extend(f.warnings.iter().map(|w| format!("warn: {w}")));
     out.extend(f.problems.iter().map(|p| format!("PROBLEM: {p}")));
     out.push(if f.problems.is_empty() {
@@ -891,6 +894,15 @@ pub fn lines(eff: &Value, f: &Findings) -> Vec<String> {
         format!("doctor: {} problem(s)", f.problems.len())
     });
     out
+}
+
+pub fn roles(eff: &Value) -> Findings {
+    let info = eff["roles"].as_array().into_iter().flatten().flat_map(|r| strings_of(&r["info"])).collect();
+    Findings { info, ..Findings::default() }
+}
+
+fn strings_of(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
 }
 
 pub fn resolve_lines(name: &str, resolved: &Value, cands: &[slots::Skill]) -> Vec<String> {

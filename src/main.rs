@@ -1184,8 +1184,9 @@ async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &Prof
     if let Some(f) = &pick.files {
         input["files"] = json!(f);
     }
-    let code = format!("async () => wf.slots({input})");
-    let v = exec_value(port, code, thread).await.map_err(|e| {
+    let code =
+        format!("async () => {{ const v = await wf.slots({input}); v.roles = (v.roles || []).length; return v; }}");
+    let mut v = exec_value(port, code, thread).await.map_err(|e| {
         if format!("{e}").contains("not a function") {
             anyhow::anyhow!(
                 "the inspan service on 127.0.0.1:{port} is older than this inspan and has no wf.slots; restart it on this binary, or pass --no-t3"
@@ -1197,8 +1198,28 @@ async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &Prof
     if !v.is_object() {
         bail!("the inspan service on 127.0.0.1:{port} returned unexpected slots data: {v}");
     }
+    let total = v["roles"].as_u64().unwrap_or(0) as usize;
+    let mut roles = Vec::with_capacity(total);
+    while roles.len() < total {
+        let code = format!(
+            "async () => {{ {UTF8_LEN} const r = (await wf.slots({input})).roles || []; const out = []; let n = 0; \
+             for (let i = {}; i < r.length; i++) {{ const s = utf8(JSON.stringify(r[i])); \
+             if (out.length && n + s > {ROLE_PAGE_BYTES}) break; out.push(r[i]); n += s; }} return out; }}",
+            roles.len()
+        );
+        let page = exec_value(port, code, thread).await?;
+        let page = page.as_array().filter(|p| !p.is_empty()).cloned().ok_or_else(|| {
+            anyhow::anyhow!("the inspan service on 127.0.0.1:{port} listed fewer roles than it counted")
+        })?;
+        roles.extend(page);
+    }
+    v["roles"] = Value::Array(roles);
     Ok(v)
 }
+
+const ROLE_PAGE_BYTES: usize = 16_000;
+
+const UTF8_LEN: &str = "const utf8 = (s) => { let n = 0; for (const c of s) { const p = c.codePointAt(0); n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4; } return n; };";
 
 fn repo_root(repo: Option<&Path>) -> Result<PathBuf> {
     let start = match repo {
@@ -1349,6 +1370,7 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     let (problems, warnings) = slots::doctor_eff(strings(&eff["problems"]), &eff);
     f.problems.splice(0..0, problems);
     f.warnings.splice(0..0, warnings.into_iter().chain(strings(&eff["warnings"])));
+    f.extend(doctor::roles(&eff));
     let (cfg, found) = doctor::inspan_config(&config::default_path());
     f.extend(found);
     if let Some(c) = caps.as_mut() {
@@ -1390,7 +1412,9 @@ async fn run_doctor(a: DoctorArgs) -> Result<ExitCode> {
     if a.json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&json!({"problems": f.problems, "warnings": f.warnings, "settings": eff}))?
+            serde_json::to_string_pretty(
+                &json!({"problems": f.problems, "warnings": f.warnings, "info": f.info, "settings": eff})
+            )?
         );
     } else {
         println!("{}", doctor::lines(&eff, &f).join("\n"));

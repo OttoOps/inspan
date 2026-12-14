@@ -374,6 +374,9 @@ instance and rebuilt when one of their input files changes.
   stale copies of the workflow skills, and leftovers of the `t3wf` script.
   `inspan doctor --resolve NAME` lists every installed skill a name matches, in
   search order.
+- `inspan doctor` prints each declared [role](config.md#role-catalog) that
+  has no binding or no tier default as an `info:` line, never as a problem,
+  and `--json` returns those lines in `info`.
 - `inspan doctor` also reads Inspan's store for launches that never joined. It
   reports a launch past its `down` minutes, and a worker launch whose parent
   link is closed or whose parent is on no Inspan link. A board launch that T3

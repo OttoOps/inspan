@@ -239,6 +239,57 @@ takes `models.reviewer`, `profiles.<name>`, `profiles` and `routes`.
 [ADR 0027](https://github.com/OttoOps/inspan/blob/main/docs/adr/0027-first-class-workflow-profiles.md)
 records the design.
 
+### Role catalog
+
+A repository whose pipeline runs more roles than `ticket`, `worker` and
+`reviewer` declares them under `roles` in its `.inspan.json`. The catalog
+says what each role is for, never which model runs it, so it carries no
+model ids or skill names:
+
+```json
+{
+  "version": 1,
+  "roles": {
+    "design": { "description": "Senior authoring and design", "side": "worker", "tier": "senior", "needs": ["vision"] },
+    "build-grade": { "description": "Per-scene grade", "side": "reviewer", "tier": "mid", "needs": ["vision"] },
+    "image-gen": { "description": "Cover and thumbnail art", "side": "worker", "needs": ["imagegen"] },
+    "blind-judge": { "description": "3-seat blind panel", "side": "reviewer", "seats": 3, "minFamilies": 2, "needs": ["vision"] }
+  }
+}
+```
+
+- `description`, a non-empty string of at most 200 characters, and
+  `side`, `worker` or `reviewer`, are required.
+- `tier` names a model tier, such as `senior`.
+- `needs` lists up to 16 capability tags, such as `vision`, each once.
+- `seats` is how many models fill the role, from 1 to 64 and 1 by
+  default, and `minFamilies` how many model families they must span, 1 by
+  default and at most `seats`.
+- Role names, tiers and tags use letters, digits, `-`, `_` and `.`, start
+  with a letter or digit, and have at most 64 characters. Role names are
+  unique ignoring case, and `ticket`, `worker` and `reviewer` are reserved
+  for `models`.
+- A catalog has at most 64 roles, which bounds the size of the list that
+  `wf.slots` returns.
+
+The catalog belongs only in `.inspan.json`, or its legacy
+`.t3-workflow.json`. `workflow.json` refuses a `roles` key for now. Until
+user bindings and tier defaults exist, each role resolves through the
+model slot of its side, `models.worker` or `models.reviewer`, as
+`wf.slot("models")` resolves it for the same call and
+[work profile](#work-profiles). An unset `models.reviewer` leaves a
+reviewer-side role with no model, as it leaves the review skill to pick
+its own.
+`wf.slot("role", { role })` returns that resolution with the declared
+fields, as [wf](globals.md#wf) describes, and `inspan slots` and `wf.slots` list every
+role. `inspan doctor` checks the catalog with the rest of `.inspan.json`,
+so one bad entry sets the file aside, as any other problem there does. It
+reports each role with no binding or no tier default as `info`, never as a
+problem, so a repository with roles passes on a machine with nothing
+configured.
+[ADR 0063](https://github.com/OttoOps/inspan/blob/main/docs/adr/0063-declare-repository-roles-in-the-repo-config.md)
+records the design.
+
 ## Change the config
 
 On a local board, [Settings](board.md#settings) edits every key with the same
