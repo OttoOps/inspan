@@ -1903,7 +1903,10 @@ async fn wf_skill_resolves_an_installed_skill_by_name() {
     let s = S::new("claudeAgent");
     let claude = s.home.join(".claude");
     let path = skill(&claude.join("skills"), "domain-notes", false);
+    let reads = || s.h.fake.calls().iter().filter(|c| *c == "t3_thread_read").count();
+    let before = reads();
     let v = s.call(r#"async () => wf.skill({ name: "domain-notes" })"#, own(&claude)).await;
+    assert_eq!(reads() - before, 1, "one read of the caller's thread decides the driver, folders and project");
     assert_eq!((v["status"].as_str(), v["name"].as_str()), (Some("ok"), Some("domain-notes")));
     assert_eq!((v["path"].as_str(), v["where"].as_str()), (path.to_str(), Some("~/.claude/skills")));
     assert_eq!((v["invoke"].as_str(), v["how"].as_str()), (Some("skill"), Some("Skill tool")));

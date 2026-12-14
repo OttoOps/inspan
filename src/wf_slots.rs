@@ -180,7 +180,7 @@ impl Wf {
         known.get(instance).cloned()
     }
 
-    async fn caller_driver(&self, me: &str) -> Result<String> {
+    async fn caller_driver(&self, me: &str) -> Result<(Value, String)> {
         let retry = "so the invoke mode is unknown; retry";
         let thread =
             self.read_thread(me).await.map_err(|e| anyhow!("wf.skill: could not read thread {me} ({e}), {retry}"))?;
@@ -188,7 +188,7 @@ impl Wf {
             bail!("wf.skill: thread {me} names no provider instance, {retry}");
         };
         match self.driver_of(instance).await {
-            Some(d) => Ok(d),
+            Some(d) => Ok((thread, d)),
             None => bail!("wf.skill: T3 did not report the driver of instance {instance}, {retry}"),
         }
     }
@@ -206,8 +206,6 @@ impl Wf {
         repo: Option<&str>,
         instance: Option<&str>,
     ) -> Result<Ctx> {
-        let mut folders = self.base_folders()?;
-        let home = folders.home.clone();
         let mut warnings = Vec::new();
         let mut thread = Value::Null;
         if let Some(me) = caller {
@@ -216,6 +214,20 @@ impl Wf {
                 Err(e) => warnings.push(format!("could not read thread {me} ({e}); resolving without its instance")),
             }
         }
+        self.slot_ctx_from(caller, thread, warnings, rep, repo, instance).await
+    }
+
+    async fn slot_ctx_from(
+        &self,
+        caller: Option<&str>,
+        thread: Value,
+        mut warnings: Vec<String>,
+        rep: &Reported,
+        repo: Option<&str>,
+        instance: Option<&str>,
+    ) -> Result<Ctx> {
+        let mut folders = self.base_folders()?;
+        let home = folders.home.clone();
         let own_instance = thread["providerInstanceId"].as_str().map(String::from);
         let reports_apply = instance.is_none() || instance == own_instance.as_deref();
         let model = thread["model"].as_str().or_else(|| thread["modelSelection"]["model"].as_str()).map(String::from);
@@ -707,11 +719,14 @@ impl Wf {
                 if name.is_empty() {
                     bail!("wf.skill: name is empty");
                 }
-                let driver = match caller {
-                    Some(me) => Some(self.caller_driver(me).await?),
-                    None => None,
+                let (thread, driver) = match caller {
+                    Some(me) => {
+                        let (thread, driver) = self.caller_driver(me).await?;
+                        (thread, Some(driver))
+                    }
+                    None => (Value::Null, None),
                 };
-                let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), None).await?;
+                let ctx = self.slot_ctx_from(caller, thread, Vec::new(), rep, a.repo.as_deref(), None).await?;
                 let skill_tool = slots::has_skill_tool(driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
                 let mut e = tokio::task::spawn_blocking(move || {
