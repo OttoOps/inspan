@@ -73,6 +73,7 @@ escalates.
 | Unread notes | `return (await wf.inbox()).map(n => `${n.label}: ${n.head}`)` |
 | One slot at point of use | `await wf.slot("review")` (or `"passes"`, `"delivery"` with optional `{ files }`, `"models"`) |
 | Match a failed command against renewals | `await wf.renewal({ output })` |
+| Any skill by name, slot or not | `await wf.skill({ name, repo? })` returns `{ status, path, invoke, how }`, `inline` where the harness has no Skill tool |
 | Propose a board color theme | `await wf.theme.read()` for the active theme, roles, bands and contrast rules, then `await wf.theme.propose({ theme, basedOn })`. A pass saves a draft the user applies on the board; `refused` lists each failing role, pair and ratio |
 
 A wake arrives as a message whose first line is

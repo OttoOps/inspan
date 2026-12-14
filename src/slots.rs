@@ -2407,6 +2407,15 @@ pub fn in_skill_tool_harness() -> bool {
     std::env::var_os("ANTIGRAVITY_AGENT").is_none_or(|v| v.is_empty())
 }
 
+pub fn lookup_skill(folders: &Folders, root: &Path, listed: &[String], reference: &str, skill_tool: bool) -> Value {
+    let enabled = Enabled::load(&folders.claude, root);
+    let mut e = Resolver::new(&search_roots(folders, root, &enabled), listed).resolve(reference);
+    if !skill_tool {
+        inline_paths(&mut e);
+    }
+    e
+}
+
 fn inline_paths(v: &mut Value) {
     match v {
         Value::Object(m) => {

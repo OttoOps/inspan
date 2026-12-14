@@ -101,6 +101,15 @@ struct RenewalArgs {
     instance: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillArgs {
+    name: String,
+    repo: Option<String>,
+    instance: Option<String>,
+    skills: Option<Vec<String>>,
+}
+
 fn parse<T: serde::de::DeserializeOwned>(method: &str, args: Value) -> Result<T> {
     let args = if args.is_null() { json!({}) } else { args };
     serde_json::from_value(args).map_err(|e| anyhow!("wf.{method}: {e}"))
@@ -680,9 +689,35 @@ impl Wf {
                 hit["warnings"] = json!(warnings);
                 Ok(hit)
             }
+            "skill" => {
+                let a: SkillArgs = parse(method, args)?;
+                let name = a.name.trim().trim_start_matches('/').to_string();
+                if name.is_empty() {
+                    bail!("wf.skill: name is empty");
+                }
+                let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), a.instance.as_deref()).await?;
+                let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
+                let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
+                let mut e = tokio::task::spawn_blocking(move || {
+                    slots::lookup_skill(&folders, &root, &listed, &name, skill_tool)
+                })
+                .await?;
+                e["how"] = json!(skill_lookup_how(&e));
+                e["warnings"] = json!(ctx.warnings);
+                Ok(e)
+            }
             other => bail!("wf has no method {other}"),
         }
     }
+}
+
+fn skill_lookup_how(e: &Value) -> String {
+    if e["status"] != "missing" {
+        return slots::skill_how(e);
+    }
+    let others: Vec<&str> = e["others"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let alt = if others.is_empty() { String::new() } else { format!(" (installed: {})", others.join(", ")) };
+    format!("skip: {}: no installed skill has this name{alt}", e["ref"].as_str().unwrap_or_default())
 }
 
 fn with_how(e: &Value) -> Value {

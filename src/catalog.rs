@@ -496,6 +496,20 @@ pub fn builtins() -> Vec<Entry> {
             ),
         ),
         builtin(
+            "wf.skill",
+            "wf",
+            "Any skill, looked up by name the way the slots resolve their skills: the session-listed skills you pass in skills, then ~/.claude/skills, ~/.agents/skills, the project's .claude/skills, ~/.codex/skills, the Gemini config skills and the enabled plugin caches, as your thread's T3 instance and project see them. A namespaced name (plugin:skill) matches only that plugin's skill. status is ok, ambiguous (others lists the other matches; the first found is returned) or missing (others lists same-named skills under another namespace). invoke is skill, or inline with a readable path when the caller's harness has no Skill tool (Antigravity) or the skill sits in the Gemini folder or turns off model invocation; a session-listed skill not found on disk has a null path and stays skill; how says which: Skill tool, inline: read <path> and apply it, or skip with the reason. repo overrides the project's workspace root, for example with your worktree.",
+            &format!(
+                "wf.skill(input: {{ name: string; repo?: string; instance?: string; skills?: string[] }}): Promise<{} & {{ how: string; warnings: string[] }}>;",
+                SLOT_SKILL.trim_end_matches(" | null")
+            ),
+            obj(
+                json!({"name": {"type": "string"}, "repo": {"type": "string"}, "instance": {"type": "string"},
+                       "skills": {"type": "array", "items": {"type": "string"}}}),
+                &["name"],
+            ),
+        ),
+        builtin(
             "wf.slots",
             "wf",
             "Every Inspan workflow slot at once, as setup and the board need them, in the shape `inspan slots --json` prints. A role looks up the one slot its step needs with wf.slot instead. profile, or a route matching files, overlays that work profile on review, passes and models, as wf.slot does, and profile names the one that applied. profiles lists every configured profile with what it sets and the review, passes and models it resolves to; routes lists the path routes in match order (the repo's .inspan.json first, then the user workflow.json).",

@@ -360,6 +360,9 @@ instance and rebuilt when one of their input files changes.
   `review`, `passes` and `models`, a [work profile](config.md#work-profiles)
   overlays the slot: the one `profile` names, the one on the thread's link,
   or the one a route matching `files` picks. See [wf](globals.md#wf).
+- `wf.skill({ name, repo? })` looks up any skill by name through the same
+  search, so a worker on a harness with no Skill tool gets the `invoke` and
+  `path` for a repo-local skill that no slot names. See [wf](globals.md#wf).
 - `wf.renewal({ output })` matches a failed command's output against the
   `credentials` patterns. The patterns use Python's regular-expression syntax,
   lookaround and backreferences included; `inspan doctor` names one Inspan cannot

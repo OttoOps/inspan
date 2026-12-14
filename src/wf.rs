@@ -792,7 +792,7 @@ impl Wf {
         reported: &crate::wf_slots::Reported,
         args: Value,
     ) -> Result<Value> {
-        if matches!(method, "slot" | "slots" | "renewal") {
+        if matches!(method, "slot" | "slots" | "renewal" | "skill") {
             return self.slot_call(method, caller.filter(|c| !c.is_empty()), reported, args).await;
         }
         let out = match method {
