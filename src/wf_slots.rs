@@ -180,6 +180,19 @@ impl Wf {
         known.get(instance).cloned()
     }
 
+    async fn caller_driver(&self, me: &str) -> Result<String> {
+        let retry = "so the invoke mode is unknown; retry";
+        let thread =
+            self.read_thread(me).await.map_err(|e| anyhow!("wf.skill: could not read thread {me} ({e}), {retry}"))?;
+        let Some(instance) = thread["providerInstanceId"].as_str() else {
+            bail!("wf.skill: thread {me} names no provider instance, {retry}");
+        };
+        match self.driver_of(instance).await {
+            Some(d) => Ok(d),
+            None => bail!("wf.skill: T3 did not report the driver of instance {instance}, {retry}"),
+        }
+    }
+
     async fn project_root(&self, project: &str) -> Option<PathBuf> {
         let projects = self.project_list().await.ok()?;
         let p = projects.into_iter().find(|p| p.id == project)?;
@@ -694,13 +707,12 @@ impl Wf {
                 if name.is_empty() {
                     bail!("wf.skill: name is empty");
                 }
+                let driver = match caller {
+                    Some(me) => Some(self.caller_driver(me).await?),
+                    None => None,
+                };
                 let ctx = self.slot_ctx(caller, rep, a.repo.as_deref(), None).await?;
-                if let (Some(i), None) = (&ctx.instance, &ctx.driver) {
-                    bail!(
-                        "wf.skill: T3 did not report the driver of instance {i}, so the invoke mode is unknown; retry"
-                    );
-                }
-                let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
+                let skill_tool = slots::has_skill_tool(driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
                 let mut e = tokio::task::spawn_blocking(move || {
                     slots::lookup_skill(&folders, &root, &listed, &name, skill_tool)
