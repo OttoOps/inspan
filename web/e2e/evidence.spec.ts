@@ -84,7 +84,8 @@ async function unreadTargets(page: Page): Promise<Unread[]> {
       const line = tile.querySelector(".nc-target-text");
       const answers = [...tile.querySelectorAll<HTMLElement>(".nc-opts > .nc-answer")];
       const label = (el: HTMLElement) => el.querySelector(".nc-opt-text")?.textContent?.trim() ?? "";
-      const live = (el: HTMLElement) => !el.classList.contains("nc-over") && el.getAttribute("aria-disabled") !== "true" && seen(el);
+      const live = (el: HTMLElement) =>
+        (el instanceof HTMLButtonElement ? !el.disabled : el instanceof HTMLAnchorElement && !!el.href) && !el.classList.contains("nc-over") && el.getAttribute("aria-disabled") !== "true" && seen(el);
       const scrolls = [tile, ...tile.querySelectorAll<HTMLElement>("*")].some((el) => {
         const s = getComputedStyle(el);
         return /auto|scroll/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1;
@@ -137,7 +138,10 @@ test.describe("the prototype's two representative asks", () => {
       for (const { id, over } of await unreadTargets(page)) {
         if (!over.length) continue;
         await pane(page, "needs").locator(`article.nc[data-card="${id}"] .nc-plus`).click();
-        for (const a of over) await expect(page.getByRole("menuitem", { name: new RegExp(`^${a.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, `) })).toBeVisible();
+        const items = page.getByRole("menuitem");
+        await expect(items.first()).toBeVisible();
+        const lead = await items.evaluateAll((els, n) => els.slice(0, n).map((el) => ({ text: (el as HTMLElement).innerText.trim(), off: (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true" })), over.length);
+        expect(lead).toEqual(over.map((text) => ({ text, off: false })));
         await page.keyboard.press("Escape");
         await page.mouse.move(0, 0);
       }
