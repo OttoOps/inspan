@@ -108,12 +108,15 @@ every configured pool exists in inspan's config.
 `wf.slot("review")` also returns `args`, the review skill's own arguments
 as one opaque string (`null` when unset), and `model`, the `reviewer` model
 slot with its `modelSelection` (`null` when unset, so the review skill runs
-its reviewer on its own default). When `model` is a mixed pool with
-members of another driver than the caller's, its `modelSelection` carries
-`avoidDriver`, the caller's driver; pass it to
-`wf.pick({ pool, avoidDriver })` so the reviewer runs on another
-provider than the worker. The reviewer runs on the same provider instances
-as any other thread.
+its reviewer on its own default). When `model` is a pool with a member
+unlike the caller, its `modelSelection` carries `avoidFamily` and
+`avoidDriver`, the caller's; pass them to `wf.pick` so the reviewer runs
+on another model family than the worker. When every member is like the
+caller, `model.warning` says so, and a mixed pool's `modelSelection`
+carries only `avoidDriver`, the caller's driver; pass it to
+`wf.pick({ pool, avoidDriver })` so the reviewer at least runs on another
+provider. The reviewer runs on the same provider instances as any other
+thread.
 
 `models.reviewer` can also be an ordered list of models and pools, a
 fallback chain. inspan reads the calling thread's model family (`claude`,
@@ -124,11 +127,27 @@ over, with its reason) and `reason`. A chosen pool's `modelSelection`
 carries `avoidFamily` and `avoidDriver`; pass what it carries to
 `wf.pick`. When every entry that can run shares the caller's family,
 `model` is the first of them and `model.warning` says the review is not
-independent: note it in the review report. When none can run, `model` has
+independent: note it in the review report. A lone reviewer, not a list,
+of the caller's family warns the same way. When none can run, `model` has
 a `problem` naming each entry's. The worker turns `model` and `args` into the review
 skill's arguments, `provider=<instanceId> model=<model> effort=<effort>`
 then `args`, as the inspan-worker procedure's Independent review says. inspan
 never reads `args`; its grammar is the review skill's.
+
+A review of work other threads built, such as a pipeline stage reviewing
+two builders on `claude` and `gpt`, measures independence against those
+builders, not the caller: pass the set as
+`wf.slot("review", { avoidFamilies: ["claude", "gpt"] })`, and
+`avoidDrivers` for their drivers. The set replaces the caller's family and
+driver, `model.caller.from` reads `the avoid set`, and a pool's
+`modelSelection` carries `avoidFamilies` and `avoidDrivers` (or
+`avoidFamily` and `avoidDriver` for one value): pass every one of them to
+`wf.pick`. With a set, a list entry whose family and driver cannot be told
+apart from it (a model, or a pool with no member known to be unlike it)
+is passed over for one known to be unlike it, and taken with a warning
+only when no such entry can run. With no reviewer model
+set, `warnings` says the review skill's own default goes unchecked
+against the set.
 
 ## Work profiles
 

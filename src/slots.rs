@@ -3231,17 +3231,19 @@ fn chain_entry(m: &ModelSlot, chain: &[Map<String, Value>], caps: &Caps) -> Valu
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caller {
-    pub family: Option<String>,
-    pub driver: Option<String>,
+    pub families: Vec<String>,
+    pub drivers: Vec<String>,
     pub from: String,
+    pub explicit: bool,
 }
 
 impl Caller {
     pub fn thread(model: Option<&str>, driver: Option<&str>) -> Caller {
         Caller {
-            family: model.and_then(model_family).map(String::from),
-            driver: driver.filter(|d| !d.is_empty()).map(String::from),
+            families: model.and_then(model_family).map(String::from).into_iter().collect(),
+            drivers: driver.filter(|d| !d.is_empty()).map(String::from).into_iter().collect(),
             from: "the caller".into(),
+            explicit: false,
         }
     }
 
@@ -3264,18 +3266,88 @@ impl Caller {
             _ => None,
         };
         Caller {
-            family,
-            driver: (drivers.len() == 1).then(|| drivers.into_iter().next()).flatten(),
+            families: family.into_iter().collect(),
+            drivers: if drivers.len() == 1 { drivers } else { Vec::new() },
             from: "models.worker".into(),
+            explicit: false,
         }
     }
 
-    fn known(&self) -> bool {
-        self.family.is_some() || self.driver.is_some()
+    pub fn avoiding(self, families: Option<Vec<String>>, drivers: Option<Vec<String>>) -> Caller {
+        if families.is_none() && drivers.is_none() {
+            return self;
+        }
+        Caller {
+            families: families.map_or(self.families, |f| avoid_set(f, true)),
+            drivers: drivers.map_or(self.drivers, |d| avoid_set(d, false)),
+            from: "the avoid set".into(),
+            explicit: true,
+        }
+    }
+
+    pub fn known(&self) -> bool {
+        !self.families.is_empty() || !self.drivers.is_empty()
     }
 
     fn view(&self) -> Value {
-        json!({"from": self.from, "family": self.family, "driver": self.driver})
+        let mut v = json!({"from": self.from});
+        put_avoid(&mut v, "family", "families", &self.families, true);
+        put_avoid(&mut v, "driver", "drivers", &self.drivers, true);
+        v
+    }
+
+    fn hints(&self) -> Value {
+        let mut v = json!({});
+        put_avoid(&mut v, "avoidFamily", "avoidFamilies", &self.families, false);
+        put_avoid(&mut v, "avoidDriver", "avoidDrivers", &self.drivers, false);
+        v
+    }
+}
+
+pub fn avoid_set(values: impl IntoIterator<Item = String>, family: bool) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for v in values {
+        let v = v.trim();
+        if v.is_empty() {
+            continue;
+        }
+        let v = if family { crate::family::family_name(v) } else { v.to_string() };
+        if seen.insert(v.clone()) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+fn put_avoid(v: &mut Value, one: &str, many: &str, set: &[String], always_one: bool) {
+    match set {
+        [only] => v[one] = json!(only),
+        [] if always_one => v[one] = Value::Null,
+        [] => {}
+        _ => {
+            if always_one {
+                v[one] = Value::Null;
+            }
+            v[many] = json!(set);
+        }
+    }
+}
+
+pub fn avoid_hints(sel: &Value) -> (Vec<String>, Vec<String>) {
+    let read = |one: &str, many: &str| -> Vec<String> {
+        let mut out: Vec<String> = sel[one].as_str().map(String::from).into_iter().collect();
+        out.extend(sel[many].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+        out
+    };
+    (read("avoidFamily", "avoidFamilies"), read("avoidDriver", "avoidDrivers"))
+}
+
+pub fn phrase(set: &[String]) -> String {
+    match set {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -3290,7 +3362,7 @@ pub enum PoolLook {
     Unchecked,
     Missing,
     Unrunnable(String),
-    Ready { unlike: bool },
+    Ready { unlike: bool, verified: bool },
 }
 
 pub fn instance_driver(caps: &Value, id: &str) -> Option<String> {
@@ -3334,24 +3406,30 @@ enum Likeness {
 }
 
 fn likeness(side: &Side, caller: &Caller) -> Likeness {
-    if let (Some(mine), Some(theirs)) = (&caller.family, &side.family) {
-        return if mine == theirs {
-            Likeness::Same(format!("same model family as {} ({mine})", caller.from))
+    if let (false, Some(theirs)) = (caller.families.is_empty(), &side.family) {
+        return if caller.families.contains(theirs) {
+            Likeness::Same(format!("same model family as {} ({theirs})", caller.from))
         } else {
             Likeness::Other
         };
     }
-    match &caller.driver {
-        Some(d) if !side.drivers.is_empty() && side.drivers.iter().all(|x| x == d) => {
-            Likeness::Same(format!("same driver as {} ({d}), and no model family to tell them apart", caller.from))
-        }
-        Some(_) if !side.drivers.is_empty() => Likeness::Other,
-        _ => Likeness::Unknown,
+    if caller.drivers.is_empty() || side.drivers.is_empty() {
+        return Likeness::Unknown;
+    }
+    if side.drivers.iter().all(|x| caller.drivers.contains(x)) {
+        let d = phrase(&side.drivers);
+        Likeness::Same(format!("same driver as {} ({d}), and no model family to tell them apart", caller.from))
+    } else {
+        Likeness::Other
     }
 }
 
 pub fn is_like(side: &Side, caller: &Caller) -> bool {
     matches!(likeness(side, caller), Likeness::Same(_))
+}
+
+pub fn is_unlike(side: &Side, caller: &Caller) -> bool {
+    matches!(likeness(side, caller), Likeness::Other)
 }
 
 pub fn spec_label(spec: &Value) -> String {
@@ -3378,7 +3456,9 @@ const CHOICE_KEYS: &[&str] = &[
     "warning",
     "caller",
     "avoidFamily",
+    "avoidFamilies",
     "avoidDriver",
+    "avoidDrivers",
     "workerWarning",
 ];
 
@@ -3398,6 +3478,7 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
     let label = |i: usize| format!("[{i}] {}", spec_label(&chain[i]["spec"]));
     let mut skipped: Vec<(usize, String)> = Vec::new();
     let mut first_usable: Option<(usize, Value)> = None;
+    let mut first_unknown: Option<(usize, Value)> = None;
     let mut chosen: Option<(usize, Value)> = None;
     for (i, c) in chain.iter().enumerate() {
         if let Some(p) = c["problem"].as_str() {
@@ -3412,17 +3493,12 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
                     continue;
                 }
                 PoolLook::Unchecked | PoolLook::Unrunnable(_) => Likeness::Unknown,
-                PoolLook::Ready { unlike: false } => {
+                PoolLook::Ready { unlike: false, .. } => {
                     Likeness::Same(format!("every member that can run is like {}", caller.from))
                 }
-                PoolLook::Ready { unlike: true } => {
-                    if caller.family.is_some() {
-                        avoid["avoidFamily"] = json!(caller.family);
-                    }
-                    if caller.driver.is_some() {
-                        avoid["avoidDriver"] = json!(caller.driver);
-                    }
-                    Likeness::Other
+                PoolLook::Ready { unlike: true, verified } => {
+                    avoid = caller.hints();
+                    if caller.explicit && caller.known() && !verified { Likeness::Unknown } else { Likeness::Other }
                 }
             },
             _ => {
@@ -3432,11 +3508,10 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
                     unready: None,
                 };
                 let like = likeness(&side, caller);
-                let by_driver = caller.family.is_none() || side.family.is_none();
-                if let (true, Likeness::Other, Some(d)) = (by_driver, &like, &caller.driver)
-                    && side.drivers.contains(d)
-                {
-                    avoid["avoidDriver"] = json!(d);
+                let by_driver = caller.families.is_empty() || side.family.is_none();
+                let shared: Vec<String> = caller.drivers.iter().filter(|d| side.drivers.contains(d)).cloned().collect();
+                if let (true, Likeness::Other) = (by_driver, &like) {
+                    put_avoid(&mut avoid, "avoidDriver", "avoidDrivers", &shared, false);
                 }
                 like
             }
@@ -3446,13 +3521,34 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
         }
         match like {
             Likeness::Same(why) => skipped.push((i, why)),
+            Likeness::Unknown if caller.explicit && caller.known() => {
+                skipped.push((i, format!("model family and driver cannot be told apart from {}", caller.from)));
+                if first_unknown.is_none() {
+                    first_unknown = Some((i, avoid));
+                }
+            }
             Likeness::Other | Likeness::Unknown => {
                 chosen = Some((i, avoid));
                 break;
             }
         }
     }
+    let unverified = match (&chosen, first_unknown) {
+        (None, Some(u)) => {
+            skipped.retain(|(j, _)| *j != u.0);
+            let w = format!(
+                "no reviewer candidate that can run is known to be unlike {}, so the review may not be independent; \
+                 using {}, whose model family and driver cannot be told apart from it",
+                caller.from,
+                label(u.0)
+            );
+            chosen = Some(u);
+            Some(w)
+        }
+        _ => None,
+    };
     let warning = match (&chosen, &first_usable) {
+        _ if unverified.is_some() => unverified,
         (None, Some((i, _))) => {
             skipped.retain(|(j, _)| j != i);
             Some(format!(
@@ -3503,7 +3599,79 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
     if let Some(w) = warning {
         o.insert("warning".into(), json!(w));
     }
-    o.insert("caller".into(), if caller.known() { caller.view() } else { Value::Null });
+    o.insert("caller".into(), if caller.known() || caller.explicit { caller.view() } else { Value::Null });
+}
+
+pub fn judge_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str, &Caller) -> PoolLook) {
+    if entry["chain"].is_array() || !entry.is_object() {
+        return;
+    }
+    if caller.explicit {
+        entry["caller"] = caller.view();
+    }
+    if entry["spec"].is_null() {
+        if caller.explicit && caller.known() {
+            entry["warning"] = json!(format!(
+                "no reviewer model is set, so the review skill runs its own default, which inspan cannot check \
+                 against {}",
+                caller.from
+            ));
+        }
+        return;
+    }
+    if !entry["problem"].is_null() || !caller.known() {
+        return;
+    }
+    let spec = entry["spec"].clone();
+    let mut avoid = json!({});
+    let warning = match spec["pool"].as_str() {
+        Some(pool) => match pools(pool, caller) {
+            PoolLook::Ready { unlike: false, .. } => Some(format!(
+                "every member of pool {pool} that can run is like {}, so the review is not independent",
+                caller.from
+            )),
+            PoolLook::Ready { unlike: true, verified: true } => {
+                avoid = caller.hints();
+                None
+            }
+            PoolLook::Ready { unlike: true, verified: false } if caller.explicit => {
+                avoid = caller.hints();
+                Some(format!(
+                    "no member of pool {pool} that can run is known to be unlike {}, so the review may not be \
+                     independent",
+                    caller.from
+                ))
+            }
+            _ => None,
+        },
+        None => {
+            let side = Side {
+                family: spec["model"].as_str().and_then(model_family).map(String::from),
+                drivers: spec_drivers(&spec, caps.get()),
+                unready: None,
+            };
+            match likeness(&side, caller) {
+                Likeness::Same(why) => Some(format!(
+                    "the only reviewer, {}, has the {why}, so the review is not independent",
+                    spec_label(&spec)
+                )),
+                Likeness::Other if caller.explicit && (caller.families.is_empty() || side.family.is_none()) => {
+                    let shared: Vec<String> =
+                        caller.drivers.iter().filter(|d| side.drivers.contains(d)).cloned().collect();
+                    put_avoid(&mut avoid, "avoidDriver", "avoidDrivers", &shared, false);
+                    None
+                }
+                _ => None,
+            }
+        }
+    };
+    let o = entry.as_object_mut().expect("a model entry is an object");
+    for (k, v) in avoid.as_object().into_iter().flatten() {
+        o.insert(k.clone(), v.clone());
+    }
+    if let Some(w) = warning {
+        o.insert("warning".into(), json!(w));
+    }
 }
 
 fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {

@@ -154,9 +154,15 @@ keys carry it, beside the base slots:
   `gemini` and so on, read from the model id) differs from the worker's.
   Where a family cannot be read, it compares drivers instead. When every
   entry that can run shares the worker's family, it takes the first of
-  them and warns. A pool entry with no member that can run is skipped, and
-  a chosen pool passes `avoidFamily` and `avoidDriver` to `wf.pick`, so a
-  mixed pool skips members like the worker. Unset or `null`, it resolves to
+  them and warns. A lone reviewer, not a list, of the worker's family is
+  still taken, with a warning, and a lone pool passes `avoidFamily` and
+  `avoidDriver` to `wf.pick` like a pool in a list. A pool entry with no member that can run is
+  skipped, and a chosen pool passes `avoidFamily` and `avoidDriver` to
+  `wf.pick`, so a mixed pool skips members like the worker. A review of
+  work other threads built, on several families, passes the set to
+  `wf.slot("review", { avoidFamilies, avoidDrivers })` in place of the
+  caller's own family and driver; a chosen pool then passes the set on as
+  `avoidFamilies` and `avoidDrivers`. Unset or `null`, it resolves to
   `null`, and the review skill picks its own reviewer.
 - `profiles` maps a name to an overlay that sets one or more of `models`,
   `review` and `passes`. Names use letters, digits, `-`, `_` and `.`,
@@ -753,7 +759,8 @@ The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
 worker does it for its reviewer when `model reviewer` names one, passing
 `avoidDriver` so a mixed pool gives it another provider, or `avoidFamily`
-for a pool in a reviewer list so it gives another model family; see
+for a pool in a reviewer list so it gives another model family, or
+`avoidFamilies` and `avoidDrivers` when the review avoids a set; see
 [A pool on a model slot](https://github.com/OttoOps/inspan/blob/main/skills/inspan-workflow/slots.md#a-pool-on-a-model-slot).
 Pools are per T3 environment, since instance ids belong to one T3 server.
 

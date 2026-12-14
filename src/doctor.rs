@@ -374,7 +374,10 @@ fn chain_against_worker(models: &Value, caps: Option<&Value>, cfg: Option<&Confi
     let look = |name: &str, c: &Caller| match (cfg, sides(name)) {
         (None, _) => PoolLook::Unchecked,
         (Some(_), None) => PoolLook::Missing,
-        (Some(_), Some(s)) => PoolLook::Ready { unlike: s.iter().any(|side| !slots::is_like(side, c)) },
+        (Some(_), Some(s)) => PoolLook::Ready {
+            unlike: s.iter().any(|side| !slots::is_like(side, c)),
+            verified: s.iter().any(|side| slots::is_unlike(side, c)),
+        },
     };
     let caps = caps.map_or(Caps::Unchecked, |c| Caps::Got(c.clone()));
     let worker_pool = models["worker"]["spec"]["pool"].as_str().and_then(sides);
