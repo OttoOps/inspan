@@ -184,6 +184,23 @@ async function paintedRows(page: Page, only?: "focused"): Promise<Painted[]> {
   }, only);
 }
 
+async function initiativesRoom(page: Page) {
+  const read = () =>
+    pane(page, "initiatives").evaluate((root) => {
+      const body = root.querySelector<HTMLElement>(".pane-body")?.getBoundingClientRect();
+      const row = root.querySelector<HTMLElement>("[data-fit-row]:not([data-fit-row='head'])")?.getBoundingClientRect();
+      return { height: body ? Math.round(body.height) : 0, need: body && row ? Math.ceil(row.bottom - body.top) + 12 : 0 };
+    });
+  let last = await read();
+  for (let same = 0, tries = 0; same < 3 && tries < 30; tries += 1) {
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const now = await read();
+    same = now.height === last.height && now.need === last.need ? same + 1 : 0;
+    last = now;
+  }
+  return last;
+}
+
 async function initiativesCut(page: Page) {
   const rows = await paintedRows(page);
   return { cut: rows.some((r) => r.state === "whole") && rows.some((r) => r.state === "hidden"), partial: rows.filter((r) => r.state === "partial") };
@@ -204,24 +221,16 @@ test.describe("the Initiatives pane in Stacked Dispatch", () => {
   }
 
   test("keeps the first row whole when a short window leaves less than its first row", async ({ page }) => {
-    await openLive(page, 1280, 525, evidenceBoard(ASKS_BY_COUNT[0]));
+    await openLive(page, 1280, 480, evidenceBoard(ASKS_BY_COUNT[0]));
     await blur(page);
     await expect(pane(page, "initiatives").locator(".ini-inv-row")).toHaveCount(3);
-    const short = () =>
-      pane(page, "initiatives").evaluate((root) => {
-        const body = root.querySelector<HTMLElement>(".pane-body")?.getBoundingClientRect();
-        const row = root.querySelector<HTMLElement>("[data-fit-row]:not([data-fit-row='head'])")?.getBoundingClientRect();
-        return body && row ? { height: Math.round(body.height), need: Math.ceil(row.bottom - body.top) + 12 } : null;
-      });
-    const at = await short();
-    expect(at).not.toBeNull();
-    await page.setViewportSize({ width: 1280, height: 525 + (at?.need ?? 0) - 6 - (at?.height ?? 0) });
-    await expect
-      .poll(async () => {
-        const now = await short();
-        return !!now && now.height < now.need && now.height >= now.need - 12;
-      }, { message: "Initiatives leaves less than its first row and its bottom padding, but room for the row" })
-      .toBe(true);
+    let band = false;
+    for (let height = 480; height <= 660 && !band; height += 3) {
+      await page.setViewportSize({ width: 1280, height });
+      const room = await initiativesRoom(page);
+      band = room.height < room.need && room.height >= room.need - 12;
+    }
+    expect(band, "a window leaves Initiatives less than its first row and its bottom padding, but room for the row").toBe(true);
     await expect.poll(async () => (await paintedRows(page))[0]?.state).toBe("whole");
   });
 
