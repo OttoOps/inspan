@@ -177,8 +177,14 @@ async function paintedRows(page: Page, only?: "focused"): Promise<Painted[]> {
       const { top, bottom, left, right } = r.getBoundingClientRect();
       const x = (Math.max(left, view.left) + Math.min(right, view.right)) / 2;
       let shown = 0;
-      for (let y = Math.floor(top); y < Math.ceil(bottom); y += 1) if (r.contains(document.elementFromPoint(x, y + 0.5))) shown += 1;
-      const state = shown === 0 ? "hidden" : shown >= Math.ceil(bottom) - Math.floor(top) - 1 ? "whole" : "partial";
+      let hidden = 0;
+      for (let y = Math.floor(top) + 0.5; y < bottom; y += 1) {
+        if (y < top) continue;
+        const hit = y < view.top || y >= view.bottom ? null : document.elementFromPoint(x, y);
+        if (hit && r.contains(hit)) shown += 1;
+        else if (!hit || root.contains(hit)) hidden += 1;
+      }
+      const state = shown === 0 ? "hidden" : hidden <= 1 ? "whole" : "partial";
       return { text: (r.textContent ?? "").trim().slice(0, 40), state, top, bottom, shown };
     });
   }, only);
