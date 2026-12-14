@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { IDLE_MS, TOUCH_MS, useLiveEdge, usePaneHold } from "./liveEdge";
+import { HOLD_FREE, IDLE_MS, TOUCH_MS, useLiveEdge, usePaneHold } from "./liveEdge";
 
 function blurWindow() {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -125,16 +126,38 @@ describe("useLiveEdge", () => {
   });
 });
 
-function Pane({ busy = false, menu = false }: { busy?: boolean; menu?: boolean }) {
+function Pane({ busy = false, menu = false, strip = false, tip = false }: { busy?: boolean; menu?: boolean; strip?: boolean; tip?: boolean }) {
   const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(busy);
+  const free = { [HOLD_FREE]: "" };
   return (
     <>
       <p data-testid="held">{String(hold.held)}</p>
       <button type="button">Elsewhere</button>
-      <div data-testid="body" ref={hold.body.ref} onPointerEnter={hold.body.onPointerEnter} onPointerLeave={hold.body.onPointerLeave} onPointerDown={hold.body.onPointerDown}>
+      <div
+        data-testid="body"
+        ref={hold.body.ref}
+        onPointerEnter={hold.body.onPointerEnter}
+        onPointerLeave={hold.body.onPointerLeave}
+        onPointerDown={hold.body.onPointerDown}
+        onPointerOver={hold.body.onPointerOver}
+      >
         <button type="button">In the pane</button>
-        <ul ref={hold.list.ref} />
+        {tip ? createPortal(<span role="tooltip">Tip</span>, document.body) : null}
+        <p tabIndex={-1} {...free}>
+          All clear
+        </p>
+        <ul ref={hold.list.ref}>
+          <li tabIndex={-1} {...free}>
+            Gone
+          </li>
+          <li tabIndex={-1}>Card</li>
+        </ul>
       </div>
+      {strip ? (
+        <div data-testid="strip" ref={hold.also.ref} onPointerEnter={hold.also.onPointerEnter} onPointerLeave={hold.also.onPointerLeave} onPointerDown={hold.also.onPointerDown} onPointerOver={hold.also.onPointerOver}>
+          <button type="button">1 new</button>
+        </div>
+      ) : null}
       {menu ? (
         <div role="menu">
           <button type="button" role="menuitem">
@@ -270,6 +293,96 @@ describe("usePaneHold", () => {
     act(() => screen.getByRole("button", { name: "Elsewhere" }).focus());
     await wait(IDLE_MS);
     expect(held()).toBe("false");
+  });
+
+  it("does not hold for focus on a status line or a list row marked free, though it holds for the row beside it", async () => {
+    render(<Pane />);
+    act(() => screen.getByText("All clear").focus());
+    expect(held()).toBe("false");
+    act(() => screen.getByText("Card").focus());
+    expect(held()).toBe("true");
+    act(() => screen.getByText("Gone").focus());
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("holds for focus in the strip it was given", async () => {
+    render(<Pane strip />);
+    act(() => screen.getByRole("button", { name: "1 new" }).focus());
+    expect(held()).toBe("true");
+  });
+
+  it("lets go when the strip goes away under the pointer", async () => {
+    const view = render(<Pane strip />);
+    fireEvent.pointerEnter(screen.getByTestId("strip"), { pointerType: "mouse" });
+    expect(held()).toBe("true");
+    view.rerender(<Pane />);
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("lets go when the strip goes away while a toast covers the pointer", async () => {
+    const view = render(
+      <>
+        <Pane strip />
+        <div className="done-dock">
+          <p data-testid="toast">Done</p>
+        </div>
+      </>,
+    );
+    fireEvent.pointerEnter(screen.getByTestId("strip"), { pointerType: "mouse" });
+    fireEvent.pointerLeave(screen.getByTestId("strip"), { pointerType: "mouse", relatedTarget: screen.getByTestId("toast") });
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+    view.rerender(
+      <>
+        <Pane />
+        <div className="done-dock">
+          <p data-testid="toast">Done</p>
+        </div>
+      </>,
+    );
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("keeps holding for the pointer on the pane when the strip goes away", async () => {
+    const view = render(<Pane strip />);
+    fireEvent.pointerEnter(screen.getByTestId("strip"), { pointerType: "mouse" });
+    fireEvent.pointerLeave(screen.getByTestId("strip"), { pointerType: "mouse" });
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    view.rerender(<Pane />);
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+  });
+
+  it("lets go when the pointer turns up outside the pane though the pane never saw it leave", async () => {
+    render(<Pane strip />);
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    fireEvent.pointerOver(screen.getByRole("button", { name: "In the pane" }), { pointerType: "mouse" });
+    fireEvent.pointerOver(screen.getByRole("button", { name: "1 new" }), { pointerType: "mouse" });
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
+    fireEvent.pointerOver(screen.getByRole("button", { name: "Elsewhere" }), { pointerType: "mouse" });
+    await wait(IDLE_MS);
+    expect(held()).toBe("false");
+  });
+
+  it("keeps holding while the pointer is over the pane's own tooltip, a popup or a done toast", async () => {
+    render(
+      <>
+        <Pane tip menu />
+        <div className="done-dock">
+          <p data-testid="toast">Done</p>
+        </div>
+      </>,
+    );
+    fireEvent.pointerEnter(screen.getByTestId("body"), { pointerType: "mouse" });
+    fireEvent.pointerOver(screen.getByRole("tooltip"), { pointerType: "mouse" });
+    fireEvent.pointerOver(screen.getByRole("menuitem"), { pointerType: "mouse" });
+    fireEvent.pointerOver(screen.getByTestId("toast"), { pointerType: "mouse" });
+    await wait(IDLE_MS * 3);
+    expect(held()).toBe("true");
   });
 
   it("does not hold for a popup when focus did not come from the pane", async () => {
