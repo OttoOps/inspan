@@ -1031,9 +1031,8 @@ and age still update in place. A new pull request waits behind a "Show N new"
 button beside the Active, Merged and All buttons, and selecting it shows the
 new pull requests, opens the group of the first, and moves focus to it. A
 pull request that merges, closes or leaves the list keeps a line of the same
-height in its place for a few seconds, such as `PR #95 merged`, or until the
-hold ends when every pull request the list showed has left. One that comes
-back after its line is gone waits behind "Show N new" too. When a live update
+height in its place until the hold ends, such as `PR #95 merged`, and one that
+comes back meanwhile waits behind "Show N new" too. When a live update
 removes the row that has focus, a line takes its place, focus moves to that
 group's header, and the list stays held.
 

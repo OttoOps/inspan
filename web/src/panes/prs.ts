@@ -193,7 +193,7 @@ function looseTicket(p: LoosePr, tickets: readonly Ticket[]): Ticket {
 
 const RANK: Record<StationKind, number> = { gate: 0, blocked: 1, ready: 2, review: 3, running: 4, paused: 5, remaining: 6, merged: 7, done: 8 };
 
-function prIdentity(url: string): string {
+export function prIdentity(url: string): string {
   const m = /^https?:\/\/(?:www\.)?([^\s/]+)\/([^\s?#]+?)\/(?:-\/)?(pull|merge_requests)\/(\d+)(?:[/?#]|$)/i.exec(url.trim());
   return (m ? `pr:${m[1]}/${m[2]}/${m[3]}/${m[4]}` : `pr:${url}`).toLowerCase();
 }

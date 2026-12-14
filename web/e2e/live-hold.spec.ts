@@ -102,6 +102,20 @@ test.describe("PRs in progress holds while in use", () => {
     await expect(prs.locator(`.pr-row[data-key="${key(12)}"]`)).toBeFocused();
   });
 
+  test("keeps the hold when the pointer moves from the filter buttons onto a row", async ({ page }) => {
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const prs = pane(page, "prs");
+    await prs.getByRole("button", { name: /^Merged,/ }).hover();
+    await prs.locator(`.pr-row[data-key="${key(11)}"] .pr-age`).hover();
+    await page.waitForTimeout(1500);
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10), withPr(12, 1)] });
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toBeVisible();
+    expect(await order(prs)).toEqual([key(10), key(11)]);
+  });
+
   test("a stand-in line keeps the height of the row it replaces", async ({ page }) => {
     const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
     const emit = await liveStream(page, first);

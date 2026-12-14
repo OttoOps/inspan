@@ -390,15 +390,16 @@ describe("PRs in progress pane", () => {
       expect(document.activeElement).toBe(group("repo:acme/gizmo").querySelector(".pr-row"));
     });
 
-    it("expires each stand-in line on its own deadline", async () => {
+    it("keeps stand-in lines until the hold ends", async () => {
       const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
       fireEvent.pointerEnter(list());
       await emit(boardState({ rev: 2, tree: ledger(pr(96), pr(97)) }));
       await act(() => vi.advanceTimersByTimeAsync(1000));
       await emit(boardState({ rev: 3, tree: ledger(pr(97)) }));
-      await act(() => vi.advanceTimersByTimeAsync(3000));
-      expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/)]);
-      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await act(() => vi.advanceTimersByTimeAsync(10000));
+      expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/), expect.stringMatching(/#95 left PRs in progress$/)]);
+      fireEvent.pointerLeave(list());
+      await idle();
       expect(lines()).toEqual([url(97)]);
     });
 
@@ -411,14 +412,21 @@ describe("PRs in progress pane", () => {
       expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
     });
 
-    it("holds a pull request that comes back after its stand-in line expired", async () => {
+    it("holds a pull request that comes back while held behind Show N new", async () => {
       const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
       fireEvent.pointerEnter(list());
       await emit(boardState({ rev: 2, tree: ledger(pr(95), pr(96, { state: "closed", verdict: "closed" }), pr(97)) }));
-      await act(() => vi.advanceTimersByTimeAsync(4000));
       await emit(boardState({ rev: 3, tree: ledger(pr(95), pr(96), pr(97)) }));
-      expect(rowKeys(list())).toEqual([url(97), url(95)]);
+      expect(lines()).toEqual([url(97), expect.stringMatching(/#96 closed$/), url(95)]);
       expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
+    });
+
+    it("matches a held pull request by its identity when its URL spelling changes", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(95), pr(96, { url: "https://GitHub.com/acme/widgets/pull/96/" })) }));
+      expect(lines()).toEqual(["pr:https://GitHub.com/acme/widgets/pull/96/", url(95)]);
+      expect(newButton()).toBeNull();
     });
 
     it("keeps a stand-in line for a pull request that leaves or merges while held", async () => {
@@ -426,8 +434,6 @@ describe("PRs in progress pane", () => {
       fireEvent.pointerEnter(list());
       await emit(boardState({ rev: 2, tree: ledger(pr(95, { state: "merged", verdict: "merged" }), pr(97)) }));
       expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/), expect.stringMatching(/#95 merged$/)]);
-      await act(() => vi.advanceTimersByTimeAsync(4000));
-      expect(lines()).toEqual([url(97)]);
     });
   });
 
