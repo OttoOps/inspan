@@ -142,8 +142,9 @@ you 2 · Initiatives 6 · Issues 10 · PRs 6`, so each pane is one tap away.
 
 ## Layout tests
 
-All tests ran on `main` at v0.86.2, with Chromium headless shell and
-Playwright's Desktop Chrome and Pixel 7 profiles, on 2026-12-14.
+All tests ran on `main` at v0.86.2 with this page's spec and fixture added,
+with Chromium headless shell and Playwright's Desktop Chrome and Pixel 7
+profiles, on 2026-12-14.
 
 ### The epic's integrated checks
 
@@ -162,7 +163,9 @@ Playwright's Desktop Chrome and Pixel 7 profiles, on 2026-12-14.
 | Two representative desktop asks show both targets and their options without hover or a scroll inside a tile | `evidence.spec.ts`, with the prototype's two asks at 1280 by 800, 1440 by 900 and 1920 by 1080: each decision line reads exactly as expected, each answer is a visible, enabled button whose label reads whole and exactly, no `+N` chip shows, and nothing in a tile scrolls. `needs.spec.ts`: each tile's exact target in full | Passed |
 | Contrast, reduced motion, custom themes and text labels | `hierarchy.spec.ts` in dark, light and a custom theme at each size, with reduced motion and with text labels on. `parity.spec.ts`: every view at AA contrast | Passed |
 
-The whole browser suite, RESULT-SUITE.
+The whole browser suite, 1164 tests over both profiles: 782 passed, none failed,
+and 382 skipped by the specs' own conditions, such as a test that runs on one
+profile only or a capture that needs `EVIDENCE_SHOTS`.
 
 ### Measurements
 
