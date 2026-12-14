@@ -236,9 +236,8 @@ export function PrsInProgress() {
 
   const shape = `${mode}|${view?.filter.sig ?? ""}`;
   const at = Date.now();
-  const focusLeft = !!v && !!spot.current?.key && !v.shown.some((r) => r.key === spot.current?.key);
   const was = frame.current?.shape === shape ? frame.current.groups : null;
-  const still = !!v && !!was && !edge.live && !focusLeft;
+  const still = !!v && !!was && !edge.live;
   let groups: HeldGroup[] = [];
   let held: string[] = [];
   if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, at));
@@ -250,7 +249,7 @@ export function PrsInProgress() {
     }
   }
   if (!was) wasOpen.current.clear();
-  const wake = Math.min(...[...gone.current.values()].map((g) => g.until));
+  const wake = Math.min(...[...gone.current.values()].flatMap((g) => (g.until > at ? [g.until] : [])));
   useDeadline(wake, bump);
 
   useLayoutEffect(() => {
@@ -310,14 +309,16 @@ export function PrsInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const isOpen = (g: PrGroup) => {
+  const settled = (g: PrGroup) => {
     const o = folds.get(foldKey(g));
-    if (o && o.att === g.attention) return o.open;
-    return (still ? wasOpen.current.get(g.id) : undefined) ?? (mode !== "active" || !g.quiet || filter.on);
+    return o && o.att === g.attention ? o.open : mode !== "active" || !g.quiet || filter.on;
   };
+  const isOpen = (g: PrGroup) => (still ? wasOpen.current.get(g.id) : undefined) ?? settled(g);
   wasOpen.current = new Map(groups.map((g) => [g.id, isOpen(g)]));
   const showHeld = () => {
     land.current = held[0] ?? null;
+    const to = v.groups.find((g) => g.rows.some((r) => r.key === land.current));
+    if (to && !settled(to)) setFolds(new Map(folds).set(foldKey(to), { open: true, att: to.attention }));
     frame.current = null;
     edge.toTop();
     setSaid(`Showing ${held.length} new in PRs in progress.`);
@@ -325,6 +326,7 @@ export function PrsInProgress() {
   };
   const toggle = (g: PrGroup) => {
     const was = isOpen(g);
+    wasOpen.current.set(g.id, !was);
     setFolds(new Map(folds).set(foldKey(g), { open: !was, att: g.attention }));
     setSaid(`${g.name} ${was ? "collapsed" : "expanded"}.`);
   };
@@ -384,10 +386,10 @@ export function PrsInProgress() {
           slot,
         )
       ) : (
-        <>
+        <div className="pr-ctl">
           {fresh}
           {seg}
-        </>
+        </div>
       )}
       {groups.length ? (
         <div ref={edge.ref} className="pr-list" role="list" aria-label="Pull requests" {...edge.props}>

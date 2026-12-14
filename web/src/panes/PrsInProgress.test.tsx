@@ -348,6 +348,51 @@ describe("PRs in progress pane", () => {
       expect(newButton()).toBeNull();
     });
 
+    it("keeps the hold under the pointer when the focused row leaves, and moves focus to its group header", async () => {
+      const { emit } = await mount({ tree: ledger(pr(96), pr(95)) });
+      act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(96), pr(97)) }));
+      expect(rowKeys(list())).toEqual([url(96)]);
+      expect(head("repo:acme/ledger")).toHaveFocus();
+      expect(newButton()).toHaveAccessibleName("Show 1 new in PRs in progress");
+    });
+
+    it("keeps a group open while held even when a saved fold matches again", async () => {
+      const { user, emit } = await mount({ tree: ledger(pr(96), pr(95)) });
+      await user.click(head("repo:acme/ledger"));
+      expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "false");
+      act(() => head("repo:acme/ledger").blur());
+      fireEvent.pointerLeave(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(96, { verdict: "failing" }), pr(95)) }));
+      expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+      act(() => screen.getByRole("button", { name: /^Inspect PR acme\/widgets#95/ }).focus());
+      await emit(boardState({ rev: 3, tree: ledger(pr(96), pr(95)) }));
+      expect(head("repo:acme/ledger")).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it("opens a folded group to show the first held pull request", async () => {
+      const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90" }) });
+      const { emit } = await mount({ tree: ledger(pr(96), pr(95)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [...ledger(pr(96), pr(95)), gizmo] }));
+      fireEvent.click(newButton()!);
+      expect(head("repo:acme/gizmo")).toHaveAttribute("aria-expanded", "true");
+      expect(document.activeElement).toBe(group("repo:acme/gizmo").querySelector(".pr-row"));
+    });
+
+    it("expires each stand-in line on its own deadline", async () => {
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: ledger(pr(96), pr(97)) }));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      await emit(boardState({ rev: 3, tree: ledger(pr(97)) }));
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(lines()).toEqual([url(97), expect.stringMatching(/#96 left PRs in progress$/)]);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(lines()).toEqual([url(97)]);
+    });
+
     it("keeps a stand-in line for a pull request that leaves or merges while held", async () => {
       const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
       fireEvent.pointerEnter(list());

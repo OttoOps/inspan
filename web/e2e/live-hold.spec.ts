@@ -90,6 +90,23 @@ test.describe("PRs in progress holds while in use", () => {
     expect(await order(prs)).toEqual([key(11), key(12), key(10)]);
   });
 
+  test("keeps a held row in place when Show N new appears in a narrow window", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await page.getByRole("tab", { name: /^PRs/ }).click();
+    const prs = pane(page, "prs");
+    const row = prs.locator(`.pr-row[data-key="${key(11)}"]`);
+    await row.locator(".pr-age").hover();
+    const before = await row.boundingBox();
+    await emit({ ...first, rev: 2, tree: [withPr(10, 5), withPr(11, 10), withPr(12, 1)] });
+    await expect(prs.getByRole("button", { name: "Show 1 new in PRs in progress" })).toBeVisible();
+    await frames(page);
+    expect((await row.boundingBox())?.y).toBe(before?.y);
+  });
+
   test("holds while a row has focus, then shows the new pull request once focus leaves", async ({ page }) => {
     const first = { ...boardState(), tree: [withPr(10, 5), withPr(11, 10)] };
     const emit = await liveStream(page, first);
