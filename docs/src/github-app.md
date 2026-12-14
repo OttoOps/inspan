@@ -794,12 +794,12 @@ account the App is installed on:
       bypass=$(gh api --hostname github.com "repos/$repo/rulesets/$id" \
         --jq .current_user_can_bypass) || exit 1
       if [ "$bypass" = never ]; then held=yes; fi
-    done 4<<<"$ids"
+    done 4<<<"$ids" || exit 1
     if [ "$held" = no ]; then
       exceptions=$((exceptions + 1))
       echo "$repo: no pull request rule the App cannot bypass on $branch"
     fi
-  done 3<<<"$repos"
+  done 3<<<"$repos" || exit 1
   echo "$checked repositories checked, $exceptions exceptions"
   [ "$exceptions" -eq 0 ]
 )
