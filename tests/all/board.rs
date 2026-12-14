@@ -8174,6 +8174,118 @@ async fn launch_ticket_and_dispatch_resolve_and_carry_a_work_profile() {
     assert!(err_text(&out).contains("no profile \"gone\""), "{}", out.text);
 }
 
+#[tokio::test]
+async fn launch_ticket_takes_the_first_runnable_entry_of_a_ticket_list() {
+    use inspan::fake::provider;
+
+    let s = start(H::new()).await;
+    let repo = s.h.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    s.h.fake.set_projects(vec![project("p-widgets", &repo.to_string_lossy())]);
+    s.h.remotes.set(&repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    let mut low_only = provider("claude-lo", "claudeAgent", &["claude-lo-1"]);
+    low_only["models"][0]["options"][0]["values"] = json!(["low"]);
+    s.h.fake
+        .set_providers(vec![provider("claude-2", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]), low_only]);
+    write_workflow_config(
+        &s.h,
+        json!({"models": {"ticket": [{"model": "claude-gone-1"}, {"model": "claude-haiku-5-5", "effort": "low"}]},
+               "profiles": {"lowfirst": {"models": {"ticket": [{"model": "claude-lo-1", "effort": "low"},
+                                                                {"model": "claude-haiku-5-5", "effort": "low"}]}},
+                            "bykind": {"models": {"ticket": [{"provider": "claudeAgent", "model": "claude-haiku-5-5"},
+                                                              {"model": "claude-opus-5-5"}]}},
+                            "dead": {"models": {"ticket": [{"model": "claude-gone-1"}, {"pool": "nowhere"}]}}}}),
+    );
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1' })").await);
+    assert_eq!((res["model"].as_str(), res["effort"].as_str()), (Some("claude-haiku-5-5"), Some("low")), "{res}");
+    assert_eq!(s.h.fake.launched()[0]["modelSelection"]["instanceId"], "claude-2");
+
+    let out = s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#2', profile: 'dead' })").await;
+    let text = err_text(&out);
+    assert!(
+        text.contains("models.ticket (profile dead): no ticket candidate can run: [0] claude-gone-1: T3 offers no"),
+        "{}",
+        out.text
+    );
+    assert!(text.contains("[1] pool nowhere: pool nowhere is not in inspan's config"), "{}", out.text);
+    assert_eq!(s.h.fake.launched().len(), 1, "a list with no runnable entry launches nothing");
+
+    let res = result(
+        &s.h.exec(
+            "async () => wf.launchTicket({ issue: 'acme/widgets#3', profile: 'dead', model: 'claude-opus-5-5' })",
+        )
+        .await,
+    );
+    assert_eq!(res["model"], "claude-opus-5-5", "an explicit model needs no list entry: {res}");
+
+    let res = result(
+        &s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#4', profile: 'lowfirst', effort: 'high' })")
+            .await,
+    );
+    assert_eq!(
+        (res["model"].as_str(), res["effort"].as_str()),
+        (Some("claude-haiku-5-5"), Some("high")),
+        "an effort override is judged on each entry: {res}"
+    );
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#5', profile: 'bykind' })").await);
+    assert_eq!(
+        (res["model"].as_str(), res["instanceId"].as_str()),
+        (Some("claude-opus-5-5"), Some("claude-2")),
+        "an entry pinned to an instance T3 lacks falls through, never onto a sibling of its driver: {res}"
+    );
+}
+
+#[tokio::test]
+async fn a_ticket_list_skips_a_mixed_pool_for_an_effort_and_searches_a_pinned_instance() {
+    use inspan::fake::provider;
+
+    let cfg = Config::from_value(json!({
+        "pools": {"frontier": {"mixed": true, "members": [{"instanceId": "codex-a", "model": "gpt-6.2-sol", "effort": "xhigh"}]}}
+    }))
+    .unwrap();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let repo = s.h.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    s.h.fake.set_projects(vec![project("p-widgets", &repo.to_string_lossy())]);
+    s.h.remotes.set(&repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5", "claude-haiku-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-haiku-5-5", "claude-opus-5-5"]),
+        codex_provider("codex-a", &["gpt-6.2-sol"]),
+    ]);
+    s.h.fake.set_short_list(1);
+    write_workflow_config(
+        &s.h,
+        json!({"models": {"ticket": [{"pool": "frontier"}, {"model": "claude-opus-5-5", "effort": "low"}]},
+               "profiles": {"allmixed": {"models": {"ticket": [{"pool": "frontier"}]}},
+                            "pinned": {"models": {"ticket": [{"provider": "claudeAgent", "model": "claude-haiku-5-5"}]}}}}),
+    );
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1', effort: 'high' })").await);
+    assert_eq!(
+        (res["model"].as_str(), res["effort"].as_str()),
+        (Some("claude-opus-5-5"), Some("high")),
+        "a mixed pool cannot take an effort, so the next entry does: {res}"
+    );
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#2', profile: 'pinned' })").await);
+    assert_eq!(
+        (res["model"].as_str(), res["instanceId"].as_str()),
+        (Some("claude-haiku-5-5"), Some("claudeAgent")),
+        "a pinned instance is searched for its model, not judged by a sibling's short list: {res}"
+    );
+
+    let out =
+        s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#3', profile: 'allmixed', effort: 'high' })").await;
+    assert!(
+        err_text(&out).contains("[0] pool frontier: pool frontier is a mixed pool, which takes no effort high"),
+        "{}",
+        out.text
+    );
+}
+
 const BOOTLOG: &str = "**ACTION NEEDED:** decide the bootlog check: reply \"a\" to keep it or \"b\" to drop it, \
 here: https://github.com/acme/widgets/pull/7";
 const QUESTION: &str = "What's the purpose of the bootlog check?";
@@ -9149,4 +9261,63 @@ async fn ready_at_is_checked_before_anything_is_sent_and_rounds_up_to_a_second()
     let ok = "é".repeat(500);
     let r = h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE, "readyAt": at(60), "readyWhen": ok})).await;
     assert_eq!(r["readyWhen"].as_str().map(|w| w.chars().count()), Some(500));
+}
+
+#[tokio::test]
+async fn a_ticket_list_checks_a_pool_at_the_launch_effort() {
+    use inspan::fake::provider;
+
+    let cfg = Config::from_value(json!({
+        "pools": {"lo": {"driver": "claudeAgent", "model": "claude-lo-1", "effort": "low", "members": [{"instanceId": "claude-lo"}]}}
+    }))
+    .unwrap();
+    let s = start(H::build(Vec::new(), cfg)).await;
+    let repo = s.h.dir.path().join("widgets");
+    std::fs::create_dir_all(&repo).unwrap();
+    s.h.fake.set_projects(vec![project("p-widgets", &repo.to_string_lossy())]);
+    s.h.remotes.set(&repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    let mut low_only = provider("claude-lo", "claudeAgent", &["claude-lo-1"]);
+    low_only["models"][0]["options"][0]["values"] = json!(["low"]);
+    s.h.fake.set_providers(vec![provider("claude-2", "claudeAgent", &["claude-opus-5-5"]), low_only]);
+    write_workflow_config(
+        &s.h,
+        json!({"models": {"ticket": [{"pool": "lo"}, {"model": "claude-opus-5-5", "effort": "low"}]},
+               "profiles": {"onlylo": {"models": {"ticket": [{"pool": "lo"}]}}}}),
+    );
+
+    let res = result(&s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#1', effort: 'high' })").await);
+    assert_eq!(
+        (res["model"].as_str(), res["effort"].as_str()),
+        (Some("claude-opus-5-5"), Some("high")),
+        "a pool whose model has no effort high gives way to the next entry: {res}"
+    );
+
+    let out =
+        s.h.exec("async () => wf.launchTicket({ issue: 'acme/widgets#2', profile: 'onlylo', effort: 'high' })").await;
+    assert!(
+        err_text(&out)
+            .contains("[0] pool lo: pool lo launches its model at effort \"high\": effort high is not offered"),
+        "{}",
+        out.text
+    );
+}
+
+#[tokio::test]
+async fn the_worker_preview_shows_the_entry_a_worker_launches_on() {
+    let s = start(H::new()).await;
+    s.h.fake.set_providers(vec![
+        inspan::fake::provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+        codex_provider("codex-a", &["gpt-6.2-sol"]),
+    ]);
+    write_workflow_config(
+        &s.h,
+        json!({"models": {"worker": [{"provider": "codex", "model": "gpt-6.2-sol", "effort": "high"},
+                                     {"model": "claude-opus-5-5", "effort": "high"}]}}),
+    );
+    let docs = s.h.dir.path().join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let slot = result(&s.h.exec(&format!("async () => (await wf.slot('models', {{ repo: {docs:?} }})).worker")).await);
+    assert_eq!(slot["chosen"], 0, "{slot}");
+    let body = s.get("/api/models").await;
+    assert_eq!(body["worker"]["model"], "gpt-6.2-sol", "{body}");
 }

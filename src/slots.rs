@@ -1122,11 +1122,9 @@ fn models_problems(w: &str, m: &Value, overlay: bool, problems: &mut Vec<Option<
         }
         match spec {
             Value::Null if overlay || reviewer => {}
-            Value::Array(_) if !reviewer => {
-                problems.push(Some(format!("{w}: only models.{REVIEWER_ROLE} takes a list; give one model or pool")))
-            }
             Value::Array(chain) if chain.is_empty() => {
-                problems.push(Some(format!("{w}: list at least one model or pool, or use null for none")))
+                let none = if overlay || reviewer { ", or use null for none" } else { "" };
+                problems.push(Some(format!("{w}: list at least one model or pool{none}")))
             }
             Value::Array(chain) => {
                 for (i, entry) in chain.iter().enumerate() {
@@ -2218,9 +2216,16 @@ fn merge_model_spec(prev: Option<&Map<String, Value>>, spec: &Map<String, Value>
 }
 
 fn layer_spec(prev: &Value, next: &Value) -> Value {
-    match next {
-        Value::Object(spec) => Value::Object(merge_model_spec(prev.as_object(), spec)),
-        other => other.clone(),
+    match (prev, next) {
+        (Value::Array(chain), Value::Object(spec)) if !spec.contains_key("model") && !spec.contains_key("pool") => {
+            let entry = |e: &Value| match e.as_object() {
+                Some(o) if o.contains_key("model") => Value::Object(merge_model_spec(Some(o), spec)),
+                _ => e.clone(),
+            };
+            Value::Array(chain.iter().map(entry).collect())
+        }
+        (_, Value::Object(spec)) => Value::Object(merge_model_spec(prev.as_object(), spec)),
+        _ => next.clone(),
     }
 }
 
@@ -2387,7 +2392,7 @@ fn merged(l: &Layers) -> Eff {
         if let Some(m) = cfg.get("models").and_then(Value::as_object) {
             for (role, spec) in m {
                 let Some(slot) = eff.models.get_mut(role) else { continue };
-                let takes = spec.is_object() || (role == REVIEWER_ROLE && (spec.is_array() || spec.is_null()));
+                let takes = spec.is_object() || spec.is_array() || (role == REVIEWER_ROLE && spec.is_null());
                 if takes {
                     *slot = (layer_spec(&slot.0, spec), src.into());
                 }
@@ -2777,24 +2782,13 @@ impl Resolved {
             chain.iter().filter(|s| s.contains_key("model")).cloned().map(Some).collect()
         };
         let mut out = Vec::new();
-        for m in &self.models {
-            if let Some(chain) = &m.chain {
-                out.extend(named(chain));
-            } else if m.spec.is_some() || m.role != REVIEWER_ROLE {
-                out.push(m.spec.clone());
-            }
-        }
-        for p in &self.profiles {
-            for (role, spec) in p["models"].as_object().into_iter().flatten() {
-                match spec {
-                    Value::Object(s) if s.contains_key("model") => out.push(Some(s.clone())),
-                    Value::Array(chain) => {
-                        let chain: Vec<Map<String, Value>> =
-                            chain.iter().filter_map(Value::as_object).cloned().collect();
-                        out.extend(named(&chain));
-                    }
-                    Value::Null if role != REVIEWER_ROLE => out.push(None),
-                    _ => {}
+        let views = self.profiles.iter().filter_map(|p| p["name"].as_str()).filter_map(|n| self.with_profile(n));
+        for view in std::iter::once(self.clone()).chain(views) {
+            for m in &view.models {
+                if let Some(chain) = &m.chain {
+                    out.extend(named(chain));
+                } else if m.spec.is_some() || m.role != REVIEWER_ROLE {
+                    out.push(m.spec.clone());
                 }
             }
         }
@@ -2802,18 +2796,7 @@ impl Resolved {
     }
 
     pub fn model_searches(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for spec in self.checked_specs() {
-            let search = match &spec {
-                None => Some(DEFAULT_MODEL.to_string()),
-                Some(s) if s.contains_key("pool") => None,
-                Some(s) => s.get("model").and_then(Value::as_str).map(String::from),
-            };
-            if let Some(s) = search.filter(|s| !out.contains(s)) {
-                out.push(s);
-            }
-        }
-        out
+        model_searches(&self.checked_specs())
     }
 
     pub fn find_profile(&self, name: &str) -> Option<&Value> {
@@ -3050,7 +3033,7 @@ impl Caps {
         }
     }
 
-    fn why(&self) -> String {
+    pub(crate) fn why(&self) -> String {
         match self {
             Caps::Failed(e) => format!("T3 unreachable ({e})"),
             _ => "T3 not checked".into(),
@@ -3199,6 +3182,21 @@ pub fn check_default_model(caps: &Value) -> Option<String> {
             "effort {DEFAULT_EFFORT} is not offered for {DEFAULT_MODEL} on {DEFAULT_PROVIDER} (no effort options)"
         )),
     }
+}
+
+pub fn model_searches(specs: &[Option<Map<String, Value>>]) -> Vec<String> {
+    let mut out = Vec::new();
+    for spec in specs {
+        let search = match spec {
+            None => Some(DEFAULT_MODEL.to_string()),
+            Some(s) if s.contains_key("pool") => None,
+            Some(s) => s.get("model").and_then(Value::as_str).map(String::from),
+        };
+        if let Some(s) = search.filter(|s| !out.contains(s)) {
+            out.push(s);
+        }
+    }
+    out
 }
 
 pub fn model_needs_search(spec: &Map<String, Value>, caps: &Value) -> bool {
@@ -3464,6 +3462,7 @@ const CHOICE_KEYS: &[&str] = &[
 
 pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str, &Caller) -> PoolLook) {
     let Some(mut chain) = entry["chain"].as_array().cloned() else { return };
+    let role = entry["slot"].as_str().and_then(|s| s.strip_prefix("model.")).unwrap_or(REVIEWER_ROLE).to_string();
     if let Some(o) = entry.as_object_mut() {
         o.retain(|k, _| !CHOICE_KEYS.contains(&k.as_str()));
     }
@@ -3580,9 +3579,10 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
             o.insert("reason".into(), json!(reason));
         }
         None => {
-            o.insert("spec".into(), chain.first().map_or(Value::Null, |c| c["spec"].clone()));
+            let first = chain.first().filter(|_| role == REVIEWER_ROLE);
+            o.insert("spec".into(), first.map_or(Value::Null, |c| c["spec"].clone()));
             o.insert("chosen".into(), Value::Null);
-            o.insert("problem".into(), json!(format!("no reviewer candidate can run: {}", skipped_text.join("; "))));
+            o.insert("problem".into(), json!(format!("no {role} candidate can run: {}", skipped_text.join("; "))));
             o.insert("reason".into(), json!(format!("skipped {}", skipped_text.join("; "))));
         }
     }
@@ -3680,7 +3680,7 @@ pub fn judge_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &d
     }
 }
 
-fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
+pub fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
     if let Some(chain) = &m.chain {
         return chain_entry(m, chain, caps);
     }
@@ -4160,7 +4160,7 @@ impl Snapshot {
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:5\n");
+        h.update(b"|slots-schema:6\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");

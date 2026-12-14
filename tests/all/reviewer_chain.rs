@@ -331,14 +331,10 @@ async fn a_later_layer_or_profile_can_set_or_clear_the_chain() {
 }
 
 #[test]
-fn validation_takes_a_list_only_for_the_reviewer() {
+fn validation_checks_each_list_entry() {
     let problems = |models: Value| slots::validate_slots(json!({"models": models}).as_object().unwrap(), "w.json");
     assert!(problems(json!({"reviewer": [{"model": SOL}, {"pool": "p"}]})).is_empty());
     assert!(problems(json!({"reviewer": null})).is_empty());
-    assert_eq!(
-        problems(json!({"worker": [{"model": SOL}]})),
-        ["w.json.models.worker: only models.reviewer takes a list; give one model or pool"]
-    );
     assert_eq!(
         problems(json!({"reviewer": []})),
         ["w.json.models.reviewer: list at least one model or pool, or use null for none"]
