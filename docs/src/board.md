@@ -1022,6 +1022,17 @@ whose card resolves folds only after you leave the list. When a live update
 removes the row that has focus, focus moves to that group's header, and the
 held changes, new tickets included, land at once.
 
+PRs in progress holds the same way. While the pointer or focus is in its
+list, or the top of the list is scrolled out of view, a live update keeps its
+groups, and the pull requests in each, in their order, and each group open or
+folded as it was. A row's pill, decision link and age still update in place.
+A new pull request waits behind a "Show N new" button beside the Active,
+Merged and All buttons, and selecting it shows the new pull requests and
+moves focus to the first. A pull request that merges, closes or leaves the
+list keeps a line in its place for a few seconds, such as `PR #95 merged`.
+When a live update removes the row that has focus, focus moves to that
+group's header, and the held changes land at once.
+
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
 the view tabs picks Needs you, Initiatives, Issues or PRs, each with its
