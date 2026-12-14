@@ -324,12 +324,16 @@ describe("PRs in progress pane", () => {
     });
 
     it("keeps group order while held", async () => {
-      const gizmo = (verdict: string) => ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90", verdict }) });
-      const { emit } = await mount({ tree: [...ledger(pr(95)), gizmo("review")] });
-      const before = groupIds();
+      const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90" }) });
+      const tree = [...ledger(pr(95), pr(96)), gizmo];
+      const { emit } = await mount({ tree });
+      expect(groupIds()).toEqual(["repo:acme/gizmo", "repo:acme/ledger"]);
+      const blocker = card({ kind: "blocker", label: "ledger#40", ticket: "th-40", text: "CI is red" });
       fireEvent.pointerEnter(list());
-      await emit(boardState({ rev: 2, tree: [...ledger(pr(95)), gizmo("failing")] }));
-      expect(groupIds()).toEqual(before);
+      await emit(boardState({ rev: 2, tree, cards: [blocker] }));
+      expect(groupIds()).toEqual(["repo:acme/gizmo", "repo:acme/ledger"]);
+      fireEvent.pointerLeave(list());
+      expect(groupIds()).toEqual(["repo:acme/ledger", "repo:acme/gizmo"]);
     });
 
     it("shows held pull requests from N new and focuses the first", async () => {
