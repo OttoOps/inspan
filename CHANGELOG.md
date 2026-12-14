@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.86.2](https://github.com/OttoOps/inspan/compare/v0.86.1...v0.86.2) - 2026-12-14
+
+### Fixed
+
+- *(web)* restore card-sized Needs you tiles
+- *(web)* pin Up next inside a short Needs pane
+
+### Other
+
+- hide foreign repo names, read-only bypass read
+- check the owner and read-only token in audit
+- tighten the ruleset audit wording
+- fail the audit when a loop cannot read
+- exit the audit on every failed read
+- isolate gh config in the ruleset audit
+- harden the ruleset audit snippet
+- audit every repo the App can push to
+
 ## [0.86.1](https://github.com/OttoOps/inspan/compare/v0.86.0...v0.86.1) - 2026-12-13
 
 ### Fixed
