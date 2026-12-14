@@ -1897,3 +1897,118 @@ fn the_cli_names_the_user_repo_override_and_doctor_checks_it_by_path() {
         "{problems:?}"
     );
 }
+
+#[tokio::test]
+async fn wf_skill_resolves_an_installed_skill_by_name() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    let path = skill(&claude.join("skills"), "domain-notes", false);
+    let v = s.call(r#"async () => wf.skill({ name: "domain-notes" })"#, own(&claude)).await;
+    assert_eq!((v["status"].as_str(), v["name"].as_str()), (Some("ok"), Some("domain-notes")));
+    assert_eq!((v["path"].as_str(), v["where"].as_str()), (path.to_str(), Some("~/.claude/skills")));
+    assert_eq!((v["invoke"].as_str(), v["how"].as_str()), (Some("skill"), Some("Skill tool")));
+    assert_eq!(v["warnings"], json!([]));
+    assert!(v.get("others").is_none(), "{v}");
+}
+
+#[tokio::test]
+async fn wf_skill_finds_a_repo_local_skill_in_the_project_or_a_named_worktree() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    let local = skill(&s.repo.join(".claude/skills"), "widgets-schema", false);
+    let v = s.call(r#"async () => wf.skill({ name: "widgets-schema" })"#, own(&claude)).await;
+    assert_eq!((v["status"].as_str(), v["where"].as_str()), (Some("ok"), Some("project .claude/skills")));
+    assert_eq!(v["path"].as_str(), local.to_str());
+
+    let tree = s.h.dir.path().join("worktree");
+    let wt = skill(&tree.join(".claude/skills"), "widgets-schema", false);
+    let code = format!("async () => wf.skill({{ name: \"widgets-schema\", repo: {:?} }})", tree.to_string_lossy());
+    let v = s.call(&code, own(&claude)).await;
+    assert_eq!(
+        (v["status"].as_str(), v["path"].as_str()),
+        (Some("ok"), wt.to_str()),
+        "repo overrides the project root"
+    );
+}
+
+#[tokio::test]
+async fn wf_skill_resolves_a_namespaced_plugin_skill() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    install_plugin(&claude, "acme-tools", "voice");
+    let v = s.call(r#"async () => wf.skill({ name: "acme-tools:voice" })"#, own(&claude)).await;
+    assert_eq!((v["status"].as_str(), v["name"].as_str()), (Some("ok"), Some("acme-tools:voice")));
+    assert_eq!((v["where"].as_str(), v["invoke"].as_str()), (Some("plugin cache"), Some("skill")));
+    let bare = s.call(r#"async () => wf.skill({ name: "voice" })"#, own(&claude)).await;
+    assert_eq!((bare["status"].as_str(), bare["name"].as_str()), (Some("ok"), Some("acme-tools:voice")));
+    let wrong = s.call(r#"async () => wf.skill({ name: "other:voice" })"#, own(&claude)).await;
+    assert_eq!((wrong["status"].as_str(), wrong["others"].clone()), (Some("missing"), json!(["acme-tools:voice"])));
+    assert_eq!(wrong["how"], "skip: other:voice: no installed skill has this name (installed: acme-tools:voice)");
+}
+
+#[tokio::test]
+async fn wf_skill_reports_a_missing_or_ambiguous_name_as_slot_skills_do() {
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    let v = s.call(r#"async () => wf.skill({ name: "nowhere" })"#, own(&claude)).await;
+    assert_eq!((v["ref"].as_str(), v["status"].as_str()), (Some("nowhere"), Some("missing")));
+    assert_eq!(
+        (v["others"].clone(), v["how"].as_str()),
+        (json!([]), Some("skip: nowhere: no installed skill has this name"))
+    );
+    assert!(v.get("path").is_none(), "{v}");
+
+    install_plugin(&claude, "acme-tools", "twin");
+    install_plugin(&claude, "acme-extras", "twin");
+    let v = s.call(r#"async () => wf.skill({ name: "twin" })"#, own(&claude)).await;
+    assert_eq!(v["status"], "ambiguous");
+    let mut names = vec![v["name"].as_str().unwrap(), v["others"][0].as_str().unwrap()];
+    names.sort();
+    assert_eq!((names, v["others"].as_array().unwrap().len()), (vec!["acme-extras:twin", "acme-tools:twin"], 1));
+    assert!(v["path"].as_str().is_some_and(|p| Path::new(p).is_file()), "{v}");
+
+    s.config(json!({"passes": ["twin"]}));
+    let slot = s.call(r#"async () => wf.slot("passes")"#, own(&claude)).await;
+    let entry = &slot["skills"][0];
+    for k in ["ref", "status", "name", "path", "where", "invoke", "others", "how"] {
+        assert_eq!(entry[k], v[k], "{k}");
+    }
+}
+
+#[tokio::test]
+async fn wf_skill_is_inline_with_a_readable_path_for_a_caller_with_no_skill_tool() {
+    let s = S::new("antigravity");
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+        provider("antigravity", "antigravity", &["gemini-4-neon"]),
+    ]);
+    let path = skill(&s.repo.join(".claude/skills"), "widgets-schema", false);
+    let v = s.call(r#"async () => wf.skill({ name: "widgets-schema" })"#, Reported::default()).await;
+    assert_eq!((v["status"].as_str(), v["invoke"].as_str()), (Some("ok"), Some("inline")));
+    assert_eq!(v["how"], format!("inline: read {} and apply it", path.display()));
+    assert!(std::fs::read_to_string(v["path"].as_str().unwrap()).unwrap().contains("Body."));
+
+    let listed = s
+        .call(r#"async () => wf.skill({ name: "session-only", skills: ["session-only"] })"#, Reported::default())
+        .await;
+    assert_eq!((listed["where"].as_str(), listed["invoke"].as_str()), (Some("session"), Some("skill")));
+
+    s.thread("mcp:claude-user", "claudeAgent");
+    let out = s
+        .run(
+            Some("mcp:claude-user"),
+            r#"async () => wf.skill({ name: "widgets-schema" })"#,
+            own(&s.home.join(".claude")),
+        )
+        .await;
+    assert_eq!(ok_json(&out)["result"]["invoke"], "skill");
+}
+
+#[tokio::test]
+async fn wf_skill_needs_a_name() {
+    let s = S::new("claudeAgent");
+    let out = s.run(Some(ME), r#"async () => wf.skill({ name: " " })"#, own(&s.home.join(".claude"))).await;
+    assert!(format!("{out:?}").contains("wf.skill: name is empty"), "{out:?}");
+    let out = s.run(Some(ME), r#"async () => wf.skill({ name: "x", extra: 1 })"#, own(&s.home.join(".claude"))).await;
+    assert!(format!("{out:?}").contains("unknown field"), "{out:?}");
+}
