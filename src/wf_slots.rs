@@ -206,6 +206,7 @@ impl Wf {
         repo: Option<&str>,
         instance: Option<&str>,
     ) -> Result<Ctx> {
+        let folders = self.base_folders()?;
         let mut warnings = Vec::new();
         let mut thread = Value::Null;
         if let Some(me) = caller {
@@ -214,11 +215,13 @@ impl Wf {
                 Err(e) => warnings.push(format!("could not read thread {me} ({e}); resolving without its instance")),
             }
         }
-        self.slot_ctx_from(caller, thread, warnings, rep, repo, instance).await
+        self.slot_ctx_from(folders, caller, thread, warnings, rep, repo, instance).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn slot_ctx_from(
         &self,
+        mut folders: Folders,
         caller: Option<&str>,
         thread: Value,
         mut warnings: Vec<String>,
@@ -226,7 +229,6 @@ impl Wf {
         repo: Option<&str>,
         instance: Option<&str>,
     ) -> Result<Ctx> {
-        let mut folders = self.base_folders()?;
         let home = folders.home.clone();
         let own_instance = thread["providerInstanceId"].as_str().map(String::from);
         let reports_apply = instance.is_none() || instance == own_instance.as_deref();
@@ -719,6 +721,7 @@ impl Wf {
                 if name.is_empty() {
                     bail!("wf.skill: name is empty");
                 }
+                let folders = self.base_folders()?;
                 let (thread, driver) = match caller {
                     Some(me) => {
                         let (thread, driver) = self.caller_driver(me).await?;
@@ -726,7 +729,7 @@ impl Wf {
                     }
                     None => (Value::Null, None),
                 };
-                let ctx = self.slot_ctx_from(caller, thread, Vec::new(), rep, a.repo.as_deref(), None).await?;
+                let ctx = self.slot_ctx_from(folders, caller, thread, Vec::new(), rep, a.repo.as_deref(), None).await?;
                 let skill_tool = slots::has_skill_tool(driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
                 let mut e = tokio::task::spawn_blocking(move || {
