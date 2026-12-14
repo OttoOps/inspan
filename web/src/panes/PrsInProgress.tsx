@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { usePaneSlot } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
@@ -9,7 +9,7 @@ import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useDeadline, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
-import { GONE_MS, useLiveEdge } from "./liveEdge";
+import { GONE_MS, usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
@@ -32,6 +32,7 @@ interface Spot {
 interface Stand {
   text: string;
   until: number;
+  h: number;
 }
 
 type Slot = { key: string; r: PrRow } | { key: string; gone: Stand };
@@ -145,21 +146,27 @@ function goneText(old: PrRow, v: PrView): string {
   return now?.merged ? `${name} merged` : now?.closed ? `${name} closed` : `${name} left PRs in progress`;
 }
 
-function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, at: number): { groups: HeldGroup[]; held: string[] } {
+function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, at: number, height: (key: string) => number): { groups: HeldGroup[]; held: string[] } {
+  const once = slotsAt(v, frame, gone, at, height);
+  return once.groups.length || !frame.length ? once : slotsAt(v, frame, gone, -Infinity, height);
+}
+
+function slotsAt(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stand>, at: number, height: (key: string) => number): { groups: HeldGroup[]; held: string[] } {
   const byKey = new Map(v.shown.map((r) => [r.key, r]));
   const fresh = new Map(v.groups.map((g) => [g.id, g]));
   const kept = new Set<string>();
   const groups = frame.flatMap((pg) => {
     const slots = pg.rows.flatMap((old): Slot[] => {
       const r = byKey.get(old.key);
-      if (r) {
+      let g = gone.get(old.key);
+      if (r && !(g && g.until <= at)) {
         kept.add(r.key);
         gone.delete(r.key);
         return [{ key: r.key, r }];
       }
-      let g = gone.get(old.key);
+      if (r) return [];
       if (!g) {
-        g = { text: goneText(old, v), until: at + GONE_MS };
+        g = { text: goneText(old, v), until: Date.now() + GONE_MS, h: height(old.key) };
         gone.set(old.key, g);
       }
       return g.until > at ? [{ key: old.key, gone: g }] : [];
@@ -173,7 +180,7 @@ function heldGroups(v: PrView, frame: readonly PrGroup[], gone: Map<string, Stan
 
 function GoneLine({ k, s }: { k: string; s: Stand }) {
   return (
-    <div role="listitem" className="pr-gone" data-key={k} data-gone="">
+    <div role="listitem" className="pr-gone" data-key={k} data-gone="" style={s.h ? { minHeight: s.h } : undefined}>
       {s.text}
     </div>
   );
@@ -227,7 +234,18 @@ export function PrsInProgress() {
   const loaded = v !== null;
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
   const jump = useAskJump(setSaid);
-  const edge = useLiveEdge<HTMLDivElement>();
+  const ctl = useRef<HTMLDivElement>(null);
+  const hold = usePaneHold<HTMLDivElement, HTMLDivElement>(false, ctl);
+  const holdRef = hold.body.ref;
+  const paneRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      pane.current = el;
+      holdRef(el);
+    },
+    [holdRef],
+  );
+  const { onPointerEnter, onPointerLeave, onPointerDown } = hold.body;
+  const pointer = { onPointerEnter, onPointerLeave, onPointerDown };
   const frame = useRef<Frame | null>(null);
   const gone = useRef(new Map<string, Stand>());
   const wasOpen = useRef(new Map<string, boolean>());
@@ -237,10 +255,11 @@ export function PrsInProgress() {
   const shape = `${mode}|${view?.filter.sig ?? ""}`;
   const at = Date.now();
   const was = frame.current?.shape === shape ? frame.current.groups : null;
-  const still = !!v && !!was && !edge.live;
+  const still = !!v && !!was && hold.held;
+  const height = (key: string) => [...(hold.list.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => r.dataset.key === key)?.offsetHeight ?? 0;
   let groups: HeldGroup[] = [];
   let held: string[] = [];
-  if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, at));
+  if (v && still) ({ groups, held } = heldGroups(v, was ?? NO_FRAME, gone.current, at, height));
   else {
     gone.current.clear();
     if (v) {
@@ -256,7 +275,7 @@ export function PrsInProgress() {
     const k = land.current;
     if (!k) return;
     land.current = null;
-    const el = [...(edge.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => r.dataset.key === k);
+    const el = [...(hold.list.el()?.querySelectorAll<HTMLElement>(".pr-row") ?? [])].find((r) => r.dataset.key === k);
     const to = !el ? null : el.closest("[hidden]") ? el.closest<HTMLElement>("[data-group]")?.querySelector<HTMLElement>(".pr-hd") : el;
     if (to) focusStop(to);
   });
@@ -320,7 +339,7 @@ export function PrsInProgress() {
     const to = v.groups.find((g) => g.rows.some((r) => r.key === land.current));
     if (to && !settled(to)) setFolds(new Map(folds).set(foldKey(to), { open: true, att: to.attention }));
     frame.current = null;
-    edge.toTop();
+    hold.list.toTop();
     setSaid(`Showing ${held.length} new in PRs in progress.`);
     bump();
   };
@@ -365,13 +384,14 @@ export function PrsInProgress() {
   );
   return (
     <div
-      ref={pane}
+      ref={paneRef}
       className="pr-pane"
       data-fit=""
       data-filter={mode}
       data-short={short ? "" : undefined}
       onFocus={track}
       onBlur={untrack}
+      {...pointer}
       {...menuOn}
     >
       <p className="sr" role="status" aria-live="polite">
@@ -379,20 +399,20 @@ export function PrsInProgress() {
       </p>
       {slot ? (
         createPortal(
-          <>
+          <div ref={ctl} className="pr-ctl" {...pointer}>
             {fresh}
             {seg}
-          </>,
+          </div>,
           slot,
         )
       ) : (
-        <div className="pr-ctl">
+        <div ref={ctl} className="pr-ctl">
           {fresh}
           {seg}
         </div>
       )}
       {groups.length ? (
-        <div ref={edge.ref} className="pr-list" role="list" aria-label="Pull requests" {...edge.props}>
+        <div ref={hold.list.ref} className="pr-list" role="list" aria-label="Pull requests">
           {groups.map((g) => (
             <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} />
           ))}
