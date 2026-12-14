@@ -55,6 +55,7 @@ pub mod migrate;
 pub mod moves;
 pub mod open_issue;
 pub mod pairing;
+pub mod panel;
 pub mod platform;
 pub mod policy_fingerprint;
 pub mod pools;

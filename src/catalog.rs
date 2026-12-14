@@ -421,6 +421,24 @@ pub fn builtins() -> Vec<Entry> {
             ),
         ),
         builtin(
+            "wf.pickPanel",
+            "wf",
+            "Pick a panel, such as blind judges: seats on distinct models across at least minFamilies model families, all or nothing. spec is a pool name, { model, effort?, provider? }, { pool }, or a list of them in order of preference; role (ticket, worker, reviewer) takes that model slot instead (repo and profile as in wf.slot). Seats go to the earliest entry of each new family until minFamilies, then to the earliest remaining models; a pool fills one seat per model it can run, picked by its strategy. A model spec is picked like a priority pool of the instances offering it (its seat's pool is null). avoidFamilies skips those families. Every seat records its own pick: report each launch with wf.picked. Throws, recording no pick and debiting no credit, when the panel cannot be filled, naming the seats and families found and every skip with its reason.",
+            &format!(
+                "wf.pickPanel(input: {{ role?: \"ticket\" | \"worker\" | \"reviewer\"; spec?: string | {{ model: string; effort?: string; provider?: string }} | {{ pool: string }} | (string | {{ model: string; effort?: string; provider?: string }} | {{ pool: string }})[]; seats: number; minFamilies: number; avoidFamilies?: string[]; repo?: string; profile?: string }}): Promise<{{ seats: {{ seat: number; source: string; pool: string | null; pick: number; instanceId: string; driver: string; model: string; family: string | null; effort: string | null; options: {{ id: string; value: string }}[]; reason: string; skipped: {SKIPPED}[]; modelSelection: {{ instanceId: string; model: string; options?: {{ id: string; value: string }}[] }} }}[]; families: string[]; from: string; skipped: {{ source: string; instanceId?: string; model?: string; reason: string }}[]; warnings: string[] }}>;"
+            ),
+            obj(
+                json!({"role": {"type": "string", "enum": ["ticket", "worker", "reviewer"], "description": "take this model slot's pool, list or model"},
+                       "spec": {"description": "a pool name, a model spec { model, effort?, provider? }, { pool }, or a list of them"},
+                       "seats": {"type": "integer", "minimum": 1, "maximum": 16},
+                       "minFamilies": {"type": "integer", "minimum": 1, "description": "at most seats"},
+                       "avoidFamilies": {"type": "array", "items": {"type": "string"}, "description": "model families (or model ids) to leave off the panel"},
+                       "repo": {"type": "string", "description": "with role: the repository whose slots apply"},
+                       "profile": profile_prop()}),
+                &["seats", "minFamilies"],
+            ),
+        ),
+        builtin(
             "wf.picked",
             "wf",
             "Record the thread a wf.pick launched, so the pool counts the pick as launched and inspan doctor --repair does not give it back. The board can then offer to move that thread to another member of its pool when it stops on a usage limit, unless the thread is a subagent. A thread launched without a recorded pick never gets that offer. Throws when the pick is unknown or already launched another thread.",

@@ -801,6 +801,7 @@ impl Wf {
         }
         let out = match method {
             "pr" => self.pr_call(caller, reported, args).await,
+            "pickPanel" => Box::pin(self.pick_panel(caller.filter(|c| !c.is_empty()), reported, args)).await,
             _ => self.dispatch_inner(method, caller, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
