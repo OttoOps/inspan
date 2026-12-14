@@ -3547,24 +3547,36 @@ impl Store {
     }
 
     pub fn pick_add(&self, p: &PickRecord, debit: &BTreeMap<String, i64>) -> Result<i64> {
-        let mut v = serde_json::to_value(p)?;
-        if !debit.is_empty() {
-            v["debit"] = serde_json::to_value(debit)?;
+        let seqs = self.pick_add_all(&[(p.clone(), debit.clone())])?;
+        Ok(seqs[0])
+    }
+
+    pub fn pick_add_all(&self, picks: &[(PickRecord, BTreeMap<String, i64>)]) -> Result<Vec<i64>> {
+        let mut rows = Vec::with_capacity(picks.len());
+        for (p, debit) in picks {
+            let mut v = serde_json::to_value(p)?;
+            if !debit.is_empty() {
+                v["debit"] = serde_json::to_value(debit)?;
+            }
+            rows.push(v.to_string());
         }
-        let s = v.to_string();
         let mut conn = self.lock();
         let tx = conn.transaction()?;
-        add_credits(&tx, &p.pool, debit, 1)?;
-        tx.execute(
-            "INSERT INTO pool_picks (pool, instance, at, handle, data) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![p.pool, p.instance_id, p.at, p.handle, s],
-        )?;
-        let seq = tx.last_insert_rowid();
-        if seq % 100 == 0 {
-            tx.execute("DELETE FROM pool_picks WHERE seq <= ?1", [seq - KEEP_PICKS])?;
+        let mut seqs = Vec::with_capacity(picks.len());
+        for ((p, debit), s) in picks.iter().zip(rows) {
+            add_credits(&tx, &p.pool, debit, 1)?;
+            tx.execute(
+                "INSERT INTO pool_picks (pool, instance, at, handle, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![p.pool, p.instance_id, p.at, p.handle, s],
+            )?;
+            let seq = tx.last_insert_rowid();
+            if seq % 100 == 0 {
+                tx.execute("DELETE FROM pool_picks WHERE seq <= ?1", [seq - KEEP_PICKS])?;
+            }
+            seqs.push(seq);
         }
         self.commit(tx)?;
-        Ok(seq)
+        Ok(seqs)
     }
 
     pub fn picks_unbound(&self) -> Result<Vec<UnboundPick>> {

@@ -40,6 +40,7 @@ mod merge_answer;
 mod migrate;
 mod model_chains;
 mod openvsx;
+mod panel;
 mod peer;
 mod pending;
 mod pools;

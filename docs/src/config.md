@@ -768,7 +768,9 @@ launches its workers with; a repo's `.inspan.json` or `AGENTS.md` still
 overrides it ([Settings](board.md#settings)). The Workflow section of the
 board's Settings does the same for `review`, `review.args`, `passes`,
 `credentials`, `delivery` and `models.reviewer`. Skills pick from a pool with
-[`wf.pick`](globals.md#wf).
+[`wf.pick`](globals.md#wf), and pick several seats on distinct models at
+once, such as a panel of judges, with
+[`wf.pickPanel`](globals.md#wf).
 The workflow skills do that for each launch when their `model worker` or
 `model ticket` slot names a pool, as `"worker": {"pool": "opus"}`, and the
 worker does it for its reviewer when `model reviewer` names one, passing

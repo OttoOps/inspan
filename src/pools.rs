@@ -43,6 +43,7 @@ const LIMIT_TITLE: &str = "Usage limit reached";
 const LOOKBACK_MINUTES: f64 = 24.0 * 60.0;
 const STOP_ITEMS: u32 = 20;
 const LAST_POSITION: u64 = 1 << 40;
+const UNPOOLED_SCAN: usize = 200;
 
 fn weighted() -> String {
     "weighted".into()
@@ -364,7 +365,7 @@ impl State {
     }
 }
 
-fn current(usage: BTreeMap<String, Usage>, now: Timestamp) -> BTreeMap<String, Usage> {
+pub(crate) fn current(usage: BTreeMap<String, Usage>, now: Timestamp) -> BTreeMap<String, Usage> {
     usage.into_iter().filter(|(_, u)| u.resets_at.as_deref().and_then(parse_ts).is_none_or(|r| r > now)).collect()
 }
 
@@ -434,6 +435,7 @@ pub struct Choice {
     pub reason: String,
     pub skipped: Vec<Skipped>,
     pub credits: BTreeMap<String, i64>,
+    pub last_resort: bool,
 }
 
 pub struct Inputs<'a> {
@@ -571,6 +573,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
         reason: with_skips(format!("{ran}; {base}"), &skipped),
         skipped,
         credits,
+        last_resort,
     })
 }
 
@@ -599,7 +602,46 @@ pub struct Picked {
     pub(crate) debit: BTreeMap<String, i64>,
 }
 
+pub(crate) fn debit_of(c: &Choice, before: &BTreeMap<String, i64>) -> BTreeMap<String, i64> {
+    c.credits
+        .iter()
+        .map(|(id, after)| (id.clone(), after - before.get(id).copied().unwrap_or(0)))
+        .filter(|(_, d)| *d != 0)
+        .collect()
+}
+
+pub(crate) fn pick_record(name: &str, pool: &PoolConfig, c: &Choice, at: String) -> Result<PickRecord> {
+    Ok(PickRecord {
+        pool: name.into(),
+        instance_id: c.instance_id.clone(),
+        model: c.model.clone(),
+        strategy: pool.strategy.clone(),
+        reason: c.reason.clone(),
+        skipped: serde_json::to_value(&c.skipped)?,
+        at,
+        handle: None,
+        thread: None,
+        moved_from: None,
+    })
+}
+
 impl Picked {
+    pub(crate) fn new(name: &str, c: Choice, seq: i64, debit: BTreeMap<String, i64>) -> Picked {
+        Picked {
+            pool: name.into(),
+            model_selection: model_selection(&c.instance_id, &c.model, &c.options),
+            instance_id: c.instance_id,
+            driver: c.driver,
+            model: c.model,
+            effort: c.effort,
+            options: c.options,
+            reason: c.reason,
+            skipped: c.skipped,
+            seq,
+            debit,
+        }
+    }
+
     pub fn summary(&self) -> String {
         format!("on {} ({})", self.instance_id, self.reason)
     }
@@ -695,7 +737,7 @@ impl Wf {
         readings.usage
     }
 
-    async fn readings_of(&self, instances: &[String]) -> Readings {
+    pub(crate) async fn readings_of(&self, instances: &[String]) -> Readings {
         let source = self.usage.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let readings = match source {
             None => Readings::default(),
@@ -714,7 +756,7 @@ impl Wf {
 
     /// `seen` orders observations, so a pick that waited on the pool lock cannot
     /// overwrite what a later read already logged.
-    fn note_unread(&self, instances: &[String], readings: &Readings, now: Timestamp) {
+    pub(crate) fn note_unread(&self, instances: &[String], readings: &Readings, now: Timestamp) {
         if self.usage.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             return;
         }
@@ -892,42 +934,16 @@ impl Wf {
         avoid_families: &[String],
     ) -> Result<Picked> {
         let (c, credits, pool, _g) = self.plan(name, avoid, avoid_drivers, avoid_families, true).await?;
-        let pool = &pool;
-        let at = self.now();
-        let debit: BTreeMap<String, i64> = c
-            .credits
-            .iter()
-            .map(|(id, after)| (id.clone(), after - credits.get(id).copied().unwrap_or(0)))
-            .filter(|(_, d)| *d != 0)
-            .collect();
-        let seq = self.store.pick_add(
-            &PickRecord {
-                pool: name.into(),
-                instance_id: c.instance_id.clone(),
-                model: c.model.clone(),
-                strategy: pool.strategy.clone(),
-                reason: c.reason.clone(),
-                skipped: serde_json::to_value(&c.skipped)?,
-                at,
-                handle: None,
-                thread: None,
-                moved_from: None,
-            },
-            &debit,
-        )?;
-        Ok(Picked {
-            pool: name.into(),
-            model_selection: model_selection(&c.instance_id, &c.model, &c.options),
-            instance_id: c.instance_id,
-            driver: c.driver,
-            model: c.model,
-            effort: c.effort,
-            options: c.options,
-            reason: c.reason,
-            skipped: c.skipped,
-            seq,
-            debit,
-        })
+        let debit = debit_of(&c, &credits);
+        let seq = self.store.pick_add(&pick_record(name, &pool, &c, self.now())?, &debit)?;
+        Ok(Picked::new(name, c, seq, debit))
+    }
+
+    pub(crate) async fn pool_with_caps(&self, name: &str) -> Result<(PoolConfig, Value)> {
+        let pool = self.pool(name)?;
+        let caps = self.pool_capabilities(&pool).await?;
+        check_members(name, &pool, &caps)?;
+        Ok((pool, caps))
     }
 
     async fn plan(
@@ -938,9 +954,7 @@ impl Wf {
         avoid_families: &[String],
         lock: bool,
     ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
-        let mut pool = self.pool(name)?;
-        let caps = self.pool_capabilities(&pool).await?;
-        check_members(name, &pool, &caps)?;
+        let (mut pool, caps) = self.pool_with_caps(name).await?;
         let mut avoided = Vec::new();
         if !avoid_families.is_empty() || !avoid_drivers.is_empty() {
             let config = pool.clone();
@@ -1142,10 +1156,11 @@ impl Wf {
 
     pub async fn mark_limits(&self) -> Result<Vec<String>> {
         let config = self.config();
-        if config.pools.is_empty() {
+        let mut members = Self::members(&config);
+        members.extend(self.store.picks(crate::panel::UNPOOLED, UNPOOLED_SCAN)?.into_iter().map(|p| p.instance_id));
+        if members.is_empty() {
             return Ok(Vec::new());
         }
-        let members = Self::members(&config);
         let mut want: BTreeMap<String, Limit> = BTreeMap::new();
         let mut keep = |id: String, l: Limit| match want.get(&id) {
             Some(w) if !later(&l.until, &w.until) => {}

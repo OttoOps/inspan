@@ -260,6 +260,35 @@ parent and a child, and the service keeps every link and message in its store.
   unknown. `avoidFamilies` and `avoidDrivers` take a set, such as every
   family the work under review was built on, and skip a member like any
   of them; each adds to its singular form.
+- `wf.pickPanel({ role | spec, seats, minFamilies, avoidFamilies?, repo?, profile? })`
+  picks a panel, such as a blind panel of judges: `seats` seats on distinct
+  models across at least `minFamilies` model families, all or nothing.
+  `spec` is a pool name, a model spec `{ model, effort?, provider? }` or
+  `{ pool }`, or a list of them in order of preference, like a
+  `models.reviewer` list. `role` (`ticket`, `worker` or `reviewer`) takes
+  that [model slot](config.md#work-profiles) for the caller's project
+  instead, whether it holds a pool, a list or one model; `repo` and
+  `profile` choose the project and work profile as `wf.slot` does. The
+  service plans every seat under the pool lock before it records any pick.
+  A pool fills one seat per model its runnable members offer, each picked
+  by the pool's strategy among that model's members, with the same skips
+  `wf.pick` makes. Seats go first to the earliest entry of each family until
+  `minFamilies` families are seated, then to the earliest remaining models.
+  A model whose id names no family fills a seat but counts toward no family,
+  and `avoidFamilies` leaves out every member and model of those families.
+  It returns `{ seats, families, from, skipped, warnings }`. Each seat has
+  `seat`, `source`, `pool`, `pick`, `instanceId`, `driver`, `model`,
+  `family`, `effort`, `options`, `reason`, `skipped` and `modelSelection`.
+  Every seat records its own pick: report each seat's launch with
+  `wf.picked({ pick, thread })`. A model spec is picked like a `priority`
+  pool of the instances that offer the model, so a limited or constrained
+  instance is skipped, and its seat's `pool` is `null`. A model that only a
+  member held at its reserve offers ranks after every other model, and a
+  pool T3 can no longer run is skipped rather than failing the panel.
+  When the panel cannot be filled it throws. The message names the seats and
+  families found against those wanted, and each entry or member skipped with
+  its reason. It records no pick and debits no pool credit
+  ([ADR 0063](https://github.com/OttoOps/inspan/blob/main/docs/adr/0063-plan-a-whole-panel-before-recording-any-pick.md)).
 - `wf.picked({ pick, thread })` records the thread a pick launched, so
   [`inspan doctor --repair`](getting-started.md#slots) does not give the pick
   back as one that launched nothing. The board offers to move a thread to
