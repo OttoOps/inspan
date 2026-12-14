@@ -392,6 +392,16 @@ describe("PRs in progress pane", () => {
       expect(document.activeElement).toBe(group("repo:acme/gizmo").querySelector(".pr-row"));
     });
 
+    it("focuses the first held pull request in display order", async () => {
+      const gizmo = ticket(30, { issue: "acme/gizmo#30", label: "gizmo#30", repo: "acme/gizmo", upAt: minsAgo(60), pr: pr(90, { url: "https://github.com/acme/gizmo/pull/90" }) });
+      const { emit } = await mount({ tree: ledger(pr(95), pr(96)) });
+      fireEvent.pointerEnter(list());
+      await emit(boardState({ rev: 2, tree: [...ledger(pr(95), pr(96), pr(97)), gizmo] }));
+      fireEvent.click(newButton()!);
+      expect(groupIds()).toEqual(["repo:acme/gizmo", "repo:acme/ledger"]);
+      expect(document.activeElement).toBe(group("repo:acme/gizmo").querySelector(".pr-row"));
+    });
+
     it("keeps stand-in lines until the hold ends", async () => {
       const { emit } = await mount({ tree: ledger(pr(95), pr(96), pr(97)) });
       fireEvent.pointerEnter(list());
