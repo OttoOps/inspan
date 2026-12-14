@@ -2031,3 +2031,11 @@ async fn wf_skill_leaves_out_an_unreadable_skill_file_as_wf_slot_does() {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!((v["status"].as_str(), slot["skills"][0]["status"].as_str()), (Some("missing"), Some("missing")));
 }
+
+#[tokio::test]
+async fn wf_skill_throws_when_the_callers_driver_is_unknown() {
+    let s = S::new("ghost");
+    skill(&s.repo.join(".claude/skills"), "widgets-schema", false);
+    let out = s.run(Some(ME), r#"async () => wf.skill({ name: "widgets-schema" })"#, Reported::default()).await;
+    assert!(format!("{out:?}").contains("did not report the driver of instance ghost"), "{out:?}");
+}
