@@ -17,6 +17,10 @@ The design questions are whether the target and alternatives are clear within th
 
 This study covers decision layout, investigation, overview and focus transitions. The compact header contains demo controls in place of production navigation and composers. Counts, health and work rows are sample snapshots. Simulated answers clear prompts and record local feedback. They do not model actual merge outcomes, remote events, queue scheduling, saved layouts or service recovery. Production behavior and regression tests belong to the epic's sub-issues.
 
+## What shipped
+
+The epic's sub-issues shipped this design into the existing Dispatch panes rather than as a separate page. Needs you tiles name each decision's exact target and show every answer whole. Up next lists the decisions past the first row, and Focus docks the selected decision's details beside the queue. Needs investigation sits at the top of Initiatives, with a mark, a word and a time on each row. [evidence.md](evidence.md) compares the shipped board with these reference views at the same sizes, and records the epic's integrated checks. The [board guide](../../src/board.md) describes the shipped behavior.
+
 ## Reference views
 
 These Chromium screenshots come from the local HTML with the default synthetic data at 1280 by 800 and 390 by 844. The focused view uses six asks with the second selected.
