@@ -117,7 +117,7 @@ test.describe("the prototype's two representative asks", () => {
       await open(page, size);
       await expect(pane(page, "needs").locator("article.nc")).toHaveCount(2);
       await expect.poll(() => unreadTargets(page)).toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, shown: answers, over: [], scrolls: false, more: false })));
-      await expect(pane(page, "initiatives").getByRole("region", { name: /^Needs investigation/ }).locator(".ini-inv-row").first()).toBeInViewport();
+      await expect(pane(page, "initiatives").getByRole("region", { name: /^Needs investigation/ }).locator(".ini-inv-row").first()).toBeInViewport({ ratio: 1 });
       await shoot(page, `overview-${size.width}x${size.height}-2-asks`);
     });
   }
@@ -127,16 +127,12 @@ test.describe("the prototype's two representative asks", () => {
       await open(page, { width: 1440, height: 900, zoom });
       await expect
         .poll(async () =>
-          (await unreadTargets(page)).map(({ id, line, shown, over, scrolls, more }) => {
-            const want = TARGETS.find((t) => t.id === id)!;
-            return { id, line, first: shown[0], whole: [...shown, ...over].join("|") === want.answers.join("|"), more: more === over.length > 0, scrolls };
-          }),
+          (await unreadTargets(page)).map(({ id, line, shown, over, scrolls, more }) => ({ id, line, shown, over, more, scrolls })),
         )
-        .toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, first: answers[0], whole: true, more: true, scrolls: false })));
+        .toEqual(TARGETS.map(({ id, line, answers }) => ({ id, line, shown: answers.slice(0, 1), over: answers.slice(1), more: true, scrolls: false })));
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await shoot(page, `overview-1440x900-2-asks-zoom-${zoom}`);
       for (const { id, over } of await unreadTargets(page)) {
-        if (!over.length) continue;
         await pane(page, "needs").locator(`article.nc[data-card="${id}"] .nc-plus`).click();
         const items = page.getByRole("menuitem");
         await expect(items.first()).toBeVisible();
@@ -148,7 +144,19 @@ test.describe("the prototype's two representative asks", () => {
               const box = (el.closest('[role="menu"]') ?? document.documentElement).getBoundingClientRect();
               const inside = r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
               const hit = [r.top + 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
-              return { text: (el as HTMLElement).innerText.trim(), whole: inside && hit && r.height > 0, off: (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true" };
+              const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+              let legible = true;
+              for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+                if (!t.textContent?.trim()) continue;
+                const range = document.createRange();
+                range.selectNodeContents(t);
+                const own = t.parentElement!.getBoundingClientRect();
+                for (const g of range.getClientRects()) {
+                  if (g.width === 0) continue;
+                  legible &&= g.left >= Math.max(own.left, box.left) - 0.5 && g.right <= Math.min(own.right, box.right) + 0.5 && g.top >= Math.max(own.top, box.top) - 0.5 && g.bottom <= Math.min(own.bottom, box.bottom) + 0.5;
+                }
+              }
+              return { text: (el as HTMLElement).innerText.trim(), whole: inside && hit && legible && r.height > 0, off: (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true" };
             }),
           over.length,
         );

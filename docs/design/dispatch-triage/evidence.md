@@ -44,8 +44,10 @@ Adapted:
 - The six-ask board adds its own blocker, a second merge and two questions,
   not the prototype's four extra asks.
 - 11 of 24 execution slots are in use, where the prototype showed 8. The
-  board charges each open ticket at least one slot, and one per worker
-  beyond that, so ten open tickets with two workers on one use 11.
+  board charges an open ticket that is not paused or watching a run at
+  least one slot, and one per worker beyond that. None of the fixture's ten
+  open tickets is paused or watching, and one has two workers, so they use
+  11.
 - One addition: a `themes#120` worker has failed with its checks red. The
   prototype had no failure. A failure sorts first in Needs investigation and
   in Issues in progress, so it takes the row the prototype gave to a silent
@@ -231,8 +233,8 @@ complete answer.
 
 1. **Decision scan, three seconds.** Show
    [overview-1280x800-2-asks.png](evidence/overview-1280x800-2-asks.png) and
-   ask: "Which repository does the merge land in, and which issue would close
-   as a duplicate, of which?" A pass names `acme/storefront` and `console#985`
+   ask: "Which pull request would merge, and which issue would close as a
+   duplicate, of which?" A pass names `acme/storefront#807` and `console#985`
    as a duplicate of `console#982` within three seconds, with no hover.
 2. **Health scan, ten seconds.** Show
    [overview-1280x800-0-asks.png](evidence/overview-1280x800-0-asks.png), or
