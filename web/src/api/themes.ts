@@ -11,6 +11,9 @@ import type { ThemeDescribeBody } from "./generated/ThemeDescribeBody";
 import type { ThemePickBody } from "./generated/ThemePickBody";
 import type { ThemePicked } from "./generated/ThemePicked";
 import type { ThemeSaved } from "./generated/ThemeSaved";
+import type { ThemeSession } from "./generated/ThemeSession";
+import type { ThemeSessionDeleted } from "./generated/ThemeSessionDeleted";
+import type { ThemeTurnBody } from "./generated/ThemeTurnBody";
 import type { ThemeStale } from "./generated/ThemeStale";
 import type { HttpClient } from "./http";
 
@@ -116,6 +119,23 @@ export function createThemeClient(http: HttpClient): ThemeClient {
     describe(body) {
       return http.request<ThemeAsk>("POST", "/api/board/theme/describe", { body });
     },
+  };
+}
+
+export interface ThemeSessionClient {
+  start(body: ThemeDescribeBody): Promise<ThemeSession>;
+  get(id: string, options?: { signal?: AbortSignal }): Promise<ThemeSession>;
+  send(id: string, body: ThemeTurnBody): Promise<ThemeSession>;
+  end(id: string): Promise<ThemeSessionDeleted>;
+}
+
+export function createThemeSessionClient(http: HttpClient): ThemeSessionClient {
+  const path = (id: string) => `/api/board/theme/sessions/${encodeURIComponent(id)}`;
+  return {
+    start: (body) => http.request<ThemeSession>("POST", "/api/board/theme/sessions", { body }),
+    get: (id, options) => http.get<ThemeSession>(path(id), options?.signal ? { signal: options.signal } : undefined),
+    send: (id, body) => http.request<ThemeSession>("POST", `${path(id)}/turns`, { body }),
+    end: (id) => http.request<ThemeSessionDeleted>("DELETE", path(id), {}),
   };
 }
 

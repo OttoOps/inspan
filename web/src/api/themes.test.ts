@@ -3,7 +3,7 @@ import { fakeFetch, headersOf } from "../test/fixtures";
 import { CSRF_HEADER } from "./csrf";
 import { createHttpClient } from "./http";
 import { ApiError } from "./errors";
-import { createOpenVsxClient, createThemeClient, PICK_TIMEOUT_MS, staleBoard } from "./themes";
+import { createOpenVsxClient, createThemeClient, createThemeSessionClient, PICK_TIMEOUT_MS, staleBoard } from "./themes";
 
 function client(reply: Parameters<typeof fakeFetch>[0]) {
   const f = fakeFetch(reply);
@@ -117,6 +117,31 @@ describe("theme client", () => {
     const { themes, calls } = client(() => ({ status: 200, body: { deleted: "night", active: { light: null, dark: null }, rev: null } }));
     await themes.remove("night");
     expect([calls[0]?.url, calls[0]?.init.method]).toEqual(["/api/board/themes/night", "DELETE"]);
+  });
+});
+
+describe("theme session client", () => {
+  function sessions(reply: Parameters<typeof fakeFetch>[0]) {
+    const f = fakeFetch(reply);
+    return { sessions: createThemeSessionClient(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch })), calls: f.calls };
+  }
+
+  it("starts a session, sends a follow-up to it, reads it and ends it", async () => {
+    const { sessions: s, calls } = sessions(() => ({ status: 200, body: { id: "ts1a2b" } }));
+    await s.start({ request: "warmer", basedOn: "harbor", theme: night });
+    await s.send("ts1a2b", { request: "more contrast", revision: 1 });
+    await s.get("ts1a2b");
+    await s.end("ts1a2b");
+    expect(calls.map((c) => [c.init.method ?? "GET", c.url])).toEqual([
+      ["POST", "/api/board/theme/sessions"],
+      ["POST", "/api/board/theme/sessions/ts1a2b/turns"],
+      ["GET", "/api/board/theme/sessions/ts1a2b"],
+      ["DELETE", "/api/board/theme/sessions/ts1a2b"],
+    ]);
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ request: "warmer", basedOn: "harbor", theme: night });
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ request: "more contrast", revision: 1 });
+    expect(headersOf(calls[1])[CSRF_HEADER]).toBe("tok");
+    expect(headersOf(calls[3])[CSRF_HEADER]).toBe("tok");
   });
 });
 
