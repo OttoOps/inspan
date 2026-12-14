@@ -70,6 +70,7 @@ export function boardState(overrides: Partial<BoardState> = {}): BoardState {
       modelsSession: "s",
     },
     routing: null,
+    themeSessions: [],
     ...overrides,
   };
 }

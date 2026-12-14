@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::board_theme_sessions::{SESSION, read_session, session_of_thread};
 use crate::contexts::name_order;
 use crate::store::LayoutRow;
 use crate::theme::builtins::{BUILTIN_IDS, BUILTIN_THEMES, DEFAULT_THEME_ID, EXACT_BUILTINS, builtin_theme};
@@ -184,6 +185,23 @@ fn proposal_of(rows: &[LayoutRow], id: &str) -> Option<ThemeProposal> {
         based_on: m.based_on,
         at: m.at,
     })
+}
+
+pub(crate) fn thread_drafts(rows: &[LayoutRow], thread: &str) -> Vec<(String, ThemeFile, String)> {
+    let mut drafts: Vec<(String, ThemeFile, String)> = rows
+        .iter()
+        .filter(|r| r.kind == THEME)
+        .filter_map(|r| {
+            let m = marker_of(rows, &r.id).filter(|m| m.thread.as_deref() == Some(thread))?;
+            Some((r.id.clone(), read_theme(r, rows)?.file, m.at))
+        })
+        .collect();
+    drafts.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+    drafts
+}
+
+pub(crate) fn theme_exists(rows: &[LayoutRow], id: &str) -> bool {
+    builtin_theme(id).is_some() || exists(rows, id)
 }
 
 fn theme_version(rows: &[LayoutRow], row: &LayoutRow) -> String {
@@ -502,6 +520,7 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
             PICK if row.id == PICK_ID && read_pick(rows).is_some() => {}
             PICK if row.id == ORDER_ID => {}
             PROPOSAL if rows.iter().any(|r| r.kind == THEME && r.id == row.id) => {}
+            SESSION if read_session(row).is_some() => {}
             _ => discarded.push(row.id.clone()),
         }
     }
@@ -999,16 +1018,30 @@ impl Wf {
             {
                 return Err(invalid(format!("basedOn names no theme {base:?}; wf.theme.read() lists them")));
             }
-            if rows.iter().filter(|r| r.kind == THEME).count() >= MAX_THEMES {
-                return Err(invalid(format!(
-                    "the board keeps at most {MAX_THEMES} themes; ask the user to delete one before proposing"
-                )));
+            let session = proposal.thread.as_deref().and_then(|t| session_of_thread(rows, t));
+            let reuse = session.as_ref().and_then(|(_, s)| s.latest_draft()).filter(|draft| {
+                proposal_of(rows, draft).is_some_and(|p| p.thread.is_some() && p.thread == proposal.thread)
+            });
+            match reuse {
+                Some(draft) => id = draft.to_string(),
+                None => {
+                    if rows.iter().filter(|r| r.kind == THEME).count() >= MAX_THEMES {
+                        return Err(invalid(format!(
+                            "the board keeps at most {MAX_THEMES} themes; ask the user to delete one before proposing"
+                        )));
+                    }
+                    id = free_id(rows, &file.name);
+                }
             }
-            id = free_id(rows, &file.name);
-            Ok(vec![
+            let mut writes = vec![
                 (THEME.to_string(), id.clone(), Some(data.clone())),
                 (PROPOSAL.to_string(), id.clone(), Some(marker)),
-            ])
+            ];
+            if let Some((sid, mut s)) = session {
+                s.add_revision(&id, &file, &at);
+                writes.push((SESSION.to_string(), sid, Some(s.data()?)));
+            }
+            Ok(writes)
         })??;
         let sheet = sheet(&rows);
         let theme = StoredTheme {

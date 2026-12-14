@@ -1103,3 +1103,413 @@ async fn a_theme_request_whose_launch_reply_was_lost_stays_open_and_is_resent() 
     let ask = asks.iter().find(|a| a["request"] == json!(request));
     assert!(ask.is_some_and(|a| a["question"] == "Theme: warmer"), "the resent ask names its launch request: {asks:?}");
 }
+
+async fn state_until(r: &mut reqwest::Response, buf: &mut Vec<u8>, done: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let st = crate::board::next_state(r, buf).await;
+        if done(&st) {
+            return st;
+        }
+    }
+}
+
+fn agent_said(s: &Srv, thread: &str, turns: &[(&str, &str)]) {
+    let mut items = Vec::new();
+    for (n, (asked, said)) in turns.iter().enumerate() {
+        let at = 3 * n as u64;
+        items.push(json!({"type": "user_message", "position": at, "text": asked}));
+        items.push(json!({"type": "assistant_message", "position": at + 1, "text": "Reading the theme rules."}));
+        items.push(json!({"type": "assistant_message", "position": at + 2, "text": said}));
+    }
+    s.h.fake.set_items(thread, items);
+    s.h.fake.update(thread, json!({"status": "completed"}));
+}
+
+#[tokio::test]
+async fn a_theme_session_takes_a_follow_up_in_the_same_thread_and_pushes_each_revision() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let mut events = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
+    let mut buf = Vec::new();
+    assert_eq!(crate::board::next_state(&mut events, &mut buf).await["themeSessions"], json!([]));
+
+    let body = json!({"request": "Harbor, but warmer", "basedOn": "harbor", "theme": harbor_night()});
+    let (code, started) = call(&s, Method::POST, "/api/board/theme/sessions", Some(body), Some(&csrf)).await;
+    assert_eq!(code, 201, "{started}");
+    let id = started["id"].as_str().unwrap().to_string();
+    let thread = started["thread"].as_str().unwrap().to_string();
+    assert_eq!((&started["status"], &started["basedOn"]), (&json!("running"), &json!("harbor")), "{started}");
+    assert_eq!(started["turns"][0]["text"], "Harbor, but warmer");
+    let launched = s.h.fake.launched();
+    assert_eq!(launched.len(), 1);
+    let brief = launched[0]["message"].as_str().unwrap();
+    assert!(brief.contains("The user may send more changes to this thread"), "{brief}");
+    assert!(brief.contains("wf.theme.propose({ theme: <the file>, basedOn: \"harbor\" })"), "{brief}");
+
+    let mut warmer = harbor_night();
+    warmer["name"] = json!("Harbor Warm");
+    let first = propose(&s, &thread, json!({"theme": warmer, "basedOn": "harbor"})).await;
+    assert_eq!(first["status"], "proposed", "{first}");
+    let draft = first["theme"]["id"].as_str().unwrap().to_string();
+    agent_said(&s, &thread, &[(brief, "Proposed Harbor Warm.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let st = state_until(&mut events, &mut buf, |st| st["themeSessions"][0]["turns"][0]["status"] == "answered").await;
+    let pushed = &st["themeSessions"][0];
+    assert_eq!(pushed["turns"][0]["reply"], "Proposed Harbor Warm.", "{pushed}");
+    assert_eq!(pushed["revisions"], json!([{"n": 1, "turn": 1, "theme": draft, "name": "Harbor Warm", "at": T0}]));
+
+    s.h.app.wf.check_asks(None).await.unwrap();
+    assert!(
+        s.h.fake.organized().iter().all(|o| o["threadId"] != json!(thread)),
+        "a session's thread stays open for the next turn: {:?}",
+        s.h.fake.organized()
+    );
+
+    let turns = format!("/api/board/theme/sessions/{id}/turns");
+    let (code, r) = call(&s, Method::POST, &turns, Some(json!({"request": "more contrast on muted text"})), None).await;
+    assert_eq!(code, 403, "{r}");
+    let (code, sent) =
+        call(&s, Method::POST, &turns, Some(json!({"request": "more contrast on muted text"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{sent}");
+    assert_eq!(sent["status"], "running", "{sent}");
+    assert_eq!(sent["turns"][1]["text"], "more contrast on muted text");
+    assert_eq!(s.h.fake.launched().len(), 1, "a follow-up launches no new thread");
+    let to_thread: Vec<Value> = s.h.fake.sent().into_iter().filter(|m| m["threadId"] == json!(thread)).collect();
+    assert_eq!(to_thread.len(), 1, "{to_thread:?}");
+    let follow = to_thread[0]["message"].as_str().unwrap().to_string();
+    assert!(follow.contains("\n\nmore contrast on muted text\n\n"), "{follow}");
+    assert!(follow.contains("Start from the latest theme file you proposed"), "{follow}");
+    assert!(follow.contains("basedOn: \"harbor\""), "{follow}");
+
+    assert!(s.h.app.wf.check_theme_sessions(None).await.unwrap(), "the old reply does not answer the new turn");
+    let (code, r) = call(&s, Method::POST, &turns, Some(json!({"request": "again"})), Some(&csrf)).await;
+    assert_eq!(code, 409, "one turn at a time: {r}");
+
+    let mut contrast = harbor_night();
+    contrast["name"] = json!("Harbor Warm Contrast");
+    let second = propose(&s, &thread, json!({"theme": contrast, "basedOn": "harbor"})).await;
+    assert_eq!(second["theme"]["id"], json!(draft), "the session's draft is revised in place: {second}");
+    let library = s.get("/api/board/themes").await;
+    assert_eq!(ids(&library["themes"]), [draft.as_str()]);
+    assert_eq!(library["themes"][0]["name"], "Harbor Warm Contrast");
+    agent_said(&s, &thread, &[(brief, "Proposed Harbor Warm."), (&follow, "Proposed Harbor Warm Contrast.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let st = state_until(&mut events, &mut buf, |st| st["themeSessions"][0]["turns"][1]["status"] == "answered").await;
+    let pushed = &st["themeSessions"][0];
+    assert_eq!(pushed["turns"][1]["reply"], "Proposed Harbor Warm Contrast.", "{pushed}");
+    let revs = pushed["revisions"].as_array().unwrap();
+    assert_eq!(
+        revs.iter().map(|r| (&r["n"], &r["turn"])).collect::<Vec<_>>(),
+        [(&json!(1), &json!(1)), (&json!(2), &json!(2))]
+    );
+    assert!(revs.iter().all(|r| r.get("file").is_none()), "the stream carries no theme files: {pushed}");
+
+    let path = format!("/api/board/theme/sessions/{id}");
+    let (code, full) = call(&s, Method::GET, &path, None, None).await;
+    assert_eq!(code, 200, "{full}");
+    assert_eq!(full["revisions"][0]["file"]["name"], "Harbor Warm");
+    assert_eq!(full["revisions"][1]["file"]["name"], "Harbor Warm Contrast");
+
+    let (code, back) =
+        call(&s, Method::POST, &turns, Some(json!({"request": "go back", "revision": 1})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{back}");
+    let last = s.h.fake.sent().last().unwrap()["message"].as_str().unwrap().to_string();
+    assert!(last.contains("Start from draft revision 1, \"Harbor Warm\""), "{last}");
+    assert!(last.contains("\"name\": \"Harbor Warm\""), "{last}");
+
+    let (code, gone) = call(&s, Method::DELETE, &path, None, Some(&csrf)).await;
+    assert_eq!((code, &gone), (200, &json!({"deleted": id})));
+    assert!(s.h.fake.organized().contains(&json!({"threadId": thread, "action": "archive"})));
+    assert_eq!(call(&s, Method::GET, &path, None, None).await.0, 404);
+    assert_eq!(ids(&s.get("/api/board/themes").await["themes"]), [draft.as_str()], "ending a session keeps its draft");
+}
+
+#[tokio::test]
+async fn theme_session_turns_refuse_unknown_sessions_revisions_and_bad_bodies() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let (code, r) = call(
+        &s,
+        Method::POST,
+        "/api/board/theme/sessions/ts000000000000/turns",
+        Some(json!({"request": "x"})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 404, "{r}");
+    assert_eq!(call(&s, Method::GET, "/api/board/theme/sessions/nope", None, None).await.0, 404);
+
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let (_, started) = call(&s, Method::POST, "/api/board/theme/sessions", Some(body), Some(&csrf)).await;
+    let id = started["id"].as_str().unwrap();
+    let thread = started["thread"].as_str().unwrap();
+    agent_said(&s, thread, &[("brief", "No draft: the request was unclear.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let turns = format!("/api/board/theme/sessions/{id}/turns");
+    for (bad, want) in [
+        (json!({"request": "  "}), 400),
+        (json!({"request": "x", "revision": 3}), 400),
+        (json!({"request": "x", "extra": 1}), 400),
+    ] {
+        let (code, r) = call(&s, Method::POST, &turns, Some(bad.clone()), Some(&csrf)).await;
+        assert_eq!(code, want, "{bad}: {r}");
+    }
+    assert!(s.h.fake.sent().is_empty(), "{:?}", s.h.fake.sent());
+    let (code, r) = call(&s, Method::GET, &format!("/api/board/theme/sessions/{id}"), None, None).await;
+    assert_eq!((code, &r["turns"][0]["reply"]), (200, &json!("No draft: the request was unclear.")));
+    assert_eq!(r["status"], "answered");
+}
+
+#[tokio::test]
+async fn a_one_shot_description_still_launches_its_own_thread_with_no_session() {
+    let s = start(H::new()).await;
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let (code, r) = call(&s, Method::POST, "/api/board/theme/describe", Some(body), Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{r}");
+    let brief = s.h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    assert!(!brief.contains("more changes to this thread"), "{brief}");
+    assert_eq!(s.get("/api/state").await["themeSessions"], json!([]));
+    let thread = r["thread"].as_str().unwrap();
+    let drafted = propose(&s, thread, json!({"theme": harbor_night()})).await;
+    assert_eq!(drafted["theme"]["proposal"]["thread"], json!(thread));
+    assert_eq!(s.get("/api/state").await["themeSessions"], json!([]));
+}
+
+#[tokio::test]
+async fn a_theme_session_whose_launch_reply_was_lost_binds_its_thread_on_the_resend() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let (code, r) = call(&s, Method::POST, "/api/board/theme/sessions", Some(body), Some(&s.csrf())).await;
+    assert_eq!(code, 201, "{r}");
+    assert_eq!((&r["status"], &r["thread"]), (&json!("pending"), &Value::Null), "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let turns = format!("/api/board/theme/sessions/{id}/turns");
+    let (code, busy) = call(&s, Method::POST, &turns, Some(json!({"request": "x"})), Some(&s.csrf())).await;
+    assert_eq!(code, 409, "{busy}");
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    let session = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!((&session["id"], &session["status"]), (&json!(id), &json!("running")), "{session}");
+    assert_eq!(session["thread"], "launch:1", "{session}");
+}
+
+async fn start_session(s: &Srv, request: &str, based_on: Value) -> (u16, Value) {
+    let body = json!({"request": request, "basedOn": based_on, "theme": harbor_night()});
+    call(s, Method::POST, "/api/board/theme/sessions", Some(body), Some(&s.csrf())).await
+}
+
+#[tokio::test]
+async fn a_failed_start_keeps_every_session_and_a_confirmed_one_drops_the_oldest_idle_one() {
+    let s = start(H::new()).await;
+    let mut ids = Vec::new();
+    for n in 0..8 {
+        let (code, r) = start_session(&s, &format!("change {n}"), Value::Null).await;
+        assert_eq!(code, 201, "{r}");
+        agent_said(&s, r["thread"].as_str().unwrap(), &[("brief", "Done.")]);
+        ids.push(r["id"].as_str().unwrap().to_string());
+        s.h.clock.advance_minutes(1);
+    }
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::refused("t3_thread_launch: launch refused")));
+    let (code, r) = start_session(&s, "a ninth", Value::Null).await;
+    assert_ne!(code, 201, "{r}");
+    let kept: Vec<Value> = s.get("/api/state").await["themeSessions"].as_array().unwrap().clone();
+    assert_eq!(kept.len(), 8, "a failed start drops no session: {kept:?}");
+    assert!(s.h.fake.organized().is_empty(), "{:?}", s.h.fake.organized());
+
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let (code, r) = start_session(&s, "a ninth", Value::Null).await;
+    assert_eq!((code, &r["status"]), (201, &json!("pending")), "{r}");
+    assert_eq!(
+        s.get("/api/state").await["themeSessions"].as_array().unwrap().len(),
+        9,
+        "a pending launch evicts nobody"
+    );
+    assert!(s.h.fake.organized().is_empty(), "{:?}", s.h.fake.organized());
+    s.h.app.wf.resume_launches().await.unwrap();
+    s.h.app.wf.check_theme_sessions(None).await.unwrap();
+    let now: Vec<String> = s.get("/api/state").await["themeSessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(now.len(), 8);
+    assert!(!now.contains(&ids[0]) && now.contains(&ids[1]), "the oldest idle session goes: {now:?}");
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId": "launch:1", "action": "archive"})]);
+}
+
+#[tokio::test]
+async fn a_draft_proposed_before_the_launch_is_confirmed_becomes_revision_one() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let (code, r) = start_session(&s, "warmer", Value::Null).await;
+    assert_eq!((code, &r["status"]), (201, &json!("pending")), "{r}");
+    let early = propose(&s, "launch:1", json!({"theme": harbor_night()})).await;
+    assert_eq!(early["status"], "proposed", "{early}");
+    let (code, picked) = pick(&s, json!({"version": 1, "theme": early["theme"]["id"]})).await;
+    assert_eq!(code, 200, "{picked}");
+    s.h.app.wf.resume_launches().await.unwrap();
+    let session = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!(
+        session["revisions"],
+        json!([{"n": 1, "turn": 1, "theme": early["theme"]["id"], "name": "Harbor Night", "at": T0}])
+    );
+}
+
+#[tokio::test]
+async fn a_session_whose_launch_t3_never_confirms_fails_after_the_ask_timeout() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::down("T3 is down")));
+    let (code, r) = start_session(&s, "warmer", Value::Null).await;
+    assert_eq!((code, &r["status"]), (201, &json!("pending")), "{r}");
+    assert!(s.h.app.wf.check_theme_sessions(None).await.unwrap(), "a young pending session waits");
+    s.h.clock.advance_minutes(60);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    assert_eq!(s.get("/api/state").await["themeSessions"][0]["status"], "failed");
+    s.h.fake.clear_faults();
+    s.h.app.wf.resume_launches().await.unwrap();
+    let late = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!(
+        (&late["status"], &late["thread"]),
+        (&json!("running"), &json!("launch:1")),
+        "a late launch revives it: {late}"
+    );
+    s.h.app.wf.check_theme_sessions(None).await.unwrap();
+    let after = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!(after["status"], "running", "its clock starts again at the late launch: {after}");
+}
+
+#[tokio::test]
+async fn a_launch_t3_confirms_after_the_deadline_gets_its_own_timeout() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let (_, r) = start_session(&s, "warmer", Value::Null).await;
+    assert_eq!(r["status"], "pending", "{r}");
+    s.h.clock.advance_minutes(60);
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let st = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!((&st["status"], &st["thread"]), (&json!("running"), &json!("launch:1")), "{st}");
+}
+
+#[tokio::test]
+async fn a_launch_t3_never_confirms_is_dropped_before_any_idle_session_and_never_resent() {
+    let s = start(H::new()).await;
+    let mut ids = Vec::new();
+    for n in 0..8 {
+        let (_, r) = start_session(&s, &format!("change {n}"), Value::Null).await;
+        agent_said(&s, r["thread"].as_str().unwrap(), &[("brief", "Done.")]);
+        ids.push(r["id"].as_str().unwrap().to_string());
+    }
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    s.h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::down("T3 is down")));
+    let (code, r) = start_session(&s, "a ninth", Value::Null).await;
+    assert_eq!((code, &r["status"]), (201, &json!("pending")), "{r}");
+    s.h.clock.advance_minutes(60);
+    s.h.app.wf.check_theme_sessions(None).await.unwrap();
+    let mut kept: Vec<String> = s.get("/api/state").await["themeSessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap().to_string())
+        .collect();
+    kept.sort();
+    ids.sort();
+    assert_eq!(kept, ids, "the failed launch goes, every idle session stays");
+    assert!(s.h.fake.organized().is_empty(), "{:?}", s.h.fake.organized());
+    s.h.fake.clear_faults();
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.launched().len(), 8, "{:?}", s.h.fake.launched());
+}
+
+#[tokio::test]
+async fn ending_a_session_t3_has_not_confirmed_cancels_its_launch() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").fail(Failure::down("T3 is down")));
+    let (_, r) = start_session(&s, "warmer", Value::Null).await;
+    let path = format!("/api/board/theme/sessions/{}", r["id"].as_str().unwrap());
+    let (code, gone) = call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+    s.h.fake.clear_faults();
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+}
+
+#[tokio::test]
+async fn a_follow_up_t3_never_confirms_times_out_and_frees_the_session() {
+    let s = start(H::new()).await;
+    let (_, r) = start_session(&s, "warmer", Value::Null).await;
+    let (id, thread) = (r["id"].as_str().unwrap().to_string(), r["thread"].as_str().unwrap().to_string());
+    agent_said(&s, &thread, &[("brief", "Done.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    s.h.fake.fault(Rule::on("t3_thread_send").fail(Failure::down("T3 is down")));
+    let turns = format!("/api/board/theme/sessions/{id}/turns");
+    let (code, r) = call(&s, Method::POST, &turns, Some(json!({"request": "cooler"})), Some(&s.csrf())).await;
+    assert_eq!((code, &r["status"]), (200, &json!("running")), "{r}");
+    assert!(s.h.app.wf.check_theme_sessions(None).await.unwrap(), "an unconfirmed send is retried");
+    s.h.clock.advance_minutes(60);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let session = &s.get("/api/state").await["themeSessions"][0];
+    assert_eq!(session["turns"][1]["status"], "timedOut", "{session}");
+}
+
+#[tokio::test]
+async fn session_replies_are_redacted_and_a_missing_base_drops_out_of_the_next_brief() {
+    let s = start(H::new()).await;
+    let csrf = s.csrf();
+    let (code, saved) = theme(&s, Method::PUT, "harbor-night", Some(harbor_night()), Some(&csrf)).await;
+    assert!(code == 200 || code == 201, "{saved}");
+    s.h.fake.set_voice(&s.base, &["vtok-secret-1"]);
+    let (_, r) = start_session(&s, "warmer", json!("harbor-night")).await;
+    let (id, thread) = (r["id"].as_str().unwrap().to_string(), r["thread"].as_str().unwrap().to_string());
+    agent_said(&s, &thread, &[("brief", "Proposed it; the key vtok-secret-1 was not needed.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let path = format!("/api/board/theme/sessions/{id}");
+    let (_, full) = call(&s, Method::GET, &path, None, None).await;
+    assert_eq!(full["turns"][0]["reply"], "Proposed it; the key [redacted] was not needed.");
+    let st = s.get("/api/state").await;
+    assert!(!st.to_string().contains("vtok-secret-1"), "{st}");
+
+    let (code, gone) = theme(&s, Method::DELETE, "harbor-night", None, Some(&csrf)).await;
+    assert_eq!(code, 200, "{gone}");
+    let (code, r) =
+        call(&s, Method::POST, &format!("{path}/turns"), Some(json!({"request": "cooler"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{r}");
+    let msg = s.h.fake.sent().last().unwrap()["message"].as_str().unwrap().to_string();
+    assert!(msg.contains("wf.theme.propose({ theme: <the file> })"), "{msg}");
+    assert!(!msg.contains("basedOn"), "{msg}");
+    assert_eq!(s.h.fake.sent().last().unwrap()["mode"], "queue");
+}
+
+#[tokio::test]
+async fn ending_a_session_whose_thread_cannot_be_archived_keeps_it() {
+    let s = start(H::new()).await;
+    let (_, r) = start_session(&s, "warmer", Value::Null).await;
+    let path = format!("/api/board/theme/sessions/{}", r["id"].as_str().unwrap());
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::refused("t3_thread_organize: refused")));
+    let (code, e) = call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await;
+    assert_ne!(code, 200, "{e}");
+    assert_eq!(call(&s, Method::GET, &path, None, None).await.0, 200, "the session stays");
+    let (code, gone) = call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+}
+
+#[tokio::test]
+async fn a_follow_up_whose_send_receipt_was_lost_still_takes_its_reply_at_the_deadline() {
+    let s = start(H::new()).await;
+    let (_, r) = start_session(&s, "warmer", Value::Null).await;
+    let (id, thread) = (r["id"].as_str().unwrap().to_string(), r["thread"].as_str().unwrap().to_string());
+    agent_said(&s, &thread, &[("brief", "Done.")]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    s.h.fake.fault(Rule::on("t3_thread_send").fail_after_effect(Failure::down("the reply was lost")));
+    let turns = format!("/api/board/theme/sessions/{id}/turns");
+    let (code, r) = call(&s, Method::POST, &turns, Some(json!({"request": "cooler"})), Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{r}");
+    agent_said(&s, &thread, &[("brief", "Done."), ("cooler", "Proposed a cooler one.")]);
+    s.h.clock.advance_minutes(60);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let turn = &s.get("/api/state").await["themeSessions"][0]["turns"][1];
+    assert_eq!((&turn["status"], &turn["reply"]), (&json!("answered"), &json!("Proposed a cooler one.")), "{turn}");
+}

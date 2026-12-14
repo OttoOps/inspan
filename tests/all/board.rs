@@ -2853,7 +2853,7 @@ async fn context_names_that_match_under_full_case_folding_are_taken() {
     assert_eq!(context_names(&s.get("/api/contexts").await), [json!("Straße"), json!("ς")]);
 }
 
-async fn next_state(r: &mut reqwest::Response, buf: &mut Vec<u8>) -> Value {
+pub(crate) async fn next_state(r: &mut reqwest::Response, buf: &mut Vec<u8>) -> Value {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         while let Some(end) = buf.windows(2).position(|w| w == b"\n\n") {

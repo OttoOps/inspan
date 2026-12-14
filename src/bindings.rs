@@ -5,6 +5,7 @@ use ts_rs::{Config, ExportError, TS};
 
 use crate::board::BoardState;
 use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
+use crate::board_theme_sessions::{ThemeSession, ThemeSessionDeleted, ThemeTurnBody};
 use crate::board_themes::{
     BoardThemes, ThemeDeleted, ThemeDescribeBody, ThemePickBody, ThemePicked, ThemeRefused, ThemeSaved, ThemeStale,
 };
@@ -51,6 +52,9 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     ThemeStale::export_all(&cfg)?;
     ThemePickBody::export_all(&cfg)?;
     ThemeDescribeBody::export_all(&cfg)?;
+    ThemeSession::export_all(&cfg)?;
+    ThemeTurnBody::export_all(&cfg)?;
+    ThemeSessionDeleted::export_all(&cfg)?;
     OpenVsxSearch::export_all(&cfg)?;
     OpenVsxInstall::export_all(&cfg)?;
     OpenVsxInstallBody::export_all(&cfg)?;
