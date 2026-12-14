@@ -97,9 +97,9 @@ export function evidenceTree() {
     }),
     ticket("console", 985, "Save-all tests time out on CI", { status: "idle" }),
     ticket("atlas", 348, "Trace blockers in the dependency graph", { status: "idle", lastProgressAt: ago(90 * 60), upAt: ago(90 * 60) }),
-    ticket("atlas", 349, "Pick the graph's default layout", { status: "idle", activeSlots: 0, lastProgressAt: ago(90 * 60), upAt: ago(90 * 60) }),
-    ticket("jobs", 143, "Batch worker retries", { status: "idle", activeSlots: 0, lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
-    ticket("jobs", 150, "Count cancelled runs in the retry budget", { status: "idle", activeSlots: 0, lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
+    ticket("atlas", 349, "Pick the graph's default layout", { status: "idle", lastProgressAt: ago(90 * 60), upAt: ago(90 * 60) }),
+    ticket("jobs", 143, "Batch worker retries", { status: "idle", lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
+    ticket("jobs", 150, "Count cancelled runs in the retry budget", { status: "idle", lastProgressAt: ago(42 * 60), upAt: ago(42 * 60) }),
     ticket("inventory", 21, "Reconcile outstanding orders", {
       activeSlots: 2,
       workers: [

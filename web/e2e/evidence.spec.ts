@@ -140,8 +140,19 @@ test.describe("the prototype's two representative asks", () => {
         await pane(page, "needs").locator(`article.nc[data-card="${id}"] .nc-plus`).click();
         const items = page.getByRole("menuitem");
         await expect(items.first()).toBeVisible();
-        const lead = await items.evaluateAll((els, n) => els.slice(0, n).map((el) => ({ text: (el as HTMLElement).innerText.trim(), off: (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true" })), over.length);
-        expect(lead).toEqual(over.map((text) => ({ text, off: false })));
+        const lead = await items.evaluateAll(
+          (els, n) =>
+            els.slice(0, n).map((el) => {
+              el.scrollIntoView({ block: "nearest" });
+              const r = el.getBoundingClientRect();
+              const box = (el.closest('[role="menu"]') ?? document.documentElement).getBoundingClientRect();
+              const inside = r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 && r.left >= box.left - 0.5 && r.right <= box.right + 0.5;
+              const hit = [r.top + 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+              return { text: (el as HTMLElement).innerText.trim(), whole: inside && hit && r.height > 0, off: (el as HTMLButtonElement).disabled === true || el.getAttribute("aria-disabled") === "true" };
+            }),
+          over.length,
+        );
+        expect(lead).toEqual(over.map((text) => ({ text, whole: true, off: false })));
         await page.keyboard.press("Escape");
         await page.mouse.move(0, 0);
       }
