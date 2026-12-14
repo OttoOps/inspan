@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { blurWindow, boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -183,6 +183,84 @@ test.describe("PRs in progress holds while in use", () => {
   });
 });
 
+test("shows new cards in Needs you once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone has no hover and no second window");
+  const [c0, c1, c2] = gateCards(3);
+  const first = { ...boardState([c0, c1]), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc")).toHaveCount(2);
+  await needs.locator('article[data-card="c0"] .nc-top').hover();
+  await needs.locator('article[data-card="c0"]').focus();
+  await emit({ ...first, rev: 2, cards: [c0, c1, c2] });
+  await expect(needs.getByRole("button", { name: "Show 1 new in Needs you" })).toBeVisible();
+  await blurWindow(page);
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+  await expect(needs.getByRole("button", { name: "Show 1 new in Needs you" })).toHaveCount(0);
+});
+
+test("holds Needs you again once the pointer moves on a card after the window lost focus", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone has no hover and no second window");
+  const [c0, c1, c2, c3] = gateCards(4);
+  const first = { ...boardState([c0, c1]), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator("article.nc")).toHaveCount(2);
+  const top = needs.locator('article[data-card="c0"] .nc-top');
+  await top.hover();
+  await blurWindow(page);
+  await emit({ ...first, rev: 2, cards: [c0, c1, c2] });
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+  const box = (await top.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2 + 3, box.y + box.height / 2);
+  await emit({ ...first, rev: 3, cards: [c0, c1, c2, c3] });
+  await expect(needs.getByRole("button", { name: "Show 1 new in Needs you" })).toBeVisible();
+  await expect(needs.locator('article[data-card="c3"]')).toHaveCount(0);
+});
+
+test("keeps showing new cards when Needs you grows under a still pointer while the window is unfocused", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time and has no hover");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const [c0, c1, c2] = gateCards(3);
+  const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await expect(needs.locator(".all-clear")).toBeVisible();
+  const box = (await needs.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height + 40);
+  await blurWindow(page);
+  await emit({ ...first, rev: 2, cards: [c0, c1] });
+  await expect.poll(async () => (await needs.boundingBox())!.height).toBeGreaterThan(box.height + 80);
+  await frames(page);
+  await emit({ ...first, rev: 3, cards: [c0, c1, c2] });
+  await expect(needs.locator('article[data-card="c2"]')).toBeVisible();
+  await expect(needs.getByRole("button", { name: "Show 1 new in Needs you" })).toHaveCount(0);
+});
+
+test("keeps Issues in progress updating once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone shows one pane at a time and has no hover");
+  const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const issues = pane(page, "issues");
+  const head = issues.locator(".ix-hd").first();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  await expect(issues.locator(".ix-row")).toHaveCount(2);
+  await issues.locator('.ix-row[data-key="th-10"] .ix-age').hover();
+  await issues.locator('.ix-row[data-key="th-10"] button').first().focus();
+  await blurWindow(page);
+  await emit({ ...first, rev: 2, tree: [ticket(10), ticket(12)] });
+  await expect(issues.locator('.ix-row[data-key="th-12"]')).toBeVisible();
+  await expect(issues.getByRole("button", { name: "Show 1 new in Issues in progress" })).toHaveCount(0);
+});
+
 test("Go to card shows a card held behind N new", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone shows one pane at a time");
   const cards = gateCards(3);
@@ -264,6 +342,62 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     const tile = await needs.locator("article.nc").first().boundingBox();
     expect(tile!.y + tile!.height).toBeLessThanOrEqual(view!.y + view!.height + 0.5);
   });
+
+  test("fits arriving asks once the window loses focus with the pointer and focus left in Issues in progress", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const first = { ...boardState(), tree: [ticket(10), ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const needs = pane(page, "needs");
+    await expect(needs.locator(".all-clear")).toBeVisible();
+    const issues = pane(page, "issues");
+    const head = issues.locator(".ix-hd").first();
+    await issues.locator(".pane-body").hover();
+    await head.focus();
+    await frames(page);
+    const before = await top(page, "issues");
+    await emit({ ...first, rev: 2, cards: gateCards(2) });
+    await expect(needs.locator("article.nc")).toHaveCount(2);
+    await frames(page);
+    expect(await top(page, "issues")).toBe(before);
+    await blurWindow(page);
+    await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
+    const view = await needs.locator(".pane-body").boundingBox();
+    const tile = await needs.locator("article.nc").last().boundingBox();
+    expect(tile!.y + tile!.height).toBeLessThanOrEqual(view!.y + view!.height + 0.5);
+  });
+
+  for (const left of ["focus", "pointer"] as const) {
+    test(`gives Needs you the room a live update frees once the window loses focus with the ${left} left on a card`, async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const [c0, ...rest] = gateCards(20);
+      const first = { ...boardState([c0, ...rest.slice(0, 13).map((c) => ({ ...(c as object), ticket: "th-10" }))]), tree: [ticket(10)] };
+      const emit = await liveStream(page, first);
+      await serveBoard(page, first);
+      await page.goto("./");
+      const needs = pane(page, "needs");
+      const body = needs.locator(".pane-body");
+      const issues = pane(page, "issues");
+      const head = issues.locator(".ix-hd").first();
+      if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+      const row = issues.locator(".ix-row").first();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(row).toBeVisible();
+      await expect(body).toHaveAttribute("data-room", /\d+/);
+      await frames(page, 15);
+      const room = await body.getAttribute("data-room");
+      const tall = (await row.boundingBox())!.height;
+      const card = needs.locator('article[data-card="c0"]');
+      if (left === "focus") await card.focus();
+      else await card.locator(".nc-act").first().hover();
+      await blurWindow(page);
+      await emit({ ...first, rev: 2, cards: [c0, ...rest.slice(13)] });
+      await expect.poll(async () => (await row.boundingBox())?.height ?? 0).toBeLessThan(tall);
+      await expect.poll(() => body.getAttribute("data-room")).not.toBe(room);
+    });
+  }
 
   test("keeps the focused control in PRs in progress still while asks resolve, then gives the room back", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
