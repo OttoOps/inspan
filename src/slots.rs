@@ -69,7 +69,7 @@ const ROLE_KEYS: &[&str] = &["description", "side", "tier", "needs", "seats", "m
 pub const MAX_SEATS: u64 = 64;
 pub const MAX_ROLES: usize = 64;
 const MAX_NEEDS: usize = 16;
-const ROLE_WORD_CAP: usize = 64;
+pub const ROLE_WORD_CAP: usize = 64;
 const ROLE_LIST_KEYS: &[&str] = &["source", "spec", "problem", "note", "warning"];
 const ROLE_META: &[&str] = &["role", "description", "side", "tier", "needs", "seats", "minFamilies", "catalog"];
 pub const PROFILE_KEYS: &[&str] = &["models", "review", "passes"];
@@ -672,7 +672,7 @@ pub fn py_repr(v: &Value) -> String {
     }
 }
 
-fn py_str(s: &str) -> String {
+pub fn py_str(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::from(quote);
     for c in s.chars() {
@@ -720,7 +720,7 @@ fn nonempty_str(v: &Value) -> bool {
     v.as_str().is_some_and(|s| !s.is_empty())
 }
 
-fn step_id_ok(s: &str) -> bool {
+pub fn step_id_ok(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else { return false };
     first.is_ascii_alphanumeric() && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -1186,7 +1186,7 @@ pub fn builtin_tier(name: &str) -> Option<Value> {
     })
 }
 
-fn word_problem(w: &str, what: &str, name: &str) -> Option<String> {
+pub fn word_problem(w: &str, what: &str, name: &str) -> Option<String> {
     if !step_id_ok(name) {
         Some(format!("{w}: {} is not a {what} (letters, digits, `-`, `_`, `.`)", py_str(name)))
     } else if name.len() > ROLE_WORD_CAP {
@@ -1196,7 +1196,7 @@ fn word_problem(w: &str, what: &str, name: &str) -> Option<String> {
     }
 }
 
-fn tier_names(cfg: &Map<String, Value>) -> Vec<String> {
+pub fn tier_names(cfg: &Map<String, Value>) -> Vec<String> {
     let user = cfg.get(TIERS_KEY).and_then(Value::as_object).into_iter().flat_map(|t| t.keys().cloned());
     let builtin = BUILTIN_TIERS.iter().map(|(t, _, _)| t.to_string());
     let mut names: Vec<String> = Vec::new();
@@ -1208,58 +1208,98 @@ fn tier_names(cfg: &Map<String, Value>) -> Vec<String> {
     names
 }
 
-fn tiers_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+pub fn tiers_keyed_problems(at: &str, v: &Value) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
+    let mut top = Vec::new();
+    let mut by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let Some(tiers) = v.as_object() else {
-        problems.push(Some(format!("{at}.{TIERS_KEY}: must be an object keyed by tier name")));
-        return;
+        top.push(format!("{at}.{TIERS_KEY}: must be an object keyed by tier name"));
+        return (top, by_key);
     };
     let mut seen = HashSet::new();
     for (name, spec) in tiers {
         let w = format!("{at}.{TIERS_KEY}.{name}");
+        let mut entry: Vec<Option<String>> = Vec::new();
         match word_problem(&w, "tier name", name) {
-            Some(p) => problems.push(Some(p)),
+            Some(p) => entry.push(Some(p)),
             None if !seen.insert(name.to_ascii_lowercase()) => {
-                problems.push(Some(format!("{w}: duplicate tier {} (names ignore case)", py_str(name))))
+                entry.push(Some(format!("{w}: duplicate tier {} (names ignore case)", py_str(name))))
             }
             None => {}
         }
-        standalone_problems(&w, spec, problems);
+        standalone_problems(&w, spec, &mut entry);
+        let found: Vec<String> = entry.into_iter().flatten().collect();
+        if !found.is_empty() {
+            by_key.entry(name.clone()).or_default().extend(found);
+        }
+    }
+    (top, by_key)
+}
+
+fn tiers_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    let (top, by_key) = tiers_keyed_problems(at, v);
+    problems.extend(top.into_iter().map(Some));
+    if let Some(tiers) = v.as_object() {
+        for name in tiers.keys() {
+            if let Some(list) = by_key.get(name) {
+                problems.extend(list.iter().cloned().map(Some));
+            }
+        }
     }
 }
 
-fn bindings_problems(at: &str, v: &Value, tiers: &[String], problems: &mut Vec<Option<String>>) {
+pub fn bindings_keyed_problems(at: &str, v: &Value, tiers: &[String]) -> (Vec<String>, BTreeMap<String, Vec<String>>) {
+    let mut top = Vec::new();
+    let mut by_key: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let Some(roles) = v.as_object() else {
-        problems.push(Some(format!("{at}.{ROLES_KEY}: must be an object keyed by role name")));
-        return;
+        top.push(format!("{at}.{ROLES_KEY}: must be an object keyed by role name"));
+        return (top, by_key);
     };
     let mut seen = HashSet::new();
     for (name, binding) in roles {
         let w = format!("{at}.{ROLES_KEY}.{name}");
+        let mut entry: Vec<Option<String>> = Vec::new();
         match word_problem(&w, "role name", name) {
-            Some(p) => problems.push(Some(p)),
+            Some(p) => entry.push(Some(p)),
             None if MODEL_ROLES.iter().any(|r| r.eq_ignore_ascii_case(name)) => {
-                problems.push(Some(format!("{w}: {} is a built-in model role; set it under models", py_str(name))))
+                entry.push(Some(format!("{w}: {} is a built-in model role; set it under models", py_str(name))))
             }
             None if !seen.insert(name.to_ascii_lowercase()) => {
-                problems.push(Some(format!("{w}: duplicate role name {} (names ignore case)", py_str(name))))
+                entry.push(Some(format!("{w}: duplicate role name {} (names ignore case)", py_str(name))))
             }
             None => {}
         }
-        let Some(tier) = binding.as_object().and_then(|o| o.get(TIER_KEY)) else {
-            standalone_problems(&w, binding, problems);
-            continue;
-        };
-        if binding.as_object().is_some_and(|o| o.len() != 1) {
-            problems.push(Some(format!("{w}: a tier binding names the tier alone")));
+        if let Some(tier) = binding.as_object().and_then(|o| o.get(TIER_KEY)) {
+            if binding.as_object().is_some_and(|o| o.len() != 1) {
+                entry.push(Some(format!("{w}: a tier binding names the tier alone")));
+            }
+            match tier.as_str() {
+                None => entry.push(Some(format!("{w}.{TIER_KEY}: must be a tier name"))),
+                Some(t) if !tiers.iter().any(|n| n.eq_ignore_ascii_case(t)) => entry.push(Some(format!(
+                    "{w}.{TIER_KEY}: {} names no tier; tiers are {}",
+                    py_str(t),
+                    tiers.join(", ")
+                ))),
+                Some(_) => {}
+            }
+        } else {
+            standalone_problems(&w, binding, &mut entry);
         }
-        match tier.as_str() {
-            None => problems.push(Some(format!("{w}.{TIER_KEY}: must be a tier name"))),
-            Some(t) if !tiers.iter().any(|n| n.eq_ignore_ascii_case(t)) => problems.push(Some(format!(
-                "{w}.{TIER_KEY}: {} names no tier; tiers are {}",
-                py_str(t),
-                tiers.join(", ")
-            ))),
-            Some(_) => {}
+        let found: Vec<String> = entry.into_iter().flatten().collect();
+        if !found.is_empty() {
+            by_key.entry(name.clone()).or_default().extend(found);
+        }
+    }
+    (top, by_key)
+}
+
+fn bindings_problems(at: &str, v: &Value, tiers: &[String], problems: &mut Vec<Option<String>>) {
+    let (top, by_key) = bindings_keyed_problems(at, v, tiers);
+    problems.extend(top.into_iter().map(Some));
+    if let Some(roles) = v.as_object() {
+        for name in roles.keys() {
+            if let Some(list) = by_key.get(name) {
+                problems.extend(list.iter().cloned().map(Some));
+            }
         }
     }
 }
@@ -2652,7 +2692,7 @@ pub struct ModelSlot {
 }
 
 impl ModelSlot {
-    fn from_value(role: String, v: &Value, source: String) -> ModelSlot {
+    pub fn from_value(role: String, v: &Value, source: String) -> ModelSlot {
         let chain = v.as_array().map(|a| a.iter().filter_map(Value::as_object).cloned().collect());
         ModelSlot { role, spec: v.as_object().cloned(), chain, source }
     }
@@ -3204,6 +3244,14 @@ impl Resolved {
     pub fn build_user_with(folders: &Folders, skills: Vec<Skill>) -> Resolved {
         let config_path = folders.user_config();
         let config_raw = read_optional(&config_path);
+        Resolved::build_user_from_raw(config_path, config_raw, skills)
+    }
+
+    pub fn build_user_from_raw(
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+        skills: Vec<Skill>,
+    ) -> Resolved {
         let config_exists = !matches!(config_raw, Ok(None));
         let snap = Snapshot {
             fingerprint: String::new(),
@@ -4507,7 +4555,7 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
 }
 
-fn model_text(m: &Value) -> String {
+pub fn model_text(m: &Value) -> String {
     let s = &m["spec"];
     let mut t = if s.is_null() && (m["slot"] == "model.reviewer" || m["side"] == REVIEWER_ROLE) {
         "unset".to_string()
@@ -4756,7 +4804,7 @@ pub fn doctor(r: &Resolved, caps: &Caps) -> (Vec<String>, Vec<String>, Value) {
     (problems, warnings, eff)
 }
 
-fn chain_problems(at: &str, chain: &[Value]) -> Vec<String> {
+pub fn chain_problems(at: &str, chain: &[Value]) -> Vec<String> {
     chain
         .iter()
         .enumerate()
@@ -4852,6 +4900,10 @@ fn stamp_bytes(h: &mut Sha256, p: &Path, read: &std::result::Result<Option<Vec<u
     }
 }
 
+pub fn read_optional_bytes(p: &Path) -> std::result::Result<Option<Vec<u8>>, String> {
+    read_optional(p)
+}
+
 fn read_optional(p: &Path) -> std::result::Result<Option<Vec<u8>>, String> {
     match std::fs::read(p) {
         Ok(raw) => Ok(Some(raw)),
@@ -4918,6 +4970,29 @@ impl Snapshot {
         listed: &[String],
         enabled_override: Option<&Enabled>,
     ) -> Snapshot {
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
+        Snapshot::capture_inner(folders, root, listed, enabled_override, config_path, config_raw)
+    }
+
+    pub fn capture_with_user_config(
+        folders: &Folders,
+        root: &Path,
+        listed: &[String],
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+    ) -> Snapshot {
+        Snapshot::capture_inner(folders, root, listed, None, config_path, config_raw)
+    }
+
+    fn capture_inner(
+        folders: &Folders,
+        root: &Path,
+        listed: &[String],
+        enabled_override: Option<&Enabled>,
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+    ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
         h.update(b"|slots-schema:7\n");
@@ -4925,8 +5000,6 @@ impl Snapshot {
             h.update(s.as_bytes());
             h.update(b",");
         }
-        let config_path = folders.user_config();
-        let config_raw = read_optional(&config_path);
         let config_exists = !matches!(config_raw, Ok(None));
         stamp_bytes(&mut h, &config_path, &config_raw);
         let repo_key = match &config_raw {

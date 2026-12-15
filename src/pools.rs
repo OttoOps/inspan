@@ -593,7 +593,7 @@ struct Ask<'a> {
 }
 
 tokio::task_local! {
-    static CAPS_MEMO: RefCell<BTreeMap<Option<String>, Value>>;
+    static CAPS_MEMO: RefCell<BTreeMap<Option<String>, std::result::Result<Value, String>>>;
 }
 
 pub(crate) async fn with_caps_memo<F: Future>(read: F) -> F::Output {
@@ -862,11 +862,17 @@ impl Wf {
     pub(crate) async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
         let key = model.map(String::from);
         if let Ok(Some(hit)) = CAPS_MEMO.try_with(|m| m.borrow().get(&key).cloned()) {
-            return Ok(hit);
+            return hit.map_err(anyhow::Error::msg);
         }
-        let caps = to_json(&self.harness().capabilities(model).await?);
-        let _ = CAPS_MEMO.try_with(|m| m.borrow_mut().insert(key, caps.clone()));
-        Ok(caps)
+        self.capabilities_fresh(model).await
+    }
+
+    pub(crate) async fn capabilities_fresh(&self, model: Option<&str>) -> Result<Value> {
+        let key = model.map(String::from);
+        let res = self.harness().capabilities(model).await.map(|c| to_json(&c));
+        let cached = res.as_ref().cloned().map_err(|e| format!("{e:#}"));
+        let _ = CAPS_MEMO.try_with(|m| m.borrow_mut().insert(key, cached));
+        Ok(res?)
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {

@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use crate::capabilities::{self, Tagger};
 use crate::family::model_family;
-use crate::harness::to_json;
 use crate::pools::{self, PoolConfig, PoolMember};
 use crate::slots::{self, Caller, Caps, Folders, ModelSlot, PoolLook, Resolved, Side};
 use crate::store::InstanceFolder;
@@ -179,10 +178,14 @@ impl Wf {
         if let Some(d) = self.drivers.lock().unwrap_or_else(|e| e.into_inner()).get(instance) {
             return Some(d.clone());
         }
-        let caps = self.harness().capabilities(None).await.ok()?;
+        let caps = self.capabilities(None).await.ok()?;
         let mut known = self.drivers.lock().unwrap_or_else(|e| e.into_inner());
-        for p in caps.providers.into_iter().filter(|p| !p.driver.is_empty()) {
-            known.insert(p.instance_id, p.driver);
+        for p in caps["providers"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(driver)) =
+                (p["providerInstanceId"].as_str(), p["driverKind"].as_str().filter(|d| !d.is_empty()))
+            {
+                known.insert(id.to_string(), driver.to_string());
+            }
         }
         known.get(instance).cloned()
     }
@@ -358,6 +361,35 @@ impl Wf {
         Ok(if skill_tool { r } else { r.without_skill_tool() })
     }
 
+    pub(crate) async fn resolve_project_slots_with_user_config(
+        &self,
+        workspace_root: &str,
+        config_path: PathBuf,
+        config_raw: std::result::Result<Option<Vec<u8>>, String>,
+    ) -> Result<Resolved> {
+        let ctx = self.slot_ctx(None, &Reported::default(), Some(workspace_root), None).await?;
+        let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
+        let folders = ctx.folders.clone();
+        let root = ctx.root.clone();
+        let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
+        let store = self.store.clone();
+        let at = self.now();
+        let r = tokio::task::spawn_blocking(move || -> Result<Resolved> {
+            let snap = slots::Snapshot::capture_with_user_config(&folders, &root, &[], config_path, config_raw);
+            if let Some((stored, data)) = store.slot_resolution(&key)?
+                && stored == snap.fingerprint
+                && let Ok(r) = serde_json::from_value::<Resolved>(data)
+            {
+                return Ok(r);
+            }
+            let r = snap.build();
+            store.slot_resolution_set(&key, &snap.fingerprint, &serde_json::to_value(&r)?, &at)?;
+            Ok(r)
+        })
+        .await??;
+        Ok(if skill_tool { r } else { r.without_skill_tool() })
+    }
+
     pub(crate) async fn resolve_project_slots(&self, workspace_root: Option<&str>) -> Result<Resolved> {
         match workspace_root.filter(|r| !r.trim().is_empty()) {
             Some(r) => {
@@ -376,8 +408,8 @@ impl Wf {
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
     ) -> Caps {
-        let mut base = match self.harness().capabilities(None).await {
-            Ok(c) => to_json(&c),
+        let mut base = match self.capabilities(None).await {
+            Ok(c) => c,
             Err(e) => return Caps::Failed(e.to_string()),
         };
         let scoped = |caps: &Value| -> Value {
@@ -406,9 +438,9 @@ impl Wf {
                 .map(String::from),
         };
         if let Some(model) = search
-            && let Ok(extra) = self.harness().capabilities(Some(&model)).await
+            && let Ok(extra) = self.capabilities(Some(&model)).await
         {
-            slots::merge_caps(&mut base, &to_json(&extra));
+            slots::merge_caps(&mut base, &extra);
         }
         Caps::Got(scoped(&base))
     }
@@ -418,8 +450,8 @@ impl Wf {
     }
 
     pub(crate) async fn caps_for_specs(&self, specs: &[Option<serde_json::Map<String, Value>>]) -> Caps {
-        let mut base = match self.harness().capabilities(None).await {
-            Ok(c) => to_json(&c),
+        let mut base = match self.capabilities(None).await {
+            Ok(c) => c,
             Err(e) => return Caps::Failed(e.to_string()),
         };
         let searches = slots::model_searches(specs);
@@ -435,9 +467,9 @@ impl Wf {
             };
             for model in searches {
                 if needs_search(&base, &model)
-                    && let Ok(extra) = self.harness().capabilities(Some(&model)).await
+                    && let Ok(extra) = self.capabilities(Some(&model)).await
                 {
-                    slots::merge_caps(&mut base, &to_json(&extra));
+                    slots::merge_caps(&mut base, &extra);
                 }
             }
         }
@@ -490,7 +522,7 @@ impl Wf {
         if !searched.contains_key(&model) {
             let mut found = self.capabilities(Some(&model)).await;
             if found.is_err() {
-                found = self.capabilities(Some(&model)).await;
+                found = self.capabilities_fresh(Some(&model)).await;
             }
             searched.insert(model.clone(), found.map_err(|e| format!("{e:#}")));
         }
@@ -503,7 +535,7 @@ impl Wf {
         }
     }
 
-    async fn pool_bases(&self, names: &BTreeSet<String>) -> PoolBases {
+    pub(crate) async fn pool_bases(&self, names: &BTreeSet<String>) -> PoolBases {
         let mut base = PoolBases::new();
         for name in names {
             if !self.config().pools.contains_key(name) {
@@ -720,7 +752,13 @@ impl Wf {
         }
     }
 
-    async fn role_needs(&self, caller: &Caller, v: &Value, unchosen: &Value, caps: &Caps) -> BTreeMap<String, Value> {
+    pub(crate) async fn role_needs(
+        &self,
+        caller: &Caller,
+        v: &Value,
+        unchosen: &Value,
+        caps: &Caps,
+    ) -> BTreeMap<String, Value> {
         let tagger = Tagger::new(&self.config());
         let mut settled: BTreeMap<(String, Vec<String>), Value> = BTreeMap::new();
         let mut ready = BTreeMap::new();
@@ -777,7 +815,7 @@ impl Wf {
         seen.insert(key, why);
     }
 
-    async fn role_looks(&self, r: &Resolved, only: Option<&Value>) -> slots::RoleLooks {
+    pub(crate) async fn role_looks(&self, r: &Resolved, only: Option<&Value>) -> slots::RoleLooks {
         let names = r.role_pools(only);
         let base = self.pool_bases(&names).await;
         let mut failures = BTreeMap::new();
@@ -1219,14 +1257,14 @@ type LookKey = (String, Vec<String>, Vec<String>);
 
 type Searches = BTreeMap<String, std::result::Result<Value, String>>;
 
-type PoolBases = BTreeMap<String, Option<std::result::Result<(), (String, bool)>>>;
+pub(crate) type PoolBases = BTreeMap<String, Option<std::result::Result<(), (String, bool)>>>;
 
 pub(crate) const LAUNCH_ROLES: &[&str] = &["ticket", "worker"];
 pub(crate) const REVIEW_LAUNCH_ROLES: &[&str] = &["worker"];
 
 use slots::require_caps;
 
-fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
+pub(crate) fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
     match base.get(pool) {
         None | Some(None) => PoolLook::Missing,
         Some(Some(Err((why, _)))) => PoolLook::Unrunnable(why.clone()),
