@@ -4395,22 +4395,13 @@ impl Wf {
             }
         }
         if live.serialize {
-            let holds = match self.revalidate_live_file_conflicts(i, &open, live).await {
-                Ok(holds) => holds,
-                Err(e) => {
-                    return Ok(Some(LaunchBlock {
-                        reason: format!("live file conflict check failed: {e:#}"),
-                        retryable: true,
-                    }));
-                }
-            };
-            if let Some(first) = holds.first() {
-                return Ok(Some(LaunchBlock::held(format!(
-                    "conflicts with running ticket {} on {}",
-                    first.label,
-                    first.files.join(", ")
-                ))));
-            }
+            return Ok(match self.revalidate_live_file_conflicts(i, &open, live).await {
+                Ok(reason) => reason.map(LaunchBlock::held),
+                Err(e) => Some(LaunchBlock {
+                    reason: format!("live file conflict check failed: {e:#}"),
+                    retryable: true,
+                }),
+            });
         }
         Ok(None)
     }
@@ -4420,7 +4411,7 @@ impl Wf {
         candidate: &FlowIssue,
         open: &[Ticket],
         live: &mut LiveChecks,
-    ) -> Result<Vec<FileConflictBlock>> {
+    ) -> Result<Option<String>> {
         let LiveChecks { covered, aliases, closed, sc, .. } = live;
         let cand_repo = canonicalize_repo(aliases, &candidate.repo);
         let rkey = cand_repo.to_ascii_lowercase();
@@ -4436,7 +4427,7 @@ impl Wf {
             }
         }
         if running_nums.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let local = sc.local_repos.get(&rkey);
@@ -4463,7 +4454,7 @@ impl Wf {
                 let final_repo = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(query_repo);
                 let issue = &t["issue"];
                 let tk = node_key(&cand_repo, *number);
-                if *number != candidate.number && issue["state"] == "CLOSED" {
+                if issue["state"] == "CLOSED" {
                     closed.insert(tk);
                     continue;
                 }
@@ -4490,9 +4481,12 @@ impl Wf {
                 sc.known_refs.insert(tk, (iref, parsed.state));
             }
         }
+        if closed.contains(&node_key(&cand_repo, candidate.number)) {
+            return Ok(Some(format!("{} is closed", candidate.label)));
+        }
         running_nums.retain(|tn| !closed.contains(&node_key(&cand_repo, *tn)));
         if running_nums.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         let (_, active_branches) = self.collect_active_source_links_for(covered, aliases)?;
@@ -4511,23 +4505,16 @@ impl Wf {
         .await;
         let dismissed_rows = self.store.flow_dismissed_edges()?;
         let dismissed = dismissed_edge_set_from(&dismissed_rows, aliases);
-        let mut out = Vec::new();
         for (repo, number, files) in overlaps {
             let canon = canonicalize_repo(aliases, &repo);
             if is_dismissed(&dismissed, FILE_CONFLICT, &cand_repo, candidate.number, &canon, number) {
                 continue;
             }
             let tk = node_key(&repo, number);
-            let iref = sc.known_refs.get(&tk).map(|(r, _)| r);
-            out.push(FileConflictBlock {
-                repo: iref.map_or_else(|| repo.clone(), |r| r.repo.clone()),
-                number,
-                label: iref.map_or_else(|| label_of(&repo, number), |r| r.label.clone()),
-                url: iref.map_or_else(|| format!("https://github.com/{repo}/issues/{number}"), |r| r.url.clone()),
-                files,
-            });
+            let label = sc.known_refs.get(&tk).map_or_else(|| label_of(&repo, number), |(r, _)| r.label.clone());
+            return Ok(Some(format!("conflicts with running ticket {label} on {}", files.join(", "))));
         }
-        Ok(out)
+        Ok(None)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4660,7 +4647,12 @@ impl Wf {
     }
 
     fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
-        Ok(self.cards()?.into_iter().filter_map(|c| c.flow.clone().map(|p| (c, p))).collect())
+        Ok(self
+            .cards()?
+            .into_iter()
+            .filter_map(|c| c.flow.clone().map(|p| (c, p)))
+            .filter(|(c, _)| !self.flow_card_claimed(c.seq))
+            .collect())
     }
 
     fn retire_flow_card(&self, c: &Card, note: &str) -> Result<bool> {
@@ -5076,6 +5068,9 @@ impl Wf {
             bail!("card {} takes \"{LAUNCH}\" or \"{SKIP}\"", card.id);
         }
         let mut held = self.flow_lock.lock().await;
+        if self.flow_card_claimed(card.seq) {
+            bail!("card {} is already being answered", card.id);
+        }
         let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off);
         let fresh = match &cfg {
             Some(c) => {
@@ -5155,10 +5150,17 @@ impl Wf {
             Some(why) => format!("not launched: {why}"),
             None => format!("answered: {word}"),
         };
-        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&note), &self.now())? {
-            bail!("no open board card {:?}; it was already answered", card.id);
+        let resolve = || -> Result<()> {
+            if !self.retire_flow_card(card, &note)? {
+                bail!("no open board card {:?}; it was already answered", card.id);
+            }
+            self.changed();
+            Ok(())
+        };
+        let recheck = word == LAUNCH && refused.is_none() && live.as_ref().is_some_and(|l| l.serialize);
+        if !recheck {
+            resolve()?;
         }
-        self.changed();
         if let Some(why) = refused {
             let text = format!("card {} is resolved and nothing launched: {why}", card.id);
             if let Some(full) = &at_cap {
@@ -5188,6 +5190,9 @@ impl Wf {
             let own: Vec<u64> = claim.iter().map(|c| c.id()).collect();
             let epic = match &claim {
                 Some(c) => {
+                    if recheck {
+                        c.hold_flow_card(card.seq);
+                    }
                     drop(held);
                     let epic = Box::pin(c.preview()).await;
                     held = self.flow_lock.lock().await;
@@ -5195,9 +5200,15 @@ impl Wf {
                 }
                 None => None,
             };
-            if let Some(live) = &mut live
-                && let Some(block) = Box::pin(self.launch_blocked(&i, None, live, &own)).await?
-            {
+            let blocked = match &mut live {
+                Some(live) => Box::pin(self.launch_blocked(&i, None, live, &own)).await?,
+                None => None,
+            };
+            if recheck {
+                let _g = self.lock.lock().await;
+                resolve()?;
+            }
+            if let Some(block) = blocked {
                 let why = block.reason;
                 self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
                 bail!("card {} is resolved and nothing launched: {why}", card.id);

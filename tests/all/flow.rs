@@ -4141,11 +4141,11 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     );
 }
 
-async fn auto_launch_with_running_ticket(count: u64) -> H {
+async fn serialized_flow_with_running_ticket(count: u64, launch: &str) -> H {
     let cfg = Config::from_value(json!({
         "flow": {
             "repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 5,
-            "launch": "auto", "serializeFileConflicts": true
+            "launch": launch, "serializeFileConflicts": true
         }
     }))
     .unwrap();
@@ -4162,7 +4162,7 @@ async fn auto_launch_with_running_ticket(count: u64) -> H {
 
 #[tokio::test]
 async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
-    let h = auto_launch_with_running_ticket(5).await;
+    let h = serialized_flow_with_running_ticket(5, "auto").await;
     let shared = "## Flow\n- Touches: `src/shared.rs`";
     h.github.set_body(REPO, 3, shared);
     h.github.set_body(REPO, 4, "## Flow\n- Touches: `src/old.rs`");
@@ -4190,7 +4190,7 @@ async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
 
 #[tokio::test]
 async fn auto_launch_keeps_paths_added_during_the_pr_read_when_the_next_body_is_missing() {
-    let h = auto_launch_with_running_ticket(3).await;
+    let h = serialized_flow_with_running_ticket(3, "auto").await;
     h.github.set_body(REPO, 2, "## Flow\n- Touches: `src/a.rs`");
     h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/b.rs`");
     let first = Gate::new();
@@ -4215,7 +4215,7 @@ async fn auto_launch_keeps_paths_added_during_the_pr_read_when_the_next_body_is_
 
 #[tokio::test]
 async fn auto_launch_rechecks_a_running_ticket_reopened_after_planning() {
-    let h = auto_launch_with_running_ticket(3).await;
+    let h = serialized_flow_with_running_ticket(3, "auto").await;
     h.github.close_issue(REPO, 1);
     h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/shared.rs`");
     let gate = Gate::new();
@@ -4233,6 +4233,58 @@ async fn auto_launch_rechecks_a_running_ticket_reopened_after_planning() {
     let launched = h.fake.launched();
     assert_eq!(launched.len(), 1, "{launched:?}");
     assert_eq!(launched[0]["title"], "widgets#2: Issue 2");
+}
+
+#[tokio::test]
+async fn live_conflict_check_holds_a_candidate_closed_during_the_pr_read() {
+    let h = serialized_flow_with_running_ticket(2, "auto").await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&gate));
+
+    let (pick, ()) = within("the live PR read", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            h.github.close_issue(REPO, 2);
+            gate.release();
+        })
+    })
+    .await;
+
+    assert_eq!(pick["picked"][0]["reason"], "widgets#2 is closed", "{pick}");
+    assert!(titles(&h).is_empty());
+}
+
+#[tokio::test]
+async fn live_conflict_check_leaves_the_same_card_open_on_a_failed_issue_read() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let before = flow_cards(&h);
+    let preview = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+    let read = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&read));
+
+    let (answer, ()) = within("the card recheck", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            preview.arrived().await;
+            assert_eq!(next(&h).await["picked"], json!([]));
+            let duplicate = h.app.wf.answer(&id, "launch").await.unwrap_err();
+            assert!(duplicate.to_string().contains("already being answered"), "{duplicate}");
+            preview.release();
+            read.arrived().await;
+            h.github.fault(Rule::on("flowTickets").call(1).fail(Failure::down("issue refresh failed")));
+            read.release();
+        })
+    })
+    .await;
+
+    let err = format!("{:#}", answer.unwrap_err());
+    assert!(err.contains("issue refresh failed"), "{err}");
+    assert!(titles(&h).is_empty());
+    assert_eq!(flow_cards(&h), before);
+    h.app.wf.answer(&id, "launch").await.unwrap();
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+    assert!(flow_cards(&h).is_empty());
 }
 
 #[tokio::test]

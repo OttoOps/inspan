@@ -1468,6 +1468,7 @@ pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
 #[derive(Clone)]
 pub(crate) struct Claimed {
     id: u64,
+    flow_card: Option<i64>,
     pub(crate) label: String,
     pub(crate) issue: String,
     pub(crate) node: Option<String>,
@@ -1483,6 +1484,12 @@ pub(crate) struct LaunchClaim<'a> {
 impl LaunchClaim<'_> {
     pub(crate) fn id(&self) -> u64 {
         self.id
+    }
+
+    pub(crate) fn hold_flow_card(&self, seq: i64) {
+        if let Some(claim) = self.wf.claims().iter_mut().find(|c| c.id == self.id) {
+            claim.flow_card = Some(seq);
+        }
     }
 
     pub(crate) async fn preview(&self) -> Option<EpicLaunch> {
@@ -4357,6 +4364,10 @@ impl Wf {
         self.claims().retain(|c| c.id != id);
     }
 
+    pub(crate) fn flow_card_claimed(&self, seq: i64) -> bool {
+        self.claims().iter().any(|c| c.flow_card == Some(seq))
+    }
+
     pub(crate) fn claimed_launches(&self, except: &[u64]) -> Vec<Claimed> {
         self.claims().iter().filter(|c| !except.contains(&c.id)).cloned().collect()
     }
@@ -4407,7 +4418,13 @@ impl Wf {
     fn push_claim_into(&self, claims: &mut Vec<Claimed>, issue: &Issue, node: Option<&str>) -> Option<LaunchClaim<'_>> {
         let (owner, repo, number) = issue.github_parts()?;
         let id = self.claim_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        claims.push(Claimed { id, label: issue.label(), issue: issue.slug(), node: node.map(String::from) });
+        claims.push(Claimed {
+            id,
+            flow_card: None,
+            label: issue.label(),
+            issue: issue.slug(),
+            node: node.map(String::from),
+        });
         Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number })
     }
 
