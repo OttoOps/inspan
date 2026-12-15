@@ -260,7 +260,7 @@ impl Wf {
     }
 
     async fn seen_pending(&self, p: &Pending, thread: &str) -> Seen {
-        let th = match self.read_thread(thread).await {
+        let mut th = match self.read_thread(thread).await {
             Ok(th) => th,
             Err(e) if e.is_not_found() => return Seen::Gone("was deleted"),
             Err(_) => return Seen::Alive,
@@ -271,16 +271,18 @@ impl Wf {
         if th["settled"] == true {
             return Seen::Gone("was settled");
         }
-        let Ok(typed) = serde_json::from_value::<Thread>(th.clone()) else {
+        if let Some(fields) = th.as_object_mut() {
+            fields.remove("pullRequests");
+        }
+        let Ok(typed) = serde_json::from_value::<Thread>(th) else {
             return Seen::Alive;
         };
         if thread_is_busy(&typed) || !thread_is_stopped(&typed) {
             return Seen::Alive;
         }
-        let ended = self.mins(th["updatedAt"].as_str()).or_else(|| self.mins(Some(&p.at))).unwrap_or(0.0);
-        let status = th["status"].as_str().unwrap_or_default();
-        if ENDED_BADLY.contains(&status) || status == "rolled_back" {
-            Seen::Failed(status.to_string(), ended)
+        let ended = self.mins(typed.updated_at.as_deref()).or_else(|| self.mins(Some(&p.at))).unwrap_or(0.0);
+        if ENDED_BADLY.contains(&typed.status.as_str()) || typed.status == "rolled_back" {
+            Seen::Failed(typed.status, ended)
         } else {
             Seen::Stopped(ended)
         }
