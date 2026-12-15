@@ -7120,42 +7120,25 @@ impl Wf {
                 .into());
             }
         };
-        let resolved_close =
-            (!matches!(refreshed, "running" | "waiting")).then(|| self.resolve_closing_board_issue(&ln_before));
-        let resolved_close = match resolved_close {
-            Some(fut) => Some(fut.await),
-            None => None,
-        };
+        if matches!(refreshed, "running" | "waiting") {
+            bail!("{label} is {refreshed}; only idle, paused or failed tickets can be closed");
+        }
+        let resolved_close = self.resolve_closing_board_issue(&ln_before).await?;
         let label = {
             let _g = self.lock.lock().await;
             let mut ln = self.board_ticket(thread)?;
             if ln.closed {
                 bail!("{} is already done; only open tickets can be closed", ln.label);
             }
-            let live = self.live_of(thread);
-            let live_status = live.as_ref().map(|v| chip(Some(v))).unwrap_or(refreshed);
-            let active = if matches!(live_status, "running" | "waiting") {
-                Some(live_status)
-            } else if matches!(refreshed, "running" | "waiting") {
-                Some(refreshed)
-            } else {
-                None
-            };
-            if let Some(status) = active {
-                bail!("{} is {status}; only idle, paused or failed tickets can be closed", ln.label);
-            }
             let now = self.now();
             ln.closed = true;
             ln.closed_at = Some(now);
             ln.closed_how = Some("closed-by-board".into());
-            if let Some(resolved) = resolved_close {
-                self.apply_closed_identity(&mut ln, resolved);
-            }
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
             ln.paused_at = None;
-            self.store.link_save(&ln)?;
+            self.save_board_close(&mut ln, resolved_close)?;
             if !self.sentinel(crate::sentinels::Sentinel::OutboxNoPurge) {
                 self.store.outbox_drop_to(&ln.child)?;
             }

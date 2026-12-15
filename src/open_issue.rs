@@ -45,6 +45,10 @@ fn same_issue(card: &Card, key: &str, node: Option<&str>) -> bool {
 }
 
 impl Wf {
+    fn same_ticket_close(&self, ln: &Link) -> Result<bool> {
+        Ok(self.store.link_get(&ln.child)?.is_some_and(|cur| cur.closed && cur.binding == ln.binding))
+    }
+
     pub(crate) async fn open_issue_card(&self, ln: &Link, issue: &str, node: Option<&str>) -> Result<Option<Value>> {
         let key = issue_key(issue).ok_or_else(|| anyhow!("{issue} is not a GitHub issue"))?;
         let (repo, number) = key.rsplit_once('#').unwrap_or((&key, ""));
@@ -64,10 +68,7 @@ impl Wf {
              - Any other reply: launches a new ticket for {key} with your reply as what remains.",
         );
         let _g = self.lock.lock().await;
-        let still_same_close = self.store.link_get(&ln.child)?.is_some_and(|cur| {
-            cur.closed && cur.opened == ln.opened && cur.closed_at == ln.closed_at && cur.last_up == ln.last_up
-        });
-        if !still_same_close {
+        if !self.same_ticket_close(ln)? {
             return Ok(None);
         }
         self.resolve_cards(|c| same_issue(c, &key, node), "superseded by a newer open-issue card")?;
@@ -110,11 +111,16 @@ impl Wf {
         &self,
         issue: &str,
         node: Option<&str>,
-        note: &str,
+        close: Option<&Link>,
     ) -> Result<Vec<String>> {
         let Some(key) = issue_key(issue) else { return Ok(Vec::new()) };
         let _g = self.lock.lock().await;
-        self.resolve_cards(|c| same_issue(c, &key, node), note)
+        if let Some(ln) = close
+            && !self.same_ticket_close(ln)?
+        {
+            return Ok(Vec::new());
+        }
+        self.resolve_cards(|c| same_issue(c, &key, node), "the issue is closed")
     }
 
     pub(crate) async fn answer_open_issue(&self, card: &Card, open: &OpenIssue, text: &str) -> Result<Value> {
@@ -133,7 +139,7 @@ impl Wf {
                 IssueAt::Closed => {}
             }
             self.settle_card(card, &format!("answered: {CLOSED_IT}")).await?;
-            let resolved = self.resolve_open_issue_cards(issue, open.node.as_deref(), "the issue is closed").await?;
+            let resolved = self.resolve_open_issue_cards(issue, open.node.as_deref(), None).await?;
             let mut out = json!({"card": card.id, "issue": issue, "closed": true, "resolved": resolved});
             if let Some(v) = status {
                 out["issueStatus"] = v;

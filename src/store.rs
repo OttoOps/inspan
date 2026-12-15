@@ -241,6 +241,8 @@ pub struct Link {
     pub closed_how: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub binding: i64,
     pub unread: Vec<String>,
     pub bad_run: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1451,10 +1453,16 @@ impl Store {
     }
 
     fn links_where(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Link>> {
-        let raws: Vec<String> = self.with(|c| {
-            let mut st = c.prepare(&format!("SELECT data FROM links {sql} ORDER BY rowid"))?;
-            st.query_map(p, |r| r.get(0))?.collect()
-        })?;
+        let raws = self.with(|c| Self::link_rows(c, sql, p))?;
+        Self::decode_links(raws)
+    }
+
+    fn link_rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> rusqlite::Result<Vec<String>> {
+        let mut st = c.prepare(&format!("SELECT data FROM links {sql} ORDER BY rowid"))?;
+        st.query_map(p, |r| r.get(0))?.collect()
+    }
+
+    fn decode_links(raws: Vec<String>) -> Result<Vec<Link>> {
         raws.iter()
             .map(|s| {
                 let ln: Link = serde_json::from_str(s)?;
@@ -1493,6 +1501,29 @@ impl Store {
             self.saved(ln, saved);
         }
         Ok(())
+    }
+
+    pub(crate) fn save_ticket_close<T>(
+        &self,
+        ln: &mut Link,
+        apply: impl FnOnce(&mut Link, &Link, Vec<Link>) -> T,
+    ) -> Result<T> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?
+            .pop()
+            .filter(|l| !l.closed && l.parent == ln.parent && l.binding == ln.binding)
+            .ok_or_else(|| anyhow::anyhow!("the ticket changed while it was closing; try again"))?;
+        let children = if ln.identity.issue.is_none() {
+            Self::decode_links(Self::link_rows(&tx, "WHERE parent = ?1", [&ln.child])?)?
+        } else {
+            Vec::new()
+        };
+        let result = apply(ln, &current, children);
+        let saved = Self::save_link(&tx, ln)?.expect("ticket exists in this transaction");
+        self.commit(tx)?;
+        self.saved(ln, saved);
+        Ok(result)
     }
 
     /// Save a closing link, drop its own held wakes when `purge`, and queue `last` (to, text, handle)
@@ -4229,6 +4260,7 @@ mod tests {
             closed_at: None,
             closed_how: None,
             closed_repo: None,
+            binding: 0,
             unread: Vec::new(),
             bad_run: None,
             failed_runs: 0,

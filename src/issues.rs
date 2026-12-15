@@ -2426,20 +2426,14 @@ impl Wf {
             .then(|| status_view(owner, repo, number, status, outcome))
     }
 
-    pub(crate) async fn settle_ticket_status(&self, me: &str) -> Settled {
-        let Some(ln) = self.store.link_get(me).ok().flatten().filter(|l| l.closed && l.role == "ticket") else {
+    pub(crate) async fn settle_ticket_status(&self, close: crate::wf::TicketClose) -> Settled {
+        let Some(ln) =
+            self.store.link_get(&close.child).ok().flatten().filter(|l| l.closed && l.binding == close.binding)
+        else {
             return Settled::default();
         };
+        let issue = close.issue;
         let node = ln.identity.issue.as_ref().and(ln.identity.issue_node.clone());
-        let issue = match ln.identity.issue.clone() {
-            Some(issue) => Some(issue),
-            None => self.store.links_all().ok().and_then(|all| {
-                all.into_iter()
-                    .filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened)
-                    .find_map(|w| w.identity.parent_issue.or(w.identity.issue))
-            }),
-        };
-        let Some(issue) = issue else { return Settled::default() };
         let (status, at) = self.settle_closed_status(&issue, node.as_deref()).await;
         let mut out = Settled { status, open_issue: None };
         match at {
@@ -2448,7 +2442,7 @@ impl Wf {
                 Err(e) => tracing::warn!("carding {issue}, still open after {} closed, failed: {e:#}", ln.label),
             },
             IssueAt::Closed => {
-                if let Err(e) = self.resolve_open_issue_cards(&issue, node.as_deref(), "the issue is closed").await {
+                if let Err(e) = self.resolve_open_issue_cards(&issue, node.as_deref(), Some(&ln)).await {
                     tracing::warn!("clearing the open-issue card for {issue} failed: {e:#}");
                 }
             }

@@ -537,6 +537,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             closed_at: None,
             closed_how: None,
             closed_repo: None,
+            binding: 0,
             unread: Vec::new(),
             bad_run: None,
             failed_runs: 0,
