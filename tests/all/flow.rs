@@ -4340,11 +4340,38 @@ async fn live_conflict_check_retries_a_missing_running_issue_on_the_same_card() 
 }
 
 #[tokio::test]
+async fn live_conflict_check_retains_the_last_known_paths_when_a_running_issue_disappears() {
+    let h = serialized_flow_with_running_ticket(2, "auto").await;
+    let shared = "## Flow\n- Touches: `src/shared.rs`";
+    h.github.set_body(REPO, 1, shared);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&gate));
+    let (first, ()) = within("losing a running issue", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            h.github.remove_repo(REPO);
+            issue(&h, REPO, 2, &[FLOW], 2);
+            h.github.set_body(REPO, 2, shared);
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(first["picked"][0]["retryable"], true, "{first}");
+    let retry = next(&h).await;
+    assert_eq!(retry["picked"][0]["reason"], "conflicts with running ticket widgets#1 on src/shared.rs", "{retry}");
+    assert!(titles(&h).is_empty());
+    issue(&h, REPO, 1, &[FLOW], 1);
+    assert_eq!(next(&h).await["picked"][0]["launched"]["ok"], true);
+}
+
+#[tokio::test]
 async fn live_conflict_check_still_uses_pr_files_for_a_missing_running_issue() {
     let h = serialized_flow_with_running_ticket(2, "auto").await;
     h.github.remove_repo(REPO);
     issue(&h, REPO, 2, &[FLOW], 2);
     h.github.set_body(REPO, 2, "## Flow\n- Touches: `src/shared.rs`");
+    let first = next(&h).await;
+    assert_eq!(first["picked"][0]["retryable"], true, "{first}");
     let gate = Gate::new();
     h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&gate));
     let (pick, ()) = within("adding a PR for a missing issue", async {
