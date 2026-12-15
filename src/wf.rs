@@ -220,6 +220,7 @@ struct PickArgs {
     avoid_drivers: Option<Vec<String>>,
     #[serde(rename = "avoidFamilies")]
     avoid_families: Option<Vec<String>>,
+    needs: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -853,7 +854,11 @@ impl Wf {
                     a.avoid_driver.into_iter().chain(a.avoid_drivers.into_iter().flatten()).collect();
                 let families: Vec<String> =
                     a.avoid_family.into_iter().chain(a.avoid_families.into_iter().flatten()).collect();
-                return Ok(serde_json::to_value(self.pick_unlike(&a.pool, &drivers, &families).await?)?);
+                let needs = a.needs.unwrap_or_default();
+                if let Some(why) = crate::capabilities::tags_problem(&needs) {
+                    bail!("wf.pick: needs {why}");
+                }
+                return Ok(serde_json::to_value(self.pick_with(&a.pool, &drivers, &families, &needs).await?)?);
             }
             "picked" => {
                 let a: PickedArgs = parse(method, args)?;

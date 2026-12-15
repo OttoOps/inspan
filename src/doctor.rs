@@ -897,8 +897,22 @@ pub fn lines(eff: &Value, f: &Findings) -> Vec<String> {
 }
 
 pub fn roles(eff: &Value) -> Findings {
-    let info = eff["roles"].as_array().into_iter().flatten().flat_map(|r| strings_of(&r["info"])).collect();
-    Findings { info, ..Findings::default() }
+    let mut f = Findings::default();
+    for r in eff["roles"].as_array().into_iter().flatten() {
+        f.info.extend(strings_of(&r["info"]));
+        let Some(unmet) = r["needsProblem"].as_str() else { continue };
+        let line = format!("role {}: {unmet}", r["role"].as_str().unwrap_or_default());
+        if r["source"] == "default" { f.warnings.push(line) } else { f.problems.push(line) }
+    }
+    for r in eff["roles"].as_array().into_iter().flatten() {
+        let role = r["role"].as_str().unwrap_or_default();
+        for n in r["profileProblems"].as_array().into_iter().flatten() {
+            let profile = n["profile"].as_str().unwrap_or_default();
+            let why = n["problem"].as_str().unwrap_or_default();
+            f.problems.push(format!("role {role} under profile {profile}: {why}"));
+        }
+    }
+    f
 }
 
 fn strings_of(v: &Value) -> Vec<String> {

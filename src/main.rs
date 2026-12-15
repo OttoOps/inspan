@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use inspan::agent_github;
 use inspan::app::App;
+use inspan::capabilities::Tagger;
 use inspan::catalog::Catalog;
 use inspan::clock::{Clock, SystemClock, iso, local_datetime, parse_ts};
 use inspan::config::{self, Config, RemoteMode};
@@ -1240,6 +1241,8 @@ fn local_view(r: &Resolved, caps: &Caps, pick: &ProfilePick) -> Result<Value> {
     let active = slots::select_profile(r, pick.profile.as_deref(), None, pick.files.as_deref(), &mut warnings)
         .map_err(|e| anyhow::anyhow!(e))?;
     let mut v = r.all_with(caps, active.as_ref());
+    let tagger = config::Config::load(&config::default_path()).map(|c| Tagger::new(&c)).unwrap_or_default();
+    slots::role_needs_local(&mut v, &tagger);
     v["problems"] = json!(r.problems());
     v["warnings"] = json!(warnings);
     Ok(v)

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{gh_name, is_jira_project_key, is_tracker_host};
+use crate::capabilities::CapabilityConfig;
 use crate::field::{self, invalid, within};
 use crate::pools::PoolConfig;
 use crate::upstream::UpstreamConfig;
@@ -364,6 +365,8 @@ pub struct Config {
     pub pools: BTreeMap<String, PoolConfig>,
     #[serde(default)]
     pub instances: Instances,
+    #[serde(default, skip_serializing_if = "CapabilityConfig::is_empty")]
+    pub capabilities: CapabilityConfig,
     pub limit_hold_minutes: u64,
     pub update_check: bool,
     #[serde(default)]
@@ -944,6 +947,7 @@ impl Config {
             ));
         }
         validate_instances(&self.instances)?;
+        self.capabilities.validate()?;
         for (name, pool) in &self.pools {
             let at = field::display(&["pools", name]);
             if name.trim().is_empty() {

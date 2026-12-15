@@ -129,6 +129,7 @@ async fn picks_of_a_member_no_longer_in_the_pool_still_count_toward_shares() {
             handle: None,
             thread: None,
             moved_from: None,
+            tags: None,
         };
         h.app.store.pick_add(&p, &Default::default()).unwrap();
     }
@@ -207,6 +208,7 @@ async fn usage_stats_counts_kept_skips_from_before_the_unread_reason_as_unread()
             handle: None,
             thread: None,
             moved_from: None,
+            tags: None,
         };
         h.app.store.pick_add(&p, &Default::default()).unwrap();
     }

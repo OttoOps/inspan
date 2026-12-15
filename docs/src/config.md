@@ -290,6 +290,39 @@ configured.
 [ADR 0063](https://github.com/OttoOps/inspan/blob/main/docs/adr/0063-declare-repository-roles-in-the-repo-config.md)
 records the design.
 
+#### Role needs
+
+A role's `needs` filter what it resolves to, by the
+[capability tags](#capability-tags) of each model and pool member:
+
+- A list slot, such as `models.worker` set to a list, skips each entry
+  whose model lacks a needed tag, with the reason `lacks <tag>`, and
+  resolves the role to the first entry left that can run. The side's own
+  slot, `wf.slot("models")`, is not filtered.
+- A pool entry meets the needs when at least one of its members that can
+  run now has every needed tag, so a list moves past a pool whose only
+  such member is disabled or limited. The role's `modelSelection` then
+  carries `needs`, and the `wf.pick` call it names skips the members that
+  lack one. A [move](#moving-a-limited-thread) off a limited member never
+  lands on a member that lacks a tag the old member had when it was
+  picked, even after a config reload changes or removes that member.
+- A single model that lacks a tag, a list or pool with no entry or member
+  that has them, and an unset `models.reviewer` behind a reviewer-side role
+  with needs all resolve the role with a `problem` and a `needsProblem`
+  that name what is missing, and `modelSelection` is `null`. A role never
+  falls through to a model that lacks what it needs.
+
+`inspan doctor` reports such a role as a problem when its side's slot is
+configured, and as a warning when it is the built-in default, so a
+repository with roles still passes on a machine with nothing configured.
+It also checks each [work profile](#work-profiles) that sets the side's
+model, and reports a role no entry of that profile can serve as a problem
+that names the profile. Each role in `wf.slots()` lists these as
+`profileProblems`, worked out with the inspan service's own config, so doctor
+and the service agree.
+[ADR 0064](https://github.com/OttoOps/inspan/blob/main/docs/adr/0064-match-role-needs-by-capability-tags.md)
+records the design.
+
 ## Change the config
 
 On a local board, [Settings](board.md#settings) edits every key with the same
@@ -621,6 +654,7 @@ it is [mixed](#mixed-pools).
 | `members[].reserve` | the instance's | A share of the account's usage window, 0-100, held for work that names the instance directly. Unset, the member takes its instance's default from [`instances`](#instance-reserves); any value, `0` included, overrides it for this pool. |
 | `members[].cost` | `1` | What a launch on the member costs, a number of 0 or more. Only its order against the other members counts, and only `cheapest` reads it. |
 | `members[].model`, `members[].effort` | required, unset | Only in a mixed pool: the model and effort for launches on this member |
+| `members[].capabilities` | the model's | The member's [capability tags](#capability-tags), which replace its model's when set |
 
 `weighted` is a smooth weighted round robin. Each member's running credit is
 in `store.db`, so a run of launches from the same state picks the same
@@ -775,6 +809,50 @@ instance in every pool it belongs to. With a mixed pool active for a board
 launch, passing `model` to `wf.launchTicket` overrides the pool, while passing
 `effort` alone fails since each member runs its own model. [ADR 0005](https://github.com/OttoOps/inspan/blob/main/docs/adr/0005-tiers-are-mixed-pools.md)
 records why tiers work this way.
+
+#### Capability tags
+
+A capability tag says what a model can do, so a [role's needs](#role-needs)
+can choose between models and pool members. Inspan knows three, though
+any tag a role needs works the same way:
+
+| Tag | Means |
+| --- | --- |
+| `vision` | reads images |
+| `imagegen` | generates images |
+| `local-files` | reads and writes the worktree's files, as an agent harness does |
+
+Built in, `claude`, `gpt` and `gemini` models have `vision` and
+`local-files`, except the text-only `o1-mini`, `o1-preview` and `o3-mini`,
+which have only `local-files`. Image generators that also read images
+have `imagegen` and `vision`: ids that start with `gpt-image` or
+`chatgpt-image`, and `gemini-` ids whose `image` word ends the id or is
+followed only by `preview`, `generation`, `exp` or a version, such as
+`gemini-2.5-flash-image`. Text-to-image models have only `imagegen`: ids
+that start with `dall-e` or `imagen-`. Other models have no tags until you
+give them some. Override the defaults
+under `capabilities`, by model id or by model family (`claude`, `gpt`,
+`gemini`, `qwen` and so on, read from the model id):
+
+```json
+{
+  "capabilities": {
+    "models": { "claude-haiku-5-5": ["local-files"], "acme-draw-2": ["imagegen"] },
+    "families": { "qwen": ["vision", "local-files"] }
+  }
+}
+```
+
+A model's tags come from the first of these that applies: its pool
+member's `capabilities`, its full id under `capabilities.models`, its id
+without a `provider/` prefix there, the built-in image and text-only rules,
+its family under `capabilities.families`, then the built-in family default.
+Keys ignore case, and each key may appear once: config load rejects two
+keys that differ only in case. A key written twice in exactly the same
+spelling is read as JSON reads it, so the last one wins. Each entry replaces the
+tags below it rather than adding to them, so it can also take a tag away.
+Tags use letters, digits, `-`, `_` and `.`, start with a letter or digit,
+have at most 64 characters, and a list holds at most 16, each once.
 
 #### Limits
 

@@ -621,6 +621,7 @@ fn headroom_choice(usage: &[(&str, f64)], credits: &BTreeMap<String, i64>) -> (S
                 cost: 1.0,
                 model: None,
                 effort: None,
+                capabilities: None,
             })
             .collect(),
     };
@@ -820,6 +821,7 @@ fn cheapest_choice(
                 cost: *cost,
                 model: None,
                 effort: None,
+                capabilities: None,
             })
             .collect(),
     };
@@ -1414,6 +1416,55 @@ async fn a_move_in_a_mixed_pool_keeps_the_thread_on_its_driver() {
     let reason = out["reason"].as_str().unwrap();
     assert!(reason.contains("claude-a is a claudeAgent instance, not codex like the thread"), "{reason}");
     assert!(reason.contains("codex-a is the member the thread stopped on"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_move_never_drops_a_capability_tag_the_thread_had() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh", "capabilities": ["imagegen"]},
+                         {"instanceId": "codex-d", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh", "capabilities": ["imagegen"]}]);
+    let c = json!({"pools": {"art": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "art"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![codex("codex-a"), codex("codex-d"), codex("codex-b")]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let old = launch(&h, 48).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let id = move_cards(&h)[0].id.clone();
+    let out = h.app.wf.answer(&id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-b", "{out}");
+    let reason = out["reason"].as_str().unwrap();
+    assert!(reason.contains("codex-d lacks imagegen, which codex-a has"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_move_keeps_the_tags_the_thread_was_picked_with_after_a_reload() {
+    let members = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh", "capabilities": ["imagegen"]},
+                         {"instanceId": "codex-d", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh", "capabilities": ["imagegen"]}]);
+    let c = json!({"pools": {"art": {"mixed": true, "strategy": "priority", "members": members}},
+                   "board": {"pool": "art"}});
+    let h = H::build(Vec::new(), Config::from_value(c).unwrap());
+    h.fake.set_providers(vec![codex("codex-a"), codex("codex-d"), codex("codex-b")]);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let old = launch(&h, 49).await["thread"].as_str().unwrap().to_string();
+    limit_stop_on(&h, &old);
+    mark(&h).await;
+    let changed = json!([{"instanceId": "codex-a", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-d", "model": ASTRA, "effort": "xhigh"},
+                         {"instanceId": "codex-b", "model": ASTRA, "effort": "xhigh", "capabilities": ["imagegen"]}]);
+    let reload = json!({"pools": {"art": {"mixed": true, "strategy": "priority", "members": changed}},
+                        "board": {"pool": "art"}});
+    std::fs::write(h.dir.path().join("inspan-config.json"), reload.to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+    let id = move_cards(&h)[0].id.clone();
+    let out = h.app.wf.answer(&id, "move").await.unwrap();
+    assert_eq!(out["instanceId"], "codex-b", "{out}");
+    let reason = out["reason"].as_str().unwrap();
+    assert!(reason.contains("codex-d lacks imagegen, which codex-a has"), "{reason}");
 }
 
 #[tokio::test]

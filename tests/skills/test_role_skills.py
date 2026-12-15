@@ -818,9 +818,9 @@ class WorkProfileTests(unittest.TestCase):
             self.assertRegex(self.catalog_rs, rf"{re.escape(method)}\(input: \{{[^}}]*profile\?: string")
         self.assertIn("`wf.launchTicket`, `wf.dispatch`, `wf.init`, `wf.join` and `wf.openChild` take an optional `profile`",
                       text)
-        self.assertIn("avoidDriver?: string; avoidFamily?: string; avoidDrivers?: string[]; avoidFamilies?: string[] }",
+        self.assertIn("avoidDriver?: string; avoidFamily?: string; avoidDrivers?: string[]; avoidFamilies?: string[]; needs?: string[] }",
                       self.catalog_rs)
-        self.assertIn("`wf.pick({ pool, avoidDriver?, avoidFamily?, avoidDrivers?, avoidFamilies? })`", text)
+        self.assertIn("`wf.pick({ pool, avoidDriver?, avoidFamily?, avoidDrivers?, avoidFamilies?, needs? })`", text)
         self.assertIn("profile ${string}", self.catalog_rs)
         self.assertIn("`modelSource` is `profile <name>`", text)
         self.assertIn("`wf.slot(name, { repo?, instance?, skills?, files?, profile?, avoidFamilies?, avoidDrivers? })`",

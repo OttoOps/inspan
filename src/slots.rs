@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::capabilities;
 use crate::family::model_family;
 
 pub const CONFIG_VERSION: u64 = 1;
@@ -1366,13 +1367,76 @@ pub fn role_view(role: &Value, models: &Value) -> Value {
         Value::Object(m) => Value::Object(m.clone()),
         _ => json!({"source": "default", "spec": null}),
     };
+    let needs = capabilities::needs_of(role);
+    capabilities::settle_needs(&mut out, &needs);
+    capabilities::needs_selection(&mut out, &needs);
     role_meta(&mut out, role, side);
     out
 }
 
-fn role_list_entry(role: &Value, models: &Value) -> Value {
-    let side = role["side"].as_str().unwrap_or("worker");
-    let entry = &models[side];
+pub fn role_side(role: &Value) -> &str {
+    role["side"].as_str().unwrap_or("worker")
+}
+
+pub fn role_needs_key(role: &Value) -> Option<(String, Vec<String>)> {
+    let mut needs: Vec<String> = capabilities::needs_of(role).iter().map(|n| n.to_ascii_lowercase()).collect();
+    if needs.is_empty() {
+        return None;
+    }
+    needs.sort();
+    Some((role_side(role).to_string(), needs))
+}
+
+pub fn role_needs_local(eff: &mut Value, tagger: &capabilities::Tagger) {
+    let mut entries = BTreeMap::new();
+    for role in eff["roles"].as_array().cloned().unwrap_or_default() {
+        let (Some(name), Some((side, needs))) = (role["role"].as_str(), role_needs_key(&role)) else { continue };
+        let mut entry = eff["models"][&side].clone();
+        capabilities::mark_needs(&mut entry, &side, &needs, tagger);
+        let caller = if side == REVIEWER_ROLE {
+            Caller::worker(&eff["models"], &Caps::Unchecked, None)
+        } else {
+            Caller::default()
+        };
+        choose_reviewer(&mut entry, &caller, &Caps::Unchecked, &|_, _| PoolLook::Unchecked);
+        capabilities::settle_needs(&mut entry, &needs);
+        entries.insert(name.to_string(), entry);
+    }
+    refresh_roles_with(eff, &entries);
+    profile_needs(eff, tagger);
+}
+
+pub fn profile_needs(eff: &mut Value, tagger: &capabilities::Tagger) {
+    let profiles = eff["profiles"].as_array().cloned().unwrap_or_default();
+    for r in eff["roles"].as_array_mut().into_iter().flatten() {
+        let needs = capabilities::needs_of(r);
+        if needs.is_empty() {
+            continue;
+        }
+        let mut found = Vec::new();
+        for p in &profiles {
+            let name = p["name"].as_str().unwrap_or_default();
+            for (side, m) in profile_set_models(p).into_iter().filter(|(side, _)| side == role_side(r)) {
+                if let Some(why) = capabilities::unmet(m, &side, &needs, tagger) {
+                    found.push(json!({"profile": name, "problem": profile_capped(&why, name)}));
+                }
+            }
+        }
+        if !found.is_empty() {
+            r["profileProblems"] = json!(found);
+        }
+    }
+}
+
+fn profile_capped(text: &str, profile: &str) -> String {
+    match text.char_indices().nth(ROLE_TEXT_CAP) {
+        None => text.to_string(),
+        Some((end, _)) => format!("{}... (in full from wf.slot(\"role\", {{ profile: {profile:?} }}))", &text[..end]),
+    }
+}
+
+fn role_list_entry(role: &Value, entry: &Value) -> Value {
+    let side = role_side(role);
     let mut out = json!({"source": "default", "spec": null});
     for k in ROLE_LIST_KEYS {
         if let Some(v) = entry.get(*k) {
@@ -1383,8 +1447,20 @@ fn role_list_entry(role: &Value, models: &Value) -> Value {
             };
         }
     }
+    if let Some(text) = entry["needsProblem"].as_str() {
+        let text = needs_capped(text);
+        out["problem"] = json!(text);
+        out["needsProblem"] = json!(text);
+    }
     role_meta(&mut out, role, side);
     out
+}
+
+fn needs_capped(text: &str) -> String {
+    match text.char_indices().nth(ROLE_TEXT_CAP) {
+        None => text.to_string(),
+        Some((end, _)) => format!("{}... (in full from wf.slot(\"role\"))", &text[..end]),
+    }
 }
 
 const ROLE_TEXT_CAP: usize = 200;
@@ -1407,8 +1483,18 @@ fn role_meta(out: &mut Value, role: &Value, side: &str) {
 }
 
 pub fn refresh_roles(eff: &mut Value) {
+    refresh_roles_with(eff, &BTreeMap::new());
+}
+
+pub fn refresh_roles_with(eff: &mut Value, entries: &BTreeMap<String, Value>) {
     let Some(roles) = eff["roles"].as_array().cloned() else { return };
-    let fresh: Vec<Value> = roles.iter().map(|r| role_list_entry(r, &eff["models"])).collect();
+    let fresh: Vec<Value> = roles
+        .iter()
+        .map(|r| {
+            let own = r["role"].as_str().and_then(|n| entries.get(n));
+            role_list_entry(r, own.unwrap_or(&eff["models"][role_side(r)]))
+        })
+        .collect();
     eff["roles"] = json!(fresh);
 }
 

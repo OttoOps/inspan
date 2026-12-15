@@ -4,6 +4,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::capabilities::Tagger;
 use crate::family::model_family;
 use crate::harness::to_json;
 use crate::pools::{
@@ -169,6 +170,7 @@ fn model_pool(spec: &Map<String, Value>, caps: &Value) -> PoolConfig {
             cost: 1.0,
             model: Some(model.to_string()),
             effort: effort.clone(),
+            capabilities: None,
         })
         .collect();
     PoolConfig {
@@ -321,6 +323,7 @@ impl Wf {
         self.note_unread(&ids, &readings, now);
         let usage = current(readings.usage, now);
         let config = self.config();
+        let tagger = Tagger::new(&config);
         let mut credits: Vec<BTreeMap<String, i64>> = Vec::new();
         for p in &sources {
             credits.push(if p.configured { self.store.pool_credits(&p.name)? } else { BTreeMap::new() });
@@ -436,7 +439,13 @@ impl Wf {
             let debit = debit_of(&c, &before);
             credits[cand.source] = c.credits.clone();
             let stored = if p.configured { p.name.as_str() } else { UNPOOLED };
-            records.push((pick_record(stored, &p.pool, &c, at.clone())?, debit));
+            let tags = one
+                .members
+                .iter()
+                .find(|m| m.instance_id == c.instance_id)
+                .map(|m| tagger.of_member(&one, m).tags)
+                .unwrap_or_default();
+            records.push((pick_record(stored, &p.pool, &c, tags, at.clone())?, debit));
             seated.push((n, cand, p.configured.then(|| p.name.clone()), c));
         }
         let seqs = self.store.pick_add_all(&records)?;
