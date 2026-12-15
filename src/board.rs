@@ -3201,6 +3201,11 @@ impl Wf {
             drop(g);
             return match job {
                 crate::merge_answer::Job::Done(v) => Ok(v),
+                crate::merge_answer::Job::Reply(handle) => {
+                    let mut out = self.deliver_queued(&ticket, &handle).await?;
+                    out["card"] = json!(id);
+                    Ok(out)
+                }
                 crate::merge_answer::Job::Merge(rec, _lease) => self.run_merge(*rec, chosen, &card.text).await,
             };
         }

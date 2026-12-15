@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::codehost::{Change, ChangeRef, Forge, Landed, Landing, State, Viewed};
+use crate::merge_answer::Answered;
 use crate::store::{MergeWait, WaitStatus};
 use crate::wf::Wf;
 use crate::wf_pr::change_of;
@@ -94,6 +95,24 @@ pub(crate) struct MergeArgs {
     pub(crate) method: Option<String>,
 }
 
+fn can_wait(pr: &Change) -> bool {
+    !REFUSED.contains(&pr.merge_state.as_str()) && check_state(pr) != CheckState::Unread
+}
+
+pub(crate) fn initial_refusal(pr: &Change, ready: &Ready, kind: &str) -> Option<String> {
+    if pr.draft {
+        return Some(format!("the {kind} is a draft"));
+    }
+    if pr.queue && pr.queued {
+        return None;
+    }
+    match ready {
+        Ready::Failing(f) => Some(format!("a check failed at head {}: {f}", pr.head.get(..7).unwrap_or(&pr.head))),
+        Ready::Not(why) if !pr.queue && !can_wait(pr) => Some(format!("not mergeable yet ({why})")),
+        _ => None,
+    }
+}
+
 struct Outcome {
     repo: String,
     pr: u64,
@@ -125,10 +144,11 @@ struct Attempt<'a> {
     caller: Option<&'a str>,
     method: &'a Option<String>,
     kind: &'a str,
+    answer: Option<&'a Answered>,
 }
 
 impl Wf {
-    pub(crate) async fn merge(&self, caller: Option<&str>, a: MergeArgs) -> Result<Value> {
+    pub(crate) async fn merge(&self, caller: Option<&str>, a: MergeArgs, answer: Option<&Answered>) -> Result<Value> {
         let r = change_of("wf.merge", &a.repo, a.pr, &self.config().forges)?;
         let head = a.head.trim().to_ascii_lowercase();
         if head.len() != 40 || !head.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -143,7 +163,7 @@ impl Wf {
             Forge::Github => "pull request",
             Forge::Gitlab { .. } => "merge request",
         };
-        let at = Attempt { r: &r, out: &out, caller, method: &method, kind };
+        let at = Attempt { r: &r, out: &out, caller, method: &method, kind, answer };
         for _ in 0..CAS_TRIES {
             let prior = self.seen(&out)?;
             if let Some(v) = self.merge_once(&at, &prior).await? {
@@ -204,7 +224,7 @@ impl Wf {
             Some(c) => self.store.link_get(c)?.map(|l| l.label),
             None => None,
         };
-        self.store.merge_wait_put(&MergeWait {
+        let wait = MergeWait {
             repo: out.repo.clone(),
             pr: out.pr,
             head: out.head.clone(),
@@ -219,7 +239,12 @@ impl Wf {
             failures: 0,
             last_error: None,
             advancing: None,
-        })?;
+        };
+        if let Some(rec) = at.answer {
+            self.store.bind_merge_wait(rec, &wait)?;
+        } else {
+            self.store.merge_wait_put(&wait)?;
+        }
         Ok(Some(approval))
     }
 
@@ -231,6 +256,9 @@ impl Wf {
         };
         let Viewed::Found(d) = viewed else { return Ok(Landed::Refused(e)) };
         let pr = d.change;
+        if at.answer.is_some_and(|rec| !rec.matches(&pr)) {
+            return Ok(Landed::Refused(e));
+        }
         let landed = match pr.state {
             State::Merged if pr.head == at.out.head => Landed::Merged { commit: Some(pr.commit().to_string()) },
             State::Open if pr.queued && pr.head == at.out.head => Landed::Queued { position: pr.position },
@@ -262,6 +290,11 @@ impl Wf {
         let (r, out, kind) = (at.r, at.out, at.kind);
         let forge = r.forge.name();
         let head = out.head.as_str();
+        if at.answer.is_some_and(|rec| !rec.matches(&pr)) {
+            return Ok(Some(
+                out.refused(format!("cannot verify the approved {kind} identity; ask for fresh approval")),
+            ));
+        }
         let now = pr.head.clone();
         match pr.state {
             State::Merged => {
@@ -276,17 +309,15 @@ impl Wf {
             State::Open => {}
             State::Closed => return Ok(Some(out.refused(format!("the {kind} is closed")))),
         }
-        if pr.draft {
-            return Ok(Some(out.refused(format!("the {kind} is a draft"))));
-        }
         if now != head {
             return Ok(Some(out.refused(format!("head moved: the {kind} is at {now}"))));
         }
         let id = pr.id.as_deref().ok_or_else(|| anyhow!("{forge} returned no id for {}#{}", out.repo, out.pr))?;
         let state = pr.merge_state.as_str();
         let ready = ready(&pr);
-        let failing = |f: &str| out.refused(format!("a check failed at head {}: {f}", &head[..7]));
-        let can_wait = !REFUSED.contains(&state) && check_state(&pr) != CheckState::Unread;
+        if let Some(reason) = initial_refusal(&pr, &ready, kind) {
+            return Ok(Some(out.refused(reason)));
+        }
         let hold = async |status: WaitStatus, done: &(dyn Fn(String) -> Value + Sync)| {
             let _g = self.lock.lock().await;
             Ok::<_, anyhow::Error>(self.record(at, prior, id, state, status)?.map(done))
@@ -304,21 +335,17 @@ impl Wf {
             Ok::<_, anyhow::Error>(Some(out.with("queued", json!({"position": position, "approval": approval}))))
         };
 
+        if pr.queue && pr.queued {
+            return hold(WaitStatus::Sent, &|a| out.with("queued", json!({"position": pr.position, "approval": a})))
+                .await;
+        }
+        if ready != Ready::Yes {
+            return hold(WaitStatus::Waiting, &|a| out.with("waiting", json!({"mergeState": state, "approval": a})))
+                .await;
+        }
         if pr.queue {
-            if pr.queued {
-                return hold(WaitStatus::Sent, &|a| {
-                    out.with("queued", json!({"position": pr.position, "approval": a}))
-                })
-                .await;
-            }
-            if let Ready::Failing(f) = &ready {
-                return Ok(Some(failing(f)));
-            }
-            if ready != Ready::Yes {
-                return hold(WaitStatus::Waiting, &|a| {
-                    out.with("waiting", json!({"mergeState": state, "approval": a}))
-                })
-                .await;
+            if let Some(rec) = at.answer {
+                self.answered_put(&Answered { enqueuing: true, ..rec.clone() })?;
             }
             let method = at.method.clone().or_else(|| pr.method.clone()).unwrap_or_else(|| "MERGE".into());
             let landed = self.host.merge(r, id, head, Landing::Queue { method: &method }).await?;
@@ -339,23 +366,12 @@ impl Wf {
             };
         }
 
-        match &ready {
-            Ready::Yes => {}
-            Ready::Failing(f) => return Ok(Some(failing(f))),
-            Ready::Not(_) if can_wait => {
-                return hold(WaitStatus::Waiting, &|a| {
-                    out.with("waiting", json!({"mergeState": state, "approval": a}))
-                })
-                .await;
-            }
-            Ready::Not(why) => return Ok(Some(out.refused(format!("not mergeable yet ({why})")))),
-        }
         let method = at.method.clone().or_else(|| pr.method.clone()).unwrap_or_else(|| "MERGE".into());
         let landed = self.host.merge(r, id, head, Landing::Merge { method: &method }).await?;
         let ours = matches!(landed, Landed::Merged { .. });
         match self.landed(at, landed).await? {
             Landed::Refused(e) => Ok(Some(out.refused(e))),
-            Landed::Waiting(e) if can_wait => {
+            Landed::Waiting(e) if can_wait(&pr) => {
                 hold(WaitStatus::Waiting, &|a| {
                     out.with("waiting", json!({"mergeState": state, "approval": a, "reason": e}))
                 })

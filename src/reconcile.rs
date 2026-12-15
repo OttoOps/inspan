@@ -8,7 +8,7 @@ use crate::board::{BOARD, Card, NewCard, gh_name};
 use crate::clock::{local_clock, parse_ts};
 use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State};
 use crate::config::{ForgeKind, Forges};
-use crate::merge::{Ready, checks, ready};
+use crate::merge::{Ready, checks, initial_refusal, ready};
 use crate::merge_answer::Answered;
 use crate::reach::ReachPoint;
 use crate::sentinels::Sentinel;
@@ -56,6 +56,8 @@ pub struct CardPr {
     pub number: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ready: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -685,19 +687,35 @@ impl Wf {
         let asked =
             o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
+        let _lease = if t.answer.is_some() || t.approval.is_some() {
+            let Some(lease) = self.try_lease_merge(&t.repo, t.number)? else { return Ok(()) };
+            Some(lease)
+        } else {
+            None
+        };
         let (advance, merged, newly_merged) = {
             let _g = self.lock.lock().await;
             let key = (t.repo.clone(), t.number);
-            if self.merging(&key) {
-                return Ok(());
-            }
-            let Some(current) = self.tracked(floor)?.remove(&key) else {
+            let Some(mut current) = self.tracked(floor)?.remove(&key) else {
                 self.reach.hit(ReachPoint::ReconcileDroppedUntracked);
                 self.store.pr_seen_remove(&t.repo, t.number)?;
                 return Ok(());
             };
             if t.answer != current.answer {
                 return Ok(());
+            }
+            if let Some(rec) = &mut current.answer {
+                if !rec.matches(&o) {
+                    return self.report_answer(
+                        rec,
+                        "cannot verify the original PR identity. Ask for fresh approval",
+                        pass,
+                    );
+                }
+                if rec.head != o.head && !rec.approved.is_empty() {
+                    rec.approved.clear();
+                    self.answered_put(rec)?;
+                }
             }
             let cards: Vec<Card> = self.cards()?.into_iter().filter(|c| t.cards.contains(&c.seq)).collect();
             let wait = self.answer_or_wait(t, &current, &o, pass)?;
@@ -837,6 +855,18 @@ impl Wf {
 
     async fn missing(&self, t: &Tracked, why: &str, read_at: &str, pass: &mut Pass) -> Result<()> {
         let _g = self.lock.lock().await;
+        let Some(_lease) = self.try_lease_merge(&t.repo, t.number)? else { return Ok(()) };
+        if let Some(rec) = &t.answer
+            && rec.approval.is_none()
+            && self.answered_get(&t.repo, t.number)?.as_ref() == Some(rec)
+            && self.store.merge_wait_get(&t.repo, t.number)?.is_none()
+        {
+            if rec.misses + 1 >= MAX_FAILURES {
+                self.report_answer(rec, why, pass)?;
+            } else {
+                self.answered_put(&Answered { misses: rec.misses + 1, ..rec.clone() })?;
+            }
+        }
         self.store.pr_seen_remove(&t.repo, t.number)?;
         if self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)? {
             self.changed();
@@ -853,29 +883,38 @@ impl Wf {
         Ok(w.filter(|w| t.approval.as_ref() == Some(&w.approval)))
     }
 
+    fn report_answer(&self, rec: &Answered, why: &str, pass: &mut Pass) -> Result<()> {
+        let body = format!(
+            "The user says {} about {} ({}#{} at head {}). The outcome was refused: {why}. \
+             inspan left this to the ticket: act on that outcome as \"On the user's word\" item 2 says.",
+            json!(rec.answer),
+            rec.card,
+            rec.repo,
+            rec.pr,
+            rec.head
+        );
+        self.return_answer(rec, &body, None)?;
+        pass.woken.push(rec.ticket.clone());
+        Ok(())
+    }
+
     fn answer_or_wait(&self, t: &Tracked, current: &Tracked, o: &Change, pass: &mut Pass) -> Result<Option<MergeWait>> {
-        let wait = self.wait(t)?;
-        let Some(rec) = t.answer.as_ref().filter(|r| o.state == State::Open && r.approval.is_none()) else {
-            return Ok(wait);
+        let Some(rec) = current.answer.as_ref().filter(|r| o.state == State::Open && r.approval.is_none()) else {
+            return self.wait(t);
         };
-        if let Some(w) = &wait {
-            if w.thread.as_ref() == Some(&rec.ticket) && w.head == rec.head {
-                self.bind_answer(rec, &w.approval)?;
-            }
-            return Ok(wait);
-        }
         if current.approval.is_some() || !current.cards.is_empty() {
+            return self.wait(t);
+        }
+        let kind = if t.forge() == "GitHub" { "pull request" } else { "merge request" };
+        if rec.head == o.head
+            && !rec.enqueuing
+            && !o.queued
+            && let Some(reason) = initial_refusal(o, &ready(o), kind)
+        {
+            self.report_answer(rec, &reason, pass)?;
             return Ok(None);
         }
-        if rec.head != o.head {
-            let approval = self.new_id();
-            self.moved(t, o, Some(&rec.ticket), &rec.head, &[], Some(&approval), pass)?;
-            self.bind_answer(rec, &approval)?;
-            return Ok(None);
-        }
-        let wait = self.resume_answer(rec, o)?;
-        self.bind_answer(rec, &wait.approval)?;
-        Ok(Some(wait))
+        Ok(Some(self.resume_answer(rec, o)?))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -900,8 +939,7 @@ impl Wf {
         };
         let stale: Vec<&Card> =
             cards.iter().filter(|c| parse_ts(&c.at).zip(parse_ts(&end)).is_none_or(|(a, e)| a <= e)).collect();
-        let code =
-            if merged && later(&end, since) { self.code_merged(&t.repo, t.number, &o.head, cards)? } else { None };
+        let code = if merged && later(&end, since) { self.code_merged(&t.repo, t.number, o, cards)? } else { None };
         let event = match (merged, o.commit()) {
             (true, "") => format!("merged:{end}"),
             (true, commit) => format!("merged:{commit}"),
@@ -1097,9 +1135,11 @@ impl Wf {
             }
             (WaitStatus::Waiting, false) if !o.draft => {
                 if !w.pull_request_id.is_empty() && o.id.as_deref() == Some(w.pull_request_id.as_str()) {
-                    let marked = MergeWait { advancing: Some(self.now()), ..w.clone() };
-                    self.store.merge_wait_swap(&marked)?;
-                    Some(w)
+                    let mut marked = MergeWait { advancing: Some(self.now()), ..w.clone() };
+                    if o.queue && t.answer.is_some() {
+                        marked.status = WaitStatus::Sent;
+                    }
+                    self.store.merge_wait_swap(&marked)?.then_some(w)
                 } else {
                     self.reach.hit(ReachPoint::ReassignedIdRejected);
                     let ask = Ask {
