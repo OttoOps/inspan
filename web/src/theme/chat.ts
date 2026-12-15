@@ -1,0 +1,70 @@
+import type { ThemeRevision } from "../api/generated/ThemeRevision";
+import type { ThemeSession } from "../api/generated/ThemeSession";
+import type { TurnStatus } from "../api/generated/TurnStatus";
+
+export const MAX_SESSIONS = 8;
+export const MAX_TURNS = 20;
+export const MAX_REVISIONS = 12;
+
+export const turnOpen = (status: TurnStatus) => status === "pending" || status === "running" || status === "waiting";
+
+export function fresher(listed: ThemeSession | undefined, local: ThemeSession | null): ThemeSession | null {
+  if (!listed) return local;
+  if (!local || local.id !== listed.id) return listed;
+  if (listed.turns.length !== local.turns.length) return listed.turns.length > local.turns.length ? listed : local;
+  return local.updatedAt > listed.updatedAt ? local : listed;
+}
+
+export function statusLine(status: TurnStatus): string {
+  switch (status) {
+    case "pending":
+      return "Waiting for T3 to start the agent…";
+    case "running":
+      return "The agent is working on it…";
+    case "waiting":
+      return "The agent is waiting on you in its thread.";
+    case "answered":
+      return "Done.";
+    case "noAnswer":
+      return "The agent finished without a reply.";
+    case "failed":
+      return "T3 could not run this change.";
+    case "timedOut":
+      return "The agent did not answer in time.";
+    case "gone":
+      return "The agent's thread is gone. Start a new session to go on.";
+  }
+}
+
+export function blockedWhy(session: ThemeSession): string | null {
+  if (session.status === "pending") return "You can send the next change once T3 starts the agent.";
+  if (!session.thread && !turnOpen(session.status)) return "T3 never started this session's agent, so it takes no changes. Start a new session.";
+  if (turnOpen(session.status)) return "One change at a time: you can send the next once the agent replies.";
+  if (session.status === "gone") return "The agent's thread is gone, so this session takes no more changes.";
+  if (session.turns.length >= MAX_TURNS) return `This session has had ${MAX_TURNS} changes, the most it takes. Start a new session to go on.`;
+  return null;
+}
+
+export function droppedBefore(revisions: readonly ThemeRevision[]): number | null {
+  const first = revisions[0];
+  return first && first.n > 1 ? first.n : null;
+}
+
+export function revisionsOf(session: ThemeSession, turn: number): ThemeRevision[] {
+  return session.revisions.filter((r) => r.turn === turn);
+}
+
+export function recap(text: string, max = 80): string {
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max).join("").trimEnd()}…` : text;
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical((value as Record<string, unknown>)[k])]));
+  return value;
+}
+
+export function sameFile(a: unknown, b: unknown): boolean {
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}

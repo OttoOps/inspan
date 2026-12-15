@@ -4,9 +4,9 @@ import type { OpenVsxInstall } from "../api/generated/OpenVsxInstall";
 import type { ActiveTheme } from "../api/generated/ActiveTheme";
 import type { ThemeDeleted } from "../api/generated/ThemeDeleted";
 import type { ThemeSaved } from "../api/generated/ThemeSaved";
-import type { OpenVsxClient } from "../api/themes";
+import type { OpenVsxClient, ThemeSessionClient } from "../api/themes";
 import { Icon } from "../layout/icons";
-import { downloadFile, editTarget, exportText } from "./editor";
+import { downloadFile, editTarget, exportText, seedFile } from "./editor";
 import { installSources, keepBoth, nextName, openVsxError, prepare, problemLine, savedPalette, type Palette } from "./import/flow";
 import { errorText, restorable, type Notice, type ThemeLibrary, type Undo } from "./library";
 import { createPainter, type ThemePainter } from "./paint";
@@ -35,6 +35,7 @@ import { useOptionalPrefs } from "./PrefsContext";
 import { resolveDark } from "./prefs";
 import type { ThemeFile } from "./schema";
 import { Segmented } from "./Segmented";
+import { ThemeChat, useThemeSessions, type ChatBase } from "./ThemeChat";
 import { ThemeEditor } from "./ThemeEditor";
 import { TARGET_OPTIONS, useSystemDark, type Editing } from "./ThemePicker";
 import { Wireframe } from "./Wireframe";
@@ -76,11 +77,15 @@ export interface ThemeListProps {
   openVsx?: OpenVsxClient;
   active: boolean;
   painter?: ThemePainter;
+  sessions?: ThemeSessionClient;
   children?: (suspended: boolean) => ReactNode;
 }
 
-export function ThemeList({ library, openVsx, active: shown, painter: given, children }: ThemeListProps) {
+export function ThemeList({ library, openVsx, active: shown, painter: given, sessions, children }: ThemeListProps) {
   const [painter] = useState(() => given ?? createPainter());
+  const [chatPainter] = useState(() => createPainter());
+  const [chatSession, setChatSession] = useState<string | null>(null);
+  const liveSessions = useThemeSessions();
   const prefsControl = useOptionalPrefs();
   const skin = prefsControl?.prefs.skin ?? "dispatch";
   const systemDark = useSystemDark();
@@ -509,6 +514,25 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
   const listed = groupPacks(mine);
   const builtins = entries.filter((e) => e.group !== "library");
   const mineHead = `${uid}-mine`;
+  const baseEntry = entries.find((e) => e.key === currentKey(active, mode === "dark")) ?? entries[0]!;
+  const listBase = (): ChatBase | null => (stored === null ? null : { basedOn: baseEntry.id, file: baseEntry.file ?? seedFile(baseEntry.baseName, baseEntry.theme, mode) });
+  const chat = (base: () => ChatBase | null, baseName: string, paint: boolean) =>
+    sessions ? (
+      <ThemeChat
+        client={sessions}
+        library={library}
+        sessions={liveSessions}
+        sessionId={chatSession}
+        onSession={setChatSession}
+        base={base}
+        baseName={baseName}
+        painter={chatPainter}
+        dark={dark}
+        target={target}
+        shown={shown}
+        paint={paint}
+      />
+    ) : null;
   const builtinHead = `${uid}-builtin`;
 
   return (
@@ -530,6 +554,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
             editorBusy.current = b;
           }}
           paused={!shown}
+          describe={sessions ? (file) => chat(() => ({ basedOn: editing.from, file }), "the theme you are editing", false) : undefined}
         />
       ) : (
         <div className="tl-lib">
@@ -547,6 +572,7 @@ export function ThemeList({ library, openVsx, active: shown, painter: given, chi
               ) : null}
             </div>
           ) : null}
+          {chat(listBase, baseEntry.name, true)}
           <section className="tl-group" aria-labelledby={mineHead}>
             <h4 id={mineHead} className="tl-head" tabIndex={-1}>
               Your themes

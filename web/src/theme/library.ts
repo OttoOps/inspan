@@ -118,6 +118,10 @@ export class ThemeLibrary {
 
   snapshot = (): LibraryState => this.state;
 
+  get pickCount(): number {
+    return this.picks;
+  }
+
   get reads(): number {
     return this.loads;
   }
