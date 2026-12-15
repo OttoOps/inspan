@@ -227,7 +227,7 @@ export function SettingsDialog() {
   const importFocus = settings.section === "themes" ? settings.sectionSeq : 0;
   const themesPanel = (shown: boolean) =>
     clients ? (
-      <ThemeList library={clients.library} openVsx={clients.openVsx} active={shown}>
+      <ThemeList library={clients.library} openVsx={clients.openVsx} sessions={clients.sessions} active={shown}>
         {(suspended) => <ThemeImport themes={clients.themes} openVsx={clients.openVsx} library={clients.library} active={shown && !suspended} focusSeq={importFocus} />}
       </ThemeList>
     ) : (

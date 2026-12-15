@@ -1,0 +1,30 @@
+.tc { display: grid; gap: var(--sp-sm); min-width: 0; padding: var(--sp-md); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.tc h4 { margin: 0; }
+.tc a { color: inherit; text-decoration: underline; }
+.tc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-sm); }
+.tc-head .pbtn { margin-left: auto; }
+.tc-turns { display: grid; gap: var(--sp-sm); max-height: 320px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.tc-turn { display: grid; gap: 4px; padding-bottom: var(--sp-sm); border-bottom: 1px solid var(--border); }
+.tc-turn:last-child { border-bottom: 0; padding-bottom: 0; }
+.tc-you, .tc-agent { display: flex; gap: 8px; margin: 0; overflow-wrap: anywhere; }
+.tc-agent { color: var(--fg-2); }
+.tc-who { flex: 0 0 44px; color: var(--fg-3); font: 600 11px/20px var(--sans); text-transform: uppercase; letter-spacing: 0.04em; }
+.tc-drafts { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 52px; }
+.tc-draft {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px;
+  border: 1px solid var(--border); border-radius: var(--r-sm); background: transparent;
+  color: var(--fg-2); font: 600 12px/18px var(--sans); cursor: pointer;
+}
+.tc-draft:hover { color: var(--fg); border-color: var(--border-strong); }
+.tc-draft[aria-pressed="true"] { color: var(--fg); border-color: var(--blue-bd); background: var(--blue-bg); }
+.tc-draft:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tc-draft .tp-wire { width: 28px; height: 18px; }
+.tc-wire-wait { display: inline-block; width: 28px; height: 18px; border: 1px dashed var(--border); border-radius: 2px; }
+.tc-pick .tc-wire-wait { width: 56px; height: 36px; }
+.tc-pick { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 6px; border: 1px solid var(--blue-bd); border-radius: var(--r-md); }
+.tc-pick .tl-acts { grid-column: 1 / -1; }
+.tc-pick .pbtn[aria-pressed="true"] { border-color: var(--blue-bd); background: var(--blue-bg); }
+.tc-sessions { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.tc-session { display: flex; align-items: center; gap: var(--sp-sm); padding: 6px; border: 1px solid var(--border); border-radius: var(--r-md); }
+.tc-session .tl-text { flex: 1 1 auto; }
+.tc-blocked { margin: 0; }
