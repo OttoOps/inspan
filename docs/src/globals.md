@@ -467,10 +467,18 @@ parent and a child, and the service keeps every link and message in its store.
   `spec`, `problem` or `note`, `chain` and `modelSelection`. It also has
   the declared `role`, `description`, `side`, `tier`, which is `null` when unset,
   `needs`, `seats`, `minFamilies` and `catalog`, the file that declares it.
-  With no binding yet, a role resolves as its side's model, `via` is
-  `models.worker` or `models.reviewer`, `binding` is `null`, and `info`
-  says so. `profile` and `files` pick the work profile as they do for
-  `models`. A role with `needs` skips each list entry that lacks one, with
+  A role resolves through your binding in `workflow.json`, then its tier
+  through your `tiers`, then Inspan's built-in tier defaults, then its
+  side's model, as [role bindings and tiers](config.md#role-bindings-and-tiers)
+  describes. `source` and `via` name the step that applied: `role binding`
+  with `roles.<role>`, `user tier` or `built-in tier` with `tiers.<tier>`,
+  or the side's own `source` with `models.worker` or `models.reviewer`.
+  `binding` is your binding, or `null`, and `info` says why a role fell
+  through to its side, or is empty. A bound list resolves to its first
+  entry that can run, with `chain`, `chosen` and `skipped` as in
+  `wf.slot("models")`. `profile` and `files` pick the work profile as they
+  do for `models`; it changes only the side fallback.
+  A role with `needs`, bound or not, skips each list entry that lacks one, with
   `lacks` on the entry, and a pool's `modelSelection` carries `needs` for
   `wf.pick`. When nothing it resolves to has them, the role has a
   `problem`, a `needsProblem` that names what is missing, `lacks` when a
@@ -506,13 +514,16 @@ parent and a child, and the service keeps every link and message in its store.
   `sets`, a `summary`, and the `review`, `passes` and `models` it resolves
   to; `routes` lists the routes in match order, `.inspan.json` first.
   `roles` lists every declared role in the catalog's order, in a compact
-  form: the declared fields, `via`, `source` and `spec`, a `problem` that
-  points to the side's model slot when that slot cannot run, and any
-  `note` or `warning`, cut to 200 characters. A role whose needs nothing
-  meets lists its `needsProblem` as both `problem` and `needsProblem`,
-  filtered as `wf.slot("role")` filters it, and `profileProblems`, one
-  `{ profile, problem }` for each work profile whose models cannot meet the
-  role's needs, each `problem` cut to 200 characters. `wf.slot("role")` returns
+  form: the declared fields, `via`, `binding`, `source` and `spec`, a
+  `problem` that points to the side's model slot when that slot cannot run,
+  or a bound role's own `problem`, and any `note` or `warning`, each cut to
+  200 characters. A bound list also keeps `chosen` and a `chain` of each
+  entry's `spec` and any `problem`. A role whose needs nothing meets lists
+  its `needsProblem` as both `problem` and `needsProblem`, filtered as
+  `wf.slot("role")` filters it. A role that resolves through its side also
+  lists `profileProblems`, one `{ profile, problem }` for each work profile
+  whose models cannot meet the role's needs, each `problem` cut to 200
+  characters. `wf.slot("role")` returns
   one role in full, with `chain` and `modelSelection`.
 - `wf.waiting.add`, `wf.waiting.resolve` and `wf.waiting.list` keep an overseer
   thread's waiting list.

@@ -2090,8 +2090,6 @@ fn a_role_catalog_passes_doctor_on_a_bare_machine_and_lists_in_slots() {
     assert_eq!(
         v["info"],
         json!([
-            "role design: no binding and no default for tier senior, so it resolves through models.worker",
-            "role build-grade: no binding and no default for tier mid, so it resolves through models.reviewer",
             "role image-gen: no binding, so it resolves through models.worker",
             "role blind-judge: no binding, so it resolves through models.reviewer"
         ])
@@ -2118,13 +2116,29 @@ fn a_role_catalog_passes_doctor_on_a_bare_machine_and_lists_in_slots() {
         (&judge["catalog"], &judge["slot"], &judge["spec"]),
         (&json!(".inspan.json"), &json!("role.blind-judge"), &json!(null))
     );
+    let design = &roles[0];
+    assert_eq!(
+        (&design["source"], &design["via"], &design["binding"], &design["info"]),
+        (&json!("built-in tier"), &json!("tiers.senior"), &json!(null), &json!([]))
+    );
+    assert_eq!(design["spec"], json!({"provider": "claudeAgent", "model": "claude-opus-5-5", "effort": "high"}));
+    assert_eq!(
+        (&roles[1]["source"], &roles[1]["spec"]["model"]),
+        (&json!("built-in tier"), &json!("claude-sonnet-5-5"))
+    );
     let image = &roles[2];
     assert_eq!((&image["needs"], &image["seats"], &image["minFamilies"]), (&json!(["imagegen"]), &json!(1), &json!(1)));
     assert_eq!(image["source"], v["models"]["worker"]["source"]);
 
     let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("role design: worker side, tier senior, needs vision; models.worker: "), "{text}");
+    assert!(
+        text.contains(
+            "role design: worker side, tier senior, needs vision; tiers.senior: claude-opus-5-5 effort high on claudeAgent"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("[built-in tier]"), "{text}");
     assert!(
         text.contains("role blind-judge: reviewer side, needs vision, 3 seats, 2 families; models.reviewer: unset"),
         "{text}"
@@ -2191,7 +2205,7 @@ fn the_role_catalog_is_checked_and_belongs_only_in_the_repo_config() {
     assert_eq!(
         validate_config(&cfg(json!({"roles": role_catalog()})), "workflow.json"),
         [
-            "workflow.json.roles: a role catalog belongs in a repository's .inspan.json; workflow.json binds no roles yet"
+            "workflow.json.roles: a role catalog belongs in a repository's .inspan.json; bind roles under repos[\"owner/name\"].roles"
         ]
     );
 }
@@ -2226,7 +2240,7 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
     repo_config(&s.repo, json!({"roles": role_catalog()}));
 
     let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
-    for (name, side) in [("design", "worker"), ("build-grade", "reviewer"), ("blind-judge", "reviewer")] {
+    for (name, side) in [("build-grade", "reviewer"), ("blind-judge", "reviewer")] {
         let code = format!("async () => wf.slot(\"role\", {{ role: {name:?} }})");
         let one = s.call(&code, own(&mine)).await;
         for k in ["source", "spec", "problem", "note", "chain", "chosen", "modelSelection"] {
@@ -2234,8 +2248,16 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
         }
         assert_eq!((&one["role"], &one["side"]), (&json!(name), &json!(side)));
     }
+    let grade = s.call("async () => wf.slot(\"role\", { role: \"build-grade\" })", own(&mine)).await;
+    assert_eq!((&grade["via"], &grade["binding"]), (&json!("models.reviewer"), &json!(null)), "{grade}");
+    let why = grade["info"][0].as_str().unwrap();
+    assert!(
+        why.starts_with("role build-grade: the built-in default for tier mid cannot run (T3 offers no enabled provider with model claude-sonnet-5-5")
+            && why.ends_with("), so it resolves through models.reviewer"),
+        "{why}"
+    );
     let design = s.call("async () => wf.slot(\"role\", { role: \"design\" })", own(&mine)).await;
-    assert_eq!(design["modelSelection"]["instanceId"], "claude-2", "{design}");
+    assert_eq!(design["modelSelection"]["model"], "claude-opus-5-5", "{design}");
     assert_eq!(
         (&design["role"], &design["description"], &design["side"], &design["tier"], &design["needs"]),
         (
@@ -2247,18 +2269,14 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
         )
     );
     assert_eq!(
-        (&design["via"], &design["binding"], &design["slot"]),
-        (&json!("models.worker"), &json!(null), &json!("role.design"))
-    );
-    assert_eq!(
-        design["info"],
-        json!(["role design: no binding and no default for tier senior, so it resolves through models.worker"])
+        (&design["source"], &design["via"], &design["binding"], &design["slot"], &design["info"]),
+        (&json!("built-in tier"), &json!("tiers.senior"), &json!(null), &json!("role.design"), &json!([]))
     );
     assert!(
         design["line"]
             .as_str()
             .unwrap()
-            .starts_with("role design: worker side, tier senior, needs vision; models.worker: ")
+            .starts_with("role design: worker side, tier senior, needs vision; tiers.senior: ")
     );
     assert_eq!(design["profile"], json!(null));
 
@@ -2272,15 +2290,15 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
     assert_eq!((&image["spec"], &image["modelSelection"]), (&models["worker"]["spec"], &json!(null)), "{image}");
     assert!(image["problem"].as_str().unwrap().starts_with("needs imagegen: claude-opus-5-5 lacks imagegen"));
 
-    let art = s.call("async () => wf.slot(\"role\", { role: \"design\", profile: \"art\" })", own(&mine)).await;
+    let art = s.call("async () => wf.slot(\"role\", { role: \"image-gen\", profile: \"art\" })", own(&mine)).await;
     let art_models = s.call("async () => wf.slot(\"models\", { profile: \"art\" })", own(&mine)).await;
     assert_eq!(art["source"], "profile art");
     assert_eq!(art["spec"]["provider"], "claudeAgent", "{art}");
-    assert_eq!(
-        (&art["spec"], &art["modelSelection"]),
-        (&art_models["worker"]["spec"], &art_models["worker"]["modelSelection"])
-    );
+    assert_eq!((&art["spec"], &art["modelSelection"]), (&art_models["worker"]["spec"], &json!(null)));
+    assert!(art["needsProblem"].as_str().unwrap().starts_with("needs imagegen: claude-opus-5-5 lacks imagegen"));
     assert_eq!(art["profile"], json!({"name": "art", "source": "argument"}));
+    let tiered = s.call("async () => wf.slot(\"role\", { role: \"design\", profile: \"art\" })", own(&mine)).await;
+    assert_eq!((&tiered["source"], &tiered["via"]), (&json!("built-in tier"), &json!("tiers.senior")), "{tiered}");
 
     let all = s.call("async () => wf.slots()", own(&mine)).await;
     let names: Vec<&str> = all["roles"].as_array().unwrap().iter().filter_map(|r| r["role"].as_str()).collect();
@@ -2439,7 +2457,10 @@ async fn a_role_that_needs_imagegen_binds_only_to_a_generator() {
         {"provider": "art", "model": "gpt-image-2"}
     ]}}));
     let design = s.call(&role("design"), own(&mine)).await;
-    assert_eq!((&design["chosen"], &design["modelSelection"]["instanceId"]), (&json!(0), &json!("claude-2")));
+    assert_eq!(
+        (&design["source"], &design["modelSelection"]["model"]),
+        (&json!("built-in tier"), &json!("claude-opus-5-5"))
+    );
     let image = s.call(&role("image-gen"), own(&mine)).await;
     assert_eq!(image["chosen"], 1, "{image}");
     assert_eq!(image["modelSelection"], json!({"instanceId": "art", "model": "gpt-image-2"}));
@@ -2576,7 +2597,7 @@ fn an_offline_reviewer_role_still_avoids_the_workers_family() {
     let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["models"]["reviewer"]["spec"]["model"], "claude-opus-5-5", "{v}");
-    let judge = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "build-grade").unwrap();
+    let judge = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "blind-judge").unwrap();
     assert_eq!(judge["spec"]["model"], "claude-opus-5-5", "{judge}");
 }
 
@@ -2606,7 +2627,7 @@ fn doctor_flags_a_configured_side_that_cannot_meet_a_roles_needs() {
         ),
         "{warnings:?}"
     );
-    assert!(warnings.iter().any(|w| w.starts_with("role build-grade: needs vision: models.reviewer is unset")));
+    assert!(warnings.iter().any(|w| w.starts_with("role blind-judge: needs vision: models.reviewer is unset")));
     assert!(!warnings.iter().any(|w| w.starts_with("role design:")), "{warnings:?}");
 
     let cfg = home.path().join(".config/t3-workflow/config.json");
@@ -2647,4 +2668,272 @@ fn doctor_flags_a_configured_side_that_cannot_meet_a_roles_needs() {
             "role image-gen under profile docs: needs imagegen: claude-haiku-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_tiered_role_takes_the_built_in_default_until_a_one_line_edit_changes_it() {
+    let s = S::new("claude-2");
+    if !set_origin(&s.repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    art_providers(&s);
+    let mine = s.home.join(".claude-2");
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    let design = || s.call("async () => wf.slot(\"role\", { role: \"design\" })", own(&mine));
+
+    let bare = design().await;
+    assert_eq!(
+        (&bare["source"], &bare["via"], &bare["binding"], &bare["info"]),
+        (&json!("built-in tier"), &json!("tiers.senior"), &json!(null), &json!([])),
+        "{bare}"
+    );
+    assert_eq!(bare["spec"], json!({"provider": "claudeAgent", "model": "claude-opus-5-5", "effort": "high"}));
+    assert_eq!(bare["modelSelection"]["model"], "claude-opus-5-5", "{bare}");
+
+    s.config(json!({"tiers": {"Senior": {"provider": "codex", "model": "gpt-6.2-sol"}}}));
+    let tiered = design().await;
+    assert_eq!((&tiered["source"], &tiered["via"]), (&json!("user tier"), &json!("tiers.senior")), "{tiered}");
+    assert_eq!(tiered["modelSelection"], json!({"instanceId": "codex", "model": "gpt-6.2-sol"}));
+
+    s.config(json!({
+        "tiers": {"senior": {"provider": "codex", "model": "gpt-6.2-sol"}},
+        "repos": {"acme/widgets": {"roles": {"Design": {"provider": "claude-2", "model": "claude-opus-5-5"}}}}
+    }));
+    let bound = design().await;
+    assert_eq!(
+        (&bound["source"], &bound["via"], &bound["binding"]),
+        (&json!("role binding"), &json!("roles.design"), &json!({"provider": "claude-2", "model": "claude-opus-5-5"})),
+        "{bound}"
+    );
+    assert_eq!(bound["modelSelection"], json!({"instanceId": "claude-2", "model": "claude-opus-5-5"}));
+
+    s.config(json!({
+        "tiers": {"senior": {"provider": "codex", "model": "gpt-6.2-sol"}},
+        "repos": {"acme/widgets": {"roles": {
+            "design": {"tier": "fast"},
+            "image-gen": [
+                {"pool": "gone"},
+                {"provider": "codex", "model": "gpt-0"},
+                {"provider": "claude-2", "model": "claude-opus-5-5"},
+                {"provider": "art", "model": "gpt-image-2"}
+            ],
+            "build-grade": {"pool": "team"},
+            "blind-judge": {"tier": "senior"},
+            "scout": {"model": "claude-opus-5-5"}
+        }}}
+    }));
+    let fast = design().await;
+    assert_eq!(
+        (&fast["source"], &fast["via"], &fast["binding"]),
+        (&json!("built-in tier"), &json!("tiers.fast"), &json!({"tier": "fast"})),
+        "{fast}"
+    );
+    assert!(
+        fast["problem"].as_str().is_some_and(|p| p.contains("claude-haiku-5-5")),
+        "a model the user chose is never skipped: {fast}"
+    );
+    assert_eq!(fast["modelSelection"], json!(null));
+
+    let image = s.call("async () => wf.slot(\"role\", { role: \"image-gen\" })", own(&mine)).await;
+    assert_eq!((&image["source"], &image["chosen"]), (&json!("role binding"), &json!(3)), "{image}");
+    assert_eq!(image["modelSelection"], json!({"instanceId": "art", "model": "gpt-image-2"}));
+    assert_eq!(image["chain"][2]["lacks"], json!(["imagegen"]), "a binding meets the role's needs too: {image}");
+
+    let grade = s.call("async () => wf.slot(\"role\", { role: \"build-grade\" })", own(&mine)).await;
+    assert_eq!(
+        (&grade["problem"], &grade["modelSelection"]),
+        (&json!("pool team is not in inspan's config"), &json!(null)),
+        "{grade}"
+    );
+
+    let judge = s.call("async () => wf.slot(\"role\", { role: \"blind-judge\" })", own(&mine)).await;
+    assert_eq!(
+        (&judge["source"], &judge["via"], &judge["spec"]["model"]),
+        (&json!("user tier"), &json!("tiers.senior"), &json!("gpt-6.2-sol")),
+        "{judge}"
+    );
+    let unused = "config.json.repos[\"acme/widgets\"].roles.scout: .inspan.json declares no role 'scout', so this binding is unused";
+    assert!(judge["warnings"].as_array().unwrap().contains(&json!(unused)), "{judge}");
+
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed: Vec<(&str, &str)> = all["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["role"].as_str().unwrap(), r["via"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("design", "tiers.fast"),
+            ("build-grade", "roles.build-grade"),
+            ("image-gen", "roles.image-gen"),
+            ("blind-judge", "tiers.senior")
+        ]
+    );
+    assert_eq!(all["roles"][0]["binding"], json!({"tier": "fast"}));
+    let listed_image = &all["roles"][2];
+    assert_eq!(
+        (&listed_image["spec"], &listed_image["chosen"]),
+        (&json!({"provider": "art", "model": "gpt-image-2"}), &json!(3)),
+        "the list settles pools and needs as the lookup does: {listed_image}"
+    );
+    assert_eq!(listed_image["chain"][0], json!({"spec": {"pool": "gone"}}));
+    assert_eq!(all["roles"][1]["problem"], "pool team is not in inspan's config");
+
+    s.config(json!({"repos": {"acme/widgets": {"roles": {"image-gen": [{"pool": "gone"}, {"provider": "codex", "model": "gpt-0"}]}}}}));
+    let none = s.call("async () => wf.slot(\"role\", { role: \"image-gen\" })", own(&mine)).await;
+    assert_eq!(
+        (&none["spec"], &none["chosen"], &none["modelSelection"]),
+        (&json!(null), &json!(null), &json!(null)),
+        "{none}"
+    );
+    assert!(
+        none["problem"].as_str().is_some_and(|p| p.starts_with("no role.image-gen candidate can run: [0] pool gone")),
+        "{none}"
+    );
+    assert!(all["roles"][0]["problem"].as_str().is_some_and(|p| p.contains("claude-haiku-5-5")), "{all}");
+    assert!(all["warnings"].as_array().unwrap().contains(&json!(unused)), "{}", all["warnings"]);
+
+    s.config(json!({"models": {"worker": {"provider": "art", "model": "gpt-image-2"}}}));
+    repo_config(
+        &s.repo,
+        json!({"roles": {"cover": {"description": "x", "side": "worker", "tier": "senior", "needs": ["imagegen"]}}}),
+    );
+    let cover = s.call("async () => wf.slot(\"role\", { role: \"cover\" })", own(&mine)).await;
+    assert_eq!(
+        (&cover["via"], &cover["modelSelection"]["model"]),
+        (&json!("models.worker"), &json!("gpt-image-2")),
+        "{cover}"
+    );
+    assert!(
+        cover["info"][0]
+            .as_str()
+            .is_some_and(|i| i.contains("tier senior cannot run (needs imagegen: claude-opus-5-5 lacks imagegen")),
+        "a built-in default that lacks a need falls through: {cover}"
+    );
+}
+
+#[test]
+fn tiers_and_role_bindings_are_checked() {
+    use inspan::slots::{validate_config, validate_repo_config};
+    let cfg = |v: Value| v.as_object().unwrap().clone();
+    let good = json!({
+        "tiers": {"senior": {"pool": "claude"}, "mid": {"model": "claude-sonnet-5-5"}, "edge": [{"model": "a"}, {"pool": "b"}]},
+        "repos": {"acme/widgets": {"roles": {
+            "design": {"tier": "edge"}, "grade": {"tier": "FAST"}, "art": {"provider": "codex", "model": "x"},
+            "judge": [{"pool": "p"}, {"model": "m", "effort": "low"}]
+        }}}
+    });
+    assert_eq!(validate_config(&cfg(good), "workflow.json"), Vec::<String>::new());
+
+    let problems = validate_config(
+        &cfg(json!({
+            "tiers": {"bad name": {"model": "a"}, "x": [], "y": {"pool": "p", "model": "m"}, "Y": "claude", "z": null},
+            "repos": {"acme/widgets": {"roles": {
+                "worker": {"model": "a"},
+                "a": {"tier": "nope"},
+                "b": {"tier": "mid", "model": "m"},
+                "c": {"tier": 3},
+                "d": null,
+                "e": {"effort": "high"}
+            }}}
+        })),
+        "workflow.json",
+    );
+    let want = [
+        "workflow.json.tiers.bad name: 'bad name' is not a tier name (letters, digits, `-`, `_`, `.`)",
+        "workflow.json.tiers.x: list at least one model or pool",
+        "workflow.json.tiers.y: a pool sets the model and effort, so pool stands alone",
+        "workflow.json.tiers.Y: duplicate tier 'Y' (names ignore case)",
+        "workflow.json.tiers.Y: must be an object with model, and optionally effort and provider, or with pool alone",
+        "workflow.json.tiers.z: must be an object with model, and optionally effort and provider, or with pool alone",
+        "workflow.json.repos[\"acme/widgets\"].roles.worker: 'worker' is a built-in model role; set it under models",
+        "workflow.json.repos[\"acme/widgets\"].roles.a.tier: 'nope' names no tier; tiers are bad name, x, y, z, senior, mid, fast",
+        "workflow.json.repos[\"acme/widgets\"].roles.b: a tier binding names the tier alone",
+        "workflow.json.repos[\"acme/widgets\"].roles.c.tier: must be a tier name",
+        "workflow.json.repos[\"acme/widgets\"].roles.d: must be an object with model, and optionally effort and provider, or with pool alone",
+        "workflow.json.repos[\"acme/widgets\"].roles.e: needs model or pool",
+    ];
+    assert_eq!(problems, want);
+    assert_eq!(
+        validate_config(&cfg(json!({"tiers": []})), "workflow.json"),
+        ["workflow.json.tiers: must be an object keyed by tier name"]
+    );
+    assert_eq!(
+        validate_repo_config(&cfg(json!({"tiers": {"senior": {"model": "a"}}})), ".inspan.json"),
+        [
+            ".inspan.json.tiers: tiers name models, so they belong in the user config (workflow.json); a repository names a role's tier in its catalog"
+        ]
+    );
+}
+
+#[test]
+fn doctor_reports_a_bound_role_that_cannot_run_and_an_unused_binding() {
+    let eff = json!({
+        "models": {},
+        "roles": [
+            {"role": "design", "via": "roles.design", "source": "role binding", "problem": "T3 offers no enabled provider with model x"},
+            {"role": "grade", "via": "tiers.mid", "source": "built-in tier", "binding": {"tier": "mid"}, "problem": "nope"},
+            {"role": "art", "via": "models.worker", "source": "user", "problem": "models.worker cannot run; its problem says why"}
+        ]
+    });
+    let (problems, _) = inspan::slots::doctor_eff(Vec::new(), &eff);
+    let pooled = json!({"roles": [
+        {"role": "art", "via": "roles.art", "spec": {"pool": "gone"}},
+        {"role": "list", "via": "tiers.mid", "spec": {"model": "m"}, "chain": [{"spec": {"model": "m"}}, {"spec": {"pool": "lost"}}]},
+        {"role": "side", "via": "models.worker", "spec": {"pool": "gone"}}
+    ]});
+    let cfg = inspan::config::Config::from_value(json!({})).unwrap();
+    assert_eq!(
+        inspan::doctor::pools(&pooled, Some(&cfg)).problems,
+        ["role art: pool gone is not in inspan's config", "role list[1]: pool lost is not in inspan's config"]
+    );
+    let chained = json!({"roles": [
+        {"role": "list", "via": "tiers.mid", "chosen": 1, "chain": [{"spec": {"model": "m"}, "problem": "gone"}, {"spec": {"model": "n"}}]},
+        {"role": "none", "via": "roles.none", "chosen": null, "problem": "no role.none candidate can run: [0] pool p: pool p is not in inspan's config",
+         "chain": [{"spec": {"pool": "p"}}, {"spec": {"model": "x"}, "problem": "effort max is not offered"}]}
+    ]});
+    assert_eq!(
+        inspan::slots::doctor_eff(Vec::new(), &chained).0,
+        [
+            "role list[0] m: gone",
+            "role none[1] x: effort max is not offered",
+            "role none (roles.none): no role.none candidate can run: [0] pool p: pool p is not in inspan's config"
+        ]
+    );
+    assert_eq!(
+        problems,
+        ["role design (roles.design): T3 offers no enabled provider with model x", "role grade (tiers.mid): nope"]
+    );
+
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    if !set_origin(&repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    repo_config(&repo, json!({"roles": role_catalog()}));
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let user = json!({"tiers": {"mid": {"model": "claude-opus-5-5"}},
+                      "repos": {"acme/widgets": {"roles": {"image-gen": {"tier": "mid"}, "scout": {"tier": "senior"}}}}});
+    std::fs::write(&cfg, user.to_string()).unwrap();
+    let (code, v) = doctor_json(home.path(), &repo);
+    let lacks = "role image-gen (tiers.mid): needs imagegen: claude-opus-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)";
+    assert_eq!((code, &v["problems"]), (Some(1), &json!([lacks])), "a bound role's needs are a problem, once: {v}");
+    assert!(!v["warnings"].to_string().contains("role image-gen"), "{v}");
+    let warned = "config.json.repos[\"acme/widgets\"].roles.scout: .inspan.json declares no role 'scout', so this binding is unused";
+    assert!(v["warnings"].as_array().unwrap().contains(&json!(warned)), "{}", v["warnings"]);
+    assert_eq!(v["info"], json!(["role blind-judge: no binding, so it resolves through models.reviewer"]));
+    let roles = v["settings"]["roles"].as_array().unwrap();
+    assert_eq!(
+        (&roles[1]["source"], &roles[1]["spec"]["model"], &roles[2]["binding"], &roles[2]["via"]),
+        (&json!("user tier"), &json!("claude-opus-5-5"), &json!({"tier": "mid"}), &json!("tiers.mid"))
+    );
+
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("role image-gen: worker side, needs imagegen; tiers.mid: claude-opus-5-5"), "{text}");
+    assert!(text.contains(&format!("warn: {warned}")), "{text}");
 }

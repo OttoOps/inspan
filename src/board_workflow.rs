@@ -385,6 +385,9 @@ fn user_repos(raw: &Map<String, Value>) -> Vec<Value> {
     };
     let mut only = Map::new();
     only.insert(slots::USER_REPOS_KEY.into(), Value::Object(repos.clone()));
+    if let Some(tiers) = raw.get(slots::TIERS_KEY) {
+        only.insert(slots::TIERS_KEY.into(), tiers.clone());
+    }
     let problems = slots::validate_config(&only, slots::USER_CONFIG_FILE);
     repos
         .iter()
