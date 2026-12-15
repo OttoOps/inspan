@@ -20,7 +20,10 @@ use crate::board::{CardRef, LaunchArgs, ModelSettingBody, T3Unreachable, parse_i
 use crate::board_layouts::{LayoutDeleted, LayoutError, MAX_BODY_BYTES as LAYOUT_BODY_LIMIT};
 use crate::board_theme_sessions::{SessionError, ThemeTurnBody};
 use crate::board_themes::{MAX_BODY_BYTES as THEME_BODY_LIMIT, ThemeDescribeBody, ThemeError, ThemeExpect};
-use crate::board_workflow::{RepoOverrideBody, RepoOverrideClearBody, StaleRev, WorkflowSlotBody};
+use crate::board_workflow::{
+    RepoOverrideBody, RepoOverrideClearBody, RepoRoleBody, RepoRoleClearBody, StaleRev, WorkflowSlotBody,
+    WorkflowTierBody, WorkflowTierClearBody,
+};
 use crate::clock::iso;
 use crate::config::{BoardRemoteConfig, RemoteMode, RemoteOrigin};
 use crate::config_edit::{Rejected, Stale};
@@ -2082,6 +2085,82 @@ fn log_remote_override(remote: Option<Extension<SettingsLogin>>, slot: &str, rep
     }
 }
 
+fn log_remote_tier(remote: Option<Extension<SettingsLogin>>, tier: &str, what: &str) {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, tier = %tier, "remote board workflow tier {what}");
+    }
+}
+
+fn log_remote_role(remote: Option<Extension<SettingsLogin>>, repo: &str, role: &str, what: &str) {
+    if let Some(Extension(SettingsLogin(login))) = remote {
+        tracing::info!(login = %login, repo = %repo, role = %role, "remote board repo role binding {what}");
+    }
+}
+
+async fn put_workflow_tier(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    let b: WorkflowTierBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let tier = b.tier.clone();
+    match web.app.wf.set_workflow_tier(b).await {
+        Ok(v) => {
+            log_remote_tier(remote, &tier, "saved");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn delete_workflow_tier(
+    State(web): State<Web>,
+    remote: Option<Extension<SettingsLogin>>,
+    raw: Bytes,
+) -> Response {
+    let b: WorkflowTierClearBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let tier = b.tier.clone();
+    match web.app.wf.clear_workflow_tier(b).await {
+        Ok(v) => {
+            log_remote_tier(remote, &tier, "removed");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn put_repo_role(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    let b: RepoRoleBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let (repo, role) = (b.repo.clone(), b.role.clone());
+    match web.app.wf.set_repo_role(b).await {
+        Ok(v) => {
+            log_remote_role(remote, &repo, &role, "saved");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
+async fn delete_repo_role(State(web): State<Web>, remote: Option<Extension<SettingsLogin>>, raw: Bytes) -> Response {
+    let b: RepoRoleClearBody = match body(&raw) {
+        Ok(b) => b,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let (repo, role) = (b.repo.clone(), b.role.clone());
+    match web.app.wf.clear_repo_role(b).await {
+        Ok(v) => {
+            log_remote_role(remote, &repo, &role, "removed");
+            json_ok(StatusCode::OK, v)
+        }
+        Err(e) => override_failed(&web.app, e),
+    }
+}
+
 async fn put_repo_override(
     State(web): State<Web>,
     remote: Option<Extension<SettingsLogin>>,
@@ -2153,7 +2232,9 @@ pub fn routes(app: Arc<App>, port: u16) -> Router {
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/settings/pools", get(get_settings_pools))
         .route("/api/settings/workflow", get(get_workflow))
+        .route("/api/settings/workflow/tiers", put(put_workflow_tier).delete(delete_workflow_tier))
         .route("/api/settings/workflow/{slot}", put(put_workflow_slot).delete(delete_workflow_slot))
+        .route("/api/settings/workflow/repos/roles", put(put_repo_role).delete(delete_repo_role))
         .route("/api/settings/workflow/repos/{slot}", put(put_repo_override).delete(delete_repo_override))
         .route("/api/update", post(post_update))
         .route_layer(axum::middleware::from_fn_with_state(web.clone(), settings_guard));

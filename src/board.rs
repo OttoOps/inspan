@@ -6592,11 +6592,10 @@ impl Wf {
                 let pool = pool.ok_or_else(|| anyhow!("pool is required for mode \"pool\""))?;
                 let cfg = self.pool(&pool)?;
                 let caps = self
-                    .harness()
                     .capabilities(None)
                     .await
                     .map_err(|e| anyhow!("T3 capabilities unreachable: {}", self.t3.redact(e.to_string())))?;
-                crate::pools::check_members(&pool, &cfg, &to_json(&caps))?;
+                crate::pools::check_members(&pool, &cfg, &caps)?;
                 Ok(ValidatedModelSetting::Pool { pool })
             }
             other => bail!("unknown mode {other:?}; use \"model\" or \"pool\""),
@@ -7274,15 +7273,32 @@ impl Wf {
         if bodies.is_empty() {
             bail!("list at least one reviewer model or pool, or clear models.reviewer");
         }
-        let mut specs = Vec::with_capacity(bodies.len());
-        for (i, body) in bodies.into_iter().enumerate() {
-            let spec = match (body.mode.trim(), nonempty(body.provider.clone())) {
-                ("model", None) => self.any_instance_spec(body).await,
-                _ => self.validate_model_setting(body).await.map(ValidatedModelSetting::spec),
-            };
-            specs.push(spec.map_err(|e| anyhow!("reviewer {}: {e:#}", i + 1))?);
+        self.model_list_value("reviewer", false, bodies).await
+    }
+
+    pub(crate) async fn model_list_value(
+        &self,
+        label: &str,
+        single: bool,
+        bodies: Vec<ModelSettingBody>,
+    ) -> Result<Value> {
+        if bodies.is_empty() {
+            bail!("{label}: list at least one model or pool");
         }
-        Ok(if specs.len() == 1 { specs.remove(0) } else { Value::Array(specs) })
+        crate::pools::with_caps_memo(async {
+            let mut specs = Vec::with_capacity(bodies.len());
+            for (i, body) in bodies.into_iter().enumerate() {
+                let spec = match (body.mode.trim(), nonempty(body.provider.clone())) {
+                    ("model", None) => self.any_instance_spec(body).await,
+                    _ => self.validate_model_setting(body).await.map(ValidatedModelSetting::spec),
+                };
+                specs.push(spec.map_err(|e| {
+                    if single { anyhow!("{label}: {e:#}") } else { anyhow!("{label} {}: {e:#}", i + 1) }
+                })?);
+            }
+            Ok(if specs.len() == 1 { specs.remove(0) } else { Value::Array(specs) })
+        })
+        .await
     }
 
     pub async fn clear_model_slot(&self, role: &str) -> Result<Value> {
@@ -7388,17 +7404,25 @@ impl Wf {
             cfg.extend(m);
             cfg
         };
-        let old = if keep_old_problems {
+        fn problem_id(p: &str) -> &str {
+            p.split_once("; tiers are ").map_or(p, |(head, _)| head)
+        }
+        let old: std::collections::HashSet<String> = if keep_old_problems {
             slots::validate_config(&versioned(merged.clone()), slots::USER_CONFIG_FILE)
+                .into_iter()
+                .map(|p| problem_id(&p).to_string())
+                .collect()
         } else {
-            Vec::new()
+            std::collections::HashSet::new()
         };
         if !edit(&source, &mut merged)? {
             return Ok(false);
         }
         let cfg = versioned(merged);
-        let problems: Vec<String> =
-            slots::validate_config(&cfg, slots::USER_CONFIG_FILE).into_iter().filter(|p| !old.contains(p)).collect();
+        let problems: Vec<String> = slots::validate_config(&cfg, slots::USER_CONFIG_FILE)
+            .into_iter()
+            .filter(|p| !old.contains(problem_id(p)))
+            .collect();
         if !problems.is_empty() {
             bail!("workflow config invalid: {}", problems.join("; "));
         }
@@ -7415,12 +7439,18 @@ impl Wf {
 
     pub(crate) fn sync_workflow_rev_locked(&self) {
         let Ok(folders) = self.base_folders() else { return };
-        let seen = workflow_digest(std::fs::read(folders.user_config()).ok().as_deref());
+        let bytes = std::fs::read(folders.user_config()).ok();
+        self.sync_workflow_rev_bytes_locked(bytes.as_deref());
+    }
+
+    pub(crate) fn sync_workflow_rev_bytes_locked(&self, bytes: Option<&[u8]>) -> u64 {
+        let seen = workflow_digest(bytes);
         let mut last = self.workflow_seen.lock().unwrap_or_else(|e| e.into_inner());
         if last.as_ref().is_some_and(|l| *l != seen) {
             self.models_rev.fetch_add(1, Ordering::AcqRel);
         }
         *last = Some(seen);
+        self.models_rev.load(Ordering::Acquire)
     }
 
     pub(crate) fn rename_slot_pools_locked(
@@ -7428,7 +7458,7 @@ impl Wf {
         renames: &std::collections::BTreeMap<String, String>,
     ) -> Result<Vec<String>> {
         let mut moved = Vec::new();
-        self.edit_workflow_config_locked(|_, merged| {
+        self.repair_workflow_config_locked(|_, merged| {
             let mut rename_spec = |at: String, spec: &mut Value| {
                 if let Some(to) = spec.get("pool").and_then(Value::as_str).and_then(|from| renames.get(from)) {
                     spec["pool"] = json!(to);
@@ -7438,11 +7468,11 @@ impl Wf {
             let mut rename_layer = |at: &str, layer: &mut serde_json::Map<String, Value>| {
                 let mut models: Vec<(String, &mut Value)> = Vec::new();
                 for (key, v) in layer.iter_mut() {
-                    match (key.as_str(), v) {
-                        ("models", Value::Object(m)) => {
+                    match (key.as_str(), v, at.is_empty()) {
+                        ("models", Value::Object(m), _) => {
                             models.extend(m.iter_mut().map(|(role, spec)| (format!("{at}models.{role}"), spec)));
                         }
-                        ("profiles", Value::Object(profiles)) => {
+                        ("profiles", Value::Object(profiles), _) => {
                             for (name, p) in profiles.iter_mut() {
                                 if let Some(Value::Object(m)) = p.get_mut("models") {
                                     models.extend(
@@ -7451,6 +7481,16 @@ impl Wf {
                                     );
                                 }
                             }
+                        }
+                        (slots::TIERS_KEY, Value::Object(tiers), true) => {
+                            models.extend(
+                                tiers.iter_mut().map(|(tier, spec)| (format!("{}.{tier}", slots::TIERS_KEY), spec)),
+                            );
+                        }
+                        (slots::ROLES_KEY, Value::Object(roles), false) => {
+                            models.extend(
+                                roles.iter_mut().map(|(role, spec)| (format!("{at}{}.{role}", slots::ROLES_KEY), spec)),
+                            );
                         }
                         _ => {}
                     }

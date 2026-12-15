@@ -900,6 +900,40 @@ pub fn lines(eff: &Value, f: &Findings) -> Vec<String> {
     out
 }
 
+pub fn role_findings(eff: &Value, cfg: Option<&Config>) -> std::collections::BTreeMap<String, Findings> {
+    let mut out = std::collections::BTreeMap::new();
+    for r in eff["roles"].as_array().into_iter().flatten() {
+        let Some(name) = r["role"].as_str() else { continue };
+        let mut models = serde_json::Map::new();
+        if slots::through_side(r) {
+            let side = slots::role_side(r);
+            if let Some(m) = eff["models"].get(side).filter(|m| m.is_object()) {
+                models.insert(side.to_string(), m.clone());
+            }
+        }
+        let one = serde_json::json!({
+            "roles": [r],
+            "models": models,
+            "profiles": [],
+            "review": {"skill": null, "source": "user"},
+            "passes": {"skills": []},
+            "credentials": {"renewals": []},
+            "delivery": {},
+        });
+        let (problems, warnings) = slots::doctor_eff(Vec::new(), &one);
+        let mut f = Findings { problems, warnings, info: Vec::new() };
+        f.extend(roles(&one));
+        for p in pools(&one, cfg).problems {
+            let tail = p.split_once(": ").map_or(p.as_str(), |(_, tail)| tail);
+            if !f.problems.iter().any(|seen| seen.contains(tail)) {
+                f.problems.push(p);
+            }
+        }
+        out.insert(name.to_string(), f);
+    }
+    out
+}
+
 pub fn roles(eff: &Value) -> Findings {
     let mut f = Findings::default();
     for r in eff["roles"].as_array().into_iter().flatten() {
