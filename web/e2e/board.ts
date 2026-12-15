@@ -155,6 +155,21 @@ export async function serveLayouts(page: Page, layouts = new FakeLayouts()): Pro
   return layouts;
 }
 
+export async function pinFonts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const pin = () => {
+      document.documentElement.style.setProperty("--sans", 'Arial, "Liberation Sans", sans-serif');
+      document.documentElement.style.setProperty("--mono", '"Courier New", "Liberation Mono", monospace');
+    };
+    if (document.documentElement) return pin();
+    new MutationObserver((_, seen) => {
+      if (!document.documentElement) return;
+      seen.disconnect();
+      pin();
+    }).observe(document, { childList: true });
+  });
+}
+
 export async function watchCsp(page: Page): Promise<() => Promise<string[]>> {
   const console: string[] = [];
   page.on("console", (m) => {

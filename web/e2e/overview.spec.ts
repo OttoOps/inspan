@@ -1,8 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, serveLayouts, watchCsp } from "./board";
+import { pinFonts, boardState, FakeLayouts, liveStream, openFilters, pane, serveBoard, serveLayouts, watchCsp } from "./board";
 import { ASKS_BY_COUNT, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
+
+test.beforeEach(async ({ page }) => {
+  await pinFonts(page);
+});
 
 test.afterEach(async ({}, testInfo) => {
   if (!violations || testInfo.status === "skipped") return;
