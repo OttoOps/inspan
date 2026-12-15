@@ -186,6 +186,7 @@ async fn run_t3(bin: &PathBuf, args: &[&str]) -> Result<String, T3Error> {
 }
 
 enum PostError {
+    CallCancelled,
     Status(u16, String),
     Transport(String),
     Runtime(String),
@@ -497,11 +498,33 @@ impl HttpT3 {
         )
     }
 
-    async fn rpc(&self, method: &str, params: Value) -> Result<Value, T3Error> {
-        self.rpc_with_token(method, params).await.map(|(v, _)| v)
+    async fn call_tool(
+        &self,
+        tool: &str,
+        args: Value,
+        before: Option<&mut crate::t3::BeforePost<'_>>,
+    ) -> Result<(Value, Option<String>), T3Error> {
+        let (res, used_token) = self
+            .rpc_with_token("tools/call", json!({"name": tool, "arguments": args}), before)
+            .await
+            .map_err(|e| match e {
+                T3Error::Tool(m) => T3Error::Tool(self.redact(format!("{tool}: {m}"))),
+                other => other,
+            })?;
+        let val = unwrap_tool_result_redacted(tool, &res, |m| self.redact_with(m, Some(&used_token.access_token)))?;
+        Ok((val, Some(token_namespace(&used_token))))
     }
 
-    async fn rpc_with_token(&self, method: &str, params: Value) -> Result<(Value, StoredToken), T3Error> {
+    async fn rpc(&self, method: &str, params: Value) -> Result<Value, T3Error> {
+        self.rpc_with_token(method, params, None).await.map(|(v, _)| v)
+    }
+
+    async fn rpc_with_token(
+        &self,
+        method: &str,
+        params: Value,
+        mut before: Option<&mut crate::t3::BeforePost<'_>>,
+    ) -> Result<(Value, StoredToken), T3Error> {
         let mut reauthed = false;
         let mut reinit = false;
         let timeout = if method == "tools/call" { CALL_TIMEOUT } else { QUICK_TIMEOUT };
@@ -515,6 +538,16 @@ impl HttpT3 {
             };
             let attempt = async {
                 let (origin, sid) = self.session(&token).await?;
+                if let Some(check) = before.as_mut()
+                    && !check(
+                        Some(token_namespace(&token)),
+                        params["arguments"]["clientRequestId"]
+                            .as_str()
+                            .and_then(|id| mcp_launch_id(&token.access_token, id)),
+                    )
+                {
+                    return Err(PostError::CallCancelled);
+                }
                 let body = json!({"jsonrpc": "2.0", "id": self.next_id.fetch_add(1, Ordering::Relaxed), "method": method, "params": params.clone()});
                 self.post_mcp(&origin, &token.access_token, sid.as_deref(), &body, timeout).await.map(|(_, v)| v)
             };
@@ -549,6 +582,9 @@ impl HttpT3 {
                 }
                 Err(e) => {
                     let msg = match e {
+                        PostError::CallCancelled => {
+                            return Err(T3Error::Unavailable("request reservation changed".into()));
+                        }
                         PostError::Status(code, body) => format!("T3 /mcp HTTP {code}: {body}"),
                         PostError::Transport(m) => format!("T3 is unreachable: {m}"),
                         PostError::Runtime(m) => m,
@@ -730,6 +766,25 @@ async fn revoke_sessions(
     Ok(revoked)
 }
 
+// T3's launchCommandId hashes the JSON pair [MCP caller namespace, clientRequestId].
+// Only persist the resulting thread ID. Unknown session formats have no fallback.
+fn mcp_launch_id(token: &str, request: &str) -> Option<String> {
+    let (payload, signature) = token.split_once('.')?;
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    if signature.is_empty()
+        || signature.contains('.')
+        || claims["v"] != 1
+        || claims["kind"] != "session"
+        || claims["sub"] != "mcp-client"
+    {
+        return None;
+    }
+    let sid = claims["sid"].as_str().filter(|id| !id.is_empty())?;
+    let pair = serde_json::to_vec(&(format!("client:{sid}"), request)).ok()?;
+    let digest: String = Sha256::digest(pair).iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("mcp:launch:{digest}"))
+}
+
 fn token_namespace(t: &StoredToken) -> String {
     let mut hasher = Sha256::new();
     hasher.update(t.client_id.as_bytes());
@@ -744,22 +799,21 @@ impl T3Client for HttpT3 {
         Box::pin(async move { self.call_with_session(tool, args).await.map(|(v, _)| v) })
     }
 
+    fn call_checked<'a>(
+        &'a self,
+        tool: &'a str,
+        args: Value,
+        before: &'a mut crate::t3::BeforePost<'_>,
+    ) -> BoxFut<'a, Result<Value, T3Error>> {
+        Box::pin(async move { self.call_tool(tool, args, Some(before)).await.map(|(v, _)| v) })
+    }
+
     fn call_with_session<'a>(
         &'a self,
         tool: &'a str,
         args: Value,
     ) -> BoxFut<'a, Result<(Value, Option<String>), T3Error>> {
-        Box::pin(async move {
-            let (res, used_token) = self
-                .rpc_with_token("tools/call", json!({"name": tool, "arguments": args}))
-                .await
-                .map_err(|e| match e {
-                T3Error::Tool(m) => T3Error::Tool(self.redact(format!("{tool}: {m}"))),
-                other => other,
-            })?;
-            let val = unwrap_tool_result_redacted(tool, &res, |m| self.redact_with(m, Some(&used_token.access_token)))?;
-            Ok((val, Some(token_namespace(&used_token))))
-        })
+        Box::pin(self.call_tool(tool, args, None))
     }
 
     fn list_tools(&self) -> BoxFut<'_, Result<Vec<Value>, T3Error>> {
@@ -797,6 +851,10 @@ impl T3Client for HttpT3 {
 
     fn redact(&self, text: String) -> String {
         self.redact_with(text, None)
+    }
+
+    fn expected_launch_id(&self, request: &str) -> Option<String> {
+        mcp_launch_id(&self.token.read().unwrap().as_ref()?.access_token, request)
     }
 
     fn session_id(&self) -> Option<String> {

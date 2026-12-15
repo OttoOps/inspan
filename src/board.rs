@@ -1302,6 +1302,18 @@ fn is_legacy_auto_init_link(ln: &Link, label: &str, expected_identity: &Identity
         && identities_compatible(&ln.identity, expected_identity)
 }
 
+enum Opening<'a> {
+    Exact(&'a str),
+    Digest(&'a [u8]),
+}
+
+enum ThemeLookup {
+    Found(String),
+    Rejected,
+    Retry,
+    Defer,
+}
+
 enum ExistingLaunch {
     Found(Launched),
     Absent,
@@ -5372,14 +5384,104 @@ impl Wf {
             .filter_map(|a| Launching::claim(self, ask_launch_key(&a.client_request_id)).map(|busy| (a, busy)))
             .collect();
         for (a, _busy) in asks {
-            let Ok(Some(a)) = self.store.ask_launch_get(&a.client_request_id) else { continue };
+            let Ok(Some((a, theme))) = self.store.ask_for_resend(&a.client_request_id) else { continue };
             match a.scratch.clone() {
                 Some(scratch) => self.resend_scratch(a, scratch).await,
-                None => self.resend_ask(a).await,
+                None => self.resend_ask(a, theme).await,
             }
+        }
+        if let Err(e) = self.reconcile_cancelled_theme_launches().await {
+            tracing::warn!("checking cancelled theme launches failed: {e:#}");
         }
         self.retry_pending_theme_archives().await;
         Ok(())
+    }
+
+    async fn reconcile_cancelled_theme_launches(&self) -> Result<()> {
+        use crate::board_theme_sessions::ARCHIVE_RETRY_BUDGET;
+
+        for launch in self.store.cancelled_theme_launches(&self.now(), ARCHIVE_RETRY_BUDGET)? {
+            let request = &launch.request;
+            let Some(_busy) = Launching::claim(self, ask_launch_key(request)) else {
+                self.store.retry_theme_launch(launch.seq, "")?;
+                continue;
+            };
+            match self.cancelled_theme_status(&launch).await {
+                ThemeLookup::Found(thread) => {
+                    self.queue_theme_archive(&thread, Some((request, Some(launch.seq))))?;
+                }
+                ThemeLookup::Rejected => self.store.clear_rejected_theme_launch(launch.seq)?,
+                ThemeLookup::Defer => {
+                    self.store.retry_theme_launch(launch.seq, &iso(plus_minutes(self.clock.now(), 5.0)))?;
+                }
+                ThemeLookup::Retry => self.store.retry_theme_launch(launch.seq, "")?,
+            }
+        }
+        Ok(())
+    }
+
+    async fn theme_launch_status(&self, request: &str) -> Option<(LaunchStatus, Option<String>)> {
+        tokio::time::timeout(
+            crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT,
+            self.harness().launch_status_with_namespace(request),
+        )
+        .await
+        .ok()?
+        .ok()
+    }
+
+    async fn legacy_theme_launch(&self, request: &str, opening: Opening<'_>) -> Option<Launched> {
+        let thread = match self.theme_launch_status(request).await {
+            Some((LaunchStatus::Found(found), _)) => found.thread_id,
+            Some((LaunchStatus::InFlight, _)) => return None,
+            _ => self.harness().expected_launch_id(request)?,
+        };
+        tokio::time::timeout(crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT, self.check_opening(&thread, opening))
+            .await
+            .ok()?
+            .ok()?
+            .filter(|t| t.thread_id == thread)
+    }
+
+    async fn cancelled_theme_status(&self, launch: &crate::store::CancelledThemeLaunch) -> ThemeLookup {
+        if let Some(digest) = &launch.legacy_digest {
+            return self
+                .legacy_theme_launch(&launch.request, Opening::Digest(digest))
+                .await
+                .map_or(ThemeLookup::Defer, |t| ThemeLookup::Found(t.thread_id));
+        }
+        let status = self.theme_launch_status(&launch.request).await;
+        let same = |used: &Option<String>| used.as_ref().is_some_and(|ns| !ns.is_empty()) && used == &launch.namespace;
+        match status {
+            Some((LaunchStatus::InFlight, _)) => return ThemeLookup::Retry,
+            Some((LaunchStatus::Found(found), used)) if same(&used) => return ThemeLookup::Found(found.thread_id),
+            Some((LaunchStatus::Rejected(_), used)) if same(&used) => return ThemeLookup::Rejected,
+            _ => {}
+        }
+        if let Some(thread) = &launch.expected_thread
+            && self.read_theme_launch(thread).await.is_some()
+        {
+            return ThemeLookup::Found(thread.clone());
+        }
+        // A status request can overtake the original POST even after a transport error.
+        ThemeLookup::Defer
+    }
+
+    async fn read_theme_launch(&self, expected: &str) -> Option<Launched> {
+        let th = tokio::time::timeout(
+            crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT,
+            self.harness().read_thread(&ReadThread::latest(expected)),
+        )
+        .await
+        .ok()?
+        .ok()?
+        .thread;
+        (th.id == expected).then_some(Launched {
+            thread_id: th.id,
+            link: th.link,
+            status: (!th.status.is_empty()).then_some(th.status),
+            run_id: th.latest_run_id,
+        })
     }
 
     async fn run_after_launch(
@@ -5898,6 +6000,14 @@ impl Wf {
         thread_id: &str,
         expected_message: &str,
     ) -> std::result::Result<Option<Launched>, HarnessError> {
+        self.check_opening(thread_id, Opening::Exact(expected_message)).await
+    }
+
+    async fn check_opening(
+        &self,
+        thread_id: &str,
+        expected: Opening<'_>,
+    ) -> std::result::Result<Option<Launched>, HarnessError> {
         let read = self
             .harness()
             .read_thread(&ReadThread {
@@ -5953,7 +6063,18 @@ impl Wf {
             status: (!th.status.is_empty()).then_some(th.status),
             run_id: th.latest_run_id,
         };
+        if !matches!(expected, Opening::Exact(_)) && read.thread.id != thread_id {
+            return Ok(None);
+        }
+        let matches = |text: &str| match expected {
+            Opening::Exact(expected) => text.trim() == expected,
+            Opening::Digest(digest) => {
+                use sha2::{Digest, Sha256};
+                Sha256::digest(text.trim()).as_slice() == digest
+            }
+        };
         let can_match_prefix = |buf: &str| {
+            let Opening::Exact(expected_message) = expected else { return true };
             let trimmed = buf.trim_start();
             if trimmed.is_empty() {
                 true
@@ -5966,7 +6087,7 @@ impl Wf {
         };
         let mut full = first_text.clone();
         if !truncated {
-            return Ok((full.trim() == expected_message).then(|| make_launched(read.thread)));
+            return Ok(matches(&full).then(|| make_launched(read.thread)));
         }
         if !can_match_prefix(&full) {
             return Ok(None);
@@ -6017,7 +6138,7 @@ impl Wf {
             })?;
             full.push_str(&next_text);
             if !truncated {
-                return Ok((full.trim() == expected_message).then(|| make_launched(read.thread)));
+                return Ok(matches(&full).then(|| make_launched(read.thread)));
             }
             if !can_match_prefix(&full) {
                 return Ok(None);
@@ -6146,9 +6267,6 @@ impl Wf {
             Ok(v) => v["seq"].as_i64(),
             Err(e) if e.downcast_ref::<Unconfirmed>().is_some() => {
                 if !self.theme_session_exists(&id)? {
-                    if let Err(e) = self.store.ask_launch_refund(&request_id) {
-                        tracing::warn!("theme session {id}: cancelling the launch of an ended session failed: {e:#}");
-                    }
                     return Err(missing(&id));
                 }
                 None
@@ -6287,6 +6405,7 @@ impl Wf {
         );
         let dispatched = std::time::Instant::now();
         let dispatch = match &launch {
+            Ok(launch) if theme_session.is_some() => self.dispatch_theme(&request_id, launch, true).await,
             Ok(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             Err(e) => Dispatch::Refused(e.to_string()),
         };
@@ -6359,7 +6478,7 @@ impl Wf {
                                 session = %id,
                                 "theme session ended before thread {thread} could be recorded; archiving it"
                             );
-                            self.archive_threads(&[thread.to_string()]).await;
+                            self.archive_theme_thread(thread, Some(&request_id)).await;
                             return Err(crate::board_theme_sessions::missing(id));
                         }
                         bail!("board question: launch request {request_id} was cancelled before it could be recorded");
@@ -6385,7 +6504,7 @@ impl Wf {
                         session = %id,
                         "theme session ended while T3 was launching thread {thread}; archiving it"
                     );
-                    self.archive_threads(&[thread.to_string()]).await;
+                    self.archive_theme_thread(thread, Some(&request_id)).await;
                     return Err(crate::board_theme_sessions::missing(id));
                 }
                 bail!("board question: launch request {request_id} was cancelled before it could be recorded");
@@ -6424,10 +6543,53 @@ impl Wf {
         }
     }
 
-    async fn resend_ask(&self, a: AskLaunch) {
+    async fn dispatch_theme(&self, request: &str, launch: &Launch, initial: bool) -> Dispatch {
+        let mut started = false;
+        let mut before = |namespace: Option<String>, expected: Option<String>| match self.store.begin_theme_dispatch(
+            request,
+            namespace.as_deref(),
+            expected.as_deref(),
+            started,
+            initial,
+        ) {
+            Ok(true) => {
+                started = true;
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                tracing::warn!(request, "recording theme launch dispatch failed: {e:#}");
+                false
+            }
+        };
+        Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
+    }
+
+    async fn resend_theme(&self, request: &str, launch: &Launch) -> Result<Dispatch> {
+        let target = self.store.theme_launch_target(request)?;
+        let found = match target {
+            Some((namespace, _)) if namespace.is_none() || namespace == self.harness().launch_namespace() => {
+                return Ok(self.dispatch_theme(request, launch, false).await);
+            }
+            Some((_, Some(thread))) => self.read_theme_launch(&thread).await,
+            Some((_, None)) => None,
+            None => match launch.message.as_deref() {
+                Some(message) => self.legacy_theme_launch(request, Opening::Exact(message.trim())).await,
+                None => None,
+            },
+        };
+        Ok(found
+            .map(Dispatch::Launched)
+            .unwrap_or_else(|| Dispatch::Unconfirmed("waiting for the original T3 session".into())))
+    }
+
+    async fn resend_ask(&self, a: AskLaunch, theme: bool) {
         let id = a.client_request_id.as_str();
         tracing::info!(request = %id, "board question: resending launch request {id}");
         let dispatch = match stored_launch(&a.request) {
+            Ok(launch) if theme => {
+                self.resend_theme(id, &launch).await.unwrap_or_else(|e| Dispatch::Unconfirmed(e.to_string()))
+            }
             Ok(launch) => Dispatch::of(self.harness().launch_thread(&launch).await),
             Err(why) => Dispatch::Refused(why),
         };
@@ -6444,7 +6606,7 @@ impl Wf {
                             request = %id,
                             "board question: launch request {id} was cancelled while T3 was confirming {thread}; archiving it"
                         );
-                        self.archive_threads(&[thread.to_string()]).await;
+                        self.archive_theme_thread(thread, Some(id)).await;
                         return;
                     }
                     Err(e) => {
@@ -6463,7 +6625,7 @@ impl Wf {
                             request = %id,
                             "board question: launch request {id} was cancelled before thread {thread} could be recorded; archiving it"
                         );
-                        self.archive_threads(&[thread.to_string()]).await;
+                        self.archive_theme_thread(thread, Some(id)).await;
                     }
                     Err(e) => tracing::warn!("board question: recording thread {thread} failed: {e:#}"),
                 }

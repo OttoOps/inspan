@@ -300,6 +300,17 @@ impl Harness for T3CodeHarness {
         })
     }
 
+    fn launch_checked<'a>(
+        &'a self,
+        launch: &'a Launch,
+        before: &'a mut crate::t3::BeforePost<'_>,
+    ) -> BoxFut<'a, Result<Launched>> {
+        Box::pin(async move {
+            let args = serde_json::to_value(launch).map_err(|e| HarnessError::Malformed(e.to_string()))?;
+            launched(&self.t3.call_checked(LAUNCH, args, before).await?)
+        })
+    }
+
     fn send<'a>(&'a self, send: &'a Message) -> BoxFut<'a, Result<()>> {
         Box::pin(async move {
             let mode = match send.delivery {
@@ -319,6 +330,22 @@ impl Harness for T3CodeHarness {
             let args = json!({"threadId": thread_id, "action": organize_action(action)});
             self.call("t3_thread_organize", args).await.map(drop)
         })
+    }
+
+    fn archive_checked<'a>(
+        &'a self,
+        thread: &'a str,
+        before: &'a mut crate::t3::BeforePost<'_>,
+    ) -> BoxFut<'a, Result<()>> {
+        Box::pin(async move {
+            let args = json!({"threadId": thread, "action": "archive"});
+            self.t3.call_checked("t3_thread_organize", args, before).await?;
+            Ok(())
+        })
+    }
+
+    fn expected_launch_id(&self, request: &str) -> Option<String> {
+        self.t3.expected_launch_id(request)
     }
 
     fn features(&self) -> Features {
