@@ -88,6 +88,7 @@ export interface WfRole {
   minFamilies: number;
   set: boolean;
   binding: JsonValue;
+  effectiveBinding?: JsonValue | undefined;
   source: string;
   via: string;
   target: string;
@@ -268,6 +269,7 @@ function tierOf(v: JsonValue): WfTier | null {
 function roleOf(v: JsonValue): WfRole | null {
   if (!isObject(v) || typeof v.role !== "string" || !v.role) return null;
   const binding = v.binding ?? null;
+  const effectiveBinding = isObject(v.effective) && "binding" in v.effective ? (v.effective.binding ?? null) : undefined;
   return {
     role: v.role,
     description: text(v.description),
@@ -278,6 +280,7 @@ function roleOf(v: JsonValue): WfRole | null {
     minFamilies: typeof v.minFamilies === "number" ? v.minFamilies : 1,
     set: typeof v.set === "boolean" ? v.set : binding !== null,
     binding,
+    ...(effectiveBinding !== undefined ? { effectiveBinding } : {}),
     source: text(v.source),
     via: text(v.via),
     target: text(v.target),
@@ -939,14 +942,18 @@ export function tierNameProblem(name: string, existing: readonly WfTier[] = []):
 export function bindingSummary(v: JsonValue | undefined): string {
   if (v === undefined || v === null) return "";
   if (Array.isArray(v)) return v.map(modelLabel).join(", ");
-  if (isObject(v) && typeof v.tier === "string") return `tier ${v.tier}`;
+  if (isObject(v) && typeof v.tier === "string") {
+    return Object.keys(v).length === 1 ? `tier ${v.tier}` : JSON.stringify(v);
+  }
   return modelLabel(v);
 }
 
 export function bindingIsActive(r: WfRole): boolean {
-  if (!r.set || r.binding === null) return false;
+  if (!r.set) return false;
+  if (r.effectiveBinding !== undefined) return r.effectiveBinding !== null;
+  if (r.binding === null) return false;
   if (r.source === "role binding") return true;
-  if (isObject(r.binding) && typeof r.binding.tier === "string") {
+  if (isObject(r.binding) && typeof r.binding.tier === "string" && Object.keys(r.binding).length === 1) {
     return r.via.toLowerCase() === `tiers.${r.binding.tier.toLowerCase()}`;
   }
   return false;
@@ -1067,27 +1074,46 @@ export function roleTargetExists(data: WfData | null, repo: string, role: string
 export function resolveRoleAnchor(
   data: WfData | null,
   ed: { projectId: string | null; repo: string; role: string; isUnused: boolean },
-): { projectId: string | null; isUnused: boolean } | null {
+): { projectId: string | null; isUnused: boolean; role: string } | null {
   if (!data) return null;
   if (data.projectsError && (ed.projectId !== null || !ed.isUnused)) return null;
   const groups = data.roles.filter((g) => g.editable && g.key === ed.repo);
   const exact = groups.find((g) => g.projectId === ed.projectId);
-  if (exact) {
-    if (ed.isUnused && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) return { projectId: exact.projectId, isUnused: true };
-    if (!ed.isUnused && exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
-    if (ed.isUnused && exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
-    if (!ed.isUnused && exact.projectId !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
-      return { projectId: exact.projectId, isUnused: true };
+  const findDeclared = (g: WfRepoRoles | undefined): string | null => {
+    if (!g) return null;
+    const hit = g.roles.find((r) => r.role === ed.role) ?? g.roles.find((r) => sameKey(r.role, ed.role));
+    return hit ? hit.role : null;
+  };
+  const findDeclaredAcross = (): { projectId: string | null; isUnused: boolean; role: string } | null => {
+    for (const g of groups) {
+      if (g.projectId === null) continue;
+      if (g.roles.some((r) => r.role === ed.role)) return { projectId: g.projectId, isUnused: false, role: ed.role };
     }
-  }
+    for (const g of groups) {
+      if (g.projectId === null) continue;
+      const hit = g.roles.find((r) => sameKey(r.role, ed.role));
+      if (hit) return { projectId: g.projectId, isUnused: false, role: hit.role };
+    }
+    return null;
+  };
+
   if (!ed.isUnused) {
-    const declared = groups.filter((g) => g.projectId !== null && g.roles.some((r) => r.role === ed.role));
-    if (declared.length >= 1) return { projectId: declared[0]!.projectId, isUnused: false };
+    const exactDecl = findDeclared(exact);
+    if (exact && exactDecl !== null) return { projectId: exact.projectId, isUnused: false, role: exactDecl };
+    const survivingDecl = findDeclaredAcross();
+    if (survivingDecl) return survivingDecl;
+    if (exact && exact.projectId !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+      return { projectId: exact.projectId, isUnused: true, role: ed.role };
+    }
     return null;
   }
-  const unused = groups.filter((g) => g.unusedBindings.some((u) => u.editable && u.role === ed.role));
-  if (unused.length >= 1) return { projectId: unused[0]!.projectId, isUnused: true };
-  const declared = groups.filter((g) => g.projectId !== null && g.roles.some((r) => r.role === ed.role));
-  if (declared.length >= 1) return { projectId: declared[0]!.projectId, isUnused: false };
-  return null;
+
+  if (exact?.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+    return { projectId: exact.projectId, isUnused: true, role: ed.role };
+  }
+  const exactDecl = findDeclared(exact);
+  if (exact && exactDecl !== null) return { projectId: exact.projectId, isUnused: false, role: exactDecl };
+  const unused = groups.find((g) => g.unusedBindings.some((u) => u.editable && u.role === ed.role));
+  if (unused) return { projectId: unused.projectId, isUnused: true, role: ed.role };
+  return findDeclaredAcross();
 }

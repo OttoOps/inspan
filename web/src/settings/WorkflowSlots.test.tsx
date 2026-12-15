@@ -1556,5 +1556,80 @@ describe("WorkflowSlots", () => {
       expect(within(ed).getByRole("combobox", { name: "Model" })).toHaveValue("o3");
       expect(ed).toHaveTextContent("Matches any enabled codex instance offering this model.");
     });
+
+    it("blocks switching rows while an editor is open (S13) and reads effective.binding for malformed tier+pool bindings (S12)", async () => {
+      const mixedRoleView = roleView([
+        {
+          projectId: "p-1",
+          title: "Widgets",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "fast-check",
+              description: "Quick check",
+              side: "reviewer",
+              needs: [],
+              tier: "fast",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: { tier: "fast", pool: "opus" },
+              effective: { binding: null },
+              source: "built-in tier",
+              via: "tiers.fast",
+              target: "gpt-6.2-sol",
+              line: "",
+              info: [],
+              problems: ['repos["acme/widgets"].roles.fast-check: tier stands alone'],
+              warnings: [],
+            },
+            {
+              role: "design",
+              description: "Architect",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: false,
+              binding: null,
+              effective: { binding: null },
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "claude-opus-5-5 effort high",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+      ]);
+      const { user } = await setup({ workflow: vi.fn(async () => mixedRoleView), models: vi.fn(async () => MODELS) });
+
+      // S12: invalid saved binding {tier, pool} falling back to declared built-in tier shows Built-in default + raw saved binding.
+      const rolesSec = section("Roles");
+      const fastRow = rolesSec.querySelector('[data-role="fast-check"]') as HTMLElement;
+      expect(fastRow).toHaveTextContent("Built-in default");
+      expect(fastRow).toHaveTextContent('Saved binding: {"tier":"fast","pool":"opus"}');
+
+      // S13: opening a tier editor disables Override/Edit on other tier rows until Cancel.
+      const tiersSec = section("Tiers");
+      await user.click(within(tiersSec).getByRole("button", { name: "Add tier" }));
+      expect(within(tiersSec).getByRole("button", { name: "Override tier senior" })).toBeDisabled();
+      await user.click(within(tiersSec).getByRole("button", { name: "Cancel" }));
+      expect(within(tiersSec).getByRole("button", { name: "Override tier senior" })).not.toBeDisabled();
+
+      // S13: opening a role editor disables Bind/Edit on other role rows until Cancel.
+      await user.click(within(rolesSec).getByRole("button", { name: "Bind role design for acme/widgets" }));
+      expect(within(rolesSec).getByRole("button", { name: "Edit role fast-check for acme/widgets" })).toBeDisabled();
+      await user.click(within(rolesSec).getByRole("button", { name: "Cancel" }));
+      expect(within(rolesSec).getByRole("button", { name: "Edit role fast-check for acme/widgets" })).not.toBeDisabled();
+    });
   });
 });

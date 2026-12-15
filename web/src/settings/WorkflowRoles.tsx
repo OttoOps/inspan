@@ -343,10 +343,12 @@ export function TiersSection({
     setEdState(edRef.current);
   }, []);
 
+  const dirtyCb = useRef(onDirtyChange);
+  dirtyCb.current = onDirtyChange;
   useEffect(() => {
-    onDirtyChange?.(ed !== null);
-  }, [ed, onDirtyChange]);
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+    dirtyCb.current?.(ed !== null);
+  }, [ed]);
+  useEffect(() => () => dirtyCb.current?.(false), []);
 
   const resetKey = `${opened}:${reset}`;
   const seenOpen = useRef(resetKey);
@@ -367,6 +369,7 @@ export function TiersSection({
   }, [models, setEd]);
 
   const beginAdd = () => {
+    if (edRef.current) return;
     setSaid(null);
     const id = ++nextId.current;
     setEd(() => ({
@@ -386,6 +389,7 @@ export function TiersSection({
   };
 
   const beginEdit = (t: WfTier) => {
+    if (edRef.current) return;
     setSaid(null);
     const id = ++nextId.current;
     setEd(() => ({
@@ -529,7 +533,7 @@ export function TiersSection({
                         className="pbtn"
                         type="button"
                         aria-label={t.set ? `Edit tier ${t.name}` : `Override tier ${t.name}`}
-                        disabled={!!busyRow || ed?.busy}
+                        disabled={!!busyRow || !!ed}
                         onClick={() => beginEdit(t)}
                       >
                         {t.set ? "Edit" : "Override"}
@@ -726,7 +730,8 @@ function RoleRow({
   groupIndex,
   r,
   editing,
-  busy,
+  editDisabled,
+  clearDisabled,
   onEdit,
   onClear,
   editor,
@@ -735,14 +740,15 @@ function RoleRow({
   groupIndex: number;
   r: WfRole;
   editing: boolean;
-  busy: boolean;
+  editDisabled: boolean;
+  clearDisabled: boolean;
   onEdit: () => void;
   onClear: () => void;
   editor: React.ReactNode;
 }) {
   const fallback = roleFallbackLabel(r);
   const hasBinding = r.set;
-  const savedText = hasBinding ? (r.binding === null ? "null" : bindingSummary(r.binding)) : "";
+  const savedText = hasBinding ? (r.binding === null ? "null" : bindingSummary(r.binding) || JSON.stringify(r.binding)) : "";
   const showSavedSeparately = hasBinding && !bindingIsActive(r) && savedText;
   const errId = r.problems.length ? `wf-role-${groupIndex}-${r.role}-err` : undefined;
   return (
@@ -755,11 +761,11 @@ function RoleRow({
         {fallback ? <span className="wf-rov-tag wf-tag-warn">{fallback}</span> : null}
         {group.editable && group.key ? (
           <span className="wf-rov-acts">
-            <button className="pbtn" type="button" aria-label={hasBinding ? `Edit role ${r.role} for ${group.key}` : `Bind role ${r.role} for ${group.key}`} disabled={busy} onClick={onEdit}>
+            <button className="pbtn" type="button" aria-label={hasBinding ? `Edit role ${r.role} for ${group.key}` : `Bind role ${r.role} for ${group.key}`} disabled={editDisabled} onClick={onEdit}>
               {hasBinding ? "Edit" : "Bind"}
             </button>
             {hasBinding ? (
-              <button className="pbtn" type="button" aria-label={`Clear role ${r.role} for ${group.key}`} disabled={busy} onClick={onClear}>
+              <button className="pbtn" type="button" aria-label={`Clear role ${r.role} for ${group.key}`} disabled={clearDisabled} onClick={onClear}>
                 Clear
               </button>
             ) : null}
@@ -803,7 +809,8 @@ function UnusedRoleRow({
   rowIndex,
   u,
   editing,
-  busy,
+  editDisabled,
+  clearDisabled,
   onEdit,
   onClear,
   editor,
@@ -813,7 +820,8 @@ function UnusedRoleRow({
   rowIndex: number;
   u: WfUnusedRoleBinding;
   editing: boolean;
-  busy: boolean;
+  editDisabled: boolean;
+  clearDisabled: boolean;
   onEdit: () => void;
   onClear: () => void;
   editor: React.ReactNode;
@@ -826,10 +834,10 @@ function UnusedRoleRow({
         <span className="wf-rov-tag wf-tag-warn">{u.unused ? "unused binding" : "saved binding"}</span>
         {group.editable && group.key && u.editable ? (
           <span className="wf-rov-acts">
-            <button className="pbtn" type="button" aria-label={`Edit binding ${u.role} for ${group.key}`} disabled={busy} onClick={onEdit}>
+            <button className="pbtn" type="button" aria-label={`Edit binding ${u.role} for ${group.key}`} disabled={editDisabled} onClick={onEdit}>
               Edit
             </button>
-            <button className="pbtn" type="button" aria-label={`Clear binding ${u.role} for ${group.key}`} disabled={busy} onClick={onClear}>
+            <button className="pbtn" type="button" aria-label={`Clear binding ${u.role} for ${group.key}`} disabled={clearDisabled} onClick={onClear}>
               Clear
             </button>
           </span>
@@ -885,10 +893,12 @@ export function RolesSection({
     setEdState(edRef.current);
   }, []);
 
+  const dirtyCb = useRef(onDirtyChange);
+  dirtyCb.current = onDirtyChange;
   useEffect(() => {
-    onDirtyChange?.(ed !== null);
-  }, [ed, onDirtyChange]);
-  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+    dirtyCb.current?.(ed !== null);
+  }, [ed]);
+  useEffect(() => () => dirtyCb.current?.(false), []);
 
   const resetKey = `${opened}:${reset}`;
   const seenOpen = useRef(resetKey);
@@ -909,6 +919,7 @@ export function RolesSection({
   }, [models, setEd]);
 
   const beginEdit = (projectId: string | null, isUnused: boolean, repo: string, role: string, currentBinding: JsonValue, isSet: boolean, defaultTier?: string) => {
+    if (edRef.current) return;
     setSaid(null);
     const id = ++nextId.current;
     setEd(() => ({
@@ -935,13 +946,14 @@ export function RolesSection({
       setEd((e) => (e && e.id === cur.id ? { ...e, msg: { text: problem, tone: "bad" } } : e));
       return;
     }
+    const targetRole = resolveRoleAnchor(s.data, cur)?.role ?? cur.role;
     setEd((e) => (e && e.id === cur.id ? { ...e, busy: true, msg: { text: "Saving..." }, rowErr: {} } : e));
-    const { fail } = await write("PUT", cur.repo, cur.role, bindingPayload(cur.draft), { rev: cur.rev, session: cur.session ?? null });
+    const { fail } = await write("PUT", cur.repo, targetRole, bindingPayload(cur.draft), { rev: cur.rev, session: cur.session ?? null });
     if (edRef.current?.id !== cur.id) return;
     if (fail) {
       if (fail.reloaded !== null && !fail.data?.projectsError && !resolveRoleAnchor(fail.data, cur)) {
         setEd((e) => (e?.id === cur.id ? null : e));
-        setSaid({ text: `Role ${cur.role} for ${cur.repo} changed while you edited it. Check the reloaded roles and try again.`, tone: "bad" });
+        setSaid({ text: `Role ${targetRole} for ${cur.repo} changed while you edited it. Check the reloaded roles and try again.`, tone: "bad" });
         return;
       }
       setEd((e) =>
@@ -951,14 +963,14 @@ export function RolesSection({
               busy: false,
               ...(fail.reloaded !== null ? { rev: fail.reloaded, session: fail.session } : {}),
               msg: { text: fail.text, tone: "bad" },
-              rowErr: bindingRowErrors(`role ${cur.role}`, fail.text),
+              rowErr: bindingRowErrors(`role ${targetRole}`, fail.text),
             }
           : e,
       );
       return;
     }
     setEd((e) => (e?.id === cur.id ? null : e));
-    setSaid({ text: `Saved role ${cur.role} for ${cur.repo}.`, tone: "good" });
+    setSaid({ text: `Saved role ${targetRole} for ${cur.repo}.`, tone: "good" });
   };
 
   const clear = async (repo: string, role: string) => {
@@ -989,7 +1001,7 @@ export function RolesSection({
 
   const anchor = ed ? resolveRoleAnchor(s.data, ed) : null;
   const editingHere = (projectId: string | null, repo: string | null, role: string, isUnused: boolean) =>
-    !!ed && !!anchor && repo !== null && ed.repo === repo && ed.role === role && anchor.projectId === projectId && anchor.isUnused === isUnused;
+    !!ed && !!anchor && repo !== null && ed.repo === repo && anchor.role === role && anchor.projectId === projectId && anchor.isUnused === isUnused;
   const roleCount = groups.reduce((n, g) => n + g.roles.length, 0);
   const curSummary = groups.length ? `${groups.length} ${groups.length === 1 ? "repository" : "repositories"}${roleCount ? ` · ${roleCount} ${roleCount === 1 ? "role" : "roles"}` : ""}` : "None";
   const orphanEditor = !!ed && !anchor;
@@ -1041,7 +1053,8 @@ export function RolesSection({
             const heading = g.title || g.key || g.repo || "Repository";
             const sub = g.title && (g.key || g.repo) ? g.key || g.repo : "";
             const gid = `wf-role-repo-${gi}`;
-            const rowBusy = !!busyKey || !!ed?.busy;
+            const editDisabled = !!busyKey || !!ed;
+            const clearDisabled = !!busyKey || !!ed?.busy;
             return (
               <div key={`${g.projectId ?? "saved"}:${g.key ?? g.repo ?? gi}`} className="wf-role-repo" role="group" aria-labelledby={`${gid}-h`}>
                 <div className="wf-row wf-role-repo-h">
@@ -1080,7 +1093,8 @@ export function RolesSection({
                         groupIndex={gi}
                         r={r}
                         editing={editingHere(g.projectId, g.key, r.role, false)}
-                        busy={rowBusy}
+                        editDisabled={editDisabled}
+                        clearDisabled={clearDisabled}
                         onEdit={() => g.key && beginEdit(g.projectId, false, g.key, r.role, r.binding, r.set, r.tier)}
                         onClear={() => g.key && void clear(g.key, r.role)}
                         editor={renderEditor()}
@@ -1100,7 +1114,8 @@ export function RolesSection({
                           rowIndex={ui}
                           u={u}
                           editing={editingHere(g.projectId, g.key, u.role, true)}
-                          busy={rowBusy}
+                          editDisabled={editDisabled}
+                          clearDisabled={clearDisabled}
                           onEdit={() => g.key && beginEdit(g.projectId, true, g.key, u.role, u.binding, true)}
                           onClear={() => g.key && void clear(g.key, u.role)}
                           editor={renderEditor()}

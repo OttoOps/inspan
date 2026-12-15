@@ -422,4 +422,60 @@ describe("Settings drafts across a refused session", () => {
     expect(detached).toHaveTextContent(/T3 projects could not load/);
     expect(within(detached).getByRole("button", { name: "Save role binding" })).toBeDisabled();
   });
+
+  it("defers closing Settings while a tier save is in flight (S14)", async () => {
+    const user = userEvent.setup();
+    let resolvePut!: (v: JsonValue) => void;
+    const pendingPut = new Promise<JsonValue>((res) => {
+      resolvePut = res;
+    });
+    const withTiers = {
+      ...(WORKFLOW as object),
+      modelsRev: 2,
+      modelsSession: "s1",
+      tiers: [
+        {
+          name: "senior",
+          builtin: true,
+          set: false,
+          editable: true,
+          value: null,
+          default: { model: "opus", effort: "high" },
+          defaultLine: "opus effort high",
+          source: "built-in tier",
+          target: "opus effort high",
+          line: "opus effort high",
+          problems: [],
+        },
+      ],
+      tiersProblems: [],
+      roles: [],
+    } as JsonValue;
+    const putWorkflowTier = vi.fn(() => pendingPut);
+    const first = load({ workflow: vi.fn(async () => withTiers), putWorkflowTier });
+    await first.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+
+    const tiers = await within(dialog()).findByRole("region", { name: "Tiers" });
+    await user.click(within(tiers).getByRole("button", { name: "Override tier senior" }));
+    const ed = within(tiers).getByRole("group", { name: "Override tier senior" });
+    await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+    expect(putWorkflowTier).toHaveBeenCalledTimes(1);
+
+    // While the tier PUT is in flight, Escape and Close do not close Settings or open Discard.
+    await user.keyboard("{Escape}");
+    expect(document.getElementById("settings-dlg")).toHaveAttribute("open");
+    expect(within(dialog()).queryByText("Discard your unsaved changes?")).not.toBeVisible();
+    await user.click(within(dialog()).getByRole("button", { name: "Close" }));
+    expect(document.getElementById("settings-dlg")).toHaveAttribute("open");
+
+    // Once the save finishes, Settings can close normally.
+    await act(async () => {
+      resolvePut({ ...(withTiers as object), modelsRev: 3 });
+    });
+    await waitFor(() => expect(within(tiers).queryByRole("group", { name: "Override tier senior" })).toBeNull());
+    await user.keyboard("{Escape}");
+    expect(document.getElementById("settings-dlg")).not.toHaveAttribute("open");
+  });
 });
