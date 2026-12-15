@@ -718,7 +718,7 @@ impl App {
             .wf
             .detached("launch resolve", move |_| async move {
                 let (seq, pending) =
-                    app.wf.start_launch_resolve(lines).await.map_err(|e| match e.downcast::<Carded>() {
+                    app.wf.start_launch_resolve_inline(lines).await.map_err(|e| match e.downcast::<Carded>() {
                         Ok(c) => anyhow::Error::new(Carded(app.redact(c.0))),
                         Err(e) => anyhow::anyhow!(app.redact(format!("{e:#}"))),
                     })?;
@@ -732,11 +732,16 @@ impl App {
     }
 
     pub async fn start_flow_triage(self: &Arc<Self>) -> anyhow::Result<Value> {
-        let v = self.wf.start_flow_triage().await?;
-        if let Some(seq) = v["seq"].as_i64() {
-            self.spawn_ask_poll(seq);
-        }
-        Ok(v)
+        let app = self.clone();
+        self.wf
+            .detached("triage", move |wf| async move {
+                let v = wf.start_flow_triage_inline().await?;
+                if let Some(seq) = v["seq"].as_i64() {
+                    app.spawn_ask_poll(seq);
+                }
+                Ok(v)
+            })
+            .await
     }
 
     fn cached_tailscale_host_login(&self) -> Option<Result<Option<String>, String>> {

@@ -585,6 +585,18 @@ impl Wf {
         &self,
         lines: Vec<(String, Option<String>)>,
     ) -> Result<(Option<i64>, Vec<Value>)> {
+        let result = self
+            .detached("launch resolve", move |me| async move {
+                Ok(serde_json::to_value(me.start_launch_resolve_inline(lines).await?)?)
+            })
+            .await?;
+        Ok(serde_json::from_value(result)?)
+    }
+
+    pub(crate) async fn start_launch_resolve_inline(
+        &self,
+        lines: Vec<(String, Option<String>)>,
+    ) -> Result<(Option<i64>, Vec<Value>)> {
         let mut one = BatchLock::take(self, &lines).await;
         let held = match one.held.clone() {
             Some(shared) => Some(shared),
