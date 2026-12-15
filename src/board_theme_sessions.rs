@@ -686,11 +686,7 @@ impl Wf {
         let mut dispatch = None;
         let archive = async {
             if !claim.retry_at.is_empty() {
-                let read = self
-                    .harness()
-                    .read_thread(&ReadThread::latest(thread))
-                    .await
-                    .map_err(|e| if e.is_not_found() { e } else { HarnessError::Unavailable(e.to_string()) })?;
+                let read = self.harness().read_thread(&ReadThread::latest(thread)).await?;
                 if read.thread.id != thread {
                     return Err(HarnessError::Malformed("unexpected thread in archive check".into()));
                 }
@@ -715,8 +711,8 @@ impl Wf {
         };
         match tokio::time::timeout(ARCHIVE_RETRY_TIMEOUT, archive).await {
             Ok(Ok(())) => self.clear_pending_archive(thread, &claim.token),
-            Ok(Err(e)) if e.is_not_found() => self.clear_pending_archive(thread, &claim.token),
-            Ok(Err(HarnessError::Tool(e))) => {
+            Ok(Err(e)) if e.is_thread_not_found(thread) => self.clear_pending_archive(thread, &claim.token),
+            Ok(Err(HarnessError::Tool(e))) if dispatch.is_some() => {
                 tracing::debug!(thread, "theme session: archive refused: {e}");
                 self.rotate_pending_archive(thread, &claim.token);
             }

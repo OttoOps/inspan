@@ -5400,11 +5400,11 @@ impl Wf {
     async fn reconcile_cancelled_theme_launches(&self) -> Result<()> {
         use crate::board_theme_sessions::ARCHIVE_RETRY_BUDGET;
 
-        for launch in self.store.cancelled_theme_launches(&self.now(), ARCHIVE_RETRY_BUDGET)? {
+        let due = self.store.cancelled_theme_launches(&self.now(), ARCHIVE_RETRY_BUDGET)?;
+        futures_util::future::try_join_all(due.into_iter().map(|launch| async move {
             let request = &launch.request;
             let Some(_busy) = Launching::claim(self, ask_launch_key(request)) else {
-                self.store.retry_theme_launch(launch.seq, "")?;
-                continue;
+                return self.store.retry_theme_launch(launch.seq, "");
             };
             match self.cancelled_theme_status(&launch).await {
                 ThemeLookup::Found(thread) => {
@@ -5416,7 +5416,9 @@ impl Wf {
                 }
                 ThemeLookup::Retry => self.store.retry_theme_launch(launch.seq, "")?,
             }
-        }
+            Ok(())
+        }))
+        .await?;
         Ok(())
     }
 
@@ -5436,7 +5438,11 @@ impl Wf {
             Some((LaunchStatus::InFlight, _)) => return None,
             _ => self.harness().expected_launch_id(request)?,
         };
-        tokio::time::timeout(crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT, self.check_opening(&thread, opening))
+        self.verified_theme_opening(&thread, opening).await
+    }
+
+    async fn verified_theme_opening(&self, thread: &str, opening: Opening<'_>) -> Option<Launched> {
+        tokio::time::timeout(crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT, self.check_opening(thread, opening))
             .await
             .ok()?
             .ok()?
@@ -5459,7 +5465,7 @@ impl Wf {
             _ => {}
         }
         if let Some(thread) = &launch.expected_thread
-            && self.read_theme_launch(thread).await.is_some()
+            && self.theme_thread_exists(thread).await
         {
             return ThemeLookup::Found(thread.clone());
         }
@@ -5467,21 +5473,13 @@ impl Wf {
         ThemeLookup::Defer
     }
 
-    async fn read_theme_launch(&self, expected: &str) -> Option<Launched> {
-        let th = tokio::time::timeout(
+    async fn theme_thread_exists(&self, expected: &str) -> bool {
+        let read = tokio::time::timeout(
             crate::board_theme_sessions::ARCHIVE_RETRY_TIMEOUT,
             self.harness().read_thread(&ReadThread::latest(expected)),
         )
-        .await
-        .ok()?
-        .ok()?
-        .thread;
-        (th.id == expected).then_some(Launched {
-            thread_id: th.id,
-            link: th.link,
-            status: (!th.status.is_empty()).then_some(th.status),
-            run_id: th.latest_run_id,
-        })
+        .await;
+        matches!(read, Ok(Ok(r)) if r.thread.id == expected)
     }
 
     async fn run_after_launch(
@@ -6562,21 +6560,24 @@ impl Wf {
                 false
             }
         };
-        Dispatch::of(self.harness().launch_checked(launch, &mut before).await)
+        match self.harness().launch_checked(launch, &mut before).await {
+            Err(HarnessError::Malformed(_)) if started => Dispatch::Unconfirmed("invalid launch response".into()),
+            Ok(r) if r.thread_id.trim().is_empty() => Dispatch::Unconfirmed("missing launch thread ID".into()),
+            result => Dispatch::of(result),
+        }
     }
 
     async fn resend_theme(&self, request: &str, launch: &Launch) -> Result<Dispatch> {
         let target = self.store.theme_launch_target(request)?;
-        let found = match target {
-            Some((namespace, _)) if namespace.is_none() || namespace == self.harness().launch_namespace() => {
+        let found = match (target, launch.message.as_deref().map(str::trim)) {
+            (Some((namespace, _)), _) if namespace.is_none() || namespace == self.harness().launch_namespace() => {
                 return Ok(self.dispatch_theme(request, launch, false).await);
             }
-            Some((_, Some(thread))) => self.read_theme_launch(&thread).await,
-            Some((_, None)) => None,
-            None => match launch.message.as_deref() {
-                Some(message) => self.legacy_theme_launch(request, Opening::Exact(message.trim())).await,
-                None => None,
-            },
+            (Some((_, Some(thread))), Some(message)) => {
+                self.verified_theme_opening(&thread, Opening::Exact(message)).await
+            }
+            (None, Some(message)) => self.legacy_theme_launch(request, Opening::Exact(message)).await,
+            _ => None,
         };
         Ok(found
             .map(Dispatch::Launched)
@@ -6606,7 +6607,7 @@ impl Wf {
                             request = %id,
                             "board question: launch request {id} was cancelled while T3 was confirming {thread}; archiving it"
                         );
-                        self.archive_theme_thread(thread, Some(id)).await;
+                        self.archive_theme_thread(thread, theme.then_some(id)).await;
                         return;
                     }
                     Err(e) => {
@@ -6625,7 +6626,7 @@ impl Wf {
                             request = %id,
                             "board question: launch request {id} was cancelled before thread {thread} could be recorded; archiving it"
                         );
-                        self.archive_theme_thread(thread, Some(id)).await;
+                        self.archive_theme_thread(thread, theme.then_some(id)).await;
                     }
                     Err(e) => tracing::warn!("board question: recording thread {thread} failed: {e:#}"),
                 }

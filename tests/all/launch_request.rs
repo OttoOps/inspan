@@ -311,6 +311,29 @@ async fn a_board_ask_whose_reply_was_lost_is_recorded_once_when_resent() {
 }
 
 #[tokio::test]
+async fn a_peer_refund_during_an_ordinary_ask_resend_archives_the_thread() {
+    let h = pooled();
+    lose_reply(&h, 1);
+    h.app.wf.ask("What is running?").await.unwrap_err();
+    let request = &h.app.store.ask_launches().unwrap()[0].client_request_id;
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").gate_after_effect(&gate));
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(h.app.wf.resume_launches(), async {
+            gate.arrived().await;
+            assert!(h.peer().store.ask_launch_refund(request).unwrap());
+            gate.release();
+        })
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert!(h.app.wf.asks().unwrap().is_empty());
+    assert!(credits(&h).is_empty());
+    assert_eq!(h.fake.organized(), vec![json!({"threadId":"launch:1", "action":"archive"})]);
+}
+
+#[tokio::test]
 async fn a_board_ask_t3_refuses_on_resend_refunds_its_pick_once() {
     let h = pooled();
     fail_to_reach(&h, 1);

@@ -1483,6 +1483,23 @@ fn set_expected_theme_thread(s: &Srv, request: &str) {
 }
 
 #[tokio::test]
+async fn a_malformed_theme_acknowledgement_keeps_the_request_for_cleanup() {
+    let s = start(H::new()).await;
+    s.h.fake.set_launch_without_thread(true);
+    let (code, session) = start_session(&s, "warmer", Value::Null).await;
+    assert_eq!((code, &session["status"]), (201, &json!("pending")));
+    let request = &s.h.app.store.ask_launches().unwrap()[0].client_request_id;
+    s.h.fake.put(inspan::fake::thread("created", "running", T0));
+    s.h.fake.set_launch_status(request, json!({"status":"found", "threadId":"created"}));
+    let path = format!("/api/board/theme/sessions/{}", session["id"].as_str().unwrap());
+    assert_eq!(call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await.0, 200);
+    let s = s.restart().await;
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId":"created", "action":"archive"})]);
+    assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
+}
+
+#[tokio::test]
 async fn a_refused_resend_keeps_the_first_theme_dispatch_for_delete() {
     let s = start(H::new()).await;
     s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("lost reply")));
@@ -1510,6 +1527,35 @@ async fn an_inconclusive_status_still_checks_the_saved_theme_thread() {
         assert_eq!(s.h.fake.organized(), vec![json!({"threadId": "launch:1", "action": "archive"})]);
         assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_missing_read_tool_cannot_clear_an_unconfirmed_archive() {
+    let s = start(H::new()).await;
+    delete_after_lost_theme_reply(&s).await;
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::down("not sent")));
+    s.h.app.wf.resume_launches().await.unwrap();
+    s.h.clock.advance_minutes(2);
+    s.h.fake.fault(Rule::on("t3_thread_read").call(1).fail(Failure::refused("t3_thread_read: tool not found")));
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.fake.organized().is_empty());
+    let s = s.restart().await;
+    s.h.clock.advance_minutes(2);
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId":"launch:1", "action":"archive"})]);
+}
+
+#[tokio::test]
+async fn an_archive_retry_stops_when_the_target_thread_is_gone() {
+    let s = start(H::new()).await;
+    delete_after_lost_theme_reply(&s).await;
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::down("not sent")));
+    s.h.app.wf.resume_launches().await.unwrap();
+    s.h.fake.remove("launch:1");
+    s.h.clock.advance_minutes(2);
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.app.store.board_themes_all().unwrap().iter().all(|r| r.kind != "archive"));
+    assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_organize").count(), 1);
 }
 
 #[tokio::test]
@@ -1635,6 +1681,51 @@ async fn a_pending_theme_launch_is_recovered_without_resending_in_a_new_namespac
     s.h.app.wf.resume_launches().await.unwrap();
     assert_eq!(s.get("/api/state").await["themeSessions"][0]["thread"], "launch:1");
     assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
+}
+
+#[tokio::test]
+async fn a_live_theme_launch_waits_for_its_opening_after_a_session_change() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").fail_after_effect(Failure::down("lost reply")));
+    let (_, session) = start_session(&s, "warmer", Value::Null).await;
+    set_expected_theme_thread(&s, s.h.fake.launched()[0]["clientRequestId"].as_str().unwrap());
+    s.h.fake.renew_session();
+    s.h.fake.set_items("launch:1", vec![]);
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.get("/api/state").await["themeSessions"][0]["status"], "pending");
+    assert_eq!(s.h.app.store.ask_launches().unwrap().len(), 1);
+    let path = format!("/api/board/theme/sessions/{}", session["id"].as_str().unwrap());
+    assert_eq!(call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await.0, 200);
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId":"launch:1", "action":"archive"})]);
+    assert_eq!(s.h.fake.calls().iter().filter(|c| *c == "t3_thread_launch").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_cancelled_launches_share_the_lookup_budget_and_rotate() {
+    let h = H::new();
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    for n in 1..=5 {
+        let id = format!("thread-{n}");
+        db.execute(
+            "INSERT INTO theme_launches (request, expected_thread, sends, cancelled) VALUES (?1, ?1, 1, 1)",
+            [&id],
+        )
+        .unwrap();
+    }
+    h.fake.fault(Rule::on("t3_thread_launch_status").gate(&Gate::new()));
+    h.fake.fault(Rule::on("t3_thread_read").gate(&Gate::new()));
+    tokio::time::timeout(std::time::Duration::from_secs(22), h.app.wf.resume_launches())
+        .await
+        .expect("stalled lookups ran serially")
+        .unwrap();
+    for tool in ["t3_thread_launch_status", "t3_thread_read"] {
+        assert_eq!(h.fake.calls().iter().filter(|c| *c == tool).count(), 4);
+    }
+    h.fake.clear_faults();
+    h.fake.put(inspan::fake::thread("thread-5", "running", T0));
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(h.fake.organized(), vec![json!({"threadId":"thread-5", "action":"archive"})]);
 }
 
 #[tokio::test]
