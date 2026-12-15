@@ -699,7 +699,19 @@ mod tests {
             let mut file = std::fs::File::open(path)?;
             drop(stdin.take());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while super::process_exe(pid).is_some() {
+            loop {
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                let ret =
+                    unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG) };
+                if ret == 0 && unsafe { info.si_pid() } == pid as libc::pid_t {
+                    break;
+                }
+                if ret != 0 {
+                    let err = std::io::Error::last_os_error();
+                    if err.kind() != std::io::ErrorKind::Interrupted {
+                        return Err(err);
+                    }
+                }
                 assert!(std::time::Instant::now() < deadline, "child {pid} did not exit");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
