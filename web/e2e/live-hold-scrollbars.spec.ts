@@ -120,3 +120,45 @@ for (const id of ["prs", "issues"]) {
     expect(await row.boundingBox()).toEqual(before);
   });
 }
+
+test("keeps a retitled row's height while Issues in progress holds and its scrollbar goes away", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  const issue = (n: number) => ({ thread: `th-${n}`, label: `widgets#${n}`, issue: `acme/widgets#${n}`, repo: "acme/widgets", title: `Ticket ${n}`, status: "running", done: false, workers: [], upAt: at, lastProgressAt: at });
+  const workers = Array.from({ length: 8 }, (_, i) => ({ thread: `w-${i}`, label: `widgets#11 PR ${i + 1}/8`, link: null, status: "running", done: false, upAt: at }));
+  const tree = [issue(10), { ...issue(11), workers }, issue(12), issue(13)];
+  const first = { ...boardState(), tree };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  await page.getByRole("tab", { name: /^Issues/ }).click();
+  const box = pane(page, "issues");
+  const head = box.locator(".ix-hd").first();
+  await expect(head).toBeVisible();
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const top = box.locator('.ix-row[data-key="th-10"]');
+  const below = box.locator('.ix-row[data-key="th-11"]');
+  await expect(top).toBeVisible();
+  const list = box.locator(".ix-list");
+  const geom = () => list.evaluate((el: HTMLElement) => ({ w: el.clientWidth, h: el.clientHeight, sh: el.scrollHeight }));
+  let dims = await geom();
+  for (let height = 900; height >= 500; height -= 5) {
+    await page.setViewportSize({ width: 390, height });
+    await frames(page, 2);
+    dims = await geom();
+    if (dims.h < dims.sh && dims.sh - dims.h < 15) break;
+  }
+  expect(dims.h).toBeLessThan(dims.sh);
+  await below.locator(".ix-age").hover();
+  const long = "A much longer title that a live update gives this row so that it wraps onto a second line";
+  const retitled = [{ ...tree[0]!, title: long }, ...tree.slice(1)];
+  await emit({ ...first, rev: 2, tree: retitled });
+  await expect(top.locator(".ix-t")).toHaveText(long);
+  await frames(page, 2);
+  const before = await below.boundingBox();
+  await emit({ ...first, rev: 3, tree: retitled.slice(0, 3) });
+  await expect(box.locator(".ix-gone")).toHaveText("widgets#13 left the board");
+  await frames(page, 2);
+  expect((await geom()).w).toBeGreaterThan(dims.w);
+  expect((await below.boundingBox())?.y).toBe(before?.y);
+});

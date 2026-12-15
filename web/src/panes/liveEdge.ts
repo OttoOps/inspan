@@ -259,6 +259,7 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
   const width = useRef(0);
   const watched = useRef<HTMLElement | null>(null);
   const ro = useRef<ResizeObserver | null>(null);
+  const show = useRef<Element | null>(null);
   const [, bump] = useReducer((x: number) => x + 1, 0);
   const on = useRef(held);
   on.current = held;
@@ -295,19 +296,22 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
     if (el !== watched.current) {
       ro.current?.disconnect();
       watched.current = el;
-      width.current = el?.clientWidth ?? 0;
+      width.current = el?.offsetWidth ?? 0;
       if (el) {
         ro.current ??= new ResizeObserver(() => {
-          const w = watched.current?.clientWidth ?? 0;
+          const w = watched.current?.offsetWidth ?? 0;
           if (w === width.current) return;
           width.current = w;
           if (!pins.current.size) return;
           pins.current.clear();
           bump();
         });
-        ro.current.observe(el);
+        ro.current.observe(el, { box: "border-box" });
       }
     }
+    const a = document.activeElement;
+    if (a && a === show.current) a.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show.current = null;
     if (!held || !el) return;
     for (const r of el.querySelectorAll<HTMLElement>(row)) {
       const k = id(r.dataset.key ?? "");
@@ -316,10 +320,10 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
       if (p) pins.current.set(k, p);
       loose.current.delete(k);
     }
-    const a = document.activeElement;
     const k = a && el.contains(a) ? cut(a) : null;
     if (!k) return;
     pins.current.delete(k);
+    show.current = a;
     bump();
   });
 
@@ -340,6 +344,7 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
     const k = cut(e.target);
     if (!k) return;
     pins.current.delete(k);
+    show.current = e.target;
     bump();
   };
 
