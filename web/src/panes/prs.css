@@ -24,6 +24,7 @@
 }
 .pr-new:hover { border-color: var(--blue); }
 .pr-pane > .pr-new { align-self: flex-start; }
+.pr-pane:not([data-short]):has(> .pr-list:last-child)::after { content: ""; flex: 0 0 26px; }
 .pr-ctl { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .pr-ctl > .pr-seg { align-self: auto; }
 
