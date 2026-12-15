@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -2822,7 +2822,7 @@ struct GlState {
     calls: Vec<Value>,
     read_errors: BTreeMap<MrKey, String>,
     rest_status: BTreeMap<String, u16>,
-    after: BTreeMap<String, Value>,
+    after: BTreeMap<String, VecDeque<Value>>,
     trains: std::collections::BTreeSet<(String, String)>,
     merges: u64,
     down: bool,
@@ -2973,7 +2973,7 @@ impl FakeGitLab {
     }
 
     pub fn patch_after(&self, operation: &str, patch: Value) {
-        self.st().after.insert(operation.into(), patch);
+        self.st().after.entry(operation.into()).or_default().push_back(patch);
     }
 
     pub fn fail_after_train_join(&self, status: u16) {
@@ -3182,7 +3182,7 @@ impl crate::gitlab::GitLab for FakeGitLab {
                 "diffs" => page_of(&mr["diffs"], query),
                 _ => return Ok(missing()),
             };
-            if let Some(patch) = st.after.remove(op)
+            if let Some(patch) = st.after.get_mut(op).and_then(VecDeque::pop_front)
                 && let Some(mr) = st.mrs.get_mut(&key)
             {
                 for (k, v) in patch.as_object().into_iter().flatten() {
@@ -3269,7 +3269,7 @@ impl crate::gitlab::GitLab for FakeGitLab {
             st.merges += 1;
             let merges = st.merges;
             let trains = st.trains.contains(&(host.clone(), project.clone()));
-            let patch = st.after.remove(op);
+            let patch = st.after.get_mut(op).and_then(VecDeque::pop_front);
             let join_error = st.train_join_error.take();
             let index = st.mrs.iter().filter(|((h, p, _), m)| *h == host && *p == project && active_car(m)).count();
             let Some(mr) = st.mrs.get_mut(&key) else { return missing() };

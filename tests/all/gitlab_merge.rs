@@ -304,16 +304,21 @@ async fn wf_merge_refuses_merge_requests_it_cannot_merge() {
     assert!(err.contains("wf.merge: other.example is not listed under forges"), "{err}");
 }
 
-async fn waiting_board_answer(h: &H) {
+async fn board_card(h: &H) -> String {
     ticket_and_worker(h).await;
     open_mr(h, "mergeable", "success");
     let opened = json!({"event": "opened", "repo": URL, "head": HEAD, "checks": "pending",
                         "publishing": "Publishing: pr skill; passes: none configured"});
     h.wf(WORKER, "pr", opened).await;
     let r = h.wf(WORKER, "pr", json!({"event": "ready", "repo": KEY, "pr": 7, "head": HEAD})).await;
+    r["card"].as_str().unwrap().into()
+}
+
+async fn waiting_board_answer(h: &H) {
+    let card = board_card(h).await;
     h.gitlab.set_pipeline(HOST, PATH, 7, "running");
     h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status": "ci_still_running"}));
-    let out = h.app.wf.answer(r["card"].as_str().unwrap(), "merge").await.unwrap();
+    let out = h.app.wf.answer(&card, "merge").await.unwrap();
     assert_eq!(out["merge"]["status"], "waiting", "{out}");
 }
 
@@ -357,15 +362,63 @@ async fn a_batch_read_at_a_new_head_revokes_chained_approval_even_if_the_head_re
 }
 
 #[tokio::test]
-async fn a_train_car_for_a_replacement_mr_does_not_confirm_a_scheduled_merge() {
+async fn a_final_rest_check_at_a_different_head_retires_the_approval() {
+    for during_view in [false, true] {
+        let h = setup();
+        waiting_board_answer(&h).await;
+        let key = format!("merge_answer:{KEY}#7");
+        let mut rec: Value = serde_json::from_str(&h.app.store.meta_get(&key).unwrap().unwrap()).unwrap();
+        rec["approved"] = json!(["deploy"]);
+        h.app.store.meta_set(&key, &rec.to_string()).unwrap();
+        h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status":"mergeable"}));
+        h.gitlab.set_pipeline(HOST, PATH, 7, "success");
+        if during_view {
+            h.gitlab.patch_after("diffs", json!({"sha": MOVED}));
+        } else {
+            h.gitlab.patch_after("mergeRequest", json!({}));
+            h.gitlab.patch_after("mergeRequest", json!({"sha": MOVED}));
+        }
+        h.app.wf.reconcile().await.unwrap();
+        assert_eq!(h.app.store.meta_get(&key).unwrap(), None);
+        assert!(h.app.store.merge_waits().unwrap().is_empty());
+        assert!(to(&h, TICKET).iter().any(|m| m.contains("fresh approval")));
+        h.gitlab.update_mr(HOST, PATH, 7, json!({"sha": HEAD}));
+        h.app.wf.reconcile().await.unwrap();
+        assert!(ops(&h).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_different_train_target_neither_confirms_nor_cancels_a_scheduled_merge() {
+    for mut patch in [json!({"id": 90210}), json!({"sha": MOVED})] {
+        let h = setup();
+        open_mr(&h, "mergeable", "success");
+        h.gitlab.patch_after("pipelines", json!({"detailed_merge_status":"ci_still_running"}));
+        patch["train"] = json!({"status":"fresh","index":0});
+        h.gitlab.patch_after("merge", patch);
+        let r = h.wf(TICKET, "merge", merge(KEY)).await;
+        assert_eq!(r["status"], "refused", "{r}");
+        assert!(r["reason"].as_str().unwrap().contains("may have scheduled"));
+        assert_eq!(ops(&h), ["merge"]);
+        assert!(h.app.store.merge_waits().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_lost_initial_train_response_keeps_the_board_handoff() {
     let h = setup();
-    open_mr(&h, "mergeable", "success");
-    h.gitlab.patch_after("pipelines", json!({"detailed_merge_status":"ci_still_running"}));
-    h.gitlab.patch_after("merge", json!({"id": 90210, "train":{"status":"fresh","index":0}}));
-    let r = h.wf(TICKET, "merge", merge(KEY)).await;
-    assert_eq!(r["status"], "waiting", "{r}");
-    assert_eq!(ops(&h), ["merge", "cancelAutoMerge"]);
-    assert_eq!(writes(&h)[1]["path"], "projects/1/merge_requests/7/cancel_auto_merge");
+    let card = board_card(&h).await;
+    h.gitlab.set_trains(HOST, PATH, true);
+    h.gitlab.fail_after_train_join(502);
+    let out = h.app.wf.answer(&card, "merge").await.unwrap();
+    assert_eq!(out["merge"]["unconfirmed"], true, "{out}");
+    assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Sent);
+    h.app.wf.reconcile().await.unwrap();
+    h.gitlab.merge(HOST, PATH, 7, &"c".repeat(40), T0);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(ops(&h), ["joinTrain", "deleteBranch"]);
+    assert_eq!(to(&h, WORKER).len(), 1);
+    assert!(to(&h, WORKER)[0].contains("Hand off."));
 }
 
 #[tokio::test]

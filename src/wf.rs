@@ -2210,32 +2210,17 @@ impl Wf {
                 seen_prs.push((p.repo.clone(), p.number));
             }
         }
-        self.store.adopt_links(children, &moved, &answers, me, heir.as_ref())?;
+        for a in &answers {
+            if !seen_prs.iter().any(|(repo, pr)| repo == &a.repo && *pr == a.pr) {
+                seen_prs.push((a.repo.clone(), a.pr));
+            }
+        }
+        self.store.adopt_links(children, &moved, &answers, &seen_prs, me, heir.as_ref())?;
         let open_cards = self.cards()?;
         for (repo, number) in &seen_prs {
             if me != BOARD && me != from {
                 self.reach.note_adopted(repo, *number, me);
             }
-            let Some(mut seen) = self.store.pr_seen_get(repo, *number)? else { continue };
-            let Some(pos) = seen.tickets.iter().position(|(x, _)| x == from) else { continue };
-            let still_tracked_by_from =
-                open_cards.iter().any(|c| {
-                    c.worker.is_none()
-                        && c.ticket.as_deref() == Some(from)
-                        && c.pr.as_ref().is_some_and(|p| p.repo == *repo && p.number == *number)
-                }) || self.store.merge_wait_get(repo, *number)?.is_some_and(|w| w.thread.as_deref() == Some(from));
-            if still_tracked_by_from {
-                continue;
-            }
-            let (_, since) = seen.tickets.remove(pos);
-            if me != BOARD {
-                match seen.tickets.iter_mut().find(|(x, _)| x == me) {
-                    Some((_, s)) if since.as_str() < s.as_str() => *s = since,
-                    Some(_) => {}
-                    None => seen.tickets.push((me.into(), since)),
-                }
-            }
-            self.store.pr_seen_put(&seen)?;
         }
         let moved_merge_pr = moved
             .iter()

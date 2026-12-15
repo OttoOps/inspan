@@ -324,6 +324,17 @@ impl Wf {
         if let Some(reason) = initial_refusal(&pr, &ready, kind) {
             return Ok(Some(out.refused(reason)));
         }
+        let _lease = if at.answer.is_none() {
+            let Some(lease) = self.try_claim_merge(&out.repo, out.pr, true)? else {
+                return Ok(Some(out.refused("a merge is already running for this change")));
+            };
+            if self.answered_get(&out.repo, out.pr)?.is_some() {
+                return Ok(Some(out.refused("the board already holds a merge answer for this change")));
+            }
+            Some(lease)
+        } else {
+            None
+        };
         let hold = async |status: WaitStatus, done: &(dyn Fn(String) -> Value + Sync)| {
             let _g = self.lock.lock().await;
             Ok::<_, anyhow::Error>(self.record(at, prior, id, state, status)?.map(done))
@@ -349,25 +360,28 @@ impl Wf {
             return hold(WaitStatus::Waiting, &|a| out.with("waiting", json!({"mergeState": state, "approval": a})))
                 .await;
         }
-        let _lease = if at.answer.is_none() {
-            let Some(lease) = self.try_claim_merge(&out.repo, out.pr, true)? else {
-                return Ok(Some(out.refused("a merge is already running for this change")));
-            };
-            if self.answered_get(&out.repo, out.pr)?.is_some() {
-                return Ok(Some(out.refused("the board already holds a merge answer for this change")));
-            }
-            Some(lease)
-        } else {
-            None
-        };
         if pr.queue {
             if let Some(rec) = at.answer {
                 self.answered_put(&Answered { enqueuing: true, ..rec.clone() })?;
             }
             let method = at.method.clone().or_else(|| pr.method.clone()).unwrap_or_else(|| "MERGE".into());
-            let landed = self.host.merge(r, id, head, Landing::Queue { method: &method }).await?;
+            let landed = match self.host.merge(r, id, head, Landing::Queue { method: &method }).await {
+                Ok(landed) => landed,
+                Err(e) if at.answer.is_some() => {
+                    return hold(WaitStatus::Sent, &|a| {
+                        out.with(
+                            "waiting",
+                            json!({
+                                "mergeState": state, "approval": a, "unconfirmed": true, "reason": format!("{e:#}")
+                            }),
+                        )
+                    })
+                    .await;
+                }
+                Err(e) => return Err(e),
+            };
             return match self.landed(at, landed).await? {
-                Landed::Refused(e) => Ok(Some(out.refused(e))),
+                Landed::Changed(e) | Landed::Refused(e) => Ok(Some(out.refused(e))),
                 Landed::Waiting(e) => {
                     hold(WaitStatus::Waiting, &|a| {
                         out.with("waiting", json!({"mergeState": state, "approval": a, "reason": e}))
@@ -387,7 +401,7 @@ impl Wf {
         let landed = self.host.merge(r, id, head, Landing::Merge { method: &method }).await?;
         let ours = matches!(landed, Landed::Merged { .. });
         match self.landed(at, landed).await? {
-            Landed::Refused(e) => Ok(Some(out.refused(e))),
+            Landed::Changed(e) | Landed::Refused(e) => Ok(Some(out.refused(e))),
             Landed::Waiting(e) if can_wait(&pr) => {
                 hold(WaitStatus::Waiting, &|a| {
                     out.with("waiting", json!({"mergeState": state, "approval": a, "reason": e}))

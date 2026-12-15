@@ -3115,7 +3115,8 @@ impl Wf {
                 body,
                 handle: Some(handle),
                 options: Some(options.clone()),
-                pr: None,
+                pr: card_pr(body, &self.config().forges)
+                    .map(|p| CardPr { merge_gate: kind == "gate" && ln.gate.as_deref() == Some("merge"), ..p }),
                 approval: None,
                 offer: None,
                 worker: None,
