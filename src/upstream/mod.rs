@@ -407,9 +407,41 @@ pub fn is_loopback_host(host: &str) -> bool {
         || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn json_escaped(s: &str) -> String {
+pub(crate) fn json_escaped(s: &str) -> String {
     let quoted = Value::String(s.to_string()).to_string();
     quoted[1..quoted.len() - 1].to_string()
+}
+
+/// For legacy values already clipped with `...`, redact any trailing prefix
+/// (at least `MIN_SECRET_LEN` bytes) of any secret's raw or JSON-escaped forms
+/// immediately before `...`.
+pub(crate) fn redact_clipped_tail_strings(text: String, secrets: &[&str]) -> String {
+    let Some(head) = text.strip_suffix("...") else {
+        return text;
+    };
+    let mut best: Option<usize> = None;
+    for &raw in secrets {
+        if raw.len() < MIN_SECRET_LEN {
+            continue;
+        }
+        let once = json_escaped(raw);
+        let twice = json_escaped(&once);
+        for form in [raw, once.as_str(), twice.as_str()] {
+            for (idx, _) in form.char_indices().rev() {
+                if idx < MIN_SECRET_LEN {
+                    break;
+                }
+                if head.ends_with(&form[..idx]) {
+                    best = Some(best.map_or(idx, |b| b.max(idx)));
+                    break;
+                }
+            }
+        }
+    }
+    match best {
+        Some(len) => format!("{}{}...", &head[..head.len() - len], REDACTED),
+        None => text,
+    }
 }
 
 pub fn redact_secrets(text: String, secrets: &[Secret]) -> String {

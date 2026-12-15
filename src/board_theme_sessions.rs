@@ -215,7 +215,7 @@ fn view(
             .map(|r| ThemeRevision {
                 n: r.n,
                 turn: r.turn,
-                theme: r.theme.clone(),
+                theme: crate::board_themes::safe_theme_id(&r.theme, redact),
                 name: redact(r.name.clone()),
                 at: r.at.clone(),
                 file: files.then(|| redact_theme_file(r.file.clone(), redact)),

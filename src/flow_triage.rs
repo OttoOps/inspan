@@ -657,11 +657,15 @@ impl Wf {
         Some(node_key(&canon, number))
     }
 
-    pub fn flow_triage_view(&self) -> Result<Value> {
+    fn triage_view_redacted(&self, seq: i64, data: &Value) -> Value {
         let redact = self.redactor();
         let clipped = self.clipped_tail_redactor();
+        triage_view_with(seq, data, &redact, &clipped)
+    }
+
+    pub fn flow_triage_view(&self) -> Result<Value> {
         match self.store.triage_latest_active()? {
-            Some((seq, _, data)) => Ok(triage_view_with(seq, &data, &redact, &clipped)),
+            Some((seq, _, data)) => Ok(self.triage_view_redacted(seq, &data)),
             None => Ok(Value::Null),
         }
     }
@@ -728,7 +732,7 @@ impl Wf {
         };
         let (seq, data, thread) =
             self.launch_scratch(launch, &scratch, &resolved).await?.map_err(|why| anyhow!(why))?;
-        let mut out = triage_view(seq, &data);
+        let mut out = self.triage_view_redacted(seq, &data);
         if let Some(p) = &resolved.picked {
             self.note_pool_launch(&mut out, p, "Triage DAG", &thread);
         }
@@ -1179,7 +1183,7 @@ impl Wf {
             already_set,
             failed,
             results,
-            triage: triage_view(seq, &data),
+            triage: self.triage_view_redacted(seq, &data),
             flow,
             refresh_error,
         })
@@ -1210,7 +1214,9 @@ impl Wf {
             data["changes"] = serde_json::to_value(&changes)?;
             self.store.ask_update(seq, false, &data)?;
             self.changed();
-            return Ok(json!({"ok": true, "dismissed": false, "id": id, "triage": triage_view(seq, &data)}));
+            return Ok(
+                json!({"ok": true, "dismissed": false, "id": id, "triage": self.triage_view_redacted(seq, &data)}),
+            );
         }
 
         let now = self.now();

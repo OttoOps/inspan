@@ -567,6 +567,7 @@ const BOARD_STRUCTURAL_KEYS: &[&str] = &[
     "issue",
     "repo",
     "target",
+    "launch",
     "launchId",
 ];
 
@@ -727,7 +728,7 @@ impl Wf {
 
     pub(crate) fn clipped_tail_redactor(&self) -> impl Fn(String) -> String + '_ {
         let r = self.upstreams.redactor();
-        move |s| r.apply_clipped_tail(r.apply(self.t3.redact(s)))
+        move |s| r.apply_clipped_tail(self.t3.redact_clipped_tail(r.apply(self.t3.redact(s))))
     }
 
     pub(crate) fn redact_value(&self, value: Value) -> Value {

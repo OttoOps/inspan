@@ -350,15 +350,15 @@ fn line_outcome(
         let mut refs = Vec::new();
         for i in issues.iter().take(MAX_LINE_ISSUES) {
             let issue = i["issue"].as_str().map(str::trim).unwrap_or_default();
-            if parse_issue(issue).is_none() {
+            let Some(parsed) = parse_issue(issue) else {
                 return Err(failed(&redact(format!(
                     "the board model gave {issue:?}, which is not an issue reference"
                 ))));
-            }
-            let Some(project) = known(&i["project"]).map_err(|e| failed(&redact(e)))? else {
-                return Err(failed(&redact(format!("the board model named no T3 project for {issue}"))));
             };
-            refs.push(json!({"issue": issue, "project": project}));
+            let Some(project) = known(&i["project"]).map_err(|e| failed(&redact(e)))? else {
+                return Err(failed(&redact(format!("the board model named no T3 project for {}", parsed.slug()))));
+            };
+            refs.push(json!({"issue": parsed.slug(), "project": project}));
         }
         return Ok(refs);
     }
@@ -368,9 +368,9 @@ fn line_outcome(
             .into_iter()
             .flatten()
             .filter_map(|o| {
-                let issue = o["issue"].as_str().map(str::trim).filter(|i| parse_issue(i).is_some())?;
+                let parsed = o["issue"].as_str().map(str::trim).and_then(parse_issue)?;
                 let project = known(&o["project"]).ok().flatten()?;
-                Some(LaunchOption { title: titles[&project].clone(), project, issue: issue.to_string() })
+                Some(LaunchOption { title: titles[&project].clone(), project, issue: parsed.slug() })
             })
             .collect();
         return Err(clarify(&redact(question.to_string()), &options));

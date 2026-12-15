@@ -68,6 +68,10 @@ pub trait T3Client: Send + Sync {
         text
     }
 
+    fn redact_clipped_tail(&self, text: String) -> String {
+        text
+    }
+
     fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {
         Box::pin(async { Err(T3Error::Unavailable("this T3 client has no voice session".into())) })
     }
