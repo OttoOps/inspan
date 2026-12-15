@@ -590,7 +590,7 @@ impl Wf {
                 .flatten()
                 .filter(|l| l.role == "worker" && !l.closed)
                 .and_then(|l| l.identity.issue)
-            && let Some(v) = self.move_issue_status(&issue, STATUS_IN_REVIEW, None).await
+            && let Some(v) = self.move_issue_status(&issue, STATUS_IN_REVIEW, None, None).await
         {
             out["issueStatus"] = v;
         }
@@ -623,7 +623,7 @@ impl Wf {
             }
         }
         let (Some(_status), Some((wl, issue, n, total))) = (locked, found) else { return Ok(()) };
-        let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None).await else {
+        let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None, None).await else {
             return Ok(());
         };
         let note = match (v["set"] == true, v["changed"] == true, v["message"].as_str()) {

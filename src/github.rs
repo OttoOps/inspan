@@ -643,7 +643,7 @@ pub const STATUS_NOT_PLANNED: &str = "Not planned";
 #[derive(Clone, Copy, Debug)]
 pub enum StatusMove<'a> {
     To(&'a str),
-    WhileOpen { status: &'a str, only_from: Option<&'a [&'a str]> },
+    WhileOpen { status: &'a str, only_from: Option<&'a [&'a str]>, node: Option<&'a str> },
     Closed { node: Option<&'a str> },
 }
 
@@ -1027,7 +1027,7 @@ async fn move_issue_status_as(
         .collect();
     let issue = &repo["issue"];
     let closed = issue["state"] == "CLOSED";
-    if let StatusMove::Closed { node: Some(node) } = mv
+    if let StatusMove::Closed { node: Some(node) } | StatusMove::WhileOpen { node: Some(node), .. } = mv
         && issue["id"].as_str().is_some_and(|id| id != node)
     {
         return Ok(IssueStatusOutcome::OtherIssue);

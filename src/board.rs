@@ -1216,6 +1216,7 @@ const LAUNCH_AFTER_TRIES: u32 = 5;
 pub(crate) struct LaunchSteps<'a> {
     thread: String,
     status: Option<String>,
+    status_node: Option<String>,
     left: AfterLaunch,
     _busy: Launching<'a>,
 }
@@ -4265,19 +4266,30 @@ impl Wf {
 
     pub(crate) async fn move_launched_status(&self, out: &mut Value, steps: Option<LaunchSteps<'_>>) {
         let Some(mut steps) = steps else { return };
-        self.move_issue_in_progress(out, steps.status.clone()).await;
+        self.move_issue_in_progress(out, steps.status.clone(), steps.status_node.as_deref()).await;
         if status_move_failed(&out["issueStatus"]) {
             steps.left.status = steps.status;
+            steps.left.status_node = steps.status_node;
         }
         self.launch_steps_done(out["label"].as_str().unwrap_or_default(), &steps.thread, &steps.left);
     }
 
-    async fn move_issue_in_progress(&self, out: &mut Value, issue: Option<String>) {
+    async fn move_issue_in_progress(&self, out: &mut Value, issue: Option<String>, node: Option<&str>) {
         if let Some(issue) = issue
-            && let Some(v) = self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None).await
+            && let Some(v) = self.move_issue_status(&issue, crate::issues::STATUS_IN_PROGRESS, None, node).await
         {
             out["issueStatus"] = v;
         }
+    }
+
+    fn with_status_node(&self, mut after: AfterLaunch, identity: &Identity) -> AfterLaunch {
+        if after.status_node.is_none()
+            && let (Some(slug), Some(node)) = (after.status.as_deref(), identity.issue_node.as_deref())
+            && identity.issue.as_deref().is_none_or(|i| self.same_issue_slug(i, slug))
+        {
+            after.status_node = Some(node.to_string());
+        }
+        after
     }
 
     pub(crate) async fn launch_unlocked(
@@ -4434,10 +4446,12 @@ impl Wf {
             Some((owner, repo, n)) if issue.tracker == Tracker::Github => Some(format!("{owner}/{repo}#{n}")),
             _ => None,
         };
+        let status_node = moved.as_ref().and(identity.issue_node.clone());
         let after = AfterLaunch {
             epic_offer: epic_offer.clone(),
             new_issue: (issue.tracker == Tracker::Github).then(|| issue_key(&issue)),
             status: moved.clone(),
+            status_node: status_node.clone(),
             ..Default::default()
         };
         let (mut out, mut steps) =
@@ -4446,6 +4460,7 @@ impl Wf {
                 Err(failed) => return Ok((failed, None)),
             };
         steps.status = moved;
+        steps.status_node = status_node;
         let thread = out["thread"].as_str().unwrap_or_default().to_string();
         match (epic, epic_offer) {
             (Some(EpicLaunch::Offer(preview)), Some(offer)) => match self.offer_epic_run(&thread, &offer).await {
@@ -4918,7 +4933,10 @@ impl Wf {
         self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
         self.note_launched(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
         self.changed();
-        Ok(Ok((out, LaunchSteps { thread, status: None, left: AfterLaunch::default(), _busy: steps })))
+        Ok(Ok((
+            out,
+            LaunchSteps { thread, status: None, status_node: None, left: AfterLaunch::default(), _busy: steps },
+        )))
     }
 
     async fn mark_dispatching(
@@ -4970,6 +4988,7 @@ impl Wf {
         if let Some(p) = &reserved
             && let Some(after) = p.launch.after.clone().filter(|a| !a.is_empty())
         {
+            let after = self.with_status_node(after, &p.identity);
             let queued = LaunchAfter { label: label.to_string(), project: p.project.clone(), after, attempts: 0 };
             self.store.launch_after_put(thread, &queued)?;
         }
@@ -5054,18 +5073,24 @@ impl Wf {
         for (thread, _) in self.store.launch_after_all()? {
             let Some(_steps) = Launching::claim(self, after_launch_key(&thread)) else { continue };
             let Some(q) = self.store.launch_after_get(&thread)? else { continue };
-            let link = match self.store.link_get(&thread)?.and_then(|l| l.link) {
-                Some(link) => Some(link),
-                None => self
-                    .store
-                    .pending_all()?
-                    .into_iter()
-                    .find(|p| p.thread.as_deref() == Some(&thread))
-                    .and_then(|p| p.link),
+            let link_row = self.store.link_get(&thread)?;
+            let pending_row = if link_row.is_none() {
+                self.store.pending_all()?.into_iter().find(|p| p.thread.as_deref() == Some(&thread))
+            } else {
+                None
+            };
+            let link = link_row
+                .as_ref()
+                .and_then(|l| l.link.clone())
+                .or_else(|| pending_row.as_ref().and_then(|p| p.link.clone()));
+            let identity = link_row.as_ref().map(|l| &l.identity).or_else(|| pending_row.as_ref().map(|p| &p.identity));
+            let after = match identity {
+                Some(id) => self.with_status_node(q.after, id),
+                None => q.after,
             };
             let project_id = q.project.unwrap_or_default();
             tracing::info!(label = %q.label, thread = %thread, attempts = q.attempts, "launch of {}: running its queued post-launch steps", q.label);
-            let left = self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &q.after).await;
+            let left = self.run_after_launch(&q.label, &project_id, &thread, link.as_deref(), &after).await;
             self.launch_steps_done(&q.label, &thread, &left);
         }
         for (p, busy) in resend {
@@ -5116,9 +5141,10 @@ impl Wf {
             }
         }
         let mut moved = json!({});
-        self.move_issue_in_progress(&mut moved, after.status.clone()).await;
+        self.move_issue_in_progress(&mut moved, after.status.clone(), after.status_node.as_deref()).await;
         if status_move_failed(&moved["issueStatus"]) {
             left.status = after.status.clone();
+            left.status_node = after.status_node.clone();
         }
         self.changed();
         left
@@ -5152,6 +5178,26 @@ impl Wf {
         let request_id = p.launch.client_request_id.clone().unwrap_or_default();
         tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
         let launch = stored_launch(p.launch.request.as_ref().unwrap_or(&Value::Null));
+        if launch.is_ok() {
+            let slug =
+                p.identity.issue.as_deref().or_else(|| p.launch.after.as_ref().and_then(|a| a.status.as_deref()));
+            let node = p
+                .identity
+                .issue_node
+                .as_deref()
+                .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
+            if let (Some(slug), Some(node)) = (slug, node)
+                && let Some(why) = self.node_left_slug(slug, node).await
+            {
+                tracing::warn!(
+                    label,
+                    request = %request_id,
+                    "launch of {label}: stopped before resending request {request_id}, rolling back: {why}"
+                );
+                self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
+                return;
+            }
+        }
         let dispatch = match &launch {
             Ok(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             Err(why) => Dispatch::Refused(why.clone()),
@@ -5174,7 +5220,8 @@ impl Wf {
                 }
                 drop(busy);
                 if let Some(after) = &p.launch.after {
-                    let left = self.run_after_launch(label, &project_id, &thread, link.as_deref(), after).await;
+                    let after = self.with_status_node(after.clone(), &p.identity);
+                    let left = self.run_after_launch(label, &project_id, &thread, link.as_deref(), &after).await;
                     self.launch_steps_done(label, &thread, &left);
                 }
                 self.note_launched(
@@ -5185,27 +5232,31 @@ impl Wf {
             }
             Dispatch::Refused(why) => {
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 refused request {request_id}, rolling back: {why}");
-                let retired = {
-                    let _g = self.lock.lock().await;
-                    self.store.pending_refund(BOARD, label, Some(&request_id))
-                };
-                match retired {
-                    Ok(true) => {}
-                    Ok(false) => return,
-                    Err(e) => {
-                        tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
-                        return;
-                    }
-                }
-                if let Err(e) = self.launch_failed(label, &format!("Launching {label} failed: {why}")) {
-                    tracing::warn!(label, "launch of {label}: recording its failure failed: {e:#}");
-                }
-                self.changed();
+                self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
             }
             Dispatch::Unconfirmed(why) => {
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
             }
         }
+    }
+
+    async fn rollback_resend(&self, label: &str, request_id: Option<&str>, why: &str) {
+        let retired = {
+            let _g = self.lock.lock().await;
+            self.store.pending_refund(BOARD, label, request_id)
+        };
+        match retired {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(e) => {
+                tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
+                return;
+            }
+        }
+        if let Err(e) = self.launch_failed(label, &format!("Launching {label} failed: {why}")) {
+            tracing::warn!(label, "launch of {label}: recording its failure failed: {e:#}");
+        }
+        self.changed();
     }
 
     fn refund_hold(&self, hold: Option<&PickHold>) -> bool {

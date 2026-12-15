@@ -2357,8 +2357,9 @@ impl Wf {
         }
         if move_status
             && out["added"] == true
-            && let Some(v) =
-                self.move_issue_status(&format!("{full_repo}#{number}"), STATUS_BACKLOG, Some(&[STATUS_BACKLOG])).await
+            && let Some(v) = self
+                .move_issue_status(&format!("{full_repo}#{number}"), STATUS_BACKLOG, Some(&[STATUS_BACKLOG]), None)
+                .await
         {
             out["issueStatus"] = v;
         }
@@ -2387,11 +2388,12 @@ impl Wf {
         issue: &str,
         status: &str,
         only_from: Option<&[&str]>,
+        node: Option<&str>,
     ) -> Option<Value> {
         let parsed = parse_github_issue_only(issue)?;
         let (owner, repo, number) = parsed.github_parts()?;
         let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
-        self.move_issue_status_held(issue, status, only_from).await
+        self.move_issue_status_held(issue, status, only_from, node).await
     }
 
     pub(crate) async fn issue_status_guard(&self, repo: &str, number: u64) -> tokio::sync::OwnedMutexGuard<()> {
@@ -2411,10 +2413,11 @@ impl Wf {
         issue: &str,
         status: &str,
         only_from: Option<&[&str]>,
+        node: Option<&str>,
     ) -> Option<Value> {
         let issue = parse_github_issue_only(issue)?;
         let (owner, repo, number) = issue.github_parts()?;
-        let mv = github::StatusMove::WhileOpen { status, only_from };
+        let mv = github::StatusMove::WhileOpen { status, only_from, node };
         let outcome = github::move_issue_status(&*self.github, owner, repo, number, mv).await;
         if let Err(e) = &outcome {
             tracing::warn!("setting {owner}/{repo}#{number} to {status:?} failed: {}", e.message);
@@ -2688,7 +2691,7 @@ impl Wf {
 
             let issue_status = if sync {
                 let status = if item.queue { STATUS_TODO } else { STATUS_BACKLOG };
-                self.move_issue_status(&created.url, status, Some(&[STATUS_BACKLOG])).await
+                self.move_issue_status(&created.url, status, Some(&[STATUS_BACKLOG]), None).await
             } else {
                 None
             };

@@ -8935,6 +8935,33 @@ async fn relaunch_closes_the_ticket_and_launches_its_issue_again() {
 }
 
 #[tokio::test]
+async fn relaunch_resend_refuses_when_the_issue_node_moved() {
+    let h = one_ticket_board();
+    h.github.set_planning_statuses("o/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = inspan::fake::github_issue(41, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("o/widgets", first);
+    let c = escalated_ticket(&h).await;
+    let mut ln = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ln.identity.issue_node = Some("I_orig_41".into());
+    h.app.store.link_save(&ln).unwrap();
+
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    let out = h.app.wf.answer(c["id"].as_str().unwrap(), "Relaunch").await.unwrap();
+    assert_eq!(out["launch"]["pending"], true, "{out}");
+
+    let mut other = inspan::fake::github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("o/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.fake.launched().is_empty(), "relaunch resend must not launch for another issue");
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "pending launch must roll back");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+}
+
+#[tokio::test]
 async fn a_busy_escalated_ticket_offers_dismiss() {
     let h = one_ticket_board();
     let c = escalated_ticket(&h).await;

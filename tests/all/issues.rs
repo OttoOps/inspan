@@ -1,5 +1,5 @@
 use crate::common::*;
-use inspan::board::BOARD;
+use inspan::board::{BOARD, LaunchArgs};
 use inspan::config::{Config, FlowConfig, OptIn};
 use inspan::fake::{Failure, FakeGitHub, Gate, Nth, Rule, github_issue, project};
 use inspan::github::{self, EnsureLabelOutcome, LabelSpec, LinkOutcome, UnlinkOutcome};
@@ -1789,4 +1789,168 @@ async fn a_second_close_on_the_same_open_issue_replaces_its_card() {
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert_ne!(cards[0].id, first);
     assert_eq!(cards[0].open_issue.as_ref().map(|o| o.ticket.as_str()), Some("t-again"));
+}
+
+fn launch_args_with_node(issue: &str, node: &str) -> LaunchArgs {
+    LaunchArgs {
+        issue: issue.into(),
+        parent_issue: None,
+        part: None,
+        project: None,
+        title: None,
+        model: None,
+        effort: None,
+        profile: None,
+        node: Some(node.into()),
+        note: None,
+    }
+}
+
+#[tokio::test]
+async fn launch_again_resend_refuses_when_the_open_issue_node_moved() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_orig_41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    let out = h.app.wf.answer(&card, "launch again").await.unwrap();
+    assert_eq!(out["launch"]["pending"], true, "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("Acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.fake.launched().is_empty(), "resend must not launch a thread for another issue");
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "pending launch must roll back");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+}
+
+#[tokio::test]
+async fn a_post_launch_status_move_skips_when_the_slug_moved_to_another_issue() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let scenario = async {
+        tokio::join!(h.app.wf.launch_ticket(launch_args_with_node("Acme/widgets#41", "I_orig_41")), async {
+            gate.arrived().await;
+            let mut other = github_issue(41, "Another repository's issue", &[], T0);
+            other["id"] = json!("I_other_41");
+            h.github.set_issue("Acme/widgets", other);
+            gate.release();
+        })
+    };
+    let (launched, ()) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), scenario).await.expect("launch timed out");
+    let out = launched.unwrap();
+
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["issueStatus"]["set"], false, "{out}");
+    assert_eq!(out["issueStatus"]["reason"], "otherIssue", "{out}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
+    assert!(h.app.store.launch_after_all().unwrap().is_empty(), "otherIssue must not keep retrying");
+}
+
+#[tokio::test]
+async fn a_resent_launch_status_move_skips_when_the_slug_moved_after_resend_dispatch() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+
+    let out = h.app.wf.launch_ticket(launch_args_with_node("Acme/widgets#41", "I_orig_41")).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    let scenario = async {
+        tokio::join!(h.app.wf.resume_launches(), async {
+            gate.arrived().await;
+            let mut other = github_issue(41, "Another repository's issue", &[], T0);
+            other["id"] = json!("I_other_41");
+            h.github.set_issue("Acme/widgets", other);
+            gate.release();
+        })
+    };
+    let (resumed, ()) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), scenario).await.expect("resend timed out");
+    resumed.unwrap();
+
+    assert_eq!(h.fake.launched().len(), 1);
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
+    assert!(h.app.store.launch_after_all().unwrap().is_empty(), "otherIssue must not stay queued");
+}
+
+#[tokio::test]
+async fn a_retried_post_launch_status_move_preserves_and_checks_its_node() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+    h.github.fault(Rule::on("setIssueStatus").call(1).fail(Failure::down("GitHub is down")));
+
+    let out = h.app.wf.launch_ticket(launch_args_with_node("Acme/widgets#41", "I_orig_41")).await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["issueStatus"]["reason"], "failed", "{out}");
+    let queued = h.app.store.launch_after_all().unwrap();
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].1.after.status_node.as_deref(), Some("I_orig_41"));
+
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("Acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(
+        h.github.operations().iter().filter(|o| *o == "setIssueStatus").count(),
+        1,
+        "retry must not write Status to another issue"
+    );
+    assert_ne!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_legacy_queued_status_move_uses_its_links_recorded_issue_node() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("Acme/widgets", other);
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_orig_41").await;
+    let queued = LaunchAfter {
+        label: "widgets#41".into(),
+        project: None,
+        after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+        attempts: 0,
+    };
+    h.app.store.launch_after_put(TICKET, &queued).unwrap();
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
 }
