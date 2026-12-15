@@ -966,10 +966,14 @@ nothing and launches nothing. It returns:
 | Field | Holds |
 |---|---|
 | `launch`, `free` | The config's mode and the free slots the pick saw. |
-| `picked` | The issue it took, if any: `label`, `url`, `title`, `priority` and `why` (such as `priority: high, unblocked by #9`), with `card` for the card it raised, `launched` for the `wf.launchTicket` result, or `error` when the launch threw. |
+| `picked` | Each pick includes `label`, `url`, `title`, `priority` and `why`. It carries `card` for a launch card, `launched` for the `wf.launchTicket` result, `error` when the launch threw, or `reason` when the flow held the issue before launch. |
 | `offered` | The launch cards still open, each `{ label, card }`. Each holds a slot. |
 | `retired` | The launch cards this pick resolved, because their issue is no longer ready or no slot is free. |
 | `reason` | Why `picked` is empty: `no free ticket slot` (followed by the count when the board is at `maxTicketsTotal` or `maxActiveWork`), `no ready issue to launch`, or the flow being off. |
+
+If the live file conflict check fails, the pick carries `retryable: true`
+and a `reason`. The flow posts an event and leaves the issue eligible for
+the next pick without waiting for its labels or blockers to change.
 
 ```js
 async () => (await wf.flow.next()).picked

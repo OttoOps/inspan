@@ -941,6 +941,7 @@ async fn wf_flow_next_is_in_the_catalog() {
     let out = h.app.search(r#"async () => catalog.find(t => t.name === "wf.flow.next").signature"#).await;
     let sig = ok_json(&out)["result"].as_str().unwrap().to_string();
     assert!(sig.contains("wf.flow.next(): Promise<{ launch:"), "{sig}");
+    assert!(sig.contains("retryable?: true"), "{sig}");
 }
 
 #[tokio::test]
