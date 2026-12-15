@@ -78,6 +78,7 @@ pub struct ReadThread {
     pub view: Option<View>,
     pub limit: Option<u32>,
     pub max_chars_per_item: Option<u32>,
+    pub after_position: Option<i64>,
     pub before_position: Option<u64>,
     pub run_limit: Option<u32>,
 }

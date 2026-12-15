@@ -622,7 +622,14 @@ impl FakeT3 {
         match tool {
             "t3_thread_read" => {
                 let id = args["threadId"].as_str().unwrap_or_default();
-                let items = st.items.get(id).cloned().unwrap_or_default();
+                let mut items = st.items.get(id).cloned().unwrap_or_default();
+                if let Some(after) = args["afterPosition"].as_i64() {
+                    items.retain(|i| i["position"].as_i64().is_none_or(|p| p > after));
+                    items.sort_by_key(|i| i["position"].as_i64().unwrap_or(i64::MAX));
+                    if let Some(limit) = args["limit"].as_u64() {
+                        items.truncate(limit as usize);
+                    }
+                }
                 let runs = st.runs.get(id).cloned().unwrap_or_default();
                 match st.threads.get(id) {
                     Some(th) => {
@@ -749,6 +756,7 @@ impl FakeT3 {
                             "type": "user_message",
                             "visibility": "local",
                             "sourceThreadId": id,
+                            "textTruncated": false,
                             "text": msg,
                         })],
                     );
