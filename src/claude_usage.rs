@@ -147,13 +147,20 @@ impl ClaudeUsage {
 }
 
 pub fn t3_config_dir(t3_home: &Path) -> Result<Option<PathBuf>> {
-    let pid =
-        crate::t3_http::server_pid_in(t3_home).map_err(|e| anyhow!("inspan found no running T3 Code server: {e}"))?;
-    let dir = crate::platform::process_env(pid, "CLAUDE_CONFIG_DIR")?;
-    let current =
-        crate::t3_http::server_pid_in(t3_home).map_err(|e| anyhow!("inspan found no running T3 Code server: {e}"))?;
-    if current != pid {
-        bail!("T3 Code server PID changed from {pid} to {current} while reading its environment");
+    let server = crate::t3_http::server_identity_in(t3_home)
+        .map_err(|e| anyhow!("inspan found no running T3 Code server: {e}"))?;
+    let dir = crate::platform::process_env_for(&server, "CLAUDE_CONFIG_DIR")?;
+    let current = crate::t3_http::server_identity_in(t3_home)
+        .map_err(|e| anyhow!("inspan found no running T3 Code server: {e}"))?;
+    if current != server {
+        if current.pid() != server.pid() {
+            bail!(
+                "T3 Code server PID changed from {} to {} while reading its environment",
+                server.pid(),
+                current.pid()
+            );
+        }
+        bail!("T3 Code server process {} restarted while reading its environment", server.pid());
     }
     Ok(dir.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).map(PathBuf::from))
 }

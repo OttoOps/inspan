@@ -396,6 +396,39 @@ pub fn process_exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessIdentity {
+    pid: u32,
+    #[cfg(target_os = "linux")]
+    start_time: u64,
+    exe: PathBuf,
+}
+
+impl ProcessIdentity {
+    pub fn capture(pid: u32) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        let start_time = {
+            let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+            parse_stat_start_time(&stat)?
+        };
+        let exe = process_exe(pid)?;
+        Some(ProcessIdentity {
+            pid,
+            #[cfg(target_os = "linux")]
+            start_time,
+            exe,
+        })
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn exe(&self) -> &Path {
+        &self.exe
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn parse_stat_start_time(stat: &[u8]) -> Option<u64> {
     let close = stat.iter().rposition(|&b| b == b')')?;
@@ -408,27 +441,30 @@ fn parse_stat_start_time(stat: &[u8]) -> Option<u64> {
 }
 
 #[cfg(target_os = "linux")]
-fn process_identity(pid: u32) -> Option<(u64, PathBuf)> {
-    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
-    Some((parse_stat_start_time(&stat)?, process_exe(pid)?))
+pub fn process_env(pid: u32, name: &str) -> anyhow::Result<Option<String>> {
+    let expected = ProcessIdentity::capture(pid).ok_or_else(|| anyhow::anyhow!("process {pid} is not running"))?;
+    process_env_for(&expected, name)
 }
 
 #[cfg(target_os = "linux")]
-pub fn process_env(pid: u32, name: &str) -> anyhow::Result<Option<String>> {
-    process_env_from(pid, name, |p| std::fs::read(p))
+pub fn process_env_for(expected: &ProcessIdentity, name: &str) -> anyhow::Result<Option<String>> {
+    process_env_from(expected, name, |p| std::fs::read(p))
 }
 
 #[cfg(target_os = "linux")]
 fn process_env_from<R: FnOnce(&Path) -> std::io::Result<Vec<u8>>>(
-    pid: u32,
+    expected: &ProcessIdentity,
     name: &str,
     read: R,
 ) -> anyhow::Result<Option<String>> {
     use anyhow::Context;
-    let before = process_identity(pid).ok_or_else(|| anyhow::anyhow!("process {pid} is not running"))?;
+    let pid = expected.pid;
     let path = PathBuf::from(format!("/proc/{pid}/environ"));
+    if ProcessIdentity::capture(pid).as_ref() != Some(expected) {
+        anyhow::bail!("process {pid} is no longer the same running process");
+    }
     let raw = read(&path).with_context(|| format!("could not read {}", path.display()))?;
-    if process_identity(pid).as_ref() != Some(&before) {
+    if ProcessIdentity::capture(pid).as_ref() != Some(expected) {
         anyhow::bail!("process {pid} exited while reading {}", path.display());
     }
     let prefix = format!("{name}=");
@@ -440,6 +476,11 @@ fn process_env_from<R: FnOnce(&Path) -> std::io::Result<Vec<u8>>>(
 
 #[cfg(not(target_os = "linux"))]
 pub fn process_env(_pid: u32, _name: &str) -> anyhow::Result<Option<String>> {
+    anyhow::bail!("{BIN} cannot read another process's environment on this platform")
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn process_env_for(_expected: &ProcessIdentity, _name: &str) -> anyhow::Result<Option<String>> {
     anyhow::bail!("{BIN} cannot read another process's environment on this platform")
 }
 
@@ -688,14 +729,20 @@ mod tests {
         std::io::BufReader::new(child.0.stdout.take().unwrap()).read_line(&mut ready).unwrap();
         assert_eq!(ready, "ready\n");
         let pid = child.0.id();
+        let identity = super::ProcessIdentity::capture(pid).expect("live child identity");
         assert_eq!(super::process_env(pid, "INSPAN_TEST_ENV").unwrap().as_deref(), Some("from-child"));
         assert_eq!(super::process_env(pid, "INSPAN_TEST_UNSET").unwrap(), None);
+
+        let mut reused = identity.clone();
+        reused.start_time = reused.start_time.wrapping_add(1);
+        let err = super::process_env_for(&reused, "INSPAN_TEST_ENV").unwrap_err();
+        assert!(err.to_string().contains("no longer the same"), "{err:#}");
 
         // Open /proc/<pid>/environ while live, let the child exit before reading:
         // Linux yields an empty read on the open fd, which must error rather than
         // look like an unset variable.
         let mut stdin = child.0.stdin.take();
-        let err = super::process_env_from(pid, "INSPAN_TEST_ENV", |path| {
+        let err = super::process_env_from(&identity, "INSPAN_TEST_ENV", |path| {
             let mut file = std::fs::File::open(path)?;
             drop(stdin.take());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
