@@ -946,7 +946,7 @@ impl Wf {
             ready_when: None,
             expect_pr,
         };
-        let mut out = Box::pin(self.send(me, args)).await?;
+        let (mut out, _) = Box::pin(self.send(me, args)).await?;
         if out["status"] == "superseded" {
             return Ok(out);
         }

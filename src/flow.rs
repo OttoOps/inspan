@@ -881,46 +881,6 @@ pub(crate) fn matching_github_repo(raw: &str, short: &str) -> Option<String> {
     (!owner.contains('.') && repo.eq_ignore_ascii_case(short)).then(|| format!("{owner}/{repo}"))
 }
 
-pub(crate) enum WorkerIssue {
-    None,
-    Match(String, u64),
-    Conflict,
-}
-
-pub(crate) fn worker_closed_issue(
-    l: &crate::store::Link,
-    workers: &[&crate::store::Link],
-    aliases: &HashMap<String, String>,
-) -> WorkerIssue {
-    if l.closed {
-        return WorkerIssue::None;
-    }
-    let short_num = short_label_issue(&l.label);
-    let mut found: Option<(String, u64)> = None;
-    for w in workers.iter().copied().filter(|w| w.parent == l.child && w.role == "worker" && w.opened >= l.opened) {
-        let Some(raw) = w.identity.parent_issue.as_deref().or(w.identity.issue.as_deref()) else { continue };
-        let Some(parsed) = crate::board::parse_github_issue_only(raw) else { continue };
-        let Some((owner, repo, number)) = parsed.github_parts() else { continue };
-        let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
-        if let Some((want_short, want_num)) = short_num {
-            let short_ok = repo.eq_ignore_ascii_case(want_short)
-                || canon.rsplit_once('/').is_some_and(|(_, s)| s.eq_ignore_ascii_case(want_short));
-            if number != want_num || !short_ok {
-                continue;
-            }
-        }
-        match &found {
-            None => found = Some((canon, number)),
-            Some((r, n)) if r.eq_ignore_ascii_case(&canon) && *n == number => {}
-            Some(_) => return WorkerIssue::Conflict,
-        }
-    }
-    match found {
-        Some((repo, number)) => WorkerIssue::Match(repo, number),
-        None => WorkerIssue::None,
-    }
-}
-
 fn closed_ticket_placement(l: &crate::store::Link, aliases: &HashMap<String, String>) -> Option<EndedTicket> {
     if let Some(issue) = l.identity.issue.as_deref() {
         let parsed = crate::board::parse_github_issue_only(issue)?;

@@ -7417,6 +7417,29 @@ async fn a_replacement_ticket_closed_from_the_board_clears_an_older_handoffs_sta
     assert_ne!(runs[0]["members"][0]["status"], "stalled", "{runs}");
 }
 
+fn widgets_project(repos: &[&str], origin: &str) -> H {
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"includeRepos": repos, "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    for repo in repos {
+        h.github.add_repo(repo);
+    }
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", &format!("git@github.com:{origin}.git"));
+    h
+}
+
+fn legacy_handoff(id: &str) -> inspan::store::Link {
+    let mut link = crate::wf::bare_link(id, BOARD, "widgets#1");
+    link.closed = true;
+    link.closed_at = Some(T0.into());
+    link.closed_how = Some("handoff".into());
+    link
+}
+
 fn run_by_id<'a>(runs: &'a Value, id: &str) -> &'a Value {
     runs.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("missing run {id} in {runs}"))
 }
@@ -7433,25 +7456,14 @@ fn member_by_number(run: &Value, n: u64) -> &Value {
 #[tokio::test]
 async fn a_closed_label_only_ticket_does_not_stall_another_repo_after_workspace_repointing_and_restart() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let mut h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let mut h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &["track: fork-lane"], 2);
     issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
     issue(&h, REPO, 1, &["track: acme-lane"], 1);
 
-    // Start the fork lane run while fork/widgets#1 is open so it is a tracked run member.
     let fork_started = result(&h.exec("async () => wf.flow.start({ lane: 'fork-lane', slots: 1 })").await);
     let fork_id = fork_started["run"]["id"].as_str().unwrap().to_string();
 
-    // Label-only ticket under fork/widgets hands off while fork/widgets#1 stays open.
     let mut th = inspan::fake::thread("mcp:t-fork", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
@@ -7462,12 +7474,10 @@ async fn a_closed_label_only_ticket_does_not_stall_another_repo_after_workspace_
     assert_eq!(saved.identity.issue.as_deref(), Some("fork/widgets#1"));
     assert_eq!(saved.identity.issue_node.as_deref(), Some("I_fork/widgets#1"));
 
-    // Repoint the project workspace to acme/widgets and restart the service.
     h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
     h.reopen();
     reconcile(&h).await;
 
-    // acme/widgets#1 must not be marked stalled by fork/widgets#1's closed ticket.
     let acme_started = result(&h.exec("async () => wf.flow.start({ lane: 'acme-lane' })").await);
     let acme_id = acme_started["run"]["id"].as_str().unwrap().to_string();
     let runs = result(&h.exec("async () => wf.flow.runs()").await);
@@ -7475,7 +7485,6 @@ async fn a_closed_label_only_ticket_does_not_stall_another_repo_after_workspace_
     assert_ne!(member_by_number(acme_run, 1)["status"], "stalled", "{acme_run}");
     assert_eq!(acme_run["progress"]["stalled"], 0, "{acme_run}");
 
-    // fork/widgets#1 still stalls on its own verified closed ticket until it closes.
     let fork_run = run_by_id(&runs, &fork_id);
     assert_eq!(fork_run["state"], "active", "{fork_run}");
     assert_eq!(member_by_number(fork_run, 1)["status"], "stalled", "{fork_run}");
@@ -7494,57 +7503,20 @@ async fn a_closed_label_only_ticket_does_not_stall_another_repo_after_workspace_
 async fn a_legacy_label_only_closed_link_without_placement_evidence_does_not_stall_a_run_member() {
     let fork = "fork/widgets";
     for include in [vec![fork, REPO], vec![REPO]] {
-        let cfg = Config::from_value(json!({
-            "maxTicketsTotal": 8,
-            "flow": {"includeRepos": include, "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-        }))
-        .unwrap();
-        let mut h = H::build(Vec::new(), cfg);
-        h.github.add_repo(fork);
-        h.github.add_repo(REPO);
-        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        let mut h = widgets_project(&include, REPO);
+        if !include.contains(&fork) {
+            h.github.add_repo(fork);
+        }
         issue(&h, fork, 1, &[], 1);
         issue(&h, REPO, 1, &[LANE], 2);
         issue(&h, REPO, 2, &[LANE, "priority: high"], 1);
 
-        // Start the run with both #2 (launched) and #1 (member) before the legacy closed link
-        // marks #1 skipped.
         let started = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
         let run_id = started["run"]["id"].as_str().unwrap().to_string();
 
-        // Legacy closed board link stored before verified issue recording: no identity.issue,
-        // no closed_repo, no PR, and no child workers; project currently points to acme/widgets.
-        let legacy = json!({
-            "child": "mcp:legacy",
-            "parent": BOARD,
-            "label": "widgets#1",
-            "role": "ticket",
-            "parentRole": null,
-            "params": {"down": 45, "miss": 2, "stall": 240},
-            "link": null,
-            "opened": T0,
-            "lastUp": T0,
-            "lastSeen": null,
-            "lastNudge": null,
-            "nudges": 0,
-            "escalated": false,
-            "reported": [],
-            "gate": null,
-            "gateSince": null,
-            "closed": true,
-            "closedAt": T0,
-            "closedHow": "handoff",
-            "unread": [],
-            "badRun": null,
-            "project": "p-widgets",
-        });
-        let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
-        conn.execute(
-            "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:legacy', ?1, 1, ?2)",
-            rusqlite::params![BOARD, legacy.to_string()],
-        )
-        .unwrap();
+        let mut legacy = legacy_handoff("mcp:legacy");
+        legacy.project = Some("p-widgets".into());
+        h.app.store.link_save(&legacy).unwrap();
 
         h.reopen();
         reconcile(&h).await;
@@ -7554,7 +7526,6 @@ async fn a_legacy_label_only_closed_link_without_placement_evidence_does_not_sta
         assert_eq!(member_by_number(run, 1)["status"], "skipped", "{run}");
         assert_eq!(run["progress"]["stalled"], 0, "{run}");
 
-        // Finishing the only other member must finish the run rather than leaving #1 stalled.
         h.github.close_issue(REPO, 2);
         reconcile(&h).await;
         let runs = result(&h.exec("async () => wf.flow.runs()").await);
@@ -7566,16 +7537,7 @@ async fn a_legacy_label_only_closed_link_without_placement_evidence_does_not_sta
 #[tokio::test]
 async fn a_legacy_label_only_closed_link_with_closing_time_placement_evidence_pins_to_its_own_repo() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let mut h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let mut h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &["track: fork-lane"], 2);
     issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
     issue(&h, REPO, 1, &["track: acme-lane"], 1);
@@ -7583,8 +7545,6 @@ async fn a_legacy_label_only_closed_link_with_closing_time_placement_evidence_pi
     let fork_started = result(&h.exec("async () => wf.flow.start({ lane: 'fork-lane', slots: 1 })").await);
     let fork_id = fork_started["run"]["id"].as_str().unwrap().to_string();
 
-    // GitHub is briefly unreachable when the label-only ticket hands off, so verification cannot
-    // populate identity.issue, but closing-time repo placement is recorded on the link.
     let mut th = inspan::fake::thread("mcp:t-outage", "running", T0);
     th["projectId"] = json!("p-widgets");
     h.fake.put(th);
@@ -7596,7 +7556,6 @@ async fn a_legacy_label_only_closed_link_with_closing_time_placement_evidence_pi
     assert_eq!(saved.identity.issue, None);
     assert_eq!(saved.closed_repo.as_deref(), Some("fork/widgets"));
 
-    // Repoint workspace to acme/widgets and restart; closing-time placement keeps it on fork/widgets.
     h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
     h.reopen();
     reconcile(&h).await;
@@ -7642,7 +7601,6 @@ async fn a_closed_link_records_verified_issue_node_and_pins_stall_to_that_node()
     assert_eq!(member_by_number(run, 1)["status"], "stalled", "{run}");
     assert_eq!(run["progress"]["stalled"], 1, "{run}");
 
-    // Replacing the slug with a different GitHub issue node must not inherit the old stall.
     let mut other = github_issue(1, "Different issue", &[LANE], "2026-10-02T09:00:00Z");
     other["id"] = json!("I_different_issue");
     h.github.set_issue(REPO, other);
@@ -7654,56 +7612,17 @@ async fn a_closed_link_records_verified_issue_node_and_pins_stall_to_that_node()
 
 #[tokio::test]
 async fn a_legacy_label_only_closed_link_with_only_pr_does_not_stall_an_issue() {
-    let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let mut h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let mut h = widgets_project(&["fork/widgets", REPO], REPO);
     issue(&h, REPO, 1, &["track: acme-lane"], 2);
     issue(&h, REPO, 2, &["track: acme-lane", "priority: high"], 1);
 
     let acme_started = result(&h.exec("async () => wf.flow.start({ lane: 'acme-lane', slots: 1 })").await);
     let acme_id = acme_started["run"]["id"].as_str().unwrap().to_string();
 
-    // A legacy closed link with no identity.issue and no closedRepo only carries an unlinked PR
-    // targeting acme/widgets; without closing-time placement evidence it must not stall acme/widgets#1.
-    let legacy = json!({
-        "child": "mcp:legacy-pr",
-        "parent": BOARD,
-        "label": "widgets#1",
-        "role": "ticket",
-        "parentRole": null,
-        "params": {"down": 45, "miss": 2, "stall": 240},
-        "link": null,
-        "opened": T0,
-        "lastUp": T0,
-        "lastSeen": null,
-        "lastNudge": null,
-        "nudges": 0,
-        "escalated": false,
-        "reported": [],
-        "gate": null,
-        "gateSince": null,
-        "closed": true,
-        "closedAt": T0,
-        "closedHow": "handoff",
-        "unread": [],
-        "badRun": null,
-        "project": "p-widgets",
-        "pr": {"repo": REPO, "number": 9, "head": "abc1234"},
-    });
-    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
-    conn.execute(
-        "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:legacy-pr', ?1, 1, ?2)",
-        rusqlite::params![BOARD, legacy.to_string()],
-    )
-    .unwrap();
+    let mut legacy = legacy_handoff("mcp:legacy-pr");
+    legacy.project = Some("p-widgets".into());
+    legacy.pr = Some(serde_json::from_value(json!({"repo": REPO, "number": 9, "head": "abc1234"})).unwrap());
+    h.app.store.link_save(&legacy).unwrap();
 
     h.reopen();
     reconcile(&h).await;
@@ -7737,27 +7656,16 @@ async fn a_gitlab_merge_request_does_not_record_a_github_issue_on_close() {
 #[tokio::test]
 async fn closing_a_label_only_ticket_uses_fresh_project_discovery_over_stale_cache() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let h = widgets_project(&[fork, REPO], REPO);
     issue(&h, REPO, 1, &[], 1);
     issue(&h, fork, 1, &[], 1);
 
-    // Populate known_projects cache with acme/widgets via an earlier ticket.
     let mut first = inspan::fake::thread("mcp:t-first", "running", T0);
     first["projectId"] = json!("p-widgets");
     h.fake.put(first);
     h.wf("mcp:t-first", "join", json!({"parent": BOARD, "label": "widgets#9", "role": "ticket"})).await;
     h.app.wf.board_tick().await.unwrap();
 
-    // Repoint workspace to fork/widgets without restarting, then close a new label-only ticket.
     h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
     let mut second = inspan::fake::thread("mcp:t-second", "running", T0);
     second["projectId"] = json!("p-widgets");
@@ -7769,7 +7677,6 @@ async fn closing_a_label_only_ticket_uses_fresh_project_discovery_over_stale_cac
     assert_eq!(saved.identity.issue.as_deref(), Some("fork/widgets#1"));
     assert_eq!(saved.identity.issue_node.as_deref(), Some("I_fork/widgets#1"));
 
-    // Automatic archive close must also use fresh discovery rather than the stale acme/widgets cache.
     let mut archived = inspan::fake::thread("mcp:t-archived", "idle", T0);
     archived["projectId"] = json!("p-widgets");
     h.fake.put(archived);
@@ -7785,16 +7692,7 @@ async fn closing_a_label_only_ticket_uses_fresh_project_discovery_over_stale_cac
 #[tokio::test]
 async fn a_worker_added_after_close_does_not_override_recorded_closed_repo() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &["track: fork-lane"], 2);
     issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
     issue(&h, REPO, 1, &["track: acme-lane"], 2);
@@ -7817,7 +7715,6 @@ async fn a_worker_added_after_close_does_not_override_recorded_closed_repo() {
     h.wf("mcp:t-closed", "send", json!({"kind": "handoff", "body": "handed off during outage"})).await;
     assert_eq!(h.app.store.link_get("mcp:t-closed").unwrap().unwrap().closed_repo.as_deref(), Some("fork/widgets"));
 
-    // Thread later adds a worker for acme/widgets#1 after the board ticket closed.
     h.fake.put(inspan::fake::thread("mcp:w-late", "running", T0));
     h.wf(
         "mcp:w-late",
@@ -7844,40 +7741,8 @@ async fn a_same_second_worker_after_unplaced_close_does_not_place_or_stall_the_t
         .unwrap()
         .to_string();
 
-    // Seed an unplaced legacy closed ticket at T0.
-    let legacy = json!({
-        "child": "mcp:t-legacy",
-        "parent": BOARD,
-        "label": "widgets#1",
-        "role": "ticket",
-        "parentRole": null,
-        "params": {"down": 45, "miss": 2, "stall": 240},
-        "link": null,
-        "opened": T0,
-        "lastUp": T0,
-        "lastSeen": null,
-        "lastNudge": null,
-        "nudges": 0,
-        "escalated": false,
-        "reported": [],
-        "gate": null,
-        "gateSince": null,
-        "closed": true,
-        "closedAt": T0,
-        "closedHow": "handoff",
-        "unread": [],
-        "badRun": null,
-        "project": null,
-    });
-    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
-    conn.execute(
-        "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, 1, ?3)",
-        rusqlite::params!["mcp:t-legacy", BOARD, legacy.to_string()],
-    )
-    .unwrap();
-    drop(conn);
+    h.app.store.link_save(&legacy_handoff("mcp:t-legacy")).unwrap();
 
-    // Within the same second T0, the thread adds and closes a worker for acme/widgets#1.
     h.fake.put(inspan::fake::thread("mcp:w-same-sec", "running", T0));
     h.wf(
         "mcp:w-same-sec",
@@ -7897,16 +7762,7 @@ async fn a_same_second_worker_after_unplaced_close_does_not_place_or_stall_the_t
 #[tokio::test]
 async fn a_fork_ticket_with_an_upstream_pr_leaves_conflicting_placement_unresolved() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &[], 1);
     issue(&h, REPO, 1, &[], 1);
 
@@ -7927,7 +7783,6 @@ async fn a_fork_ticket_with_an_upstream_pr_leaves_conflicting_placement_unresolv
     assert_eq!(saved.identity.issue_node, None);
     assert_eq!(saved.closed_repo, None, "conflicting workspace and PR placement must remain unresolved");
 
-    // A conflicting upstream PR stored only in LinkPr.followups must also leave placement unresolved.
     let mut th2 = inspan::fake::thread("mcp:t-fork-followup", "running", T0);
     th2["projectId"] = json!("p-widgets");
     h.fake.put(th2);
@@ -7953,16 +7808,7 @@ async fn a_fork_ticket_with_an_upstream_pr_leaves_conflicting_placement_unresolv
 #[tokio::test]
 async fn conflicting_worker_issues_leave_closing_placement_unresolved() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &[], 1);
     issue(&h, REPO, 1, &[], 1);
 
@@ -7986,25 +7832,124 @@ async fn conflicting_worker_issues_leave_closing_placement_unresolved() {
     )
     .await;
 
-    h.wf("mcp:t-conflict", "send", json!({"kind": "handoff", "body": "conflicting workers"})).await;
+    let out = h.wf("mcp:t-conflict", "send", json!({"kind": "handoff", "body": "conflicting workers"})).await;
     let saved = h.app.store.link_get("mcp:t-conflict").unwrap().unwrap();
     assert_eq!(saved.identity.issue, None, "conflicting worker issues must not fall back to workspace");
     assert_eq!(saved.identity.issue_node, None);
     assert_eq!(saved.closed_repo, None);
+    assert!(out.get("openIssue").is_none(), "{out}");
+    assert!(!h.app.wf.cards().unwrap().iter().any(|c| c.open_issue.is_some()));
+    assert!(!h.github.operations().iter().any(|op| op == "issueStatus" || op == "setIssueStatus"));
+}
+
+#[tokio::test]
+async fn a_same_second_rejoin_invalidates_an_archived_read() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    let id = "mcp:rejoined";
+    let join = json!({"parent": BOARD, "role": "ticket", "label": "widgets#1"});
+    h.fake.put(inspan::fake::thread(id, "idle", T0));
+    h.fake.update(id, json!({"projectId": "p-widgets"}));
+    h.wf(id, "join", join.clone()).await;
+    h.fake.archive(id);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+    let (tick, ()) = within("rejoin during archive verification", async {
+        tokio::join!(h.app.wf.tick(), async {
+            gate.arrived().await;
+            h.fake.update(id, json!({"archived": false, "status": "running"}));
+            h.wf(id, "join", join).await;
+            gate.release();
+        })
+    })
+    .await;
+    assert!(tick.unwrap().is_empty());
+    assert!(!h.app.store.link_get(id).unwrap().unwrap().closed);
+}
+
+#[tokio::test]
+async fn a_ticket_joining_during_an_archive_scan_gets_its_own_verification() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    issue(&h, REPO, 2, &[], 1);
+    ticket(&h, "mcp:first", "acme/widgets#1").await;
+    h.fake.archive("mcp:first");
+    let id = "mcp:late";
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+    let (tick, ()) = within("join during archive scan", async {
+        tokio::join!(h.app.wf.tick(), async {
+            gate.arrived().await;
+            ticket(&h, id, "acme/widgets#2").await;
+            h.fake.archive(id);
+            gate.release();
+        })
+    })
+    .await;
+    tick.unwrap();
+    h.app.wf.tick().await.unwrap();
+    let ln = h.app.store.link_get(id).unwrap().unwrap();
+    assert!(ln.closed);
+    assert_eq!(ln.identity.issue_node.as_deref(), Some("I_acme/widgets#2"));
+}
+
+#[tokio::test]
+async fn a_same_second_reclose_only_cards_the_new_issue() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    issue(&h, REPO, 2, &[], 1);
+    let id = "mcp:twice";
+    ticket(&h, id, "acme/widgets#1").await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueStatus").call(1).gate(&gate));
+    let (first, second) = within("two closes during one clock tick", async {
+        tokio::join!(h.wf(id, "send", json!({"kind":"handoff","body":"first"})), async {
+            gate.arrived().await;
+            h.wf(id, "join", json!({"parent":BOARD, "role":"ticket", "label":"widgets#2", "issue":"acme/widgets#2"}))
+                .await;
+            let out = h.wf(id, "send", json!({"kind":"handoff","body":"second"})).await;
+            gate.release();
+            out
+        })
+    })
+    .await;
+    assert!(first.get("openIssue").is_none(), "{first}");
+    assert_eq!(second["openIssue"]["issue"], "acme/widgets#2");
+    let cards = h.app.wf.cards().unwrap();
+    let issues: Vec<_> = cards.iter().filter_map(|c| c.open_issue.as_ref().map(|o| o.issue.as_str())).collect();
+    assert_eq!(issues, ["acme/widgets#2"]);
+}
+
+#[tokio::test]
+async fn a_live_pr_read_during_verification_invalidates_workspace_placement() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    let id = "mcp:pr-read";
+    h.fake.put(inspan::fake::thread(id, "running", T0));
+    h.fake.update(id, json!({"projectId": "p-widgets"}));
+    h.wf(id, "join", json!({"parent": BOARD, "label":"widgets#1", "role":"ticket"})).await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+    let (out, ()) = within("live PR read during close", async {
+        tokio::join!(h.wf(id, "send", json!({"kind":"closed","body":"done"})), async {
+            gate.arrived().await;
+            h.fake.update(id, json!({"pullRequests":[inspan::fake::pull_request("fork/widgets", 7, "open")]}));
+            h.app.wf.tick().await.unwrap();
+            gate.release();
+        })
+    })
+    .await;
+    let ln = h.app.store.link_get(id).unwrap().unwrap();
+    assert!(ln.closed);
+    assert_eq!(ln.identity.issue, None);
+    assert_eq!(ln.closed_repo, None);
+    assert!(out.get("openIssue").is_none());
 }
 
 #[tokio::test]
 async fn closing_a_ticket_returns_within_deadline_when_status_settlement_stalls() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork], fork);
     issue(&h, fork, 1, &[], 1);
 
     let mut th = inspan::fake::thread("mcp:t-settle-slow", "running", T0);
@@ -8028,7 +7973,6 @@ async fn closing_a_ticket_returns_within_deadline_when_status_settlement_stalls(
     assert_eq!(saved.identity.issue_node.as_deref(), Some("I_fork/widgets#1"));
 
     gate.release();
-    // Wait briefly for detached background settlement to create the open-issue card.
     for _ in 0..40 {
         if h.app.wf.cards().unwrap().iter().any(|c| c.open_issue.is_some()) {
             break;
@@ -8069,7 +8013,6 @@ async fn an_unpinned_board_close_at_another_slug_does_not_clear_a_moved_nodes_st
         .to_string();
     let launched_before = h.fake.launched().len();
 
-    // Ticket A hands off on I_moved_A at acme/widgets#1.
     h.fake.put(inspan::fake::thread("mcp:t-a", "running", T0));
     h.wf(
         "mcp:t-a",
@@ -8080,7 +8023,6 @@ async fn an_unpinned_board_close_at_another_slug_does_not_clear_a_moved_nodes_st
     h.wf("mcp:t-a", "send", json!({"kind": "handoff", "body": "handed off A"})).await;
     reconcile(&h).await;
 
-    // Ticket B closes from the board at acme/tools#1 without a recorded node (GitHub down).
     h.fake.put(inspan::fake::thread("mcp:t-b", "idle", T0));
     h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("transient")));
     h.wf("mcp:t-b", "join", json!({"parent": BOARD, "label": "tools#1", "role": "ticket", "issue": "acme/tools#1"}))
@@ -8089,8 +8031,6 @@ async fn an_unpinned_board_close_at_another_slug_does_not_clear_a_moved_nodes_st
     h.app.wf.close_ticket("mcp:t-b", false).await.unwrap();
     assert_eq!(h.app.store.link_get("mcp:t-b").unwrap().unwrap().identity.issue_node, None);
 
-    // Later, Issue A moves into acme/tools#1 (keeping node I_moved_A), a new Issue C occupies
-    // acme/widgets#1, and #2 closes to free the slot.
     let mut moved_a = github_issue(1, "Issue A", &[LANE, FLOW], "2026-10-01T09:00:00Z");
     moved_a["id"] = json!("I_moved_A");
     h.github.set_issue(TOOLS, moved_a);
@@ -8133,8 +8073,6 @@ async fn a_node_pinned_close_does_not_skip_a_new_issue_at_its_old_slug() {
         json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}),
     )
     .await;
-    // Hand off A (recording I_moved_A) before any flow reconcile runs, then replace acme/widgets#1
-    // with a brand-new Issue B (I_new_B) while I_moved_A is outside covered repos.
     h.wf("mcp:t-a", "send", json!({"kind": "handoff", "body": "handed off A"})).await;
     assert_eq!(h.app.store.link_get("mcp:t-a").unwrap().unwrap().identity.issue_node.as_deref(), Some("I_moved_A"));
 
@@ -8153,16 +8091,7 @@ async fn a_node_pinned_close_does_not_skip_a_new_issue_at_its_old_slug() {
 #[tokio::test]
 async fn a_conflicting_pr_added_during_close_verification_drops_inferred_identity() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.github.add_repo(REPO);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork, REPO], fork);
     issue(&h, fork, 1, &[], 1);
     issue(&h, REPO, 1, &[], 1);
 
@@ -8219,8 +8148,6 @@ async fn a_moved_pinned_close_does_not_suppress_an_unpinned_stall_at_its_old_slu
     issue_a["id"] = json!("I_moved_A");
     h.github.set_issue(REPO, issue_a);
 
-    // Ticket A was launched while I_moved_A lived at acme/widgets#1 (recording I_moved_A) and
-    // remains open across the move.
     h.fake.put(inspan::fake::thread("mcp:t-a", "idle", T0));
     h.wf(
         "mcp:t-a",
@@ -8232,7 +8159,6 @@ async fn a_moved_pinned_close_does_not_suppress_an_unpinned_stall_at_its_old_slu
     ln_a.identity.issue_node = Some("I_moved_A".into());
     h.app.store.link_save(&ln_a).unwrap();
 
-    // Issue A moves to acme/tools#1; new Issue B takes acme/widgets#1.
     let mut moved_a = github_issue(1, "Issue A", &[LANE, FLOW], "2026-10-01T08:00:00Z");
     moved_a["id"] = json!("I_moved_A");
     h.github.set_issue(TOOLS, moved_a);
@@ -8246,7 +8172,6 @@ async fn a_moved_pinned_close_does_not_suppress_an_unpinned_stall_at_its_old_slu
         .unwrap()
         .to_string();
 
-    // Ticket B hands off on acme/widgets#1 during a GitHub outage -> unpinned closed_repo.
     let mut th_b = inspan::fake::thread("mcp:t-b", "running", T0);
     th_b["projectId"] = json!("p-widgets");
     h.fake.put(th_b);
@@ -8255,7 +8180,6 @@ async fn a_moved_pinned_close_does_not_suppress_an_unpinned_stall_at_its_old_slu
     h.wf("mcp:t-b", "send", json!({"kind": "handoff", "body": "handed off B during outage"})).await;
     assert_eq!(h.app.store.link_get("mcp:t-b").unwrap().unwrap().closed_repo.as_deref(), Some(REPO));
 
-    // Later, Ticket A (still carrying I_moved_A with historical slug acme/widgets#1) closes from the board.
     h.clock.advance_minutes(1);
     h.app.wf.close_ticket("mcp:t-a", false).await.unwrap();
 
@@ -8282,7 +8206,6 @@ async fn an_archived_replacement_ticket_verifies_its_node_and_clears_a_pinned_st
     let runs = result(&h.exec("async () => wf.flow.runs()").await);
     assert_eq!(runs[0]["members"][0]["status"], "stalled", "{runs}");
 
-    // Replacement ticket joins while issueNode fails (node = None), then gets archived once GitHub recovers.
     h.fake.put(inspan::fake::thread("mcp:t-arch", "idle", T0));
     h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("transient")));
     h.wf(
@@ -8307,15 +8230,7 @@ async fn an_archived_replacement_ticket_verifies_its_node_and_clears_a_pinned_st
 #[tokio::test]
 async fn rejoining_a_ticket_while_detached_settlement_runs_does_not_publish_open_issue_card() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork], fork);
     issue(&h, fork, 1, &[], 1);
 
     let mut th = inspan::fake::thread("mcp:t-rejoin", "running", T0);
@@ -8334,7 +8249,6 @@ async fn rejoining_a_ticket_while_detached_settlement_runs_does_not_publish_open
         .await;
     assert!(!out.is_error, "{out:?}");
 
-    // Thread rejoins before the detached settlement finishes its status read.
     h.clock.advance_minutes(1);
     h.wf("mcp:t-rejoin", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
     gate.release();
@@ -8349,15 +8263,7 @@ async fn rejoining_a_ticket_while_detached_settlement_runs_does_not_publish_open
 #[tokio::test]
 async fn closing_a_ticket_returns_within_deadline_when_flow_read_stalls() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork], fork);
     issue(&h, fork, 1, &[], 1);
 
     let mut th = inspan::fake::thread("mcp:t-flow-slow", "running", T0);
@@ -8385,15 +8291,7 @@ async fn closing_a_ticket_returns_within_deadline_when_flow_read_stalls() {
 #[tokio::test]
 async fn closing_a_ticket_bounds_github_verification_within_the_call_deadline() {
     let fork = "fork/widgets";
-    let cfg = Config::from_value(json!({
-        "maxTicketsTotal": 8,
-        "flow": {"includeRepos": [fork], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
-    }))
-    .unwrap();
-    let h = H::build(Vec::new(), cfg);
-    h.github.add_repo(fork);
-    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
-    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    let h = widgets_project(&[fork], fork);
     issue(&h, fork, 1, &[], 1);
 
     let mut th = inspan::fake::thread("mcp:t-slow", "running", T0);
@@ -8444,7 +8342,6 @@ async fn a_later_close_on_a_reused_slug_for_another_node_preserves_the_moved_nod
         .to_string();
     let launched_before = h.fake.launched().len();
 
-    // Ticket 1 hands off on I_moved_A while open.
     h.fake.put(inspan::fake::thread("mcp:t-a", "running", T0));
     h.wf(
         "mcp:t-a",
@@ -8454,12 +8351,8 @@ async fn a_later_close_on_a_reused_slug_for_another_node_preserves_the_moved_nod
     .await;
     h.wf("mcp:t-a", "send", json!({"kind": "handoff", "body": "handed off A"})).await;
     assert_eq!(h.app.store.link_get("mcp:t-a").unwrap().unwrap().identity.issue_node.as_deref(), Some("I_moved_A"));
-    // Reconcile while I_moved_A is still at acme/widgets#1 so mcp:t-a is marked HELD at the old slug
-    // and the moved issue later enters view.queue at acme/tools#99.
     reconcile(&h).await;
 
-    // Issue A's repository moves to acme/tools#1 keeping node I_moved_A and its labels (including
-    // FLOW), while a new Issue B takes the reused slug acme/widgets#1.
     let mut moved_to_tools = github_issue(1, "Moved issue", &[LANE, FLOW], "2026-10-01T09:00:00Z");
     moved_to_tools["id"] = json!("I_moved_A");
     h.github.set_issue(TOOLS, moved_to_tools);
@@ -8467,7 +8360,6 @@ async fn a_later_close_on_a_reused_slug_for_another_node_preserves_the_moved_nod
     replacement["id"] = json!("I_new_B");
     h.github.set_issue(REPO, replacement);
 
-    // Ticket 2 closes from the board on the reused slug acme/widgets#1 without a recorded node.
     h.fake.put(inspan::fake::thread("mcp:t-b", "idle", T0));
     h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("transient")));
     h.wf(
@@ -8479,7 +8371,6 @@ async fn a_later_close_on_a_reused_slug_for_another_node_preserves_the_moved_nod
     assert_eq!(h.app.store.link_get("mcp:t-b").unwrap().unwrap().identity.issue_node, None);
     h.app.wf.close_ticket("mcp:t-b", false).await.unwrap();
 
-    // Free up the run's slot by closing #2 so the moved issue would be launched if it were not stalled.
     h.github.close_issue(REPO, 2);
     reconcile(&h).await;
     let runs = result(&h.exec("async () => wf.flow.runs()").await);

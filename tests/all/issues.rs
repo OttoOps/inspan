@@ -1412,6 +1412,55 @@ async fn ticket_sends(h: &H, kind: &str) -> Value {
 }
 
 #[tokio::test]
+async fn conflicting_workers_cannot_move_either_closed_issues_status() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "role": "ticket", "label": "widgets#41"})).await;
+    for (worker, repo) in [("mcp:first", "fork/widgets"), ("mcp:second", "acme/widgets")] {
+        h.github.set_planning_statuses(repo, STATUSES);
+        h.github.set_issue(repo, github_issue(41, "Fix the grader", &[], T0));
+        h.github.close_issue(repo, 41);
+        h.fake.put(inspan::fake::thread(worker, "running", T0));
+        h.wf(
+            worker,
+            "join",
+            json!({"parent": TICKET, "role": "worker", "label": worker, "issue": format!("{repo}#41")}),
+        )
+        .await;
+    }
+
+    let out = ticket_sends(&h, "closed").await;
+    assert_eq!(out["closed"], true);
+    assert!(out.get("issueStatus").is_none(), "{out}");
+    assert!(!h.github.operations().iter().any(|op| op == "setIssueStatus"));
+    assert_eq!(h.github.issue_status("fork/widgets", 41), None);
+    assert_eq!(h.github.issue_status("acme/widgets", 41), None);
+}
+
+#[tokio::test]
+async fn agreeing_workers_still_settle_their_parent_when_node_lookup_fails() {
+    let h = H::new();
+    h.github.set_planning_statuses("acme/widgets", STATUSES);
+    h.github.set_issue("acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    h.github.close_issue("acme/widgets", 41);
+    h.wf(TICKET, "join", json!({"parent": BOARD, "role": "ticket", "label": "widgets#41"})).await;
+    for n in [42, 43] {
+        let worker = format!("mcp:part-{n}");
+        h.fake.put(inspan::fake::thread(&worker, "running", T0));
+        h.wf(
+            &worker,
+            "join",
+            json!({"parent": TICKET, "role": "worker", "label": worker,
+            "issue": format!("acme/widgets#{n}"), "parentIssue": "acme/widgets#41"}),
+        )
+        .await;
+    }
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("transient")));
+    let out = ticket_sends(&h, "handoff").await;
+    assert_eq!(out["issueStatus"]["status"], "Done", "{out}");
+    assert_eq!(h.github.issue_status("acme/widgets", 41).as_deref(), Some("Done"));
+}
+
+#[tokio::test]
 async fn a_ticket_that_closes_its_issue_lands_it_on_done() {
     let h = H::new();
     h.github.set_planning_statuses("Acme/widgets", STATUSES);
