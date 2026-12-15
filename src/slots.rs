@@ -3561,14 +3561,30 @@ impl Resolved {
     }
 
     pub fn role_specs(&self, only: Option<&Value>) -> Vec<Option<Map<String, Value>>> {
-        let mut out = self.checked_specs();
-        for value in self.role_values(only) {
-            let specs = match &value {
+        self.role_checked_specs(only).into_iter().map(|(s, _)| s).collect()
+    }
+
+    pub fn role_checked_specs(&self, only: Option<&Value>) -> Vec<(Option<Map<String, Value>>, bool)> {
+        let mut out: Vec<(Option<Map<String, Value>>, bool)> =
+            self.checked_specs().into_iter().map(|s| (s, false)).collect();
+        let roles: Vec<&Value> = match only {
+            Some(r) => vec![r],
+            None => self.roles.iter().collect(),
+        };
+        for r in roles {
+            let Some(plan) = self.role_plan(r) else { continue };
+            let driver_only = plan.source == BUILTIN_TIER_SOURCE;
+            let specs = match &plan.value {
                 Value::Array(chain) => chain.iter().collect(),
                 other => vec![other],
             };
             out.extend(
-                specs.into_iter().filter_map(Value::as_object).filter(|s| s.contains_key("model")).cloned().map(Some),
+                specs
+                    .into_iter()
+                    .filter_map(Value::as_object)
+                    .filter(|s| s.contains_key("model"))
+                    .cloned()
+                    .map(|s| (Some(s), driver_only)),
             );
         }
         out
@@ -3924,31 +3940,62 @@ impl Caps {
     }
 }
 
-pub fn provider_disabled(p: &Value) -> bool {
-    p["constraints"].as_array().is_some_and(|c| {
-        c.iter().any(|x| {
+pub fn provider_disabled_constraints(p: &Value) -> Vec<String> {
+    p["constraints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
             let s = match x {
-                Value::String(s) => s.clone(),
+                Value::String(s) => s.trim().to_string(),
                 other => other.to_string(),
             };
-            s.to_lowercase().contains("disabled")
+            s.to_lowercase().contains("disabled").then_some(s)
         })
-    })
+        .collect()
 }
 
-pub fn model_offers(caps: &Value, model: &str, provider: Option<&str>) -> Vec<(String, Value)> {
+pub fn provider_disabled(p: &Value) -> bool {
+    !provider_disabled_constraints(p).is_empty()
+}
+
+pub fn provider_by_id<'a>(caps: &'a Value, id: &str) -> Option<&'a Value> {
+    caps["providers"].as_array()?.iter().find(|p| p["providerInstanceId"].as_str() == Some(id))
+}
+
+pub fn disabled_named_instance(caps: &Value, provider: Option<&str>) -> Option<String> {
+    let id = provider.filter(|s| !s.is_empty())?;
+    let p = provider_by_id(caps, id)?;
+    let disabled = provider_disabled_constraints(p);
+    (!disabled.is_empty()).then(|| format!("provider instance {id} is disabled ({})", disabled.join("; ")))
+}
+
+pub fn matching_providers<'a>(caps: &'a Value, provider: Option<&str>) -> Vec<&'a Value> {
+    let all = caps["providers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match provider.filter(|s| !s.is_empty()) {
+        None => all.iter().collect(),
+        Some(want) => match provider_by_id(caps, want) {
+            Some(exact) => vec![exact],
+            None => all.iter().filter(|p| p["driverKind"].as_str() == Some(want)).collect(),
+        },
+    }
+}
+
+pub fn driver_providers<'a>(caps: &'a Value, driver: Option<&str>) -> Vec<&'a Value> {
+    let all = caps["providers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match driver.filter(|s| !s.is_empty()) {
+        None => all.iter().collect(),
+        Some(want) => all.iter().filter(|p| p["driverKind"].as_str() == Some(want)).collect(),
+    }
+}
+
+fn offers_in(providers: Vec<&Value>, model: &str) -> Vec<(String, Value)> {
     let mut offers: Vec<(String, Value)> = Vec::new();
-    for p in caps["providers"].as_array().into_iter().flatten() {
+    for p in providers {
         if provider_disabled(p) {
             continue;
         }
         let pid = p["providerInstanceId"].as_str().unwrap_or_default().to_string();
-        if let Some(want) = provider
-            && want != pid
-            && p["driverKind"].as_str() != Some(want)
-        {
-            continue;
-        }
         for m in p["models"].as_array().into_iter().flatten() {
             if m["id"].as_str() == Some(model) {
                 match offers.iter_mut().find(|(k, _)| *k == pid) {
@@ -3961,6 +4008,14 @@ pub fn model_offers(caps: &Value, model: &str, provider: Option<&str>) -> Vec<(S
     offers
 }
 
+pub fn model_offers(caps: &Value, model: &str, provider: Option<&str>) -> Vec<(String, Value)> {
+    offers_in(matching_providers(caps, provider), model)
+}
+
+pub fn model_offers_for_driver(caps: &Value, model: &str, driver: Option<&str>) -> Vec<(String, Value)> {
+    offers_in(driver_providers(caps, driver), model)
+}
+
 pub fn merge_caps(base: &mut Value, extra: &Value) {
     let Some(extra_providers) = extra["providers"].as_array() else { return };
     if !base["providers"].is_array() {
@@ -3971,6 +4026,9 @@ pub fn merge_caps(base: &mut Value, extra: &Value) {
         let Some(pid) = ep["providerInstanceId"].as_str() else { continue };
         match base_providers.iter_mut().find(|bp| bp["providerInstanceId"].as_str() == Some(pid)) {
             Some(bp) => {
+                if let Some(ec) = ep.get("constraints").and_then(Value::as_array) {
+                    bp["constraints"] = Value::Array(ec.clone());
+                }
                 let extra_models = ep["models"].as_array().into_iter().flatten();
                 if !bp["models"].is_array() {
                     bp["models"] = json!([]);
@@ -4016,12 +4074,16 @@ fn effort_values(entry: &Value) -> Option<Vec<String>> {
     effort_option(entry).map(|(vals, _)| vals)
 }
 
-pub fn check_model(spec: &Map<String, Value>, caps: &Value) -> Option<String> {
+fn check_model_with(spec: &Map<String, Value>, caps: &Value, driver_only: bool) -> Option<String> {
     let model = spec.get("model").and_then(Value::as_str).unwrap_or_default();
     let provider = spec.get("provider").and_then(Value::as_str);
-    let offers = model_offers(caps, model, provider);
+    let offers =
+        if driver_only { model_offers_for_driver(caps, model, provider) } else { model_offers(caps, model, provider) };
     let on = provider.map_or(String::new(), |p| format!(" on {p}"));
     if offers.is_empty() {
+        if !driver_only && let Some(why) = disabled_named_instance(caps, provider) {
+            return Some(why);
+        }
         return Some(format!("T3 offers no enabled provider with model {model}{on}"));
     }
     if let Some(effort) = spec.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) {
@@ -4037,6 +4099,14 @@ pub fn check_model(spec: &Map<String, Value>, caps: &Value) -> Option<String> {
     None
 }
 
+pub fn check_model(spec: &Map<String, Value>, caps: &Value) -> Option<String> {
+    check_model_with(spec, caps, false)
+}
+
+pub fn check_model_for_driver(spec: &Map<String, Value>, caps: &Value) -> Option<String> {
+    check_model_with(spec, caps, true)
+}
+
 pub fn default_model_spec() -> Map<String, Value> {
     [
         ("provider".to_string(), json!(DEFAULT_PROVIDER)),
@@ -4048,7 +4118,7 @@ pub fn default_model_spec() -> Map<String, Value> {
 }
 
 pub fn check_default_model(caps: &Value) -> Option<String> {
-    let offers = model_offers(caps, DEFAULT_MODEL, Some(DEFAULT_PROVIDER));
+    let offers = model_offers_for_driver(caps, DEFAULT_MODEL, Some(DEFAULT_PROVIDER));
     if offers.is_empty() {
         return Some(format!("T3 offers no enabled provider with model {DEFAULT_MODEL} on {DEFAULT_PROVIDER}"));
     }
@@ -4084,6 +4154,10 @@ pub fn model_searches(specs: &[Option<Map<String, Value>>]) -> Vec<String> {
 
 pub fn model_needs_search(spec: &Map<String, Value>, caps: &Value) -> bool {
     check_model(spec, caps).is_some()
+}
+
+pub fn model_needs_search_for_driver(spec: &Map<String, Value>, caps: &Value) -> bool {
+    check_model_for_driver(spec, caps).is_some()
 }
 
 pub fn default_model_needs_search(caps: &Value) -> bool {
@@ -4596,7 +4670,7 @@ pub fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
         match caps.get() {
             None => out["note"] = Value::String(format!("{}, so Claude is unconfirmed", caps.why())),
             Some(c) => {
-                if model_offers(c, DEFAULT_MODEL, Some(DEFAULT_PROVIDER)).is_empty() {
+                if model_offers_for_driver(c, DEFAULT_MODEL, Some(DEFAULT_PROVIDER)).is_empty() {
                     out["note"] = json!("T3 offers no Claude");
                 } else {
                     match check_default_model(c) {
@@ -4620,7 +4694,9 @@ pub fn model_entry(m: &ModelSlot, caps: &Caps) -> Value {
     match caps.get() {
         None => out["note"] = json!(format!("unverified: {}", caps.why())),
         Some(c) => {
-            if let Some(p) = check_model(spec, c) {
+            let problem =
+                if m.source == BUILTIN_TIER_SOURCE { check_model_for_driver(spec, c) } else { check_model(spec, c) };
+            if let Some(p) = problem {
                 out["problem"] = json!(p);
             }
         }

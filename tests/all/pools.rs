@@ -2329,3 +2329,95 @@ async fn a_subagent_stopped_on_a_usage_limit_benches_its_member_but_is_never_off
     mark(&h).await;
     assert!(move_cards(&h).is_empty(), "a subagent thread is never offered a move");
 }
+
+#[tokio::test]
+async fn wf_pick_merges_unfiltered_caps_when_search_caps_out_and_never_substitutes_a_sibling() {
+    let crowded = ["gpt-6-1", "gpt-6-2", "gpt-6-3", "gpt-6-4", "gpt-6-5", "gpt-6-6", "gpt-6-7", "gpt-6-8", "gpt-6"];
+    let cfg = Config::from_value(json!({"pools": {
+        "sol": {"driver": "codex", "model": "gpt-6", "members": [{"instanceId": "codex"}]}
+    }}))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_providers(vec![provider("codex", "codex", &crowded), provider("codex-b", "codex", &["gpt-6"])]);
+
+    // When search caps at 8 results and drops "gpt-6" while unfiltered capabilities list it, wf.pick still picks "codex".
+    h.fake.set_search_limit(8);
+    h.fake.set_short_list(0);
+    let r = result(&h.exec("async () => wf.pick({ pool: 'sol' })").await);
+    assert_eq!(r["instanceId"], "codex", "{r}");
+
+    // When "gpt-6" is missing from both unfiltered and search caps on "codex", sibling "codex-b" is never substituted.
+    h.fake.set_short_list(1);
+    let out = h.exec("async () => wf.pick({ pool: 'sol' })").await;
+    let e = err_text(&out);
+    assert!(e.contains("codex does not list model gpt-6"), "{e}");
+    assert!(!e.contains("codex-b"), "{e}");
+}
+
+#[tokio::test]
+async fn wf_pick_reports_disabled_constraints_and_applies_newer_constraints_from_unfiltered_fallback() {
+    let mut off = disabled_provider("codex-off", "codex");
+    off["constraints"] = json!(["Provider instance is disabled by policy."]);
+    let cfg = Config::from_value(json!({"pools": {
+        "pair": {"driver": "codex", "model": "gpt-6", "strategy": "priority", "members": [
+            {"instanceId": "codex-off"}, {"instanceId": "codex-a"}
+        ]},
+        "only-off": {"driver": "codex", "model": "gpt-6", "members": [{"instanceId": "codex-off"}]},
+        "mixed": {"mixed": true, "strategy": "priority", "members": [
+            {"instanceId": "codex-a", "model": "gpt-6-a"},
+            {"instanceId": "codex-b", "model": "gpt-6-b"}
+        ]}
+    }}))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.fake.set_providers(vec![off, provider("codex-a", "codex", &["gpt-6"])]);
+
+    // Skipped disabled member includes its T3 constraint and routing still classifies it as disabled.
+    let picked = result(&h.exec("async () => wf.pick({ pool: 'pair' })").await);
+    assert_eq!(picked["instanceId"], "codex-a", "{picked}");
+    let skip_reason = picked["skipped"][0]["reason"].as_str().unwrap_or_default();
+    assert!(skip_reason.contains("Provider instance is disabled by policy."), "{picked}");
+    assert_eq!(inspan::routing::skip_kind(skip_reason), "disabled");
+
+    // Refusal when only disabled member is present includes its T3 constraint.
+    let refused = h.exec("async () => wf.pick({ pool: 'only-off' })").await;
+    let e = err_text(&refused);
+    assert!(e.contains("codex-off disabled") && e.contains("Provider instance is disabled by policy."), "{e}");
+
+    // When unfiltered fallback observes a member transitioned to disabled, wf.pick applies the newer constraint.
+    let crowded_b = [
+        "gpt-6-b-1",
+        "gpt-6-b-2",
+        "gpt-6-b-3",
+        "gpt-6-b-4",
+        "gpt-6-b-5",
+        "gpt-6-b-6",
+        "gpt-6-b-7",
+        "gpt-6-b-8",
+        "gpt-6-b",
+    ];
+    h.fake.set_providers(vec![provider("codex-a", "codex", &["gpt-6-a"]), provider("codex-b", "codex", &crowded_b)]);
+    h.fake.set_search_limit(8);
+    h.fake.set_short_list(0);
+    let gate = Gate::new();
+    // Call 1 = search("gpt-6-a"), call 2 = search("gpt-6-b"), call 3 = unfiltered fallback capabilities(None).
+    h.fake.fault(Rule::on("orchestrator_capabilities").call(3).gate(&gate));
+    let fut = h.exec("async () => wf.pick({ pool: 'mixed' })");
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("expected unfiltered fallback call to pause at gate"),
+        _ = gate.arrived() => {}
+    }
+    let mut a_off = disabled_provider("codex-a", "codex");
+    a_off["constraints"] = json!(["Provider instance is disabled during fallback."]);
+    h.fake.set_providers(vec![a_off, provider("codex-b", "codex", &crowded_b)]);
+    gate.release();
+    let r = result(&fut.await);
+    assert_eq!(r["instanceId"], "codex-b", "{r}");
+    assert!(
+        r["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|w| w.contains("Provider instance is disabled during fallback.")),
+        "{r}"
+    );
+}

@@ -35,15 +35,15 @@ struct PanelArgs {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Entry {
     Pool(String),
-    Model(Map<String, Value>),
+    Model { spec: Map<String, Value>, driver_only: bool },
 }
 
 impl Entry {
     fn source(&self) -> String {
         match self {
             Entry::Pool(name) => format!("pool {name}"),
-            Entry::Model(spec) => {
-                let on = spec.get("provider").and_then(Value::as_str).map(|p| format!(" on {p}")).unwrap_or_default();
+            Entry::Model { spec, .. } => {
+                let on = spec_str(spec, "provider").map(|p| format!(" on {p}")).unwrap_or_default();
                 format!("model {}{on}", spec_str(spec, "model").unwrap_or_default())
             }
         }
@@ -69,10 +69,14 @@ fn entry_of(at: &str, v: &Value) -> Result<Entry> {
             if spec_str(o, "model").is_none() {
                 bail!("{at}: a model spec needs model, a non-empty string");
             }
-            if let Some(k) = o.keys().find(|k| spec_str(o, k).is_none()) {
-                bail!("{at}.{k}: must be a non-empty string");
+            let mut normalized = Map::with_capacity(o.len());
+            for (k, _) in o {
+                let Some(val) = spec_str(o, k) else {
+                    bail!("{at}.{k}: must be a non-empty string");
+                };
+                normalized.insert(k.clone(), json!(val));
             }
-            Ok(Entry::Model(o.clone()))
+            Ok(Entry::Model { spec: normalized, driver_only: false })
         }
         _ => bail!("{at}: must be a pool name, a model spec {{ model, effort?, provider? }} or {{ pool }}"),
     }
@@ -144,19 +148,15 @@ struct Candidate {
     family: Option<String>,
 }
 
-fn model_pool(spec: &Map<String, Value>, caps: &Value) -> PoolConfig {
+fn model_pool(spec: &Map<String, Value>, caps: &Value, driver_only: bool) -> PoolConfig {
     let model = spec_str(spec, "model").unwrap_or_default();
     let effort = spec_str(spec, "effort").map(String::from);
     let provider = spec_str(spec, "provider");
-    let mut ids: Vec<String> = caps["providers"]
-        .as_array()
+    let matched =
+        if driver_only { slots::driver_providers(caps, provider) } else { slots::matching_providers(caps, provider) };
+    let mut ids: Vec<String> = matched
         .into_iter()
-        .flatten()
-        .filter(|p| {
-            let id = p["providerInstanceId"].as_str();
-            provider.is_none_or(|want| id == Some(want) || p["driverKind"].as_str() == Some(want))
-                && p["models"].as_array().into_iter().flatten().any(|m| m["id"].as_str() == Some(model))
-        })
+        .filter(|p| p["models"].as_array().into_iter().flatten().any(|m| m["id"].as_str() == Some(model)))
         .filter_map(|p| p["providerInstanceId"].as_str().map(String::from))
         .collect();
     ids.dedup();
@@ -260,7 +260,7 @@ impl Wf {
                         continue;
                     }
                 },
-                Entry::Model(spec) => {
+                Entry::Model { spec, driver_only } => {
                     let model = spec_str(spec, "model").unwrap_or_default();
                     if let Some(why) = avoided_reason(model_family(model), &avoid) {
                         skips.push(skip(Some(model), why));
@@ -273,13 +273,27 @@ impl Wf {
                             continue;
                         }
                     };
-                    if let Ok(found) = self.harness().capabilities(Some(model)).await {
-                        slots::merge_caps(&mut caps, &to_json(&found));
+                    let provider = spec_str(spec, "provider");
+                    if !*driver_only && let Some(why) = slots::disabled_named_instance(&caps, provider) {
+                        skips.push(skip(Some(model), why));
+                        continue;
                     }
-                    let pool = model_pool(spec, &caps);
+                    if let Ok(found) = self.harness().capabilities(Some(model)).await {
+                        let found = to_json(&found);
+                        if !*driver_only && let Some(why) = slots::disabled_named_instance(&found, provider) {
+                            skips.push(skip(Some(model), why));
+                            continue;
+                        }
+                        slots::merge_caps(&mut caps, &found);
+                    }
+                    let pool = model_pool(spec, &caps, *driver_only);
                     if pool.members.is_empty() {
-                        let why = slots::check_model(spec, &caps)
-                            .unwrap_or_else(|| format!("T3 lists no instance with model {model}"));
+                        let why = if *driver_only {
+                            slots::check_model_for_driver(spec, &caps)
+                        } else {
+                            slots::check_model(spec, &caps)
+                        }
+                        .unwrap_or_else(|| format!("T3 lists no instance with model {model}"));
                         skips.push(skip(Some(model), why));
                         continue;
                     }
@@ -516,7 +530,7 @@ impl Wf {
             _ if role == slots::REVIEWER_ROLE => {
                 bail!("models.{role} is not set ({source}), so role {role} names no model; pass spec")
             }
-            _ => vec![Entry::Model(slots::default_model_spec())],
+            _ => vec![Entry::Model { spec: slots::default_model_spec(), driver_only: true }],
         };
         Ok((entries, from, warnings))
     }

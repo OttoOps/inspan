@@ -339,7 +339,7 @@ enum State {
     Ready,
     Limited(String),
     NoUsage,
-    Disabled,
+    Disabled(String),
     Constrained(String),
     MissingModel,
     MissingEffort,
@@ -350,7 +350,7 @@ impl State {
         match self {
             State::Ready => "ready",
             State::Limited(_) | State::NoUsage => "limited",
-            State::Disabled => "disabled",
+            State::Disabled(_) => "disabled",
             State::Constrained(_) => "constrained",
             State::MissingModel => "missing-model",
             State::MissingEffort => "missing-effort",
@@ -362,7 +362,7 @@ impl State {
             State::Ready => None,
             State::Limited(until) => Some(format!("limited until {}", local_clock(until))),
             State::NoUsage => Some("has no usage left".into()),
-            State::Disabled => Some("disabled".into()),
+            State::Disabled(_) => Some("disabled".into()),
             State::Constrained(c) => Some(format!("constrained: {c}")),
             State::MissingModel => Some(format!("does not list model {}", pool.model_of(m))),
             State::MissingEffort => Some(format!(
@@ -370,6 +370,13 @@ impl State {
                 pool.effort_of(m).unwrap_or_default(),
                 pool.model_of(m)
             )),
+        }
+    }
+
+    fn pick_why(&self, pool: &PoolConfig, m: &PoolMember) -> Option<String> {
+        match self {
+            State::Disabled(c) if !c.is_empty() => Some(format!("disabled ({c})")),
+            _ => self.why(pool, m),
         }
     }
 }
@@ -383,10 +390,11 @@ fn active_limit<'a>(limits: &'a BTreeMap<String, Limit>, id: &str, now: Timestam
 }
 
 fn member_state(pool: &PoolConfig, m: &PoolMember, p: &Value, limit: Option<&Limit>, usage: Option<&Usage>) -> State {
-    let constraints: Vec<&str> = p["constraints"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if constraints.iter().any(|c| c.to_ascii_lowercase().contains("disabled")) {
-        return State::Disabled;
+    let disabled = crate::slots::provider_disabled_constraints(p);
+    if !disabled.is_empty() {
+        return State::Disabled(disabled.join("; "));
     }
+    let constraints: Vec<&str> = p["constraints"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !constraints.is_empty() {
         return State::Constrained(constraints.join("; "));
     }
@@ -409,7 +417,7 @@ fn member_state(pool: &PoolConfig, m: &PoolMember, p: &Value, limit: Option<&Lim
 pub(crate) fn member_unready(pool: &PoolConfig, m: &PoolMember, p: &Value) -> Option<(String, bool)> {
     let state = member_state(pool, m, p, None, None);
     let missing_model = state == State::MissingModel;
-    state.why(pool, m).map(|why| (why, missing_model))
+    state.pick_why(pool, m).map(|why| (why, missing_model))
 }
 
 fn effort_options(model: &str, effort: Option<&str>, p: &Value) -> Option<Value> {
@@ -525,7 +533,7 @@ fn choose_with(inp: &Inputs, avoid_families: &[String], avoid_drivers: &[String]
         let p = provider(caps, &m.instance_id).expect("checked members");
         let left = usage.get(&m.instance_id);
         let state = member_state(pool, m, p, active_limit(limits, &m.instance_id, now), left);
-        if let Some(why) = state.why(pool, m) {
+        if let Some(why) = state.pick_why(pool, m) {
             skipped.push(Skipped { instance_id: m.instance_id.clone(), reason: why });
             continue;
         }
@@ -664,15 +672,21 @@ struct Ask<'a> {
     needs: &'a [String],
 }
 
+#[derive(Default)]
+struct CapsMemo {
+    next: u64,
+    entries: BTreeMap<Option<String>, (u64, std::result::Result<Value, String>)>,
+}
+
 tokio::task_local! {
-    static CAPS_MEMO: RefCell<BTreeMap<Option<String>, std::result::Result<Value, String>>>;
+    static CAPS_MEMO: RefCell<CapsMemo>;
 }
 
 pub(crate) async fn with_caps_memo<F: Future>(read: F) -> F::Output {
     if CAPS_MEMO.try_with(|_| ()).is_ok() {
         return read.await;
     }
-    CAPS_MEMO.scope(RefCell::new(BTreeMap::new()), read).await
+    CAPS_MEMO.scope(RefCell::new(CapsMemo::default()), read).await
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -936,44 +950,81 @@ impl Wf {
     }
 
     pub(crate) async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
+        self.capabilities_seq(model).await.map(|(_, v)| v)
+    }
+
+    async fn capabilities_seq(&self, model: Option<&str>) -> Result<(u64, Value)> {
         let key = model.map(String::from);
-        if let Ok(Some(hit)) = CAPS_MEMO.try_with(|m| m.borrow().get(&key).cloned()) {
-            return hit.map_err(anyhow::Error::msg);
+        if let Ok(Some((seq, hit))) = CAPS_MEMO.try_with(|m| m.borrow().entries.get(&key).cloned()) {
+            return hit.map(|v| (seq, v)).map_err(anyhow::Error::msg);
         }
-        self.capabilities_fresh(model).await
+        self.capabilities_fresh_seq(model).await
     }
 
     pub(crate) async fn capabilities_fresh(&self, model: Option<&str>) -> Result<Value> {
+        self.capabilities_fresh_seq(model).await.map(|(_, v)| v)
+    }
+
+    async fn capabilities_fresh_seq(&self, model: Option<&str>) -> Result<(u64, Value)> {
         let key = model.map(String::from);
         let res = self.harness().capabilities(model).await.map(|c| to_json(&c));
         let cached = res.as_ref().cloned().map_err(|e| format!("{e:#}"));
-        let _ = CAPS_MEMO.try_with(|m| m.borrow_mut().insert(key, cached));
-        Ok(res?)
+        let seq = CAPS_MEMO
+            .try_with(|m| {
+                let mut memo = m.borrow_mut();
+                memo.next += 1;
+                let seq = memo.next;
+                memo.entries.insert(key, (seq, cached));
+                seq
+            })
+            .unwrap_or(0);
+        Ok((seq, res?))
+    }
+
+    fn newer_memo_caps(&self, after_seq: u64) -> Vec<Value> {
+        CAPS_MEMO
+            .try_with(|m| {
+                let mut newer: Vec<(u64, Value)> = m
+                    .borrow()
+                    .entries
+                    .values()
+                    .filter(|(seq, _)| *seq > after_seq)
+                    .filter_map(|(seq, res)| res.as_ref().ok().map(|v| (*seq, v.clone())))
+                    .collect();
+                newer.sort_by_key(|(seq, _)| *seq);
+                newer.into_iter().map(|(_, v)| v).collect()
+            })
+            .unwrap_or_default()
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
         let models: BTreeSet<&str> = pool.members.iter().map(|m| pool.model_of(m)).collect();
-        let mut merged: Option<Value> = None;
+        let mut fetched: Vec<(u64, Value)> = Vec::with_capacity(models.len());
         for model in models {
-            let caps = self.capabilities(Some(model)).await?;
-            let Some(all) = merged.as_mut() else {
-                merged = Some(caps);
-                continue;
-            };
-            for p in providers(&caps) {
-                let Some(id) = p["providerInstanceId"].as_str() else { continue };
-                let Some(have) = all["providers"]
-                    .as_array_mut()
-                    .and_then(|ps| ps.iter_mut().find(|q| q["providerInstanceId"] == id))
-                else {
-                    continue;
-                };
-                if let Some(ms) = have["models"].as_array_mut() {
-                    ms.extend(p["models"].as_array().into_iter().flatten().cloned());
-                }
+            fetched.push(self.capabilities_seq(Some(model)).await?);
+        }
+        fetched.sort_by_key(|(seq, _)| *seq);
+        let max_seq = fetched.last().map(|(seq, _)| *seq).unwrap_or(0);
+        let mut merged: Option<Value> = None;
+        for (_, caps) in fetched {
+            match merged.as_mut() {
+                None => merged = Some(caps),
+                Some(all) => crate::slots::merge_caps(all, &caps),
             }
         }
-        merged.ok_or_else(|| anyhow!("pool has no members"))
+        let mut merged = merged.ok_or_else(|| anyhow!("pool has no members"))?;
+        for newer in self.newer_memo_caps(max_seq) {
+            crate::slots::merge_caps(&mut merged, &newer);
+        }
+        let missing = pool.members.iter().any(|m| {
+            let model = pool.model_of(m);
+            provider(&merged, &m.instance_id)
+                .is_none_or(|p| !crate::slots::provider_disabled(p) && !lists_model(p, model))
+        });
+        if missing && let Ok(base) = self.capabilities_fresh(None).await {
+            crate::slots::merge_caps(&mut merged, &base);
+        }
+        Ok(merged)
     }
 
     pub(crate) async fn threads_with(&self, statuses: &[&str]) -> Result<Vec<Thread>> {

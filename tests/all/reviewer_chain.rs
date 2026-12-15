@@ -168,7 +168,7 @@ async fn a_pool_with_no_member_that_can_run_falls_through_to_the_next_entry() {
     let m = &r["model"];
     assert_eq!(m["chosen"], 1, "{r}");
     assert_eq!(m["modelSelection"], selection("codex-a", SOL));
-    let why = "pool neon has no member that can run: gemini-off disabled";
+    let why = "pool neon has no member that can run: gemini-off disabled (Provider instance is disabled.)";
     assert_eq!(m["skipped"][0]["reason"], why);
     assert_eq!(m["chain"][0]["problem"], why);
 

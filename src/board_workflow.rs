@@ -831,22 +831,22 @@ impl Wf {
             ordered.push((k, Some(v)));
         }
 
-        let mut specs: Vec<Option<Map<String, Value>>> = Vec::new();
+        let mut specs: Vec<(Option<Map<String, Value>>, bool)> = Vec::new();
         let mut pool_names: BTreeSet<String> = BTreeSet::new();
         for (name, val) in &ordered {
             let uses_saved = match val {
                 Some(v) if !by_tier.contains_key(name) => {
-                    specs.extend(spec_objects(v));
+                    specs.extend(spec_objects(v).into_iter().map(|s| (s, false)));
                     pool_names.extend(spec_pools(v));
                     user_active
                 }
                 _ => false,
             };
             if !uses_saved && let Some(def) = slots::builtin_tier(name) {
-                specs.extend(spec_objects(&def));
+                specs.extend(spec_objects(&def).into_iter().map(|s| (s, true)));
             }
         }
-        let caps = self.caps_for_specs(&specs).await;
+        let caps = self.caps_for_specs_with(&specs).await;
         let pool_base = self.pool_bases(&pool_names).await;
         let cfg = self.config();
 
@@ -952,7 +952,7 @@ impl Wf {
         };
         repo_level_probs.extend(catalog_probs);
 
-        let caps = self.caps_for_specs(&r.role_specs(None)).await;
+        let caps = self.caps_for_specs_with(&r.role_checked_specs(None)).await;
         let cfg = self.config();
         let tagger = Tagger::new(&cfg);
         let look = self.role_looks(r, None).await;

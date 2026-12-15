@@ -56,6 +56,7 @@ struct State {
     faults: Faults,
     pr_page: usize,
     short_list: usize,
+    search_limit: usize,
     launch_without_thread: bool,
     launch_requests: BTreeMap<String, Value>,
     delay: Duration,
@@ -586,6 +587,10 @@ impl FakeT3 {
         self.st().short_list = models;
     }
 
+    pub fn set_search_limit(&self, models: usize) {
+        self.st().search_limit = models;
+    }
+
     pub fn launched(&self) -> Vec<Value> {
         self.st().launched.clone()
     }
@@ -740,13 +745,14 @@ impl FakeT3 {
                             p["models"] = json!(models);
                         }
                         if let Some(q) = search {
-                            let models: Vec<Value> = p["models"]
+                            let iter = p["models"]
                                 .as_array()
                                 .into_iter()
                                 .flatten()
                                 .filter(|m| m["id"].as_str().is_some_and(|id| id.contains(q)))
-                                .cloned()
-                                .collect();
+                                .cloned();
+                            let models: Vec<Value> =
+                                if st.search_limit > 0 { iter.take(st.search_limit).collect() } else { iter.collect() };
                             p["models"] = json!(models);
                         }
                         p
