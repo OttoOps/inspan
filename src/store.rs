@@ -2002,9 +2002,14 @@ impl Store {
     /// Save a pull request's last-seen state under a revision no earlier save in this store has used,
     /// so a row deleted and tracked again never repeats one.
     pub fn pr_seen_put(&self, p: &PrSeen) -> Result<()> {
-        let data = serde_json::to_string(p)?;
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::put_seen(&tx, p)?;
+        self.commit(tx)
+    }
+
+    fn put_seen(tx: &Connection, p: &PrSeen) -> Result<()> {
+        let data = serde_json::to_string(p)?;
         let rev: i64 = tx.query_row(
             "INSERT INTO meta (key, value) VALUES ('pr_seen_rev',
                  (SELECT COALESCE(MAX(CAST(json_extract(data, '$.rev') AS INTEGER)), 0) + 1 FROM pr_seen))
@@ -2018,7 +2023,7 @@ impl Store {
              ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data",
             params![p.repo, p.pr as i64, data, rev],
         )?;
-        self.commit(tx)
+        Ok(())
     }
 
     pub fn pr_seen_all(&self) -> Result<Vec<PrSeen>> {
@@ -2723,11 +2728,22 @@ impl Store {
         children: Vec<Link>,
         cards: &[crate::board::Card],
         answers: &[Answered],
+        seen_prs: &[(String, u64)],
         ticket: &str,
         heir: Option<&Link>,
     ) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for child in &children {
+            let current: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM links WHERE child = ?1 AND parent = ?2 AND closed = 0)",
+                params![child.child, child.parent],
+                |r| r.get(0),
+            )?;
+            if !current {
+                bail!("a worker changed owners during adoption; try again");
+            }
+        }
         let label = heir.map(|t| t.label.as_str());
         for card in cards {
             let link = match &card.worker {
@@ -2757,6 +2773,11 @@ impl Store {
                 params![rec.repo, rec.pr as i64, ticket, rec.ticket, rec.approval],
             )?;
         }
+        if let Some(first) = children.first().filter(|w| w.parent != ticket) {
+            for (repo, number) in seen_prs {
+                Self::adopt_seen(&tx, repo, *number, &first.parent, ticket)?;
+            }
+        }
         for mut ln in children {
             ln.parent = ticket.into();
             if let Some(saved) = Self::save_link(&tx, &ln)? {
@@ -2764,6 +2785,30 @@ impl Store {
             }
         }
         self.commit(tx)
+    }
+
+    fn adopt_seen(tx: &Connection, repo: &str, number: u64, from: &str, to: &str) -> Result<()> {
+        let raw: Option<String> = tx.query_row(
+            "SELECT data FROM pr_seen WHERE repo = ?1 AND pr = ?2
+             AND NOT EXISTS (SELECT 1 FROM merge_waits WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.thread') = ?3)
+             AND NOT EXISTS (SELECT 1 FROM waiting WHERE owner = ?4 AND resolved_at IS NULL
+               AND json_extract(data, '$.ticket') = ?3 AND json_extract(data, '$.worker') IS NULL
+               AND json_extract(data, '$.pr.repo') = ?1 AND json_extract(data, '$.pr.number') = ?2)",
+            params![repo, number as i64, from, crate::board::BOARD],
+            |r| r.get(0),
+        ).optional()?;
+        let Some(raw) = raw else { return Ok(()) };
+        let mut seen: PrSeen = serde_json::from_str(&raw)?;
+        let Some(pos) = seen.tickets.iter().position(|(x, _)| x == from) else { return Ok(()) };
+        let (_, since) = seen.tickets.remove(pos);
+        if to != crate::board::BOARD {
+            match seen.tickets.iter_mut().find(|(x, _)| x == to) {
+                Some((_, s)) if since.as_str() < s.as_str() => *s = since,
+                Some(_) => {}
+                None => seen.tickets.push((to.into(), since)),
+            }
+        }
+        Self::put_seen(tx, &seen)
     }
 
     pub fn waiting_retarget(
@@ -4597,16 +4642,8 @@ mod tests {
         assert!(table_columns(&mem, "outbox").iter().any(|c| c == "allow_closed"));
     }
 
-    #[test]
-    fn open_memory_is_isolated_and_supports_core_and_transactional_ops() {
-        let a = Store::open_memory().unwrap();
-        let b = Store::open_memory().unwrap();
-
-        a.meta_set("k", "v").unwrap();
-        assert_eq!(a.meta_get("k").unwrap().as_deref(), Some("v"));
-        assert_eq!(b.meta_get("k").unwrap(), None);
-
-        let link = Link {
+    fn worker_link() -> Link {
+        Link {
             child: "mcp:w1".into(),
             parent: "mcp:t1".into(),
             label: "#41 PR 1/1".into(),
@@ -4649,7 +4686,30 @@ mod tests {
             profile: None,
             launch_id: None,
             auto_init: None,
-        };
+        }
+    }
+
+    #[test]
+    fn a_second_adopter_cannot_move_a_worker_from_a_stale_snapshot() {
+        let store = Store::open_memory().unwrap();
+        store.link_save(&worker_link()).unwrap();
+        let first = store.children("mcp:t1", true).unwrap();
+        let second = first.clone();
+        store.adopt_links(first, &[], &[], &[], "mcp:t2", None).unwrap();
+        assert!(store.adopt_links(second, &[], &[], &[], "mcp:t3", None).is_err());
+        assert_eq!(store.link_get("mcp:w1").unwrap().unwrap().parent, "mcp:t2");
+    }
+
+    #[test]
+    fn open_memory_is_isolated_and_supports_core_and_transactional_ops() {
+        let a = Store::open_memory().unwrap();
+        let b = Store::open_memory().unwrap();
+
+        a.meta_set("k", "v").unwrap();
+        assert_eq!(a.meta_get("k").unwrap().as_deref(), Some("v"));
+        assert_eq!(b.meta_get("k").unwrap(), None);
+
+        let link = worker_link();
         assert!(matches!(a.link_bind("mcp:w1", false, |_| Bind::Saved(link.clone())).unwrap(), Bind::Saved(_)));
         assert_eq!(a.links_all().unwrap().len(), 1);
         assert!(b.links_all().unwrap().is_empty());

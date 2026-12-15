@@ -255,13 +255,11 @@ impl Wf {
 
     pub(crate) fn merge_job(&self, card: &Card, ticket: &str, text: &str) -> Result<Option<Job<'_>>> {
         let Some(p) = card.pr.as_ref().filter(|_| card.worker.is_none()) else { return Ok(None) };
-        let Some(link) = self.store.link_get(ticket)?.filter(|t| !t.closed && t.parent == BOARD) else {
+        if self.store.link_get(ticket)?.is_none_or(|t| t.closed || t.parent != BOARD) {
             return Ok(None);
-        };
+        }
         let ready = card.kind == "gate" && p.ready;
-        let hold = card.kind == "gate"
-            && link.gate.as_deref() == Some("merge")
-            && matches!(text.to_ascii_lowercase().as_str(), "hold" | "fix");
+        let hold = card.kind == "gate" && p.merge_gate && matches!(text.to_ascii_lowercase().as_str(), "hold" | "fix");
         if !ready && !hold && card.approval.is_none() {
             return Ok(None);
         }
@@ -403,6 +401,9 @@ impl Wf {
                 let forge = rec.change().forge.name();
                 let what = match status.as_str() {
                     "queued" => format!("it is in the merge queue at position {}", out["position"]),
+                    _ if out["unconfirmed"] == true => {
+                        "the enqueue result is unknown and inspan will check the queue".into()
+                    }
                     _ => format!(
                         "{forge} does not let it merge yet (merge state {})",
                         out["mergeState"].as_str().unwrap_or("UNKNOWN")

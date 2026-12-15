@@ -214,6 +214,7 @@ pub enum Landed {
     Queued { position: Option<u64> },
     Merged { commit: Option<String> },
     Waiting(String),
+    Changed(String),
     Refused(String),
 }
 

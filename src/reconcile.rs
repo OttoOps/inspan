@@ -60,6 +60,8 @@ pub struct CardPr {
     pub pull_request_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ready: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge_gate: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Vec<CardStage>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -696,6 +698,16 @@ impl Wf {
             match self.view_settled(&t.change(), t.answer.as_ref()).await? {
                 Viewed::Found(d) => d.change,
                 Viewed::NotFound => return self.missing(t, "the forge could not find it", read_at, pass).await,
+                Viewed::Refused(why) if train && t.answer.is_some() => {
+                    let Some(_lease) = self.try_lease_merge(&t.repo, t.number)? else { return Ok(()) };
+                    let _g = self.lock.lock().await;
+                    if let Some(rec) = &t.answer
+                        && self.answered_get(&t.repo, t.number)?.as_ref() == Some(rec)
+                    {
+                        self.revoke_answer(t, rec, &why, pass)?;
+                    }
+                    return Ok(());
+                }
                 Viewed::Refused(why) => bail!("{why}"),
             }
         } else {
@@ -719,7 +731,7 @@ impl Wf {
                 self.store.pr_seen_remove(&t.repo, t.number)?;
                 return Ok(());
             };
-            if t.answer != current.answer {
+            if t.answer != current.answer || (!t.ready_card && current.ready_card) {
                 return Ok(());
             }
             if let Some(rec) = &mut current.answer {
@@ -899,6 +911,16 @@ impl Wf {
     fn wait(&self, t: &Tracked) -> Result<Option<MergeWait>> {
         let w = self.store.merge_wait_get(&t.repo, t.number)?;
         Ok(w.filter(|w| t.approval.as_ref() == Some(&w.approval)))
+    }
+
+    fn revoke_answer(&self, t: &Tracked, rec: &Answered, why: &str, pass: &mut Pass) -> Result<()> {
+        let body = format!(
+            "The approval for {} and its later stages no longer applies: {why}. Check the forge and ask for fresh approval.",
+            t.label()
+        );
+        let (ticket, _) = self.return_answer(rec, &body, None)?;
+        pass.woken.push(ticket);
+        Ok(())
     }
 
     fn report_answer(&self, rec: &Answered, why: &str, pass: &mut Pass) -> Result<()> {
@@ -1400,6 +1422,17 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 }
                 return self.failed(t, attempted, &format!("{e:#}"), None, pass);
             }
+            Ok(Landed::Changed(e)) => {
+                if let Some(rec) = &t.answer {
+                    return self.revoke_answer(t, rec, e, pass);
+                }
+                let context = format!(
+                    "Check the forge before approving {} again. Its approval was for head {}.",
+                    t.label(),
+                    w.head
+                );
+                return self.report_failure(t, &w, e, None, context, pass);
+            }
             Ok(Landed::Refused(e)) => return self.failed(t, w, e, None, pass),
             Ok(Landed::Waiting(e)) => {
                 let mut next = w.clone();
@@ -1453,9 +1486,21 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             self.store.merge_wait_swap(&next)?;
             return Ok(());
         }
-        let verb = if w.status == WaitStatus::Sent { "keep" } else { "queue" };
-        let mut context =
+        let context =
             format!("It was approved at head {}. {} refused {MAX_FAILURES} checks in a row.", w.head, t.forge());
+        self.report_failure(t, &w, why, event, context, pass)
+    }
+
+    fn report_failure(
+        &self,
+        t: &Tracked,
+        w: &MergeWait,
+        why: &str,
+        event: Option<&str>,
+        mut context: String,
+        pass: &mut Pass,
+    ) -> Result<()> {
+        let verb = if w.status == WaitStatus::Sent { "keep" } else { "queue" };
         let reply = "reply \"merge\" to try again, or \"hold\" to leave it";
         let what = if why.contains(['\r', '\n']) {
             let details = self.redact(why.to_owned());
@@ -1474,7 +1519,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         };
         let ask = Ask { what, reply, context };
         self.raise(t, w.thread.as_deref(), "report", &ask, t.pr(&w.head), event, Some(&w.approval), pass)?;
-        self.retire_merge_wait(&w)?;
+        self.retire_merge_wait(w)?;
         self.feed_note(t, w.thread.as_deref(), &format!("{} could not be queued: {why}", t.label()))?;
         pass.actions.push(format!("{} could not be queued: {why}", t.label()));
         Ok(())

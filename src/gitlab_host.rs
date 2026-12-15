@@ -22,6 +22,12 @@ const PER_PAGE: usize = 100;
 const PIPELINE_PAGES: usize = 5;
 const DIFF_PAGES: usize = 1;
 
+enum TrainCar {
+    Changed,
+    Absent,
+    Queued(Option<u64>),
+}
+
 pub type CliFor = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct GitlabHost {
@@ -258,18 +264,22 @@ impl GitlabHost {
         }
     }
 
-    async fn car(&self, to: Target<'_>, r: &ChangeRef, id: &str, head: &str) -> Option<(String, Option<u64>)> {
+    async fn car(&self, to: Target<'_>, r: &ChangeRef, id: &str, head: &str) -> Result<TrainCar> {
         let vars = json!({"p": r.repo, "i": r.number.to_string()});
-        let resp = self.lab.graphql(to, CAR, vars).await.ok()?;
-        if resp["errors"].as_array().is_some_and(|e| !e.is_empty()) {
-            return None;
-        }
+        let resp = self.lab.graphql(to, CAR, vars).await?;
         let mr = &resp["data"]["project"]["mergeRequest"];
-        if mr["id"] != id || mr["diffHeadSha"] != head {
-            return None;
+        if resp["errors"].as_array().is_some_and(|e| !e.is_empty()) || !mr.is_object() {
+            return Err(anyhow!("cannot read the merge train"));
         }
-        let car = mr["mergeTrainCar"].as_object()?;
-        Some((text(&car["status"]), car["index"].as_u64().map(|i| i + 1)))
+        if mr["id"] != id || mr["diffHeadSha"] != head {
+            return Ok(TrainCar::Changed);
+        }
+        let car = &mr["mergeTrainCar"];
+        if QUEUED.contains(&text(&car["status"]).as_str()) {
+            Ok(TrainCar::Queued(car["index"].as_u64().map(|i| i + 1)))
+        } else {
+            Ok(TrainCar::Absent)
+        }
     }
 
     async fn cancel(&self, to: Target<'_>, project: u64, iid: u64, why: &str) -> Landed {
@@ -307,25 +317,22 @@ impl GitlabHost {
                     .find_map(|k| rest.body[*k].as_str().filter(|c| !c.is_empty()))
                     .map(|c| c.to_ascii_lowercase()),
             },
-            200 | 201 => match self.car(to, r, id, head).await {
-                Some((status, position)) if QUEUED.contains(&status.as_str()) => Landed::Queued { position },
+            200..=202 => match self.car(to, r, id, head).await {
+                Ok(TrainCar::Changed) => Landed::Changed("GitLab may have scheduled the merge, but the merge request identity or head changed. Verify it before retrying".into()),
+                Ok(TrainCar::Queued(position)) => Landed::Queued { position },
                 _ if rest.status == 201 => Landed::Queued { position: None },
-                _ => {
-                    self.cancel(to, project, r.number, "GitLab set the merge request to merge once its pipeline passes")
-                        .await
+                Err(e) => Landed::Changed(format!("GitLab may have scheduled the merge: {e}. Verify it before retrying")),
+                Ok(TrainCar::Absent) => {
+                    let why = if rest.status == 202 {
+                        "GitLab scheduled it to join the merge train once its pipeline passes"
+                    } else {
+                        "GitLab set the merge request to merge once its pipeline passes"
+                    };
+                    self.cancel(to, project, r.number, why).await
                 }
             },
-            202 => {
-                self.cancel(
-                    to,
-                    project,
-                    r.number,
-                    "GitLab scheduled it to join the merge train once its pipeline passes",
-                )
-                .await
-            }
             405 => Landed::Waiting(format!("GitLab cannot merge it yet ({msg})")),
-            409 => Landed::Refused(format!("head moved: GitLab no longer has the merge request at {short} ({msg})")),
+            409 => Landed::Changed(format!("head moved: GitLab no longer has the merge request at {short} ({msg})")),
             422 => Landed::Refused(format!("GitLab could not merge it ({msg})")),
             401 | 403 => Landed::Refused(format!(
                 "inspan's GitLab login has no permission to merge it (HTTP {}: {msg})",
@@ -468,17 +475,24 @@ impl CodeHost for GitlabHost {
             let mut change = self.change(to, r, &graphql_shape(&mr), Some(&mr)).await.map_err(|e| anyhow!(e))?;
             if change.state == State::Open && self.trains(to, r).await.map_err(|e| anyhow!(e))? {
                 change.queue = true;
-                if let Some((status, position)) =
-                    self.car(to, r, change.id.as_deref().unwrap_or_default(), &change.head).await
-                {
-                    change.queued = QUEUED.contains(&status.as_str());
-                    change.position = position.filter(|_| change.queued);
+                match self.car(to, r, change.id.as_deref().unwrap_or_default(), &change.head).await {
+                    Ok(TrainCar::Changed) => {
+                        return Ok(Viewed::Refused("the merge request identity or head changed on the train".into()));
+                    }
+                    Ok(TrainCar::Queued(position)) => {
+                        change.queued = true;
+                        change.position = position;
+                    }
+                    Ok(TrainCar::Absent) | Err(_) => {}
                 }
             }
             let (diffs, more) = self.pages(to, r, "/diffs", DIFF_PAGES).await.map_err(|e| anyhow!(e))?;
             let after = self.rest(to, r, "").await.map_err(|e| anyhow!(e))?;
             if text(&after["sha"]) != change.head {
-                return Err(anyhow!("the merge request head moved while inspan read it"));
+                return Ok(Viewed::Refused("the merge request head moved while inspan read it".into()));
+            }
+            if gid(&after) != gid(&mr) {
+                return Ok(Viewed::Refused("the merge request identity changed while inspan read it".into()));
             }
             Ok(Viewed::Found(Box::new(Detail {
                 change,
@@ -505,7 +519,7 @@ impl CodeHost for GitlabHost {
             let to = Target { host: &host, cli: &cli };
             let mr = self.rest(to, r, "").await.map_err(|e| anyhow!(e))?;
             let Some(project) = verified_project(&mr, id, head) else {
-                return Ok(Landed::Refused("the merge request identity or head changed".into()));
+                return Ok(Landed::Changed("the merge request identity or head changed".into()));
             };
             let (verb, path, mut body) = if matches!(how, Landing::Queue { .. }) {
                 let path = format!("projects/{project}/merge_trains/merge_requests/{}", r.number);
