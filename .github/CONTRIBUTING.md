@@ -232,6 +232,14 @@ app with `npm run typecheck`, `npm test` and `npm run build`, and run
 `npm run e2e` after `npx playwright install chromium-headless-shell`. CI runs
 all four. Its e2e job serves the `web/dist/` the web job built, with
 `E2E_PREBUILT=1`, so the suite tests the same bundle the binary embeds.
+The board's text uses the system fonts, and their widths differ between
+machines: CI's Ubuntu runner draws them in DejaVu Sans and DejaVu Sans Mono,
+which are wider than most desktop fonts. A test that depends on whether text
+fits a width calls `pinFonts(page)` from `web/e2e/board.ts`. It sets the
+fonts to Arial and Courier New, or on Linux to Liberation Sans and
+Liberation Mono, which have the same widths, so the test measures the same
+widths on every machine. `npx playwright install --with-deps` installs the
+Liberation fonts.
 
 For documentation-only changes, check the examples and links, and say that no
 code tests were needed.

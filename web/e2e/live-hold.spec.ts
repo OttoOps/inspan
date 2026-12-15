@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
-import { blurWindow, boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { pinFonts, blurWindow, boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
 import { ASKS_BY_COUNT, BLOCKER, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
 
 test.beforeEach(async ({ page }) => {
+  await pinFonts(page);
   violations = await watchCsp(page);
 });
 
@@ -299,7 +300,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   }
 
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
-    await page.setViewportSize({ width: 961, height: 480 });
+    await page.setViewportSize({ width: 954, height: 480 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
