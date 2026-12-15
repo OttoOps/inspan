@@ -2937,3 +2937,53 @@ fn doctor_reports_a_bound_role_that_cannot_run_and_an_unused_binding() {
     assert!(text.contains("role image-gen: worker side, needs imagegen; tiers.mid: claude-opus-5-5"), "{text}");
     assert!(text.contains(&format!("warn: {warned}")), "{text}");
 }
+
+#[tokio::test]
+async fn a_bound_list_moves_past_a_pool_whose_only_capable_member_cannot_run() {
+    let s = S::on("claude-2", art_config());
+    if !set_origin(&s.repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        inspan::fake::disabled_provider("codex", "codex"),
+        provider("art", "codex", &["gpt-image-2"]),
+    ]);
+    let mine = s.home.join(".claude-2");
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    s.config(json!({"repos": {"acme/widgets": {"roles": {
+        "image-gen": [{"pool": "art"}, {"provider": "art", "model": "gpt-image-2"}]
+    }}}}));
+    let image = s.call("async () => wf.slot(\"role\", { role: \"image-gen\" })", own(&mine)).await;
+    assert_eq!((&image["source"], &image["chosen"]), (&json!("role binding"), &json!(1)), "{image}");
+    assert_eq!(image["modelSelection"], json!({"instanceId": "art", "model": "gpt-image-2"}));
+    assert_eq!(image["chain"][0]["lacks"], json!(["imagegen"]), "{image}");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!(
+        (&listed["chosen"], &listed["spec"]),
+        (&json!(1), &json!({"provider": "art", "model": "gpt-image-2"})),
+        "{listed}"
+    );
+}
+
+#[test]
+fn an_offline_listing_rechooses_a_bound_list_by_its_needs() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    if !set_origin(&repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    repo_config(&repo, json!({"roles": role_catalog()}));
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let user = json!({"repos": {"acme/widgets": {"roles": {
+        "image-gen": [{"model": "claude-opus-5-5"}, {"model": "gpt-image-2"}]
+    }}}});
+    std::fs::write(&cfg, user.to_string()).unwrap();
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let image = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!((&image["chosen"], &image["spec"]["model"]), (&json!(1), &json!("gpt-image-2")), "{image}");
+}

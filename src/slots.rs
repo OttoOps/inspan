@@ -1553,11 +1553,19 @@ pub fn profile_needs(eff: &mut Value, tagger: &capabilities::Tagger) {
 
 pub type PoolLooker<'a> = &'a dyn Fn(&str, &Caller) -> PoolLook;
 
+pub type PoolLookFn<'a> = Box<dyn Fn(&str, &Caller) -> PoolLook + 'a>;
+pub type UnreadyLook<'a> = Box<dyn Fn(&str, &[String]) -> Option<String> + 'a>;
+
+pub struct RoleLooks<'a> {
+    pub pool: PoolLookFn<'a>,
+    pub unready: UnreadyLook<'a>,
+}
+
 fn bound_view(
     role: &Value,
     plan: &RolePlan,
     caps: &Caps,
-    look: Option<PoolLooker>,
+    look: Option<&RoleLooks>,
     tagger: &capabilities::Tagger,
 ) -> Value {
     let name = role["role"].as_str().unwrap_or_default();
@@ -1566,18 +1574,23 @@ fn bound_view(
     let mut out = model_entry(&slot, caps);
     let needs = capabilities::needs_of(role);
     capabilities::mark_needs(&mut out, side, &needs, tagger);
-    if let Some(look) = look {
-        if out["chain"].is_array() {
+    if let (Some(look), Some((_, key))) = (look, role_needs_key(role)) {
+        capabilities::mark_unready(&mut out, &key, &|pool| (look.unready)(pool, &key));
+    }
+    let unchecked = |_: &str, _: &Caller| PoolLook::Unchecked;
+    if out["chain"].is_array() {
+        if look.is_some() {
             require_caps(&mut out, caps);
-            choose_reviewer(&mut out, &Caller::default(), caps, look);
-        } else if out["problem"].is_null()
-            && let Some(pool) = out["spec"]["pool"].as_str()
-        {
-            match look(pool, &Caller::default()) {
-                PoolLook::Missing => out["problem"] = json!(format!("pool {pool} is not in inspan's config")),
-                PoolLook::Unrunnable(why) => out["problem"] = json!(why),
-                PoolLook::Ready { .. } | PoolLook::Unchecked => {}
-            }
+        }
+        choose_reviewer(&mut out, &Caller::default(), caps, look.map_or(&unchecked as PoolLooker, |l| l.pool.as_ref()));
+    } else if let Some(look) = look
+        && out["problem"].is_null()
+        && let Some(pool) = out["spec"]["pool"].as_str()
+    {
+        match (look.pool)(pool, &Caller::default()) {
+            PoolLook::Missing => out["problem"] = json!(format!("pool {pool} is not in inspan's config")),
+            PoolLook::Unrunnable(why) => out["problem"] = json!(why),
+            PoolLook::Ready { .. } | PoolLook::Unchecked => {}
         }
     }
     capabilities::settle_needs(&mut out, &needs);
@@ -3410,6 +3423,23 @@ impl Resolved {
         out
     }
 
+    pub fn role_pool_needs(&self, only: Option<&Value>) -> BTreeSet<(String, Vec<String>)> {
+        let roles: Vec<&Value> = match only {
+            Some(r) => vec![r],
+            None => self.roles.iter().collect(),
+        };
+        let mut out = BTreeSet::new();
+        for r in roles {
+            let (Some(plan), Some((_, needs))) = (self.role_plan(r), role_needs_key(r)) else { continue };
+            let specs = match &plan.value {
+                Value::Array(chain) => chain.iter().collect(),
+                other => vec![other],
+            };
+            out.extend(specs.into_iter().filter_map(|s| s["pool"].as_str()).map(|p| (p.to_string(), needs.clone())));
+        }
+        out
+    }
+
     pub fn role_pools(&self, only: Option<&Value>) -> BTreeSet<String> {
         let values = self.role_values(only);
         let specs = values.iter().flat_map(|v| match v {
@@ -3452,7 +3482,7 @@ impl Resolved {
         role: &Value,
         models: &Value,
         caps: &Caps,
-        look: Option<PoolLooker>,
+        look: Option<&RoleLooks>,
         tagger: &capabilities::Tagger,
     ) -> Value {
         let Some(plan) = self.role_plan(role) else { return role_view(role, models) };
@@ -3467,7 +3497,7 @@ impl Resolved {
         }
     }
 
-    pub fn role_list(&self, caps: &Caps, look: Option<PoolLooker>, tagger: &capabilities::Tagger) -> Vec<Value> {
+    pub fn role_list(&self, caps: &Caps, look: Option<&RoleLooks>, tagger: &capabilities::Tagger) -> Vec<Value> {
         self.roles
             .iter()
             .map(|r| {
@@ -3586,12 +3616,22 @@ impl Resolved {
     }
 
     pub fn all_with(&self, caps: &Caps, active: Option<&ActiveProfile>) -> Value {
+        self.all_listing(caps, active, None, &capabilities::Tagger::default())
+    }
+
+    pub fn all_listing(
+        &self,
+        caps: &Caps,
+        active: Option<&ActiveProfile>,
+        look: Option<&RoleLooks>,
+        tagger: &capabilities::Tagger,
+    ) -> Value {
         let view = active.and_then(|a| self.with_profile(&a.name));
         let mut out = view.as_ref().unwrap_or(self).base_json(caps);
         out["profiles"] = json!(self.profile_views(caps));
         out["routes"] = json!(self.routes);
         out["profile"] = active.map_or(Value::Null, ActiveProfile::to_json);
-        out["roles"] = json!(self.role_list(caps, None, &capabilities::Tagger::default()));
+        out["roles"] = json!(self.role_list(caps, look, tagger));
         refresh_roles(&mut out);
         out
     }
