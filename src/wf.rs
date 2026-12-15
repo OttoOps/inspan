@@ -1625,34 +1625,36 @@ impl Wf {
 
     pub(crate) async fn closing_repo_for_link(&self, ln: &Link) -> Option<String> {
         let (short, _) = crate::flow::short_label_issue(&ln.label)?;
-        if let Some(repo) = ln.pr.as_ref().and_then(|p| crate::flow::matching_github_repo(&p.repo, short)) {
-            return Some(repo);
-        }
         let live = self.live_of(&ln.child).unwrap_or(Value::Null);
-        if let Some(repo) = live_github_pr_repo(&live, short) {
-            return Some(repo);
+        let pid = ln.project.as_deref().or_else(|| live["project"].as_str())?;
+        let budget = close_verify_budget();
+        if budget.is_zero() {
+            return None;
+        }
+        let proj_repo = tokio::time::timeout(budget, self.project_github_repo_by_id(pid))
+            .await
+            .ok()
+            .flatten()
+            .and_then(|r| crate::flow::matching_github_repo(&r, short))?;
+        let conflicts = |r: &str| !r.eq_ignore_ascii_case(&proj_repo);
+        if ln.pr.as_ref().and_then(|p| crate::flow::matching_github_repo(&p.repo, short)).is_some_and(|r| conflicts(&r))
+        {
+            return None;
+        }
+        if live_github_pr_repos(&live, short).into_iter().any(|r| conflicts(&r)) {
+            return None;
         }
         if let Ok(all) = self.store.links_all() {
-            let workers: Vec<&Link> = all.iter().filter(|w| w.parent == ln.child && w.role == "worker").collect();
-            if let Some(repo) = crate::flow::worker_closed_pr_repo(ln, &workers, short, &HashMap::new()) {
-                return Some(repo);
+            for w in all.iter().filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened) {
+                if let Some(p) = &w.pr
+                    && let Some(r) = crate::flow::matching_github_repo(&p.repo, short)
+                    && conflicts(&r)
+                {
+                    return None;
+                }
             }
         }
-        let pid = ln.project.as_deref().or_else(|| live["project"].as_str())?;
-        self.project_github_repo_by_id(pid).await.and_then(|r| crate::flow::matching_github_repo(&r, short))
-    }
-
-    pub(crate) fn closing_repo_from_memory(&self, ln: &Link) -> Option<String> {
-        let (short, _) = crate::flow::short_label_issue(&ln.label)?;
-        if let Some(repo) = ln.pr.as_ref().and_then(|p| crate::flow::matching_github_repo(&p.repo, short)) {
-            return Some(repo);
-        }
-        let live = self.live_of(&ln.child).unwrap_or(Value::Null);
-        if let Some(repo) = live_github_pr_repo(&live, short) {
-            return Some(repo);
-        }
-        let pid = ln.project.as_deref().or_else(|| live["project"].as_str())?;
-        self.known_project_github_repo(pid).and_then(|r| crate::flow::matching_github_repo(&r, short))
+        Some(proj_repo)
     }
 
     async fn resolve_closing_board_issue(&self, ln: &Link) -> ClosedIdentity {
@@ -1663,9 +1665,18 @@ impl Wf {
         if let Some(existing) = ln.identity.issue.as_deref() {
             let Some(parsed) = crate::board::parse_github_issue_only(existing) else { return out };
             let Some((owner, repo, number)) = parsed.github_parts() else { return out };
-            match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
-                Ok(node) => out.node = Some(node.id),
-                Err(e) => tracing::debug!("verifying closing {}'s issue {existing} failed: {}", ln.label, e.message),
+            let budget = close_verify_budget();
+            if budget.is_zero() {
+                tracing::debug!("verifying closing {}'s issue {existing} skipped: close budget exhausted", ln.label);
+                return out;
+            }
+            match tokio::time::timeout(budget, crate::github::read_issue_node(&*self.github, owner, repo, number)).await
+            {
+                Ok(Ok(node)) => out.node = Some(node.id),
+                Ok(Err(e)) => {
+                    tracing::debug!("verifying closing {}'s issue {existing} failed: {}", ln.label, e.message)
+                }
+                Err(_) => tracing::debug!("verifying closing {}'s issue {existing} timed out", ln.label),
             }
             return out;
         }
@@ -1678,7 +1689,8 @@ impl Wf {
             crate::flow::worker_closed_issue(ln, &workers, &HashMap::new())
         }) {
             let Some((o, r)) = repo.split_once('/') else { return out };
-            (Some((o.to_string(), r.to_string(), number)), None)
+            let fallback = crate::flow::short_label_issue(&ln.label).map(|_| repo.clone());
+            (Some((o.to_string(), r.to_string(), number)), fallback)
         } else if let Some((_, number)) = crate::flow::short_label_issue(&ln.label) {
             match self.closing_repo_for_link(ln).await {
                 Some(repo) => {
@@ -1691,27 +1703,40 @@ impl Wf {
             (None, None)
         };
         let Some((owner, repo, number)) = candidate else { return out };
-        match crate::github::read_issue_node(&*self.github, &owner, &repo, number).await {
-            Ok(issue_node) => {
+        let budget = close_verify_budget();
+        if budget.is_zero() {
+            tracing::debug!(
+                "verifying closing {}'s candidate {owner}/{repo}#{number} skipped: close budget exhausted",
+                ln.label
+            );
+            out.closed_repo = fallback_repo;
+            return out;
+        }
+        match tokio::time::timeout(budget, crate::github::read_issue_node(&*self.github, &owner, &repo, number)).await {
+            Ok(Ok(issue_node)) => {
                 let verified = crate::board::parse_github_issue_only(&issue_node.url)
                     .and_then(|p| p.github_parts().map(|(o, r, n)| format!("{o}/{r}#{n}")))
                     .unwrap_or_else(|| format!("{}#{}", issue_node.repo, issue_node.number));
                 out.issue = Some(verified);
                 out.node = Some(issue_node.id);
             }
-            Err(e) if !e.permission && crate::board::not_found(&e) => {
+            Ok(Err(e)) if !e.permission && crate::board::not_found(&e) => {
                 tracing::debug!(
                     "closing {}'s candidate {owner}/{repo}#{number} was not found on GitHub: {}",
                     ln.label,
                     e.message
                 );
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 tracing::debug!(
                     "verifying closing {}'s candidate {owner}/{repo}#{number} failed: {}",
                     ln.label,
                     e.message
                 );
+                out.closed_repo = fallback_repo;
+            }
+            Err(_) => {
+                tracing::debug!("verifying closing {}'s candidate {owner}/{repo}#{number} timed out", ln.label);
                 out.closed_repo = fallback_repo;
             }
         }
@@ -2551,7 +2576,7 @@ impl Wf {
                 ln.closed_at = Some(now.clone());
                 ln.closed_how = Some("thread-gone".into());
                 if ln.parent == BOARD && ln.identity.issue.is_none() && ln.closed_repo.is_none() {
-                    ln.closed_repo = self.closing_repo_from_memory(ln);
+                    ln.closed_repo = self.closing_repo_for_link(ln).await;
                 }
                 ln.gate = None;
                 ln.gate_since = None;
@@ -2580,7 +2605,7 @@ impl Wf {
             ln.closed_at = Some(now);
             ln.closed_how = Some("archived".into());
             if ln.parent == BOARD && ln.identity.issue.is_none() && ln.closed_repo.is_none() {
-                ln.closed_repo = self.closing_repo_from_memory(ln);
+                ln.closed_repo = self.closing_repo_for_link(ln).await;
             }
             ln.gate = None;
             ln.gate_since = None;
@@ -2827,12 +2852,39 @@ struct ClosedIdentity {
     closed_repo: Option<String>,
 }
 
-fn live_github_pr_repo(live: &Value, short: &str) -> Option<String> {
-    let pr = &live["pr"];
+const CLOSE_VERIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const CLOSE_PERSIST_RESERVE: std::time::Duration = std::time::Duration::from_millis(250);
+
+fn close_verify_budget() -> std::time::Duration {
+    match crate::sandbox::call_deadline() {
+        Some(deadline) => {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            remaining.saturating_sub(CLOSE_PERSIST_RESERVE).min(CLOSE_VERIFY_TIMEOUT)
+        }
+        None => CLOSE_VERIFY_TIMEOUT,
+    }
+}
+
+fn github_pr_repo(pr: &Value, short: &str) -> Option<String> {
     let url = pr["url"].as_str()?;
     let host = url.split_once("://")?.1.split('/').next()?;
     if !host.eq_ignore_ascii_case("github.com") {
         return None;
     }
     pr["repository"].as_str().and_then(|r| crate::flow::matching_github_repo(r, short))
+}
+
+fn live_github_pr_repos(live: &Value, short: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(r) = github_pr_repo(&live["pr"], short) {
+        out.push(r);
+    }
+    if let Some(list) = live["prList"].as_array() {
+        for pr in list {
+            if let Some(r) = github_pr_repo(pr, short) {
+                out.push(r);
+            }
+        }
+    }
+    out
 }

@@ -868,7 +868,9 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
         if elsewhere.contains(&k) {
             continue;
         }
-        let entry = if start.len() >= room {
+        let entry = if stalled(m) {
+            RunEntry::new((*m).clone(), RUN_STALLED, STALLED_WHY)
+        } else if start.len() >= room {
             RunEntry::new((*m).clone(), RUN_READY, "Waits for a free run slot")
         } else if conflicts_with_any(&k, chosen, conflicts) {
             RunEntry::new((*m).clone(), RUN_READY, "Waits for a launch that changes the same files")

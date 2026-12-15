@@ -2475,9 +2475,9 @@ impl Wf {
         self.known_projects.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned()
     }
 
-    fn remember_project(&self, id: &str, title: &Value, repo: Option<String>, github: bool) -> bool {
+    fn remember_project(&self, id: &str, title: &Value, repo: Option<String>) -> bool {
         let tried = repo.is_none().then(|| self.now());
-        let v = json!({"title": title, "repo": repo, "github": github, "triedAt": tried});
+        let v = json!({"title": title, "repo": repo, "triedAt": tried});
         let mut known = self.known_projects.lock().unwrap_or_else(|e| e.into_inner());
         if known.get(id) == Some(&v) {
             return false;
@@ -2508,19 +2508,9 @@ impl Wf {
         v
     }
 
-    async fn project_repo_with_forge(&self, project: &Value) -> (Option<String>, bool) {
-        if let Some(r) = identity_repo(project) {
-            let github = matches!(project_identity_github_repo(project), ProjectGithubRepo::Github(_));
-            return (Some(r), github);
-        }
-        let Some(root) = project["workspaceRoot"].as_str() else {
-            return (None, false);
-        };
-        let Some(url) = self.remotes.origin(root).await else {
-            return (None, false);
-        };
-        let github = matches!(classify_github_remote(&url), ProjectGithubRepo::Github(_));
-        (parse_remote(&url).map(|r| r.path), github)
+    async fn origin_repo(&self, project: &Value) -> Option<String> {
+        let root = project["workspaceRoot"].as_str()?;
+        self.remotes.origin(root).await.as_deref().and_then(parse_remote).map(|r| r.path)
     }
 
     async fn project_github_repo(&self, project: &Value) -> DiscoveredProject {
@@ -2539,17 +2529,6 @@ impl Wf {
             ProjectGithubRepo::Github(r) => DiscoveredProject::Repo(r),
             ProjectGithubRepo::NonGithub | ProjectGithubRepo::Unknown => DiscoveredProject::None,
         }
-    }
-
-    pub(crate) fn known_project_github_repo(&self, pid: &str) -> Option<String> {
-        let k = self.known_project(pid)?;
-        if k["github"] != true {
-            return None;
-        }
-        let repo = k["repo"].as_str()?;
-        let parsed = parse_github_issue_only(&format!("{repo}#1"))?;
-        let (owner, name, _) = parsed.github_parts()?;
-        (!owner.contains('.')).then(|| format!("{owner}/{name}"))
     }
 
     pub(crate) async fn project_github_repo_by_id(&self, pid: &str) -> Option<String> {
@@ -2806,11 +2785,14 @@ impl Wf {
             }
             seen.push(id.to_string());
             let raw = to_json(&p);
-            let (repo, github) = self.project_repo_with_forge(&raw).await;
-            changed |= self.remember_project(id, &json!(p.title), repo, github);
+            let repo = match identity_repo(&raw) {
+                Some(r) => Some(r),
+                None => self.origin_repo(&raw).await,
+            };
+            changed |= self.remember_project(id, &json!(p.title), repo);
         }
         for id in ids.iter().filter(|i| !seen.contains(i)) {
-            self.remember_project(id, &Value::Null, None, false);
+            self.remember_project(id, &Value::Null, None);
         }
         if changed {
             self.changed();
@@ -4526,9 +4508,12 @@ impl Wf {
         let project_id = project["id"].as_str().unwrap_or_default().to_string();
         self.ensure_jira_not_in_project(&issue, &project_id, own)?;
         let workspace_root = project["workspaceRoot"].as_str().filter(|s| !s.is_empty());
-        let (repo, github) = self.project_repo_with_forge(&project).await;
+        let repo = match identity_repo(&project) {
+            Some(r) => Some(r),
+            None => self.origin_repo(&project).await,
+        };
         if let Some(repo) = repo {
-            self.remember_project(&project_id, &project["title"], Some(repo), github);
+            self.remember_project(&project_id, &project["title"], Some(repo));
         }
         let resolved = match self
             .resolve_ticket_model(workspace_root, model_arg.as_deref(), effort_arg.as_deref(), profile_arg.as_deref())
@@ -4681,9 +4666,12 @@ impl Wf {
         let topic = nonempty(a.title).map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "));
         let base = format!("{name}: {}", topic.unwrap_or_else(|| dispatch_topic(request)));
         let workspace_root = project["workspaceRoot"].as_str().filter(|s| !s.is_empty());
-        let (repo, github) = self.project_repo_with_forge(&project).await;
+        let repo = match identity_repo(&project) {
+            Some(r) => Some(r),
+            None => self.origin_repo(&project).await,
+        };
         if let Some(repo) = repo {
-            self.remember_project(&project_id, &project["title"], Some(repo), github);
+            self.remember_project(&project_id, &project["title"], Some(repo));
         }
         let profile = a.profile.map(|p| p.trim().to_string());
         let resolved = match self.resolve_ticket_model(workspace_root, None, None, profile.as_deref()).await {
@@ -4739,7 +4727,10 @@ impl Wf {
         let mut out = Vec::new();
         for p in all {
             let id = p["id"].as_str().unwrap_or_default().to_string();
-            let (repo, _) = self.project_repo_with_forge(&p).await;
+            let repo = match identity_repo(&p) {
+                Some(r) => Some(r),
+                None => self.origin_repo(&p).await,
+            };
             out.push(json!({"id": id, "title": p["title"], "repo": repo}));
         }
         Some(out)
@@ -8035,11 +8026,9 @@ impl Wf {
         if let Some(r) = self.known_project(pid).and_then(|k| k["repo"].as_str().map(String::from)) {
             return Some(r);
         }
-        let origin = origins.get(pid).and_then(|o| o.as_deref());
-        let r = origin.and_then(parse_remote).map(|r| r.path);
+        let r = origins.get(pid).and_then(|o| o.as_deref()).and_then(parse_remote).map(|r| r.path);
         if r.is_some() {
-            let github = origin.is_some_and(|u| matches!(classify_github_remote(u), ProjectGithubRepo::Github(_)));
-            self.remember_project(pid, &p["title"], r.clone(), github);
+            self.remember_project(pid, &p["title"], r.clone());
         }
         r
     }
