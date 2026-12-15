@@ -2167,6 +2167,7 @@ impl Wf {
 
     async fn adopt(&self, me: &str, from: &str) -> Result<Value> {
         let _g = self.lock.lock().await;
+        let dispatch = self.store.lock_dispatch(from).await?;
         let routing = self.store.lock_routing().await?;
         let children = self.store.children(from, true)?;
         let workers: Vec<String> = children.iter().map(|l| l.child.clone()).collect();
@@ -2299,11 +2300,14 @@ impl Wf {
         let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
         let pending = self.store.pending_retarget(from, me, unlinked)?;
         drop(routing);
+        drop(dispatch);
         if closing > 0 && from != me {
             if me == BOARD {
                 self.changed();
-            } else if !self.watcher_alive() {
-                self.flush_outbox(Some(me), true).await?;
+            } else if !self.watcher_alive()
+                && let Some(error) = self.flush_outbox(Some(me), true).await?.errors.first()
+            {
+                bail!("adoption saved, but handoff delivery failed ({error}); retry wf.adopt");
             }
         }
         Ok(json!({"adopted": adopted, "pending": pending}))
@@ -2420,13 +2424,6 @@ impl Wf {
     }
 
     async fn flush_outbox(&self, only_to: Option<&str>, force: bool) -> Result<Flush> {
-        let path = self.store.path();
-        let _delivery = if path == std::path::Path::new(":memory:") {
-            None
-        } else {
-            let target = path.with_extension("outbox");
-            Some(tokio::task::spawn_blocking(move || crate::steps::lock_beside(&target)).await??)
-        };
         self.store.outbox_drop_to(BOARD)?;
         let mut groups: Vec<(String, Vec<crate::store::OutboxItem>)> = Vec::new();
         for item in self.store.outbox_all()? {
@@ -2447,7 +2444,15 @@ impl Wf {
             if only_to.is_some_and(|o| o != to) {
                 continue;
             }
+            if all_held(&mut items)? {
+                continue;
+            }
+            let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
+            if all_held(&mut items)? {
+                continue;
+            }
             if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.link_get(&to)?.is_some_and(|l| l.closed) {
+                let _dispatch = self.store.lock_dispatch(&to).await?;
                 let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.allow_closed);
                 if !drop.is_empty() {
                     let removed = self.store.outbox_ack(&to, &drop)?;
@@ -2460,13 +2465,6 @@ impl Wf {
                     continue;
                 }
                 items = keep;
-            }
-            if all_held(&mut items)? {
-                continue;
-            }
-            let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
-            if all_held(&mut items)? {
-                continue;
             }
             if !force && let Some(th) = &th {
                 let held = self.mins(Some(&items[0].queued)).unwrap_or(0.0);
@@ -2487,7 +2485,7 @@ impl Wf {
             if all_held(&mut items)? {
                 continue;
             }
-            let _routing = self.store.lock_routing().await?;
+            let _dispatch = self.store.lock_dispatch(&to).await?;
             let pending = self.store.outbox_ids_to(&to)?;
             items.retain(|item| pending.contains(&item.id));
             if items.is_empty() {
