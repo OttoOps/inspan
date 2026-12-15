@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.90.1](https://github.com/OttoOps/inspan/compare/v0.90.0...v0.90.1) - 2026-12-15
+
+### Fixed
+
+- *(web)* keep held lists and card controls still
+- *(web)* recheck controls on pane exit
+- *(web)* refit idle panes and reveal focus
+- *(web)* preserve pane focus and filter geometry
+- *(web)* hold PR filter counts with the rows
+- *(web)* keep pane controls still on new rows
+
 ## [0.90.0](https://github.com/OttoOps/inspan/compare/v0.89.0...v0.90.0) - 2026-12-15
 
 ### Added
