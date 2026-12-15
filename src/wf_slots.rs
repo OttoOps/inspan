@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 tokio::task_local! {
     static BLOCKING_HOLD: Arc<dyn std::any::Any + Send + Sync>;
@@ -339,6 +340,9 @@ impl Wf {
         }
         let (root, key) = match repo {
             Some(r) => {
+                if crate::sandbox::call_deadline().is_some_and(|d| Instant::now() >= d) {
+                    return Err(slots::ScanTimedOut.into());
+                }
                 let start = expand(&home, r);
                 let root = spawn_blocking_held(move || slots::git_root(&start)).await?;
                 let key = format!("repo:{}", root.display());
@@ -359,6 +363,27 @@ impl Wf {
     }
 
     pub async fn resolve_slots(&self, ctx: &Ctx, listed: &[String]) -> Result<Resolved> {
+        self.resolve_slots_with(ctx, listed, |folders, root, listed, deadline| {
+            slots::Snapshot::capture_before(folders, root, listed, deadline)
+        })
+        .await
+    }
+
+    async fn resolve_slots_with<F>(&self, ctx: &Ctx, listed: &[String], capture: F) -> Result<Resolved>
+    where
+        F: FnOnce(
+                &Folders,
+                &Path,
+                &[String],
+                Option<Instant>,
+            ) -> std::result::Result<slots::Snapshot, slots::ScanTimedOut>
+            + Send
+            + 'static,
+    {
+        let deadline = crate::sandbox::call_deadline();
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return Err(slots::ScanTimedOut.into());
+        }
         let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
         let folders = ctx.folders.clone();
         let root = ctx.root.clone();
@@ -367,7 +392,7 @@ impl Wf {
         let store = self.store.clone();
         let at = self.now();
         let r = spawn_blocking_held(move || -> Result<Resolved> {
-            let snap = slots::Snapshot::capture(&folders, &root, &listed);
+            let snap = capture(&folders, &root, &listed, deadline)?;
             if !listed.is_empty() {
                 return Ok(snap.build());
             }
@@ -1239,10 +1264,15 @@ impl Wf {
                 };
                 let ctx = self.slot_ctx_from(folders, caller, thread, Vec::new(), rep, a.repo.as_deref(), None).await?;
                 let skill_tool = slots::has_skill_tool(driver.as_deref());
+                let deadline = crate::sandbox::call_deadline();
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    return Err(slots::ScanTimedOut.into());
+                }
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
-                let mut e =
-                    spawn_blocking_held(move || slots::lookup_skill(&folders, &root, &listed, &name, skill_tool))
-                        .await?;
+                let mut e = spawn_blocking_held(move || {
+                    slots::lookup_skill_before(&folders, &root, &listed, &name, skill_tool, deadline)
+                })
+                .await??;
                 e["how"] = json!(skill_lookup_how(&e, skill_tool));
                 e["warnings"] = json!(ctx.warnings);
                 Ok(e)
@@ -1480,5 +1510,144 @@ mod blocking_hold_tests {
             assert!(tokio::time::Instant::now() < deadline, "guard was not dropped after blocking closure exited");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use crate::clock::FakeClock;
+    use crate::config::Config;
+    use crate::fake::{FakeGitHub, FakeGitLab, FakeRemotes, FakeT3};
+    use crate::sandbox::{self, Host, Limits, Run};
+    use crate::store::Store;
+    use crate::upstream::UpstreamManager;
+
+    #[tokio::test]
+    async fn resolve_slots_propagates_sandbox_deadline_into_worker_and_leaves_cache_empty_on_midscan_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            let d = home.join(".claude/skills").join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\n---\n\nBody.\n")).unwrap();
+        }
+        let folders = Folders::under(&home, None);
+        let store = Arc::new(Store::open_memory().unwrap());
+        let wf = Wf::new(
+            store.clone(),
+            Arc::new(FakeT3::default()),
+            Arc::new(FakeClock::at("2026-04-12T10:00:00Z")),
+            Arc::new(Config::default()),
+            Arc::new(FakeRemotes::default()),
+            Arc::new(FakeGitHub::default()),
+            Arc::new(FakeGitLab::default()),
+            Arc::new(UpstreamManager::empty()),
+        );
+        let ctx = Ctx {
+            folders,
+            root: repo,
+            key: "project:proj:widgets".into(),
+            instance: Some("claudeAgent".into()),
+            driver: Some("claudeAgent".into()),
+            model: None,
+            caller_driver: Some("claudeAgent".into()),
+            folder_source: "reported",
+            warnings: Vec::new(),
+        };
+
+        let worker_deadline = Arc::new(Mutex::new(None));
+        let visited = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        struct WorkerDeadlineHost {
+            wf: Arc<Wf>,
+            ctx: Mutex<Option<Ctx>>,
+            worker_deadline: Arc<Mutex<Option<Option<Instant>>>>,
+            visited: Arc<Mutex<Vec<String>>>,
+        }
+        impl Host for WorkerDeadlineHost {
+            fn call(
+                &self,
+                _op: String,
+                _args: Value,
+            ) -> crate::t3::BoxFut<'static, std::result::Result<Value, String>> {
+                let wf = self.wf.clone();
+                let ctx = self.ctx.lock().unwrap().take().expect("single call");
+                let worker_deadline = self.worker_deadline.clone();
+                let visited = self.visited.clone();
+                Box::pin(async move {
+                    wf.resolve_slots_with(&ctx, &[], move |folders, root, listed, deadline| {
+                        *worker_deadline.lock().unwrap() = Some(deadline);
+                        let d = deadline.expect("sandbox deadline must reach spawn_blocking worker");
+                        let clock = Rc::new(Cell::new(d - Duration::from_secs(1)));
+                        let clock_read = clock.clone();
+                        let visited_in = visited.clone();
+                        slots::Snapshot::capture_before_with_hooks(
+                            folders,
+                            root,
+                            listed,
+                            deadline,
+                            || clock.get(),
+                            move |p, file, _meta| {
+                                use std::io::Read;
+                                let name = p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+                                let mut v = visited_in.lock().unwrap();
+                                v.push(name);
+                                if v.len() == 2 {
+                                    clock_read.set(d);
+                                }
+                                let mut raw = Vec::new();
+                                file.take(slots::SKILL_PREFIX_BYTES as u64).read_to_end(&mut raw).ok()?;
+                                Some(raw)
+                            },
+                        )
+                    })
+                    .await
+                    .map(|_| json!("ok"))
+                    .map_err(|e| e.to_string())
+                })
+            }
+        }
+
+        let js = r#"globalThis.__main = async () => {
+            const env = JSON.parse(await __host("resolve", "{}"));
+            if (!env.ok) throw new Error(env.error);
+            return env.value;
+        };"#;
+        let out = sandbox::run(Run {
+            js: js.into(),
+            prelude: "",
+            globals: Vec::new(),
+            host: Arc::new(WorkerDeadlineHost {
+                wf,
+                ctx: Mutex::new(Some(ctx)),
+                worker_deadline: worker_deadline.clone(),
+                visited: visited.clone(),
+            }),
+            limits: Limits { memory: sandbox::MEMORY_LIMIT, cpu: Duration::from_secs(2), wall: Duration::from_secs(5) },
+            keep_vars: false,
+        })
+        .await;
+
+        assert!(
+            out.result.as_ref().is_err_and(|e| e.contains("timed out")),
+            "mid-scan worker cutoff must propagate timeout error: {out:?}"
+        );
+        assert!(
+            worker_deadline.lock().unwrap().flatten().is_some(),
+            "spawn_blocking worker must receive Some(deadline)"
+        );
+        assert_eq!(*visited.lock().unwrap(), vec!["a", "b"], "worker must stop between files once deadline passes");
+        assert!(
+            store.slot_resolution("project:proj:widgets|claudeAgent").unwrap().is_none(),
+            "mid-scan worker cutoff must leave slot_resolution cache empty"
+        );
     }
 }
