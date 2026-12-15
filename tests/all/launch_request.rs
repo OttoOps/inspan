@@ -470,18 +470,25 @@ async fn a_failed_scratch_pick_binding_keeps_the_request_for_recovery() {
 
 #[tokio::test]
 async fn a_resolver_pick_stays_bound_when_the_launch_note_fails() {
-    let h = pooled();
-    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER refuse_note BEFORE INSERT ON messages WHEN NEW.body LIKE 'Launch resolver launched %'
-         BEGIN SELECT RAISE(FAIL, 'note refused'); END;",
-    )
-    .unwrap();
-    h.app.wf.start_launch_resolve(vec![("the login bug".into(), None)]).await.unwrap();
-    let pick = h.app.store.pick_by_thread("launch:1").unwrap().unwrap();
-    assert!(pick.handle.is_none());
-    assert!(h.app.store.ask_launches().unwrap().is_empty());
-    assert_eq!(h.fake.sent().len(), 1);
+    for resend in [false, true] {
+        let h = pooled();
+        let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse_note BEFORE INSERT ON messages WHEN NEW.body LIKE 'Launch resolver launched %'
+             BEGIN SELECT RAISE(FAIL, 'note refused'); END;",
+        )
+        .unwrap();
+        let start = h.app.wf.start_launch_resolve(vec![("the login bug".into(), None)]);
+        if resend {
+            drop_scratch_and_resend(&h, start).await;
+        } else {
+            start.await.unwrap();
+        }
+        let pick = h.app.store.pick_by_thread("launch:1").unwrap().unwrap();
+        assert!(pick.handle.is_none());
+        assert!(h.app.store.ask_launches().unwrap().is_empty());
+        assert_eq!(h.fake.sent().len(), 1);
+    }
 }
 
 #[tokio::test]
