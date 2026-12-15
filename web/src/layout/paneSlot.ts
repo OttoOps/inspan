@@ -82,7 +82,12 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
       if (measure) setSpare(!news || headerRoom(slot, true) >= base + extra);
     };
     check();
-    const observer = new ResizeObserver(() => flushSync(check));
+    let visible = slot.offsetParent !== null;
+    const observer = new ResizeObserver((entries) => {
+      const now = slot.offsetParent !== null;
+      if (measure || now !== visible || entries.some((entry) => entry.target !== slot)) flushSync(check);
+      visible = now;
+    });
     observer.observe(slot);
     if (news) observer.observe(news);
     if (slot.parentElement) observer.observe(slot.parentElement);

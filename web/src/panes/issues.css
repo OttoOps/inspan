@@ -99,6 +99,7 @@
 }
 .ix-new:hover { border-color: var(--blue); }
 .ix-pane > .ix-new { align-self: flex-start; }
+.ix-pane:not([data-short]):has(> .ix-list:last-child)::after { content: ""; flex: 0 0 26px; }
 .ix-row:last-child { border-bottom: 0; }
 .ix-row:hover, .ix-row[data-inspected] { background: var(--surface-hover); }
 .ix-row[data-receded] { background: var(--surface-receded); }

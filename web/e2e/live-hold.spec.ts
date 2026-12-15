@@ -1028,3 +1028,23 @@ test.describe("Initiatives holds still while it is in use", () => {
     await expect(ini.getByRole("button", { name: "Inspect acme/ledger", exact: true })).toBeFocused();
   });
 });
+
+test("keeps the focused Needs you strip in its title bar as the count grows", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the phone keeps the strip above the cards");
+  const first = boardState(gateCards(8));
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  const needs = pane(page, "needs");
+  await slot(page, "needs", 562);
+  await needs.locator("article.nc").first().hover();
+  await emit({ ...first, rev: 2, cards: gateCards(9) });
+  const news = needs.locator(".pane-slot .nc-new");
+  await news.focus();
+  const before = await needs.locator("article.nc").first().boundingBox();
+  await emit({ ...first, rev: 3, cards: gateCards(10) });
+  await expect(needs.locator(".pane-count")).toHaveText("10");
+  await frames(page);
+  await expect(news).toBeFocused();
+  expect(await needs.locator("article.nc").first().boundingBox()).toEqual(before);
+});

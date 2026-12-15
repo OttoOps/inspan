@@ -65,12 +65,13 @@ test("keeps Inspect still when Show N new moves under rows that just fit", async
   expect(await go.boundingBox()).toEqual(before);
 });
 
+const item = (n: number) => ({
+  ...ledger, thread: `th-${n}`, issue: `acme/ledger#${n}`, label: `ledger#${n}`,
+  pr: { url: `https://github.com/acme/ledger/pull/${n}`, number: n, state: "open", verdict: "review" },
+});
+
 test("the scrollbar below held PRs leaves the filters still", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 420 });
-  const item = (n: number) => ({
-    ...ledger, thread: `th-${n}`, issue: `acme/ledger#${n}`, label: `ledger#${n}`,
-    pr: { url: `https://github.com/acme/ledger/pull/${n}`, number: n, state: "open", verdict: "review" },
-  });
   const first = { ...boardState(), tree: [item(10), item(11)] };
   const emit = await liveStream(page, first);
   await serveBoard(page, first);
@@ -89,3 +90,33 @@ test("the scrollbar below held PRs leaves the filters still", async ({ page }) =
   expect(await overflow()).toBe(true);
   expect(await filters()).toEqual(before);
 });
+
+for (const id of ["prs", "issues"]) {
+  test(`keeps the last held row in view when the ${id} list just fits`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 560 });
+    const first = { ...boardState(), tree: Array.from({ length: 6 }, (_, i) => item(i + 10)) };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await page.getByRole("tab", { name: id === "prs" ? /^PRs/ : /^Issues/ }).click();
+    const box = pane(page, id);
+    const head = box.locator(".ix-hd").first();
+    if (id === "issues" && (await head.getAttribute("aria-expanded")) === "false") await head.click();
+    const list = box.locator(".pr-list, .ix-list");
+    const row = list.locator(".pr-row, .ix-row").last();
+    await expect(row).toBeVisible();
+    await frames(page, 5);
+    const overflow = await list.evaluate((el) => el.scrollHeight - el.clientHeight);
+    await page.setViewportSize({ width: 390, height: 560 + overflow + 3 });
+    await frames(page, 5);
+    expect(await list.evaluate((el) => el.clientHeight >= el.scrollHeight)).toBe(true);
+    await row.hover();
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const before = await row.boundingBox();
+    await emit({ ...first, rev: 2, tree: [...first.tree, item(99)] });
+    await expect(box.locator(".pr-new, .ix-new")).toBeVisible();
+    await frames(page, 5);
+    await expect(row).toBeInViewport({ ratio: 1 });
+    expect(await row.boundingBox()).toEqual(before);
+  });
+}
