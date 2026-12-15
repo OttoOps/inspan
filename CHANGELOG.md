@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.92.0](https://github.com/OttoOps/inspan/compare/v0.91.2...v0.92.0) - 2026-12-15
+
+### Added
+
+- *(web)* add Tiers editor and Roles settings
+
+### Fixed
+
+- *(web)* preserve role keys and drafts on 409
+- *(web)* guard active drafts and pending writes
+- *(web)* harden tiers and roles editor states
+- address tiers and roles review findings
+
 ## [0.91.2](https://github.com/OttoOps/inspan/compare/v0.91.1...v0.91.2) - 2026-12-15
 
 ### Fixed
