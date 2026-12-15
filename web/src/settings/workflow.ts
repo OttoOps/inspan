@@ -249,12 +249,12 @@ function stringList(v: JsonValue | undefined): string[] {
 }
 
 function tierOf(v: JsonValue): WfTier | null {
-  if (!isObject(v) || typeof v.name !== "string" || !v.name) return null;
+  if (!isObject(v) || typeof v.name !== "string") return null;
   return {
     name: v.name,
     builtin: v.builtin === true,
     set: v.set === true,
-    editable: v.editable !== false,
+    editable: v.editable !== false && v.name.length > 0,
     value: v.value ?? null,
     defaultValue: v.default ?? null,
     defaultLine: text(v.defaultLine),
@@ -289,11 +289,11 @@ function roleOf(v: JsonValue): WfRole | null {
 }
 
 function unusedBindingOf(v: JsonValue): WfUnusedRoleBinding | null {
-  if (!isObject(v) || typeof v.role !== "string" || !v.role) return null;
+  if (!isObject(v) || typeof v.role !== "string") return null;
   return {
     role: v.role,
     binding: v.binding ?? null,
-    editable: v.editable !== false,
+    editable: v.editable !== false && v.role.length > 0,
     unused: v.unused === true,
     warning: text(v.warning),
     problems: stringList(v.problems),
@@ -441,9 +441,7 @@ function anyModels(d: ModelsData | null): ProviderModel[] {
 function matchingProviders(d: ModelsData | null, provider: string): Provider[] {
   const all = d?.providers ?? [];
   if (!provider) return all;
-  const exact = all.filter((p) => p.id === provider);
-  if (exact.length) return exact;
-  return all.filter((p) => p.driver === provider);
+  return all.filter((p) => p.id === provider || p.driver === provider);
 }
 
 export function isProviderDriver(d: ModelsData | null, provider: string): boolean {
@@ -452,25 +450,43 @@ export function isProviderDriver(d: ModelsData | null, provider: string): boolea
   return !all.some((p) => p.id === provider) && all.some((p) => p.driver === provider);
 }
 
+export function isDriverWideProvider(d: ModelsData | null, provider: string): boolean {
+  if (!provider) return false;
+  const matched = matchingProviders(d, provider);
+  if (!matched.length) return false;
+  return isProviderDriver(d, provider) || (matched.length > 1 && matched.some((p) => p.driver === provider));
+}
+
 export function bindingProviderChoice(d: ModelsData | null, current: string): Choice {
   const base = reviewerProviderChoice(d);
-  if (!current || base.options.some((o) => o.value === current)) return base;
-  const label = isProviderDriver(d, current) ? `${current} (any ${current} instance)` : `${current} (not offered)`;
-  return { options: [...base.options, { value: current, label }], disabled: false };
+  if (base.disabled) {
+    if (!current) return base;
+    return { options: [{ value: current, label: `${current} (not offered)` }], disabled: false };
+  }
+  const options = base.options.map((o) =>
+    o.value && isDriverWideProvider(d, o.value) ? { value: o.value, label: `${o.label} (any ${o.value} instance)` } : o,
+  );
+  if (current && !options.some((o) => o.value === current)) {
+    const label = isProviderDriver(d, current) ? `${current} (any ${current} instance)` : `${current} (not offered)`;
+    options.push({ value: current, label });
+  }
+  return { options, disabled: false };
 }
 
 export function bindingModelChoice(d: ModelsData | null, provider: string): Choice {
   if (!provider) return reviewerModelChoice(d, "");
-  if ((d?.providers ?? []).some((p) => p.id === provider)) return modelChoice(d, provider);
-  const models = modelsFromProviders(matchingProviders(d, provider));
+  const matched = matchingProviders(d, provider);
+  if (matched.length === 1 && matched[0]!.id === provider) return modelChoice(d, provider);
+  const models = modelsFromProviders(matched);
   if (!models.length) return { options: [{ value: "", label: "No models listed" }], disabled: true };
   return { options: models.map((m) => ({ value: m.id, label: m.id })), disabled: false };
 }
 
 export function bindingModelOf(d: ModelsData | null, provider: string, model: string): ProviderModel | null {
   if (!provider) return reviewerModelOf(d, "", model);
-  if ((d?.providers ?? []).some((p) => p.id === provider)) return modelOf(d, provider, model);
-  const models = modelsFromProviders(matchingProviders(d, provider));
+  const matched = matchingProviders(d, provider);
+  if (matched.length === 1 && matched[0]!.id === provider) return modelOf(d, provider, model);
+  const models = modelsFromProviders(matched);
   return models.find((m) => m.id === model) ?? models[0] ?? null;
 }
 
@@ -927,9 +943,18 @@ export function bindingSummary(v: JsonValue | undefined): string {
   return modelLabel(v);
 }
 
+export function bindingIsActive(r: WfRole): boolean {
+  if (!r.set || r.binding === null) return false;
+  if (r.source === "role binding") return true;
+  if (isObject(r.binding) && typeof r.binding.tier === "string") {
+    return r.via.toLowerCase() === `tiers.${r.binding.tier.toLowerCase()}`;
+  }
+  return false;
+}
+
 export function roleFallbackLabel(r: WfRole): string {
   if (r.via.startsWith("models.")) return `Fallback to ${r.via}`;
-  if (!r.set && r.source === "built-in tier") return "Built-in default";
+  if (r.source === "built-in tier" && !bindingIsActive(r)) return "Built-in default";
   return "";
 }
 
@@ -1044,17 +1069,25 @@ export function resolveRoleAnchor(
   ed: { projectId: string | null; repo: string; role: string; isUnused: boolean },
 ): { projectId: string | null; isUnused: boolean } | null {
   if (!data) return null;
+  if (data.projectsError && (ed.projectId !== null || !ed.isUnused)) return null;
   const groups = data.roles.filter((g) => g.editable && g.key === ed.repo);
   const exact = groups.find((g) => g.projectId === ed.projectId);
   if (exact) {
     if (ed.isUnused && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) return { projectId: exact.projectId, isUnused: true };
     if (!ed.isUnused && exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
-    if (exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
-    if (exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) return { projectId: exact.projectId, isUnused: true };
+    if (ed.isUnused && exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
+    if (!ed.isUnused && exact.projectId !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+      return { projectId: exact.projectId, isUnused: true };
+    }
   }
-  const declared = groups.filter((g) => g.roles.some((r) => r.role === ed.role));
-  if (declared.length === 1) return { projectId: declared[0]!.projectId, isUnused: false };
+  if (!ed.isUnused) {
+    const declared = groups.filter((g) => g.projectId !== null && g.roles.some((r) => r.role === ed.role));
+    if (declared.length >= 1) return { projectId: declared[0]!.projectId, isUnused: false };
+    return null;
+  }
   const unused = groups.filter((g) => g.unusedBindings.some((u) => u.editable && u.role === ed.role));
-  if (unused.length === 1) return { projectId: unused[0]!.projectId, isUnused: true };
+  if (unused.length >= 1) return { projectId: unused[0]!.projectId, isUnused: true };
+  const declared = groups.filter((g) => g.projectId !== null && g.roles.some((r) => r.role === ed.role));
+  if (declared.length >= 1) return { projectId: declared[0]!.projectId, isUnused: false };
   return null;
 }

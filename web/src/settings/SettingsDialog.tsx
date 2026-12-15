@@ -51,6 +51,7 @@ export function SettingsDialog() {
   const browserFocus = useRef<string | null>(null);
   const refocus = useRef<string | null>(null);
   const themesAfter = useRef(false);
+  const wfDirty = useRef(false);
   const [m] = useState(
     () =>
       new ConfModel({
@@ -91,6 +92,7 @@ export function SettingsDialog() {
   const [pickerHome] = useState(() => document.createElement("div"));
   const [flowHome] = useState(() => document.createElement("div"));
   const [opens, setOpens] = useState(0);
+  const [wfReset, setWfReset] = useState(0);
   const [wasOpen, setWasOpen] = useState(false);
   if (settings.open !== wasOpen) {
     setWasOpen(settings.open);
@@ -191,13 +193,13 @@ export function SettingsDialog() {
   useEffect(() => {
     if (!full) return;
     const onUnload = (e: BeforeUnloadEvent) => {
-      if (!m.dirty()) return;
+      if (!m.dirty() && !(open && wfDirty.current)) return;
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onUnload);
     return () => window.removeEventListener("beforeunload", onUnload);
-  }, [full, m]);
+  }, [full, open, m]);
 
   const closeRef = useRef(() => {});
   useEffect(() => {
@@ -238,7 +240,7 @@ export function SettingsDialog() {
   const toThemes = openThemes
     ? () => {
         if (m.busy) return;
-        if (full && m.dirty()) {
+        if (full && (m.dirty() || wfDirty.current)) {
           ask(true);
           themesAfter.current = true;
           return;
@@ -257,7 +259,7 @@ export function SettingsDialog() {
   const closeReq = () => {
     if (m.busy) return;
     if (m.confirming) return ask(false);
-    if (full && m.dirty()) return ask(true);
+    if (full && (m.dirty() || wfDirty.current)) return ask(true);
     settings.close();
   };
 
@@ -465,6 +467,8 @@ export function SettingsDialog() {
                 const then = themesAfter.current && openThemes;
                 themesAfter.current = false;
                 if (!m.dropAndClose()) return;
+                wfDirty.current = false;
+                setWfReset((n) => n + 1);
                 if (then) then();
                 else settings.close();
               }}
@@ -522,7 +526,20 @@ export function SettingsDialog() {
             pickerHome,
           )
         : null}
-      {opens && full ? createPortal(<WorkflowSlots active={open && m.tab === "workflow"} opened={opens} keep={open} />, flowHome) : null}
+      {opens && full
+        ? createPortal(
+            <WorkflowSlots
+              active={open && m.tab === "workflow"}
+              opened={opens}
+              reset={wfReset}
+              keep={open}
+              onDirtyChange={(dirty) => {
+                wfDirty.current = dirty;
+              }}
+            />,
+            flowHome,
+          )
+        : null}
     </dialog>
   );
 }

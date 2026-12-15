@@ -1292,10 +1292,11 @@ describe("WorkflowSlots", () => {
       const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: put, clearRepoRole: clear });
       const sec = section("Roles");
 
-      // Explicit null binding renders Edit + Clear + Saved binding: null.
+      // Explicit null binding renders Edit + Clear + Saved binding: null + Built-in default badge (S12).
       const groupA = within(sec).getByRole("group", { name: "Widgets A acme/widgets" });
       const groupB = within(sec).getByRole("group", { name: "Widgets B acme/widgets" });
       expect(groupA).toHaveTextContent("Saved binding: null");
+      expect(groupA).toHaveTextContent("Built-in default");
       expect(within(groupA).getByRole("button", { name: "Clear role design for acme/widgets" })).toBeInTheDocument();
 
       // Clicking Edit in checkout B mounts only ONE editor (inside checkout B, not A).
@@ -1333,6 +1334,227 @@ describe("WorkflowSlots", () => {
       const recovered = await within(sec).findByRole("group", { name: "Edit role security for acme/widgets" });
       expect(recovered).toHaveTextContent(/T3 projects could not load/);
       expect(within(recovered).getByRole("button", { name: "Save role binding" })).toBeDisabled();
+    });
+
+    it("keeps a role draft open across a 409 reload when its original checkout disappears but another checkout still declares it", async () => {
+      const checkoutA: JsonValue = {
+        projectId: "p-a",
+        title: "Widgets A",
+        repo: "acme/widgets",
+        key: "acme/widgets",
+        editable: true,
+        catalog: ".inspan.json",
+        roles: [
+          {
+            role: "design",
+            description: "Architect",
+            side: "worker",
+            needs: [],
+            tier: "senior",
+            seats: 1,
+            minFamilies: 1,
+            set: false,
+            binding: null,
+            source: "built-in tier",
+            via: "tiers.senior",
+            target: "claude-opus-5-5 effort high",
+            line: "",
+            info: [],
+            problems: [],
+            warnings: [],
+          },
+        ],
+        unusedBindings: [],
+        problems: [],
+      };
+      const checkoutB: JsonValue = { ...(checkoutA as object), projectId: "p-b", title: "Widgets B" };
+      let puts = 0;
+      const put = vi.fn(async () => {
+        puts += 1;
+        if (puts === 1) throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+        return roleView([checkoutB], { modelsRev: 4 });
+      });
+      let reads = 0;
+      const read = vi.fn(async () =>
+        (reads += 1) === 1 ? roleView([checkoutA, checkoutB], { modelsRev: 1 }) : roleView([checkoutB], { modelsRev: 3 }),
+      );
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: put });
+      const sec = section("Roles");
+      const groupA = within(sec).getByRole("group", { name: "Widgets A acme/widgets" });
+      await user.click(within(groupA).getByRole("button", { name: "Bind role design for acme/widgets" }));
+      const edA = within(groupA).getByRole("group", { name: "Edit role design for acme/widgets" });
+      await user.click(within(edA).getByRole("button", { name: "Tier" }));
+      await user.click(within(edA).getByRole("button", { name: "Save role binding" }));
+
+      // Checkout A is gone after reload, but the draft re-anchors cleanly inside Checkout B.
+      const groupB = within(sec).getByRole("group", { name: "Widgets B acme/widgets" });
+      const edB = await within(groupB).findByRole("group", { name: "Edit role design for acme/widgets" });
+      expect(within(edB).getByRole("button", { name: "Save role binding" })).not.toBeDisabled();
+      await user.click(within(edB).getByRole("button", { name: "Save role binding" }));
+      expect(put).toHaveBeenLastCalledWith("acme/widgets", "design", { tier: "senior" }, 3, "s1");
+    });
+
+    it("freezes an open role editor while Clear is in flight and reports malformed remaining tiers accurately on Reset", async () => {
+      const pendingClear = deferred<Json>();
+      const clearRole = vi.fn(() => pendingClear.promise);
+      const resetTier = vi.fn(async () =>
+        roleView(ROLES, {
+          modelsRev: 2,
+          tiers: [
+            {
+              name: "Senior",
+              builtin: true,
+              set: true,
+              editable: true,
+              value: "bad",
+              default: { model: "claude-opus-5-5", effort: "high" },
+              defaultLine: "claude-opus-5-5 effort high",
+              source: "built-in tier",
+              target: "claude-opus-5-5 effort high",
+              line: "claude-opus-5-5 effort high",
+              problems: ["tiers.Senior: invalid"],
+            },
+          ],
+        }),
+      );
+      const initial = roleView(ROLES, {
+        modelsRev: 1,
+        tiers: [
+          {
+            name: "senior",
+            builtin: true,
+            set: true,
+            editable: true,
+            value: { model: "gpt-6.2-sol" },
+            default: { model: "claude-opus-5-5", effort: "high" },
+            defaultLine: "claude-opus-5-5 effort high",
+            source: "user tier",
+            target: "gpt-6.2-sol",
+            line: "gpt-6.2-sol",
+            problems: [],
+          },
+          {
+            name: "Senior",
+            builtin: true,
+            set: true,
+            editable: true,
+            value: "bad",
+            default: { model: "claude-opus-5-5", effort: "high" },
+            defaultLine: "claude-opus-5-5 effort high",
+            source: "built-in tier",
+            target: "claude-opus-5-5 effort high",
+            line: "claude-opus-5-5 effort high",
+            problems: ["tiers.Senior: invalid"],
+          },
+        ],
+      });
+      const { user } = await setup({
+        workflow: vi.fn(async () => initial),
+        models: vi.fn(async () => MODELS),
+        clearRepoRole: clearRole,
+        clearWorkflowTier: resetTier,
+      });
+
+      // S8: Resetting senior while malformed Senior remains does not claim Senior overrides the tier.
+      const tiersSec = section("Tiers");
+      await user.click(within(tiersSec).getByRole("button", { name: "Reset tier senior" }));
+      expect(await within(tiersSec).findByText("Removed tier senior; Senior is still saved in workflow.json (built-in default).")).toBeInTheDocument();
+
+      // S9: Clicking Clear while the same role's editor is open freezes the editor until Clear finishes.
+      const rolesSec = section("Roles");
+      await user.click(within(rolesSec).getByRole("button", { name: "Edit role security for acme/widgets" }));
+      const ed = within(rolesSec).getByRole("group", { name: "Edit role security for acme/widgets" });
+      await user.click(within(rolesSec).getByRole("button", { name: "Clear role security for acme/widgets" }));
+      expect(ed.querySelector(".wf-fields")).toHaveAttribute("inert");
+      expect(within(ed).getByRole("button", { name: "Save role binding" })).toBeDisabled();
+      expect(within(ed).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+      await act(async () => {
+        pendingClear.resolve(roleView(ROLES, { modelsRev: 3 }));
+      });
+      await waitFor(() => expect(within(rolesSec).queryByRole("group", { name: "Edit role security for acme/widgets" })).toBeNull());
+    });
+
+    it("renders empty-string tier and unused role keys read-only with their problems and labels colliding driver-wide instances", async () => {
+      const collidingModels = {
+        instanceLabels: { codex: "Codex", "codex-b": "Codex B" },
+        providers: [
+          { id: "codex", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["high"], defaultEffort: "high" }] },
+          { id: "codex-b", driver: "codex", models: [{ id: "o3", efforts: ["high"], defaultEffort: "high" }] },
+        ],
+        pools: [],
+      };
+      const withEmpty = roleView(
+        [
+          {
+            projectId: null,
+            title: null,
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: null,
+            roles: [],
+            unusedBindings: [
+              {
+                role: "",
+                editable: false,
+                unused: false,
+                binding: { tier: "senior" },
+                warning: null,
+                problems: ['repos["acme/widgets"].roles."": role name cannot be empty'],
+              },
+            ],
+            problems: [],
+          },
+        ],
+        {
+          tiers: [
+            {
+              name: "",
+              builtin: false,
+              set: true,
+              editable: false,
+              value: { model: "gpt-6.2-sol" },
+              default: null,
+              defaultLine: null,
+              source: "inactive",
+              target: "",
+              line: "",
+              problems: ['tiers."": tier name cannot be empty'],
+            },
+            {
+              name: "senior",
+              builtin: true,
+              set: false,
+              editable: true,
+              value: null,
+              default: { provider: "codex", model: "o3", effort: "high" },
+              defaultLine: "codex o3 effort high",
+              source: "built-in tier",
+              target: "codex o3 effort high",
+              line: "codex o3 effort high",
+              problems: [],
+            },
+          ],
+        },
+      );
+      const { user } = await setup({ workflow: vi.fn(async () => withEmpty), models: vi.fn(async () => collidingModels) });
+
+      const tiersSec = section("Tiers");
+      expect(tiersSec).toHaveTextContent("(empty name)");
+      expect(tiersSec).toHaveTextContent("(fix its name in the file)");
+      expect(tiersSec).toHaveTextContent('tiers."": tier name cannot be empty');
+
+      const rolesSec = section("Roles");
+      expect(rolesSec).toHaveTextContent("(empty name)");
+      expect(rolesSec).toHaveTextContent('repos["acme/widgets"].roles."": role name cannot be empty');
+
+      // Selecting an instance whose ID equals its driver kind labels it driver-wide and shows models from all matching instances.
+      await user.click(within(tiersSec).getByRole("button", { name: "Override tier senior" }));
+      const ed = within(tiersSec).getByRole("group", { name: "Override tier senior" });
+      expect(within(ed).getByRole("combobox", { name: "Instance" })).toHaveDisplayValue("Codex (any codex instance)");
+      expect(within(ed).getByRole("combobox", { name: "Model" })).toHaveValue("o3");
+      expect(ed).toHaveTextContent("Matches any enabled codex instance offering this model.");
     });
   });
 });

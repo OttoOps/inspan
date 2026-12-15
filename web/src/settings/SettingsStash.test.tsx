@@ -305,4 +305,121 @@ describe("Settings drafts across a refused session", () => {
     expect(detached).toHaveTextContent(/no longer listed in the current projects/);
     expect(within(detached).getByRole("button", { name: "Save role binding" })).toBeDisabled();
   });
+
+  it("prompts before discarding open tier or role drafts on Escape and keeps declared-role drafts detached under projectsError", async () => {
+    const user = userEvent.setup();
+    const withRoles = {
+      ...(WORKFLOW as object),
+      modelsRev: 2,
+      modelsSession: "s1",
+      tiers: [
+        {
+          name: "senior",
+          builtin: true,
+          set: false,
+          editable: true,
+          value: null,
+          default: { model: "opus", effort: "high" },
+          defaultLine: "opus effort high",
+          source: "built-in tier",
+          target: "opus effort high",
+          line: "opus effort high",
+          problems: [],
+        },
+      ],
+      tiersProblems: [],
+      roles: [
+        {
+          projectId: "p1",
+          title: "Widgets",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "design",
+              description: "Architect",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: { tier: "senior" },
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "opus effort high",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+      ],
+    } as JsonValue;
+    const workflow = vi.fn(async () => withRoles);
+    const first = load({ workflow });
+    await first.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+
+    // S3: Typing a tier draft and pressing Escape prompts before discarding.
+    const tiers = await within(dialog()).findByRole("region", { name: "Tiers" });
+    await user.click(within(tiers).getByRole("button", { name: "Add tier" }));
+    const tierEd = within(tiers).getByRole("group", { name: "Add a custom tier" });
+    await user.type(within(tierEd).getByRole("textbox", { name: "Tier name" }), "deep");
+
+    await user.keyboard("{Escape}");
+    expect(within(dialog()).getByText("Discard your unsaved changes?")).toBeVisible();
+    await user.click(within(dialog()).getByRole("button", { name: "Keep editing" }));
+    expect(within(tierEd).getByRole("textbox", { name: "Tier name" })).toHaveValue("deep");
+
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog()).getByRole("button", { name: "Discard and close" }));
+    expect(document.getElementById("settings-dlg")).not.toHaveAttribute("open");
+
+    // Reopening starts clean with no leftover tier editor.
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    expect(within(within(dialog()).getByRole("region", { name: "Tiers" })).queryByRole("group", { name: "Add a custom tier" })).toBeNull();
+
+    // S4: A declared-role draft restored when projectsError is set stays detached even when a saved-only row matches.
+    const roles = within(dialog()).getByRole("region", { name: "Roles" });
+    await user.click(within(roles).getByRole("button", { name: "Edit role design for acme/widgets" }));
+    await signOut(first.store);
+
+    const savedOnlyWithError = {
+      ...(WORKFLOW as object),
+      modelsRev: 2,
+      modelsSession: "s1",
+      projectsError: "T3 offline",
+      tiers: [],
+      tiersProblems: [],
+      roles: [
+        {
+          projectId: null,
+          title: null,
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: null,
+          roles: [],
+          unusedBindings: [{ role: "design", editable: true, unused: false, binding: { tier: "senior" }, warning: null, problems: [] }],
+          problems: [],
+        },
+      ],
+    } as JsonValue;
+    const second = load({ workflow: vi.fn(async () => savedOnlyWithError) });
+    await second.emit();
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const detached = await within(within(dialog()).getByRole("region", { name: "Roles" })).findByRole("group", {
+      name: "Edit role design for acme/widgets",
+    });
+    expect(detached).toHaveTextContent(/T3 projects could not load/);
+    expect(within(detached).getByRole("button", { name: "Save role binding" })).toBeDisabled();
+  });
 });

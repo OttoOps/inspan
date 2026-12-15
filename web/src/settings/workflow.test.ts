@@ -18,6 +18,7 @@ import {
   draftProblem,
   draftsFrom,
   editDraft,
+  isDriverWideProvider,
   jsonProblem,
   move,
   options,
@@ -565,7 +566,8 @@ describe("tiers and roles helpers", () => {
     expect(roleFallbackLabel({ ...baseRole, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
     expect(roleFallbackLabel({ ...baseRole, set: true, binding: { tier: "senior" }, via: "tiers.senior", source: "built-in tier" })).toBe("");
     expect(roleFallbackLabel({ ...baseRole, set: true, binding: { pool: "opus" }, via: "roles.design", source: "role binding" })).toBe("");
-    expect(roleFallbackLabel({ ...baseRole, set: true, binding: null, via: "tiers.senior", source: "built-in tier" })).toBe("");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: null, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: "bad", via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
   });
 
   it("validates custom tier names and checks case-insensitive collisions", () => {
@@ -668,6 +670,82 @@ describe("tiers and roles helpers", () => {
     expect(
       settleBindingRow(withDrivers, { mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "low", pool: "" }),
     ).toEqual({ mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "low", pool: "" });
+
+    // Instance ID colliding with driver kind: expose models/efforts from all matching instances and label driver-wide.
+    const colliding = {
+      instanceLabels: { codex: "Codex", "codex-b": "Codex B" },
+      providers: [
+        { id: "codex", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["high"], defaultEffort: "high" }] },
+        { id: "codex-b", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["medium", "high"], defaultEffort: "high" }, { id: "o3", efforts: ["high"], defaultEffort: "high" }] },
+      ],
+      pools: [],
+    };
+    expect(isDriverWideProvider(colliding, "codex")).toBe(true);
+    expect(isDriverWideProvider(colliding, "codex-b")).toBe(false);
+    expect(bindingProviderChoice(colliding, "codex").options).toContainEqual({
+      value: "codex",
+      label: "Codex (any codex instance)",
+    });
+    expect(bindingModelChoice(colliding, "codex").options).toEqual([
+      { value: "gpt-6.2-sol", label: "gpt-6.2-sol" },
+      { value: "o3", label: "o3" },
+    ]);
+    expect(bindingModelOf(colliding, "codex", "gpt-6.2-sol")?.efforts).toEqual(["high", "medium"]);
+    expect(
+      settleBindingRow(colliding, { mode: "model", provider: "codex", model: "o3", effort: "high", pool: "" }),
+    ).toEqual({ mode: "model", provider: "codex", model: "o3", effort: "high", pool: "" });
+  });
+
+  it("preserves empty-string tier names and unused role keys as read-only rows with problems", () => {
+    const parsed = asWorkflow({
+      configPath: "/cfg/workflow.json",
+      slots: {},
+      tiers: [
+        {
+          name: "",
+          builtin: false,
+          set: true,
+          editable: false,
+          value: { model: "gpt-6.2-sol" },
+          default: null,
+          defaultLine: null,
+          source: "inactive",
+          target: "",
+          line: "",
+          problems: ['tiers."": tier name cannot be empty'],
+        },
+      ],
+      roles: [
+        {
+          projectId: null,
+          title: null,
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: null,
+          roles: [],
+          unusedBindings: [
+            {
+              role: "",
+              editable: false,
+              unused: false,
+              binding: { tier: "senior" },
+              warning: null,
+              problems: ['repos["acme/widgets"].roles."": role name cannot be empty'],
+            },
+          ],
+          problems: [],
+        },
+      ],
+    });
+    expect(parsed?.tiers).toHaveLength(1);
+    expect(parsed?.tiers[0]).toMatchObject({ name: "", editable: false, problems: ['tiers."": tier name cannot be empty'] });
+    expect(parsed?.roles[0]?.unusedBindings).toHaveLength(1);
+    expect(parsed?.roles[0]?.unusedBindings[0]).toMatchObject({
+      role: "",
+      editable: false,
+      problems: ['repos["acme/widgets"].roles."": role name cannot be empty'],
+    });
   });
 
   it("anchors and validates role targets across multiple checkouts sharing an origin", () => {
@@ -708,7 +786,35 @@ describe("tiers and roles helpers", () => {
     expect(roleTargetExists(multi, "acme/widgets", "sec", "p1")).toBe(false);
     expect(resolveRoleAnchor(multi, { projectId: "p2", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
     expect(resolveRoleAnchor(multi, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false });
-    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toBeNull();
+    // Surviving checkout re-anchors when original checkout disappears (S2).
+    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false });
     expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "sec", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
+
+    // Declared-role draft never re-anchors onto a saved-only row when projectsError is set (S4).
+    const withProjErr = data(
+      {},
+      {
+        projectsError: "T3 offline",
+        roles: [
+          {
+            projectId: null,
+            title: null,
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: null,
+            roles: [],
+            unusedBindings: [{ role: "design", editable: true, unused: false, binding: { tier: "senior" }, warning: null, problems: [] }],
+            problems: [],
+          },
+        ],
+      },
+    );
+    expect(resolveRoleAnchor(withProjErr, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toBeNull();
+    // Saved-only unused binding still anchors to its own saved-only group under projectsError.
+    expect(resolveRoleAnchor(withProjErr, { projectId: null, repo: "acme/widgets", role: "design", isUnused: true })).toEqual({
+      projectId: null,
+      isUnused: true,
+    });
   });
 });

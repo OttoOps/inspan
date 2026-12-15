@@ -784,12 +784,35 @@ function Section({ slot, s, models, write, edit, save, clear, children }: { slot
   );
 }
 
-export function WorkflowSlots({ active, opened = 0, keep = false }: { active: boolean; opened?: number; keep?: boolean }) {
+export function WorkflowSlots({
+  active,
+  opened = 0,
+  reset = 0,
+  keep = false,
+  onDirtyChange,
+}: {
+  active: boolean;
+  opened?: number;
+  reset?: number;
+  keep?: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const store = useBoardStore();
   const models = asModelsData(useBoard((b) => b.models.data));
   const [first] = useState(() => wfRestore(stashTake<WfStash>("workflow")));
   const st = useRef<WfState>(first);
   const [view, setView] = useState<WfState>(first);
+  const dirtyParts = useRef({ tiers: false, roles: false });
+  const reportDirty = useCallback(
+    (part: "tiers" | "roles", dirty: boolean) => {
+      if (dirtyParts.current[part] === dirty) return;
+      dirtyParts.current[part] = dirty;
+      onDirtyChange?.(dirtyParts.current.tiers || dirtyParts.current.roles);
+    },
+    [onDirtyChange],
+  );
+  const onTiersDirty = useCallback((dirty: boolean) => reportDirty("tiers", dirty), [reportDirty]);
+  const onRolesDirty = useCallback((dirty: boolean) => reportDirty("roles", dirty), [reportDirty]);
   useAuthStash("workflow", () => (keep ? wfStash(st.current) : null));
   const reqSeq = useRef(0);
   const loads = useRef(new Set<AbortController>());
@@ -992,8 +1015,8 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
             ) : null}
           </Section>
         ))}
-        <TiersSection s={view} models={models} opened={opened} keep={keep} write={writeTier} />
-        <RolesSection s={view} models={models} opened={opened} keep={keep} write={writeRole} />
+        <TiersSection s={view} models={models} opened={opened} reset={reset} keep={keep} write={writeTier} onDirtyChange={onTiersDirty} />
+        <RolesSection s={view} models={models} opened={opened} reset={reset} keep={keep} write={writeRole} onDirtyChange={onRolesDirty} />
       </>
     );
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;
