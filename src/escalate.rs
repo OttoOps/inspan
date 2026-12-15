@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::board::{BOARD, Card, CardRef, LaunchArgs, NewCard};
 use crate::clock::{iso, local_clock, parse_ts, plus_minutes};
 use crate::store::Link;
-use crate::wf::{WATCHER, Wf};
+use crate::wf::Wf;
 
 pub const OPEN_THREAD: &str = "Open thread";
 pub const NUDGE_AGAIN: &str = "Nudge again";
@@ -124,26 +124,39 @@ impl EscalateAct {
 }
 
 impl Wf {
-    pub(crate) fn escalate_to_board(&self, ln: &Link, esc: &CardEscalation) -> Result<String> {
+    pub(crate) fn escalate_to_board(
+        &self,
+        ln: &mut Link,
+        esc: &CardEscalation,
+        run: Option<String>,
+        now: &str,
+    ) -> Result<bool> {
         let body = esc.body(&ln.label);
-        let handle = self.store.msg_new(WATCHER, BOARD, "escalate", &body, &self.now())?;
-        self.board_card(NewCard {
-            kind: "escalate",
-            label: Some(&ln.label),
-            ticket: Some(&ln.child),
-            link: ln.link.as_deref(),
-            body: &body,
-            handle: Some(&handle),
-            options: Some(escalation_options(ln)),
-            pr: None,
-            approval: None,
-            offer: None,
-            worker: None,
-            blocker: crate::board::Blocker::default(),
-            escalation: Some(esc),
-            watch: None,
-        })?;
-        Ok(handle)
+        let data = self.card_data(
+            NewCard {
+                kind: "escalate",
+                label: Some(&ln.label),
+                ticket: Some(&ln.child),
+                link: ln.link.as_deref(),
+                body: &body,
+                handle: None,
+                options: Some(escalation_options(ln)),
+                pr: None,
+                approval: None,
+                offer: None,
+                worker: None,
+                blocker: crate::board::Blocker::default(),
+                escalation: Some(esc),
+                watch: None,
+            },
+            None,
+        );
+        let text = crate::board::card_text(&self.redact(body.clone()));
+        let queued = self.store.queue_escalation(ln, &body, run, now, Some((text, data)))?;
+        if queued {
+            self.changed();
+        }
+        Ok(queued)
     }
 
     pub(crate) fn live_escalation(&self, mut c: Card) -> Card {

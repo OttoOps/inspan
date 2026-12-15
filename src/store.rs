@@ -2603,7 +2603,14 @@ impl Store {
         })
     }
 
-    pub(crate) fn queue_escalation(&self, ln: &mut Link, body: &str, run: Option<String>, at: &str) -> Result<bool> {
+    pub(crate) fn queue_escalation(
+        &self,
+        ln: &mut Link,
+        body: &str,
+        run: Option<String>,
+        at: &str,
+        board_card: Option<(String, Value)>,
+    ) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let Some(current) = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?.pop() else {
@@ -2624,11 +2631,22 @@ impl Store {
             return Ok(false);
         }
         let handle = Self::msg_insert(&tx, crate::wf::WATCHER, &ln.parent, "escalate", body, at)?;
-        let text = format!("{}\n{body}", crate::wf::header("escalate", &ln.label, &handle, None));
-        tx.execute(
-            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
-            params![ln.parent, text, handle, at],
-        )?;
+        if let Some((text, mut data)) = board_card {
+            let (idx, id) = Self::waiting_slot(&tx, &ln.parent)?;
+            data["handle"] = Value::String(handle.clone());
+            let item = WaitingItem { id, text, from: Some(ln.label.clone()), link: ln.link.clone(), at: at.into() };
+            Self::insert_waiting(&tx, &ln.parent, &item, Some(&data))?;
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                params![format!("waiting_cursor:{}", ln.parent), idx.to_string()],
+            )?;
+        } else {
+            let text = format!("{}\n{body}", crate::wf::header("escalate", &ln.label, &handle, None));
+            tx.execute(
+                "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+                params![ln.parent, text, handle, at],
+            )?;
+        }
         ln.escalated = true;
         ln.escalation = Some(Escalation { handle: Some(handle), run });
         let saved = Self::save_link(&tx, ln)?.expect("worker exists in this transaction");
@@ -2976,15 +2994,34 @@ impl Store {
             .collect())
     }
 
+    pub(crate) fn next_waiting_id(&self, owner: &str) -> Result<(usize, String)> {
+        Self::waiting_slot(&self.lock(), owner)
+    }
+
+    fn waiting_slot(c: &Connection, owner: &str) -> Result<(usize, String)> {
+        let ids = crate::wf::waiting_ids();
+        let mut st = c.prepare("SELECT id FROM waiting WHERE owner = ?1 AND resolved_at IS NULL")?;
+        let open = st.query_map([owner], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let cursor: Option<String> = c
+            .query_row("SELECT value FROM meta WHERE key = ?1", [format!("waiting_cursor:{owner}")], |r| r.get(0))
+            .optional()?;
+        let start = cursor.and_then(|s| s.parse::<usize>().ok()).map(|c| c + 1).unwrap_or(0);
+        let idx = (0..ids.len()).map(|step| (start + step) % ids.len()).find(|i| !open.contains(&ids[*i])).ok_or_else(
+            || anyhow::anyhow!("the waiting list is full ({} open items); resolve some first", ids.len()),
+        )?;
+        Ok((idx, ids[idx].clone()))
+    }
+
     pub fn waiting_insert(&self, owner: &str, item: &WaitingItem, data: Option<&Value>) -> Result<()> {
-        let data = data.map(Value::to_string);
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO waiting (owner, id, text, from_label, link, opened_at, data)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![owner, item.id, item.text, item.from, item.link, item.at, data],
-            )
-        })?;
+        self.with(|c| Self::insert_waiting(c, owner, item, data))
+    }
+
+    fn insert_waiting(c: &Connection, owner: &str, item: &WaitingItem, data: Option<&Value>) -> rusqlite::Result<()> {
+        c.execute(
+            "INSERT INTO waiting (owner, id, text, from_label, link, opened_at, data)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![owner, item.id, item.text, item.from, item.link, item.at, data.map(Value::to_string)],
+        )?;
         Ok(())
     }
 

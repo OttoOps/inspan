@@ -542,3 +542,53 @@ async fn serve_and_stdio_sharing_a_store_lose_no_gate_note_or_wake() {
     }
     assert!(merged > 0, "no seed raced a link save across the two processes");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_close_prevents_a_stale_board_escalation() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    let peer = h.peer();
+    let mut ticket = peer.store.link_get(TICKET).unwrap().unwrap();
+    ticket.nudges = ticket.params.miss;
+    peer.store.link_save(&ticket).unwrap();
+    h.fake.update(TICKET, json!({"status": "failed", "latestRunId": "run:failed", "updatedAt": T0}));
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(2).gate(&gate));
+    let (actions, ()) = tokio::join!(h.tick(1), async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), gate.arrived()).await.unwrap();
+        call(&peer, TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+        gate.release();
+    });
+    assert!(actions.is_empty(), "{actions:?}");
+    assert!(h.app.wf.cards().unwrap().is_empty());
+    let ticket = peer.store.link_get(TICKET).unwrap().unwrap();
+    assert!(ticket.closed && !ticket.escalated && ticket.escalation.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_peer_flush_holds_the_next_wake_when_dispatch_starts_a_turn() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    h.fake.run_on_send(TICKET, 5);
+    let peer = h.peer();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").target(TICKET).call(1).gate(&gate));
+    let (first, second) = tokio::join!(h.wf(WORKER, "send", json!({"kind":"event","body":"one"})), async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), gate.arrived()).await.unwrap();
+        let second = call(&peer, WORKER, "send", json!({"kind":"event","body":"two"}));
+        tokio::pin!(second);
+        assert!(futures_util::FutureExt::now_or_never(second.as_mut()).is_none());
+        assert_eq!(peer.store.outbox_all().unwrap().len(), 2);
+        gate.release();
+        second.await
+    });
+    assert_eq!(first["delivery"], "sent");
+    assert_eq!(second["delivery"], "queued");
+    assert_eq!(h.sent().len(), 1);
+    assert_eq!(peer.store.outbox_all().unwrap()[0].handle, second["handle"]);
+    h.tick(6).await;
+    assert_eq!(h.sent().len(), 2);
+    assert!(h.last_message().contains("two"));
+    assert!(peer.store.outbox_all().unwrap().is_empty());
+}

@@ -1953,10 +1953,8 @@ impl Wf {
 
     fn drop_relayed(&self, worker: &str, ticket: &str, note: &str) -> Result<()> {
         let mine = |c: &crate::board::Card| c.worker.as_ref().is_some_and(|w| w.thread == worker);
-        if !self.resolve_cards(mine, note)?.is_empty() {
-            self.sync_relay_gate(ticket)?;
-        }
-        Ok(())
+        self.resolve_cards(mine, note)?;
+        self.sync_relay_gate(ticket)
     }
 
     async fn reply(&self, me: &str, a: ReplyArgs) -> Result<Value> {
@@ -2107,13 +2105,12 @@ impl Wf {
             ln.gate_since = None;
             ln.gate_pr = None;
         }
-        let Some(dropped) = self.store.close_by_parent(&ln, !self.sentinel(Sentinel::OutboxNoPurge))? else {
-            return Ok(json!({"closed": ln.label}));
-        };
-        if dropped > 0 {
-            self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+        if let Some(dropped) = self.store.close_by_parent(&ln, !self.sentinel(Sentinel::OutboxNoPurge))? {
+            if dropped > 0 {
+                self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+            }
+            self.flow_soon();
         }
-        self.flow_soon();
         if ln.parent != BOARD {
             self.drop_relayed(&ln.child, &ln.parent, "the worker's link closed")?;
         }
@@ -2481,14 +2478,15 @@ impl Wf {
             if all_held(&mut items)? {
                 continue;
             }
-            let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
-            if all_held(&mut items)? {
-                continue;
-            }
+            let hold = |th: &Value, first: &crate::store::OutboxItem| {
+                ACTIVE.contains(&th["status"].as_str().unwrap_or(""))
+                    && self.mins(Some(&first.queued)).unwrap_or(0.0) < self.config().max_hold_minutes
+            };
+            let held = !force && self.read_thread(&to).await.is_ok_and(|th| hold(&th, &items[0]));
+            let _dispatch = self.store.lock_dispatch(&to).await?;
             if !self.sentinel(Sentinel::OutboxNoPurge)
                 && let Some(retired) = self.store.link_get(&to)?.filter(|l| l.closed)
             {
-                let _dispatch = self.store.lock_dispatch(&to).await?;
                 let root = self.store.meta_get(&format!("root_binding:{to}"))? == Some(retired.binding.to_string());
                 let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| {
                     i.allow_closed
@@ -2506,13 +2504,11 @@ impl Wf {
                 }
                 items = keep;
             }
-            if !force && let Some(th) = &th {
-                let held = self.mins(Some(&items[0].queued)).unwrap_or(0.0);
-                if ACTIVE.contains(&th["status"].as_str().unwrap_or("")) && held < self.config().max_hold_minutes {
-                    self.reach.hit(ReachPoint::OutboxHeld);
-                    continue;
-                }
+            if held {
+                self.reach.hit(ReachPoint::OutboxHeld);
+                continue;
             }
+            let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
             if let Some(th) = &th
                 && items.iter().any(watcher_wake)
                 && self.limited(&to, Some(th)).await
@@ -2522,13 +2518,13 @@ impl Wf {
                     continue;
                 }
             }
+            let pending = self.store.outbox_ids_to(&to)?;
+            items.retain(|item| pending.contains(&item.id));
             if all_held(&mut items)? {
                 continue;
             }
-            let _dispatch = self.store.lock_dispatch(&to).await?;
-            let pending = self.store.outbox_ids_to(&to)?;
-            items.retain(|item| pending.contains(&item.id));
-            if items.is_empty() {
+            if !force && th.as_ref().is_some_and(|th| hold(th, &items[0])) {
+                self.reach.hit(ReachPoint::OutboxHeld);
                 continue;
             }
             let handles: Vec<String> = items.iter().map(|i| i.handle.clone()).collect();
@@ -2855,9 +2851,9 @@ impl Wf {
                         thread: None,
                         recovered: false,
                     };
-                    ln.escalated = true;
-                    let handle = self.escalate_to_board(ln, &esc)?;
-                    ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
+                    if !self.escalate_to_board(ln, &esc, latest_run, &now)? {
+                        return Ok(());
+                    }
                 } else {
                     let how = match status {
                         "failed" if bad_end => format!("failed {in_a_row} runs in a row"),
@@ -2873,7 +2869,7 @@ impl Wf {
                         Self::where_is(ln)
                     );
                     let _routing = self.store.lock_routing().await?;
-                    if !self.store.queue_escalation(ln, &body, latest_run, &now)? {
+                    if !self.store.queue_escalation(ln, &body, latest_run, &now, None)? {
                         return Ok(());
                     }
                 }
