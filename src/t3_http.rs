@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::clock::{Clock, iso, minutes_since, parse_ts, plus_minutes};
-use crate::platform::{exe_name, home, process_exe};
+use crate::platform::{ProcessIdentity, exe_name, home, process_exe};
 use crate::store::{Store, StoredToken, StoredVoiceToken};
 use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_chars, unwrap_tool_result};
 use crate::upstream::is_loopback_host;
@@ -95,15 +95,18 @@ pub fn t3_pid() -> Option<u32> {
     process_exe(pid).filter(|real| real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|_| pid)
 }
 
-pub fn server_pid_in(t3_home: &Path) -> Result<u32, String> {
+pub fn server_identity_in(t3_home: &Path) -> Result<ProcessIdentity, String> {
     let runtime = runtime_in(t3_home).map_err(|e| e.to_string())?;
     let file = t3_home.join("userdata").join("server-runtime.json");
     let pid = runtime.pid.ok_or_else(|| format!("{} names no server pid", file.display()))?;
     let names = [exe_name("t3"), exe_name("t3code")];
-    process_exe(pid)
-        .filter(|real| real.file_name().is_some_and(|n| names.iter().any(|m| n.eq_ignore_ascii_case(m))))
-        .map(|_| pid)
+    ProcessIdentity::capture(pid)
+        .filter(|id| id.exe().file_name().is_some_and(|n| names.iter().any(|m| n.eq_ignore_ascii_case(m))))
         .ok_or_else(|| format!("{} names no live t3 or t3code process", file.display()))
+}
+
+pub fn server_pid_in(t3_home: &Path) -> Result<u32, String> {
+    server_identity_in(t3_home).map(|id| id.pid())
 }
 
 pub fn find_t3_binary() -> Option<PathBuf> {
