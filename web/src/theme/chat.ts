@@ -99,6 +99,12 @@ export function sameColors(a: ThemeFile, b: ThemeFile): boolean {
   }
 }
 
+const SPACE = /^\p{White_Space}$/u;
+
 export function boardTrim(text: string): string {
-  return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  let start = 0;
+  let end = text.length;
+  while (start < end && SPACE.test(text[start]!)) start += 1;
+  while (end > start && SPACE.test(text[end - 1]!)) end -= 1;
+  return text.slice(start, end);
 }
