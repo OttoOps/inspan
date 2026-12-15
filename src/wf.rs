@@ -23,7 +23,7 @@ use crate::issues::{FileIssuesArgs, IssueArgs, IssueStatusArgs};
 use crate::merge::MergeArgs;
 use crate::reach::{Reach, ReachPoint};
 use crate::sentinels::{Sentinel, Sentinels};
-use crate::store::{Bind, Escalation, Identity, LEGACY_LAUNCH_ID, Link, Pending, PrBrief, Store};
+use crate::store::{Bind, Escalation, Identity, LEGACY_LAUNCH_ID, Link, LinkClose, Pending, PrBrief, Store};
 use crate::t3::T3Client;
 use crate::tokens::{T3Tokens, TokenSource};
 use crate::usage::UsageSource;
@@ -1497,14 +1497,14 @@ impl Wf {
             None => None,
         };
         let closing = CLOSING.contains(&a.kind.as_str());
-        let resolved_close =
+        let mut resolved_close =
             if closing && let Some(pre) = self.store.link_get(me)?.filter(|l| !l.closed && l.parent == BOARD) {
                 let refreshed = self.read_thread(me).await.is_ok();
                 Some(self.resolve_closing_board_issue(&pre, refreshed).await?)
             } else {
                 None
             };
-        let _g = self.lock.lock().await;
+        let mut _g = self.lock.lock().await;
         let mut ln = self
             .store
             .link_get(me)?
@@ -1532,13 +1532,19 @@ impl Wf {
         if closing && resolved_close.as_ref().map(|c| c.binding) != (ln.parent == BOARD).then_some(ln.binding) {
             bail!("the ticket rejoined while it was closing; try again");
         }
-        if closing
-            && resolved_close.is_none()
-            && let Err(e) = self.read_thread(me).await
-            && !e.is_not_found()
-        {
-            self.forget_live(me);
-        }
+        let refreshed = if closing && resolved_close.is_none() {
+            match self.read_thread(me).await {
+                Ok(_) => true,
+                Err(e) => {
+                    if !e.is_not_found() {
+                        self.forget_live(me);
+                    }
+                    false
+                }
+            }
+        } else {
+            false
+        };
         let now = self.now();
         if a.kind == "gate" {
             let name = gate_name(a.gate.as_deref().unwrap_or("user"));
@@ -1557,16 +1563,58 @@ impl Wf {
             _ if ln.parent != BOARD => format!("{body}{ready_lines}"),
             _ => body.clone(),
         };
-        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
         ln.last_up = now.clone();
         ln.nudges = 0;
         ln.escalated = false;
         self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
         let policy = self.config().link_policy(ln.parent_role.as_deref(), &ln.role);
-        let mut wake = a.wake.unwrap_or_else(|| policy.wake.contains(&a.kind));
+        if closing {
+            ln.closed = true;
+            ln.closed_at = Some(now.clone());
+            ln.closed_how = Some(a.kind.clone());
+            ln.gate = None;
+            ln.gate_since = None;
+            ln.gate_pr = None;
+        }
         if closing && ln.parent != BOARD {
             self.drop_relayed(&ln.child, &ln.parent, "the worker finished")?;
+            let worker_issue = if ln.role == "ticket" && ln.identity.issue.is_none() {
+                let children = self.store.children(&ln.child, false)?;
+                match CloseEvidence::new(&ln, &Value::Null, &children).worker_issue {
+                    WorkerIssue::Match(repo, number) => Some(format!("{repo}#{number}")),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let purge = !self.sentinel(Sentinel::OutboxNoPurge);
+            let result = self.store.link_close(&ln, purge, &body, &now, |handle| {
+                format!("{}\n{}", header(&a.kind, &ln.label, handle, None), capped(&body, handle, policy.body_cap))
+            })?;
+            match result {
+                LinkClose::Moved => bail!("this thread's link moved while it closed; send it again"),
+                LinkClose::Board => {
+                    ln.parent = BOARD.into();
+                    drop(_g);
+                    resolved_close = Some(self.resolve_closing_board_issue(&ln, refreshed).await?);
+                    _g = self.lock.lock().await;
+                }
+                LinkClose::Queued { parent, handle, dropped } => {
+                    self.flow_soon();
+                    if dropped > 0 {
+                        self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+                    }
+                    if parent != ln.parent {
+                        self.sync_relay_gate(&parent)?;
+                    }
+                    let mut out = self.deliver_queued(&parent, &handle).await?;
+                    out["closed"] = json!(true);
+                    return Ok((out, TicketClose::new(&ln, worker_issue)));
+                }
+            }
         }
+        let handle = self.store.msg_new(me, &ln.parent, &a.kind, &stored, &now)?;
+        let wake = a.wake.unwrap_or_else(|| policy.wake.contains(&a.kind));
         if a.kind == "gate" && ln.parent != BOARD && !relays(&a.kind, ln.gate.as_deref()) {
             let worker = ln.child.as_str();
             let older =
@@ -1589,15 +1637,6 @@ impl Wf {
         {
             return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker).map(|v| (v, None));
         }
-        if closing {
-            ln.closed = true;
-            ln.closed_at = Some(now.clone());
-            ln.closed_how = Some(a.kind.clone());
-            ln.gate = None;
-            ln.gate_since = None;
-            ln.gate_pr = None;
-            wake = true;
-        }
         if ln.parent == BOARD {
             let close = if let Some(resolved) = resolved_close {
                 let close = self.save_board_close(&mut ln, resolved)?;
@@ -1609,9 +1648,6 @@ impl Wf {
                 None
             };
             return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close));
-        }
-        if closing {
-            self.flow_soon();
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -1631,28 +1667,8 @@ impl Wf {
         if let Some(c) = &cause {
             text.push_str(&format!("\nCause: {c}"));
         }
-        if !closing {
-            self.store.link_save(&ln)?;
-            return self.send_wake(&ln.parent, &text, &handle).await.map(|v| (v, None));
-        }
-        let worker_issue = if ln.role == "ticket" && ln.identity.issue.is_none() {
-            let children = self.store.children(&ln.child, false)?;
-            match CloseEvidence::new(&ln, &Value::Null, &children).worker_issue {
-                WorkerIssue::Match(repo, number) => Some(format!("{repo}#{number}")),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let purge = !self.sentinel(Sentinel::OutboxNoPurge);
-        match self.store.link_close(&ln, purge, Some((&ln.parent, &text, &handle)), &now)? {
-            None => bail!("this thread's link moved while it closed; send it again"),
-            Some(dropped) if dropped > 0 => self.reach.hit(ReachPoint::OutboxHeldThenClosed),
-            Some(_) => {}
-        }
-        let mut out = self.deliver_queued(&ln.parent, &handle).await?;
-        out["closed"] = json!(true);
-        Ok((out, TicketClose::new(&ln, worker_issue)))
+        self.store.link_save(&ln)?;
+        self.send_wake(&ln.parent, &text, &handle).await.map(|v| (v, None))
     }
 
     pub(crate) fn save_board_close(&self, ln: &mut Link, resolved: ClosedIdentity) -> Result<Option<TicketClose>> {
@@ -2450,6 +2466,11 @@ impl Wf {
                 }
             }
             if all_held(&mut items)? {
+                continue;
+            }
+            let pending = self.store.outbox_ids_to(&to)?;
+            items.retain(|item| pending.contains(&item.id));
+            if items.is_empty() {
                 continue;
             }
             let handles: Vec<String> = items.iter().map(|i| i.handle.clone()).collect();
