@@ -16,6 +16,7 @@ const WELL_KNOWN_ROOT_FILES: &[&str] = &["Makefile", "Dockerfile", "Justfile", "
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OpenPr {
+    pub(crate) id: String,
     pub(crate) repo: String,
     pub(crate) number: u64,
     pub(crate) body: String,
@@ -153,6 +154,7 @@ pub(crate) fn parse_open_pr(repo: &str, v: &Value) -> Option<OpenPr> {
     let files_next_cursor =
         (files_page["hasNextPage"] == true).then(|| files_page["endCursor"].as_str().map(String::from)).flatten();
     Some(OpenPr {
+        id: v["id"].as_str().unwrap_or_default().to_string(),
         repo: repo.to_string(),
         number,
         body,

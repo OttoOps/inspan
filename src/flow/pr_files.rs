@@ -9,6 +9,7 @@ const PR_FILES_FRESH: SignedDuration = SignedDuration::from_mins(15);
 
 struct Entry {
     at: Timestamp,
+    id: String,
     head: String,
     base: String,
     base_oid: String,
@@ -24,7 +25,7 @@ impl Entry {
 }
 
 fn cacheable(pr: &OpenPr) -> bool {
-    pr.files_clean && !pr.head_ref_oid.is_empty() && !pr.base_ref_oid.is_empty()
+    !pr.id.is_empty() && pr.files_clean && !pr.head_ref_oid.is_empty() && !pr.base_ref_oid.is_empty()
 }
 
 #[derive(Default)]
@@ -43,7 +44,8 @@ impl PrFiles {
         }
         let repos = self.repos();
         let e = repos.get(&repo.to_ascii_lowercase())?.get(&pr.number)?;
-        let same = e.head == pr.head_ref_oid && e.base == pr.base_ref_name && e.base_oid == pr.base_ref_oid;
+        let same =
+            e.id == pr.id && e.head == pr.head_ref_oid && e.base == pr.base_ref_name && e.base_oid == pr.base_ref_oid;
         (same && e.fresh(now) && e.files.get(..e.first) == Some(&pr.files[..])).then(|| e.files.clone())
     }
 
@@ -53,6 +55,7 @@ impl PrFiles {
         }
         let entry = Entry {
             at: now,
+            id: pr.id.clone(),
             head: pr.head_ref_oid.clone(),
             base: pr.base_ref_name.clone(),
             base_oid: pr.base_ref_oid.clone(),
@@ -78,6 +81,7 @@ mod tests {
 
     fn pr(number: u64, head: &str, base: &str, files: &[&str]) -> OpenPr {
         OpenPr {
+            id: format!("PR_{number}"),
             repo: "acme/widgets".into(),
             number,
             body: String::new(),
@@ -117,6 +121,9 @@ mod tests {
         assert_eq!(cache.hit("acme/widgets", &pr(7, "abc", "main", &["z.rs"]), at(60)), None);
         assert_eq!(cache.hit("acme/widgets", &pr(7, "abc", "main", &[]), at(60)), None);
         assert_eq!(cache.hit("acme/widgets", &pr(7, "abc", "main", &["a.rs", "b.rs"]), at(60)), None);
+        let mut replacement = pr(7, "abc", "main", &["a.rs"]);
+        replacement.id = "another-pr".into();
+        assert_eq!(cache.hit("acme/widgets", &replacement, at(60)), None);
         let mut rebased = pr(7, "abc", "main", &["a.rs"]);
         rebased.base_ref_oid = "b1".into();
         assert_eq!(cache.hit("acme/widgets", &rebased, at(60)), None);

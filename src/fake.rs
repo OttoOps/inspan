@@ -1630,10 +1630,14 @@ fn gh_ops(op: &'static str, query: &str, variables: &Value) -> Vec<&'static str>
 
 fn repo_names(st: &GhState, raw: &str) -> Vec<String> {
     let key = raw.to_ascii_lowercase();
-    let canonical = st.repo_aliases.get(&key).map_or_else(|| key.clone(), |c| c.to_ascii_lowercase());
-    let mut out = vec![key, canonical.clone()];
+    let canonical = st.repo_aliases.get(&key).map_or(key.as_str(), String::as_str);
+    node_repo_names(st, canonical)
+}
+
+fn node_repo_names(st: &GhState, canonical: &str) -> Vec<String> {
+    let mut out = vec![canonical.to_ascii_lowercase()];
     out.extend(
-        st.repo_aliases.iter().filter(|(_, to)| to.eq_ignore_ascii_case(&canonical)).map(|(from, _)| from.clone()),
+        st.repo_aliases.iter().filter(|(_, to)| to.eq_ignore_ascii_case(canonical)).map(|(from, _)| from.clone()),
     );
     out.sort();
     out.dedup();
@@ -1654,7 +1658,10 @@ fn gh_targets(st: &GhState, variables: &Value) -> Vec<String> {
     }
     let by = |key: &str, field: fn(&Value) -> &Value| {
         let id = variables[key].as_str()?;
-        st.prs.iter().find(|(_, p)| field(p) == id).map(|((r, n), _)| pr_names(st, r, *n))
+        st.prs
+            .iter()
+            .find(|(_, p)| field(p) == id)
+            .map(|((repo, n), _)| node_repo_names(st, repo).into_iter().map(|r| format!("{r}#{n}")).collect())
     };
     if let Some(names) = by("id", |p| &p["id"]).or_else(|| by("ref", |p| &p["headRef"]["id"])) {
         return names;
@@ -1665,7 +1672,11 @@ fn gh_targets(st: &GhState, variables: &Value) -> Vec<String> {
     {
         return pr_names(st, &repo, n);
     }
-    variables["repoId"].as_str().and_then(|id| id.strip_prefix("R_")).map(|r| repo_names(st, r)).unwrap_or_default()
+    variables["repoId"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("R_"))
+        .map(|r| node_repo_names(st, r))
+        .unwrap_or_default()
 }
 
 fn batch_targets(st: &GhState, variables: &Value) -> Vec<(String, Vec<String>)> {
@@ -1898,6 +1909,7 @@ fn full_pr_node(st: &GhState, display_repo: &str, number: u64, pr: &Value, with_
         json!({"nodes": []})
     };
     let mut node = json!({
+        "id": pr["id"],
         "number": pr["number"].as_u64().unwrap_or(number),
         "title": pr["title"].as_str().map(String::from).unwrap_or_else(|| format!("PR {number}")),
         "url": pr["url"].as_str().map(String::from).unwrap_or_else(|| format!("https://github.com/{display_repo}/pull/{number}")),
@@ -1935,23 +1947,15 @@ fn open_prs_page(st: &GhState, repo: &str, display: &str, after: Option<&str>, w
 }
 
 fn flow_pr_files(st: &GhState, variables: &Value) -> Value {
-    let raw_repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())
-        .to_ascii_lowercase();
-    let canonical = st.repo_aliases.get(&raw_repo).cloned();
-    let repo = canonical.as_deref().map(str::to_ascii_lowercase).unwrap_or(raw_repo);
-    if !st.repos.contains_key(&repo) {
-        return gh_error(&format!("Could not resolve to a Repository with the name '{repo}'."));
-    }
-    let number = variables["number"].as_u64().unwrap();
-    let Some(pr) = st.prs.get(&(repo, number)) else {
-        return json!({"data": {"repository": {"pullRequest": null}}});
+    let Some(pr) = st.prs.values().find(|pr| pr["id"] == variables["id"]) else {
+        return json!({"data": {"node": null}});
     };
     let files = pr_files_page(st, pr, variables["after"].as_str());
-    json!({"data": {"repository": {"pullRequest": {
+    json!({"data": {"node": {
         "headRefOid": pr["headRefOid"].as_str().unwrap_or(""),
         "baseRefOid": pr["baseRefOid"].as_str().unwrap_or(""),
         "files": files,
-    }}}})
+    }}})
 }
 
 fn flow_branch_merged(st: &GhState, variables: &Value) -> Value {
@@ -1992,19 +1996,23 @@ fn flow_branch_merged(st: &GhState, variables: &Value) -> Value {
     json!({"data": data})
 }
 
-fn flow_open_prs(st: &GhState, variables: &Value) -> Value {
-    let raw_repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())
-        .to_ascii_lowercase();
-    let canonical = st.repo_aliases.get(&raw_repo).cloned();
-    let repo = canonical.as_deref().map(str::to_ascii_lowercase).unwrap_or(raw_repo);
-    if !st.repos.contains_key(&repo) {
-        return gh_error(&format!("Could not resolve to a Repository with the name '{repo}'."));
+fn flow_repo(st: &GhState, variables: &Value) -> Option<(String, String)> {
+    if let Some(id) = variables["repoId"].as_str() {
+        find_repo_by_id(st, id)
+    } else {
+        resolve_repo_lookup(st, variables["owner"].as_str()?, variables["name"].as_str()?)
     }
-    let display = st.repo_names.get(&repo).cloned().or(canonical).unwrap_or_else(|| repo.clone());
+}
+
+fn flow_open_prs(st: &GhState, variables: &Value) -> Value {
+    let Some((repo, display)) = flow_repo(st, variables) else {
+        return gh_error("Could not resolve to a Repository.");
+    };
     let default_branch = st.default_branches.get(&repo).map(String::as_str).unwrap_or("main");
     let with_files = variables.get("withPrFiles").and_then(Value::as_bool).unwrap_or(true);
     let prs = open_prs_page(st, &repo, &display, variables["after"].as_str(), with_files);
     json!({"data": {"repository": {
+        "id": repo_node_id(&repo),
         "nameWithOwner": display,
         "defaultBranchRef": {"name": default_branch},
         "pullRequests": prs
@@ -2012,13 +2020,9 @@ fn flow_open_prs(st: &GhState, variables: &Value) -> Value {
 }
 
 fn flow_issues(st: &GhState, query: &str, variables: &Value) -> Value {
-    let raw_repo = format!("{}/{}", variables["owner"].as_str().unwrap(), variables["name"].as_str().unwrap())
-        .to_ascii_lowercase();
-    let canonical = st.repo_aliases.get(&raw_repo).cloned();
-    let repo = canonical.as_deref().map(str::to_ascii_lowercase).unwrap_or(raw_repo);
-    if !st.repos.contains_key(&repo) {
-        return gh_error(&format!("Could not resolve to a Repository with the name '{repo}'."));
-    }
+    let Some((repo, canonical)) = flow_repo(st, variables) else {
+        return gh_error("Could not resolve to a Repository.");
+    };
     let want_state = if query.contains("states: CLOSED") { "CLOSED" } else { "OPEN" };
     let label = variables["label"].as_str().map(str::to_ascii_lowercase);
     let mut matching: Vec<&Value> = st
@@ -2050,11 +2054,11 @@ fn flow_issues(st: &GhState, query: &str, variables: &Value) -> Value {
         .first()
         .and_then(|i| i["nameWithOwner"].as_str())
         .or_else(|| st.repo_names.get(&repo).map(String::as_str))
-        .or(canonical.as_deref())
-        .unwrap_or(&repo)
+        .unwrap_or(&canonical)
         .to_string();
     let default_branch = st.default_branches.get(&repo).map(String::as_str).unwrap_or("main");
     let mut repository = json!({
+        "id": repo_node_id(&repo),
         "nameWithOwner": name,
         "defaultBranchRef": {"name": default_branch},
         "issues": {
@@ -2561,6 +2565,9 @@ impl crate::github::GitHub for FakeGitHub {
                 let mut call = json!({"operation": op, "query": query, "variables": variables});
                 if let Some(identity) = identity {
                     call["as"] = json!(identity);
+                    if let Some(scope) = crate::github::call_scope(&variables) {
+                        call["scope"] = json!({"owner": scope.owner, "names": scope.names});
+                    }
                 }
                 if !headers.is_empty() {
                     let hdrs: serde_json::Map<String, Value> =
