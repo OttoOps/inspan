@@ -1855,20 +1855,79 @@ impl Store {
         if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(note), at)? == 0 {
             bail!("merge card {} was already resolved", rec.card);
         }
+        Self::put_answer(&tx, rec)?;
+        if let Some(w) = wait {
+            Self::put_merge_wait(&tx, w, &serde_json::to_string(w)?)?;
+        } else {
+            tx.execute("DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2", params![rec.repo, rec.pr as i64])?;
+        }
+        Self::clear_answer_gate(&tx, rec)?;
+        self.commit(tx)
+    }
+
+    fn put_answer(tx: &Connection, rec: &Answered) -> Result<()> {
         tx.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
             params![rec.key(), serde_json::to_string(rec)?],
         )?;
-        if let Some(w) = wait {
-            Self::put_merge_wait(&tx, w, &serde_json::to_string(w)?)?;
-        }
+        Ok(())
+    }
+
+    fn clear_answer_gate(tx: &Connection, rec: &Answered) -> Result<()> {
         tx.execute(
             "UPDATE links SET data = json_remove(data, '$.gatePr')
              WHERE child = ?1 AND closed = 0 AND json_extract(data, '$.gate') = 'merge'
              AND json_extract(data, '$.gatePr[0]') = ?2 AND json_extract(data, '$.gatePr[1]') = ?3",
             params![rec.ticket, rec.repo, rec.pr as i64],
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn bind_merge_wait(&self, rec: &Answered, wait: &MergeWait) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut bound = rec.clone();
+        bound.approval = Some(wait.approval.clone());
+        Self::put_answer(&tx, &bound)?;
+        Self::put_merge_wait(&tx, wait, &serde_json::to_string(wait)?)?;
         self.commit(tx)
+    }
+
+    pub(crate) fn return_merge_answer(
+        &self,
+        rec: &Answered,
+        card: Option<(i64, &str)>,
+        body: &str,
+        at: &str,
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<String> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute(
+            "DELETE FROM meta WHERE key = ?1 AND json_extract(value, '$.card') = ?2",
+            params![rec.key(), rec.card],
+        )? == 0
+        {
+            bail!("the merge answer for {} was superseded", rec.card);
+        }
+        tx.execute(
+            "DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.approval') = ?3",
+            params![rec.repo, rec.pr as i64, rec.approval],
+        )?;
+        let handle = Self::msg_insert(&tx, crate::board::BOARD, &rec.ticket, "reply", body, at)?;
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+            params![rec.ticket, text(&handle), handle, at],
+        )?;
+        if let Some((seq, note)) = card {
+            if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(note), at)? == 0 {
+                bail!("merge card was already resolved");
+            }
+            tx.execute("UPDATE waiting SET data = json_set(data, '$.reply', ?1) WHERE seq = ?2", params![handle, seq])?;
+            Self::clear_answer_gate(&tx, rec)?;
+        }
+        self.commit(tx)?;
+        Ok(handle)
     }
 
     pub fn merge_wait_remove(&self, repo: &str, pr: u64) -> Result<bool> {

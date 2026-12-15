@@ -1350,6 +1350,7 @@ impl Wf {
                     number: e.number,
                     head: Some(head.clone()),
                     ready: true,
+                    pull_request_id: pr.change.id.clone(),
                     after: Some(plan.after.clone()),
                     ..CardPr::default()
                 }),

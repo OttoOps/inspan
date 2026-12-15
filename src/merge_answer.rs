@@ -1,6 +1,9 @@
-use anyhow::{Result, ensure};
+use std::fs::{File, TryLockError};
+
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::board::{BOARD, Card};
 use crate::codehost::{Branch, Change, ChangeRef, CodeHost, Forge};
@@ -18,6 +21,12 @@ pub(crate) struct Answered {
     pub repo: String,
     pub pr: u64,
     pub head: String,
+    #[serde(default)]
+    pub pull_request_id: Option<String>,
+    #[serde(default)]
+    pub enqueuing: bool,
+    #[serde(default)]
+    pub misses: u32,
     pub ticket: String,
     pub worker: String,
     pub worker_label: String,
@@ -35,6 +44,10 @@ pub(crate) struct Answered {
 impl Answered {
     pub(crate) fn key(&self) -> String {
         key(&self.repo, self.pr)
+    }
+
+    pub(crate) fn matches(&self, change: &Change) -> bool {
+        self.pull_request_id.as_ref().is_some_and(|id| !id.is_empty() && Some(id) == change.id.as_ref())
     }
 
     fn change(&self) -> ChangeRef {
@@ -68,10 +81,14 @@ impl Answered {
 pub(crate) struct MergeLease<'a> {
     wf: &'a Wf,
     key: (String, u64),
+    file: Option<File>,
 }
 
 impl Drop for MergeLease<'_> {
     fn drop(&mut self) {
+        if let Some(file) = &self.file {
+            let _ = file.unlock();
+        }
         self.wf.merging.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
     }
 }
@@ -79,6 +96,7 @@ impl Drop for MergeLease<'_> {
 pub(crate) enum Job<'a> {
     Merge(Box<Answered>, MergeLease<'a>),
     Done(Value),
+    Reply(String),
 }
 
 const ANSWERED: &str = "merge_answer:";
@@ -113,7 +131,7 @@ impl Wf {
         Ok(rows.into_iter().filter_map(|(_, v)| serde_json::from_str(&v).ok()).collect())
     }
 
-    fn answered_put(&self, a: &Answered) -> Result<()> {
+    pub(crate) fn answered_put(&self, a: &Answered) -> Result<()> {
         self.store.meta_set(&a.key(), &serde_json::to_string(a)?)
     }
 
@@ -121,23 +139,38 @@ impl Wf {
         self.store.meta_del(&key(repo, pr)).map(|_| ())
     }
 
-    fn lease_merge(&self, rec: &Answered) -> Result<MergeLease<'_>> {
-        let key = (rec.repo.clone(), rec.pr);
-        let fresh = self.merging.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
-        ensure!(fresh, "a merge is already running for {}#{}", rec.repo, rec.pr);
-        Ok(MergeLease { wf: self, key })
+    pub(crate) fn try_lease_merge(&self, repo: &str, pr: u64) -> Result<Option<MergeLease<'_>>> {
+        let key = (repo.to_string(), pr);
+        if !self.merging.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
+            return Ok(None);
+        }
+        let mut lease = MergeLease { wf: self, key, file: None };
+        let path = self.store.path();
+        if path != std::path::Path::new(":memory:") {
+            let dir = path.with_file_name("merge-locks");
+            std::fs::create_dir_all(&dir)?;
+            let id: String = Sha256::digest(format!("{repo}#{pr}")).iter().map(|b| format!("{b:02x}")).collect();
+            let file = File::options().create(true).truncate(false).write(true).open(dir.join(id))?;
+            match file.try_lock() {
+                Ok(()) => lease.file = Some(file),
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+        Ok(Some(lease))
     }
 
-    pub(crate) fn merging(&self, key: &(String, u64)) -> bool {
-        self.merging.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
+    fn lease_merge(&self, p: &CardPr) -> Result<MergeLease<'_>> {
+        self.try_lease_merge(&p.repo, p.number)?
+            .ok_or_else(|| anyhow!("a merge is already running for {}#{}", p.repo, p.number))
     }
 
-    fn answer_wait(&self, rec: &Answered, status: WaitStatus, state: String, id: String) -> Result<MergeWait> {
+    fn answer_wait(&self, rec: &Answered, status: WaitStatus, state: String) -> Result<MergeWait> {
         Ok(MergeWait {
             repo: rec.repo.clone(),
             pr: rec.pr,
             head: rec.head.clone(),
-            pull_request_id: id,
+            pull_request_id: rec.pull_request_id.clone().unwrap_or_default(),
             method: rec.method.as_ref().map(|m| m.to_ascii_uppercase()),
             thread: Some(rec.ticket.clone()),
             label: self.store.link_get(&rec.ticket)?.map(|l| l.label),
@@ -152,16 +185,24 @@ impl Wf {
     }
 
     pub(crate) fn resume_answer(&self, rec: &Answered, change: &Change) -> Result<MergeWait> {
-        let status = if change.queued { WaitStatus::Sent } else { WaitStatus::Waiting };
-        let wait = self.answer_wait(rec, status, change.merge_state.clone(), change.id.clone().unwrap_or_default())?;
-        self.store.merge_wait_put(&wait)?;
+        let status = if change.queued || rec.enqueuing { WaitStatus::Sent } else { WaitStatus::Waiting };
+        let wait = self.answer_wait(rec, status, change.merge_state.clone())?;
+        self.store.bind_merge_wait(rec, &wait)?;
         Ok(wait)
     }
 
-    pub(crate) fn bind_answer(&self, rec: &Answered, approval: &str) -> Result<()> {
-        let mut rec = rec.clone();
-        rec.approval = Some(approval.into());
-        self.answered_put(&rec)
+    pub(crate) fn return_answer(&self, rec: &Answered, body: &str, card: Option<(i64, &str)>) -> Result<String> {
+        let handle = self.store.return_merge_answer(rec, card, body, &self.now(), |h| {
+            format!("{}\n{}", header("reply", BOARD, h, None), capped(body, h, self.config().reply_cap))
+        })?;
+        self.changed();
+        Ok(handle)
+    }
+
+    fn supersede(&self, card: &Card, rec: &Answered, text: &str) -> Result<Option<Job<'_>>> {
+        let body = format!("The user says {} about {}: {}", json!(text), card.id, card.text);
+        let note = format!("answered: {}", self.redact(text.to_string()));
+        Ok(Some(Job::Reply(self.return_answer(rec, &body, Some((card.seq, &note)))?)))
     }
 
     fn worker_of(&self, ticket: &str, repo: &str, pr: u64) -> Result<Option<Link>> {
@@ -172,35 +213,36 @@ impl Wf {
 
     pub(crate) fn merge_job(&self, card: &Card, ticket: &str, text: &str) -> Result<Option<Job<'_>>> {
         let Some(p) = card.pr.as_ref().filter(|_| card.worker.is_none()) else { return Ok(None) };
-        if self.config().board.reconcile_idle_minutes == 0 {
-            return Ok(None);
-        }
         if self.store.link_get(ticket)?.is_none_or(|t| t.closed || t.parent != BOARD) {
             return Ok(None);
         }
-        if card.kind == "gate" && p.ready {
-            return self.ready_job(card, p, ticket, text);
+        let ready = card.kind == "gate" && p.ready;
+        if !ready && card.approval.is_none() {
+            return Ok(None);
         }
+        let enabled = self.config().board.reconcile_idle_minutes != 0;
+        if ready
+            && enabled
+            && let Some(job) = self.ready_job(card, p, ticket, text)?
+        {
+            return Ok(Some(job));
+        }
+        let lease = self.lease_merge(p);
         let Some(mut rec) = self.answered_get(&p.repo, p.number)?.filter(|r| r.ticket == ticket) else {
             return Ok(None);
         };
-        let Some(head) = full_sha(p.head.as_ref()).filter(|_| card.approval.is_some()) else { return Ok(None) };
-        let word = text.to_ascii_lowercase();
-        let merge = match word.as_str() {
+        let lease = lease?;
+        if ready || !enabled {
+            return self.supersede(card, &rec, text);
+        }
+        let Some(head) = full_sha(p.head.as_ref()) else { return Ok(None) };
+        let merge = match text.to_ascii_lowercase().as_str() {
             "ok" if card.kind == "report" => false,
             "requeue" | "merge" => true,
-            _ => {
-                self.answered_drop(&p.repo, p.number)?;
-                if let Some(w) = self
-                    .store
-                    .merge_wait_get(&p.repo, p.number)?
-                    .filter(|w| card.approval.as_ref() == Some(&w.approval))
-                {
-                    self.retire_merge_wait(&w)?;
-                }
-                return Ok(None);
-            }
+            _ => return self.supersede(card, &rec, text),
         };
+        rec.enqueuing = false;
+        rec.misses = 0;
         if !same_head(&rec.head, &head) {
             rec.approved.clear();
         }
@@ -210,14 +252,13 @@ impl Wf {
         rec.approval = None;
         let note = format!("answered: {text}");
         if merge {
-            let lease = self.lease_merge(&rec)?;
             self.store.resolve_merge_answer(card.seq, &note, &self.now(), &rec, None)?;
             self.changed();
             return Ok(Some(Job::Merge(Box::new(rec), lease)));
         }
         let seen = self.store.pr_seen_get(&p.repo, p.number)?;
         let state = seen.and_then(|s| s.merge_state).unwrap_or_else(|| "UNKNOWN".into());
-        let wait = self.answer_wait(&rec, WaitStatus::Sent, state, String::new())?;
+        let wait = self.answer_wait(&rec, WaitStatus::Sent, state)?;
         rec.approval = Some(wait.approval.clone());
         self.store.resolve_merge_answer(card.seq, &note, &self.now(), &rec, Some(&wait))?;
         self.changed();
@@ -249,6 +290,9 @@ impl Wf {
             repo: p.repo.clone(),
             pr: p.number,
             head,
+            pull_request_id: p.pull_request_id.clone(),
+            enqueuing: false,
+            misses: 0,
             ticket: ticket.into(),
             worker: w.child.clone(),
             worker_label: w.label.clone(),
@@ -260,7 +304,7 @@ impl Wf {
             approval: None,
             at: Some(self.now()),
         };
-        let lease = self.lease_merge(&rec)?;
+        let lease = self.lease_merge(p)?;
         self.store.resolve_merge_answer(card.seq, &format!("answered: {text}"), &self.now(), &rec, None)?;
         let note = format!(
             "the board's answer {} on card {} went to inspan, which merges {} at head {} in code",
@@ -276,7 +320,7 @@ impl Wf {
 
     pub(crate) async fn run_merge(&self, rec: Answered, said: &str, card_text: &str) -> Result<Value> {
         let args = MergeArgs { repo: rec.repo.clone(), pr: rec.pr, head: rec.head.clone(), method: rec.method.clone() };
-        let out = match self.merge(Some(&rec.ticket), args).await {
+        let out = match self.merge(Some(&rec.ticket), args, Some(&rec)).await {
             Ok(v) => v,
             Err(e) => json!({"status": "error", "reason": format!("{e:#}")}),
         };
@@ -293,9 +337,6 @@ impl Wf {
             }
             "queued" | "waiting" => {
                 let _g = self.lock.lock().await;
-                let mut rec = rec.clone();
-                rec.approval = out["approval"].as_str().map(String::from);
-                self.answered_put(&rec)?;
                 let forge = rec.change().forge.name();
                 let what = match status.as_str() {
                     "queued" => format!("it is in the merge queue at position {}", out["position"]),
@@ -314,10 +355,6 @@ impl Wf {
             }
             _ => {
                 let reason = out["reason"].as_str().unwrap_or("no reason given").to_string();
-                {
-                    let _g = self.lock.lock().await;
-                    self.answered_drop(&rec.repo, rec.pr)?;
-                }
                 let body = format!(
                     "The user says {} about {}: {card_text}\n\ninspan ran wf.merge for it at head {}, and the outcome was {status}: {reason}. \
                      inspan left this to the ticket: act on that outcome as \"On the user's word\" item 2 says.",
@@ -325,18 +362,23 @@ impl Wf {
                     rec.card,
                     rec.head
                 );
-                let h = self.store.msg_new(BOARD, &rec.ticket, "reply", &body, &self.now())?;
-                let msg =
-                    format!("{}\n{}", header("reply", BOARD, &h, None), capped(&body, &h, self.config().reply_cap));
-                result["ticket"] = self.send_wake(&rec.ticket, &msg, &h).await?;
+                let handle = self.return_answer(&rec, &body, None)?;
+                result["ticket"] = self.deliver_queued(&rec.ticket, &handle).await?;
             }
         }
         Ok(result)
     }
 
-    pub(crate) fn code_merged(&self, repo: &str, number: u64, head: &str, cards: &[Card]) -> Result<Option<Answered>> {
+    pub(crate) fn code_merged(
+        &self,
+        repo: &str,
+        number: u64,
+        change: &Change,
+        cards: &[Card],
+    ) -> Result<Option<Answered>> {
+        let head = &change.head;
         if let Some(rec) = self.answered_get(repo, number)? {
-            if same_head(&rec.head, head) {
+            if rec.matches(change) && same_head(&rec.head, head) {
                 return Ok(Some(rec));
             }
             self.answered_drop(repo, number)?;
@@ -345,7 +387,11 @@ impl Wf {
             c.kind == "gate"
                 && c.worker.is_none()
                 && c.pr.as_ref().is_some_and(|p| {
-                    p.ready && p.after.is_some() && p.head.as_deref().is_some_and(|h| same_head(h, head))
+                    p.ready
+                        && p.pull_request_id.is_some()
+                        && p.pull_request_id == change.id
+                        && p.after.is_some()
+                        && p.head.as_deref().is_some_and(|h| same_head(h, head))
                 })
         });
         let Some((card, p)) = ready.and_then(|c| c.pr.as_ref().map(|p| (c, p))) else { return Ok(None) };
@@ -358,6 +404,9 @@ impl Wf {
             repo: repo.into(),
             pr: number,
             head: head.into(),
+            pull_request_id: p.pull_request_id.clone(),
+            enqueuing: false,
+            misses: 0,
             ticket: ticket.into(),
             worker: w.child,
             worker_label: w.label,

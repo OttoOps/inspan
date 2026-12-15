@@ -1040,7 +1040,9 @@ impl Wf {
                 self.refresh_skills();
                 return Ok(self.service_view());
             }
-            "merge" => return self.merge(caller.filter(|c| !c.is_empty()), parse::<MergeArgs>(method, args)?).await,
+            "merge" => {
+                return self.merge(caller.filter(|c| !c.is_empty()), parse::<MergeArgs>(method, args)?, None).await;
+            }
             "fileIssues" => {
                 return self
                     .file_issues(caller.filter(|c| !c.is_empty()), parse::<FileIssuesArgs>(method, args)?)
