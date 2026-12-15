@@ -442,6 +442,49 @@ async fn a_dropped_duplicate_triage_leaves_no_failure_card() {
 }
 
 #[tokio::test]
+async fn a_failed_scratch_pick_binding_keeps_the_request_for_recovery() {
+    let mut h = pooled_triage();
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_binding BEFORE UPDATE ON pool_picks
+         BEGIN SELECT RAISE(FAIL, 'binding refused'); END;",
+    )
+    .unwrap();
+    let err = h.app.wf.start_flow_triage().await.unwrap_err();
+    assert!(format!("{err:#}").contains("binding refused"), "{err:#}");
+    let pending = h.app.store.ask_launches().unwrap();
+    assert_eq!(pending.len(), 1);
+    let pick = pending[0].pick.as_ref().unwrap();
+    assert!(!h.app.store.pick_release(pick.seq).unwrap());
+    assert!(h.app.store.asks_unbriefed().unwrap().is_empty());
+    assert!(h.fake.sent().is_empty());
+
+    db.execute_batch("DROP TRIGGER refuse_binding").unwrap();
+    h.reopen();
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(request_ids(&h), [pending[0].client_request_id.clone()]);
+    assert_eq!(h.app.store.pick_get(pick.seq).unwrap().unwrap().thread.as_deref(), Some("launch:1"));
+    assert_eq!(credits(&h), pick.debit);
+    assert_eq!(h.fake.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_resolver_pick_stays_bound_when_the_launch_note_fails() {
+    let h = pooled();
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_note BEFORE INSERT ON messages WHEN NEW.body LIKE 'Launch resolver launched %'
+         BEGIN SELECT RAISE(FAIL, 'note refused'); END;",
+    )
+    .unwrap();
+    h.app.wf.start_launch_resolve(vec![("the login bug".into(), None)]).await.unwrap();
+    let pick = h.app.store.pick_by_thread("launch:1").unwrap().unwrap();
+    assert!(pick.handle.is_none());
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+    assert_eq!(h.fake.sent().len(), 1);
+}
+
+#[tokio::test]
 async fn a_refused_brief_keeps_the_confirmed_scratch_threads_pick() {
     let h = pooled_triage();
     refuse_brief(&h, h.app.start_flow_triage()).await;

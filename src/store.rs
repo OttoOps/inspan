@@ -3014,6 +3014,14 @@ impl Store {
         data: &Value,
         brief: Option<&UnsentBrief>,
     ) -> Result<Option<i64>> {
+        if brief.is_some() {
+            tx.execute(
+                "UPDATE pool_picks SET data = json_set(data, '$.thread', ?2)
+                 WHERE seq = (SELECT json_extract(data, '$.pick.seq') FROM ask_launches WHERE request = ?1)
+                   AND json_extract(data, '$.thread') IS NULL",
+                params![request, thread],
+            )?;
+        }
         let removed = tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
         if removed != 1 {
             return Ok(None);
