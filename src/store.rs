@@ -2808,6 +2808,30 @@ impl Store {
         rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()
     }
 
+    pub fn thread_launch_context(&self, thread: &str) -> Result<(Option<String>, Option<Identity>)> {
+        let (link_raw, pending_raws): (Option<String>, Vec<String>) = self.with(|c| {
+            let link_raw: Option<String> =
+                c.query_row("SELECT data FROM links WHERE child = ?1", [thread], |r| r.get(0)).optional()?;
+            if link_raw.is_some() {
+                return Ok((link_raw, Vec::new()));
+            }
+            let mut st = c.prepare("SELECT data FROM pending ORDER BY rowid")?;
+            let rows = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok((None, rows))
+        })?;
+        if let Some(raw) = link_raw {
+            let ln: Link = serde_json::from_str(&raw)?;
+            return Ok((ln.link, Some(ln.identity)));
+        }
+        for raw in pending_raws {
+            let p: Pending = serde_json::from_str(&raw)?;
+            if p.thread.as_deref() == Some(thread) {
+                return Ok((p.link, Some(p.identity)));
+            }
+        }
+        Ok((None, None))
+    }
+
     pub fn self_settle_put(&self, thread: &str, pending: &SelfSettle) -> Result<()> {
         let data = serde_json::to_string(pending)?;
         self.with(|c| {
