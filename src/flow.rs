@@ -881,22 +881,24 @@ pub(crate) fn matching_github_repo(raw: &str, short: &str) -> Option<String> {
     (!owner.contains('.') && repo.eq_ignore_ascii_case(short)).then(|| format!("{owner}/{repo}"))
 }
 
+pub(crate) enum WorkerIssue {
+    None,
+    Match(String, u64),
+    Conflict,
+}
+
 pub(crate) fn worker_closed_issue(
     l: &crate::store::Link,
     workers: &[&crate::store::Link],
     aliases: &HashMap<String, String>,
-) -> Option<(String, u64, Option<String>)> {
+) -> WorkerIssue {
     if l.closed {
-        return None;
+        return WorkerIssue::None;
     }
     let short_num = short_label_issue(&l.label);
-    let mut found: Option<(String, u64, Option<String>)> = None;
+    let mut found: Option<(String, u64)> = None;
     for w in workers.iter().copied().filter(|w| w.parent == l.child && w.role == "worker" && w.opened >= l.opened) {
-        let (raw, from_parent) = match (&w.identity.parent_issue, &w.identity.issue) {
-            (Some(p), _) => (p.as_str(), true),
-            (None, Some(i)) => (i.as_str(), false),
-            (None, None) => continue,
-        };
+        let Some(raw) = w.identity.parent_issue.as_deref().or(w.identity.issue.as_deref()) else { continue };
         let Some(parsed) = crate::board::parse_github_issue_only(raw) else { continue };
         let Some((owner, repo, number)) = parsed.github_parts() else { continue };
         let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
@@ -907,20 +909,16 @@ pub(crate) fn worker_closed_issue(
                 continue;
             }
         }
-        let node = (!from_parent).then(|| w.identity.issue_node.clone()).flatten();
-        match &mut found {
-            None => found = Some((canon, number, node)),
-            Some((r, n, existing_node)) if r.eq_ignore_ascii_case(&canon) && *n == number => {
-                if existing_node.is_none() {
-                    *existing_node = node;
-                } else if node.is_some() && *existing_node != node {
-                    *existing_node = None;
-                }
-            }
-            Some(_) => return None,
+        match &found {
+            None => found = Some((canon, number)),
+            Some((r, n)) if r.eq_ignore_ascii_case(&canon) && *n == number => {}
+            Some(_) => return WorkerIssue::Conflict,
         }
     }
-    found
+    match found {
+        Some((repo, number)) => WorkerIssue::Match(repo, number),
+        None => WorkerIssue::None,
+    }
 }
 
 fn closed_ticket_placement(l: &crate::store::Link, aliases: &HashMap<String, String>) -> Option<EndedTicket> {
@@ -4592,39 +4590,34 @@ impl Wf {
             unheld.extend(keys.iter().cloned());
         }
         let board_links = self.store.children(BOARD, false)?;
-        let mut live_node_at_slug: HashMap<String, &str> = HashMap::new();
         let mut live_slug_by_node: HashMap<&str, String> = HashMap::new();
         for x in &r.reads {
             if let Some(node) = x.issue.node.as_deref() {
-                let slug = node_key(&x.issue.repo, x.issue.number);
-                live_node_at_slug.insert(slug.clone(), node);
-                live_slug_by_node.insert(node, slug);
+                live_slug_by_node.insert(node, node_key(&x.issue.repo, x.issue.number));
             }
         }
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut latest_by_node: HashMap<String, (usize, &crate::store::Link, EndedTicket)> = HashMap::new();
         let mut latest_unpinned_by_slug: HashMap<String, (usize, &crate::store::Link, EndedTicket)> = HashMap::new();
         let mut latest_any_by_slug: HashMap<String, (Option<&str>, usize)> = HashMap::new();
-        let mut latest_non_closing_unpinned_by_slug: HashMap<String, (Option<&str>, usize)> = HashMap::new();
         for (idx, l) in board_links.iter().filter(|l| l.closed).enumerate() {
             let placed = closed_ticket_placement(l, &r.aliases);
             if l.identity.issue.is_some() && placed.is_none() {
                 continue;
             }
             let done_key = match &placed {
-                Some(p) => p
-                    .node
-                    .as_deref()
-                    .and_then(|n| live_slug_by_node.get(n))
-                    .cloned()
-                    .unwrap_or_else(|| node_key(&p.repo, p.number)),
-                None => l.label.to_ascii_lowercase(),
+                Some(p) => match p.node.as_deref() {
+                    Some(n) => live_slug_by_node.get(n).cloned(),
+                    None => Some(node_key(&p.repo, p.number)),
+                },
+                None => Some(l.label.to_ascii_lowercase()),
             };
-            done.entry(done_key).or_default().push(l.child.clone());
+            if let Some(done_key) = done_key {
+                done.entry(done_key).or_default().push(l.child.clone());
+            }
             let Some(placed) = placed else { continue };
             let slug = node_key(&placed.repo, placed.number);
             let stamp = (l.closed_at.as_deref(), idx);
-            let closing = l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how));
             if latest_any_by_slug.get(&slug).is_none_or(|&prev| prev <= stamp) {
                 latest_any_by_slug.insert(slug.clone(), stamp);
             }
@@ -4632,30 +4625,18 @@ impl Wf {
                 if latest_by_node.get(&node).is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp) {
                     latest_by_node.insert(node, (idx, l, placed));
                 }
-            } else {
-                if !closing && latest_non_closing_unpinned_by_slug.get(&slug).is_none_or(|&prev| prev <= stamp) {
-                    latest_non_closing_unpinned_by_slug.insert(slug.clone(), stamp);
-                }
-                if latest_unpinned_by_slug.get(&slug).is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp)
-                {
-                    latest_unpinned_by_slug.insert(slug, (idx, l, placed));
-                }
+            } else if latest_unpinned_by_slug
+                .get(&slug)
+                .is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp)
+            {
+                latest_unpinned_by_slug.insert(slug, (idx, l, placed));
             }
         }
         let mut ended: Vec<EndedTicket> = Vec::new();
-        for (idx, l, p) in latest_by_node.into_values() {
-            if !l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)) {
-                continue;
+        for (_, l, p) in latest_by_node.into_values() {
+            if l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)) {
+                ended.push(p);
             }
-            let slug = node_key(&p.repo, p.number);
-            let current_slug = p.node.as_deref().and_then(|n| live_slug_by_node.get(n)).unwrap_or(&slug);
-            let stamp = (l.closed_at.as_deref(), idx);
-            let slug_ties_to_node =
-                p.node.as_deref().is_some_and(|n| live_node_at_slug.get(current_slug).copied() == Some(n));
-            if slug_ties_to_node && latest_non_closing_unpinned_by_slug.get(current_slug).is_some_and(|&u| u >= stamp) {
-                continue;
-            }
-            ended.push(p);
         }
         for (idx, l, p) in latest_unpinned_by_slug.into_values() {
             if !l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)) {

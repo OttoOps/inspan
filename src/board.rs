@@ -7120,8 +7120,12 @@ impl Wf {
                 .into());
             }
         };
-        let closing_repo =
-            if ln_before.identity.issue.is_none() { self.closing_repo_for_link(&ln_before).await } else { None };
+        let resolved_close =
+            (!matches!(refreshed, "running" | "waiting")).then(|| self.resolve_closing_board_issue(&ln_before));
+        let resolved_close = match resolved_close {
+            Some(fut) => Some(fut.await),
+            None => None,
+        };
         let label = {
             let _g = self.lock.lock().await;
             let mut ln = self.board_ticket(thread)?;
@@ -7144,12 +7148,8 @@ impl Wf {
             ln.closed = true;
             ln.closed_at = Some(now);
             ln.closed_how = Some("closed-by-board".into());
-            if ln.identity.issue.is_none()
-                && ln.closed_repo.is_none()
-                && ln.label == ln_before.label
-                && ln.opened == ln_before.opened
-            {
-                ln.closed_repo = closing_repo;
+            if let Some(resolved) = resolved_close {
+                crate::wf::apply_closed_identity(&mut ln, &ln_before.opened, &ln_before.label, resolved);
             }
             ln.gate = None;
             ln.gate_since = None;
