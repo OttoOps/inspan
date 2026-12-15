@@ -265,6 +265,8 @@ pub struct Link {
     pub profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_init: Option<bool>,
     #[serde(skip)]
     pub base: LinkBase,
 }
@@ -507,6 +509,8 @@ pub struct PendingLaunch {
     pub stage: Option<LaunchStage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_namespace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1674,12 +1678,16 @@ impl Store {
             > 0)
     }
 
-    pub fn pending_remove_request(&self, parent: &str, label: &str, request_id: &str) -> Result<bool> {
-        Ok(self.with(|c| {
-            c.execute(
+    pub fn pending_remove_request(&self, parent: &str, label: &str, request_id: Option<&str>) -> Result<bool> {
+        Ok(self.with(|c| match request_id {
+            Some(id) => c.execute(
                 "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') = ?3",
-                params![parent, label, request_id],
-            )
+                params![parent, label, id],
+            ),
+            None => c.execute(
+                "DELETE FROM pending WHERE parent = ?1 AND label = ?2 AND json_extract(data, '$.clientRequestId') IS NULL",
+                params![parent, label],
+            ),
         })? > 0)
     }
 
@@ -4233,6 +4241,7 @@ mod tests {
             pr: None,
             profile: None,
             launch_id: None,
+            auto_init: None,
         };
         assert!(matches!(a.link_bind("mcp:w1", false, |_| Bind::Saved(link.clone())).unwrap(), Bind::Saved(_)));
         assert_eq!(a.links_all().unwrap().len(), 1);

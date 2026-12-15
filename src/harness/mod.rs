@@ -228,6 +228,21 @@ pub trait Harness: Send + Sync {
     fn transfer<'a>(&'a self, _thread_id: &'a str, _title: &'a str) -> BoxFut<'a, Result<String>> {
         Box::pin(async { Err(HarnessError::Unsupported("moving a thread to a new thread")) })
     }
+
+    fn launch_status<'a>(&'a self, _client_request_id: &'a str) -> BoxFut<'a, Result<LaunchStatus>> {
+        Box::pin(async { Err(HarnessError::Unsupported("checking thread launch status")) })
+    }
+
+    fn launch_status_with_namespace<'a>(
+        &'a self,
+        client_request_id: &'a str,
+    ) -> BoxFut<'a, Result<(LaunchStatus, Option<String>)>> {
+        Box::pin(async move { Ok((self.launch_status(client_request_id).await?, None)) })
+    }
+
+    fn launch_namespace(&self) -> Option<String> {
+        None
+    }
 }
 
 pub fn build(kind: HarnessKind, t3: Arc<dyn T3Client>) -> Arc<dyn Harness> {
@@ -287,6 +302,7 @@ mod tests {
             h.interrupt(&stop).await.unwrap_err(),
             h.configure("t", &model).await.unwrap_err(),
             h.transfer("t", "x").await.map(drop).unwrap_err(),
+            h.launch_status("req-1").await.map(drop).unwrap_err(),
         ];
         for e in unsupported {
             assert!(matches!(e, HarnessError::Unsupported(_)), "{e:?}");

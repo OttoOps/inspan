@@ -618,7 +618,7 @@ async fn an_early_joined_launch_whose_node_moved_binds_its_pick_and_retires_pend
 }
 
 #[tokio::test]
-async fn a_moved_node_resend_defers_rollback_while_t3_cannot_list_threads() {
+async fn a_moved_node_resend_defers_rollback_while_t3_cannot_check_launch_status() {
     let h = pooled();
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
@@ -632,7 +632,7 @@ async fn a_moved_node_resend_defers_rollback_while_t3_cannot_list_threads() {
     let mut other = github_issue(1, "Another repository's issue", &[], T0);
     other["id"] = json!("I_other_1");
     h.github.set_issue("acme/widgets", other);
-    h.fake.fault(Rule::on("t3_thread_list").call(1).fail(Failure::down("T3 is down")));
+    h.fake.fault(Rule::on("t3_thread_launch_status").call(1).fail(Failure::down("T3 is down")));
 
     h.app.wf.resume_launches().await.unwrap();
 
@@ -672,6 +672,7 @@ async fn a_resend_dispatches_and_moves_status_when_the_issue_node_still_matches(
 #[tokio::test]
 async fn a_fork_inheriting_the_launch_prompt_is_not_bound_as_the_original_launch() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -741,7 +742,9 @@ async fn an_early_joined_launch_reconciles_by_launch_id_without_listing_threads(
     other["id"] = json!("I_other_1");
     h.github.set_issue("acme/widgets", other);
     let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    let status_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_launch_status").count();
     h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("list should not be needed")));
+    h.fake.fault(Rule::on("t3_thread_launch_status").fail(Failure::down("launch status should not be needed")));
 
     h.app.wf.resume_launches().await.unwrap();
 
@@ -749,11 +752,13 @@ async fn an_early_joined_launch_reconciles_by_launch_id_without_listing_threads(
     assert!(h.app.store.pending_all().unwrap().is_empty());
     assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
     assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_launch_status").count(), status_calls_before);
 }
 
 #[tokio::test]
 async fn a_large_project_resumes_its_moved_node_scan_across_passes() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -780,15 +785,20 @@ async fn a_large_project_resumes_its_moved_node_scan_across_passes() {
     assert!(error_cards(&h).is_empty());
 
     h.app.wf.resume_launches().await.unwrap();
-    assert!(h.app.store.pending_all().unwrap().is_empty(), "second pass finishes page 21 and rolls back");
-    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
-    assert_eq!(error_cards(&h).len(), 1);
+    assert_eq!(
+        reservation(&h).launch.stage,
+        Some(LaunchStage::Dispatching),
+        "unsupported launch status defers rollback even after completing page 21"
+    );
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
     assert_eq!(sends(&h), 1);
 }
 
 #[tokio::test]
 async fn a_partial_transcript_missing_provenance_defers_instead_of_binding_or_refunding() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -816,6 +826,7 @@ async fn a_partial_transcript_missing_provenance_defers_instead_of_binding_or_re
 #[tokio::test]
 async fn an_archived_thread_shifting_a_resumed_scan_restarts_and_finds_the_created_launch() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -907,6 +918,7 @@ async fn an_early_joined_deep_thread_reconciles_from_after_position_minus_one() 
 #[tokio::test]
 async fn an_inconclusive_candidate_does_not_block_reconciling_a_later_matching_launch() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -953,6 +965,7 @@ async fn an_inconclusive_candidate_does_not_block_reconciling_a_later_matching_l
 #[tokio::test]
 async fn a_truncated_opening_message_follows_next_text_offset_to_match_launch_id() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -985,6 +998,7 @@ async fn a_truncated_opening_message_follows_next_text_offset_to_match_launch_id
 #[tokio::test]
 async fn a_quoted_launch_id_or_already_linked_thread_is_not_reconciled() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -1053,6 +1067,7 @@ async fn a_quoted_launch_id_or_already_linked_thread_is_not_reconciled() {
 #[tokio::test]
 async fn a_missing_item_type_or_text_truncated_flag_defers_instead_of_refunding() {
     let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
     first["id"] = json!("I_orig_1");
@@ -1091,4 +1106,777 @@ async fn a_missing_item_type_or_text_truncated_flag_defers_instead_of_refunding(
     assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
     assert_eq!(unbound_picks(&h), 1);
     assert!(error_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn an_in_flight_launch_status_defers_rollback_until_t3_commits() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let req_id = reservation(&h).launch.client_request_id.unwrap();
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("list should not be needed")));
+
+    // Gap 1: client timed out while T3 still has the launch in flight.
+    h.fake.set_launch_in_flight(&req_id);
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+
+    // Also verify "pending" is treated as InFlight.
+    h.fake.set_launch_status(&req_id, json!({"status": "pending"}));
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+
+    // Once T3 commits the thread, launch_status returns Found and reconciles it.
+    let mut late = inspan::fake::thread("launch:late", "running", T0);
+    late["projectId"] = json!("p-widgets");
+    h.fake.put(late);
+    h.fake.set_launch_status(
+        &req_id,
+        json!({
+            "status": "found",
+            "threadId": "launch:late",
+            "link": "https://t3/launch:late",
+            "threadStatus": "running",
+            "runId": "run:launch:late:1",
+        }),
+    );
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "must reconcile without resending");
+    let bound = reservation(&h);
+    assert_eq!((bound.thread.as_deref(), bound.launch.stage), (Some("launch:late"), Some(LaunchStage::AwaitingJoin)));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:late"));
+    assert!(error_cards(&h).is_empty());
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+}
+
+#[tokio::test]
+async fn an_archived_lost_reply_thread_reconciles_via_launch_status() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Gap 3: thread is archived before wf.join, so t3_thread_list excludes it.
+    h.fake.archive("launch:1");
+    let listed = h.app.wf.harness().list_threads(&inspan::harness::ListThreads::default()).await.unwrap();
+    assert!(!listed.items.iter().any(|t| t.id == "launch:1"), "archived thread must be excluded from active listings");
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    let bound = reservation(&h);
+    assert_eq!((bound.thread.as_deref(), bound.launch.stage), (Some("launch:1"), Some(LaunchStage::AwaitingJoin)));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn a_large_project_reconciles_via_launch_status_without_scanning_thread_lists() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Gap 2: thousands of threads + multi-page churn cannot interfere because launch_status avoids t3_thread_list.
+    for i in 0..2_050 {
+        let mut th = inspan::fake::thread(&format!("a-{i:04}"), "idle", "2026-11-16T00:00:00Z");
+        th["title"] = json!(format!("Old thread {i}"));
+        th["projectId"] = json!("p-widgets");
+        h.fake.put(th);
+    }
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("list should not be needed")));
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&h), 0);
+    assert!(error_cards(&h).is_empty());
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+}
+
+#[tokio::test]
+async fn a_rejected_launch_status_rolls_back_the_reservation_and_refunds_the_pick() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let req_id = reservation(&h).launch.client_request_id.unwrap();
+    h.fake.set_launch_rejected(&req_id, Some("provider unavailable"));
+    let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("list should not be needed")));
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    let errors = error_cards(&h);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("now points at another issue"), "{errors:?}");
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+}
+
+#[tokio::test]
+async fn an_unsupported_launch_status_reconciles_found_threads_but_defers_rollback_on_miss() {
+    // Part 1: negative scan defers rollback when t3_thread_launch_status is unsupported.
+    let miss = pooled();
+    miss.fake.set_launch_status_unsupported(true);
+    miss.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    miss.github.set_issue("acme/widgets", first.clone());
+    fail_to_reach(&miss, 1);
+
+    let out = miss.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    miss.github.set_issue("acme/widgets", other.clone());
+
+    miss.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&miss), 1);
+    assert_eq!(reservation(&miss).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&miss), 1, "negative list scan must not roll back without authoritative launch_status");
+    assert!(error_cards(&miss).is_empty(), "{:?}", error_cards(&miss));
+    assert!(miss.fake.calls().iter().any(|c| c == "t3_thread_list"));
+
+    // Part 2: positive discovery still reconciles via list_threads when launch_status is unsupported.
+    let found = pooled();
+    found.fake.set_launch_status_unsupported(true);
+    found.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    found.github.set_issue("acme/widgets", first);
+    lose_reply(&found, 1);
+
+    let out = found.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    found.github.set_issue("acme/widgets", other);
+
+    found.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&found), 1);
+    assert_eq!(reservation(&found).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&found), 0);
+    assert!(error_cards(&found).is_empty(), "{:?}", error_cards(&found));
+}
+
+#[tokio::test]
+async fn a_legacy_pending_row_without_client_request_id_defers_rollback_but_allows_positive_discovery() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Strip clientRequestId to emulate a legacy pending row stored before clientRequestId existed.
+    let mut legacy = reservation(&h);
+    let msg = legacy.launch.request.as_ref().unwrap()["message"].as_str().unwrap().to_string();
+    let title = legacy.launch.request.as_ref().unwrap()["title"].as_str().unwrap().to_string();
+    legacy.launch.client_request_id = None;
+    h.app.store.pending_put(&legacy).unwrap();
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    h.fake.fault(Rule::on("t3_thread_launch_status").fail(Failure::down("should not call launch_status without id")));
+
+    // Negative scan defers rollback.
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+    assert!(!h.fake.calls().iter().any(|c| c == "t3_thread_launch_status"));
+
+    // Positive discovery still reconciles if the thread appears.
+    let mut created = inspan::fake::thread("launch:legacy", "running", T0);
+    created["title"] = json!(title);
+    created["projectId"] = json!("p-widgets");
+    h.fake.put(created);
+    h.fake.set_items(
+        "launch:legacy",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "launch:legacy",
+            "textTruncated": false,
+            "text": msg,
+        })],
+    );
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:legacy"));
+    assert_eq!(unbound_picks(&h), 0);
+    assert!(error_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_malformed_launch_status_response_defers_rollback_without_falling_back() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let req_id = reservation(&h).launch.client_request_id.unwrap();
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("must not fall back on malformed status")));
+
+    for bad in [
+        json!({"status": "found", "threadId": ""}),
+        json!({"status": "unexpected"}),
+        json!({"status": "not_found", "link": "https://t3/launch:1"}),
+        json!({"status": "rejected", "runId": "run:launch:1:1"}),
+    ] {
+        h.fake.set_launch_status(&req_id, bad);
+        h.app.wf.resume_launches().await.unwrap();
+        assert_eq!(sends(&h), 1);
+        assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+        assert_eq!(unbound_picks(&h), 1);
+        assert!(error_cards(&h).is_empty());
+        assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+    }
+}
+
+#[tokio::test]
+async fn a_session_renewal_between_launch_and_status_lookup_prevents_not_found_rollback() {
+    // Part 1: lost-reply thread archived + session renewed -> new session gets NotFound, must defer (never roll back).
+    let archived = pooled();
+    archived.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    archived.github.set_issue("acme/widgets", first.clone());
+    lose_reply(&archived, 1);
+
+    let out = archived.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    archived.fake.archive("launch:1");
+    archived.fake.renew_session();
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    archived.github.set_issue("acme/widgets", other.clone());
+
+    archived.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&archived), 1);
+    assert_eq!(reservation(&archived).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&archived), 1, "NotFound in a replacement session must not refund the pick");
+    assert!(error_cards(&archived).is_empty(), "{:?}", error_cards(&archived));
+
+    // Part 2: lost-reply thread still active + session renewed -> falls back to positive discovery and reconciles.
+    let active = pooled();
+    active.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    active.github.set_issue("acme/widgets", first);
+    lose_reply(&active, 1);
+
+    let out = active.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    active.fake.renew_session();
+    active.github.set_issue("acme/widgets", other);
+
+    active.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&active), 1);
+    assert_eq!(reservation(&active).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&active), 0);
+    assert!(error_cards(&active).is_empty(), "{:?}", error_cards(&active));
+}
+
+#[tokio::test]
+async fn a_found_launch_status_for_a_thread_linked_to_another_label_does_not_overwrite_it() {
+    // Case 1: thread already joined another label before find_existing_launch_thread runs.
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first.clone());
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    let joined = h
+        .exec_as(
+            "launch:1",
+            &format!("async () => wf.join({{ parent: {BOARD:?}, label: \"other-ticket\", role: \"ticket\" }})"),
+        )
+        .await;
+    assert!(!joined.is_error, "{}", joined.text);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other.clone());
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "must not bind pick when thread belongs to another board link");
+    assert_eq!(h.app.store.link_get("launch:1").unwrap().unwrap().label, "other-ticket");
+    assert!(error_cards(&h).is_empty());
+
+    // Case 2: thread joins another label mid-reconciliation (after launch_status reads store, before bind_launched).
+    let race = pooled();
+    race.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    race.github.set_issue("acme/widgets", first);
+    lose_reply(&race, 1);
+
+    let out = race.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    race.github.set_issue("acme/widgets", other);
+
+    let gate = Gate::new();
+    race.fake.fault(Rule::on("t3_thread_launch_status").call(1).gate(&gate));
+    let resume = race.app.wf.resume_launches();
+    let hijack = async {
+        gate.arrived().await;
+        let joined = race
+            .exec_as(
+                "launch:1",
+                &format!("async () => wf.join({{ parent: {BOARD:?}, label: \"other-ticket\", role: \"ticket\" }})"),
+            )
+            .await;
+        assert!(!joined.is_error, "{}", joined.text);
+        gate.release();
+    };
+    let (res, ()) = tokio::join!(resume, hijack);
+    res.unwrap();
+
+    assert_eq!(sends(&race), 1);
+    assert_eq!(reservation(&race).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&race), 1, "bind_launched must refuse to bind pick under lock on ownership conflict");
+    assert_eq!(race.app.store.link_get("launch:1").unwrap().unwrap().label, "other-ticket");
+    assert!(race.app.store.launch_after_all().unwrap().is_empty(), "must not queue post-launch steps on conflict");
+}
+
+#[tokio::test]
+async fn a_thread_rejoining_another_ticket_with_carried_launch_id_is_not_overwritten() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Thread joins its own launch first (recording launch_id), then rejoins a different ticket (carrying launch_id).
+    let joined = h.exec_as("launch:1", &join_call(&h)).await;
+    assert!(!joined.is_error, "{}", joined.text);
+    let rejoined = h
+        .exec_as(
+            "launch:1",
+            &format!(
+                "async () => wf.join({{ parent: {BOARD:?}, label: \"widgets#99\", role: \"ticket\", issue: \"acme/widgets#99\" }})"
+            ),
+        )
+        .await;
+    assert!(!rejoined.is_error, "{}", rejoined.text);
+    let ln = h.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(ln.label, "widgets#99");
+    assert_eq!(ln.identity.issue.as_deref(), Some("acme/widgets#99"));
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "must not bind pick after thread rejoined another ticket");
+    let after = h.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(after.label, "widgets#99");
+    assert_eq!(after.identity.issue.as_deref(), Some("acme/widgets#99"));
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_initial_launch_reply_does_not_record_pick_when_thread_joined_another_ticket() {
+    let h = pooled();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+
+    let launch = h.app.wf.launch_ticket(args(1));
+    let hijack = async {
+        gate.arrived().await;
+        let joined = h
+            .exec_as(
+                "launch:1",
+                &format!("async () => wf.join({{ parent: {BOARD:?}, label: \"other-ticket\", role: \"ticket\" }})"),
+            )
+            .await;
+        assert!(!joined.is_error, "{}", joined.text);
+        gate.release();
+    };
+    let (res, ()) = tokio::join!(launch, hijack);
+    assert!(res.is_err(), "initial launch must refuse to bind over another ticket's link: {res:?}");
+    assert_eq!(unbound_picks(&h), 1, "must not record pool pick when bind_launched rejects ownership conflict");
+    assert_eq!(h.app.store.link_get("launch:1").unwrap().unwrap().label, "other-ticket");
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_early_wf_init_with_github_thread_title_reconciles_on_initial_and_moved_node_paths() {
+    // Part 1: wf.init({ role: "ticket" }) runs while initial t3_thread_launch reply is in flight.
+    let initial = pooled();
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    initial.github.set_issue("acme/widgets", first.clone());
+    let gate = Gate::new();
+    initial.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+
+    let launch = initial.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) });
+    let auto_init = async {
+        gate.arrived().await;
+        let r = initial.exec_as("launch:1", "async () => wf.init({ role: 'ticket' })").await;
+        assert!(!r.is_error, "{}", r.text);
+        gate.release();
+    };
+    let (res, ()) = tokio::join!(launch, auto_init);
+    assert_eq!(res.unwrap()["ok"], true);
+    assert!(initial.app.store.pending_all().unwrap().is_empty(), "early wf.init link must adopt and retire pending");
+    let ln = initial.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(ln.label, "widgets#1");
+    assert_eq!(ln.identity.issue.as_deref(), Some("acme/widgets#1"));
+    assert_eq!(unbound_picks(&initial), 0);
+
+    // Part 2: lost reply + wf.init({ role: "ticket" }) + moved issue node reconciles cleanly.
+    let moved = pooled();
+    moved.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    moved.github.set_issue("acme/widgets", first);
+    lose_reply(&moved, 1);
+
+    let out = moved.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let r = moved.exec_as("launch:1", "async () => wf.init({ role: 'ticket' })").await;
+    assert!(!r.is_error, "{}", r.text);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    moved.github.set_issue("acme/widgets", other);
+
+    moved.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&moved), 1);
+    assert!(moved.app.store.pending_all().unwrap().is_empty(), "moved-node reconciliation must adopt early wf.init");
+    let ln = moved.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(ln.label, "widgets#1");
+    assert_eq!(ln.identity.issue.as_deref(), Some("acme/widgets#1"));
+    assert_eq!(unbound_picks(&moved), 0);
+    assert!(!moved.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn an_explicit_wf_join_with_matching_title_is_not_mistaken_for_early_auto_init() {
+    let h = pooled();
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+
+    let launch = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) });
+    let explicit_join = async {
+        gate.arrived().await;
+        let title = h.fake.launched()[0]["title"].as_str().unwrap().to_string();
+        let joined = h
+            .exec_as(
+                "launch:1",
+                &format!("async () => wf.join({{ parent: {BOARD:?}, label: {title:?}, role: \"ticket\" }})"),
+            )
+            .await;
+        assert!(!joined.is_error, "{}", joined.text);
+        gate.release();
+    };
+    let (res, ()) = tokio::join!(launch, explicit_join);
+    assert!(res.is_err(), "explicit wf.join must not be overwritten as early auto-init: {res:?}");
+    let title = h.fake.launched()[0]["title"].as_str().unwrap().to_string();
+    assert_eq!(h.app.store.link_get("launch:1").unwrap().unwrap().label, title);
+    assert_eq!(unbound_picks(&h), 1);
+}
+
+#[tokio::test]
+async fn a_rejected_status_in_a_replacement_session_does_not_roll_back_original_launch() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let req_id = reservation(&h).launch.client_request_id.unwrap();
+    h.fake.archive("launch:1");
+    h.fake.renew_session();
+    h.fake.set_launch_rejected(&req_id, Some("rejected in replacement session"));
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "Rejected in a replacement session must not refund the original pick");
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+}
+
+#[tokio::test]
+async fn an_unrelated_auto_init_read_failure_does_not_block_confirmed_terminal_miss() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    // Seed an unrelated thread whose wf.init fell back to its thread ID as label, and fail reads on it.
+    h.fake.put(inspan::fake::thread("bystander-init", "idle", T0));
+    let init = h.exec_as("bystander-init", "async () => wf.init({ role: 'ticket' })").await;
+    assert!(!init.is_error, "{}", init.text);
+    h.fake.fault(Rule::on("t3_thread_read").target("bystander-init").fail(Failure::down("transient read error")));
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(
+        h.app.store.pending_all().unwrap().is_empty(),
+        "confirmed NotFound must roll back despite unrelated read failure"
+    );
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert_eq!(error_cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn an_early_wf_init_with_matching_issue_adopts_on_initial_and_moved_node_paths() {
+    // Part 1: initial launch reply path.
+    let h = pooled();
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first.clone());
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+
+    let launch = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) });
+    let auto_init = async {
+        gate.arrived().await;
+        let r = h.exec_as("launch:1", "async () => wf.init({ role: 'ticket', issue: 'acme/widgets#1' })").await;
+        assert!(!r.is_error, "{}", r.text);
+        gate.release();
+    };
+    let (res, ()) = tokio::join!(launch, auto_init);
+    assert_eq!(res.unwrap()["ok"], true);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    let ln = h.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(ln.label, "widgets#1");
+    assert_eq!(ln.identity.issue.as_deref(), Some("acme/widgets#1"));
+    assert_eq!(ln.identity.issue_node.as_deref(), Some("I_orig_1"));
+    assert_eq!(unbound_picks(&h), 0);
+
+    // Part 2: lost-reply moved-node path (both with launch_status supported and unsupported fallback).
+    for unsupported in [false, true] {
+        let moved = pooled();
+        moved.fake.set_launch_status_unsupported(unsupported);
+        moved.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+        moved.github.set_issue("acme/widgets", first.clone());
+        lose_reply(&moved, 1);
+
+        let out = moved.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+        assert_eq!(out["pending"], true, "{out}");
+        let r = moved.exec_as("launch:1", "async () => wf.init({ role: 'ticket', issue: 'acme/widgets#1' })").await;
+        assert!(!r.is_error, "{}", r.text);
+
+        let mut other = github_issue(1, "Another repository's issue", &[], T0);
+        other["id"] = json!("I_other_1");
+        moved.github.set_issue("acme/widgets", other);
+
+        moved.app.wf.resume_launches().await.unwrap();
+        assert_eq!(sends(&moved), 1);
+        assert!(moved.app.store.pending_all().unwrap().is_empty(), "unsupported={unsupported}");
+        let ln = moved.app.store.link_get("launch:1").unwrap().unwrap();
+        assert_eq!(ln.label, "widgets#1");
+        assert_eq!(ln.identity.issue.as_deref(), Some("acme/widgets#1"));
+        assert_eq!(ln.identity.issue_node.as_deref(), Some("I_orig_1"));
+        assert_eq!(unbound_picks(&moved), 0);
+        assert!(!moved.github.operations().contains(&"setIssueStatus".to_string()));
+    }
+}
+
+#[tokio::test]
+async fn a_pre_upgrade_legacy_link_adopts_only_when_label_matches_and_never_relabels_ambiguous_rows() {
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+
+    // Part 1: moved-node retry adopts a pre-upgrade legacy link (auto_init: None) carrying the reservation's exact label.
+    let moved = pooled();
+    moved.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    moved.github.set_issue("acme/widgets", first.clone());
+    lose_reply(&moved, 1);
+
+    let out = moved.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let r = moved.exec_as("launch:1", "async () => wf.init({ role: 'ticket', label: 'widgets#1' })").await;
+    assert!(!r.is_error, "{}", r.text);
+    let mut legacy_link = moved.app.store.link_get("launch:1").unwrap().unwrap();
+    legacy_link.auto_init = None;
+    moved.app.store.link_save(&legacy_link).unwrap();
+    moved.github.set_issue("acme/widgets", other.clone());
+
+    moved.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&moved), 1);
+    assert!(
+        moved.app.store.pending_all().unwrap().is_empty(),
+        "same-label legacy link must adopt after provenance check"
+    );
+    let adopted = moved.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(adopted.label, "widgets#1");
+    assert_eq!(adopted.auto_init, Some(false));
+    assert_eq!(unbound_picks(&moved), 0);
+
+    // Part 2: same-node retry also adopts a same-label pre-upgrade legacy link after verifying provenance.
+    let same = pooled();
+    same.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    same.github.set_issue("acme/widgets", first.clone());
+    lose_reply(&same, 1);
+
+    let out = same.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let r = same.exec_as("launch:1", "async () => wf.init({ role: 'ticket', label: 'widgets#1' })").await;
+    assert!(!r.is_error, "{}", r.text);
+    let mut legacy_link = same.app.store.link_get("launch:1").unwrap().unwrap();
+    legacy_link.auto_init = None;
+    same.app.store.link_save(&legacy_link).unwrap();
+
+    same.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&same), 2);
+    assert!(same.app.store.pending_all().unwrap().is_empty(), "same-node retry must adopt same-label legacy link");
+    let adopted = same.app.store.link_get("launch:1").unwrap().unwrap();
+    assert_eq!(adopted.label, "widgets#1");
+    assert_eq!(adopted.auto_init, Some(false));
+    assert_eq!(unbound_picks(&same), 0);
+
+    // Part 3: an ambiguous pre-upgrade legacy link with a different label (e.g. T3 title) is NOT relabeled.
+    let ambiguous = pooled();
+    ambiguous.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    ambiguous.github.set_issue("acme/widgets", first);
+    lose_reply(&ambiguous, 1);
+
+    let out = ambiguous.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let r = ambiguous.exec_as("launch:1", "async () => wf.init({ role: 'ticket' })").await;
+    assert!(!r.is_error, "{}", r.text);
+    let mut legacy_link = ambiguous.app.store.link_get("launch:1").unwrap().unwrap();
+    let orig_label = legacy_link.label.clone();
+    assert_ne!(orig_label, "widgets#1");
+    legacy_link.auto_init = None;
+    ambiguous.app.store.link_save(&legacy_link).unwrap();
+    ambiguous.github.set_issue("acme/widgets", other);
+
+    ambiguous.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&ambiguous), 1);
+    assert_eq!(reservation(&ambiguous).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(ambiguous.app.store.link_get("launch:1").unwrap().unwrap().label, orig_label);
+    assert_eq!(unbound_picks(&ambiguous), 1);
+}
+
+#[tokio::test]
+async fn unreadable_auto_init_candidates_do_not_starve_fallback_list_discovery() {
+    let h = pooled();
+    h.fake.set_launch_status_unsupported(true);
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Seed 55 open auto-init links whose reads fail transiently so they exceed RESEND_READ_CANDIDATES (50).
+    for i in 0..55 {
+        let id = format!("bad-init-{i:02}");
+        h.fake.put(inspan::fake::thread(&id, "idle", T0));
+        let r = h.exec_as(&id, "async () => wf.init({ role: 'ticket' })").await;
+        assert!(!r.is_error, "{}", r.text);
+        h.fake.fault(Rule::on("t3_thread_read").target(&id).fail(Failure::down("transient read failure")));
+    }
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"), "list discovery must not be starved");
+    assert_eq!(unbound_picks(&h), 0);
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
 }

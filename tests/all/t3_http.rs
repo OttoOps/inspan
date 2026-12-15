@@ -24,6 +24,9 @@ struct Fake {
     sent: Vec<String>,
     stall: Option<&'static str>,
     slow_initialize: Option<std::time::Duration>,
+    err_arrived: Option<Arc<tokio::sync::Notify>>,
+    err_release: Option<Arc<tokio::sync::Notify>>,
+    fail_init_echo_auth: bool,
 }
 
 type S = Arc<Mutex<Fake>>;
@@ -82,11 +85,27 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
     }
     let Some(id) = body.get("id").cloned() else { return StatusCode::ACCEPTED.into_response() };
     match body["method"].as_str().unwrap() {
-        "initialize" => (
-            [("mcp-session-id", "sess-1"), ("content-type", "application/json")],
-            json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": "2025-06-18"}}).to_string(),
-        )
-            .into_response(),
+        "initialize" => {
+            let fail_init = {
+                let mut st = s.lock().unwrap();
+                let fail = st.fail_init_echo_auth;
+                st.fail_init_echo_auth = false;
+                fail
+            };
+            if fail_init {
+                return Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32000, "message": format!("{}{auth}", "x".repeat(232))}
+                }))
+                .into_response();
+            }
+            (
+                [("mcp-session-id", "sess-1"), ("content-type", "application/json")],
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": "2025-06-18"}}).to_string(),
+            )
+                .into_response()
+        }
         "tools/list" => {
             Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": [{"name": "t3_thread_list"}]}})).into_response()
         }
@@ -96,8 +115,26 @@ async fn mcp(State(s): State<S>, headers: HeaderMap, Json(body): Json<Value>) ->
                 let to = body["params"]["arguments"]["threadId"].as_str().unwrap_or("").to_string();
                 s.lock().unwrap().sent.push(to);
             }
+            if name == "http_err_after_rotate" {
+                let (arrived, release) = {
+                    let st = s.lock().unwrap();
+                    (st.err_arrived.clone(), st.err_release.clone())
+                };
+                if let (Some(a), Some(r)) = (arrived, release) {
+                    a.notify_one();
+                    r.notified().await;
+                }
+                return (StatusCode::INTERNAL_SERVER_ERROR, format!("boom {auth}")).into_response();
+            }
             let result = match name {
                 "boom" => json!({"isError": true, "content": [{"type": "text", "text": format!("bad header {auth}")}]}),
+                "boom_long" => {
+                    json!({"isError": true, "content": [{"type": "text", "text": format!("{}{auth}", "x".repeat(990))}]})
+                }
+                "t3_thread_launch_status" => json!({
+                    "structuredContent": {"status": "rejected", "error": "rejected Bearer tok-2"},
+                    "content": []
+                }),
                 "text" => json!({"content": [{"type": "text", "text": "{\"n\": 2}"}]}),
                 _ => json!({"structuredContent": {"echo": body["params"]}, "content": []}),
             };
@@ -199,11 +236,19 @@ async fn oauth_session_calls_reauth_and_revoke() {
     let again = HttpT3::new(store.clone(), Arc::new(SystemClock));
     again.call("echo", json!({})).await.unwrap();
     assert_eq!(state.lock().unwrap().issued.len(), 1, "a fresh stored token is reused");
+    let ns1 = again.session_id().expect("active session namespace before renewal");
+    assert!(!ns1.contains("tok-1"), "session_id must not expose the bearer token: {ns1}");
 
     state.lock().unwrap().rejected.push("tok-1".into());
     again.call("echo", json!({})).await.unwrap();
     assert_eq!(state.lock().unwrap().issued, ["tok-1", "tok-2"]);
     assert_eq!(store.token_get().unwrap().unwrap().access_token, "tok-2");
+    assert_eq!(store.token_get().unwrap().unwrap().client_id, "client-1", "registration client_id stayed fixed");
+    let ns2 = again.session_id().expect("active session namespace after renewal");
+    assert_ne!(ns1, ns2, "renewing the OAuth session must change session_id even with the same client_id");
+    assert!(!ns2.contains("tok-2"), "session_id must not expose the renewed bearer token: {ns2}");
+    let reloaded = HttpT3::new(store.clone(), Arc::new(SystemClock));
+    assert_eq!(reloaded.session_id().as_deref(), Some(ns2.as_str()));
 
     match again.call("boom", json!({})).await {
         Err(T3Error::Tool(m)) => {
@@ -212,6 +257,56 @@ async fn oauth_session_calls_reauth_and_revoke() {
         }
         other => panic!("{other:?}"),
     }
+    match again.call("boom_long", json!({})).await {
+        Err(T3Error::Tool(m)) => {
+            assert!(m.contains("Bearer [re"), "expected redacted prefix at 1000-char cutoff: {m}");
+            assert!(
+                !m.contains("Bearer to") && !m.contains("tok-2"),
+                "token straddling truncation boundary leaked: {m}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Concurrent token rotation while an HTTP error echoing the old bearer is in flight.
+    let arrived = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut st = state.lock().unwrap();
+        st.err_arrived = Some(arrived.clone());
+        st.err_release = Some(release.clone());
+    }
+    let old_req = again.call("http_err_after_rotate", json!({}));
+    let rotate = async {
+        arrived.notified().await;
+        let renewed = again.force_acquire().await.unwrap();
+        assert_eq!(renewed.access_token, "tok-3");
+        release.notify_one();
+    };
+    let (err_res, ()) = tokio::join!(old_req, rotate);
+    let err_msg = err_res.unwrap_err().to_string();
+    assert!(err_msg.contains("Bearer [redacted]"), "old bearer must be redacted in error: {err_msg}");
+    assert!(!err_msg.contains("tok-2"), "old bearer leaked in error: {err_msg}");
+    let last_err = again.status().last_error.unwrap_or_default();
+    assert!(!last_err.contains("tok-2"), "old bearer leaked into T3Status.last_error: {last_err}");
+
+    // MCP initialize error echoing the active bearer across the 300-char cutoff must redact before truncating.
+    state.lock().unwrap().fail_init_echo_auth = true;
+    let init_err = again.call("echo", json!({})).await.unwrap_err().to_string();
+    assert!(init_err.contains("Bearer [re"), "expected redacted prefix at 300-char init cutoff: {init_err}");
+    assert!(!init_err.contains("Bearer to") && !init_err.contains("tok-3"), "bearer leaked in init error: {init_err}");
+    let init_last = again.status().last_error.unwrap_or_default();
+    assert!(
+        !init_last.contains("Bearer to") && !init_last.contains("tok-3"),
+        "bearer leaked in last_error: {init_last}"
+    );
+
+    // Rotated previous bearer (tok-2) is also redacted in structured launch_status Rejected reasons.
+    let harness = inspan::harness::T3CodeHarness::new(Arc::new(again));
+    assert_eq!(
+        inspan::harness::Harness::launch_status(&harness, "req-rot").await.unwrap(),
+        inspan::harness::LaunchStatus::Rejected(Some("rejected Bearer [redacted]".into()))
+    );
 }
 
 fn fake_t3(state: S) -> Router {

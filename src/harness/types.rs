@@ -326,7 +326,7 @@ pub struct Run {
     pub completed_at: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Launched {
     #[serde(rename = "threadId")]
@@ -337,6 +337,14 @@ pub struct Launched {
     pub status: Option<String>,
     #[serde(default)]
     pub run_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchStatus {
+    Found(Launched),
+    InFlight,
+    Rejected(Option<String>),
+    NotFound,
 }
 
 fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>

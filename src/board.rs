@@ -19,8 +19,8 @@ use crate::flow::FlowPick;
 use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
-    Delivery, HarnessError, Launch, Launched, ListThreads, Message, ModelSelection, Organize, Place, Project,
-    ReadThread, Thread, View, to_json,
+    Delivery, HarnessError, Launch, LaunchStatus, Launched, ListThreads, Message, ModelSelection, Organize, Place,
+    Project, ReadThread, Thread, View, to_json,
 };
 use crate::issues::{NewIssueView, issue_key};
 use crate::moves::Offer;
@@ -1232,17 +1232,66 @@ pub(crate) struct ResendScan {
     pub cursor: Option<String>,
     pub prev_last_id: Option<String>,
     pub first_total: Option<u64>,
-    pub multi_page: bool,
     pub inconclusive: Option<String>,
     pub seen_cursors: HashSet<String>,
-    pub seen_threads: HashSet<String>,
     pub checked_threads: HashSet<String>,
+    pub skipped_auto_init: HashSet<String>,
 }
 
 enum NodeAtSlug {
     Same,
     Moved(String),
     Unknown(String),
+}
+
+enum BindPick<'a> {
+    Hold(Option<&'a PickHold>),
+    Picked(Option<(&'a Picked, &'a mut Value)>),
+}
+
+fn identities_compatible(existing: &Identity, expected: &Identity) -> bool {
+    let eq_ci = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => true,
+    };
+    let eq_opt = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    eq_ci(existing.issue.as_deref(), expected.issue.as_deref())
+        && eq_ci(existing.parent_issue.as_deref(), expected.parent_issue.as_deref())
+        && eq_opt(existing.part.as_deref(), expected.part.as_deref())
+        && eq_opt(existing.issue_node.as_deref(), expected.issue_node.as_deref())
+}
+
+fn is_same_launch_link(ln: &Link, label: &str, reserved: &Pending) -> bool {
+    ln.parent == BOARD
+        && reserved.launch_id.is_some()
+        && ln.launch_id == reserved.launch_id
+        && ln.label == label
+        && identities_compatible(&ln.identity, &reserved.identity)
+}
+
+fn is_early_auto_init_link(
+    ln: &Link,
+    thread: &str,
+    label: &str,
+    expected_title: Option<&str>,
+    expected_identity: &Identity,
+) -> bool {
+    ln.parent == BOARD
+        && ln.auto_init == Some(true)
+        && ln.launch_id.is_none()
+        && identities_compatible(&ln.identity, expected_identity)
+        && (ln.label == label || ln.label == thread || expected_title.is_some_and(|t| ln.label == t))
+}
+
+fn is_legacy_auto_init_link(ln: &Link, label: &str, expected_identity: &Identity) -> bool {
+    ln.parent == BOARD
+        && ln.auto_init.is_none()
+        && ln.launch_id.is_none()
+        && ln.label == label
+        && identities_compatible(&ln.identity, expected_identity)
 }
 
 enum ExistingLaunch {
@@ -1253,6 +1302,7 @@ enum ExistingLaunch {
 
 const RESEND_LIST_PAGES: usize = 20;
 const RESEND_READ_CANDIDATES: usize = 50;
+const RESEND_AUTO_INIT_READS: usize = RESEND_READ_CANDIDATES / 2;
 const RESEND_TEXT_CHUNKS: usize = 8;
 
 pub(crate) struct LaunchSteps<'a> {
@@ -4924,7 +4974,8 @@ impl Wf {
             interaction_mode: None,
             client_request_id: None,
         });
-        let request_id = self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after).await?;
+        let (request_id, dispatch_namespace) =
+            self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after).await?;
         tracing::info!(
             label,
             request = %request_id,
@@ -4943,6 +4994,9 @@ impl Wf {
             }
             Dispatch::Unconfirmed(why) => {
                 resolved.keep_pick();
+                if self.harness().launch_namespace() != dispatch_namespace {
+                    self.clear_launch_namespace(label, Some(&request_id)).await;
+                }
                 tracing::warn!(
                     label,
                     request = %request_id,
@@ -4998,12 +5052,32 @@ impl Wf {
             "effort": resolved.effort,
             "modelSource": resolved.source,
         });
-        if let Some(p) = &resolved.picked {
-            out["pool"] = json!(p.pool);
-            self.note_pool_launch(&mut out, p, label, &thread);
-        }
         let steps = Launching::adopt(self, after_launch_key(&thread));
-        self.bind_launched(label, &request_id, project_id, &thread, link.as_deref()).await?;
+        let proven_legacy = self
+            .verify_legacy_auto_init(
+                &thread,
+                label,
+                Some(&request_id),
+                launch.as_ref().and_then(|l| l.message.as_deref()),
+            )
+            .await;
+        let bound = self
+            .bind_launched(
+                label,
+                Some(&request_id),
+                project_id,
+                &thread,
+                link.as_deref(),
+                Some(title),
+                proven_legacy,
+                BindPick::Picked(resolved.picked.as_deref().map(|p| (p, &mut out))),
+            )
+            .await?;
+        if !bound {
+            bail!(
+                "launch of {label}: reservation for request {request_id} was replaced before binding thread {thread}"
+            );
+        }
         self.note_launched(&thread, &json!({"status": status, "link": link, "title": title, "projectId": project_id}));
         self.changed();
         Ok(Ok((
@@ -5018,7 +5092,7 @@ impl Wf {
         launch: Option<&mut Launch>,
         pick: Option<PickHold>,
         after: &AfterLaunch,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         let _g = self.lock.lock().await;
         let mut p = self
             .store
@@ -5027,6 +5101,7 @@ impl Wf {
             .find(|p| p.parent == BOARD && p.label == label)
             .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
         let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
+        let launch_namespace = self.harness().launch_namespace();
         let request = match launch {
             Some(launch) => {
                 launch.client_request_id = Some(request_id.clone());
@@ -5037,48 +5112,134 @@ impl Wf {
         p.launch = PendingLaunch {
             stage: Some(LaunchStage::Dispatching),
             client_request_id: Some(request_id.clone()),
+            launch_namespace: launch_namespace.clone(),
             request,
             pick,
             after: (!after.is_empty()).then(|| after.clone()),
         };
         self.store.pending_put(&p)?;
-        Ok(request_id)
+        Ok((request_id, launch_namespace))
     }
 
+    async fn clear_launch_namespace(&self, label: &str, request_id: Option<&str>) {
+        let _g = self.lock.lock().await;
+        let Ok(rows) = self.store.pending_all() else { return };
+        let Some(mut p) = rows
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label && p.launch.client_request_id.as_deref() == request_id)
+        else {
+            return;
+        };
+        if p.launch.launch_namespace.take().is_some()
+            && let Err(e) = self.store.pending_put(&p)
+        {
+            tracing::warn!(label, "launch of {label}: clearing launch namespace failed: {e:#}");
+        }
+    }
+
+    async fn verify_legacy_auto_init(
+        &self,
+        thread: &str,
+        label: &str,
+        request_id: Option<&str>,
+        message: Option<&str>,
+    ) -> bool {
+        let Ok(Some(ln)) = self.store.link_get(thread) else { return false };
+        if ln.auto_init.is_some() || ln.parent != BOARD || ln.launch_id.is_some() {
+            return false;
+        }
+        let Ok(rows) = self.store.pending_all() else { return false };
+        let Some(reserved) = rows
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label && p.launch.client_request_id.as_deref() == request_id)
+        else {
+            return false;
+        };
+        if !is_legacy_auto_init_link(&ln, label, &reserved.identity) {
+            return false;
+        }
+        let Some(id) = reserved.launch_id.as_deref().filter(|s| !s.is_empty()) else { return false };
+        let needle = format!("launchId: {}", json!(id));
+        let expected_message = message.unwrap_or_default().trim();
+        if expected_message.is_empty() || !expected_message.contains(&needle) {
+            return false;
+        }
+        matches!(self.thread_matches_launch(thread, expected_message).await, Ok(Some(_)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn bind_launched(
         &self,
         label: &str,
-        request_id: &str,
+        request_id: Option<&str>,
         project_id: &str,
         thread: &str,
         link: Option<&str>,
-    ) -> Result<()> {
+        expected_title: Option<&str>,
+        proven_legacy_init: bool,
+        pick: BindPick<'_>,
+    ) -> Result<bool> {
         let _g = self.lock.lock().await;
-        let early = self.store.link_get(thread)?.filter(|l| l.parent == BOARD);
-        let reserved = self.store.pending_all()?.into_iter().find(|p| {
-            p.parent == BOARD && p.label == label && p.launch.client_request_id.as_deref() == Some(request_id)
-        });
-        if let Some(p) = &reserved
-            && let Some(after) = p.launch.after.clone().filter(|a| !a.is_empty())
+        let all_pending = self.store.pending_all()?;
+        if all_pending
+            .iter()
+            .any(|row| row.thread.as_deref() == Some(thread) && !(row.parent == BOARD && row.label == label))
         {
-            let after = self.with_status_node(after, &p.identity);
-            let queued = LaunchAfter { label: label.to_string(), project: p.project.clone(), after, attempts: 0 };
+            bail!("thread {thread} is already bound to another pending launch");
+        }
+        let Some(reserved) = all_pending
+            .into_iter()
+            .find(|p| p.parent == BOARD && p.label == label && p.launch.client_request_id.as_deref() == request_id)
+        else {
+            return Ok(false);
+        };
+        let early = match self.store.link_get(thread)? {
+            Some(ln) => {
+                let ours = is_same_launch_link(&ln, label, &reserved)
+                    || is_early_auto_init_link(&ln, thread, label, expected_title, &reserved.identity)
+                    || (proven_legacy_init && is_legacy_auto_init_link(&ln, label, &reserved.identity));
+                if !ours {
+                    bail!("thread {thread} is already linked to {} ({})", ln.parent, ln.label);
+                }
+                Some(ln)
+            }
+            None => None,
+        };
+        match pick {
+            BindPick::Hold(h) => {
+                if !self.note_hold_launch(h, label, thread) {
+                    return Ok(false);
+                }
+            }
+            BindPick::Picked(Some((picked, out))) => {
+                out["pool"] = json!(picked.pool);
+                self.note_pool_launch(out, picked, label, thread);
+            }
+            BindPick::Picked(None) => {}
+        }
+        if let Some(after) = reserved.launch.after.clone().filter(|a| !a.is_empty()) {
+            let after = self.with_status_node(after, &reserved.identity);
+            let queued =
+                LaunchAfter { label: label.to_string(), project: reserved.project.clone(), after, attempts: 0 };
             self.store.launch_after_put(thread, &queued)?;
         }
         if let Some(mut ln) = early {
             self.store.pending_remove_request(BOARD, label, request_id)?;
             ln.label = label.to_string();
+            ln.auto_init = Some(false);
+            if ln.launch_id.is_none() {
+                ln.launch_id = reserved.launch_id;
+            }
             if ln.project.is_none() {
                 ln.project = Some(project_id.to_string());
             }
-            if let Some(p) = reserved {
-                ln.identity = ln.identity.clone().or(p.identity);
-                if ln.profile.is_none() {
-                    ln.profile = p.profile;
-                }
+            ln.identity = ln.identity.clone().or(reserved.identity);
+            if ln.profile.is_none() {
+                ln.profile = reserved.profile;
             }
             self.store.link_save(&ln)?;
-        } else if let Some(mut p) = reserved {
+        } else {
+            let mut p = reserved;
             p.thread = Some(thread.to_string());
             p.link = link.map(String::from);
             p.launch = PendingLaunch {
@@ -5088,7 +5249,7 @@ impl Wf {
             };
             self.store.pending_put(&p)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) async fn hold_stuck<'a>(&'a self, swap: &'a Swap) -> Result<SwapHold<'a>> {
@@ -5302,21 +5463,43 @@ impl Wf {
         };
         match dispatch {
             Dispatch::Launched(Launched { thread_id: thread, link, status, .. }) => {
-                self.clear_resend_scan(&p);
                 let launched = launch.as_ref().ok();
                 let project_id = p.project.clone().or_else(|| match launched.map(|l| &l.place) {
                     Some(Place::Project(id)) => Some(id.clone()),
                     _ => None,
                 });
                 let project_id = project_id.unwrap_or_default();
-                tracing::info!(label, thread = %thread, request = %request_id, "launch of {label}: T3 confirmed thread {thread}");
-                if !self.note_hold_launch(p.launch.pick.as_ref(), label, &thread) {
-                    return;
-                }
                 let _steps = Launching::adopt(self, after_launch_key(&thread));
-                if let Err(e) = self.bind_launched(label, &request_id, &project_id, &thread, link.as_deref()).await {
-                    tracing::warn!(label, "launch of {label}: recording thread {thread} failed: {e:#}");
+                let proven_legacy = self
+                    .verify_legacy_auto_init(
+                        &thread,
+                        label,
+                        p.launch.client_request_id.as_deref(),
+                        launched.and_then(|l| l.message.as_deref()),
+                    )
+                    .await;
+                match self
+                    .bind_launched(
+                        label,
+                        p.launch.client_request_id.as_deref(),
+                        &project_id,
+                        &thread,
+                        link.as_deref(),
+                        launched.map(|l| l.title.as_str()),
+                        proven_legacy,
+                        BindPick::Hold(p.launch.pick.as_ref()),
+                    )
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(e) => {
+                        tracing::warn!(label, "launch of {label}: recording thread {thread} failed: {e:#}");
+                        return;
+                    }
                 }
+                self.clear_resend_scan(&p);
+                tracing::info!(label, thread = %thread, request = %request_id, "launch of {label}: T3 confirmed thread {thread}");
                 drop(busy);
                 if let Some(after) = &p.launch.after {
                     let after = self.with_status_node(after.clone(), &p.identity);
@@ -5335,6 +5518,9 @@ impl Wf {
                 self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
             }
             Dispatch::Unconfirmed(why) => {
+                if self.harness().launch_namespace() != p.launch.launch_namespace {
+                    self.clear_launch_namespace(label, p.launch.client_request_id.as_deref()).await;
+                }
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
             }
         }
@@ -5352,54 +5538,159 @@ impl Wf {
     }
 
     async fn find_existing_launch_thread(&self, p: &Pending, launch: &Launch) -> ExistingLaunch {
-        let Some(launch_id) = p.launch_id.as_deref().filter(|s| !s.is_empty()) else {
-            return ExistingLaunch::Unknown("launch has no launchId".into());
-        };
-        let needle = format!("launchId: {}", json!(launch_id));
-        let expected_message = launch.message.as_deref().unwrap_or_default().trim();
-        if expected_message.is_empty() || !expected_message.contains(&needle) {
-            return ExistingLaunch::Unknown("launch request message missing launchId".into());
-        }
         let scan_key = Self::resend_scan_key(p);
+        let launch_id = p.launch_id.as_deref().filter(|s| !s.is_empty());
+        let expected_message = launch_id.and_then(|id| {
+            let needle = format!("launchId: {}", json!(id));
+            let msg = launch.message.as_deref().unwrap_or_default().trim();
+            (!msg.is_empty() && msg.contains(&needle)).then_some(msg)
+        });
+        let (exact_links, fallback_auto_init, legacy_auto_init, mut known_other): (
+            Vec<String>,
+            Vec<String>,
+            HashSet<String>,
+            HashSet<String>,
+        ) = match (self.store.links_all(), self.store.pending_all()) {
+            (Ok(links), Ok(pending)) => {
+                let mut exact = Vec::new();
+                let mut auto_init = Vec::new();
+                let mut legacy = HashSet::new();
+                let mut known = HashSet::new();
+                for ln in links {
+                    if is_same_launch_link(&ln, &p.label, p) {
+                        exact.push(ln.child);
+                    } else if is_early_auto_init_link(&ln, &ln.child, &p.label, Some(&launch.title), &p.identity) {
+                        if !ln.closed {
+                            auto_init.push(ln.child);
+                        }
+                    } else if is_legacy_auto_init_link(&ln, &p.label, &p.identity) {
+                        legacy.insert(ln.child.clone());
+                        if !ln.closed {
+                            auto_init.push(ln.child);
+                        }
+                    } else {
+                        known.insert(ln.child);
+                    }
+                }
+                for row in pending {
+                    if let Some(t) = row.thread {
+                        known.insert(t);
+                    }
+                }
+                (exact, auto_init, legacy, known)
+            }
+            (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
+        };
+        let mut inconclusive: Option<String> = None;
+        if let Some(expected_message) = expected_message {
+            for id in exact_links {
+                match self.thread_matches_launch(&id, expected_message).await {
+                    Ok(Some(found)) => {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                        return ExistingLaunch::Found(found);
+                    }
+                    Ok(None) => {
+                        known_other.insert(id);
+                    }
+                    Err(e) if e.is_not_found() => {}
+                    Err(e) => {
+                        inconclusive.get_or_insert_with(|| e.to_string());
+                    }
+                }
+            }
+        } else if !exact_links.is_empty() {
+            inconclusive.get_or_insert_with(|| "launch request message missing launchId".into());
+        }
+        let fallback_defer_reason = match p.launch.client_request_id.as_deref().filter(|s| !s.is_empty()) {
+            Some(request_id) => match self.harness().launch_status_with_namespace(request_id).await {
+                Ok((LaunchStatus::Found(found), _)) => {
+                    if known_other.contains(&found.thread_id) {
+                        return ExistingLaunch::Unknown(format!(
+                            "launch status returned thread {} already linked to another launch",
+                            found.thread_id
+                        ));
+                    }
+                    if legacy_auto_init.contains(&found.thread_id) {
+                        let Some(expected_message) = expected_message else {
+                            return ExistingLaunch::Unknown(format!(
+                                "cannot verify legacy link provenance for thread {} without launchId",
+                                found.thread_id
+                            ));
+                        };
+                        match self.thread_matches_launch(&found.thread_id, expected_message).await {
+                            Ok(Some(_)) => {}
+                            Ok(None) => {
+                                return ExistingLaunch::Unknown(format!(
+                                    "legacy link {} did not match launch prompt provenance",
+                                    found.thread_id
+                                ));
+                            }
+                            Err(e) => return ExistingLaunch::Unknown(e.to_string()),
+                        }
+                    }
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    return ExistingLaunch::Found(found);
+                }
+                Ok((LaunchStatus::InFlight, _)) => {
+                    return ExistingLaunch::Unknown(format!("T3 launch request {request_id} is still in flight"));
+                }
+                Ok((LaunchStatus::Rejected(_), req_ns)) => {
+                    if let Some(err) = inconclusive {
+                        return ExistingLaunch::Unknown(err);
+                    }
+                    let same_namespace = p
+                        .launch
+                        .launch_namespace
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .is_some_and(|orig| req_ns.as_deref() == Some(orig));
+                    if same_namespace {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                        tracing::info!(
+                            label = %p.label,
+                            request = %request_id,
+                            "launch of {}: T3 confirmed request {request_id} was rejected",
+                            p.label
+                        );
+                        return ExistingLaunch::Absent;
+                    }
+                    "T3 session namespace changed or is unknown since launch; deferring rollback after negative thread list scan"
+                        .into()
+                }
+                Ok((LaunchStatus::NotFound, req_ns)) => {
+                    if let Some(err) = inconclusive {
+                        return ExistingLaunch::Unknown(err);
+                    }
+                    let same_namespace = p
+                        .launch
+                        .launch_namespace
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .is_some_and(|orig| req_ns.as_deref() == Some(orig));
+                    if same_namespace {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                        return ExistingLaunch::Absent;
+                    }
+                    "T3 session namespace changed or is unknown since launch; deferring rollback after negative thread list scan"
+                        .into()
+                }
+                Err(HarnessError::Unsupported(what)) => {
+                    format!("T3 does not support {what}; deferring rollback after negative thread list scan")
+                }
+                Err(e) => return ExistingLaunch::Unknown(e.to_string()),
+            },
+            None => "launch has no clientRequestId; deferring rollback after negative thread list scan".into(),
+        };
+        if launch_id.is_none() {
+            return ExistingLaunch::Unknown("launch has no launchId".into());
+        }
+        let Some(expected_message) = expected_message else {
+            return ExistingLaunch::Unknown("launch request message missing launchId".into());
+        };
         let project_id = p.project.clone().or_else(|| match &launch.place {
             Place::Project(id) => Some(id.clone()),
             Place::Scratch => None,
         });
-        let (exact_links, known_other): (Vec<String>, HashSet<String>) =
-            match (self.store.links_all(), self.store.pending_all()) {
-                (Ok(links), Ok(pending)) => {
-                    let mut exact = Vec::new();
-                    let mut known = HashSet::new();
-                    for ln in links {
-                        if ln.parent == BOARD && ln.launch_id.as_deref() == Some(launch_id) {
-                            exact.push(ln.child);
-                        } else {
-                            known.insert(ln.child);
-                        }
-                    }
-                    for row in pending {
-                        if let Some(t) = row.thread {
-                            known.insert(t);
-                        }
-                    }
-                    (exact, known)
-                }
-                (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
-            };
-        let mut inconclusive: Option<String> = None;
-        for id in exact_links {
-            match self.thread_matches_launch(&id, expected_message).await {
-                Ok(Some(found)) => {
-                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
-                    return ExistingLaunch::Found(found);
-                }
-                Ok(None) => {}
-                Err(e) if e.is_not_found() => {}
-                Err(e) => {
-                    inconclusive.get_or_insert_with(|| e.to_string());
-                }
-            }
-        }
         let launched_since = parse_ts(&p.at).map(|t| plus_minutes(t, -1.0));
         let mut scan =
             self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).get(&scan_key).cloned().unwrap_or_default();
@@ -5407,7 +5698,34 @@ impl Wf {
             scan.inconclusive.get_or_insert(err);
         }
         let mut reads_this_pass = 0usize;
+        let mut auto_init_reads = 0usize;
         let mut pass_skipped: HashSet<String> = HashSet::new();
+        for id in fallback_auto_init {
+            if scan.checked_threads.contains(&id) || scan.skipped_auto_init.contains(&id) {
+                continue;
+            }
+            if auto_init_reads >= RESEND_AUTO_INIT_READS {
+                break;
+            }
+            auto_init_reads += 1;
+            reads_this_pass += 1;
+            match self.thread_matches_launch(&id, expected_message).await {
+                Ok(Some(found)) => {
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    return ExistingLaunch::Found(found);
+                }
+                Ok(None) => {
+                    scan.checked_threads.insert(id.clone());
+                    known_other.insert(id);
+                }
+                Err(e) if e.is_not_found() => {
+                    scan.checked_threads.insert(id);
+                }
+                Err(_) => {
+                    scan.skipped_auto_init.insert(id);
+                }
+            }
+        }
         for _ in 0..RESEND_LIST_PAGES {
             let numeric_overlap = scan
                 .cursor
@@ -5503,9 +5821,6 @@ impl Wf {
                     }
                 }
             }
-            for th in items {
-                scan.seen_threads.insert(th.id.clone());
-            }
             match page.next_cursor {
                 Some(c) => {
                     let non_advancing = scan
@@ -5518,7 +5833,6 @@ impl Wf {
                         self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
                         return ExistingLaunch::Unknown(format!("T3 thread list did not advance cursor {c:?}"));
                     }
-                    scan.multi_page = true;
                     if let Some(last) = page.items.last() {
                         scan.prev_last_id = Some(last.id.clone());
                     }
@@ -5529,36 +5843,7 @@ impl Wf {
                     if let Some(err) = scan.inconclusive {
                         return ExistingLaunch::Unknown(err);
                     }
-                    if scan.seen_threads.len() as u64 != page_total {
-                        return ExistingLaunch::Unknown(format!(
-                            "T3 thread list ended after {} of {page_total} threads",
-                            scan.seen_threads.len()
-                        ));
-                    }
-                    if scan.multi_page {
-                        let fresh = match self
-                            .harness()
-                            .list_threads(&ListThreads {
-                                project_id: project_id.clone(),
-                                statuses: Vec::new(),
-                                limit: Some(100),
-                                cursor: None,
-                                include_subagents: false,
-                            })
-                            .await
-                        {
-                            Ok(page) => page,
-                            Err(e) => return ExistingLaunch::Unknown(e.to_string()),
-                        };
-                        if fresh.total != Some(page_total)
-                            || fresh.items.iter().any(|t| !scan.seen_threads.contains(&t.id))
-                        {
-                            return ExistingLaunch::Unknown(
-                                "T3 thread list changed during multi-page scan; restarting".into(),
-                            );
-                        }
-                    }
-                    return ExistingLaunch::Absent;
+                    return ExistingLaunch::Unknown(fallback_defer_reason);
                 }
             }
         }

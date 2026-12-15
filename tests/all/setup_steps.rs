@@ -551,6 +551,7 @@ fn retire_t3wf_warns_and_nudges_open_links_without_blocking() {
             pr: None,
             profile: None,
             launch_id: None,
+            auto_init: None,
         })
         .unwrap();
 
