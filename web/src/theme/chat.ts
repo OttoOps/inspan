@@ -1,6 +1,8 @@
 import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { TurnStatus } from "../api/generated/TurnStatus";
+import { parseColor } from "./color";
+import { resolveTheme } from "./resolve";
 import type { ThemeFile } from "./schema";
 
 export const MAX_SESSIONS = 8;
@@ -71,8 +73,22 @@ export function sameFile(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
+function colorsOf(file: ThemeFile): string | null {
+  let theme;
+  try {
+    theme = resolveTheme(file);
+  } catch {
+    return null;
+  }
+  const value = (v: string) => {
+    const c = parseColor(v);
+    return c ? [Math.round(c.r), Math.round(c.g), Math.round(c.b), Math.round(c.a * 1000)].join(",") : v;
+  };
+  const mode = (p: Record<string, string>) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, value(v)]));
+  return JSON.stringify(canonical({ light: mode(theme.light), dark: mode(theme.dark) }));
+}
+
 export function sameColors(a: ThemeFile, b: ThemeFile): boolean {
-  const { name: _a, source: _as, ...left } = a;
-  const { name: _b, source: _bs, ...right } = b;
-  return sameFile(left, right);
+  const left = colorsOf(a);
+  return left !== null && left === colorsOf(b);
 }

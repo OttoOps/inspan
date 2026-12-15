@@ -8,7 +8,7 @@ import { BUILTIN_IDS } from "./builtins";
 import { blockedWhy, droppedBefore, fresher, MAX_REQUEST, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, recap, revisionsOf, sameColors, sameFile, statusLine, turnOpen } from "./chat";
 import { newThemeId } from "./editor";
 import type { StoredTheme } from "../api/generated/StoredTheme";
-import { errorText, READ_GIVE_UP_MS, type Notice, type ThemeLibrary } from "./library";
+import { errorText, READ_GIVE_UP_MS, type Applied, type Notice, type ThemeLibrary } from "./library";
 import type { ThemePainter } from "./paint";
 import { currentKey, targetMode, themeEntries, type PickTarget, type ThemeEntry } from "./picker";
 import { resolveTheme, type ResolvedTheme } from "./resolve";
@@ -263,9 +263,9 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         reread.current = false;
         match = holding(themes, selected.theme, file, live.thread);
       }
-      let done: Notice;
+      let done: Applied;
       if (overtaken()) {
-        done = { text: `Did not apply ${selected.name}: a newer theme choice on this page came first.`, undo: null, fail: true };
+        done = { text: `Did not apply ${selected.name}: a newer theme choice on this page came first.`, undo: null, fail: true, ok: false };
       } else if (match) {
         const current = currentKey(library.snapshot().active, targetMode(target, dark) === "dark");
         done = await library.apply(match, target, painter, dark, current);
@@ -280,10 +280,11 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         done = await library.saved(saved, { id: null, version: null, baseName: file.name, file, seeded: false }, target, painter, dark);
       }
       if (!alive.current) return;
-      if (done.fail) {
+      if (done.ok) setApplied(previewKey);
+      else {
         reread.current = true;
         setRepaint((n) => n + 1);
-      } else setApplied(previewKey);
+      }
       say(done);
     } catch (e) {
       reread.current = true;
@@ -302,7 +303,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     setError("");
     try {
       let draft: ThemeEntry | null = null;
-      let kept: ThemeEntry | null = null;
+      let kept: string | null = null;
       if (discard && latest) {
         let themes: readonly StoredTheme[];
         try {
@@ -312,10 +313,20 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
           return;
         }
         if (!alive.current) return;
+        let now: ThemeSession;
+        try {
+          now = await client.get(live.id);
+        } catch (e) {
+          if (alive.current) setError(`Could not read the session, so nothing was discarded: ${errorText(e)}`);
+          return;
+        }
+        if (!alive.current) return;
+        const newest = now.revisions.at(-1);
         const entry = entryIn(themes, latest.theme);
-        if (owns(entry)) {
+        if (newest && newest.n !== latest.n) kept = newest.name;
+        else if (owns(entry)) {
           if (known && entry.file && sameFile(entry.file, known)) draft = entry;
-          else kept = entry;
+          else kept = entry.name;
         }
       }
       try {
@@ -339,7 +350,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         }
       } else if (kept) {
         library.refresh();
-        done = { text: `Ended the theme session and kept ${kept.name}, because it is not the draft shown here.`, undo: null, fail: false };
+        done = { text: `Ended the theme session and kept ${kept}, because it is not the draft shown here.`, undo: null, fail: false };
       } else if (discard) {
         done = { text: "Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.", undo: null, fail: false };
       }
