@@ -161,12 +161,16 @@ impl Harness for T3CodeHarness {
                     View::Activity => "activity",
                 });
             }
+            if let Some(item_id) = &read.item_id {
+                args["itemId"] = json!(item_id);
+            }
             if let Some(after) = read.after_position {
                 args["afterPosition"] = json!(after);
             }
             for (k, v) in [
                 ("limit", read.limit.map(u64::from)),
                 ("maxCharsPerItem", read.max_chars_per_item.map(u64::from)),
+                ("textOffset", read.text_offset),
                 ("beforePosition", read.before_position),
                 ("runLimit", read.run_limit.map(u64::from)),
             ] {
@@ -175,7 +179,10 @@ impl Harness for T3CodeHarness {
                 }
             }
             let r = self.call("t3_thread_read", args).await?;
-            parse("t3_thread_read", "thread", r)
+            let items_present = r.get("items").is_some_and(Value::is_array);
+            let mut parsed: ThreadRead = parse("t3_thread_read", "thread", r)?;
+            parsed.items_present = items_present;
+            Ok(parsed)
         })
     }
 

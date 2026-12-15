@@ -706,8 +706,8 @@ async fn a_fork_inheriting_the_launch_prompt_is_not_bound_as_the_original_launch
     h.fake.set_items(
         "a-bystander",
         vec![
-            json!({"position": 2, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "text": msg}),
-            json!({"position": 0, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "text": "unrelated"}),
+            json!({"position": 2, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "textTruncated": false, "text": msg}),
+            json!({"position": 0, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "textTruncated": false, "text": "unrelated"}),
         ],
     );
 
@@ -902,4 +902,136 @@ async fn an_early_joined_deep_thread_reconciles_from_after_position_minus_one() 
     assert_eq!(sends(&h), 1);
     assert!(h.app.store.pending_all().unwrap().is_empty());
     assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}
+
+#[tokio::test]
+async fn an_inconclusive_candidate_does_not_block_reconciling_a_later_matching_launch() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let title = h.fake.launched()[0]["title"].as_str().unwrap().to_string();
+
+    // Put an inconclusive candidate sorting BEFORE "launch:1" (truncated opener with no itemId / missing type).
+    let mut blocker = inspan::fake::thread("a-truncated", "running", T0);
+    blocker["title"] = json!(title);
+    blocker["projectId"] = json!("p-widgets");
+    h.fake.put(blocker);
+    h.fake.set_items(
+        "a-truncated",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "a-truncated",
+            "textTruncated": true,
+            "text": "very long unrelated prompt...",
+        })],
+    );
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert!(
+        h.fake.calls().iter().filter(|c| *c == "t3_thread_read").count() >= 2,
+        "must follow nextTextOffset continuation chunk"
+    );
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}
+
+#[tokio::test]
+async fn a_truncated_opening_message_follows_next_text_offset_to_match_launch_id() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let long_prefix = "x".repeat(25_000);
+    let full = format!("{long_prefix}\n{msg}");
+    // Initial afterPosition:-1 returns the first 20k chars truncated, then itemId + textOffset returns the rest.
+    h.fake.set_items(
+        "launch:1",
+        vec![json!({
+            "position": 0,
+            "itemId": "item-open-0",
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "launch:1",
+            "textTruncated": true,
+            "nextTextOffset": 20_000,
+            "text": full,
+        })],
+    );
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert!(
+        h.fake.calls().iter().filter(|c| *c == "t3_thread_read").count() >= 2,
+        "must follow nextTextOffset continuation chunk"
+    );
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}
+
+#[tokio::test]
+async fn a_missing_item_type_or_text_truncated_flag_defers_instead_of_refunding() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    // Missing `type` (null) on the opening item must be treated as inconclusive, never absent.
+    h.fake.set_items("launch:1", vec![json!({"position": 0, "type": null, "text": "partial"})]);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+
+    // Now test missing `textTruncated` on a non-matching local opener.
+    h.fake.set_items(
+        "launch:1",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "launch:1",
+            "text": "prefix without needle",
+        })],
+    );
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
 }

@@ -623,11 +623,39 @@ impl FakeT3 {
             "t3_thread_read" => {
                 let id = args["threadId"].as_str().unwrap_or_default();
                 let mut items = st.items.get(id).cloned().unwrap_or_default();
+                if let Some(item_id) = args["itemId"].as_str() {
+                    items.retain(|i| i["itemId"].as_str() == Some(item_id));
+                }
                 if let Some(after) = args["afterPosition"].as_i64() {
                     items.retain(|i| i["position"].as_i64().is_none_or(|p| p > after));
                     items.sort_by_key(|i| i["position"].as_i64().unwrap_or(i64::MAX));
                     if let Some(limit) = args["limit"].as_u64() {
                         items.truncate(limit as usize);
+                    }
+                }
+                if args.get("textOffset").is_some()
+                    || args.get("itemId").is_some()
+                    || (args.get("afterPosition").is_some() && args.get("maxCharsPerItem").is_some())
+                {
+                    let offset = args["textOffset"].as_u64().unwrap_or(0) as usize;
+                    let max_chars = args["maxCharsPerItem"].as_u64().map(|n| n as usize);
+                    for item in &mut items {
+                        if let Some(full) = item["text"].as_str().map(String::from) {
+                            let chars: Vec<char> = full.chars().collect();
+                            let over = max_chars.is_some_and(|max| offset.saturating_add(max) < chars.len());
+                            if offset > 0 || over {
+                                let start = offset.min(chars.len());
+                                let end = match max_chars {
+                                    Some(max) => start.saturating_add(max).min(chars.len()),
+                                    None => chars.len(),
+                                };
+                                let slice: String = chars[start..end].iter().collect();
+                                let more = end < chars.len();
+                                item["text"] = json!(slice);
+                                item["textTruncated"] = json!(more);
+                                item["nextTextOffset"] = if more { json!(end) } else { Value::Null };
+                            }
+                        }
                     }
                 }
                 let runs = st.runs.get(id).cloned().unwrap_or_default();
