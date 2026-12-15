@@ -240,12 +240,21 @@ async fn oauth_session_calls_reauth_and_revoke() {
     assert!(!ns1.contains("tok-1"), "session_id must not expose the bearer token: {ns1}");
 
     state.lock().unwrap().rejected.push("tok-1".into());
-    again.call("echo", json!({})).await.unwrap();
+    let mut dispatches = Vec::new();
+    again
+        .call_checked("echo", json!({"clientRequestId":"req-1"}), &mut |namespace, thread| {
+            assert!(thread.is_none(), "an opaque session cannot predict a thread ID");
+            dispatches.push(namespace.unwrap());
+            true
+        })
+        .await
+        .unwrap();
     assert_eq!(state.lock().unwrap().issued, ["tok-1", "tok-2"]);
     assert_eq!(store.token_get().unwrap().unwrap().access_token, "tok-2");
     assert_eq!(store.token_get().unwrap().unwrap().client_id, "client-1", "registration client_id stayed fixed");
     let ns2 = again.session_id().expect("active session namespace after renewal");
     assert_ne!(ns1, ns2, "renewing the OAuth session must change session_id even with the same client_id");
+    assert_eq!(dispatches, [ns1.clone(), ns2.clone()]);
     assert!(!ns2.contains("tok-2"), "session_id must not expose the renewed bearer token: {ns2}");
     let reloaded = HttpT3::new(store.clone(), Arc::new(SystemClock));
     assert_eq!(reloaded.session_id().as_deref(), Some(ns2.as_str()));
@@ -306,6 +315,26 @@ async fn oauth_session_calls_reauth_and_revoke() {
     assert_eq!(
         inspan::harness::Harness::launch_status(&harness, "req-rot").await.unwrap(),
         inspan::harness::LaunchStatus::Rejected(Some("rejected Bearer [redacted]".into()))
+    );
+
+    let claims = json!({"v":1,"kind":"session","sub":"mcp-client","sid":"12345678-1111-4444-8888-123456789abc"});
+    let mut session = store.token_get().unwrap().unwrap();
+    session.access_token = format!("{}.fixture", URL_SAFE_NO_PAD.encode(claims.to_string()));
+    state.lock().unwrap().issued.push(session.access_token.clone());
+    store.token_set(&session).unwrap();
+    let client = HttpT3::new(store, Arc::new(SystemClock));
+    let mut expected = None;
+    client
+        .call_checked("echo", json!({"clientRequestId":"req-1"}), &mut |_, thread| {
+            expected = thread;
+            true
+        })
+        .await
+        .unwrap();
+    assert_eq!(client.expected_launch_id("req-1"), expected);
+    assert_eq!(
+        expected.as_deref(),
+        Some("mcp:launch:06dc9801c6f6f374d21837c9058290ce98f9abf65a48b719a9e97ffd8b33b7ff")
     );
 }
 

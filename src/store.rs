@@ -85,6 +85,10 @@ CREATE TABLE IF NOT EXISTS flow_dismissed_edges (
   PRIMARY KEY (from_key, kind, to_key));
 CREATE TABLE IF NOT EXISTS flow_runs (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ask_launches (request TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS theme_launches (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, request TEXT NOT NULL UNIQUE, namespace TEXT,
+  sends INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, legacy_digest BLOB,
+  expected_thread TEXT, retry_at TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS launch_after (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS self_settles (thread TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS board_layouts (
@@ -614,6 +618,14 @@ pub struct AskLaunch {
     pub scratch: Option<ScratchLaunch>,
 }
 
+pub(crate) struct CancelledThemeLaunch {
+    pub seq: i64,
+    pub request: String,
+    pub namespace: Option<String>,
+    pub legacy_digest: Option<Vec<u8>>,
+    pub expected_thread: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnsentBrief {
     pub brief: String,
@@ -974,6 +986,8 @@ pub struct Rebind<'a> {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    theme_archive: tokio::sync::Mutex<()>,
+    theme_archive_lock: Option<PathBuf>,
     path: PathBuf,
     reach: std::sync::OnceLock<std::sync::Arc<crate::reach::Reach>>,
     flow_rev_lost: std::sync::atomic::AtomicBool,
@@ -1172,15 +1186,18 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init_schema(&conn)?;
-        Self::build(conn, path)
+        let archive_lock = path.canonicalize()?.with_extension("theme-archive.lock");
+        Self::build(conn, path, Some(archive_lock))
     }
 
     #[cfg_attr(not(feature = "test-faults"), allow(unused_mut))]
-    fn build(mut conn: Connection, path: PathBuf) -> Result<Store> {
+    fn build(mut conn: Connection, path: PathBuf, theme_archive_lock: Option<PathBuf>) -> Result<Store> {
         #[cfg(feature = "test-faults")]
         let writes = Writes::hook(&mut conn)?;
         Ok(Store {
             conn: Mutex::new(conn),
+            theme_archive: Default::default(),
+            theme_archive_lock,
             path,
             reach: std::sync::OnceLock::new(),
             flow_rev_lost: Default::default(),
@@ -1199,7 +1216,7 @@ impl Store {
         let conn = Connection::open_in_memory().context("opening in-memory store")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Self::init_schema(&conn)?;
-        Self::build(conn, PathBuf::from(":memory:"))
+        Self::build(conn, PathBuf::from(":memory:"), None)
     }
 
     /// Count this store's field-merged link saves in `reach`, once; later calls keep the first.
@@ -2805,6 +2822,7 @@ impl Store {
              ON CONFLICT (request) DO UPDATE SET data = excluded.data",
             params![a.client_request_id, data],
         )?;
+        tx.execute("INSERT OR IGNORE INTO theme_launches (request) VALUES (?1)", [&a.client_request_id])?;
         self.commit(tx)?;
         Ok(true)
     }
@@ -2827,23 +2845,120 @@ impl Store {
         self.ask_launch_refund_settling(request, None)
     }
 
-    fn ask_launch_refund_in(tx: &rusqlite::Transaction, request: &str) -> Result<bool> {
+    fn ask_launch_refund_in(tx: &rusqlite::Transaction, request: &str) -> Result<Option<AskLaunch>> {
         let raw: Option<String> =
             tx.query_row("SELECT data FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()?;
-        let Some(a) = raw.map(|s| serde_json::from_str::<AskLaunch>(&s)).transpose()? else { return Ok(false) };
+        let Some(a) = raw.map(|s| serde_json::from_str::<AskLaunch>(&s)).transpose()? else { return Ok(None) };
         if let Some(h) = &a.pick {
             rollback_pick(tx, h.seq, &h.pool, &h.debit)?;
         }
         tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
-        Ok(true)
+        Ok(Some(a))
+    }
+
+    fn cancel_theme_launch_in(tx: &rusqlite::Transaction, request: &str) -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let refunded = Self::ask_launch_refund_in(tx, request)?;
+        if tx.execute("DELETE FROM theme_launches WHERE request = ?1 AND sends = 0", [request])? > 0 {
+            return Ok(());
+        }
+        if tx.execute("UPDATE theme_launches SET cancelled = 1 WHERE request = ?1", [request])? == 0
+            && let Some(launch) = refunded
+        {
+            let digest = Sha256::digest(launch.request["message"].as_str().unwrap_or_default().trim());
+            tx.execute(
+                "INSERT INTO theme_launches (request, cancelled, legacy_digest) VALUES (?1, 1, ?2)",
+                params![request, digest.as_slice()],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_theme_dispatch(
+        &self,
+        request: &str,
+        namespace: Option<&str>,
+        expected_thread: Option<&str>,
+        retry: bool,
+        initial: bool,
+    ) -> Result<bool> {
+        Ok(self.with(|c| {
+            c.execute(
+                "UPDATE theme_launches SET namespace = ?2, expected_thread = ?3, sends = sends + ?4
+                 WHERE request = ?1 AND cancelled = 0
+                 AND EXISTS(SELECT 1 FROM ask_launches WHERE request = ?1)
+                 AND (sends = 0 OR namespace IS ?2 OR (?5 AND sends = 1))",
+                params![request, namespace, expected_thread, !retry, retry && initial],
+            )
+        })? == 1)
+    }
+
+    pub(crate) fn theme_launch_target(&self, request: &str) -> Result<Option<(Option<String>, Option<String>)>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT namespace, expected_thread FROM theme_launches WHERE request = ?1 AND cancelled = 0",
+                [request],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn ask_for_resend(&self, request: &str) -> Result<Option<(AskLaunch, bool)>> {
+        let raw: Option<(String, bool)> = self.with(|c| {
+            c.query_row(
+                "SELECT data, EXISTS(SELECT 1 FROM board_themes
+                 WHERE kind = 'session' AND json_extract(data, '$.launch') = ?1)
+                 FROM ask_launches WHERE request = ?1",
+                [request],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        })?;
+        raw.map(|(data, theme)| Ok((serde_json::from_str(&data)?, theme))).transpose()
+    }
+
+    pub(crate) fn cancelled_theme_launches(&self, at: &str, limit: usize) -> Result<Vec<CancelledThemeLaunch>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT seq, request, namespace, legacy_digest, expected_thread FROM theme_launches
+                 WHERE cancelled = 1 AND retry_at <= ?1 ORDER BY seq LIMIT ?2",
+            )?;
+            st.query_map(params![at, limit as i64], |r| {
+                Ok(CancelledThemeLaunch {
+                    seq: r.get(0)?,
+                    request: r.get(1)?,
+                    namespace: r.get(2)?,
+                    legacy_digest: r.get(3)?,
+                    expected_thread: r.get(4)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    pub(crate) fn retry_theme_launch(&self, seq: i64, at: &str) -> Result<()> {
+        self.with(|c| c.execute(
+            "INSERT OR REPLACE INTO theme_launches (request, namespace, sends, cancelled, legacy_digest, expected_thread, retry_at)
+             SELECT request, namespace, sends, cancelled, legacy_digest, expected_thread, ?2 FROM theme_launches WHERE seq = ?1",
+            params![seq, at],
+        ))?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_rejected_theme_launch(&self, seq: i64) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM theme_launches WHERE seq = ?1 AND cancelled = 1", [seq]))?;
+        Ok(())
     }
 
     pub fn ask_launch_refund_settling(&self, request: &str, settled: Option<&Value>) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if !Self::ask_launch_refund_in(&tx, request)? {
+        if Self::ask_launch_refund_in(&tx, request)?.is_none() {
             return Ok(false);
         }
+        // A refusal of a resend says nothing about the earlier dispatch.
+        tx.execute("DELETE FROM theme_launches WHERE request = ?1 AND cancelled = 0 AND sends <= 1", [request])?;
         if let Some(data) = settled {
             tx.execute("INSERT INTO asks (thread, open, data) VALUES ('', 0, ?1)", [data.to_string()])?;
         }
@@ -2885,10 +3000,13 @@ impl Store {
         if let Some((seq, data)) = Self::ask_of_request_in(&tx, request)? {
             return Ok(AskLaunchState::AlreadyRecorded(seq, data));
         }
-        tx.execute(
+        if tx.execute(
             "DELETE FROM board_themes WHERE kind = ?1 AND id = ?2 AND json_extract(data, '$.thread') IS NULL",
             params![kind, id],
-        )?;
+        )? > 0
+        {
+            Self::cancel_theme_launch_in(&tx, request)?;
+        }
         self.commit(tx)?;
         Ok(AskLaunchState::Cancelled)
     }
@@ -3018,6 +3136,7 @@ impl Store {
         if removed != 1 {
             return Ok(None);
         }
+        tx.execute("DELETE FROM theme_launches WHERE request = ?1 AND cancelled = 0", [request])?;
         tx.execute(
             "INSERT INTO asks (thread, open, data, brief, brief_request) VALUES (?1, 1, ?2, ?3, ?4)",
             params![thread, data.to_string(), brief.map(|b| &b.brief), brief.map(|b| &b.send_request_id)],
@@ -3605,6 +3724,22 @@ impl Store {
         Ok(self.with(|c| c.execute("DELETE FROM board_layouts WHERE kind = ?1 AND id = ?2", params![kind, id]))? > 0)
     }
 
+    // A wall-clock lease can expire while the HTTP client is still able to write.
+    // Serialize takeover and dispatch without holding a SQLite transaction across I/O.
+    pub(crate) fn try_archive_dispatch(&self) -> Result<Option<impl Send + '_>> {
+        let Ok(local) = self.theme_archive.try_lock() else { return Ok(None) };
+        let mut lock = None;
+        if let Some(path) = &self.theme_archive_lock {
+            let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
+            match file.try_lock() {
+                Ok(()) => lock = Some(file),
+                Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+        Ok(Some((local, lock)))
+    }
+
     pub fn board_theme_batch<E>(
         &self,
         at: &str,
@@ -3618,15 +3753,32 @@ impl Store {
         at: &str,
         make: impl FnOnce(&[LayoutRow]) -> std::result::Result<(Vec<(String, String, Option<String>)>, Vec<String>), E>,
     ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
+        self.theme_batch(at, None, make)
+    }
+
+    pub(crate) fn theme_batch<E>(
+        &self,
+        at: &str,
+        consume: Option<(&str, Option<i64>)>,
+        make: impl FnOnce(&[LayoutRow]) -> std::result::Result<(Vec<(String, String, Option<String>)>, Vec<String>), E>,
+    ) -> Result<std::result::Result<Vec<LayoutRow>, E>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some((request, seq)) = consume
+            && tx.execute(
+                "DELETE FROM theme_launches WHERE request = ?1 AND cancelled = 1 AND (?2 IS NULL OR seq = ?2)",
+                params![request, seq],
+            )? == 0
+        {
+            return Ok(Ok(Vec::new()));
+        }
         let rows = Self::board_rows_in(&tx, BoardTable::Themes)?;
         let (writes, cancels) = match make(&rows) {
             Ok(made) => made,
             Err(e) => return Ok(Err(e)),
         };
         for request in &cancels {
-            Self::ask_launch_refund_in(&tx, request)?;
+            Self::cancel_theme_launch_in(&tx, request)?;
         }
         for (kind, id, data) in writes {
             match data {
@@ -4236,6 +4388,20 @@ mod tests {
         assert_eq!(store.token_get().unwrap(), Some(mcp));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_peer_opening_the_database_through_a_file_symlink_shares_the_archive_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let alias = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(store.path(), alias.path().join(crate::platform::STORE_FILE)).unwrap();
+        let peer = Store::open(alias.path()).unwrap();
+        let guard = store.try_archive_dispatch().unwrap().unwrap();
+        assert!(peer.try_archive_dispatch().unwrap().is_none());
+        drop(guard);
+        assert!(peer.try_archive_dispatch().unwrap().is_some());
+    }
+
     #[test]
     fn open_memory_matches_open_schema_and_migrations() {
         let dir = tempfile::tempdir().unwrap();
@@ -4729,6 +4895,21 @@ mod tests {
         ln.closed = true;
         assert_eq!(store.link_close(&ln, true, Some(("mcp:t", "bye", "m1")), "t").unwrap(), None);
         assert!(store.outbox_all().unwrap().is_empty(), "a close of a moved link queued its wake");
+    }
+
+    #[test]
+    fn a_theme_launch_cannot_change_namespace_after_a_peer_dispatch() {
+        let store = Store::open_memory().unwrap();
+        store.with(|c| c.execute("INSERT INTO theme_launches (request) VALUES ('r'), ('solo')", [])).unwrap();
+        store
+            .with(|c| c.execute("INSERT INTO ask_launches (request, data) VALUES ('r', '{}'), ('solo', '{}')", []))
+            .unwrap();
+        assert!(store.begin_theme_dispatch("r", Some("a"), Some("original"), false, true).unwrap());
+        assert!(store.begin_theme_dispatch("r", Some("a"), Some("original"), false, false).unwrap());
+        assert!(!store.begin_theme_dispatch("r", Some("b"), Some("other"), true, true).unwrap());
+        assert_eq!(store.theme_launch_target("r").unwrap(), Some((Some("a".into()), Some("original".into()))));
+        assert!(store.begin_theme_dispatch("solo", Some("a"), None, false, true).unwrap());
+        assert!(store.begin_theme_dispatch("solo", Some("b"), None, true, true).unwrap());
     }
 
     #[test]

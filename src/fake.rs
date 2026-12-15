@@ -1019,6 +1019,11 @@ impl T3Client for FakeT3 {
         st.voice_tokens.iter().chain(&st.voice_rejected).fold(text, |t, s| t.replace(s.as_str(), "[redacted]"))
     }
 
+    fn expected_launch_id(&self, request: &str) -> Option<String> {
+        let st = self.st();
+        st.launch_requests.get(&(st.session_id(), request.to_string()))?["threadId"].as_str().map(String::from)
+    }
+
     fn session_id(&self) -> Option<String> {
         Some(self.st().session_id())
     }

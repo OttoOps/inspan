@@ -55,8 +55,24 @@ impl std::fmt::Debug for VoiceSession {
     }
 }
 
+pub type BeforePost<'a> = dyn FnMut(Option<String>, Option<String>) -> bool + Send + 'a;
+
 pub trait T3Client: Send + Sync {
     fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>>;
+
+    fn call_checked<'a>(
+        &'a self,
+        tool: &'a str,
+        args: Value,
+        before: &'a mut BeforePost<'_>,
+    ) -> BoxFut<'a, Result<Value, T3Error>> {
+        Box::pin(async move {
+            if !before(self.session_id(), None) {
+                return Err(T3Error::Unavailable("request reservation changed".into()));
+            }
+            self.call(tool, args).await
+        })
+    }
 
     fn call_with_session<'a>(
         &'a self,
@@ -77,6 +93,10 @@ pub trait T3Client: Send + Sync {
 
     fn redact(&self, text: String) -> String {
         text
+    }
+
+    fn expected_launch_id(&self, _request: &str) -> Option<String> {
+        None
     }
 
     fn session_id(&self) -> Option<String> {
