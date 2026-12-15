@@ -17,7 +17,7 @@ const QUEUED: &[&str] = &["idle", "fresh", "stale", "merging"];
 const PENDING: &[&str] =
     &["created", "waiting_for_resource", "preparing", "pending", "running", "scheduled", "waiting_for_callback"];
 const CAR: &str = "query MergeTrainCar($p: ID!, $i: String!) { project(fullPath: $p) { mergeRequest(iid: $i) { \
-mergeTrainCar { status index } } } }";
+id diffHeadSha mergeTrainCar { status index } } } }";
 const PER_PAGE: usize = 100;
 const PIPELINE_PAGES: usize = 5;
 const DIFF_PAGES: usize = 1;
@@ -258,13 +258,17 @@ impl GitlabHost {
         }
     }
 
-    async fn car(&self, to: Target<'_>, r: &ChangeRef) -> Option<(String, Option<u64>)> {
+    async fn car(&self, to: Target<'_>, r: &ChangeRef, id: &str, head: &str) -> Option<(String, Option<u64>)> {
         let vars = json!({"p": r.repo, "i": r.number.to_string()});
         let resp = self.lab.graphql(to, CAR, vars).await.ok()?;
         if resp["errors"].as_array().is_some_and(|e| !e.is_empty()) {
             return None;
         }
-        let car = resp["data"]["project"]["mergeRequest"]["mergeTrainCar"].as_object()?;
+        let mr = &resp["data"]["project"]["mergeRequest"];
+        if mr["id"] != id || mr["diffHeadSha"] != head {
+            return None;
+        }
+        let car = mr["mergeTrainCar"].as_object()?;
         Some((text(&car["status"]), car["index"].as_u64().map(|i| i + 1)))
     }
 
@@ -293,7 +297,7 @@ impl GitlabHost {
         }
     }
 
-    async fn landed(&self, to: Target<'_>, r: &ChangeRef, project: u64, head: &str, rest: Rest) -> Landed {
+    async fn landed(&self, to: Target<'_>, r: &ChangeRef, project: u64, id: &str, head: &str, rest: Rest) -> Landed {
         let msg = message(&rest.body);
         let short = head.get(..7).unwrap_or(head);
         match rest.status {
@@ -303,7 +307,7 @@ impl GitlabHost {
                     .find_map(|k| rest.body[*k].as_str().filter(|c| !c.is_empty()))
                     .map(|c| c.to_ascii_lowercase()),
             },
-            200 | 201 => match self.car(to, r).await {
+            200 | 201 => match self.car(to, r, id, head).await {
                 Some((status, position)) if QUEUED.contains(&status.as_str()) => Landed::Queued { position },
                 _ if rest.status == 201 => Landed::Queued { position: None },
                 _ => {
@@ -464,7 +468,9 @@ impl CodeHost for GitlabHost {
             let mut change = self.change(to, r, &graphql_shape(&mr), Some(&mr)).await.map_err(|e| anyhow!(e))?;
             if change.state == State::Open && self.trains(to, r).await.map_err(|e| anyhow!(e))? {
                 change.queue = true;
-                if let Some((status, position)) = self.car(to, r).await {
+                if let Some((status, position)) =
+                    self.car(to, r, change.id.as_deref().unwrap_or_default(), &change.head).await
+                {
                     change.queued = QUEUED.contains(&status.as_str());
                     change.position = position.filter(|_| change.queued);
                 }
@@ -511,7 +517,10 @@ impl CodeHost for GitlabHost {
             let (Landing::Queue { method } | Landing::Merge { method }) = how;
             body["squash"] = json!(method.eq_ignore_ascii_case("SQUASH"));
             let rest = self.lab.send(to, verb, &path, body).await?;
-            Ok(self.landed(to, r, project, head, rest).await)
+            if matches!(how, Landing::Queue { .. }) && (500..600).contains(&rest.status) {
+                return Err(anyhow!("GitLab answered HTTP {} after a merge train request", rest.status));
+            }
+            Ok(self.landed(to, r, project, id, head, rest).await)
         })
     }
 

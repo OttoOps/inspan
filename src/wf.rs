@@ -482,7 +482,7 @@ pub struct Wf {
     pub(crate) changes: tokio::sync::broadcast::Sender<()>,
     pub(crate) asks_lock: tokio::sync::Mutex<()>,
     pub(crate) pool_lock: tokio::sync::Mutex<()>,
-    pub(crate) merging: Mutex<HashSet<(String, u64)>>,
+    pub(crate) merging: Mutex<HashMap<(String, u64), crate::merge_answer::MergeClaim>>,
     pub(crate) reconcile_lock: tokio::sync::Mutex<()>,
     pub(crate) flow_lock: tokio::sync::Mutex<()>,
     pub(crate) missing_flow_issues: Mutex<HashMap<String, crate::flow::MissingFlowIssue>>,
@@ -2150,22 +2150,39 @@ impl Wf {
         let adopted: Vec<String> = children.iter().map(|l| l.label.clone()).collect();
         let prs: Vec<(String, u64)> =
             children.iter().filter_map(|l| l.pr.as_ref().map(|p| (p.repo.clone(), p.number))).collect();
+        let mut leases = HashMap::new();
+        let mut claim = |repo: &str, pr: u64| -> Result<()> {
+            if let std::collections::hash_map::Entry::Vacant(entry) = leases.entry((repo.to_owned(), pr)) {
+                let Some(lease) = self.try_lease_merge(repo, pr)? else {
+                    bail!("a merge is running for {repo}#{pr}; retry adoption when it finishes");
+                };
+                entry.insert(lease);
+            }
+            Ok(())
+        };
+        for w in &children {
+            if let Some(p) = &w.pr
+                && w.brief.as_ref().is_some_and(|b| b.method.is_some())
+            {
+                claim(&p.repo, p.number)?;
+            }
+        }
+        let answers: Vec<_> = self.answered_all()?.into_iter().filter(|a| workers.contains(&a.worker)).collect();
+        for a in &answers {
+            claim(&a.repo, a.pr)?;
+        }
         let relayed = |c: &crate::board::Card| {
-            let ready_for = |p: &crate::reconcile::CardPr| p.ready && prs.contains(&(p.repo.clone(), p.number));
             c.ticket.as_deref() == Some(from)
                 && (c.worker.as_ref().is_some_and(|w| workers.contains(&w.thread))
-                    || c.pr.as_ref().is_some_and(ready_for))
+                    || c.pr.as_ref().is_some_and(|p| {
+                        (p.ready && prs.contains(&(p.repo.clone(), p.number)))
+                            || answers.iter().any(|a| {
+                                a.approval.is_some() && a.repo == p.repo && a.pr == p.number && a.approval == c.approval
+                            })
+                    }))
         };
         let moved: Vec<crate::board::Card> = self.cards()?.into_iter().filter(relayed).collect();
         let heir = self.store.link_get(me)?;
-        for c in &moved {
-            let label = heir.as_ref().map(|t| t.label.as_str()).or(c.label.as_deref());
-            let link = match &c.worker {
-                Some(w) => w.link.as_deref(),
-                None => heir.as_ref().and_then(|t| t.link.as_deref()),
-            };
-            self.store.waiting_retarget(BOARD, c.seq, label, link, me)?;
-        }
         let mut seen_prs: Vec<(String, u64)> = prs.clone();
         for ln in &children {
             if let Some(p) = &ln.pr {
@@ -2193,10 +2210,7 @@ impl Wf {
                 seen_prs.push((p.repo.clone(), p.number));
             }
         }
-        for mut ln in children {
-            ln.parent = me.into();
-            self.store.link_save(&ln)?;
-        }
+        self.store.adopt_links(children, &moved, &answers, me, heir.as_ref())?;
         let open_cards = self.cards()?;
         for (repo, number) in &seen_prs {
             if me != BOARD && me != from {
@@ -2225,7 +2239,7 @@ impl Wf {
         }
         let moved_merge_pr = moved
             .iter()
-            .filter(|c| c.worker.is_none())
+            .filter(|c| c.worker.is_none() && c.kind == "gate")
             .find_map(|c| c.pr.as_ref().map(|p| (p.repo.clone(), p.number)))
             .or_else(|| {
                 open_cards.iter().find_map(|c| {

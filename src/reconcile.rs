@@ -216,6 +216,7 @@ struct Tracked {
     since: String,
     tickets: Vec<(String, String)>,
     cards: Vec<i64>,
+    ready_card: bool,
     approval: Option<String>,
     answer: Option<Answered>,
     unnamed: Vec<String>,
@@ -556,6 +557,7 @@ impl Wf {
                 let t = add(&mut map, &p.repo, p.number);
                 t.add(card.ticket.as_deref(), &card.at);
                 t.cards.push(card.seq);
+                t.ready_card |= p.ready;
                 t.owned |= card.ticket.is_some() || card.approval.is_some();
             }
         }
@@ -683,13 +685,15 @@ impl Wf {
     }
 
     async fn fix(&self, t: &Tracked, o: Change, read_at: &str, floor: &str, pass: &mut Pass) -> Result<()> {
-        let first = t.answer.as_ref().is_some_and(|rec| {
-            rec.approval.is_none() && !rec.enqueuing && rec.matches(&o) && rec.head == o.head && t.cards.is_empty()
-        });
+        let first = t
+            .answer
+            .as_ref()
+            .is_some_and(|rec| rec.approval.is_none() && !rec.enqueuing && rec.matches_head(&o) && t.cards.is_empty());
         let train = matches!(t.change().forge, Forge::Gitlab { .. })
+            && t.answer.as_ref().is_none_or(|rec| rec.matches_head(&o))
             && (first || t.approval.is_some() && ready(&o) == Ready::Yes);
         let o = if o.state == State::Open && !o.queued && (train || first && o.merge_state == "UNKNOWN") {
-            match self.view_settled(&t.change()).await? {
+            match self.view_settled(&t.change(), t.answer.as_ref()).await? {
                 Viewed::Found(d) => d.change,
                 Viewed::NotFound => return self.missing(t, "the forge could not find it", read_at, pass).await,
                 Viewed::Refused(why) => bail!("{why}"),
@@ -701,8 +705,8 @@ impl Wf {
         let asked =
             o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
-        let _lease = if t.answer.is_some() || t.approval.is_some() {
-            let Some(lease) = self.try_lease_merge(&t.repo, t.number)? else { return Ok(()) };
+        let _lease = if t.answer.is_some() || t.approval.is_some() || t.ready_card {
+            let Some(lease) = self.try_claim_merge(&t.repo, t.number, t.answer.is_none())? else { return Ok(()) };
             Some(lease)
         } else {
             None
@@ -929,7 +933,6 @@ impl Wf {
         let kind = if t.forge() == "GitHub" { "pull request" } else { "merge request" };
         if rec.head == o.head
             && !rec.enqueuing
-            && !o.queued
             && let Some(reason) = initial_refusal(o, &ready(o), kind)
         {
             self.report_answer(rec, &reason, pass)?;
