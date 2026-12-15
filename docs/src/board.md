@@ -948,8 +948,8 @@ nothing. The box shows a quiet line that names it, with no Apply, no preview
 and no card on the board.
 
 A **theme session** keeps one agent on a theme change for several turns.
-The page has no session view yet: the
-[session routes](#http-routes) start one, send it a follow-up and end it.
+**Theme chat** in [Settings, Themes](#themes) starts one, sends it
+follow-ups and ends it, through the [session routes](#http-routes).
 The first turn launches the agent the way Describe a change does, with a
 brief that tells it more changes may follow in the same thread. Each
 follow-up, such as "more contrast on muted text", goes to that same thread
@@ -1584,7 +1584,53 @@ library. The theme picker's **Import a theme…** opens it too. Like a pick, an
 imported theme is saved on the board for every browser, and nothing here
 touches `config.json` or **Save settings**.
 
-The list comes first, in two groups: **Your themes**, the themes saved to the
+**Theme chat**, above the list, keeps one agent on one theme over several
+turns. Type a change, such as "warmer", and Send to start a
+[theme session](#what-the-page-shows) from the board's current theme for
+the mode **Apply to** names. The chat lists each change you sent with the
+agent's reply, or with its status while the agent works: waiting for T3 to
+start it, working, or waiting on you in its thread, which the chat links
+to. Each draft the agent proposes shows under the change it answered, with
+a small preview, and the newest one also shows on the whole page while
+Settings is open. The board pushes each reply and draft as it lands, so
+nothing needs a reload. Send the next change, such as "more contrast on
+muted text", and the same agent works from its latest draft. Pick an
+earlier draft to step back: the page shows it, and the next change starts
+from it. **Back to latest** returns to the newest draft, and **Preview**
+turns the whole-page preview off and on.
+
+**Apply** picks the shown draft for the modes Apply to names, with Undo.
+When the library holds different colors under that draft's id, such as a
+newer draft, Apply saves the shown colors as a new theme in Your themes and
+picks that, so it never overwrites a draft or a theme you applied or
+edited. When a theme in Your themes that no agent is still proposing
+already holds those exact colors, Apply picks it instead of saving another
+copy. If this page picks another theme while Apply is still reading Your
+themes or saving, Apply stops and says so, though it cannot see a pick made
+in another tab. The session stays open after Apply, so you can keep
+adjusting. **Discard** reads Your themes, ends the session and deletes its
+draft, but only while that draft is unapplied and still belongs to this
+session; a draft that changed meanwhile stays, and the chat says so.
+**End session** ends the session and keeps its drafts in Your themes, and
+**New session** leaves the current one open for later and starts afresh.
+When the drafts' colors do not load, **Retry** asks the board again.
+
+A session takes one change at a time, so the box waits while the agent
+works, and it takes 20 changes at most, after which the chat asks you to
+start a new session. It asks the same when T3 never started the session's
+agent. A session keeps its last 12 drafts, and the chat says when older
+ones are gone; when the draft you stepped back to is one of them, the box
+waits until you pick another. The board keeps 8 sessions, so with no
+session open the chat lists them with **Continue** and warns before you
+start a ninth, and it says so when the board drops the session on screen.
+When T3 refuses to archive the session's thread, ending the session fails,
+the chat says why, and the session stays.
+
+In the editor, opened with Edit or Customize, the same chat sits under the
+fields and starts from the theme being edited. There it shows each draft's
+small preview only and leaves the whole page to the editor.
+
+The list comes next, in two groups: **Your themes**, the themes saved to the
 board, imported or made in the editor, and **Built-in**, Default and the
 built-in themes. Each theme shows a small preview of the board, the modes it
 sets its own colors for (Light, Dark, or Light and dark), and, when it is the
