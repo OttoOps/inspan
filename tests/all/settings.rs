@@ -1654,3 +1654,131 @@ async fn failed_repo_config_load_surfaces_in_roles_and_capabilities_are_memoized
         "failing orchestrator_capabilities must be memoized once per view even with mixed worker pool + reviewer list: {failed_view}"
     );
 }
+
+#[tokio::test]
+async fn roles_view_normalizes_tilde_root_and_keeps_case_duplicate_repos_for_repair() {
+    let b = roles_board().await;
+    let home = b.h.dir.path().join("home");
+    let repo_dir = home.join("tilde-widgets");
+    if !init_git_origin(&repo_dir, "https://github.com/acme/widgets.git") {
+        return;
+    }
+    std::fs::write(
+        repo_dir.join(".inspan.json"),
+        json!({
+            "version": 1,
+            "roles": {
+                "qa": {"description": "QA verification", "side": "worker", "tier": "fast"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    // Supply a tilde-prefixed workspaceRoot so origin derivation must use the normalized slot_ctx root.
+    b.h.fake.set_projects(vec![json!({
+        "id": "p-tilde",
+        "title": "Widgets",
+        "workspaceRoot": "~/tilde-widgets"
+    })]);
+
+    // Save two case-duplicate repo entries under `repos` so both spellings must stay visible for repair.
+    write_workflow_json(
+        &b,
+        &json!({
+            "version": 1,
+            "repos": {
+                "acme/widgets": {
+                    "roles": {
+                        "qa": {"provider": "codex-b", "model": "gpt-6.2-sol"}
+                    }
+                },
+                "Acme/Widgets": {
+                    "roles": {
+                        "design": {"provider": "claude-a", "model": "claude-opus-5-5"}
+                    }
+                }
+            }
+        }),
+    );
+
+    let view = b.get("/api/settings/workflow").await;
+    let groups = view["roles"].as_array().unwrap();
+    assert_eq!(groups.len(), 2, "active project and unmatched case-duplicate repo must both appear: {view}");
+
+    let project = groups.iter().find(|g| g["projectId"] == "p-tilde").expect("tilde project must resolve");
+    assert_eq!(project["repo"], "acme/widgets", "{project}");
+    assert_eq!(project["key"], "acme/widgets", "{project}");
+    assert_eq!(project["editable"], true, "{project}");
+    assert_eq!(project["roles"][0]["role"], "qa", "{project}");
+    assert_eq!(project["roles"][0]["binding"], json!({"provider": "codex-b", "model": "gpt-6.2-sol"}), "{project}");
+    assert_eq!(
+        project["roles"][0]["source"], "built-in tier",
+        "duplicate repo key disables user config until repaired: {project}"
+    );
+    assert!(
+        view["repoChoices"].as_array().unwrap().iter().any(|c| c["key"] == "acme/widgets"),
+        "normalized tilde project must appear in repoChoices: {view}"
+    );
+
+    let dup = groups.iter().find(|g| g["projectId"].is_null()).expect("unmatched case-duplicate repo must appear");
+    assert_eq!(dup["key"], "Acme/Widgets", "{dup}");
+    assert_eq!(dup["editable"], true, "{dup}");
+    assert_eq!(dup["unusedBindings"][0]["role"], "design", "{dup}");
+    assert_eq!(
+        dup["unusedBindings"][0]["binding"],
+        json!({"provider": "claude-a", "model": "claude-opus-5-5"}),
+        "{dup}"
+    );
+
+    // An external write after GET must reject a stale DELETE with HTTP 409 and preserve the external edit.
+    let stale_rev = view["modelsRev"].as_u64().unwrap();
+    let session = view["modelsSession"].as_str().unwrap().to_string();
+    write_workflow_json(
+        &b,
+        &json!({
+            "version": 1,
+            "tiers": {
+                "senior": {"provider": "codex-b", "model": "gpt-6.2-sol"}
+            },
+            "repos": {
+                "acme/widgets": {
+                    "roles": {
+                        "qa": {"provider": "codex-b", "model": "gpt-6.2-sol"}
+                    }
+                },
+                "Acme/Widgets": {
+                    "roles": {
+                        "design": {"provider": "claude-a", "model": "claude-opus-5-5"}
+                    }
+                }
+            }
+        }),
+    );
+    let (status, _) = send_wf(
+        &b,
+        "DELETE",
+        "/api/settings/workflow/repos/roles",
+        &json!({"repo": "Acme/Widgets", "role": "design", "rev": stale_rev, "session": session}),
+    )
+    .await;
+    assert_eq!(status, 409, "external edit must fail stale delete with 409");
+    assert_eq!(
+        read_workflow_json(&b)["repos"]["Acme/Widgets"]["roles"]["design"],
+        json!({"provider": "claude-a", "model": "claude-opus-5-5"})
+    );
+
+    // Re-reading gives the fresh rev; deleting the exact duplicate spelling repairs the duplicate.
+    let fresh = b.get("/api/settings/workflow").await;
+    let fresh_rev = fresh["modelsRev"].as_u64().unwrap();
+    let (status, repaired) = send_wf(
+        &b,
+        "DELETE",
+        "/api/settings/workflow/repos/roles",
+        &json!({"repo": "Acme/Widgets", "role": "design", "rev": fresh_rev, "session": session}),
+    )
+    .await;
+    assert_eq!(status, 200, "repairing duplicate repo entry must succeed: {repaired}");
+    assert_eq!(repaired["roles"].as_array().unwrap().len(), 1, "{repaired}");
+    assert_eq!(repaired["roles"][0]["key"], "acme/widgets", "{repaired}");
+    assert_eq!(repaired["roles"][0]["roles"][0]["source"], "role binding", "{repaired}");
+}

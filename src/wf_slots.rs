@@ -366,7 +366,7 @@ impl Wf {
         workspace_root: &str,
         config_path: PathBuf,
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
-    ) -> Result<Resolved> {
+    ) -> Result<(Resolved, Option<String>)> {
         let ctx = self.slot_ctx(None, &Reported::default(), Some(workspace_root), None).await?;
         let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
         let folders = ctx.folders.clone();
@@ -374,20 +374,29 @@ impl Wf {
         let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
         let store = self.store.clone();
         let at = self.now();
-        let r = tokio::task::spawn_blocking(move || -> Result<Resolved> {
-            let snap = slots::Snapshot::capture_with_user_config(&folders, &root, &[], config_path, config_raw);
+        let (r, origin) = tokio::task::spawn_blocking(move || -> Result<(Resolved, Option<String>)> {
+            let origin = slots::origin_repo(&root);
+            let snap = slots::Snapshot::capture_with_user_config(
+                &folders,
+                &root,
+                &[],
+                config_path,
+                config_raw,
+                origin.clone(),
+            );
             if let Some((stored, data)) = store.slot_resolution(&key)?
                 && stored == snap.fingerprint
                 && let Ok(r) = serde_json::from_value::<Resolved>(data)
             {
-                return Ok(r);
+                return Ok((r, origin));
             }
             let r = snap.build();
             store.slot_resolution_set(&key, &snap.fingerprint, &serde_json::to_value(&r)?, &at)?;
-            Ok(r)
+            Ok((r, origin))
         })
         .await??;
-        Ok(if skill_tool { r } else { r.without_skill_tool() })
+        let r = if skill_tool { r } else { r.without_skill_tool() };
+        Ok((r, origin))
     }
 
     pub(crate) async fn resolve_project_slots(&self, workspace_root: Option<&str>) -> Result<Resolved> {
