@@ -191,6 +191,77 @@ async fn board_adoption_while_handoff_waits_for_the_workflow_lock_is_not_a_rejoi
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_peer_reopening_an_upgraded_root_cannot_purge_its_adopted_handoff() {
+    let h = H::new();
+    h.wf(BOSS, "join", json!({"parent": BOARD, "label": "old", "role": "ticket"})).await;
+    h.wf(BOSS, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.app.store.node_set(BOSS, "ticket", &at(1)).unwrap();
+    rusqlite::Connection::open(h.app.store.path())
+        .unwrap()
+        .execute_batch("ALTER TABLE outbox DROP COLUMN adopted_from")
+        .unwrap();
+    assert!(h.app.store.meta_get(&format!("root_binding:{BOSS}")).unwrap().is_none());
+    let handoff = adopt_queued_handoff(&h, BOSS).await;
+    let peer = h.peer();
+    let reply = call(&peer, BOARD, "reply", json!({"to": BOSS, "reopen": true, "body": "resume"})).await;
+    assert_eq!(reply["delivery"], "sent");
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["threadId"], BOSS);
+    let text = sent[0]["message"].as_str().unwrap();
+    assert!(text.contains(handoff["handle"].as_str().unwrap()) && text.contains("PR merged"), "{text}");
+    assert!(text.contains("resume"));
+    assert!(peer.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn adoption_retries_only_handoffs_transferred_from_the_requested_source() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.wf(W2, "join", json!({"parent": BOSS, "label": "other", "role": "worker"})).await;
+    h.fake.fail_tool("t3_thread_send");
+    let other = h.wf(W2, "send", json!({"kind": "handoff", "body": "other completion"})).await;
+    let peer = h.peer();
+    call(&peer, BOSS, "adopt", json!({"from": "mcp:unrelated"})).await;
+    let handoff = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+    let err = peer.wf.dispatch("adopt", Some(BOSS), json!({"from": TICKET})).await.unwrap_err();
+    assert!(err.to_string().contains("retry wf.adopt"));
+    h.fake.clear_faults_on("t3_thread_send");
+    call(&peer, BOSS, "adopt", json!({"from": "mcp:unrelated"})).await;
+    assert!(h.sent().is_empty());
+    call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
+    assert_handoff_to_heir(&h, &handoff);
+    assert!(!h.last_message().contains("other completion"));
+    let pending = peer.store.outbox_all().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].handle, other["handle"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watcher_cannot_escalate_a_worker_closed_during_the_parent_limit_check() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let peer = h.peer();
+    call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
+    let mut worker = peer.store.link_get(WORKER).unwrap().unwrap();
+    worker.nudges = worker.params.miss;
+    peer.store.link_save(&worker).unwrap();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(BOSS).call(1).gate(&gate));
+    let (actions, handoff) = tokio::join!(h.tick(135), async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), gate.arrived()).await.unwrap();
+        let result = call(&peer, WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+        gate.release();
+        result
+    });
+    assert!(actions.is_empty(), "{actions:?}");
+    assert_handoff_to_heir(&h, &handoff);
+    let worker = peer.store.link_get(WORKER).unwrap().unwrap();
+    assert!(worker.closed && !worker.escalated && worker.escalation.is_none());
+    assert!(peer.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn adoption_retries_a_queued_handoff_without_a_watcher() {
     let h = H::new();
     link_ticket_worker(&h).await;

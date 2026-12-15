@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_from ON messages (from_id, seq);
 CREATE TABLE IF NOT EXISTS outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, to_id TEXT NOT NULL, text TEXT NOT NULL,
-  handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0);
+  handle TEXT NOT NULL, queued TEXT NOT NULL, allow_closed INTEGER NOT NULL DEFAULT 0, adopted_from TEXT);
 CREATE TABLE IF NOT EXISTS waiting (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL,
   from_label TEXT, link TEXT, opened_at TEXT NOT NULL, resolved_at TEXT, note TEXT);
@@ -1161,6 +1161,13 @@ impl Store {
             })?;
         if has_allow_closed == 0 {
             conn.execute_batch("ALTER TABLE outbox ADD COLUMN allow_closed INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if !conn.column_exists(None, "outbox", "adopted_from")? {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !tx.column_exists(None, "outbox", "adopted_from")? {
+                tx.execute_batch("ALTER TABLE outbox ADD COLUMN adopted_from TEXT")?;
+            }
+            tx.commit()?;
         }
         for column in ["brief", "brief_request"] {
             let has: i64 =
@@ -2579,6 +2586,30 @@ impl Store {
         })
     }
 
+    pub(crate) fn queue_escalation(&self, ln: &mut Link, body: &str, run: Option<String>, at: &str) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(current) = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?.pop() else {
+            return Ok(false);
+        };
+        if current.closed || current.binding != ln.binding || current.parent != ln.parent || current.escalated {
+            *ln = current;
+            return Ok(false);
+        }
+        let handle = Self::msg_insert(&tx, crate::wf::WATCHER, &ln.parent, "escalate", body, at)?;
+        let text = format!("{}\n{body}", crate::wf::header("escalate", &ln.label, &handle, None));
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+            params![ln.parent, text, handle, at],
+        )?;
+        ln.escalated = true;
+        ln.escalation = Some(Escalation { handle: Some(handle), run });
+        let saved = Self::save_link(&tx, ln)?.expect("worker exists in this transaction");
+        self.commit(tx)?;
+        self.saved(ln, saved);
+        Ok(true)
+    }
+
     pub fn outbox_push(&self, to: &str, text: &str, handle: &str, queued: &str) -> Result<()> {
         self.outbox_push_with(to, text, handle, queued, false)
     }
@@ -2809,6 +2840,10 @@ impl Store {
     ) -> Result<Vec<String>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if from == to {
+            return Ok(Vec::new());
+        }
+        let adopting_children = !children.is_empty();
         Self::adopt_cards_and_prs(&tx, &children, to, state)?;
         for mut ln in children {
             ln.parent = to.into();
@@ -2818,7 +2853,7 @@ impl Store {
         }
         let closing = {
             let mut st = tx.prepare(
-                "SELECT to_id, handle, text FROM outbox WHERE to_id IN (?1, ?2) AND
+                "SELECT to_id, handle, text FROM outbox WHERE (to_id = ?1 OR (to_id = ?2 AND adopted_from = ?1)) AND
                  (text LIKE '[inspan handoff %' OR text LIKE '[inspan closed %')",
             )?;
             st.query_map([from, to], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
@@ -2842,7 +2877,16 @@ impl Store {
         if to == crate::board::BOARD {
             tx.execute("DELETE FROM outbox WHERE to_id = ?1", [from])?;
         } else {
-            tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![from, to])?;
+            if adopting_children || closing.iter().any(|(recipient, _, _)| recipient == from) {
+                // An unlinked caller taking over work is a root, including on stores from before root markers.
+                tx.execute(
+                    "INSERT OR REPLACE INTO meta (key, value)
+                     SELECT 'root_binding:' || child, coalesce(json_extract(data, '$.binding'), 0)
+                     FROM links WHERE child = ?1 AND closed = 1",
+                    [to],
+                )?;
+            }
+            tx.execute("UPDATE outbox SET to_id = ?2, adopted_from = ?1 WHERE to_id = ?1", params![from, to])?;
         }
         self.commit(tx)?;
         Ok(closing.into_iter().map(|(_, handle, _)| handle).collect())
