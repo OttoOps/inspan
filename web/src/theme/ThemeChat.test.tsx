@@ -579,6 +579,62 @@ describe("ThemeChat", () => {
     }
   });
 
+  it("applies an older draft as a copy when the session's row holds a newer draft that looks the same", async () => {
+    const { user, board } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", { ...WARM, colors: { flash: "rgb(28 23 20 / 0.5)" } }));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await follow(user, "a hair more");
+    act(() => board.propose("ts1", { ...WARM, colors: { flash: "rgb(28 23 20 / 0.5000004)" } }));
+    act(() => board.status("ts1", "answered", "Done."));
+    await user.click(await screen.findByRole("button", { name: "Draft 1: Quay Warm" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: Quay Warm, saved to your themes.");
+    expect(board.picks).toEqual([{ theme: "quay-warm-2" }]);
+  });
+
+  it("names a draft proposed while the session was ending even when the delete was refused", async () => {
+    const { user, board, client, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const end = vi.mocked(client.end);
+    const ending = end.getMockImplementation()!;
+    end.mockImplementationOnce(async (id) => {
+      board.propose("ts1", WARMER, "quay-warmer");
+      return ending(id);
+    });
+    vi.mocked(library.client.remove).mockRejectedValueOnce(new ApiError("http", 'the theme "quay-warm" changed since it was read', 412, null));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session and kept Quay Warm, because it changed after Discard read it. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
+  });
+
+  it("never reports an older draft of the session as one proposed while it was ending", async () => {
+    const { user, board } = await setup();
+    board.themes = [...board.themes, { id: "quay-early", name: "Quay Early", updatedAt: AT, version: "e1", file: WARMER, proposal: { thread: "th-1", basedOn: null, at: AT } }];
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Discarded the draft Quay Warm and ended the theme session.");
+  });
+
+  it("does not claim Your themes are unchanged when it could not check them after ending", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    board.themes = board.themes.map((t) => (t.id === "quay-warm" ? { ...t, version: "other", proposal: { thread: "th-other", basedOn: null, at: AT } } : t));
+    const list = vi.mocked(library.client.list);
+    const read = list.getMockImplementation()!;
+    list.mockImplementationOnce(read).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session. It had no unapplied draft of its own when Discard read Your themes.");
+  });
+
   it("keeps a draft that changed while the session was ending, and says so", async () => {
     const { user, board, library } = await setup();
     await start(user, "warmer");

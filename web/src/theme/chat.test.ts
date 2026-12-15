@@ -13,5 +13,6 @@ describe("sameColors", () => {
   it("keeps fractional channels apart even when they round to the same value", () => {
     expect(sameColors({ ...BASE, canvas: "rgb(20.51, 23, 20)" }, { ...BASE, canvas: "rgb(21.49, 23, 20)" })).toBe(false);
     expect(sameColors({ ...BASE, colors: { flash: "rgb(28 23 20 / 0.5004)" } }, { ...BASE, colors: { flash: "rgb(28 23 20 / 0.5)" } })).toBe(false);
+    expect(sameColors({ ...BASE, colors: { flash: "rgb(28 23 20 / 0.5000004)" } }, { ...BASE, colors: { flash: "rgb(28 23 20 / 0.5)" } })).toBe(false);
   });
 });
