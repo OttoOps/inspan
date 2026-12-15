@@ -56,6 +56,7 @@ import {
   type WfOption,
   type WfState,
 } from "./workflow";
+import { RolesSection, TiersSection, type RoleWrite, type TierWrite } from "./WorkflowRoles";
 import "./workflow.css";
 
 type Edit = <S extends WorkflowSlot>(slot: S, change: (d: Drafts[S]) => Drafts[S]) => void;
@@ -926,21 +927,75 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
     }
   };
 
+  const writeTier: TierWrite = async (method, tier, value, at) => {
+    const rev = at ? at.rev : st.current.data?.modelsRev;
+    const session = at ? at.session : sessionOf(st.current.data);
+    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null };
+    const seq = ++reqSeq.current;
+    try {
+      const reply = method === "PUT" ? await store.settings.putWorkflowTier(tier, value, rev, session) : await store.settings.clearWorkflowTier(tier, rev, session);
+      const d = asWorkflow(reply);
+      const next = d && applySnapshot(st.current, d, seq);
+      if (next) commit(next);
+      announce(`Tier ${tier} ${method === "PUT" ? "saved" : "cleared"}.`);
+      return null;
+    } catch (err) {
+      const message = errText(err);
+      announce(message, true);
+      if (err instanceof ApiError && err.status === 409) {
+        await refresh();
+        return { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data };
+      }
+      void refresh();
+      return { text: message, reloaded: null, session: null, data: null };
+    }
+  };
+
+  const writeRole: RoleWrite = async (method, repo, role, value, at) => {
+    const rev = at ? at.rev : st.current.data?.modelsRev;
+    const session = at ? at.session : sessionOf(st.current.data);
+    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null };
+    const seq = ++reqSeq.current;
+    try {
+      const reply = method === "PUT" ? await store.settings.putRepoRole(repo, role, value, rev, session) : await store.settings.clearRepoRole(repo, role, rev, session);
+      const d = asWorkflow(reply);
+      const next = d && applySnapshot(st.current, d, seq);
+      if (next) commit(next);
+      announce(`Role ${role} for ${repo} ${method === "PUT" ? "saved" : "cleared"}.`);
+      return null;
+    } catch (err) {
+      const message = errText(err);
+      announce(message, true);
+      if (err instanceof ApiError && err.status === 409) {
+        await refresh();
+        return { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data };
+      }
+      void refresh();
+      return { text: message, reloaded: null, session: null, data: null };
+    }
+  };
+
   const d = view.data;
   const problems = d ? [d.configError, ...d.configProblems].filter(Boolean) : [];
   const errs = [view.loadErr, d && d.projectsError ? "Projects: " + d.projectsError : ""].filter(Boolean);
   let body: ReactNode = null;
   if (d)
-    body = WF_SECTIONS.map((slot) => (
-      <Section key={slot} slot={slot} s={view} models={models} write={writeOverride} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
-        {slot === "review" ? (
-          <>
-            <ReviewerModels off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
-            <ReviewArgs off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
-          </>
-        ) : null}
-      </Section>
-    ));
+    body = (
+      <>
+        {WF_SECTIONS.map((slot) => (
+          <Section key={slot} slot={slot} s={view} models={models} write={writeOverride} edit={edit} save={() => void write(slot, "PUT")} clear={() => void write(slot, "DELETE")}>
+            {slot === "review" ? (
+              <>
+                <ReviewerModels off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewer", "PUT")} clear={() => void write("reviewer", "DELETE")} />
+                <ReviewArgs off={view.draft.review === WF_NONE} s={view} models={models} write={writeOverride} edit={edit} save={() => void write("reviewArgs", "PUT")} clear={() => void write("reviewArgs", "DELETE")} />
+              </>
+            ) : null}
+          </Section>
+        ))}
+        <TiersSection s={view} models={models} opened={opened} keep={keep} write={writeTier} />
+        <RolesSection s={view} models={models} opened={opened} keep={keep} write={writeRole} />
+      </>
+    );
   else if (!view.loadErr) body = <p className="wf-meta">Loading the workflow config...</p>;
 
   return (

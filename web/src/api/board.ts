@@ -355,6 +355,10 @@ export interface BoardApi {
   startUpdate(): Promise<UpdateStarted>;
   putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
+  putWorkflowTier(tier: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
+  clearWorkflowTier(tier: string, rev: number, session: string | null): Promise<JsonValue>;
+  putRepoRole(repo: string, role: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
+  clearRepoRole(repo: string, role: string, rev: number, session: string | null): Promise<JsonValue>;
 }
 
 export function createBoardApi(http: HttpClient): BoardApi {
@@ -416,5 +420,9 @@ export function createBoardApi(http: HttpClient): BoardApi {
     startUpdate: () => http.request<UpdateStarted>("POST", "/api/update", { body: {} }),
     putRepoOverride: (slot, repo, value, rev, session) => http.request<JsonValue>("PUT", `/api/settings/workflow/repos/${slot}`, { body: { repo, value, rev, ...(session === null ? {} : { session }) } }),
     clearRepoOverride: (slot, repo, rev, session) => http.request<JsonValue>("DELETE", `/api/settings/workflow/repos/${slot}`, { body: { repo, rev, ...(session === null ? {} : { session }) } }),
+    putWorkflowTier: (tier, value, rev, session) => http.request<JsonValue>("PUT", "/api/settings/workflow/tiers", { body: { tier, value, rev, ...(session === null ? {} : { session }) } }),
+    clearWorkflowTier: (tier, rev, session) => http.request<JsonValue>("DELETE", "/api/settings/workflow/tiers", { body: { tier, rev, ...(session === null ? {} : { session }) } }),
+    putRepoRole: (repo, role, value, rev, session) => http.request<JsonValue>("PUT", "/api/settings/workflow/repos/roles", { body: { repo, role, value, rev, ...(session === null ? {} : { session }) } }),
+    clearRepoRole: (repo, role, rev, session) => http.request<JsonValue>("DELETE", "/api/settings/workflow/repos/roles", { body: { repo, role, rev, ...(session === null ? {} : { session }) } }),
   };
 }

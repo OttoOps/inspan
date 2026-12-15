@@ -1339,7 +1339,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Section | Holds |
 |---|---|
 | Launches | The ticket, worker and ask model pickers, and `board.runtimeMode` |
-| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config the reviewer model `models.reviewer` and the review arguments `review.args`, each with its own Save and Clear, and per-repository overrides of each under `repos` |
+| Workflow | The `review`, `passes`, `credentials` and `delivery` slots of the Inspan workflow config, the reviewer model `models.reviewer` and review arguments `review.args`, each with its own Save and Clear and per-repository overrides under `repos`, plus the user `tiers` editor and per-repository `roles` bindings |
 | Pools | Each [pool](config.md#pools) and its members, with each member's live state, and the [instance reserves](config.md#instance-reserves) |
 | Board | The other `board` keys, such as `feed`, the GitHub check intervals, `openLinks`, `layout` and `remote` |
 | This browser | Compact rows and Layout for this browser only, described [below](#this-browser) |
@@ -1484,6 +1484,40 @@ with a review skill saved in the user config, so the block asks you to save
 one first while Review is unset, and it hides while Review is **None**. A
 project whose `.inspan.json` or `AGENTS.md` sets `review` is listed under it
 with that file's arguments, or as review off, read-only.
+
+**Tiers**, below Delivery, edits the user-level `tiers` map in `workflow.json`.
+It lists the three built-in tiers, `senior`, `mid`, and `fast`, with their
+defaults and every custom tier saved in `workflow.json`. Each row shows the
+tier's resolved target, its source (`built-in default`, `user tier`, or
+`inactive`), and any validation or capability problems. Top-level `tiers`
+container problems show above the list. **Override** on an unset built-in tier,
+**Edit** on a saved tier, and **Add tier** open an editor with **Specific
+model**, **Pool**, and **Fallback list** pickers, with **Up**, **Down**, and
+**Remove** for ordered fallbacks. **Reset** removes a built-in tier override so
+its built-in default applies again, and **Clear** removes a custom tier. Inspan
+refuses to delete a custom tier while any repository role binding still
+references it and names those bindings. A tier whose saved key is not a valid
+tier name shows read-only so you can fix its name in the file.
+
+**Roles**, below Tiers, lists every T3 project whose `.inspan.json` declares
+roles or has catalog problems, plus every saved-only `repos.<key>.roles` entry,
+including unmatched case-duplicate repository keys kept visible for repair.
+Each declared role row shows its description, `side` (`worker` or `reviewer`),
+capability `needs`, declared `tier`, and `seats` and `minFamilies` when a role
+uses multiple seats. Below the metadata, the row shows the current resolved
+target, its resolution `source` and `via` (`roles.<role>`, `tiers.<tier>`, or
+`models.<side>`), a fallback tag when it falls back to `models.worker`,
+`models.reviewer`, or a built-in tier default, any fallback `info` notes, and
+every per-role doctor warning and problem. Repository catalog problems show at
+the top of the repository group, and saved bindings not declared by the
+repository show under it as unused or saved bindings so you can edit or clear
+them. **Bind** or **Edit** opens an editor with **Specific model**, **Pool**,
+**Tier** across built-in and custom tiers, and **Fallback list** pickers writing
+`repos["owner/name"].roles.<role>`, and **Clear** removes the binding so the
+role falls back to its declared tier or side model. Both the Tiers and Roles
+editors check `modelsRev` and `modelsSession` on save, reload on a 409 conflict
+before retrying, and preserve unsaved non-secret edits across a sign-in round
+trip.
 
 A save writes nothing and shows the checker's message when the value fails the
 workflow config checks: a pattern that is not a regular expression, a name
@@ -4154,6 +4188,8 @@ model with `PUT` and `DELETE /api/models/worker`.
 | `configPath` | The user workflow config |
 | `configError`, `configProblems` | Why the file cannot be read, and the checks it fails. The roles ignore the file while either is set. |
 | `slots` | For each of the four slots: `set` (whether the file sets the key), `value` (the key as the file has it, or `null`), `effective` (the slot as `wf.slot` resolves it from the user layer), `line` (the `inspan slots` line), and for `delivery`, `form`: `steps` when the block uses `steps` or `closeAfter`, else `mode`. `reviewer` holds `models.reviewer` the same way, with `effective` as `wf.slots` reports `models.reviewer`, and `skillDefault`, `review-loop`'s built-in reviewer from the bundled skill, or `null`. `reviewArgs` holds `review.args`: `set`, `value` (the args string or `null`), `effective` (`{args, source}` of the resolved review), `line` (`args: <args or none> [<source>]`, with ` (review off)` before the source when the user config sets `review` to `null`), and `skill`, the review skill the user config names, or `null` when it names none or turns review off |
+| `tiers`, `tiersProblems` | `tiers` lists built-in (`senior`, `mid`, `fast`) and custom user tiers, each as `{name, builtin, set, editable, value, default, defaultLine, source, effective, target, line, problems}`. `tiersProblems` lists top-level `tiers` container validation problems |
+| `roles` | Per-project and saved-only repository role groups, each as `{projectId, title, repo, key, editable, catalog, roles, unusedBindings, problems}`. Each declared role holds `{role, description, side, needs, tier, seats, minFamilies, binding, source, via, target, line, effective, info, problems, warnings}`; each unused or saved-only entry in `unusedBindings` holds `{role, binding, editable, unused, warning, problems}` |
 | `skills` | Each installed skill as `{name, where, inline}`, sorted by name |
 | `repoOverrides` | Each project whose `AGENTS.md`, `.inspan.json` or repo override in the user config wins for one of the slots or `models.reviewer` (`slot` `reviewer`), as `{projectId, title, repo, slot, source, layer, line}`, or with `error` in place of `line` for a setting the checks refuse. `layer` is `repo` for the repository's own files and `user` for an entry under `repos` in the user config, whose `source` is `user repo override` and which adds `key`, the entry's key, and `value`, the slot as the entry has it. `slot` is `null` for a problem with the whole `.inspan.json`. A project that sets `review` also gets a `reviewArgs` entry whose `line` is `args: <args or none>`, with ` (review off)` when it sets `review` to `null`. |
 | `shadowedOverrides` | The `repo`-layer entries, shaped as in `repoOverrides` with `shadowed: true`, that a user repo override hides for the same project and slot |
@@ -4210,6 +4246,20 @@ write adds, so one broken entry can be fixed while another stays broken. A
 remote write is logged at info level with the login, repository and slot,
 never the value.
 
+`PUT /api/settings/workflow/tiers` with `{"tier", "value", "rev", "session?"}`
+sets `tiers.<tier>` in `workflow.json` to a single model or pool spec or an
+ordered list of them, and `DELETE /api/settings/workflow/tiers` with
+`{"tier", "rev", "session?"}` removes it, cleaning up an empty `tiers` object
+and returning 400 when a custom tier is still referenced by a repository role
+binding. `PUT /api/settings/workflow/repos/roles` with
+`{"repo", "role", "value", "rev", "session?"}` sets `repos.<repo>.roles.<role>`
+to a model, pool, `{tier}` reference, or ordered list of model or pool specs,
+and `DELETE /api/settings/workflow/repos/roles` with
+`{"repo", "role", "rev", "session?"}` removes it, cleaning up empty `roles`,
+repository entries, and `repos`. All four routes enforce the same optimistic
+`rev` and `session` 409 check, preserve malformed containers on leaf edits, and
+return the updated workflow view.
+
 ## HTTP routes
 
 | Route | Does |
@@ -4243,6 +4293,10 @@ never the value.
 | `GET /api/settings/workflow` | Loopback or the Tailscale owner: the `review`, `passes`, `credentials` and `delivery` slots, `models.reviewer` and `review.args` of the user workflow config, the installed skills, and per-project repo overrides. See [Settings API](#settings-api) |
 | `PUT /api/settings/workflow/<slot>` `{value}` | Loopback or the Tailscale owner: set one of those slots in the user workflow config after the workflow config checks and an installed-skill check (`reviewArgs` skips the installed-skill check); keeps every other key; returns the updated view |
 | `DELETE /api/settings/workflow/<slot>` | Loopback or the Tailscale owner: drop one of those slots from the user workflow config, so its default applies; returns the updated view. `reviewArgs` refuses it and clears through `PUT` with `args: null` |
+| `PUT /api/settings/workflow/tiers` `{tier, value, rev, session?}` | Loopback or the Tailscale owner: set a user tier in `workflow.json` to a model, pool, or ordered fallback list; 409 when `rev` or `session` is stale; returns the updated view |
+| `DELETE /api/settings/workflow/tiers` `{tier, rev, session?}` | Loopback or the Tailscale owner: reset a built-in tier override or delete an unreferenced custom tier; 400 if a role binding still references it, 409 when stale; returns the updated view |
+| `PUT /api/settings/workflow/repos/roles` `{repo, role, value, rev, session?}` | Loopback or the Tailscale owner: set `repos.<repo>.roles.<role>` to a model, pool, `{tier}`, or ordered fallback list; 409 when stale; returns the updated view |
+| `DELETE /api/settings/workflow/repos/roles` `{repo, role, rev, session?}` | Loopback or the Tailscale owner: remove `repos.<repo>.roles.<role>`, cleaning up empty maps; 409 when stale; returns the updated view |
 | `PUT /api/settings/workflow/repos/<slot>` `{repo, value, rev, session}` | Loopback or the Tailscale owner: set one of those slots in the user config's `repos` entry for one repository, after the same checks; 409 when `rev` is not the current `modelsRev`; returns the updated view. See [Settings API](#settings-api) |
 | `DELETE /api/settings/workflow/repos/<slot>` `{repo, rev, session}` | Loopback or the Tailscale owner: take that slot out of the repository's entry, removing an emptied entry; 409 when `rev` is stale; returns the updated view |
 | `PUT /api/settings` `{revision, file}` | Loopback or the Tailscale owner: check and save the whole config, then reload it; returns `{revision, restart, warnings}` (409 for a stale revision, 422 with per-field `errors` for an invalid result) |

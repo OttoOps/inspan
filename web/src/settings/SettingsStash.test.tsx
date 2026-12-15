@@ -181,4 +181,100 @@ describe("Settings drafts across a refused session", () => {
     await third.emit();
     expect(document.getElementById("settings-dlg")).not.toHaveAttribute("open");
   });
+
+  it("brings back open tier and role editors across sign-in and drops secret-looking drafts", async () => {
+    const user = userEvent.setup();
+    const withRoles = {
+      ...(WORKFLOW as object),
+      modelsRev: 2,
+      modelsSession: "s1",
+      tiers: [
+        {
+          name: "senior",
+          builtin: true,
+          set: false,
+          editable: true,
+          value: null,
+          default: { model: "opus", effort: "high" },
+          defaultLine: "opus effort high",
+          source: "built-in tier",
+          target: "opus effort high",
+          line: "opus effort high",
+          problems: [],
+        },
+      ],
+      tiersProblems: [],
+      roles: [
+        {
+          projectId: "p1",
+          title: "Widgets",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "design",
+              description: "Architect",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              binding: null,
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "opus effort high",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+      ],
+    } as JsonValue;
+    const workflow = vi.fn(async () => withRoles);
+    const first = load({ workflow });
+    await first.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+
+    // Open a custom tier draft and a role binding draft.
+    const tiers = await within(dialog()).findByRole("region", { name: "Tiers" });
+    await user.click(within(tiers).getByRole("button", { name: "Add tier" }));
+    const tierEd = within(tiers).getByRole("group", { name: "Add a custom tier" });
+    await user.type(within(tierEd).getByRole("textbox", { name: "Tier name" }), "deep");
+
+    const roles = within(dialog()).getByRole("region", { name: "Roles" });
+    await user.click(within(roles).getByRole("button", { name: "Bind role design for acme/widgets" }));
+    const roleEd = within(roles).getByRole("group", { name: "Edit role design for acme/widgets" });
+    await user.click(within(roleEd).getByRole("button", { name: "Tier" }));
+
+    await signOut(first.store);
+
+    const again = load({ workflow });
+    await again.emit();
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const tierBack = await within(within(dialog()).getByRole("region", { name: "Tiers" })).findByRole("group", { name: "Add a custom tier" });
+    expect(within(tierBack).getByRole("textbox", { name: "Tier name" })).toHaveValue("deep");
+    expect(tierBack).toHaveTextContent("Unsaved. Kept from before you signed in.");
+
+    const roleBack = within(within(dialog()).getByRole("region", { name: "Roles" })).getByRole("group", { name: "Edit role design for acme/widgets" });
+    expect(within(roleBack).getByRole("button", { name: "Tier" })).toHaveAttribute("aria-pressed", "true");
+    expect(roleBack).toHaveTextContent("Unsaved. Kept from before you signed in.");
+
+    // A secret-looking tier name is not stashed across sign-in.
+    await user.clear(within(tierBack).getByRole("textbox", { name: "Tier name" }));
+    await user.type(within(tierBack).getByRole("textbox", { name: "Tier name" }), "ghp_abcdefghijklmnop");
+    await signOut(again.store);
+    expect(sessionStorage.getItem("inspan:v2:settings:workflow-tiers")).toBe('{"held":true}');
+
+    const third = load({ workflow });
+    await third.emit();
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    expect(await within(within(dialog()).getByRole("region", { name: "Tiers" })).findByText(/not kept: it may hold a secret/)).toBeInTheDocument();
+  });
 });
