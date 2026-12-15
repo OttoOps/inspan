@@ -99,6 +99,7 @@ pub struct Env {
     pub systemctl_cmd: Option<PathBuf>,
     pub t3_home: PathBuf,
     pub bin: PathBuf,
+    pub codex_exe: Option<PathBuf>,
 }
 
 impl Env {
@@ -142,7 +143,15 @@ impl Env {
         if let Some(p) = var("LOCALAPPDATA") {
             env.bin = p.join("Programs").join("inspan").join("inspan.exe");
         }
+        let exe = std::env::current_exe()?;
+        if exe.file_stem().is_some_and(|name| name == "inspan") && real(&env.bin) != real(&exe) {
+            env.codex_exe = Some(real(&exe));
+        }
         Ok(env)
+    }
+
+    pub fn codex_bin(&self) -> &Path {
+        self.codex_exe.as_deref().unwrap_or(&self.bin)
     }
 
     pub fn under(home: &Path, config_home: Option<&Path>) -> Env {
@@ -166,6 +175,7 @@ impl Env {
             systemctl_cmd: None,
             t3_home: home.join(".t3"),
             bin,
+            codex_exe: None,
         }
     }
 }
@@ -539,9 +549,9 @@ pub fn update_entries(env: &Env) -> Result<Updated> {
                 .push(format!("could not update Antigravity MCP config at {} ({e:#}); left as is", t.path.display())),
         }
     }
-    if let Some(t) = crate::codex_mcp::inspect(&env.codex, &env.bin) {
+    if let Some(t) = crate::codex_mcp::inspect(&env.codex, env.codex_bin()) {
         match t.status {
-            CodexState::Stale => match crate::codex_mcp::update(&t.path, &env.bin, false) {
+            CodexState::Stale => match crate::codex_mcp::update(&t.path, env.codex_bin(), false) {
                 Ok(true) => out.lines.push(format!("Registered inspan stdio for Codex in {}.", t.path.display())),
                 Ok(false) => {}
                 Err(e) => out.warnings.push(format!(
@@ -1507,7 +1517,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     let reg = registration(env);
     let retire = inspect_retire(env);
     let agy = antigravity_targets(env);
-    let codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
+    let codex = crate::codex_mcp::inspect(&env.codex, env.codex_bin());
     let seen = Seen { rule: &rule, reg: &reg, retire: &retire, agy: &agy, codex: codex.as_ref() };
     let config = load_config(&env.user_config());
     let (state, problem, written_by, recorded) = match &config {
@@ -1631,17 +1641,17 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
         }
     }
     let mut codex_registered = Vec::new();
-    let mut codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
+    let mut codex = crate::codex_mcp::inspect(&env.codex, env.codex_bin());
     if steps.iter().any(|s| s.id == CODEX_STEP)
         && let Some(t) = codex.as_ref().filter(|t| t.status == CodexState::Stale)
     {
-        match crate::codex_mcp::update(&t.path, &env.bin, false) {
+        match crate::codex_mcp::update(&t.path, env.codex_bin(), false) {
             Ok(true) => codex_registered.push(t.path.clone()),
             Ok(false) => {}
             Err(e) => notes
                 .push(format!("could not register inspan stdio for Codex in {} ({e:#}); left as is", t.path.display())),
         }
-        codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
+        codex = crate::codex_mcp::inspect(&env.codex, env.codex_bin());
     }
     let mut newly = Vec::new();
     let user = env.user_config();

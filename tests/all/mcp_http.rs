@@ -667,6 +667,9 @@ fn codex_without_a_thread_falls_back_to_the_shell() {
 
 fn check_stdio(has_thread: bool) {
     let home = tempfile::tempdir().unwrap();
+    if !has_thread {
+        std::fs::write(home.path().join("state"), "not a directory").unwrap();
+    }
     let mut child = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["stdio", "--state-dir"])
         .arg(home.path().join("state"))

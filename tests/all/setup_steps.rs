@@ -1488,3 +1488,37 @@ fn codex_keeps_custom_entries_and_invalid_files() {
     assert!(!inspan::codex_mcp::update(&cfg, &env.bin, true).unwrap());
     assert_eq!(std::fs::read_to_string(&cfg).unwrap(), custom);
 }
+
+#[test]
+fn codex_preserves_ambiguous_registrations_and_custom_header_values() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::under(home.path(), None);
+    std::fs::create_dir(&env.codex).unwrap();
+    let cfg = env.codex.join("config.toml");
+    for text in [
+        "[mcp_servers]\nt3cm = { url = 'https://example.org/mcp' }\n[mcp_servers.inspan]\ncommand = 'inspan'\nargs = ['stdio']",
+        "[mcp_servers.inspan]\nurl = 'http://localhost:47731/mcp'\nhttp_headers = { X-T3-Config-Dir = 'profile' }",
+        "[mcp_servers.inspan]\nurl = 'http://localhost:47731/mcp'\nenv_http_headers = { X-T3-Thread = 'OTHER' }",
+    ] {
+        std::fs::write(&cfg, text).unwrap();
+        assert_eq!(steps::update_entries(&env).unwrap().warnings.len(), 1);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), text);
+    }
+}
+
+#[test]
+fn codex_repairs_managed_paths_and_merges_forwarded_names() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::under(home.path(), None);
+    std::fs::create_dir(&env.codex).unwrap();
+    let cfg = env.codex.join("config.toml");
+    std::fs::write(&cfg, "[mcp_servers.inspan]\ncommand = 'old/inspan'\nargs = ['stdio']\nenv = { INSPAN_REQUIRE_T3_THREAD = '1' }\nenv_vars = ['CUSTOM', 'CODEX_HOME']").unwrap();
+    assert_eq!(steps::update_entries(&env).unwrap().lines.len(), 1);
+    assert_codex_stdio(&cfg, &env.bin);
+    let doc = std::fs::read_to_string(&cfg).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+    let vars = doc["mcp_servers"]["inspan"]["env_vars"].as_array().unwrap();
+    for name in ["CUSTOM", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_HOME", "T3WF_CONFIG", "INSPAN_STATE_DIR"] {
+        assert_eq!(vars.iter().filter(|v| v.as_str() == Some(name)).count(), 1, "{name}");
+    }
+    assert!(steps::update_entries(&env).unwrap().lines.is_empty());
+}

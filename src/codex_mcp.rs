@@ -54,6 +54,9 @@ fn edit(text: &str, bin: &Path, remove: bool) -> Result<Option<String>> {
         return Ok(Some(doc.to_string()));
     }
 
+    if servers.contains_key(MCP_NAME) && servers.contains_key(LEGACY_MCP_NAME) {
+        bail!("both inspan and t3cm are configured, review the duplicate before migrating");
+    }
     let legacy = servers.remove(LEGACY_MCP_NAME);
     let renamed = legacy.is_some();
     if !servers.contains_key(MCP_NAME) {
@@ -61,6 +64,8 @@ fn edit(text: &str, bin: &Path, remove: bool) -> Result<Option<String>> {
     }
     let entry = servers.get_mut(MCP_NAME).context("missing inspan entry")?;
     let stdio = stdio_args(entry);
+    let managed = entry.get("env").and_then(|e| e.get(REQUIRE_THREAD)).and_then(Item::as_str) == Some("1");
+    let mut changed = renamed;
     let server = entry.as_table_like_mut().context("mcp_servers.inspan must be a table")?;
     if server.get("env").is_some_and(|env| env.get("T3CODE_THREAD_ID").is_some()) {
         bail!("remove the fixed T3CODE_THREAD_ID from the Inspan environment");
@@ -74,19 +79,27 @@ fn edit(text: &str, bin: &Path, remove: bool) -> Result<Option<String>> {
         }
         for name in ["http_headers", "env_http_headers"] {
             if let Some(headers) = server.get(name)
-                && !headers
-                    .as_table_like()
-                    .is_some_and(|t| t.iter().all(|(k, _)| matches!(k, "X-T3-Thread" | "X-T3-Config-Dir")))
+                && !headers.as_table_like().is_some_and(|t| {
+                    t.iter().all(|(k, v)| {
+                        name == "env_http_headers"
+                            && matches!(
+                                (k, v.as_str()),
+                                ("X-T3-Thread", Some("T3CODE_THREAD_ID")) | ("X-T3-Config-Dir", Some("CODEX_HOME"))
+                            )
+                    })
+                })
             {
                 bail!("custom Inspan HTTP headers, left unchanged");
             }
             server.remove(name);
         }
         server.remove("url");
+        changed = true;
     }
     if let Some(existing) = server.get("command") {
         let path = Path::new(existing.as_str().context("invalid Inspan command")?);
         match path.file_name().and_then(|n| n.to_str()) {
+            Some("inspan" | "inspan.exe") if stdio && managed => {}
             Some("inspan" | "inspan.exe") if stdio => return Ok(renamed.then(|| doc.to_string())),
             Some("t3cm" | "t3cm.exe") if stdio || !server.contains_key("args") => {
                 server.remove("command");
@@ -97,9 +110,24 @@ fn edit(text: &str, bin: &Path, remove: bool) -> Result<Option<String>> {
     if server.contains_key("args") && !stdio {
         bail!("custom Inspan arguments, left unchanged");
     }
-    server.insert("command", value(command));
-    server.insert("args", value(Array::from_iter(["stdio"])));
-    server.entry("env_vars").or_insert(value(Array::from_iter([
+    if server.get("command").and_then(Item::as_str) != Some(command) {
+        server.insert("command", value(command));
+        changed = true;
+    }
+    if !stdio {
+        server.insert("args", value(Array::from_iter(["stdio"])));
+        changed = true;
+    }
+    let vars =
+        server.entry("env_vars").or_insert(value(Array::new())).as_array_mut().context("invalid Inspan env_vars")?;
+    let forwarded = |v: &toml_edit::Value, name: &str| {
+        v.as_str() == Some(name)
+            || v.as_inline_table().and_then(|t| t.get("name")).and_then(toml_edit::Value::as_str) == Some(name)
+    };
+    if vars.iter().any(|v| forwarded(v, "T3CODE_THREAD_ID")) {
+        bail!("remove T3CODE_THREAD_ID from env_vars so T3 can supply it per thread");
+    }
+    for name in [
         "CODEX_HOME",
         "T3CODE_HOME",
         "INSPAN_CONFIG",
@@ -108,14 +136,25 @@ fn edit(text: &str, bin: &Path, remove: bool) -> Result<Option<String>> {
         "INSPAN_T3_ORIGIN",
         "XDG_CONFIG_HOME",
         "XDG_STATE_HOME",
-    ])));
+        "T3WF_CONFIG",
+        "CLAUDE_CONFIG_DIR",
+        "GEMINI_HOME",
+    ] {
+        if !vars.iter().any(|v| forwarded(v, name)) {
+            vars.push(name);
+            changed = true;
+        }
+    }
     let env = server
         .entry("env")
         .or_insert(value(InlineTable::new()))
         .as_table_like_mut()
         .context("invalid Inspan environment")?;
-    env.insert(REQUIRE_THREAD, value("1"));
-    Ok(Some(doc.to_string()))
+    if !managed {
+        env.insert(REQUIRE_THREAD, value("1"));
+        changed = true;
+    }
+    Ok(changed.then(|| doc.to_string()))
 }
 
 fn stdio_args(entry: &Item) -> bool {

@@ -2381,6 +2381,13 @@ impl Wf {
     }
 
     async fn flush_outbox(&self, only_to: Option<&str>, force: bool) -> Result<Flush> {
+        let path = self.store.path();
+        let _delivery = if path == std::path::Path::new(":memory:") {
+            None
+        } else {
+            let target = path.with_extension("outbox");
+            Some(tokio::task::spawn_blocking(move || crate::steps::lock_beside(&target)).await??)
+        };
         self.store.outbox_drop_to(BOARD)?;
         let mut groups: Vec<(String, Vec<crate::store::OutboxItem>)> = Vec::new();
         for item in self.store.outbox_all()? {

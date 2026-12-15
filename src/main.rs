@@ -1664,6 +1664,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Stdio { state, watcher: with_watcher } => {
             init_logging(None)?;
+            let caller = inspan::mcp::caller_from_header(std::env::var("T3CODE_THREAD_ID").ok().as_deref());
+            if caller.is_none() && std::env::var(inspan::codex_mcp::REQUIRE_THREAD).as_deref() == Ok("1") {
+                server::stdio(None, None).await?;
+                return Ok(ExitCode::SUCCESS);
+            }
             let (app, _) = build(&state)?;
             app.wf.refresh_skills();
             app.wf.set_usage_source(Some(Arc::new(T3Usage::production())));
@@ -1671,8 +1676,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             if with_watcher {
                 watcher::spawn(app.clone());
             }
-            let caller = std::env::var("T3CODE_THREAD_ID").ok().filter(|s| !s.is_empty());
-            server::stdio(app.clone(), caller).await?;
+            server::stdio(Some(app.clone()), caller).await?;
             app.upstreams.shutdown().await;
         }
         Cmd::Auth { state } => {
@@ -1764,7 +1768,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Cmd::Bench { n, tools } => bench::run(n, tools.as_deref()).await?,
         Cmd::CodexMcpRemove => {
             let env = steps::Env::from_env()?;
-            inspan::codex_mcp::update(&inspan::codex_mcp::config_path(&env.codex), &env.bin, true)?;
+            inspan::codex_mcp::update(&inspan::codex_mcp::config_path(&env.codex), env.codex_bin(), true)?;
         }
         Cmd::McpUpdate => return run_mcp_update(),
         Cmd::AntigravityMcp { remove, bin } => return run_antigravity_mcp(remove, bin),

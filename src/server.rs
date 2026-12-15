@@ -475,7 +475,7 @@ pub async fn bind(port: u16) -> std::io::Result<(TcpListener, SocketAddr)> {
     Ok((listener, addr))
 }
 
-pub async fn stdio(app: Arc<App>, caller: Option<String>) -> std::io::Result<()> {
+pub async fn stdio(app: Option<Arc<App>>, caller: Option<String>) -> std::io::Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
@@ -487,8 +487,6 @@ pub async fn stdio(app: Arc<App>, caller: Option<String>) -> std::io::Result<()>
             }
         }
     });
-    let shell_only = std::env::var(crate::codex_mcp::REQUIRE_THREAD).as_deref() == Ok("1")
-        && mcp::caller_from_header(caller.as_deref()).is_none();
     let reported = Reported::from_env();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = lines.next_line().await? {
@@ -504,7 +502,7 @@ pub async fn stdio(app: Arc<App>, caller: Option<String>) -> std::io::Result<()>
         };
         let (app, tx, caller, reported) = (app.clone(), tx.clone(), caller.clone(), reported.clone());
         tokio::spawn(async move {
-            if let Some(r) = mcp::handle_connection(&app, msg, caller.as_deref(), &reported, shell_only).await {
+            if let Some(r) = mcp::handle_connection(app.as_ref(), msg, caller.as_deref(), &reported).await {
                 let _ = tx.send(r);
             }
         });
