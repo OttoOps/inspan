@@ -1060,7 +1060,12 @@ or the top of its list is scrolled out of view, by the list's own scroll or
 the pane's, a live update keeps its groups, and the tickets in each, in their order,
 each ticket under the group and sub-epic it showed under with the same indent
 and idle fold, a ticket that leaves and comes back in its old place, and each
-group open or folded as it was. A group whose card resolves folds only after
+group open or folded as it was. Each row also keeps its height: when an
+update changes a ticket's content, such as a longer title that would wrap
+onto a second line, the row shows the new text in the space it had, its
+title cut short with an ellipsis, so the rows below it stay where they were
+until the hold ends. A row you click into, such as its workers button, takes
+its new height at once and then holds that one. A group whose card resolves folds only after
 you leave the list. New tickets wait behind "Show N new" beside the group-by
 buttons in the title bar. The pane shortens its title to make room. If the
 button still won't fit, it appears below the list so the group-by buttons
@@ -1077,7 +1082,9 @@ pane, its header buttons included, for a second after they leave, for a few
 seconds after a touch or a scroll, or while the top of its list is scrolled
 out of view, a live update keeps its groups, and the pull requests in each, in
 their order, and each group open or folded as it was. A row's pill, decision
-link and age still update in place. A new pull request waits behind a "Show N
+link and age still update in place, and each row keeps its height as in
+Issues in progress, so a title that would now wrap waits for the hold to end
+before it pushes the rows below down. A new pull request waits behind a "Show N
 new" button, and selecting it shows the new pull requests, opens the group of
 the first, and moves focus to it. As in Issues in progress, the button
 appears in the title bar if it fits and below the list if it doesn't.

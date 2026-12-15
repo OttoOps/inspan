@@ -101,6 +101,8 @@
 .ix-pane > .ix-new { align-self: flex-start; }
 .ix-pane:not([data-short]):has(> .ix-list:last-child)::after { content: ""; flex: 0 0 26px; }
 .ix-row:last-child { border-bottom: 0; }
+.ix-row[data-pinned] { overflow: clip; }
+.ix-row[data-pinned] .ix-t { -webkit-line-clamp: var(--pin-lines); line-clamp: var(--pin-lines); }
 .ix-row:hover, .ix-row[data-inspected] { background: var(--surface-hover); }
 .ix-row[data-receded] { background: var(--surface-receded); }
 .ix-row[data-receded]:hover, .ix-row[data-receded][data-inspected] { background: var(--surface-hover); }

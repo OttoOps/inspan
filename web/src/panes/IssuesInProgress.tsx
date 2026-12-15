@@ -43,7 +43,7 @@ import {
   type RowDeco,
   type TixBy,
 } from "./issues";
-import { GONE_MS, useLiveEdge } from "./liveEdge";
+import { GONE_MS, pinStyle, useHeldHeights, useLiveEdge, type HeldHeights } from "./liveEdge";
 import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl, shortRef } from "./needs";
@@ -162,6 +162,7 @@ interface RowCtx {
   flipWorkers: (key: string) => void;
   external: ReadonlySet<string>;
   arrive: (key: string) => boolean;
+  pin: HeldHeights["pin"];
 }
 
 const TICKET_PR = ".ix-1 > a.ix-pr";
@@ -344,6 +345,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const tlink = safeUrl(t.link);
   const note = d?.run ?? noteOf(t);
   const first = cards[0];
+  const pinned = ctx.pin(r.key);
   return (
     <div
       role="listitem"
@@ -359,6 +361,8 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
       data-step={route ? "" : undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
       data-arrive={ctx.arrive(r.key) ? "" : undefined}
+      data-pinned={pinned ? "" : undefined}
+      style={pinStyle(pinned)}
       aria-label={`${label}, ${d?.inherit ? `epic watcher, ${d.inherit[1].toLowerCase()}` : word}`}
       hidden={hidden}
       onClick={click}
@@ -688,6 +692,7 @@ export function IssuesInProgress() {
     still = true;
   } else gone.current.clear();
   if (!still) shownL.current = L;
+  const pins = useHeldHeights(still, edge.el, ".ix-row", ".ix-t");
   if (L) {
     const shown = seenOf(L);
     prior.current = [...shown, ...[...stands.values()].flat()];
@@ -864,7 +869,7 @@ export function IssuesInProgress() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at };
+  const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at, pin: pins.pin };
   const unmatched = !!view?.filter.on;
 
   const news = held.length ? (
@@ -911,7 +916,18 @@ export function IssuesInProgress() {
         </p>
       ) : null}
       {L.groups.length || ghosts.length ? (
-        <div ref={edge.ref} className="ix-list" role="list" aria-label="Issues in progress" {...menuOn} {...edge.props}>
+        <div
+          ref={edge.ref}
+          className="ix-list"
+          role="list"
+          aria-label="Issues in progress"
+          {...menuOn}
+          {...edge.props}
+          onClickCapture={(e) => {
+            pins.free(e);
+            menuOn.onClickCapture(e);
+          }}
+        >
           {L.groups.map((g) => (
             <Group
               key={g.id}
