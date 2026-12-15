@@ -49,8 +49,8 @@ bash install.sh   # latest release: binary, user service, MCP entries, workflow 
 inspan status     # t3.connected should be true
 ```
 
-The installer registers `inspan` over HTTP for Claude Code and adds an `inspan stdio`
-entry to every T3 Code Antigravity profile's `config/mcp_config.json`. A
+The installer registers `inspan` over HTTP for Claude Code and over stdio for Codex.
+It also adds an `inspan stdio` entry to every T3 Code Antigravity profile's `config/mcp_config.json`. A
 non-empty `mcpServers` object in that file stops T3 Code from using Antigravity
 as its system text-generation model. Antigravity agent threads continue to work;
 see [Antigravity registration](https://ottoops.com/inspan/getting-started.html#antigravity).
@@ -120,7 +120,7 @@ path, so Inspan installs all seven together in one folder:
 
 - Every skill needs `inspan-workflow`, which documents the `wf.*` link protocol
   and slot lookups, and a running `inspan` service (via `mcp__inspan__execute`
-  in Claude Code, or `inspan exec -` in Codex and other shell-only agents).
+  when listed, or `inspan exec -` on older T3 builds and in shell-only agents).
 - `inspan-overseer` launches `inspan-ticket` threads.
 - `inspan-ticket` launches `inspan-worker` threads, reads `inspan-worker`'s
   procedure, and invokes `inspan-merger` when a repository configures the

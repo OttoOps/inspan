@@ -857,6 +857,8 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         std::fs::write(f, "legacy").unwrap();
     }
 
+    let codex = scratch.path().join(".codex/config.toml");
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
     let p1 = agy_profile(scratch.path(), "prof1111");
     let p2 = agy_profile(scratch.path(), "prof2222");
     std::fs::write(&p1, "").unwrap();
@@ -892,6 +894,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
         sums.to_str().unwrap(),
     ]);
     assert!(out.status.success(), "{}", text(&out));
+    assert_codex_stdio(&codex, &bin_dir.join("inspan"));
     let shown = text(&out);
     assert_eq!(shown.matches("system text-generation model").count(), 1, "{shown}");
     assert!(std::fs::symlink_metadata(bin_dir.join("inspan")).unwrap().is_file());
@@ -935,6 +938,7 @@ fn install_sh_registers_and_uninstalls_antigravity_in_scratch_home() {
     let un = run_install(&["--uninstall", "--files-only"]);
     assert!(un.status.success(), "{}", text(&un));
     assert!(!bin_dir.join("inspan").exists() && std::fs::symlink_metadata(bin_dir.join("t3cm")).is_err());
+    assert!(!std::fs::read_to_string(&codex).unwrap().contains("inspan"));
     let v1_after: Value = serde_json::from_str(&std::fs::read_to_string(&p1).unwrap()).unwrap();
     assert_eq!(v1_after, json!({"mcpServers": {}}));
     let v2_after: Value = serde_json::from_str(&std::fs::read_to_string(&p2).unwrap()).unwrap();
@@ -1192,6 +1196,19 @@ fn antigravity_moves_a_t3cm_entry_to_inspan_and_runs_the_inspan_beside_it() {
     assert!(!steps::check(&env, &Bundle::embedded()).unwrap().needs_update());
 }
 
+fn assert_codex_stdio(cfg: &Path, bin: &Path) {
+    let doc = std::fs::read_to_string(cfg).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+    let servers = &doc["mcp_servers"];
+    assert!(servers.get("t3cm").is_none());
+    let entry = &servers["inspan"];
+    assert_eq!(entry["command"].as_str(), bin.to_str());
+    assert_eq!(entry["args"][0].as_str(), Some("stdio"));
+    assert_eq!(entry["env"]["INSPAN_REQUIRE_T3_THREAD"].as_str(), Some("1"));
+    for k in ["url", "http_headers", "env_http_headers"] {
+        assert!(entry.get(k).is_none());
+    }
+}
+
 #[test]
 fn codex_config_t3cm_table_is_renamed_to_inspan() {
     let home = tempfile::tempdir().unwrap();
@@ -1203,24 +1220,18 @@ fn codex_config_t3cm_table_is_renamed_to_inspan() {
 
     let before = steps::check(&env, &Bundle::embedded()).unwrap();
     assert!(before.missing.iter().any(|m| m.id == steps::CODEX_STEP && m.fix == "inspan skills update"));
-    assert!(steps::describe_steps(&before).contains("still names the MCP server t3cm"));
+    assert!(steps::describe_steps(&before).contains("Codex needs inspan stdio"));
     let applied = steps::apply(&env, &Bundle::embedded()).unwrap();
     assert_eq!(applied.codex, vec![cfg.clone()], "{:?}", applied.notes);
-    assert!(steps::describe_applied(&applied).contains("renamed Codex's t3cm MCP server to inspan"));
-    assert_eq!(
-        std::fs::read_to_string(&cfg).unwrap(),
-        "model = \"x\"\n\n[mcp_servers.inspan]\nurl = \"http://127.0.0.1:47731/mcp\"\n"
-    );
+    assert!(steps::describe_applied(&applied).contains("registered inspan stdio for Codex"));
+    assert_codex_stdio(&cfg, &env.bin);
+    assert!(std::fs::read_to_string(&cfg).unwrap().starts_with("model = \"x\""));
     assert!(!steps::check(&env, &Bundle::embedded()).unwrap().missing.iter().any(|m| m.id == steps::CODEX_STEP));
 
     std::fs::write(&cfg, "[mcp_servers]\nt3cm = { url = \"a\" }\n").unwrap();
     let st = steps::check(&env, &Bundle::embedded()).unwrap();
     assert!(!st.missing.iter().any(|m| m.id == steps::CODEX_STEP));
-    assert!(
-        steps::describe_steps(&st).contains("rename it to mcp_servers.inspan by hand"),
-        "{}",
-        steps::describe_steps(&st)
-    );
+    assert!(steps::describe_steps(&st).contains("custom Inspan HTTP configuration"), "{}", steps::describe_steps(&st));
 }
 
 #[cfg(unix)]
@@ -1247,10 +1258,7 @@ fn update_entries_replaces_t3cm_in_claude_antigravity_and_codex() {
     };
     assert_eq!(names(&home.path().join(".claude.json")), ["inspan"]);
     assert_eq!(names(&agy), ["inspan"]);
-    assert_eq!(
-        std::fs::read_to_string(env.codex.join("config.toml")).unwrap(),
-        "[mcp_servers.inspan]\ncommand = \"t3cm\"\n"
-    );
+    assert_codex_stdio(&env.codex.join("config.toml"), &env.bin);
     let again = steps::update_entries(&env).unwrap();
     assert!(again.lines.is_empty() && again.warnings.is_empty(), "{again:?}");
 }
@@ -1431,4 +1439,52 @@ exit 0
         assert_eq!(std::fs::read_to_string(legacy.bin().join("t3cm")).unwrap(), LEGACY_BIN);
         assert!(!legacy.bin().join("inspan").exists());
     }
+}
+
+#[test]
+fn codex_update_converts_local_http_once_and_preserves_settings() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env { codex: home.path().join("custom home"), ..Env::under(home.path(), None) };
+    std::fs::create_dir_all(&env.codex).unwrap();
+    let cfg = env.codex.join("config.toml");
+    let unrelated =
+        "# keep\ndeveloper_instructions = '''\n[mcp_servers.t3cm]\n'''\n[mcp_servers.other]\ncommand = 'other'\n";
+    std::fs::write(&cfg, format!("{unrelated}\n[mcp_servers.'inspan'] # mine\nurl = 'http://127.0.0.1:47731/mcp'\nenabled = false\ntool_timeout_sec = 300\n[mcp_servers.inspan.env_http_headers]\nX-T3-Thread = 'T3CODE_THREAD_ID'\n")).unwrap();
+    let first = steps::update_entries(&env).unwrap();
+    assert_eq!(first.lines.len(), 1, "{first:?}");
+    assert_codex_stdio(&cfg, &env.bin);
+    let after = std::fs::read_to_string(&cfg).unwrap();
+    assert!(after.starts_with(unrelated), "{after}");
+    assert!(after.contains("# mine"));
+    assert!(after.contains("enabled = false"));
+    assert!(after.contains("tool_timeout_sec = 300"));
+    assert!(steps::update_entries(&env).unwrap().lines.is_empty());
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), after);
+}
+
+#[test]
+fn codex_keeps_custom_entries_and_invalid_files() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::under(home.path(), None);
+    assert!(steps::update_entries(&env).unwrap().lines.is_empty());
+    assert!(!env.codex.exists());
+    std::fs::create_dir(&env.codex).unwrap();
+    let cfg = env.codex.join("config.toml");
+    for body in [
+        "command = 'wrapper'",
+        "url = 'https://example.org/mcp'",
+        "bad = [",
+        "url = 'http://localhost:47731/mcp'\nhttp_headers = { custom = 'keep' }",
+    ] {
+        let text = format!("[mcp_servers.inspan]\n{body}\n");
+        std::fs::write(&cfg, &text).unwrap();
+        let done = steps::update_entries(&env).unwrap();
+        assert_eq!(done.warnings.len(), 1, "{done:?}");
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), text);
+    }
+    let custom = "[mcp_servers.inspan]\ncommand = 'inspan'\nargs = ['stdio']\n";
+    std::fs::write(&cfg, custom).unwrap();
+    assert!(steps::update_entries(&env).unwrap().lines.is_empty());
+    assert!(!inspan::codex_mcp::update(&cfg, &env.bin, true).unwrap());
+    assert_eq!(std::fs::read_to_string(&cfg).unwrap(), custom);
 }

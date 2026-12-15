@@ -36,8 +36,7 @@ usage: $0 [--version vX.Y.Z] [--target TRIPLE] [--files-only] [--workflow | --no
 Installs inspan to ~/.local/bin, with a t3cm link to it for one release, and
 its user service (a systemd user unit on Linux, a launchd agent on macOS),
 replacing the t3-codemode service an older release installed. Then it
-registers the MCP server with Claude
-Code and any T3 Antigravity profiles. By default it downloads the latest release from $REPO and checks
+registers the MCP server with Claude Code, Codex and any T3 Antigravity profiles. By default it downloads the latest release from $REPO and checks
 it against the release's SHA256SUMS, and with gh signed in, its build
 provenance too. Then it asks whether to use the Inspan workflow, and on yes runs
 inspan skills install, which writes the release's workflow skills and applies
@@ -939,6 +938,9 @@ uninstall_all() {
       ;;
   esac
   unwire_github_app
+  if [ -x "$BIN_DIR/$BIN" ] && "$BIN_DIR/$BIN" codex-mcp-remove --help >/dev/null 2>&1; then
+    "$BIN_DIR/$BIN" codex-mcp-remove || die "Codex MCP cleanup failed. Fix the config and retry --uninstall."
+  fi
   local agy_rc=0
   unregister_antigravity_mcp || agy_rc=$?
   if [ "$agy_rc" -eq 0 ]; then

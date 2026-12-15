@@ -49,7 +49,7 @@ thread at every turn end, so a settled thread is not a finished one: only a
 `inspan` is the single engine for the T3 workflow. Reach it in this order:
 
 1. **`mcp__inspan__execute` is listed:** call it with an async arrow function.
-2. **It is not listed** (Codex, any other non-Claude agent, or a session
+2. **It is not listed** (including Codex on older T3 builds or a session
    that started before inspan connected): pipe the same async arrow function
    to `inspan exec -`, using `~/.local/bin/inspan` when `inspan` is not on `PATH`.
    It talks to the same service, uses the same store, and reads this

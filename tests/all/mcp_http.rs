@@ -657,6 +657,15 @@ async fn the_deny_list_is_enforced_host_side() {
 
 #[test]
 fn stdio_mode_speaks_mcp() {
+    check_stdio(true);
+}
+
+#[test]
+fn codex_without_a_thread_falls_back_to_the_shell() {
+    check_stdio(false);
+}
+
+fn check_stdio(has_thread: bool) {
     let home = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_inspan"))
         .args(["stdio", "--state-dir"])
@@ -664,7 +673,8 @@ fn stdio_mode_speaks_mcp() {
         .env("T3CODE_HOME", home.path())
         .env("INSPAN_T3_BIN", "/bin/false")
         .env("INSPAN_CONFIG", home.path().join("none.json"))
-        .env("T3CODE_THREAD_ID", "mcp:stdio")
+        .env("INSPAN_REQUIRE_T3_THREAD", "1")
+        .env("T3CODE_THREAD_ID", if has_thread { "mcp:stdio" } else { "" })
         .env("RUST_LOG", "off")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -683,10 +693,15 @@ fn stdio_mode_speaks_mcp() {
         ask(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
     let list = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 2);
+    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), if has_thread { 2 } else { 0 });
     let r = ask(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "execute",
         "arguments": {"code": "async () => (await wf.init({ role: 'overseer' })).thread"}}}));
-    assert_eq!(r["result"]["content"][0]["text"], r#"{"result":"mcp:stdio"}"#);
+    if has_thread {
+        assert_eq!(r["result"]["content"][0]["text"], r#"{"result":"mcp:stdio"}"#);
+    } else {
+        assert!(init["result"]["instructions"].as_str().unwrap().contains("inspan exec -"));
+        assert!(r["error"]["message"].as_str().unwrap().contains("inspan exec -"));
+    }
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }

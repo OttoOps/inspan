@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs inspan on Windows: the binary, a t3cm.exe copy of it for one release, a per-user logon task that runs it, and the Claude Code and Antigravity MCP entries. It replaces the t3-codemode task an older release registered.
+Installs inspan on Windows: the binary, a t3cm.exe copy of it for one release, a per-user logon task that runs it, and the Claude Code, Codex and Antigravity MCP entries. It replaces the t3-codemode task an older release registered.
 
 .DESCRIPTION
 By default it downloads the latest release from OttoOps/inspan, checks it against the
@@ -717,6 +717,12 @@ function Uninstall-Inspan {
         }
     }
     Disconnect-GithubApp
+    if ((Test-Path -LiteralPath $Exe -PathType Leaf) -and (Invoke-Native $Exe @('codex-mcp-remove', '--help')) -eq 0) {
+        & $Exe codex-mcp-remove | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Fail 'Codex MCP cleanup failed. Fix the config and retry -Uninstall.'
+        }
+    }
     $agyOk = Unregister-AntigravityMcp
     if ($agyOk) {
         foreach ($dir in @($InstallDir, $ShimDir)) {

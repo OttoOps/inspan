@@ -539,16 +539,13 @@ pub fn update_entries(env: &Env) -> Result<Updated> {
                 .push(format!("could not update Antigravity MCP config at {} ({e:#}); left as is", t.path.display())),
         }
     }
-    if let Some(t) = crate::codex_mcp::inspect(&env.codex) {
+    if let Some(t) = crate::codex_mcp::inspect(&env.codex, &env.bin) {
         match t.status {
-            CodexState::Stale => match crate::codex_mcp::rename(&t.path) {
-                Ok(true) => out.lines.push(format!(
-                    "Renamed Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {}.",
-                    t.path.display()
-                )),
+            CodexState::Stale => match crate::codex_mcp::update(&t.path, &env.bin, false) {
+                Ok(true) => out.lines.push(format!("Registered inspan stdio for Codex in {}.", t.path.display())),
                 Ok(false) => {}
                 Err(e) => out.warnings.push(format!(
-                    "could not rename Codex's {LEGACY_MCP_NAME} MCP server in {} ({e:#}); left as is",
+                    "could not register inspan stdio for Codex in {} ({e:#}); left as is",
                     t.path.display()
                 )),
             },
@@ -1140,7 +1137,7 @@ fn merge_eager_flags(entry: &mut Map<String, Value>) -> Result<()> {
 
 static AGY_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-fn read_optional_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_optional_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     match std::fs::read(path) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -1371,6 +1368,7 @@ fn antigravity_state(targets: &[AntigravityTarget]) -> AutoState {
 fn codex_state(target: Option<&CodexTarget>) -> AutoState {
     match target.map(|t| t.status) {
         Some(CodexState::Stale) => AutoState::Missing,
+        Some(CodexState::Current) => AutoState::Done,
         _ => AutoState::NotApplicable,
     }
 }
@@ -1509,7 +1507,7 @@ pub fn check(env: &Env, bundle: &Bundle) -> Result<Steps> {
     let reg = registration(env);
     let retire = inspect_retire(env);
     let agy = antigravity_targets(env);
-    let codex = crate::codex_mcp::inspect(&env.codex);
+    let codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
     let seen = Seen { rule: &rule, reg: &reg, retire: &retire, agy: &agy, codex: codex.as_ref() };
     let config = load_config(&env.user_config());
     let (state, problem, written_by, recorded) = match &config {
@@ -1632,20 +1630,18 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
             }
         }
     }
-    let mut codex_renamed = Vec::new();
-    let mut codex = crate::codex_mcp::inspect(&env.codex);
+    let mut codex_registered = Vec::new();
+    let mut codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
     if steps.iter().any(|s| s.id == CODEX_STEP)
         && let Some(t) = codex.as_ref().filter(|t| t.status == CodexState::Stale)
     {
-        match crate::codex_mcp::rename(&t.path) {
-            Ok(true) => codex_renamed.push(t.path.clone()),
+        match crate::codex_mcp::update(&t.path, &env.bin, false) {
+            Ok(true) => codex_registered.push(t.path.clone()),
             Ok(false) => {}
-            Err(e) => notes.push(format!(
-                "could not rename Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {} ({e:#}); left as is",
-                t.path.display()
-            )),
+            Err(e) => notes
+                .push(format!("could not register inspan stdio for Codex in {} ({e:#}); left as is", t.path.display())),
         }
-        codex = crate::codex_mcp::inspect(&env.codex);
+        codex = crate::codex_mcp::inspect(&env.codex, &env.bin);
     }
     let mut newly = Vec::new();
     let user = env.user_config();
@@ -1693,7 +1689,7 @@ pub fn apply(env: &Env, bundle: &Bundle) -> Result<Applied> {
         removed,
         nudged: Vec::new(),
         antigravity,
-        codex: codex_renamed,
+        codex: codex_registered,
         notes,
         newly_recorded: newly,
         steps: check(env, bundle)?,
@@ -1780,10 +1776,7 @@ pub fn describe_steps(s: &Steps) -> String {
             }
         }
         if let Some(t) = s.codex.as_ref().filter(|t| t.status == CodexState::Stale) {
-            out.push_str(&format!(
-                "setup step {CODEX_STEP}: Codex's config {} still names the MCP server {LEGACY_MCP_NAME}\n",
-                t.path.display()
-            ));
+            out.push_str(&format!("setup step {CODEX_STEP}: Codex needs inspan stdio in {}\n", t.path.display()));
         }
         out.push_str("fix: inspan skills update\n");
     }
@@ -1838,7 +1831,7 @@ pub fn describe_applied(a: &Applied) -> String {
         out.push_str(&format!("note: {ANTIGRAVITY_CAVEAT}\n"));
     }
     for p in &a.codex {
-        out.push_str(&format!("renamed Codex's {LEGACY_MCP_NAME} MCP server to {MCP_NAME} in {}\n", p.display()));
+        out.push_str(&format!("registered inspan stdio for Codex in {}\n", p.display()));
     }
     for n in &a.notes {
         out.push_str(&format!("warning: {n}\n"));

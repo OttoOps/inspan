@@ -217,6 +217,8 @@ enum Cmd {
     /// Bring the inspan MCP entries in Claude Code, Antigravity and Codex up to date, replacing the old t3cm ones
     #[command(hide = true)]
     McpUpdate,
+    #[command(hide = true)]
+    CodexMcpRemove,
     /// Register or remove inspan stdio in T3 Antigravity profiles' mcp_config.json
     #[command(hide = true)]
     AntigravityMcp {
@@ -1760,6 +1762,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Migrate { repo } => return run_migrate(repo),
         Cmd::Bench { n, tools } => bench::run(n, tools.as_deref()).await?,
+        Cmd::CodexMcpRemove => {
+            let env = steps::Env::from_env()?;
+            inspan::codex_mcp::update(&inspan::codex_mcp::config_path(&env.codex), &env.bin, true)?;
+        }
         Cmd::McpUpdate => return run_mcp_update(),
         Cmd::AntigravityMcp { remove, bin } => return run_antigravity_mcp(remove, bin),
     }

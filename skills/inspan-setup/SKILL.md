@@ -183,7 +183,7 @@ serves the board. Act on the `inspan` field from step 1:
 
 - **`running` and `connected`**: nothing to do. When this Claude Code session
   lists no `mcp__inspan__execute`, say new sessions pick it up (and this
-  session, like Codex, reaches it through `inspan exec -`).
+  session, like Codex on older T3 builds, reaches it through `inspan exec -`).
 - **`binary` but not `running`**: show the user `inspan.error`. A bad
   `INSPAN_PORT` needs that variable fixed, and "did not answer like inspan" means
   another service holds the port. Otherwise, give the start command from
