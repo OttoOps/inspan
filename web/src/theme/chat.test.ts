@@ -23,4 +23,11 @@ describe("boardTrim", () => {
     expect(boardTrim("\u0085 warmer \u3000")).toBe("warmer");
     expect(boardTrim("\uFEFFwarmer")).toBe("\uFEFFwarmer");
   });
+
+  it("trims in linear time, whatever whitespace sits inside", () => {
+    const text = `a${" ".repeat(200_000)}b `;
+    const began = performance.now();
+    expect(boardTrim(text)).toBe(text.slice(0, -1));
+    expect(performance.now() - began).toBeLessThan(200);
+  });
 });
