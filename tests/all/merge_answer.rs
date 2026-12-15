@@ -1032,6 +1032,87 @@ async fn a_hold_on_a_ticket_merge_gate_supersedes_an_interrupted_answer() {
 }
 
 #[tokio::test]
+async fn a_delivery_gate_mentioning_the_pr_cannot_cancel_a_merge() {
+    let h = setup(merge_only());
+    let card = answered_board(&h).await;
+    interrupt_answer(&h, &card, "merge").await;
+    let body = "**ACTION NEEDED:** reply fix, here: https://github.com/acme/widgets/pull/7";
+    h.wf(TICKET, "send", json!({"kind":"gate","gate":"delivery:deploy","body":body})).await;
+    let gate = h.app.wf.cards().unwrap();
+    assert_eq!(gate[0].pr.as_ref().unwrap().number, 7);
+    h.app.wf.answer(&gate[0].id, "fix").await.unwrap();
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(merge_methods(&h), ["SQUASH"]);
+}
+
+#[tokio::test]
+async fn adopting_a_wait_moves_the_fix_decision_with_the_worker() {
+    for report_first in [false, true] {
+        let h = setup(merge_only());
+        let card = answered_board(&h).await;
+        let pending = json!({"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":null});
+        h.github.set_checks(REPO, 7, json!([pending]));
+        assert_eq!(h.app.wf.answer(&card, "merge").await.unwrap()["merge"]["status"], "waiting");
+        h.github.set_checks(REPO, 7, json!([check_run("test", "FAILURE")]));
+        if report_first {
+            h.app.wf.reconcile().await.unwrap();
+            assert_eq!(cards(&h)[0]["ticket"], TICKET);
+        }
+        let heir = "mcp:ticket2";
+        h.wf(heir, "join", json!({"parent": BOARD, "label": "widgets#42", "role": "ticket"})).await;
+        h.wf(heir, "adopt", json!({"from": TICKET})).await;
+        h.app.wf.reconcile().await.unwrap();
+        let wait = h.app.store.merge_wait_get(REPO, 7).unwrap().unwrap();
+        assert_eq!(wait.thread.as_deref(), Some(heir));
+        let held = cards(&h);
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert_eq!(held[0]["ticket"], heir);
+        assert_eq!(held[0]["options"], json!(["fix"]));
+        h.app.wf.answer(held[0]["id"].as_str().unwrap(), "fix").await.unwrap();
+        h.github.set_checks(REPO, 7, json!([check_run("test", "SUCCESS")]));
+        h.app.wf.reconcile().await.unwrap();
+        assert!(mutations(&h).is_empty());
+        assert!(h.app.store.merge_waits().unwrap().is_empty());
+        assert!(to(&h, heir).iter().any(|m| m.contains("The user says \"fix\"")));
+    }
+}
+
+#[tokio::test]
+async fn a_standalone_merge_in_flight_excludes_a_second_board_decision() {
+    let h = setup(merge_only());
+    let card = answered_board(&h).await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("mergePullRequest").call(1).gate(&gate));
+    let peer = h.peer();
+    let direct =
+        peer.wf.dispatch("merge", Some(TICKET), json!({"repo": REPO, "pr": 7, "head": HEAD, "method": "merge"}));
+    tokio::pin!(direct);
+    tokio::select! {
+        result = &mut direct => panic!("standalone merge returned early: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    let err = h.app.wf.answer(&card, "merge").await.unwrap_err();
+    assert!(err.to_string().contains("already running"));
+    assert_eq!(cards(&h)[0]["id"], card);
+    gate.release();
+    assert_eq!(direct.await.unwrap()["status"], "merged");
+    assert_eq!(merge_methods(&h), ["MERGE"]);
+}
+
+#[tokio::test]
+async fn recovery_refuses_a_draft_even_if_it_is_queued() {
+    let h = setup(merge_only());
+    let card = answered_board(&h).await;
+    interrupt_answer(&h, &card, "merge").await;
+    h.github.set_queue(REPO, 7, true, true);
+    h.github.set_status(REPO, 7, "CLEAN", true);
+    h.app.wf.reconcile().await.unwrap();
+    assert!(to(&h, TICKET).iter().any(|m| m.contains("is a draft")));
+    assert!(h.app.store.merge_waits().unwrap().is_empty());
+    assert!(mutations(&h).is_empty());
+}
+
+#[tokio::test]
 async fn a_recovered_refusal_quotes_the_new_answer_to_the_adopting_ticket() {
     let h = setup(merge_and_deploy());
     let card = answered_board(&h).await;
@@ -1056,24 +1137,28 @@ async fn a_recovered_refusal_quotes_the_new_answer_to_the_adopting_ticket() {
 
 #[tokio::test]
 async fn a_legacy_wait_without_an_approval_binding_cannot_outlive_the_refusal() {
-    let mut h = setup(merge_only());
-    let card = answered_board(&h).await;
-    h.github.set_status(REPO, 7, "BLOCKED", false);
-    h.app.wf.answer(&card, "merge").await.unwrap();
-    let key = "merge_answer:acme/widgets#7";
-    let mut rec: Value = serde_json::from_str(&h.app.store.meta_get(key).unwrap().unwrap()).unwrap();
-    for field in ["approval", "pullRequestId"] {
-        rec.as_object_mut().unwrap().remove(field);
+    for (head, ticket) in [(HEAD, TICKET), (MOVED, TICKET), (HEAD, "mcp:old")] {
+        let mut h = setup(merge_only());
+        let card = answered_board(&h).await;
+        h.github.set_status(REPO, 7, "BLOCKED", false);
+        h.app.wf.answer(&card, "merge").await.unwrap();
+        let key = "merge_answer:acme/widgets#7";
+        let mut rec: Value = serde_json::from_str(&h.app.store.meta_get(key).unwrap().unwrap()).unwrap();
+        for field in ["approval", "pullRequestId"] {
+            rec.as_object_mut().unwrap().remove(field);
+        }
+        rec["head"] = json!(head);
+        rec["ticket"] = json!(ticket);
+        h.app.store.meta_set(key, &rec.to_string()).unwrap();
+        h.reopen();
+        h.github.set_status(REPO, 7, "CLEAN", false);
+        for _ in 0..2 {
+            h.app.wf.reconcile().await.unwrap();
+        }
+        assert!(mutations(&h).is_empty());
+        assert!(h.app.store.merge_waits().unwrap().is_empty());
+        assert!(to(&h, TICKET).iter().any(|m| m.contains("fresh approval")));
     }
-    h.app.store.meta_set(key, &rec.to_string()).unwrap();
-    h.reopen();
-    h.github.set_status(REPO, 7, "CLEAN", false);
-    for _ in 0..2 {
-        h.app.wf.reconcile().await.unwrap();
-    }
-    assert!(mutations(&h).is_empty());
-    assert!(h.app.store.merge_waits().unwrap().is_empty());
-    assert!(to(&h, TICKET).iter().any(|m| m.contains("fresh approval")));
 }
 
 #[tokio::test]
@@ -1111,6 +1196,10 @@ async fn a_forwarded_hold_keeps_the_merge_claim_until_the_card_is_closed() {
         _ = gate.arrived() => {}
     }
     assert!(h.peer().wf.answer(&card, "merge").await.is_err());
+    h.github.finish(REPO, 7, "MERGED", Some(&at(5)), Some(MOVED));
+    h.peer().wf.reconcile().await.unwrap();
+    assert_eq!(cards(&h)[0]["id"], card);
+    assert!(to(&h, WORKER).is_empty());
     gate.release();
     hold.await.unwrap();
     assert!(mutations(&h).is_empty());
@@ -1132,6 +1221,26 @@ async fn an_enqueue_timeout_during_recovery_does_not_authorize_another_enqueue()
     }
     assert_eq!(mutations(&h), ["enqueuePullRequest"]);
     assert!(!cards(&h).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unknown_read_at_another_head_stops_the_approved_attempt() {
+    let h = setup(merge_and_deploy());
+    let card = answered_board(&h).await;
+    h.github.update_pr(REPO, 7, json!({"headRefOid": MOVED}));
+    h.github.set_unknown_reads(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("read").call(1).gate_after_effect(&gate));
+    let answer = h.app.wf.answer(&card, "merge and deploy");
+    tokio::pin!(answer);
+    tokio::select! {
+        result = &mut answer => panic!("answer returned early: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    h.github.update_pr(REPO, 7, json!({"headRefOid": HEAD}));
+    gate.release();
+    assert_eq!(answer.await.unwrap()["merge"]["status"], "refused");
+    assert!(mutations(&h).is_empty());
 }
 
 #[tokio::test(start_paused = true)]

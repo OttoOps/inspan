@@ -1863,8 +1863,13 @@ impl Store {
     ) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(note), at)? == 0 {
-            bail!("merge card {} was already resolved", rec.card);
+        if tx.execute(
+            "UPDATE waiting SET resolved_at = ?3, note = ?4 WHERE owner = ?1 AND seq = ?2
+             AND resolved_at IS NULL AND json_extract(data, '$.ticket') = ?5",
+            params![crate::board::BOARD, seq, at, note, rec.ticket],
+        )? == 0
+        {
+            bail!("merge card {} was resolved or changed owners", rec.card);
         }
         Self::put_answer(&tx, rec)?;
         if let Some(w) = wait {
@@ -1923,9 +1928,8 @@ impl Store {
         }
         tx.execute(
             "DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2 AND
-             (json_extract(data, '$.approval') = ?3 OR
-              (?3 IS NULL AND json_extract(data, '$.thread') = ?4 AND json_extract(data, '$.head') = ?5))",
-            params![rec.repo, rec.pr as i64, rec.approval, rec.ticket, rec.head],
+             (?3 IS NULL OR json_extract(data, '$.approval') = ?3)",
+            params![rec.repo, rec.pr as i64, rec.approval],
         )?;
         let ticket = tx
             .query_row(
@@ -2714,6 +2718,54 @@ impl Store {
         Ok(Some(handle))
     }
 
+    pub(crate) fn adopt_links(
+        &self,
+        children: Vec<Link>,
+        cards: &[crate::board::Card],
+        answers: &[Answered],
+        ticket: &str,
+        heir: Option<&Link>,
+    ) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let label = heir.map(|t| t.label.as_str());
+        for card in cards {
+            let link = match &card.worker {
+                Some(w) => w.link.as_deref(),
+                None => heir.and_then(|t| t.link.as_deref()),
+            };
+            Self::retarget_card(&tx, crate::board::BOARD, card.seq, label.or(card.label.as_deref()), link, ticket)?;
+        }
+        for rec in answers {
+            if tx.execute(
+                "UPDATE meta SET value = json_set(value, '$.ticket', ?2)
+                 WHERE key = ?1 AND json_extract(value, '$.approval') IS ?3 AND json_extract(value, '$.worker') = ?4",
+                params![rec.key(), ticket, rec.approval, rec.worker],
+            )? == 0
+            {
+                bail!("the merge answer changed during adoption; try again");
+            }
+            tx.execute(
+                "UPDATE merge_waits SET data = json_set(data, '$.thread', ?3, '$.label', ?4)
+                 WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.approval') = ?5",
+                params![rec.repo, rec.pr as i64, ticket, label, rec.approval],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO pr_events (repo, pr, event, ticket, at)
+                 SELECT repo, pr, event, ?3, at FROM pr_events
+                 WHERE repo = ?1 AND pr = ?2 AND ticket = ?4 AND event = 'checks:' || ?5",
+                params![rec.repo, rec.pr as i64, ticket, rec.ticket, rec.approval],
+            )?;
+        }
+        for mut ln in children {
+            ln.parent = ticket.into();
+            if let Some(saved) = Self::save_link(&tx, &ln)? {
+                self.saved(&ln, saved);
+            }
+        }
+        self.commit(tx)
+    }
+
     pub fn waiting_retarget(
         &self,
         owner: &str,
@@ -2722,16 +2774,25 @@ impl Store {
         link: Option<&str>,
         ticket: &str,
     ) -> Result<()> {
-        self.with(|c| {
-            c.execute(
-                "UPDATE waiting SET from_label = ?3, link = ?4, \
+        self.with(|c| Self::retarget_card(c, owner, seq, from_label, link, ticket))?;
+        Ok(())
+    }
+
+    fn retarget_card(
+        c: &Connection,
+        owner: &str,
+        seq: i64,
+        from_label: Option<&str>,
+        link: Option<&str>,
+        ticket: &str,
+    ) -> rusqlite::Result<usize> {
+        c.execute(
+            "UPDATE waiting SET from_label = ?3, link = ?4, \
                  data = json_set(COALESCE(data, '{}'), '$.ticket', ?5, '$.moves', \
                  COALESCE(json_extract(data, '$.moves'), 0) + (json_extract(data, '$.ticket') IS NOT ?5)) \
                  WHERE owner = ?1 AND seq = ?2 AND resolved_at IS NULL",
-                params![owner, seq, from_label, link, ticket],
-            )
-        })?;
-        Ok(())
+            params![owner, seq, from_label, link, ticket],
+        )
     }
 
     pub fn waiting_resolve_seq(&self, owner: &str, seq: i64, note: Option<&str>, at: &str) -> Result<bool> {

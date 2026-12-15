@@ -176,7 +176,7 @@ impl Wf {
         )))
     }
 
-    pub(crate) async fn view_settled(&self, r: &ChangeRef) -> Result<Viewed> {
+    pub(crate) async fn view_settled(&self, r: &ChangeRef, answer: Option<&Answered>) -> Result<Viewed> {
         let mut viewed = Viewed::NotFound;
         for attempt in 0..UNKNOWN_READS {
             if attempt > 0 {
@@ -184,7 +184,10 @@ impl Wf {
             }
             viewed = self.host.view(r).await?;
             let Viewed::Found(d) = &viewed else { break };
-            if d.change.state != State::Open || d.change.merge_state != "UNKNOWN" {
+            if d.change.state != State::Open
+                || d.change.merge_state != "UNKNOWN"
+                || answer.is_some_and(|a| !a.matches_head(&d.change))
+            {
                 break;
             }
         }
@@ -270,7 +273,7 @@ impl Wf {
 
     async fn merge_once(&self, at: &Attempt<'_>, prior: &Seen) -> Result<Option<Value>> {
         let (out, kind) = (at.out, at.kind);
-        let pr = match self.view_settled(at.r).await? {
+        let pr = match self.view_settled(at.r, at.answer).await? {
             Viewed::Refused(e) => return Ok(Some(out.refused(e))),
             Viewed::NotFound => return Ok(Some(out.refused(format!("{}#{} is not a {kind}", out.repo, out.pr)))),
             Viewed::Found(d) => d.change,
@@ -346,6 +349,17 @@ impl Wf {
             return hold(WaitStatus::Waiting, &|a| out.with("waiting", json!({"mergeState": state, "approval": a})))
                 .await;
         }
+        let _lease = if at.answer.is_none() {
+            let Some(lease) = self.try_claim_merge(&out.repo, out.pr, true)? else {
+                return Ok(Some(out.refused("a merge is already running for this change")));
+            };
+            if self.answered_get(&out.repo, out.pr)?.is_some() {
+                return Ok(Some(out.refused("the board already holds a merge answer for this change")));
+            }
+            Some(lease)
+        } else {
+            None
+        };
         if pr.queue {
             if let Some(rec) = at.answer {
                 self.answered_put(&Answered { enqueuing: true, ..rec.clone() })?;

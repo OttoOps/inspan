@@ -2839,6 +2839,7 @@ type MrKey = (String, String, u64);
 
 #[derive(Default)]
 struct GlState {
+    train_join_error: Option<u16>,
     mrs: BTreeMap<MrKey, Value>,
     calls: Vec<Value>,
     read_errors: BTreeMap<MrKey, String>,
@@ -2997,6 +2998,10 @@ impl FakeGitLab {
         self.st().after.insert(operation.into(), patch);
     }
 
+    pub fn fail_after_train_join(&self, status: u16) {
+        self.st().train_join_error = Some(status);
+    }
+
     pub fn set_trains(&self, host: &str, path: &str, on: bool) {
         let key = (host.to_ascii_lowercase(), path.to_ascii_lowercase());
         let mut st = self.st();
@@ -3114,8 +3119,8 @@ impl crate::gitlab::GitLab for FakeGitLab {
                 if let Some(message) = st.read_errors.get(&key) {
                     return Ok(json!({"errors": [{"message": message}], "data": null}));
                 }
-                let car = st.mrs.get(&key).map_or(Value::Null, |mr| graphql_mr(iid, mr)["mergeTrainCar"].clone());
-                return Ok(json!({"data": {"project": {"mergeRequest": {"mergeTrainCar": car}}}}));
+                let mr = st.mrs.get(&key).map(|mr| graphql_mr(iid, mr));
+                return Ok(json!({"data": {"project": {"mergeRequest": mr}}}));
             }
             if op != "reconcile" {
                 return Ok(json!({"errors": [{"message": "the fake does not support this query"}]}));
@@ -3286,6 +3291,8 @@ impl crate::gitlab::GitLab for FakeGitLab {
             st.merges += 1;
             let merges = st.merges;
             let trains = st.trains.contains(&(host.clone(), project.clone()));
+            let patch = st.after.remove(op);
+            let join_error = st.train_join_error.take();
             let index = st.mrs.iter().filter(|((h, p, _), m)| *h == host && *p == project && active_car(m)).count();
             let Some(mr) = st.mrs.get_mut(&key) else { return missing() };
             if mr["state"] != "opened" || mr["draft"] == true {
@@ -3312,6 +3319,9 @@ impl crate::gitlab::GitLab for FakeGitLab {
                 }
                 if mergeable {
                     join(mr);
+                    if let Some(status) = join_error {
+                        return rest(status, json!({"message": "lost response"}));
+                    }
                     return rest(201, json!({"id": 50 + iid, "merge_request": rest_mr(iid, mr), "status": "fresh"}));
                 }
                 if auto {
@@ -3327,7 +3337,13 @@ impl crate::gitlab::GitLab for FakeGitLab {
             if !mergeable {
                 if auto && mr["detailed_merge_status"] == "ci_still_running" {
                     mr["merge_when_pipeline_succeeds"] = json!(true);
-                    return rest(200, rest_mr(iid, mr));
+                    let response = rest_mr(iid, mr);
+                    if let Some(patch) = patch {
+                        for (k, v) in patch.as_object().into_iter().flatten() {
+                            mr[k] = v.clone();
+                        }
+                    }
+                    return rest(200, response);
                 }
                 return rest(405, json!({"message": "405 Method Not Allowed"}));
             }

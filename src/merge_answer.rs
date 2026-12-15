@@ -50,6 +50,10 @@ impl Answered {
         self.pull_request_id.as_ref().is_some_and(|id| !id.is_empty() && Some(id) == change.id.as_ref())
     }
 
+    pub(crate) fn matches_head(&self, change: &Change) -> bool {
+        self.matches(change) && self.head == change.head
+    }
+
     fn change(&self) -> ChangeRef {
         ChangeRef::of_key(&self.repo, self.pr)
     }
@@ -78,6 +82,11 @@ impl Answered {
     }
 }
 
+pub(crate) enum MergeClaim {
+    Board,
+    Standalone(usize),
+}
+
 pub(crate) struct MergeLease<'a> {
     wf: &'a Wf,
     key: (String, u64),
@@ -89,7 +98,13 @@ impl Drop for MergeLease<'_> {
         if let Some(file) = &self.file {
             let _ = file.unlock();
         }
-        self.wf.merging.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        let mut claims = self.wf.merging.lock().unwrap_or_else(|e| e.into_inner());
+        match claims.get_mut(&self.key) {
+            Some(MergeClaim::Standalone(n)) if *n > 1 => *n -= 1,
+            _ => {
+                claims.remove(&self.key);
+            }
+        }
     }
 }
 
@@ -141,9 +156,20 @@ impl Wf {
     }
 
     pub(crate) fn try_lease_merge(&self, repo: &str, pr: u64) -> Result<Option<MergeLease<'_>>> {
+        self.try_claim_merge(repo, pr, false)
+    }
+
+    pub(crate) fn try_claim_merge(&self, repo: &str, pr: u64, standalone: bool) -> Result<Option<MergeLease<'_>>> {
         let key = (repo.to_string(), pr);
-        if !self.merging.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
-            return Ok(None);
+        {
+            let mut claims = self.merging.lock().unwrap_or_else(|e| e.into_inner());
+            match claims.get_mut(&key) {
+                Some(MergeClaim::Standalone(n)) if standalone => *n += 1,
+                Some(_) => return Ok(None),
+                None => {
+                    claims.insert(key.clone(), if standalone { MergeClaim::Standalone(1) } else { MergeClaim::Board });
+                }
+            }
         }
         let mut lease = MergeLease { wf: self, key, file: None };
         let path = self.store.path();
@@ -151,8 +177,9 @@ impl Wf {
             let dir = path.with_file_name("merge-locks");
             std::fs::create_dir_all(&dir)?;
             let id: String = Sha256::digest(format!("{repo}#{pr}")).iter().map(|b| format!("{b:02x}")).collect();
-            let file = File::options().create(true).truncate(false).write(true).open(dir.join(id))?;
-            match file.try_lock() {
+            let file = File::options().create(true).truncate(false).read(true).write(true).open(dir.join(id))?;
+            let lock = if standalone { file.try_lock_shared() } else { file.try_lock() };
+            match lock {
                 Ok(()) => lease.file = Some(file),
                 Err(TryLockError::WouldBlock) => return Ok(None),
                 Err(TryLockError::Error(e)) => return Err(e.into()),
@@ -228,11 +255,13 @@ impl Wf {
 
     pub(crate) fn merge_job(&self, card: &Card, ticket: &str, text: &str) -> Result<Option<Job<'_>>> {
         let Some(p) = card.pr.as_ref().filter(|_| card.worker.is_none()) else { return Ok(None) };
-        if self.store.link_get(ticket)?.is_none_or(|t| t.closed || t.parent != BOARD) {
+        let Some(link) = self.store.link_get(ticket)?.filter(|t| !t.closed && t.parent == BOARD) else {
             return Ok(None);
-        }
+        };
         let ready = card.kind == "gate" && p.ready;
-        let hold = card.kind == "gate" && matches!(text.to_ascii_lowercase().as_str(), "hold" | "fix");
+        let hold = card.kind == "gate"
+            && link.gate.as_deref() == Some("merge")
+            && matches!(text.to_ascii_lowercase().as_str(), "hold" | "fix");
         if !ready && !hold && card.approval.is_none() {
             return Ok(None);
         }
@@ -250,8 +279,8 @@ impl Wf {
                 && self.worker_of(ticket, &p.repo, p.number)?.is_some_and(|w| w.brief.and_then(|b| b.method).is_some())
             {
                 let lease = lease?;
-                if !self.cards()?.iter().any(|c| c.seq == card.seq) {
-                    anyhow::bail!("merge card {} was already resolved", card.id);
+                if !self.cards()?.iter().any(|c| c.seq == card.seq && c.ticket == card.ticket) {
+                    anyhow::bail!("merge card {} was resolved or changed owners", card.id);
                 }
                 return Ok(Some(Job::Forward(lease)));
             }
@@ -260,6 +289,9 @@ impl Wf {
         let lease = lease?;
         rec.ticket = self.answer_ticket(&rec)?;
         if rec.ticket != ticket {
+            if card.approval.is_some() && card.approval == rec.approval {
+                anyhow::bail!("the merge card changed owners; refresh the board");
+            }
             return Ok(None);
         }
         if ready || hold || !enabled {
