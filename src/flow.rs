@@ -484,6 +484,11 @@ struct ResolvedRepos {
     workspaces: BTreeMap<String, Vec<PathBuf>>,
 }
 
+pub(crate) struct MissingFlowIssue {
+    thread: String,
+    paths: BTreeSet<TargetPath>,
+}
+
 struct TicketReads {
     closed: HashSet<String>,
     missing: HashSet<String>,
@@ -499,14 +504,23 @@ struct LiveChecks {
     serialize: bool,
 }
 
+enum Retry {
+    Pick,
+    Card,
+}
+
 struct LaunchBlock {
     reason: String,
-    retryable: bool,
+    retry: Option<Retry>,
 }
 
 impl LaunchBlock {
     fn held(reason: String) -> Self {
-        Self { reason, retryable: false }
+        Self { reason, retry: None }
+    }
+
+    fn failed(error: anyhow::Error, retry: Retry) -> Self {
+        Self { reason: format!("live file conflict check failed: {error:#}"), retry: Some(retry) }
     }
 }
 
@@ -4419,14 +4433,63 @@ impl Wf {
         }
         if live.serialize {
             return Ok(match self.revalidate_live_file_conflicts(i, &open, live).await {
-                Ok(reason) => reason.map(LaunchBlock::held),
-                Err(e) => Some(LaunchBlock {
-                    reason: format!("live file conflict check failed: {e:#}"),
-                    retryable: true,
-                }),
+                Ok(block) => block,
+                Err(e) => Some(LaunchBlock::failed(e, Retry::Card)),
             });
         }
         Ok(None)
+    }
+
+    fn check_live_ticket_errors(
+        &self,
+        resp: &Value,
+        chunk: &[(String, u64)],
+        running: &HashMap<String, Option<&str>>,
+        missing_at_plan: &HashSet<String>,
+        paths: &mut BTreeMap<String, BTreeSet<TargetPath>>,
+    ) -> Result<HashSet<String>> {
+        let mut absent = HashSet::new();
+        for err in resp["errors"].as_array().into_iter().flatten() {
+            let Some(key) = missing_ticket(resp, err, chunk).filter(|k| running.contains_key(k)) else {
+                bail!("wf.flow: revalidating issue paths failed: {}", errors(resp).unwrap_or_default());
+            };
+            absent.insert(key);
+        }
+        if !resp["data"].is_object() {
+            bail!("wf.flow: revalidating issue paths failed: no data");
+        }
+        let mut previous = self.missing_flow_issues.lock().unwrap_or_else(|e| e.into_inner());
+        previous.retain(|key, old| running.get(key) == Some(&Some(old.thread.as_str())));
+        let mut first = None;
+        for (repo, number) in chunk {
+            let key = node_key(repo, *number);
+            if !absent.contains(&key) {
+                previous.remove(&key);
+                continue;
+            }
+            if missing_at_plan.contains(&key)
+                && let Some(old) = previous.get(&key)
+            {
+                if !old.paths.is_empty() {
+                    paths.insert(key, old.paths.clone());
+                }
+                continue;
+            }
+            if let Some(thread) = running[&key] {
+                previous.insert(
+                    key.clone(),
+                    MissingFlowIssue {
+                        thread: thread.to_string(),
+                        paths: paths.get(&key).cloned().unwrap_or_default(),
+                    },
+                );
+            }
+            first.get_or_insert(key);
+        }
+        if let Some(key) = first {
+            bail!("wf.flow: could not read the body of {key}: {}", errors(resp).unwrap_or_default());
+        }
+        Ok(absent)
     }
 
     async fn revalidate_live_file_conflicts(
@@ -4434,18 +4497,19 @@ impl Wf {
         candidate: &FlowIssue,
         open: &[Ticket],
         live: &mut LiveChecks,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<LaunchBlock>> {
         let LiveChecks { covered, aliases, closed, missing, sc, .. } = live;
         let cand_repo = canonicalize_repo(aliases, &candidate.repo);
         let rkey = cand_repo.to_ascii_lowercase();
         let mut running_nums: Vec<u64> = Vec::new();
-        let mut running_seen: HashSet<u64> = HashSet::new();
+        let mut running_threads = HashMap::new();
         for t in open {
             let Some((tr, tn)) = ticket_repo_canonical(covered, aliases, t) else { continue };
-            if !tr.eq_ignore_ascii_case(&cand_repo) || tn == candidate.number {
+            let same_repo = tr.eq_ignore_ascii_case(&cand_repo);
+            if same_repo && tn == candidate.number {
                 continue;
             }
-            if running_seen.insert(tn) {
+            if running_threads.insert(node_key(&tr, tn), t.thread.as_deref()).is_none() && same_repo {
                 running_nums.push(tn);
             }
         }
@@ -4454,7 +4518,10 @@ impl Wf {
         }
 
         let local = sc.local_repos.get(&rkey);
-        let repo_prs = self.read_repo_open_prs(&cand_repo, true).await?;
+        let repo_prs = match self.read_repo_open_prs(&cand_repo, true).await {
+            Ok(prs) => prs,
+            Err(e) => return Ok(Some(LaunchBlock::failed(e, Retry::Pick))),
+        };
         let live_local = match local {
             Some(prev) => Some(flow_git::refresh_local_repo_worktrees(prev, repo_prs.default_branch.as_deref()).await),
             None => None,
@@ -4466,20 +4533,8 @@ impl Wf {
         for chunk in asks.chunks(50) {
             let (query, vars) = tickets_query(chunk, false);
             let resp = self.github.graphql(&query, vars).await?;
-            if let Some(errs) = resp["errors"].as_array() {
-                let candidate_key = node_key(&cand_repo, candidate.number);
-                let confirmed_missing = |err: &Value| {
-                    missing_ticket(&resp, err, chunk).is_some_and(|key| key != candidate_key && missing.contains(&key))
-                };
-                if !errs.iter().all(confirmed_missing)
-                    && let Some(e) = errors(&resp)
-                {
-                    bail!("wf.flow: revalidating issue paths failed: {e}");
-                }
-            }
-            if !resp["data"].is_object() {
-                bail!("wf.flow: revalidating issue paths failed: no data");
-            }
+            let absent =
+                self.check_live_ticket_errors(&resp, chunk, &running_threads, missing, &mut sc.static_issue_paths)?;
             for (i, (query_repo, number)) in chunk.iter().enumerate() {
                 let t = &resp["data"][format!("t{i}")];
                 let final_repo = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(query_repo);
@@ -4494,7 +4549,10 @@ impl Wf {
                     closed.remove(&tk);
                 }
                 if !issue["body"].is_string() {
-                    continue;
+                    if absent.contains(&tk) || closed.contains(&tk) || sc.static_issue_paths.contains_key(&tk) {
+                        continue;
+                    }
+                    bail!("wf.flow: could not read the body of {query_repo}#{number}: missing issue body");
                 }
                 let parsed = parse_node(final_repo, issue)?;
                 let paths = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
@@ -4514,7 +4572,7 @@ impl Wf {
             }
         }
         if closed.contains(&node_key(&cand_repo, candidate.number)) {
-            return Ok(Some(format!("{} is closed", candidate.label)));
+            return Ok(Some(LaunchBlock::held(format!("{} is closed", candidate.label))));
         }
         running_nums.retain(|tn| !closed.contains(&node_key(&cand_repo, *tn)));
         if running_nums.is_empty() {
@@ -4544,7 +4602,10 @@ impl Wf {
             }
             let tk = node_key(&repo, number);
             let label = sc.known_refs.get(&tk).map_or_else(|| label_of(&repo, number), |(r, _)| r.label.clone());
-            return Ok(Some(format!("conflicts with running ticket {label} on {}", files.join(", "))));
+            return Ok(Some(LaunchBlock::held(format!(
+                "conflicts with running ticket {label} on {}",
+                files.join(", ")
+            ))));
         }
         Ok(None)
     }
@@ -5046,7 +5107,7 @@ impl Wf {
                     continue;
                 }
                 if let Some(block) = Box::pin(self.launch_blocked(i, run.as_deref(), &mut live, &batch)).await? {
-                    if block.retryable {
+                    if block.retry.is_some() {
                         self.flow_event(&format!("{by} deferred {} for retry: {}", i.label, block.reason));
                         v["retryable"] = json!(true);
                     }
@@ -5290,6 +5351,9 @@ impl Wf {
             if recheck {
                 let _g = self.lock.lock().await;
                 check_mode()?;
+                if let Some(LaunchBlock { reason, retry: Some(Retry::Card) }) = &blocked {
+                    bail!("card {} is still open: {reason}", card.id);
+                }
                 let top = self.config();
                 if blocked.is_none()
                     && let (Some(cfg), Some(reads), Some(live)) = (&top.flow, capacity_reads, &live)
@@ -5297,7 +5361,7 @@ impl Wf {
                     let others = self.open_tickets_but(&own)?;
                     let ready = self.flow_build(&top, cfg, reads, others, &live.closed, &live.sc, Build::Read)?;
                     if ready.active >= ready.max_tickets {
-                        blocked = Some("no ticket slot is free".to_string());
+                        blocked = Some(LaunchBlock::held("no ticket slot is free".to_string()));
                     }
                 }
                 resolve()?;
