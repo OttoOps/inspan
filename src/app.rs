@@ -137,6 +137,7 @@ pub struct App {
     started: Instant,
     runs: Arc<Semaphore>,
     queued: AtomicUsize,
+    slots_runs: Arc<Semaphore>,
 }
 
 struct CachedHostLogin {
@@ -316,6 +317,7 @@ impl App {
         Outside { remotes, github, gitlab, desktop, tailscale }: Outside,
     ) -> Arc<App> {
         let runs = Arc::new(Semaphore::new(config.max_concurrent_runs));
+        let slots_runs = Arc::new(Semaphore::new(config.max_concurrent_runs));
         let wf = Wf::new(
             store.clone(),
             t3.clone(),
@@ -349,6 +351,7 @@ impl App {
             started: Instant::now(),
             runs,
             queued: AtomicUsize::new(0),
+            slots_runs,
         })
     }
 
@@ -443,6 +446,14 @@ impl App {
         self.wf.redact_board_value(value)
     }
 
+    pub(crate) fn wall_limit(&self, timeout_ms: Option<u64>) -> Duration {
+        self.limits(timeout_ms).wall
+    }
+
+    pub(crate) async fn acquire_slots_permit(&self) -> Result<OwnedSemaphorePermit, String> {
+        self.acquire_permit(&self.slots_runs, None, "slot resolutions").await
+    }
+
     fn limits(&self, timeout_ms: Option<u64>) -> Limits {
         let config = self.config();
         let ms = timeout_ms.unwrap_or(config.default_timeout_ms).clamp(MIN_TIMEOUT_MS, config.max_timeout_ms);
@@ -454,18 +465,36 @@ impl App {
     }
 
     async fn run_slot(&self) -> Result<OwnedSemaphorePermit, String> {
-        if let Ok(p) = self.runs.clone().try_acquire_owned() {
+        self.acquire_permit(&self.runs, Some(&self.queued), "runs").await
+    }
+
+    async fn acquire_permit(
+        &self,
+        sem: &Arc<Semaphore>,
+        queued: Option<&AtomicUsize>,
+        what: &str,
+    ) -> Result<OwnedSemaphorePermit, String> {
+        if let Ok(p) = sem.clone().try_acquire_owned() {
             return Ok(p);
         }
-        self.queued.fetch_add(1, Ordering::Relaxed);
+        struct QueuedGuard<'a>(&'a AtomicUsize);
+        impl Drop for QueuedGuard<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let _queued = queued.map(|q| {
+            q.fetch_add(1, Ordering::Relaxed);
+            QueuedGuard(q)
+        });
         let config = self.config();
         let wait = Duration::from_millis(config.run_queue_ms);
-        let got = tokio::time::timeout(wait, self.runs.clone().acquire_owned()).await;
-        self.queued.fetch_sub(1, Ordering::Relaxed);
+        let got = tokio::time::timeout(wait, sem.clone().acquire_owned()).await;
+        drop(_queued);
         match got {
             Ok(Ok(p)) => Ok(p),
             _ => Err(format!(
-                "inspan is busy: {} runs are in progress and none finished within {} ms; retry shortly",
+                "inspan is busy: {} {what} are in progress and none finished within {} ms; retry shortly",
                 config.max_concurrent_runs, config.run_queue_ms
             )),
         }

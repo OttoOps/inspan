@@ -3059,3 +3059,262 @@ async fn a_bound_pool_out_of_quota_does_not_report_missing_tags() {
     assert_eq!(listed["problem"], image["problem"], "{listed}");
     assert!(listed["needsProblem"].is_null(), "{listed}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_lists_an_oversized_role_and_large_models_chain_through_the_service() {
+    let s = S::new("claudeAgent");
+    assert!(set_origin(&s.repo, "git@github.com:acme/widgets.git"), "git fixture setup failed");
+    let model_names: Vec<String> =
+        (0..140).map(|i| format!("claude-fallback-candidate-model-identifier-{}-{i:03}", "x".repeat(120))).collect();
+    let mut offered: Vec<&str> = vec!["claude-opus-5-5"];
+    offered.extend(model_names.iter().map(String::as_str));
+    s.h.fake.set_providers(vec![provider("claudeAgent", "claudeAgent", &offered)]);
+    let (port, _stop) = serve(&s).await;
+    repo_config(&s.repo, json!({"roles": {"designer": {"description": "Large fallback role", "side": "worker"}}}));
+    let mut chain: Vec<Value> = model_names.iter().map(|m| json!({"provider": "claudeAgent", "model": m})).collect();
+    chain.push(json!({"provider": "claudeAgent", "model": "claude-opus-5-5"}));
+    s.config(json!({
+        "review": null,
+        "models": {"worker": chain},
+        "repos": {"acme/widgets": {"roles": {"designer": chain}}}
+    }));
+
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let slots_out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["slots", "--json", "--port", &port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let slots_text = String::from_utf8_lossy(&slots_out.stdout);
+    assert!(slots_out.status.success(), "{slots_text}{}", String::from_utf8_lossy(&slots_out.stderr));
+    let v: Value = serde_json::from_str(&slots_text).unwrap();
+    let designer = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "designer").unwrap();
+    assert!(
+        serde_json::to_string(designer).unwrap().len() > 24_000,
+        "single role entry must exceed the 24,000-byte execute cap"
+    );
+    assert!(
+        serde_json::to_string(&v["models"]).unwrap().len() > 24_000,
+        "models slot must exceed the 24,000-byte execute cap"
+    );
+    assert_eq!(designer["chosen"], 0, "{designer}");
+    assert_eq!(designer["spec"]["model"], model_names[0], "{designer}");
+    assert_eq!(designer["chain"].as_array().unwrap().len(), 141);
+    assert_eq!(v["models"]["worker"]["chosen"], 0);
+    assert_eq!(v["models"]["worker"]["spec"]["model"], model_names[0]);
+    assert_eq!(v["models"]["worker"]["chain"].as_array().unwrap().len(), 141);
+
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let doctor_json_out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["doctor", "--json", "--port", &port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let doctor_json_text = String::from_utf8_lossy(&doctor_json_out.stdout);
+    assert!(doctor_json_out.status.success(), "{doctor_json_text}{}", String::from_utf8_lossy(&doctor_json_out.stderr));
+    let doc: Value = serde_json::from_str(&doctor_json_text).unwrap();
+    assert_eq!(doc["problems"], json!([]), "{doc}");
+    let doc_designer = doc["settings"]["roles"].as_array().unwrap().iter().find(|r| r["role"] == "designer").unwrap();
+    assert!(serde_json::to_string(doc_designer).unwrap().len() > 24_000);
+    assert_eq!(doc_designer["chosen"], 0);
+    assert_eq!(doc_designer["chain"].as_array().unwrap().len(), 141);
+    assert_eq!(doc["settings"]["models"]["worker"]["chosen"], 0);
+    assert_eq!(doc["settings"]["models"]["worker"]["chain"].as_array().unwrap().len(), 141);
+
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let doctor_out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["doctor", "--port", &port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    let doctor_text = String::from_utf8_lossy(&doctor_out.stdout);
+    assert!(doctor_out.status.success(), "{doctor_text}{}", String::from_utf8_lossy(&doctor_out.stderr));
+    assert!(doctor_text.contains("role designer:"), "{doctor_text}");
+    assert!(doctor_text.contains(&model_names[0]), "{doctor_text}");
+    assert!(!doctor_text.contains("cut its answer"), "{doctor_text}");
+    assert!(doctor_text.contains("doctor: ok"), "{doctor_text}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inspan_slots_forwards_caller_headers_and_falls_back_on_an_older_service() {
+    use axum::extract::State;
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    use std::sync::{Arc, Mutex};
+
+    let s = S::new("claude-2");
+    s.thread("mcp:other", "claude-3");
+    let (port, _stop) = serve(&s).await;
+
+    // Own thread forwards CLAUDE_CONFIG_DIR through POST /slots.
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home)
+            .args(["slots", "--json", "--port", &port.to_string(), "--repo"])
+            .arg(&repo)
+            .env("T3CODE_THREAD_ID", ME)
+            .env("CLAUDE_CONFIG_DIR", home.join("from-slots"))
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["context"]["claudeDir"], s.home.join("from-slots").to_string_lossy().as_ref());
+    assert_eq!(v["context"]["folderFrom"], "reported");
+
+    // Passing another --thread must not leak this shell's config folder.
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home)
+            .args(["slots", "--json", "--port", &port.to_string(), "--thread", "mcp:other", "--repo"])
+            .arg(&repo)
+            .env("T3CODE_THREAD_ID", ME)
+            .env("CLAUDE_CONFIG_DIR", home.join("not-yours"))
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["context"]["folderFrom"], "default");
+    assert!(s.h.app.store.instance_folder("claude-3").unwrap().is_none());
+
+    // An explicitly empty --thread also withholds this shell's config folder.
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home)
+            .args(["slots", "--json", "--port", &port.to_string(), "--thread", "", "--repo"])
+            .arg(&repo)
+            .env("CLAUDE_CONFIG_DIR", home.join("not-yours"))
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["context"]["folderFrom"], "default");
+
+    // Unknown --profile surfaces the service error cleanly without falling back.
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home)
+            .args(["slots", "--json", "--port", &port.to_string(), "--profile", "nope", "--repo"])
+            .arg(&repo)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no profile"), "{stderr}");
+
+    // Older service without POST /slots (returns 404): CLI falls back to /mcp execute.
+    let mode = Arc::new(Mutex::new("legacy_ok"));
+    let m = mode.clone();
+    let app = axum::Router::new()
+        .route(
+            "/mcp",
+            post(|State(mode): State<Arc<Mutex<&'static str>>>, body: axum::body::Bytes| async move {
+                let req: Value = serde_json::from_slice(&body).unwrap();
+                let code = req["params"]["arguments"]["code"].as_str().unwrap_or_default();
+                let cur = *mode.lock().unwrap();
+                let (is_error, text) = match cur {
+                    "legacy_ok" if code.contains("v.roles =") => (
+                        false,
+                        json!({"result": {"repo": "/legacy", "roles": 1, "problems": [], "warnings": []}}).to_string(),
+                    ),
+                    "legacy_ok" => (false, json!({"result": [{"role": "legacy-role", "side": "worker"}]}).to_string()),
+                    "no_wf_slots" => (true, "TypeError: wf.slots is not a function".to_string()),
+                    "truncated" => {
+                        (false, json!({"result": {}, "truncated": "--- TRUNCATED --- over the 24000 cap"}).to_string())
+                    }
+                    "profile_error" => (
+                        true,
+                        "wf.slots: no profile \"the service cut its answer\"; no profiles are configured".to_string(),
+                    ),
+                    _ => unreachable!(),
+                };
+                axum::Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "result": {"isError": is_error, "content": [{"type": "text", "text": text}]}
+                }))
+                .into_response()
+            }),
+        )
+        .with_state(m);
+    let (listener, addr) = inspan::server::bind(0).await.unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = rx.await;
+            })
+            .await
+            .unwrap();
+    });
+    let old_port = addr.port();
+
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["slots", "--json", "--port", &old_port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["roles"][0]["role"], "legacy-role", "{v}");
+
+    *mode.lock().unwrap() = "no_wf_slots";
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["slots", "--json", "--port", &old_port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("is older than this inspan and has no wf.slots"), "{stderr}");
+
+    *mode.lock().unwrap() = "truncated";
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home).args(["slots", "--json", "--port", &old_port.to_string(), "--repo"]).arg(&repo).output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("is older than this inspan and cut its slots answer"), "{stderr}");
+
+    *mode.lock().unwrap() = "profile_error";
+    let (home, repo) = (s.home.clone(), s.repo.clone());
+    let out = tokio::task::spawn_blocking(move || {
+        inspan(&home)
+            .args([
+                "slots",
+                "--json",
+                "--port",
+                &old_port.to_string(),
+                "--profile",
+                "the service cut its answer",
+                "--repo",
+            ])
+            .arg(&repo)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("no profile"), "{stderr}");
+    assert!(!stderr.contains("cut its slots answer"), "{stderr}");
+
+    let _ = tx.send(());
+}

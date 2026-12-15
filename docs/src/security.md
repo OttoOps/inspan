@@ -10,10 +10,10 @@ Any local process that can reach the loopback port directly acts with the
 service's T3 session. That is the same trust boundary as the `t3` CLI for the
 same user. Direct loopback callers are not authenticated beyond that.
 
-The HTTP server splits `/mcp`, `/healthz`, `/reload` and `/capabilities` from the web board (`/`,
+The HTTP server splits `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` from the web board (`/`,
 `/api/*`) into separate middleware boundaries:
 
-- `/mcp`, `/healthz`, `/reload` and `/capabilities` are strictly loopback-only. When fronted by a proxy
+- `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` are strictly loopback-only. When fronted by a proxy
   that adds trusted forwarding headers and rejects or overwrites non-public
   `Host` values, they refuse remote hosts, remote origins, and proxied requests
   even when remote board access is enabled.
@@ -100,10 +100,20 @@ harness reports. The `inspan` CLI reads it to check pool members and to resolve
 slots, so it never sends T3 tool calls through `execute` itself. It takes no
 input and changes nothing.
 
+## Slots
+
+`POST /slots` resolves the workflow slots for a repository without the
+`execute` output cap. The `inspan` CLI (`inspan slots` and `inspan doctor`)
+reads it directly so large role or model fallback lists are never truncated.
+It accepts only the slot lookup parameters (`repo`, `instance`, `skills`,
+`files`, `profile`, `timeout_ms`) and caller context headers, and enforces the
+same loopback boundary, shutdown drain, concurrency/timeout limits, and
+scratch-thread read-only guard as `/mcp`.
+
 ## Network
 
 - The service binds `127.0.0.1` only.
-- `/mcp`, `/healthz`, `/reload` and `/capabilities` require a single `Host` naming `127.0.0.1`, `localhost`,
+- `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` require a single `Host` naming `127.0.0.1`, `localhost`,
   or `[::1]` (any valid port), refuse any non-loopback `Origin` (including a
   configured remote board origin), and refuse any request carrying proxy
   headers (`Tailscale-User-Login`, `X-Forwarded-Host`, `X-Forwarded-For`,
@@ -182,7 +192,7 @@ input and changes nothing.
   any forwarder that sends a loopback `Host` with no forwarding headers looks
   identical on the wire to a direct loopback client. Any proxy fronting the
   board must terminate TLS, forward only board routes (never `/mcp`,
-  `/healthz`, `/reload` or `/capabilities`), strip client-supplied forwarding and identity headers
+  `/healthz`, `/reload`, `/capabilities` or `/slots`), strip client-supplied forwarding and identity headers
   (`X-Forwarded-*`, `Forwarded`, `Tailscale-User-Login`), always add a trusted
   forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
   `X-Forwarded-Proto`, or `Forwarded`; Tailscale Serve adds its own), and

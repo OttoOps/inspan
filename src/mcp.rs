@@ -160,14 +160,10 @@ fn err(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
+pub const STOPPING_ERROR: &str = "inspan is stopping, most likely to restart on an update; it lets the runs already in flight finish and takes no new ones. Retry this call in a minute.";
+
 pub fn refused_while_stopping(id: Value) -> Value {
-    ok(
-        id,
-        tool_result(ToolOutput {
-            is_error: true,
-            text: "Error: inspan is stopping, most likely to restart on an update; it lets the runs already in flight finish and takes no new ones. Retry this call in a minute.".into(),
-        }),
-    )
+    ok(id, tool_result(ToolOutput { is_error: true, text: format!("Error: {STOPPING_ERROR}") }))
 }
 
 fn tool_result(out: ToolOutput) -> Value {

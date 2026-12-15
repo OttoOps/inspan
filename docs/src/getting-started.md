@@ -311,7 +311,7 @@ when `CI` is set.
 
 | Command | Does |
 |---|---|
-| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/capabilities`, the board at `/` |
+| `inspan serve [--port N] [--state-dir D] [--no-watcher] [--log-file F]` | MCP Streamable HTTP at `/mcp`, `/healthz`, `/reload`, `/capabilities`, `/slots`, the board at `/` |
 | `inspan stdio [--state-dir D] [--watcher]` | MCP over stdio; the caller is `$T3CODE_THREAD_ID` |
 | `inspan status` | The running service's `/healthz` |
 | `inspan exec <file\|->`, `inspan search <file\|->` | Call the running service's tools, for humans and scripts |
