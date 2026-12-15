@@ -93,10 +93,6 @@ impl SessionRow {
         self.revisions.last().map(|r| r.theme.as_str())
     }
 
-    pub(crate) fn referenced_themes(&self) -> Vec<&str> {
-        self.based_on.as_deref().into_iter().chain(self.revisions.iter().map(|r| r.theme.as_str())).collect()
-    }
-
     pub(crate) fn add_revision(&mut self, theme: &str, file: &ThemeFile, at: &str) -> u32 {
         let n = self.revisions.last().map_or(1, |r| r.n + 1);
         let turn = self.last_turn().map_or(1, |t| t.n);
@@ -169,17 +165,31 @@ pub struct ThemeSession {
     pub revisions: Vec<ThemeRevision>,
 }
 
+fn clip_js_len(s: String, max: usize) -> String {
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in s.char_indices() {
+        let w = ch.len_utf16();
+        if units + w > max {
+            return s[..end].to_string();
+        }
+        units += w;
+        end = idx + ch.len_utf8();
+    }
+    s
+}
+
 pub(crate) fn redact_theme_file(mut file: ThemeFile, redact: &dyn Fn(String) -> String) -> ThemeFile {
-    file.name = redact(file.name);
+    file.name = clip_js_len(redact(file.name), crate::theme::schema::NAME_MAX);
     if let Some(src) = file.source.as_mut() {
         if let Some(label) = src.label.take() {
-            src.label = Some(redact(label));
+            src.label = Some(clip_js_len(redact(label), crate::theme::schema::LABEL_MAX));
         }
         if let Some(pack) = src.pack.as_mut() {
             if redact(pack.extension.clone()) != pack.extension || redact(pack.version.clone()) != pack.version {
                 src.pack = None;
             } else {
-                pack.palette = redact(std::mem::take(&mut pack.palette));
+                pack.palette = clip_js_len(redact(std::mem::take(&mut pack.palette)), crate::theme::schema::LABEL_MAX);
             }
         }
     }
@@ -607,7 +617,7 @@ impl Wf {
                 let redact = self.redactor();
                 let ids = crate::board_themes::ThemeIdMap::from_rows(rows, &redact);
                 let base = s.based_on.as_deref().and_then(|b| {
-                    let raw = ids.to_raw(b);
+                    let raw = ids.to_raw(b)?;
                     crate::board_themes::theme_exists(rows, raw).then(|| ids.to_public(raw, &redact))
                 });
                 let message = turn_brief(text, start, base.as_deref())?;

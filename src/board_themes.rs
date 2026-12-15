@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -548,136 +548,53 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
     }
 }
 
-fn fnv1a_alias(id: &str) -> String {
-    let mut h: u32 = 0x811c_9dc5;
-    for b in id.as_bytes() {
-        h ^= u32::from(*b);
-        h = h.wrapping_mul(0x0100_0193);
+const REDACTED_THEME_PREFIX: &str = "redacted-";
+
+fn redacted_theme_alias(id: &str) -> String {
+    let digest = Sha256::digest(id.as_bytes());
+    let hex: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
+    format!("{REDACTED_THEME_PREFIX}{hex}")
+}
+
+fn public_theme_id(raw: &str, redact: &dyn Fn(String) -> String) -> String {
+    if reserved(raw).is_some() {
+        return raw.to_string();
     }
-    format!("draft-redacted-{h:08x}")
+    if raw.starts_with(REDACTED_THEME_PREFIX) || redact(raw.to_string()) != raw {
+        redacted_theme_alias(raw)
+    } else {
+        raw.to_string()
+    }
 }
 
 pub(crate) struct ThemeIdMap {
-    raw_to_pub: HashMap<String, String>,
     pub_to_raw: HashMap<String, String>,
 }
 
 impl ThemeIdMap {
     pub(crate) fn from_rows(rows: &[LayoutRow], redact: &dyn Fn(String) -> String) -> Self {
-        let mut theme_ids: BTreeSet<String> = BTreeSet::new();
-        let mut extra_ids: BTreeSet<String> = BTreeSet::new();
-        for row in rows {
-            match row.kind.as_str() {
-                THEME => {
-                    theme_ids.insert(row.id.clone());
-                    if let Some(p) = proposal_of(rows, &row.id)
-                        && let Some(base) = p.based_on
-                    {
-                        extra_ids.insert(base);
-                    }
-                }
-                PROPOSAL => {
-                    extra_ids.insert(row.id.clone());
-                }
-                SESSION => {
-                    if let Some(s) = read_session(row) {
-                        for id in s.referenced_themes() {
-                            extra_ids.insert(id.to_string());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if let Some(pick) = read_pick(rows) {
-            if let Some(l) = pick.light {
-                extra_ids.insert(l);
-            }
-            if let Some(d) = pick.dark {
-                extra_ids.insert(d);
-            }
-        }
-        let mut raw_to_pub = HashMap::new();
         let mut pub_to_raw = HashMap::new();
-        for raw in &theme_ids {
-            if reserved(raw).is_some() || redact(raw.clone()) == *raw {
-                raw_to_pub.insert(raw.clone(), raw.clone());
-                pub_to_raw.insert(raw.clone(), raw.clone());
+        for row in rows {
+            if row.kind == THEME {
+                let pub_id = public_theme_id(&row.id, redact);
+                pub_to_raw.insert(pub_id, row.id.clone());
             }
         }
-        for raw in &theme_ids {
-            if raw_to_pub.contains_key(raw) {
-                continue;
-            }
-            let base = fnv1a_alias(raw);
-            let taken =
-                |cand: &str| reserved(cand).is_some() || theme_ids.contains(cand) || pub_to_raw.contains_key(cand);
-            let alias = if !taken(&base) {
-                base
-            } else {
-                (2..)
-                    .map(|n| format!("{base}-{n}"))
-                    .find(|cand| !taken(cand))
-                    .expect("an unbounded range finds a free alias")
-            };
-            raw_to_pub.insert(raw.clone(), alias.clone());
-            pub_to_raw.insert(alias, raw.clone());
-        }
-        for raw in &extra_ids {
-            if raw_to_pub.contains_key(raw) || pub_to_raw.contains_key(raw) {
-                continue;
-            }
-            if reserved(raw).is_some() || redact(raw.clone()) == *raw {
-                raw_to_pub.insert(raw.clone(), raw.clone());
-                pub_to_raw.insert(raw.clone(), raw.clone());
-            }
-        }
-        for raw in &extra_ids {
-            if raw_to_pub.contains_key(raw) || pub_to_raw.contains_key(raw) {
-                continue;
-            }
-            let base = fnv1a_alias(raw);
-            let taken = |cand: &str| {
-                reserved(cand).is_some()
-                    || theme_ids.contains(cand)
-                    || extra_ids.contains(cand)
-                    || pub_to_raw.contains_key(cand)
-            };
-            let alias = if !taken(&base) {
-                base
-            } else {
-                (2..)
-                    .map(|n| format!("{base}-{n}"))
-                    .find(|cand| !taken(cand))
-                    .expect("an unbounded range finds a free alias")
-            };
-            raw_to_pub.insert(raw.clone(), alias.clone());
-            pub_to_raw.insert(alias, raw.clone());
-        }
-        Self { raw_to_pub, pub_to_raw }
+        Self { pub_to_raw }
     }
 
     pub(crate) fn to_public(&self, raw: &str, redact: &dyn Fn(String) -> String) -> String {
-        if let Some(p) = self.raw_to_pub.get(raw) {
-            return p.clone();
-        }
-        if reserved(raw).is_some() || redact(raw.to_string()) == raw {
-            return raw.to_string();
-        }
-        let base = fnv1a_alias(raw);
-        let taken = |cand: &str| reserved(cand).is_some() || self.pub_to_raw.contains_key(cand);
-        if !taken(&base) {
-            base
-        } else {
-            (2..)
-                .map(|n| format!("{base}-{n}"))
-                .find(|cand| !taken(cand))
-                .expect("an unbounded range finds a free alias")
-        }
+        public_theme_id(raw, redact)
     }
 
-    pub(crate) fn to_raw<'a>(&'a self, id: &'a str) -> &'a str {
-        self.pub_to_raw.get(id).map(String::as_str).unwrap_or(id)
+    pub(crate) fn to_raw<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if let Some(raw) = self.pub_to_raw.get(id) {
+            return Some(raw.as_str());
+        }
+        if id.starts_with(REDACTED_THEME_PREFIX) {
+            return None;
+        }
+        Some(id)
     }
 
     fn map_pick(&self, pick: Option<ThemePick>, redact: &dyn Fn(String) -> String) -> Option<ThemePick> {
@@ -696,8 +613,8 @@ impl ThemeIdMap {
 
     fn map_stored(&self, mut t: StoredTheme, redact: &dyn Fn(String) -> String) -> StoredTheme {
         t.id = self.to_public(&t.id, redact);
-        t.name = redact(std::mem::take(&mut t.name));
         t.file = crate::board_theme_sessions::redact_theme_file(t.file, redact);
+        t.name = t.file.name.clone();
         if let Some(p) = t.proposal.as_mut()
             && let Some(b) = p.based_on.take()
         {
@@ -755,7 +672,12 @@ impl Wf {
         let mut target = id.to_string();
         let rows = self.store.board_theme_batch(&at, |rows| {
             let ids = ThemeIdMap::from_rows(rows, &redact);
-            target = ids.to_raw(id).to_string();
+            let Some(raw_target) = ids.to_raw(id) else {
+                return Err(ThemeError::Protected(format!(
+                    "{id:?} uses the reserved {REDACTED_THEME_PREFIX:?} prefix and matches no existing theme"
+                )));
+            };
+            target = raw_target.to_string();
             let shown = ids.to_public(&target, &redact);
             expect.check(&target, &shown, rows)?;
             if !rows.iter().any(|r| r.kind == THEME && r.id == target) {
@@ -794,7 +716,9 @@ impl Wf {
         let mut removed_id = id.to_string();
         let rows = self.store.board_theme_batch(&self.now(), |rows| {
             let ids = ThemeIdMap::from_rows(rows, &redact);
-            let target = ids.to_raw(id).to_string();
+            let Some(target) = ids.to_raw(id).map(str::to_string) else {
+                return Ok(Vec::new());
+            };
             if !rows.iter().any(|r| r.kind == THEME && r.id == target) {
                 return Ok(Vec::new());
             }
@@ -865,20 +789,11 @@ impl Wf {
                 }
             }
             previous = ids.map_pick(raw_previous.clone(), &redact);
-            let resolve = |opt: &Option<String>| opt.as_deref().map(|id| ids.to_raw(id).to_string());
-            let (light, dark) = match &write {
-                PickWrite::Both(one) => {
-                    let r = resolve(one);
-                    (r.clone(), r)
-                }
-                PickWrite::Pair(light, dark) => (resolve(light), resolve(dark)),
-                PickWrite::Light(light) => (resolve(light), raw_previous.as_ref().and_then(|p| p.dark.clone())),
-                PickWrite::Dark(dark) => (raw_previous.as_ref().and_then(|p| p.light.clone()), resolve(dark)),
-            };
             for (shown_id, version) in &versions {
-                let raw_id = ids.to_raw(shown_id);
-                let current =
-                    rows.iter().find(|r| r.kind == THEME && r.id == raw_id).map(|row| theme_version(rows, row));
+                let current = ids
+                    .to_raw(shown_id)
+                    .and_then(|raw_id| rows.iter().find(|r| r.kind == THEME && r.id == raw_id))
+                    .map(|row| theme_version(rows, row));
                 if current.as_deref() != Some(version.as_str()) {
                     return Err(ThemeError::Conflict(match current {
                         None => format!("the theme {shown_id:?} was deleted since it was previewed"),
@@ -892,12 +807,24 @@ impl Wf {
             }
             let mut raw_asked = Vec::with_capacity(asked.len());
             for shown_id in &asked {
-                let raw_id = ids.to_raw(shown_id);
+                let Some(raw_id) = ids.to_raw(shown_id) else {
+                    return Err(invalid(format!("no theme {shown_id:?}")));
+                };
                 if !exists(rows, raw_id) {
                     return Err(invalid(format!("no theme {shown_id:?}")));
                 }
                 raw_asked.push(raw_id.to_string());
             }
+            let resolve = |opt: &Option<String>| opt.as_deref().and_then(|id| ids.to_raw(id)).map(str::to_string);
+            let (light, dark) = match &write {
+                PickWrite::Both(one) => {
+                    let r = resolve(one);
+                    (r.clone(), r)
+                }
+                PickWrite::Pair(light, dark) => (resolve(light), resolve(dark)),
+                PickWrite::Light(light) => (resolve(light), raw_previous.as_ref().and_then(|p| p.dark.clone())),
+                PickWrite::Dark(dark) => (raw_previous.as_ref().and_then(|p| p.light.clone()), resolve(dark)),
+            };
             let earlier = raw_previous.iter().flat_map(|p| p.light.iter().chain(&p.dark));
             let mut applied = Vec::new();
             for id in raw_asked.iter().chain(earlier) {
@@ -1070,7 +997,12 @@ fn slug(name: &str) -> String {
 }
 
 fn free_id(rows: &[LayoutRow], name: &str) -> String {
-    let base = slug(name);
+    let mut base = slug(name);
+    if base.starts_with(REDACTED_THEME_PREFIX) {
+        base = format!("draft-{base}");
+        base.truncate(PROPOSE_SLUG_MAX);
+        base = base.trim_end_matches('-').to_string();
+    }
     let pick = read_pick(rows);
     let taken = |id: &str| {
         reserved(id).is_some()
@@ -1105,7 +1037,9 @@ impl Wf {
             let rows = self.store.board_themes_all()?;
             let redact = self.redactor();
             let ids = ThemeIdMap::from_rows(&rows, &redact);
-            let target = ids.to_raw(base);
+            let Some(target) = ids.to_raw(base) else {
+                return Err(ThemeError::Missing(format!("no theme {base:?}")));
+            };
             if builtin_theme(target).is_none() && !rows.iter().any(|r| r.kind == THEME && r.id == target) {
                 return Err(ThemeError::Missing(format!("no theme {base:?}")));
             }
@@ -1224,7 +1158,9 @@ impl Wf {
         let rows = self.store.board_theme_batch(&at, |rows| {
             let ids = ThemeIdMap::from_rows(rows, &redact);
             if let Some(base) = based_on {
-                let raw_base = ids.to_raw(base);
+                let Some(raw_base) = ids.to_raw(base) else {
+                    return Err(invalid(format!("basedOn names no theme {base:?}; wf.theme.read() lists them")));
+                };
                 if builtin_theme(raw_base).is_none() && !rows.iter().any(|r| r.kind == THEME && r.id == raw_base) {
                     return Err(invalid(format!("basedOn names no theme {base:?}; wf.theme.read() lists them")));
                 }

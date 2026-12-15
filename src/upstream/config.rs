@@ -370,17 +370,144 @@ fn collect_refs(raw: &str, secrets: &mut Vec<Secret>, include_composite: bool) -
     all_resolved.then_some(composite)
 }
 
+#[derive(Clone)]
+enum UrlPart {
+    Lit(String),
+    Ref(Option<String>),
+}
+
+fn split_once_parts(parts: &[UrlPart], sep: char) -> Option<(Vec<UrlPart>, Vec<UrlPart>)> {
+    for (i, part) in parts.iter().enumerate() {
+        if let UrlPart::Lit(s) = part
+            && let Some((a, b)) = s.split_once(sep)
+        {
+            let mut left = parts[..i].to_vec();
+            if !a.is_empty() {
+                left.push(UrlPart::Lit(a.to_string()));
+            }
+            let mut right = Vec::with_capacity(parts.len() - i);
+            if !b.is_empty() {
+                right.push(UrlPart::Lit(b.to_string()));
+            }
+            right.extend_from_slice(&parts[i + 1..]);
+            return Some((left, right));
+        }
+    }
+    None
+}
+
+fn rsplit_once_parts(parts: &[UrlPart], sep: char) -> Option<(Vec<UrlPart>, Vec<UrlPart>)> {
+    for (i, part) in parts.iter().enumerate().rev() {
+        if let UrlPart::Lit(s) = part
+            && let Some((a, b)) = s.rsplit_once(sep)
+        {
+            let mut left = parts[..i].to_vec();
+            if !a.is_empty() {
+                left.push(UrlPart::Lit(a.to_string()));
+            }
+            let mut right = Vec::with_capacity(parts.len() - i);
+            if !b.is_empty() {
+                right.push(UrlPart::Lit(b.to_string()));
+            }
+            right.extend_from_slice(&parts[i + 1..]);
+            return Some((left, right));
+        }
+    }
+    None
+}
+
+fn split_all_parts(parts: &[UrlPart], sep: char) -> Vec<Vec<UrlPart>> {
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    for part in parts {
+        match part {
+            UrlPart::Lit(s) => {
+                let mut chunks = s.split(sep);
+                if let Some(first) = chunks.next()
+                    && !first.is_empty()
+                {
+                    cur.push(UrlPart::Lit(first.to_string()));
+                }
+                for chunk in chunks {
+                    out.push(std::mem::take(&mut cur));
+                    if !chunk.is_empty() {
+                        cur.push(UrlPart::Lit(chunk.to_string()));
+                    }
+                }
+            }
+            UrlPart::Ref(v) => cur.push(UrlPart::Ref(v.clone())),
+        }
+    }
+    out.push(cur);
+    out
+}
+
+fn strip_scheme_parts(parts: &[UrlPart]) -> Option<Vec<UrlPart>> {
+    for (i, part) in parts.iter().enumerate() {
+        if let UrlPart::Lit(s) = part
+            && let Some((_, rest)) = s.split_once("://")
+        {
+            let mut out = Vec::with_capacity(parts.len() - i);
+            if !rest.is_empty() {
+                out.push(UrlPart::Lit(rest.to_string()));
+            }
+            out.extend_from_slice(&parts[i + 1..]);
+            return Some(out);
+        }
+    }
+    None
+}
+
+fn join_resolved_parts(parts: &[UrlPart]) -> Option<String> {
+    let mut out = String::new();
+    for part in parts {
+        match part {
+            UrlPart::Lit(s) => out.push_str(s),
+            UrlPart::Ref(Some(v)) => out.push_str(v),
+            UrlPart::Ref(None) => return None,
+        }
+    }
+    Some(out)
+}
+
 fn extract_partial_url_credentials(raw_url: &str, secrets: &mut Vec<Secret>) {
-    let without_frag = raw_url.split('#').next().unwrap_or(raw_url);
-    let (before_query, query) = match without_frag.split_once('?') {
+    let Ok(refs) = parse_references(raw_url) else {
+        return;
+    };
+    let parts: Vec<UrlPart> = refs
+        .into_iter()
+        .map(|part| match part {
+            Reference::Literal(s) => UrlPart::Lit(s),
+            Reference::Env(name) => match std::env::var(&name) {
+                Ok(v) if !v.is_empty() => {
+                    push_secret(secrets, v.clone());
+                    UrlPart::Ref(Some(v))
+                }
+                _ => UrlPart::Ref(None),
+            },
+            Reference::File(path) => {
+                let shown = path.display().to_string();
+                let full = expand_tilde(&shown);
+                match read_regular_secret_file(&full, Some(PRELOAD_MAX_FILE_BYTES)) {
+                    Ok(v) => {
+                        push_secret(secrets, v.clone());
+                        UrlPart::Ref(Some(v))
+                    }
+                    Err(_) => UrlPart::Ref(None),
+                }
+            }
+        })
+        .collect();
+    let without_frag = split_once_parts(&parts, '#').map_or(parts, |(a, _)| a);
+    let (before_query, query) = match split_once_parts(&without_frag, '?') {
         Some((a, q)) => (a, Some(q)),
         None => (without_frag, None),
     };
-    if let Some((_, after_scheme)) = before_query.split_once("://") {
-        let authority = after_scheme.split('/').next().unwrap_or(after_scheme);
-        if let Some((userinfo, _)) = authority.rsplit_once('@')
-            && let Some((_, raw_pass)) = userinfo.split_once(':')
-            && let Some(pass) = collect_refs(raw_pass, secrets, false)
+    if let Some(after_scheme) = strip_scheme_parts(&before_query) {
+        let authority = split_once_parts(&after_scheme, '/').map_or(after_scheme, |(a, _)| a);
+        if let Some((userinfo, _)) = rsplit_once_parts(&authority, '@')
+            && let Some((_, raw_pass)) = split_once_parts(&userinfo, ':')
+            && let Some(pass) = join_resolved_parts(&raw_pass)
             && !pass.is_empty()
         {
             let decoded = reqwest::Url::parse(&format!("http://u:{pass}@example.invalid/"))
@@ -391,10 +518,10 @@ fn extract_partial_url_credentials(raw_url: &str, secrets: &mut Vec<Secret>) {
         }
     }
     if let Some(q) = query {
-        for pair in q.split('&').filter(|p| !p.is_empty()) {
-            let Some((raw_k, raw_v)) = pair.split_once('=') else { continue };
-            let Some(k) = collect_refs(raw_k, secrets, false) else { continue };
-            let Some(v) = collect_refs(raw_v, secrets, false) else { continue };
+        for pair in split_all_parts(&q, '&') {
+            let Some((raw_k, raw_v)) = split_once_parts(&pair, '=') else { continue };
+            let Some(k) = join_resolved_parts(&raw_k) else { continue };
+            let Some(v) = join_resolved_parts(&raw_v) else { continue };
             if let Ok(parsed) = reqwest::Url::parse(&format!("http://example.invalid/?{k}={v}")) {
                 for (dk, dv) in parsed.query_pairs() {
                     if is_secret_name(&dk, false) && dv.len() >= MIN_SECRET_LEN {

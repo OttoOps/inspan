@@ -1735,7 +1735,7 @@ async fn board_redaction_preserves_wire_schema_and_parses_structured_replies_fir
         "lines": [{
             "line": 1,
             "question": "Did you mean cards issue 1797?",
-            "options": [{"issue": "acme/cards#12", "project": "p1"}]
+            "options": [{"issue": "acme/widgets#12", "project": "p1"}]
         }]
     })
     .to_string();
@@ -1746,7 +1746,7 @@ async fn board_redaction_preserves_wire_schema_and_parses_structured_replies_fir
     assert_eq!(res["resolution"], "clarify", "structured launch reply must parse: {status}");
     assert_eq!(res["question"], "Did you mean [redacted] issue [redacted]?");
     assert_eq!(res["options"][0]["project"], "p1");
-    assert_eq!(res["options"][0]["issue"], "acme/cards#12");
+    assert_eq!(res["options"][0]["issue"], "acme/widgets#12");
 }
 
 #[tokio::test]
@@ -2332,4 +2332,250 @@ async fn board_redaction_covers_round4_edge_cases() {
     let flow_card = st_flow["cards"].as_array().unwrap().iter().find(|c| c["id"] == "f1").unwrap();
     assert_eq!(flow_card["options"], json!(["launch", "skip"]));
     assert_eq!(flow_card["flow"]["title"], "Fix [redacted]");
+}
+
+#[tokio::test]
+async fn board_redaction_covers_round5_edge_cases() {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let write_tok = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        p
+    };
+    let hash_missing = dir.path().join("missing#frag.token");
+    let delayed_alpha = dir.path().join("alpha5.token");
+    let long_tok = write_tok("long5.token", "PREFIX-inner5-tail99\n");
+    let short_tok = write_tok("short5.token", "inner5\n");
+    let merge_tok = write_tok("merge5.token", "merge\n");
+    let hold_tok = write_tok("hold5.token", "hold\n");
+    let slug_tok = write_tok("slug5.token", "slugcred5\n");
+    let short4_tok = write_tok("s555.token", "s555\n");
+    let done_tok = write_tok("done5.token", "done\n");
+
+    // S2: '#' inside an unresolved ${file:...} path must not hide a later query credential.
+    let config = Config::from_value(json!({
+        "upstreams": [
+            {
+                "name": "docs",
+                "transport": "http",
+                "http": {
+                    "url": format!("http://127.0.0.1:9/mcp/${{file:{}}}/x?api_key=afterhash5", hash_missing.display()),
+                    "headers": {
+                        "X-Long": format!("${{file:{}}}", long_tok.display()),
+                        "X-Short": format!("${{file:{}}}", short_tok.display()),
+                        "X-Merge": format!("${{file:{}}}", merge_tok.display()),
+                        "X-Hold": format!("${{file:{}}}", hold_tok.display()),
+                        "X-Slug": format!("${{file:{}}}", slug_tok.display()),
+                        "X-Short4": format!("${{file:{}}}", short4_tok.display()),
+                        "X-Done": format!("${{file:{}}}", done_tok.display()),
+                    }
+                }
+            },
+            {
+                "name": "late",
+                "transport": "http",
+                "http": {
+                    "url": "http://127.0.0.1:9/late",
+                    "headers": {
+                        "X-Late": format!("${{file:{}}}", delayed_alpha.display()),
+                    }
+                }
+            }
+        ]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    conn.add(FakeUpstream::new("late", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    let s = start(H::with_upstreams(config, manager)).await;
+    let csrf = s.csrf();
+
+    // S2: query api_key after a '#' inside an unresolved ${file:...} path is preloaded.
+    let seq_hash =
+        s.h.app
+            .store
+            .ask_insert(
+                "mcp:hash-url",
+                &json!({"question": "Hash?", "status": "answered", "answer": "Saw afterhash5.", "at": T0}),
+            )
+            .unwrap();
+    assert_eq!(ask_by_id(&s.get("/api/state").await["asks"], &format!("q{seq_hash}"))["answer"], "Saw [redacted].");
+
+    // S3: complete shorter secret ("inner5") inside a clipped longer secret ("PREFIX-inner5-tail99")
+    // must not leave "PREFIX-" exposed at the legacy 1500-char cutoff.
+    let clipped = "PREFIX-inner5-ta";
+    let legacy_row = format!("{}{clipped}...", "z".repeat(1500 - clipped.chars().count()));
+    let seq_s3 = s
+        .h
+        .app
+        .store
+        .ask_insert("mcp:s3-nested", &json!({"question": "S3?", "status": "answered", "answer": legacy_row, "at": T0}))
+        .unwrap();
+    let s3_ans =
+        ask_by_id(&s.get("/api/state").await["asks"], &format!("q{seq_s3}"))["answer"].as_str().unwrap().to_string();
+    assert!(!s3_ans.contains("PREFIX-"), "full replacement must not break longer clipped-tail match: {s3_ans}");
+    assert!(s3_ans.ends_with("[redacted]..."), "{s3_ans}");
+
+    // S7: card token binds displayed options so a newly loaded credential shifting suffixes rejects stale click.
+    crate::board::join_board(&s.h, TICKET, "widgets#55").await;
+    s.h.wf(TICKET, "openChild", json!({"role": "worker", "label": "worker#55"})).await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "worker#55", "role": "worker"})).await;
+    s.h.wf(
+        WORKER,
+        "send",
+        json!({
+            "kind": "gate",
+            "gate": "review",
+            "options": ["alpha5", "merge", "hold"],
+            "body": "**ACTION NEEDED:** pick one"
+        }),
+    )
+    .await;
+    let st_before = s.get("/api/state").await;
+    let card_before = &st_before["cards"][0];
+    let card_id = card_before["id"].as_str().unwrap().to_string();
+    let stale_token = card_before["token"].as_str().unwrap().to_string();
+    assert_eq!(card_before["options"], json!(["alpha5", "[redacted] (1)", "[redacted] (2)"]));
+    // Now learn "alpha5" via the delayed upstream: displayed options shift to 3 colliding labels.
+    std::fs::write(&delayed_alpha, "alpha5\n").unwrap();
+    let _ = s.h.app.upstreams.call("late", "ping", json!({})).await;
+    let st_after = s.get("/api/state").await;
+    let card_after = st_after["cards"].as_array().unwrap().iter().find(|c| c["id"] == card_id).unwrap();
+    assert_eq!(card_after["options"], json!(["[redacted] (1)", "[redacted] (2)", "[redacted] (3)"]));
+    assert_ne!(card_after["token"].as_str().unwrap(), stale_token, "card token must change when options shift");
+    let (code, rejected) = call(
+        &s,
+        Method::POST,
+        &format!("/api/cards/{card_id}/answer"),
+        Some(json!({"text": "[redacted] (2)", "token": stale_token})),
+        Some(&csrf),
+    )
+    .await;
+    assert_ne!(code, 200, "stale token after option shift must be rejected: {rejected}");
+
+    // S10: disjoint redacted- namespace never shifts surviving aliases when a literal redacted-* row is deleted,
+    // and stale unversioned PUT/DELETE against a deleted alias cannot mutate another theme.
+    let raw_tainted = "my-slugcred5-theme";
+    let digest = Sha256::digest(raw_tainted.as_bytes());
+    let hex: String = digest[..12].iter().map(|b| format!("{b:02x}")).collect();
+    let expected_alias = format!("redacted-{hex}");
+    let mut t1 = harbor_night();
+    t1["name"] = json!("Surviving Theme");
+    // S14: valid 120-char palette containing short 4-char secret "s555" must stay <= 120 UTF-16 code units.
+    let palette_120 = format!("{}s555", "p".repeat(116));
+    assert_eq!(palette_120.encode_utf16().count(), 120);
+    t1["source"] = json!({
+        "kind": "openvsx",
+        "pack": {"extension": "acme.theme", "version": "1.0.0", "palette": palette_120}
+    });
+    let mut t2 = harbor_night();
+    t2["name"] = json!("Literal Colliding Row");
+    let t1_json = serde_json::to_string(&t1).unwrap();
+    let t2_json = serde_json::to_string(&t2).unwrap();
+    s.h.app
+        .store
+        .board_theme_batch(T0, |_| {
+            Ok::<_, anyhow::Error>(vec![
+                ("theme".into(), raw_tainted.into(), Some(t1_json.clone())),
+                ("theme".into(), expected_alias.clone(), Some(t2_json.clone())),
+            ])
+        })
+        .unwrap()
+        .unwrap();
+    let lib = s.get("/api/board/themes").await;
+    let themes = lib["themes"].as_array().unwrap();
+    let surviving = themes.iter().find(|t| t["name"] == "Surviving Theme").unwrap();
+    let literal = themes.iter().find(|t| t["name"] == "Literal Colliding Row").unwrap();
+    assert_eq!(surviving["id"], expected_alias);
+    let literal_alias = literal["id"].as_str().unwrap().to_string();
+    assert_ne!(literal_alias, expected_alias, "literal redacted-* row must get its own disjoint alias");
+    // S14: redacted palette stays within 120 UTF-16 code units and leaks no secret.
+    let shown_palette = surviving["file"]["source"]["pack"]["palette"].as_str().unwrap();
+    assert!(!shown_palette.contains("s555"), "{shown_palette}");
+    assert!(shown_palette.encode_utf16().count() <= 120, "palette exceeded 120 code units: {}", shown_palette.len());
+
+    // Delete the literal colliding row: surviving alias MUST NOT shift.
+    let (code, del_lit) =
+        call(&s, Method::DELETE, &format!("/api/board/themes/{literal_alias}"), None, Some(&csrf)).await;
+    assert_eq!(code, 200, "{del_lit}");
+    let lib2 = s.get("/api/board/themes").await;
+    assert_eq!(
+        lib2["themes"].as_array().unwrap().iter().find(|t| t["name"] == "Surviving Theme").unwrap()["id"],
+        expected_alias
+    );
+    // Stale unversioned DELETE and PUT on the deleted alias must fail and leave surviving theme untouched.
+    let (code, _) = call(&s, Method::DELETE, &format!("/api/board/themes/{literal_alias}"), None, Some(&csrf)).await;
+    assert_eq!(code, 404);
+    let (code, _) =
+        call(&s, Method::PUT, &format!("/api/board/themes/{literal_alias}"), Some(t2.clone()), Some(&csrf)).await;
+    assert_eq!(code, 403);
+
+    // S11: launch option whose canonical repo slug contains a tracked credential is dropped.
+    let launch_tainted = json!({
+        "kind": "launchResolve",
+        "status": "answered",
+        "at": T0,
+        "lines": [{
+            "line": "pick repo",
+            "state": "done",
+            "result": {
+                "ok": false,
+                "resolution": "clarify",
+                "question": "Which issue?",
+                "options": [
+                    {"issue": "https://github.com/acme/slugcred5/issues/12", "project": "p1", "title": "Bad"},
+                    {"issue": "https://github.com/acme/widgets/issues/13", "project": "p1", "title": "Good"}
+                ]
+            }
+        }]
+    });
+    let lseq = s.h.app.store.ask_insert("mcp:launch-s11", &launch_tainted).unwrap();
+    let lview = s.get(&format!("/api/launch/l{lseq}")).await;
+    assert!(!lview.to_string().contains("slugcred5"), "{lview}");
+    let lopts = lview["results"][0]["options"].as_array().unwrap();
+    assert_eq!(lopts.len(), 1, "{lview}");
+    assert_eq!(lopts[0]["issue"], "acme/widgets#13");
+
+    // S15: feed[].ticketStatus stays "done" when "done" is a tracked credential.
+    s.h.wf(TICKET, "send", json!({"kind": "note", "body": "progress update"})).await;
+    s.h.wf(TICKET, "send", json!({"kind": "handoff", "body": "finished"})).await;
+    let st_feed = s.get("/api/state").await;
+    let feed_rows = st_feed["feed"].as_array().unwrap();
+    assert!(
+        feed_rows.iter().any(|r| r["ticket"] == TICKET && r["ticketStatus"] == "done"),
+        "feed[].ticketStatus must stay 'done' even when 'done' is a secret: {feed_rows:?}"
+    );
+
+    // S16: service-generated wf.ready merge gate card (pr.ready = true, approval = None) keeps command options.
+    s.h.app
+        .store
+        .waiting_insert(
+            "board",
+            &inspan::store::WaitingItem {
+                id: "m1".into(),
+                text: "Merge acme/widgets#9?".into(),
+                from: Some("widgets#9".into()),
+                link: None,
+                at: T0.into(),
+            },
+            Some(&json!({
+                "kind": "gate",
+                "ticket": TICKET,
+                "options": ["merge", "hold"],
+                "pr": {
+                    "repo": "acme/widgets",
+                    "number": 9,
+                    "ready": true
+                }
+            })),
+        )
+        .unwrap();
+    let st_merge = s.get("/api/state").await;
+    let merge_card = st_merge["cards"].as_array().unwrap().iter().find(|c| c["id"] == "m1").unwrap();
+    assert_eq!(merge_card["options"], json!(["merge", "hold"]));
 }

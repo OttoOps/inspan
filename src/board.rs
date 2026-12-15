@@ -881,11 +881,20 @@ impl Card {
 fn same_card(card: &Card, id: &str, want: &CardRef) -> Result<()> {
     let stale_at = want.at.is_some_and(|at| at != card.at);
     let stale_token = want.token.is_some_and(|t| t != card.token);
-    let moved = !stale_at && stale_token && want.token.and_then(|t| t.split('.').next()) == Some(&card.seq.to_string());
-    if moved {
-        bail!(
-            "no open board card {id:?} as you saw it: it moved to another ticket since, so nothing was done; read it again first"
-        );
+    if !stale_at && stale_token {
+        fn base(t: &str) -> &str {
+            t.split(".opt").next().unwrap_or(t)
+        }
+        if want.token.is_some_and(|t| base(t) == base(&card.token)) {
+            bail!(
+                "no open board card {id:?} as you saw it: its options changed since, so nothing was done; read it again first"
+            );
+        }
+        if want.token.and_then(|t| t.split('.').next()) == Some(&card.seq.to_string()) {
+            bail!(
+                "no open board card {id:?} as you saw it: it moved to another ticket since, so nothing was done; read it again first"
+            );
+        }
     }
     if stale_at || stale_token {
         bail!("no open board card {id:?} for that decision; a newer decision has that id, so nothing was done");
@@ -2868,7 +2877,16 @@ impl Wf {
     }
 
     pub fn cards_in(&self, all: bool, filter: Option<&ProjectFilter>) -> Result<Vec<Value>> {
-        let cards = self.cards_with(all)?.iter().map(|c| self.placed(json!(c), c.home())).collect();
+        let redact = self.redactor();
+        let cards = self
+            .cards_with(all)?
+            .into_iter()
+            .map(|mut c| {
+                let home = c.home().map(str::to_string);
+                bind_card_token(&mut c, &redact);
+                self.placed(json!(c), home.as_deref())
+            })
+            .collect();
         Ok(kept(cards, filter))
     }
 
@@ -3044,11 +3062,13 @@ impl Wf {
             bail!("wf.answer: the answer is over {MAX_TEXT} chars");
         }
         let g = self.lock.lock().await;
-        let card = self
+        let redact = self.redactor();
+        let mut card = self
             .cards()?
             .into_iter()
             .find(|c| c.id == id)
             .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
+        bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
         if let Some(pick) = card.flow.clone() {
             drop(g);
@@ -3081,7 +3101,7 @@ impl Wf {
             .clone()
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to answer; dismiss it instead"))?;
         self.refuse_stale_loose(&card)?;
-        let matched = self.matched_option(&card.options, text);
+        let matched = matched_option_with(&card.options, text, &redact);
         if matched.is_none() && is_question(&card.options, text) {
             return self.discuss_card(&card, &ticket, text, Asked::Typed).await;
         }
@@ -3146,11 +3166,13 @@ impl Wf {
             bail!("discuss: the question is over {MAX_TEXT} chars");
         }
         let _g = self.lock.lock().await;
-        let card = self
+        let redact = self.redactor();
+        let mut card = self
             .cards()?
             .into_iter()
             .find(|c| c.id == id)
             .ok_or_else(|| anyhow!("no open board card {id:?}; wf.cards() lists the open ones"))?;
+        bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
         let ticket = card
             .ticket
@@ -3442,18 +3464,6 @@ impl Wf {
         Ok(true)
     }
 
-    fn matched_option(&self, options: &[String], text: &str) -> Option<String> {
-        let redact = self.redactor();
-        if let Some((_, raw)) = redacted_options(options, &redact)
-            .into_iter()
-            .zip(options.iter())
-            .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
-        {
-            return Some(raw.clone());
-        }
-        options.iter().find(|o| o.eq_ignore_ascii_case(text)).cloned()
-    }
-
     async fn answer_relayed(&self, card: &Card, w: &CardWorker, chosen: &str, matched: bool) -> Result<Option<Value>> {
         let passes = !is_merge_word(chosen) && (chosen.eq_ignore_ascii_case("hold") || matched);
         let Some(mut wl) = self.store.link_get(&w.thread)?.filter(|l| !l.closed && passes) else {
@@ -3488,8 +3498,10 @@ impl Wf {
 
     pub async fn dismiss_at(&self, id: &str, want: &CardRef<'_>) -> Result<Value> {
         let _g = self.lock.lock().await;
-        let card =
+        let redact = self.redactor();
+        let mut card =
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
         if !self.store.waiting_resolve_seq(BOARD, card.seq, Some("dismissed"), &self.now())? {
             bail!("no open board card {id:?}");
@@ -3516,8 +3528,10 @@ impl Wf {
     ) -> Result<Value> {
         let r = ready("", "snooze until", until, ready_when)?;
         let _g = self.lock.lock().await;
-        let card =
+        let redact = self.redactor();
+        let mut card =
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
         r.still_ahead("", "snooze until", self.clock.now())?;
         if !self.card_snooze(card.seq, Some((&r.until, r.when.as_deref())))? {
@@ -3529,8 +3543,10 @@ impl Wf {
 
     pub async fn wake_at(&self, id: &str, want: &CardRef<'_>) -> Result<Value> {
         let _g = self.lock.lock().await;
-        let card =
+        let redact = self.redactor();
+        let mut card =
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
+        bind_card_token(&mut card, &redact);
         same_card(&card, id, want)?;
         let woke = card.snoozed_until.is_some() && self.card_snooze(card.seq, None)?;
         if woke {
@@ -5761,7 +5777,7 @@ impl Wf {
         let rows = self.store.board_themes_all()?;
         let redact = self.redactor();
         let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
-        let pub_based_on = based_on.map(|b| ids.to_public(ids.to_raw(b), &redact));
+        let pub_based_on = based_on.and_then(|b| ids.to_raw(b)).map(|r| ids.to_public(r, &redact));
         let mut out = match self
             .launch_ask(&question, theme_ask_brief(q, pub_based_on.as_deref(), file, false)?, started)
             .await
@@ -5790,7 +5806,7 @@ impl Wf {
         let rows = self.store.board_themes_all()?;
         let redact = self.redactor();
         let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
-        let raw_based_on = based_on.map(|b| ids.to_raw(b).to_string());
+        let raw_based_on = based_on.and_then(|b| ids.to_raw(b)).map(str::to_string);
         let pub_based_on = raw_based_on.as_deref().map(|r| ids.to_public(r, &redact));
         let brief = theme_ask_brief(q, pub_based_on.as_deref(), file, true)?;
         let id = new_session_id();
@@ -8166,6 +8182,38 @@ fn is_command_card(card: &Card) -> bool {
         || card.escalation.is_some()
         || card.open_issue.is_some()
         || card.approval.is_some()
+        || card.pr.as_ref().is_some_and(|p| p.ready)
+}
+
+fn options_digest(shown: &[String]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for o in shown {
+        h.update((o.len() as u64).to_le_bytes());
+        h.update(o.as_bytes());
+    }
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn bind_card_token(card: &mut Card, redact: &dyn Fn(String) -> String) {
+    if is_command_card(card) {
+        return;
+    }
+    let shown = redacted_options(&card.options, redact);
+    if shown != card.options {
+        card.token = format!("{}.opt{}", card.token, options_digest(&shown));
+    }
+}
+
+fn matched_option_with(options: &[String], text: &str, redact: &dyn Fn(String) -> String) -> Option<String> {
+    if let Some((_, raw)) = redacted_options(options, redact)
+        .into_iter()
+        .zip(options.iter())
+        .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
+    {
+        return Some(raw.clone());
+    }
+    options.iter().find(|o| o.eq_ignore_ascii_case(text)).cloned()
 }
 
 fn redacted_options(options: &[String], redact: &dyn Fn(String) -> String) -> Vec<String> {
@@ -8205,6 +8253,7 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     redact_opt(&mut card.cause, redact);
     redact_opt(&mut card.ready_when, redact);
     if !is_command_card(card) {
+        bind_card_token(card, redact);
         card.options = redacted_options(&card.options, redact);
     }
     for a in &mut card.asked {
