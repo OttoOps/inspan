@@ -1,10 +1,12 @@
 import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { TurnStatus } from "../api/generated/TurnStatus";
+import type { ThemeFile } from "./schema";
 
 export const MAX_SESSIONS = 8;
 export const MAX_TURNS = 20;
 export const MAX_REVISIONS = 12;
+export const MAX_REQUEST = 2000;
 
 export const turnOpen = (status: TurnStatus) => status === "pending" || status === "running" || status === "waiting";
 
@@ -67,4 +69,10 @@ function canonical(value: unknown): unknown {
 
 export function sameFile(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
+export function sameColors(a: ThemeFile, b: ThemeFile): boolean {
+  const { name: _a, source: _as, ...left } = a;
+  const { name: _b, source: _bs, ...right } = b;
+  return sameFile(left, right);
 }

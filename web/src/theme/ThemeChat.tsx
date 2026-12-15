@@ -5,7 +5,7 @@ import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { ThemeSessionClient } from "../api/themes";
 import { useOptionalBoardStore } from "../store/react";
 import { BUILTIN_IDS } from "./builtins";
-import { blockedWhy, droppedBefore, fresher, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, recap, revisionsOf, sameFile, statusLine, turnOpen } from "./chat";
+import { blockedWhy, droppedBefore, fresher, MAX_REQUEST, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, recap, revisionsOf, sameColors, sameFile, statusLine, turnOpen } from "./chat";
 import { newThemeId } from "./editor";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { errorText, READ_GIVE_UP_MS, type Notice, type ThemeLibrary } from "./library";
@@ -80,8 +80,8 @@ function entryIn(themes: readonly StoredTheme[], id: string): ThemeEntry | null 
 function holding(themes: readonly StoredTheme[], id: string, file: ThemeFile, thread: string | null): ThemeEntry | null {
   const free = (e: ThemeEntry) => !e.proposal || (thread !== null && e.proposal.thread === thread);
   const own = entryIn(themes, id);
-  if (own?.file && free(own) && sameFile(own.file, file)) return own;
-  return themeEntries("dispatch", themes).find((e) => e.group === "library" && !e.proposal && e.file !== undefined && sameFile(e.file, file)) ?? null;
+  if (own?.file && free(own) && sameColors(own.file, file)) return own;
+  return themeEntries("dispatch", themes).find((e) => e.group === "library" && !e.proposal && e.file !== undefined && sameColors(e.file, file)) ?? null;
 }
 
 async function readThemes(library: ThemeLibrary): Promise<readonly StoredTheme[]> {
@@ -121,9 +121,12 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
   const [applied, setApplied] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
   const [reload, setReload] = useState(0);
+  const [repaint, setRepaint] = useState(0);
   const seen = useRef(new Map<string, ThemeSession>());
   const seq = useRef(0);
   const reread = useRef(false);
+  const chosen = useRef(sessionId);
+  chosen.current = sessionId;
   const alive = useRef(true);
   const uid = useId();
 
@@ -178,7 +181,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
   useEffect(() => {
     if (previewing && selectedTheme) painter.preview(selectedTheme, dark);
     else painter.restore();
-  }, [previewing, selectedTheme, dark, painter]);
+  }, [previewing, selectedTheme, dark, painter, repaint]);
 
   useEffect(() => () => painter.restore(), [painter]);
 
@@ -202,6 +205,10 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     e.preventDefault();
     const asked = text.trim();
     if (!asked || sending || acting || lost) return;
+    if ([...asked].length > MAX_REQUEST) {
+      setError(`A change can be at most ${MAX_REQUEST} characters.`);
+      return;
+    }
     const following = live !== null && !dropped;
     let start: ChatBase | null = null;
     if (!following) {
@@ -217,7 +224,13 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     try {
       const next = following && live ? await client.send(live.id, { request: asked, ...(steppedBack && selected ? { revision: selected.n } : {}) }) : await client.start({ request: asked, basedOn: start!.basedOn, theme: start!.file });
       if (!alive.current) return;
-      if (!following) onSession(next.id);
+      if (!following) {
+        if (chosen.current !== sessionId) {
+          setText((now) => (now.trim() === asked ? "" : now));
+          return;
+        }
+        onSession(next.id);
+      }
       setLocal(next);
       setStepped(null);
       setApplied(null);
@@ -267,12 +280,16 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         done = await library.saved(saved, { id: null, version: null, baseName: file.name, file, seeded: false }, target, painter, dark);
       }
       if (!alive.current) return;
-      if (done.fail) reread.current = true;
-      else setApplied(previewKey);
+      if (done.fail) {
+        reread.current = true;
+        setRepaint((n) => n + 1);
+      } else setApplied(previewKey);
       say(done);
     } catch (e) {
       reread.current = true;
-      if (alive.current) say({ text: `Could not apply ${selected.name}: ${errorText(e)}`, undo: null, fail: true });
+      if (!alive.current) return;
+      setRepaint((n) => n + 1);
+      say({ text: `Could not apply ${selected.name}: ${errorText(e)}`, undo: null, fail: true });
     } finally {
       if (alive.current) setActing(false);
     }
@@ -280,10 +297,12 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
 
   const end = async (discard: boolean) => {
     if (!live || acting || sending) return;
+    const known = fileOf(latest);
     setActing(true);
     setError("");
     try {
       let draft: ThemeEntry | null = null;
+      let kept: ThemeEntry | null = null;
       if (discard && latest) {
         let themes: readonly StoredTheme[];
         try {
@@ -294,7 +313,10 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         }
         if (!alive.current) return;
         const entry = entryIn(themes, latest.theme);
-        draft = owns(entry) ? entry : null;
+        if (owns(entry)) {
+          if (known && entry.file && sameFile(entry.file, known)) draft = entry;
+          else kept = entry;
+        }
       }
       try {
         await client.end(live.id);
@@ -315,6 +337,9 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
             ? { text: `Ended the theme session and kept ${draft.name}, because it changed after Discard read it.`, undo: null, fail: false }
             : { text: `Ended the theme session, but could not discard ${draft.name}: ${errorText(e)}`, undo: null, fail: true };
         }
+      } else if (kept) {
+        library.refresh();
+        done = { text: `Ended the theme session and kept ${kept.name}, because it is not the draft shown here.`, undo: null, fail: false };
       } else if (discard) {
         done = { text: "Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.", undo: null, fail: false };
       }
@@ -384,7 +409,6 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         type="text"
         placeholder={placeholder}
         autoComplete="off"
-        maxLength={2000}
         value={text}
         readOnly={sending || acting}
         disabled={blocked !== null}
@@ -416,7 +440,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
                     {s.turns.length === 1 ? "1 change" : `${s.turns.length} changes`}, {s.revisions.length === 1 ? "1 draft" : `${s.revisions.length} drafts`}. {turnOpen(s.status) ? statusLine(s.status) : ""}
                   </span>
                 </span>
-                <button type="button" className="pbtn quiet" aria-label={`Continue ${recap(s.turns[0]?.text ?? "theme session")}`} onClick={() => onSession(s.id)}>
+                <button type="button" className="pbtn quiet" aria-label={`Continue ${recap(s.turns[0]?.text ?? "theme session")}`} disabled={sending || acting} onClick={() => onSession(s.id)}>
                   Continue
                 </button>
               </li>
