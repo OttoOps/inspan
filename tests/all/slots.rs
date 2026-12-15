@@ -2979,11 +2979,83 @@ fn an_offline_listing_rechooses_a_bound_list_by_its_needs() {
     let cfg = home.path().join(".config/t3-workflow/config.json");
     std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     let user = json!({"repos": {"acme/widgets": {"roles": {
-        "image-gen": [{"model": "claude-opus-5-5"}, {"model": "gpt-image-2"}]
+        "image-gen": [{"model": "claude-opus-5-5"}, {"pool": "art"}, {"model": "gpt-image-2"}]
     }}}});
     std::fs::write(&cfg, user.to_string()).unwrap();
     let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
     let image = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
-    assert_eq!((&image["chosen"], &image["spec"]["model"]), (&json!(1), &json!("gpt-image-2")), "{image}");
+    assert_eq!((&image["chosen"], &image["spec"]["model"]), (&json!(2), &json!("gpt-image-2")), "{image}");
+
+    let pools =
+        json!({"pools": {"art": {"driver": "codex", "model": "gpt-image-2", "members": [{"instanceId": "art"}]}}});
+    std::fs::write(home.path().join("none.json"), pools.to_string()).unwrap();
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let image = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!((&image["chosen"], &image["spec"]["pool"]), (&json!(1), &json!("art")), "{image}");
+}
+
+#[tokio::test]
+async fn a_bound_list_returns_the_pool_it_chose_even_if_usage_changes_on_the_next_probe() {
+    use inspan::usage::{Readings, Usage, UsageSource};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct LastCredit(AtomicBool);
+
+    impl UsageSource for LastCredit {
+        fn usage<'a>(&'a self, ids: &'a [String]) -> inspan::t3::BoxFut<'a, anyhow::Result<Readings>> {
+            Box::pin(async move {
+                let mut readings = Readings::default();
+                if ids == ["codex"] && self.0.swap(true, Ordering::SeqCst) {
+                    readings.usage.insert("codex".into(), Usage { left: 0.0, resets_at: None });
+                }
+                Ok(readings)
+            })
+        }
+    }
+
+    let s = S::on("claude-2", art_config());
+    if !set_origin(&s.repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    art_providers(&s);
+    s.h.app.wf.set_usage_source(Some(std::sync::Arc::new(LastCredit(AtomicBool::new(false)))));
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    s.config(json!({"repos": {"acme/widgets": {"roles": {
+        "image-gen": [{"pool": "art"}, {"provider": "art", "model": "gpt-image-2"}]
+    }}}}));
+    let mine = s.home.join(".claude-2");
+    let role = r#"async () => wf.slot("role", { role: "image-gen" })"#;
+    let first = s.call(role, own(&mine)).await;
+    assert_eq!(first["chosen"], 0, "{first}");
+    assert_eq!(first["modelSelection"]["pool"], "art", "{first}");
+    assert_eq!(first["modelSelection"]["needs"], json!(["imagegen"]));
+    let next = s.call(role, own(&mine)).await;
+    assert_eq!(next["chosen"], 1, "{next}");
+    assert_eq!(next["modelSelection"]["model"], "gpt-image-2", "{next}");
+}
+
+#[tokio::test]
+async fn a_bound_pool_out_of_quota_does_not_report_missing_tags() {
+    let s = S::on("claude-2", art_config());
+    if !set_origin(&s.repo, "git@github.com:acme/widgets.git") {
+        return;
+    }
+    art_providers(&s);
+    let usage = std::sync::Arc::new(inspan::fake::FakeUsage::default());
+    usage.set("codex", 0.0, None);
+    usage.set("claude-2", 0.0, None);
+    s.h.app.wf.set_usage_source(Some(usage));
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    s.config(json!({"repos": {"acme/widgets": {"roles": {"image-gen": {"pool": "art"}}}}}));
+    let mine = s.home.join(".claude-2");
+    let image = s.call(r#"async () => wf.slot("role", { role: "image-gen" })"#, own(&mine)).await;
+    assert!(image["modelSelection"].is_null(), "{image}");
+    assert!(image["lacks"].is_null() && image["needsProblem"].is_null(), "{image}");
+    assert!(image["problem"].as_str().unwrap().contains("has no usage left"), "{image}");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!(listed["problem"], image["problem"], "{listed}");
+    assert!(listed["needsProblem"].is_null(), "{listed}");
 }

@@ -108,7 +108,7 @@ impl Tags {
 #[derive(Clone, Debug, Default)]
 pub struct Tagger {
     config: CapabilityConfig,
-    pools: BTreeMap<String, PoolConfig>,
+    pools: Option<BTreeMap<String, PoolConfig>>,
 }
 
 fn model_name(model: &str) -> String {
@@ -140,7 +140,11 @@ fn is_text_only(model: &str) -> bool {
 
 impl Tagger {
     pub fn new(config: &Config) -> Tagger {
-        Tagger { config: config.capabilities.clone(), pools: config.pools.clone() }
+        Tagger { config: config.capabilities.clone(), pools: Some(config.pools.clone()) }
+    }
+
+    pub(crate) fn missing_pool(&self, name: &str) -> bool {
+        self.pools.as_ref().is_some_and(|pools| !pools.contains_key(name))
     }
 
     fn user_model(&self, model: &str) -> Option<(&String, &Vec<String>)> {
@@ -188,7 +192,7 @@ impl Tagger {
             return None;
         }
         if let Some(name) = spec["pool"].as_str() {
-            let pool = self.pools.get(name)?;
+            let pool = self.pools.as_ref()?.get(name)?;
             if pool.members.iter().any(|m| self.of_member(pool, m).missing(needs).is_empty()) {
                 return None;
             }
