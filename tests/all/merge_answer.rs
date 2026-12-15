@@ -868,3 +868,33 @@ async fn a_ready_pr_card_leaves_an_answered_ticket_card_revivable() {
     let open: Vec<Value> = cards(&h).into_iter().map(|c| c["id"].clone()).collect();
     assert_eq!(open, vec![json!(merge), json!(id)], "the PR's merge card and the revived card are both open");
 }
+
+#[tokio::test]
+async fn pr_driven_status_moves_skip_when_the_issue_slug_moved_to_another_node() {
+    let h = setup(merge_only());
+    h.github.set_planning_statuses(REPO, STATUSES);
+    let mut orig = inspan::fake::github_issue(41, "Grader", &[], T0);
+    orig["id"] = json!("I_orig_41");
+    h.github.set_issue(REPO, orig);
+    result(&h.exec("async () => wf.issueStatus({ url: 'acme/widgets#41', status: 'In progress' })").await);
+    ticket_and_worker(&h, "1/2", Some("rebase")).await;
+    assert!(h.app.store.link_set_issue_node(WORKER, TICKET, "acme/widgets#41", "I_orig_41").unwrap());
+    open_pr(&h, false);
+
+    // Replace the slug with another issue node before wf.pr opened runs.
+    let mut replacement = inspan::fake::github_issue(41, "Other repo's #41", &[], T0);
+    replacement["id"] = json!("I_other_41");
+    h.github.set_issue(REPO, replacement);
+    result(&h.exec("async () => wf.issueStatus({ url: 'acme/widgets#41', status: 'Backlog' })").await);
+
+    let r = opened(&h).await;
+    assert_eq!(r["issueStatus"]["set"], false, "{r}");
+    assert_eq!(r["issueStatus"]["reason"], "otherIssue", "{r}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("Backlog"));
+
+    // Merging part 1/2 must also skip moving the replacement issue to In progress.
+    let card = ready_card(&h).await;
+    let out = h.app.wf.answer(&card, "merge").await.unwrap();
+    assert_eq!(out["merge"]["status"], "merged", "{out}");
+    assert_eq!(h.github.issue_status(REPO, 41).as_deref(), Some("Backlog"));
+}

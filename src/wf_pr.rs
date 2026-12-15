@@ -576,6 +576,14 @@ enum ReadySource {
 }
 
 impl Wf {
+    fn worker_issue_node(&self, link: &Link, issue: &str) -> Option<String> {
+        if link.identity.issue_node.is_some() {
+            return link.identity.issue_node.clone();
+        }
+        let parent = self.store.link_get(&link.parent).ok().flatten()?;
+        parent.identity.issue.as_deref().filter(|pi| self.same_issue_slug(pi, issue)).and(parent.identity.issue_node)
+    }
+
     pub(crate) async fn pr_call(&self, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         let opened = args["event"] == "opened";
         let mut out = self.pr_event(caller, rep, args).await?;
@@ -583,14 +591,11 @@ impl Wf {
             && out.is_object()
             && out["status"] != "superseded"
             && let Some(me) = caller
-            && let Some(issue) = self
-                .store
-                .link_get(me)
-                .ok()
-                .flatten()
-                .filter(|l| l.role == "worker" && !l.closed)
-                .and_then(|l| l.identity.issue)
-            && let Some(v) = self.move_issue_status(&issue, STATUS_IN_REVIEW, None, None).await
+            && let Some(link) = self.store.link_get(me).ok().flatten().filter(|l| l.role == "worker" && !l.closed)
+            && let Some(issue) = link.identity.issue.as_deref()
+            && let Some(v) = self
+                .move_issue_status(issue, STATUS_IN_REVIEW, None, self.worker_issue_node(&link, issue).as_deref())
+                .await
         {
             out["issueStatus"] = v;
         }
@@ -623,7 +628,8 @@ impl Wf {
             }
         }
         let (Some(_status), Some((wl, issue, n, total))) = (locked, found) else { return Ok(()) };
-        let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None, None).await else {
+        let node = self.worker_issue_node(&wl, &issue);
+        let Some(v) = self.move_issue_status_held(&issue, STATUS_IN_PROGRESS, None, node.as_deref()).await else {
             return Ok(());
         };
         let note = match (v["set"] == true, v["changed"] == true, v["message"].as_str()) {

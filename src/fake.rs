@@ -781,6 +781,7 @@ impl FakeT3 {
                         id.clone(),
                         vec![json!({
                             "position": 0,
+                            "itemId": format!("message:{id}:0"),
                             "type": "user_message",
                             "visibility": "local",
                             "sourceThreadId": id,

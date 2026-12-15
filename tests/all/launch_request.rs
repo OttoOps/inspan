@@ -916,8 +916,9 @@ async fn an_inconclusive_candidate_does_not_block_reconciling_a_later_matching_l
     let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
     assert_eq!(out["pending"], true, "{out}");
     let title = h.fake.launched()[0]["title"].as_str().unwrap().to_string();
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
 
-    // Put an inconclusive candidate sorting BEFORE "launch:1" (truncated opener with no itemId / missing type).
+    // Put an inconclusive candidate sorting BEFORE "launch:1" (truncated prefix of the prompt with no itemId).
     let mut blocker = inspan::fake::thread("a-truncated", "running", T0);
     blocker["title"] = json!(title);
     blocker["projectId"] = json!("p-widgets");
@@ -930,7 +931,7 @@ async fn an_inconclusive_candidate_does_not_block_reconciling_a_later_matching_l
             "visibility": "local",
             "sourceThreadId": "a-truncated",
             "textTruncated": true,
-            "text": "very long unrelated prompt...",
+            "text": msg.chars().take(40).collect::<String>(),
         })],
     );
 
@@ -958,25 +959,13 @@ async fn a_truncated_opening_message_follows_next_text_offset_to_match_launch_id
     h.github.set_issue("acme/widgets", first);
     lose_reply(&h, 1);
 
-    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    let out = h
+        .app
+        .wf
+        .launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), note: Some("x".repeat(25_000)), ..args(1) })
+        .await
+        .unwrap();
     assert_eq!(out["pending"], true, "{out}");
-    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
-    let long_prefix = "x".repeat(25_000);
-    let full = format!("{long_prefix}\n{msg}");
-    // Initial afterPosition:-1 returns the first 20k chars truncated, then itemId + textOffset returns the rest.
-    h.fake.set_items(
-        "launch:1",
-        vec![json!({
-            "position": 0,
-            "itemId": "item-open-0",
-            "type": "user_message",
-            "visibility": "local",
-            "sourceThreadId": "launch:1",
-            "textTruncated": true,
-            "nextTextOffset": 20_000,
-            "text": full,
-        })],
-    );
 
     let mut other = github_issue(1, "Another repository's issue", &[], T0);
     other["id"] = json!("I_other_1");
@@ -991,6 +980,74 @@ async fn a_truncated_opening_message_follows_next_text_offset_to_match_launch_id
     );
     assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
     assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}
+
+#[tokio::test]
+async fn a_quoted_launch_id_or_already_linked_thread_is_not_reconciled() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let title = h.fake.launched()[0]["title"].as_str().unwrap().to_string();
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let launch_id = reservation(&h).launch_id.unwrap();
+
+    // 1) A diagnostic thread in the same project quoting the launch ID in its opening local message.
+    let mut quoted = inspan::fake::thread("a-quoted", "running", T0);
+    quoted["title"] = json!(title);
+    quoted["projectId"] = json!("p-widgets");
+    h.fake.put(quoted);
+    h.fake.set_items(
+        "a-quoted",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "a-quoted",
+            "textTruncated": false,
+            "text": format!("Investigating launch failure for launchId: {launch_id:?}\n\n{msg}"),
+        })],
+    );
+
+    // 2) A thread already linked to another launch in the store with the same title and message text.
+    let mut other_linked = inspan::fake::thread("a-linked-other", "running", T0);
+    other_linked["title"] = json!(title);
+    other_linked["projectId"] = json!("p-widgets");
+    h.fake.put(other_linked);
+    h.fake.set_items(
+        "a-linked-other",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "local",
+            "sourceThreadId": "a-linked-other",
+            "textTruncated": false,
+            "text": msg,
+        })],
+    );
+    let joined = h
+        .exec_as(
+            "a-linked-other",
+            &format!("async () => wf.join({{ parent: {BOARD:?}, label: \"other-ticket\", role: \"ticket\" }})"),
+        )
+        .await;
+    assert!(!joined.is_error, "{}", joined.text);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.link_get("a-linked-other").unwrap().unwrap().label, "other-ticket");
 }
 
 #[tokio::test]

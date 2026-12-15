@@ -5317,6 +5317,10 @@ impl Wf {
             return ExistingLaunch::Unknown("launch has no launchId".into());
         };
         let needle = format!("launchId: {}", json!(launch_id));
+        let expected_message = launch.message.as_deref().unwrap_or_default().trim();
+        if expected_message.is_empty() || !expected_message.contains(&needle) {
+            return ExistingLaunch::Unknown("launch request message missing launchId".into());
+        }
         let scan_key = Self::resend_scan_key(p);
         let project_id = p.project.clone().or_else(|| match &launch.place {
             Place::Project(id) => Some(id.clone()),
@@ -5345,7 +5349,7 @@ impl Wf {
             };
         let mut inconclusive: Option<String> = None;
         for id in exact_links {
-            match self.thread_has_launch_id(&id, &needle).await {
+            match self.thread_matches_launch(&id, expected_message).await {
                 Ok(Some(found)) => {
                     self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
                     return ExistingLaunch::Found(found);
@@ -5419,14 +5423,17 @@ impl Wf {
                 &page.items[..]
             };
             for th in items {
+                if known_other.contains(&th.id) {
+                    continue;
+                }
                 if let Some(pid) = project_id.as_deref()
                     && th.project_id.as_deref().is_some_and(|got| got != pid)
                 {
                     continue;
                 }
                 let matches_title = th.title.as_deref() == Some(launch.title.as_str());
-                let recent_unbound = !known_other.contains(&th.id)
-                    && launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
+                let recent_unbound =
+                    launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
                 if !(matches_title || recent_unbound)
                     || scan.checked_threads.contains(&th.id)
                     || pass_skipped.contains(&th.id)
@@ -5440,7 +5447,7 @@ impl Wf {
                     ));
                 }
                 reads_this_pass += 1;
-                match self.thread_has_launch_id(&th.id, &needle).await {
+                match self.thread_matches_launch(&th.id, expected_message).await {
                     Ok(Some(found)) => {
                         self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
                         return ExistingLaunch::Found(found);
@@ -5520,10 +5527,10 @@ impl Wf {
         ExistingLaunch::Unknown(format!("paused thread list scan after {RESEND_LIST_PAGES} pages; resuming next pass"))
     }
 
-    async fn thread_has_launch_id(
+    async fn thread_matches_launch(
         &self,
         thread_id: &str,
-        needle: &str,
+        expected_message: &str,
     ) -> std::result::Result<Option<Launched>, HarnessError> {
         let read = self
             .harness()
@@ -5569,20 +5576,33 @@ impl Wf {
         if visibility != "local" || source != thread_id {
             return Ok(None);
         }
-        let mut text = item.text.unwrap_or_default();
+        let first_text =
+            item.text.ok_or_else(|| HarnessError::Malformed(format!("reading {thread_id}: item missing text")))?;
+        let mut truncated = item
+            .text_truncated
+            .ok_or_else(|| HarnessError::Malformed(format!("reading {thread_id}: item missing textTruncated")))?;
         let make_launched = |th: Thread| Launched {
             thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
             link: th.link,
             status: (!th.status.is_empty()).then_some(th.status),
             run_id: th.latest_run_id,
         };
-        if text.contains(needle) {
-            return Ok(Some(make_launched(read.thread)));
-        }
-        let mut truncated = item
-            .text_truncated
-            .ok_or_else(|| HarnessError::Malformed(format!("reading {thread_id}: item missing textTruncated")))?;
+        let can_match_prefix = |buf: &str| {
+            let trimmed = buf.trim_start();
+            if trimmed.is_empty() {
+                true
+            } else if trimmed.len() <= expected_message.len() {
+                expected_message.starts_with(trimmed)
+            } else {
+                trimmed.starts_with(expected_message)
+                    && trimmed[expected_message.len()..].chars().all(char::is_whitespace)
+            }
+        };
+        let mut full = first_text.clone();
         if !truncated {
+            return Ok((full.trim() == expected_message).then(|| make_launched(read.thread)));
+        }
+        if !can_match_prefix(&full) {
             return Ok(None);
         }
         let Some(item_id) = item.item_id.filter(|s| !s.is_empty()) else {
@@ -5590,13 +5610,14 @@ impl Wf {
                 "reading {thread_id}: truncated opening user_message missing itemId"
             )));
         };
-        let mut next_offset = item.next_text_offset;
         let mut last_offset = 0u64;
-        let overlap_chars = needle.chars().count();
+        let mut chunk_utf16 = first_text.encode_utf16().count() as u64;
+        let mut next_offset = item.next_text_offset;
         for _ in 0..RESEND_TEXT_CHUNKS {
-            let Some(offset) = next_offset.filter(|&off| off > last_offset) else {
+            let want_offset = last_offset.saturating_add(chunk_utf16);
+            let Some(offset) = next_offset.filter(|&off| off > last_offset && off == want_offset) else {
                 return Err(HarnessError::Unavailable(format!(
-                    "reading {thread_id}: truncated opening user_message did not advance nextTextOffset"
+                    "reading {thread_id}: truncated opening user_message had non-contiguous nextTextOffset"
                 )));
             };
             last_offset = offset;
@@ -5622,22 +5643,20 @@ impl Wf {
                     "reading {thread_id}: continuation omitted item {item_id}"
                 )));
             };
-            let tail: String = {
-                let chars: Vec<char> = text.chars().collect();
-                chars[chars.len().saturating_sub(overlap_chars)..].iter().collect()
-            };
-            let next_text = chunk.text.unwrap_or_default();
-            let combined = format!("{tail}{next_text}");
-            if combined.contains(needle) {
-                return Ok(Some(make_launched(read.thread)));
-            }
+            let next_text = chunk
+                .text
+                .ok_or_else(|| HarnessError::Malformed(format!("reading {thread_id}: continuation missing text")))?;
             truncated = chunk.text_truncated.ok_or_else(|| {
                 HarnessError::Malformed(format!("reading {thread_id}: continuation missing textTruncated"))
             })?;
+            full.push_str(&next_text);
             if !truncated {
+                return Ok((full.trim() == expected_message).then(|| make_launched(read.thread)));
+            }
+            if !can_match_prefix(&full) {
                 return Ok(None);
             }
-            text = next_text;
+            chunk_utf16 = next_text.encode_utf16().count() as u64;
             next_offset = chunk.next_text_offset;
         }
         Err(HarnessError::Unavailable(format!(
