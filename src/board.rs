@@ -6741,12 +6741,15 @@ impl Wf {
         let card =
             self.cards()?.into_iter().find(|c| c.id == id).ok_or_else(|| anyhow!("no open board card {id:?}"))?;
         let sent = card.handle.as_deref().map(|h| self.store.msg_get(h)).transpose()?.flatten();
-        let thread = sent.map(|m| m.from).or_else(|| card.worker.map(|w| w.thread)).or(card.ticket);
+        let thread = match sent {
+            Some(m) if m.from != BOARD && self.store.node_role(&m.from)?.is_some() => Some(m.from),
+            _ => card.worker.map(|w| w.thread).or(card.ticket),
+        };
         let message = match &thread {
             Some(t) => self.last_answer(t, CARD_CONTEXT_CHARS).await?.1.map(|s| self.redact(s).trim().to_string()),
             None => None,
         };
-        Ok(json!({"id": card.id, "thread": thread, "message": message}))
+        Ok(json!({"id": card.id, "handle": card.handle, "thread": thread, "message": message}))
     }
 
     pub fn ask_poll_due(&self, seq: i64) -> bool {

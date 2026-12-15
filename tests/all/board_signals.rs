@@ -74,7 +74,7 @@ async fn a_pending_launch_carries_its_threads_read_time() {
 }
 
 #[tokio::test]
-async fn a_watcher_stall_report_carries_its_cause_and_busy_start() {
+async fn a_watcher_stall_report_carries_its_cause_busy_start_and_ticket_context() {
     let s = start(H::new()).await;
     s.h.fake.put(thread(TICKET, "idle", T0));
     join_board(&s.h, TICKET, "widgets#41").await;
@@ -84,6 +84,12 @@ async fn a_watcher_stall_report_carries_its_cause_and_busy_start() {
     let cards = report_cards(&s).await;
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert_eq!(cards[0]["watch"], json!({"cause": "busyStall", "since": at(1)}));
+
+    let id = cards[0]["id"].as_str().unwrap();
+    let message = "Running the board tests.";
+    s.h.fake.set_items(TICKET, vec![json!({"type": "assistant_message", "position": 1, "text": message})]);
+    let context = s.get(&format!("/api/cards/{id}/context")).await;
+    assert_eq!(context, json!({"id": id, "handle": cards[0]["handle"], "thread": TICKET, "message": message}));
 }
 
 #[tokio::test]

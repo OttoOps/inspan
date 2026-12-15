@@ -88,7 +88,7 @@ function KindPill({ card, tone }: { card: PlacedCard; tone: Tone }) {
 }
 
 type Loaded = { state: "loading" } | { state: "ok"; text: string; from?: string | null } | { state: "error"; text: string };
-type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null } | { state: "error"; text: string } | { state: "remote" };
+type ThreadContext = { state: "loading" } | { state: "ok"; text: string; thread: string | null; handle?: string | null } | { state: "error"; text: string } | { state: "remote" };
 
 function FullMessage({
   card,
@@ -153,7 +153,7 @@ function FullMessage({
     store.readCardContext(card.id).then(
       (m) =>
         live &&
-        setThread(m === null ? { state: "remote" } : { state: "ok", text: typeof m.message === "string" ? m.message : "", thread: m.thread ?? null }),
+        setThread(m === null ? { state: "remote" } : { state: "ok", text: typeof m.message === "string" ? m.message : "", thread: m.thread ?? null, handle: m.handle }),
       (e: unknown) => live && setThread({ state: "error", text: errorText(e) }),
     );
     return () => {
@@ -161,9 +161,13 @@ function FullMessage({
     };
   }, [store, card.id, card.at, card.token]);
 
-  const expected = card.handle ? (msg.state === "ok" ? (msg.from ?? null) : null) : (card.worker?.thread ?? card.ticket);
-  const unverified = !!card.handle && msg.state === "error";
-  const vouched = thread.state === "ok" && (card.handle ? msg.state === "ok" && !!expected && thread.thread === expected : (thread.thread ?? null) === expected);
+  const target = card.worker?.thread ?? card.ticket;
+  const matchesCard = thread.state === "ok" && (thread.handle ?? null) === card.handle && thread.thread === target;
+  const matchesSender = thread.state === "ok" && (thread.handle === undefined || thread.handle === card.handle) &&
+    msg.state === "ok" && !!msg.from && thread.thread === msg.from;
+  const expiredReport = card.kind === "report" && msg.state === "error";
+  const vouched = matchesSender || (matchesCard && (!card.handle || msg.state === "ok" || expiredReport));
+  const unverified = !!card.handle && msg.state === "error" && !vouched;
   const moved = thread.state === "ok" && !unverified && !vouched && !(card.handle && msg.state === "loading");
   const said0 = vouched ? thread.text.trim() : "";
   const same = said0 !== "" && msg.state === "ok" && said0 === untok(msg.text).trim();

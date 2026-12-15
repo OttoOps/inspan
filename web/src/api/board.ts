@@ -44,6 +44,7 @@ export interface CardMessage {
 }
 
 export interface CardContext {
+  handle?: string | null;
   thread?: string | null;
   message?: string | null;
 }
