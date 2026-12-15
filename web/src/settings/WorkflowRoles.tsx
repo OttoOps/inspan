@@ -4,6 +4,7 @@ import { BLANK_FORM, effortChoice, poolChoice, poolInfo, settle, type Choice, ty
 import { stashTake, useAuthStash } from "./stash";
 import {
   bindingDraftFrom,
+  bindingIsActive,
   bindingModelChoice,
   bindingModelOf,
   bindingPayload,
@@ -11,10 +12,10 @@ import {
   bindingProviderChoice,
   bindingRowErrors,
   bindingSummary,
+  isDriverWideProvider,
   move,
   resolveRoleAnchor,
   roleFallbackLabel,
-  roleTargetExists,
   settleBindingRow,
   sourceLabel,
   switchBindingMode,
@@ -77,24 +78,28 @@ function Pick({ id, label, choice, value, onChange }: { id: string; label: strin
 
 function ModelFields({ row, models, idp, onChange }: { row: PickerForm; models: ModelsData | null; idp: string; onChange: (next: PickerForm) => void }) {
   const fit = (r: PickerForm) => (models ? settleBindingRow(models, r) : r);
+  const driverWide = isDriverWideProvider(models, row.provider);
   return (
-    <div className="wf-grid wf-grid-3">
-      <Pick id={`${idp}-provider`} label="Instance" choice={bindingProviderChoice(models, row.provider)} value={row.provider} onChange={(v) => onChange(fit({ ...row, provider: v }))} />
-      <Pick
-        id={`${idp}-model`}
-        label="Model"
-        choice={withCurrent(bindingModelChoice(models, row.provider), row.model, "Choose a model")}
-        value={row.model}
-        onChange={(v) => onChange(fit({ ...row, model: v }))}
-      />
-      <Pick
-        id={`${idp}-effort`}
-        label="Effort"
-        choice={withCurrent(effortChoice(bindingModelOf(models, row.provider, row.model)), row.effort)}
-        value={row.effort}
-        onChange={(v) => onChange({ ...row, effort: v })}
-      />
-    </div>
+    <>
+      <div className="wf-grid wf-grid-3">
+        <Pick id={`${idp}-provider`} label="Instance" choice={bindingProviderChoice(models, row.provider)} value={row.provider} onChange={(v) => onChange(fit({ ...row, provider: v }))} />
+        <Pick
+          id={`${idp}-model`}
+          label="Model"
+          choice={withCurrent(bindingModelChoice(models, row.provider), row.model, "Choose a model")}
+          value={row.model}
+          onChange={(v) => onChange(fit({ ...row, model: v }))}
+        />
+        <Pick
+          id={`${idp}-effort`}
+          label="Effort"
+          choice={withCurrent(effortChoice(bindingModelOf(models, row.provider, row.model)), row.effort)}
+          value={row.effort}
+          onChange={(v) => onChange({ ...row, effort: v })}
+        />
+      </div>
+      {driverWide ? <p className="wf-meta">{`Matches any enabled ${row.provider} instance offering this model.`}</p> : null}
+    </>
   );
 }
 
@@ -306,7 +311,23 @@ function tierRestore(v: TierStash | null): { ed: TierEdit | null; said: WfMsg | 
   };
 }
 
-export function TiersSection({ s, models, opened, keep, write }: { s: WfState; models: ModelsData | null; opened: number; keep: boolean; write: TierWrite }) {
+export function TiersSection({
+  s,
+  models,
+  opened,
+  reset = 0,
+  keep,
+  write,
+  onDirtyChange,
+}: {
+  s: WfState;
+  models: ModelsData | null;
+  opened: number;
+  reset?: number;
+  keep: boolean;
+  write: TierWrite;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const tiers = s.data?.tiers ?? [];
   const topProblems = s.data?.tiersProblems ?? [];
   const [first] = useState(() => tierRestore(stashTake<TierStash>("workflow-tiers")));
@@ -322,13 +343,19 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
     setEdState(edRef.current);
   }, []);
 
-  const seenOpen = useRef(opened);
   useEffect(() => {
-    if (seenOpen.current === opened) return;
-    seenOpen.current = opened;
+    onDirtyChange?.(ed !== null);
+  }, [ed, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const resetKey = `${opened}:${reset}`;
+  const seenOpen = useRef(resetKey);
+  useEffect(() => {
+    if (seenOpen.current === resetKey) return;
+    seenOpen.current = resetKey;
     setEd(() => null);
     setSaid(null);
-  }, [opened, setEd]);
+  }, [resetKey, setEd]);
 
   useEffect(() => {
     if (!models) return;
@@ -379,7 +406,7 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
 
   const save = async () => {
     const cur = edRef.current;
-    if (!cur || cur.busy) return;
+    if (!cur || cur.busy || (!cur.add && cur.target !== null && busyRow === cur.target)) return;
     const tierName = cur.tier.trim();
     const problem = (cur.add ? tierNameProblem(tierName, tiers) : "") || bindingProblem(cur.draft);
     if (problem) {
@@ -424,6 +451,7 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
     if (!t.editable || !t.set || busyRow || ed?.busy) return;
     const op = ++busyOp.current;
     const activeEdId = edRef.current?.id ?? null;
+    const draftAtStart = edRef.current?.draft;
     setBusyRow(t.name);
     setSaid({ text: t.builtin ? `Resetting tier ${t.name}...` : `Clearing tier ${t.name}...` });
     const { fail, data } = await write("DELETE", t.name, null);
@@ -432,13 +460,21 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
       if (busyOp.current === op) setSaid({ text: fail.text, tone: "bad" });
       return;
     }
-    if (activeEdId !== null && edRef.current?.id === activeEdId && !edRef.current.add && edRef.current.target === t.name) {
-      setEd((e) => (e?.id === activeEdId ? null : e));
+    if (
+      activeEdId !== null &&
+      edRef.current?.id === activeEdId &&
+      edRef.current.draft === draftAtStart &&
+      !edRef.current.add &&
+      edRef.current.target === t.name
+    ) {
+      setEd((e) => (e?.id === activeEdId && e.draft === draftAtStart ? null : e));
     }
     if (busyOp.current === op) {
       const remaining = data?.tiers.find((x) => x.set && x.name.toLowerCase() === t.name.toLowerCase());
       const text = remaining
-        ? `Removed tier ${t.name}; ${remaining.name} still overrides this tier.`
+        ? remaining.source === "user tier"
+          ? `Removed tier ${t.name}; ${remaining.name} still overrides this tier.`
+          : `Removed tier ${t.name}; ${remaining.name} is still saved in workflow.json (${sourceLabel(remaining.source)}).`
         : t.builtin
           ? `Reset tier ${t.name} to its built-in default.`
           : `Cleared tier ${t.name}.`;
@@ -450,6 +486,8 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
   const setCount = tiers.filter((t) => t.set).length;
   const curSummary = setCount ? `${setCount} saved${customCount ? ` · ${customCount} custom` : ""}` : "All built-in defaults";
   const nameErr = ed?.add && ed.touched ? tierNameProblem(ed.tier, tiers) : "";
+  const clearingEd = !!ed && !ed.add && ed.target !== null && busyRow === ed.target;
+  const edFrozen = !!ed && (ed.busy || clearingEd);
   const idp = "wf-tiers-ed";
 
   return (
@@ -475,12 +513,14 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
       ) : null}
       {tiers.length ? (
         <ul className="wf-list wf-cards" id="wf-tiers-list">
-          {tiers.map((t) => {
+          {tiers.map((t, ti) => {
             const label = t.line || t.target || (t.set ? bindingSummary(t.value) : t.defaultLine);
+            const displayName = t.name || "(empty name)";
+            const errId = t.problems.length ? `wf-tier-${t.name || `empty-${ti}`}-err` : undefined;
             return (
-              <li key={t.name} className="wf-rov-row wf-item-card" data-tier={t.name} aria-describedby={t.problems.length ? `wf-tier-${t.name}-err` : undefined}>
+              <li key={t.name || `empty:${ti}`} className="wf-rov-row wf-item-card" data-tier={t.name} aria-describedby={errId}>
                 <div className="wf-row">
-                  <span className="wf-name mono">{t.name}</span>
+                  <span className="wf-name mono">{displayName}</span>
                   <span className="wf-rov-tag">{t.builtin ? (t.set ? "built-in · overridden" : "built-in") : "custom"}</span>
                   <span className="wf-rov-src">{sourceLabel(t.source)}</span>
                   {t.editable ? (
@@ -513,7 +553,7 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
                 {label ? <p className="wf-rov-val mono">{label}</p> : null}
                 {t.builtin && t.set && t.defaultLine ? <p className="wf-meta">{`Built-in default: ${t.defaultLine}`}</p> : null}
                 {t.problems.length ? (
-                  <div className="wf-probs" id={`wf-tier-${t.name}-err`}>
+                  <div className="wf-probs" id={errId}>
                     {t.problems.map((p, i) => (
                       <p className="wf-err" key={i}>
                         {p}
@@ -556,7 +596,7 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
               ) : null}
             </div>
           ) : null}
-          <div className="wf-fields" inert={ed.busy ? true : undefined}>
+          <div className="wf-fields" inert={edFrozen ? true : undefined}>
             <BindingFields
               draft={ed.draft}
               allowTier={false}
@@ -564,14 +604,14 @@ export function TiersSection({ s, models, opened, keep, write }: { s: WfState; m
               models={models}
               rowErr={ed.rowErr}
               idp={idp}
-              onChange={(draft) => setEd((x) => x && { ...x, draft, touched: true, rowErr: {}, msg: null })}
+              onChange={(draft) => setEd((x) => (x && !x.busy && (x.add || x.target !== busyRow) ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))}
             />
           </div>
           <div className="wf-acts">
-            <button className="pbtn wf-go" type="button" id={`${idp}-save`} disabled={ed.busy} onClick={() => void save()}>
+            <button className="pbtn wf-go" type="button" id={`${idp}-save`} disabled={edFrozen} onClick={() => void save()}>
               Save tier
             </button>
-            <button className="pbtn" type="button" id={`${idp}-cancel`} disabled={ed.busy} onClick={() => setEd(() => null)}>
+            <button className="pbtn" type="button" id={`${idp}-cancel`} disabled={edFrozen} onClick={() => setEd(() => null)}>
               Cancel
             </button>
             <span className="wf-msg" data-tone={ed.msg?.tone} id={`${idp}-msg`} aria-live="polite">
@@ -643,6 +683,7 @@ function RoleEditor({
   tiers,
   models,
   idp,
+  frozen,
   detachedNotice,
   onChange,
   onSave,
@@ -652,6 +693,7 @@ function RoleEditor({
   tiers: readonly WfTier[];
   models: ModelsData | null;
   idp: string;
+  frozen: boolean;
   detachedNotice?: string | undefined;
   onChange: (draft: BindingDraft) => void;
   onSave: () => void;
@@ -661,14 +703,14 @@ function RoleEditor({
     <div className="wf-oved" id={idp} role="group" aria-labelledby={`${idp}-h`}>
       <h5 id={`${idp}-h`}>{`Edit role ${ed.role} for ${ed.repo}`}</h5>
       {detachedNotice ? <p className="wf-err">{detachedNotice}</p> : null}
-      <div className="wf-fields" inert={ed.busy ? true : undefined}>
+      <div className="wf-fields" inert={frozen ? true : undefined}>
         <BindingFields draft={ed.draft} allowTier={true} tiers={tiers} models={models} rowErr={ed.rowErr} idp={idp} onChange={onChange} />
       </div>
       <div className="wf-acts">
-        <button className="pbtn wf-go" type="button" id={`${idp}-save`} disabled={ed.busy || !!detachedNotice} onClick={onSave}>
+        <button className="pbtn wf-go" type="button" id={`${idp}-save`} disabled={frozen || !!detachedNotice} onClick={onSave}>
           Save role binding
         </button>
-        <button className="pbtn" type="button" id={`${idp}-cancel`} disabled={ed.busy} onClick={onCancel}>
+        <button className="pbtn" type="button" id={`${idp}-cancel`} disabled={frozen} onClick={onCancel}>
           Cancel
         </button>
         <span className="wf-msg" data-tone={ed.msg?.tone} id={`${idp}-msg`} aria-live="polite">
@@ -677,15 +719,6 @@ function RoleEditor({
       </div>
     </div>
   );
-}
-
-function bindingIsActive(r: WfRole): boolean {
-  if (!r.set || r.binding === null) return false;
-  if (r.source === "role binding") return true;
-  if (typeof r.binding === "object" && !Array.isArray(r.binding) && typeof r.binding.tier === "string") {
-    return r.via.toLowerCase() === `tiers.${r.binding.tier.toLowerCase()}`;
-  }
-  return false;
 }
 
 function RoleRow({
@@ -767,6 +800,7 @@ function RoleRow({
 function UnusedRoleRow({
   group,
   groupIndex,
+  rowIndex,
   u,
   editing,
   busy,
@@ -776,6 +810,7 @@ function UnusedRoleRow({
 }: {
   group: WfRepoRoles;
   groupIndex: number;
+  rowIndex: number;
   u: WfUnusedRoleBinding;
   editing: boolean;
   busy: boolean;
@@ -783,11 +818,11 @@ function UnusedRoleRow({
   onClear: () => void;
   editor: React.ReactNode;
 }) {
-  const errId = u.problems.length ? `wf-unused-${groupIndex}-${u.role}-err` : undefined;
+  const errId = u.problems.length ? `wf-unused-${groupIndex}-${u.role || `empty-${rowIndex}`}-err` : undefined;
   return (
     <li className="wf-rov-row wf-role-row" data-unused-role={u.role} aria-describedby={errId}>
       <div className="wf-row">
-        <span className="wf-name mono">{u.role}</span>
+        <span className="wf-name mono">{u.role || "(empty name)"}</span>
         <span className="wf-rov-tag wf-tag-warn">{u.unused ? "unused binding" : "saved binding"}</span>
         {group.editable && group.key && u.editable ? (
           <span className="wf-rov-acts">
@@ -818,7 +853,23 @@ function UnusedRoleRow({
   );
 }
 
-export function RolesSection({ s, models, opened, keep, write }: { s: WfState; models: ModelsData | null; opened: number; keep: boolean; write: RoleWrite }) {
+export function RolesSection({
+  s,
+  models,
+  opened,
+  reset = 0,
+  keep,
+  write,
+  onDirtyChange,
+}: {
+  s: WfState;
+  models: ModelsData | null;
+  opened: number;
+  reset?: number;
+  keep: boolean;
+  write: RoleWrite;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const groups = s.data?.roles ?? [];
   const tiers = s.data?.tiers ?? [];
   const [first] = useState(() => roleRestore(stashTake<RoleStash>("workflow-roles")));
@@ -834,13 +885,19 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
     setEdState(edRef.current);
   }, []);
 
-  const seenOpen = useRef(opened);
   useEffect(() => {
-    if (seenOpen.current === opened) return;
-    seenOpen.current = opened;
+    onDirtyChange?.(ed !== null);
+  }, [ed, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const resetKey = `${opened}:${reset}`;
+  const seenOpen = useRef(resetKey);
+  useEffect(() => {
+    if (seenOpen.current === resetKey) return;
+    seenOpen.current = resetKey;
     setEd(() => null);
     setSaid(null);
-  }, [opened, setEd]);
+  }, [resetKey, setEd]);
 
   useEffect(() => {
     if (!models) return;
@@ -872,7 +929,7 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
 
   const save = async () => {
     const cur = edRef.current;
-    if (!cur || cur.busy) return;
+    if (!cur || cur.busy || busyKey === `${cur.repo}:${cur.role}`) return;
     const problem = bindingProblem(cur.draft);
     if (problem) {
       setEd((e) => (e && e.id === cur.id ? { ...e, msg: { text: problem, tone: "bad" } } : e));
@@ -882,7 +939,7 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
     const { fail } = await write("PUT", cur.repo, cur.role, bindingPayload(cur.draft), { rev: cur.rev, session: cur.session ?? null });
     if (edRef.current?.id !== cur.id) return;
     if (fail) {
-      if (fail.reloaded !== null && !fail.data?.projectsError && !roleTargetExists(fail.data, cur.repo, cur.role, cur.projectId)) {
+      if (fail.reloaded !== null && !fail.data?.projectsError && !resolveRoleAnchor(fail.data, cur)) {
         setEd((e) => (e?.id === cur.id ? null : e));
         setSaid({ text: `Role ${cur.role} for ${cur.repo} changed while you edited it. Check the reloaded roles and try again.`, tone: "bad" });
         return;
@@ -908,6 +965,7 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
     if (busyKey || ed?.busy) return;
     const op = ++busyOp.current;
     const activeEdId = edRef.current?.id ?? null;
+    const draftAtStart = edRef.current?.draft;
     const key = `${repo}:${role}`;
     setBusyKey(key);
     setSaid({ text: `Clearing role ${role} for ${repo}...` });
@@ -917,8 +975,14 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
       if (busyOp.current === op) setSaid({ text: fail.text, tone: "bad" });
       return;
     }
-    if (activeEdId !== null && edRef.current?.id === activeEdId && edRef.current.repo === repo && edRef.current.role === role) {
-      setEd((e) => (e?.id === activeEdId ? null : e));
+    if (
+      activeEdId !== null &&
+      edRef.current?.id === activeEdId &&
+      edRef.current.draft === draftAtStart &&
+      edRef.current.repo === repo &&
+      edRef.current.role === role
+    ) {
+      setEd((e) => (e?.id === activeEdId && e.draft === draftAtStart ? null : e));
     }
     if (busyOp.current === op) setSaid({ text: `Cleared role ${role} for ${repo}.`, tone: "good" });
   };
@@ -929,6 +993,8 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
   const roleCount = groups.reduce((n, g) => n + g.roles.length, 0);
   const curSummary = groups.length ? `${groups.length} ${groups.length === 1 ? "repository" : "repositories"}${roleCount ? ` · ${roleCount} ${roleCount === 1 ? "role" : "roles"}` : ""}` : "None";
   const orphanEditor = !!ed && !anchor;
+  const clearingEd = !!ed && `${ed.repo}:${ed.role}` === busyKey;
+  const edFrozen = !!ed && (ed.busy || clearingEd);
   const detachedNotice = orphanEditor
     ? s.data?.projectsError
       ? "T3 projects could not load; reload Settings before saving this draft."
@@ -942,8 +1008,9 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
         tiers={tiers}
         models={models}
         idp="wf-roles-ed"
+        frozen={edFrozen}
         detachedNotice={notice}
-        onChange={(draft) => setEd((x) => x && { ...x, draft, touched: true, rowErr: {}, msg: null })}
+        onChange={(draft) => setEd((x) => (x && !x.busy && busyKey !== `${x.repo}:${x.role}` ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))}
         onSave={() => void save()}
         onCancel={() => setEd(() => null)}
       />
@@ -1025,11 +1092,12 @@ export function RolesSection({ s, models, opened, keep, write }: { s: WfState; m
                   <div className={g.roles.length ? "wf-unused-box" : undefined}>
                     {g.roles.length ? <p className="wf-meta wf-unused-h">Saved bindings not declared by this repository</p> : null}
                     <ul className="wf-list">
-                      {g.unusedBindings.map((u) => (
+                      {g.unusedBindings.map((u, ui) => (
                         <UnusedRoleRow
-                          key={u.role}
+                          key={u.role || `empty:${ui}`}
                           group={g}
                           groupIndex={gi}
+                          rowIndex={ui}
                           u={u}
                           editing={editingHere(g.projectId, g.key, u.role, true)}
                           busy={rowBusy}
