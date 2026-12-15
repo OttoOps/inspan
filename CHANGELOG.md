@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.94.0](https://github.com/OttoOps/inspan/compare/v0.93.1...v0.94.0) - 2026-12-15
+
+### Added
+
+- register Codex over stdio (ADR 0066)
+
+### Fixed
+
+- *(board)* read the thread on watcher reports
+- bind T3 ownership to the process lifetime
+- verify T3 server runtime ownership
+- guard Codex setup and outbox delivery
+- *(flow)* defer on unreadable live issue bodies
+- *(flow)* defer a pick on failed conflict check
+- *(flow)* preserve retry results and free keys
+- *(reconcile)* decode pending threads without PRs
+
+### Other
+
+- *(flow)* expose retryable picks in the catalog
+
 ## [0.93.1](https://github.com/OttoOps/inspan/compare/v0.93.0...v0.93.1) - 2026-12-15
 
 ### Fixed
