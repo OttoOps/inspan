@@ -4443,11 +4443,11 @@ impl Wf {
         for chunk in asks.chunks(50) {
             let (query, vars) = tickets_query(chunk, false);
             let resp = self.github.graphql(&query, vars).await?;
+            if let Some(e) = errors(&resp) {
+                bail!("wf.flow: revalidating issue paths failed: {e}");
+            }
             if !resp["data"].is_object() {
-                bail!(
-                    "wf.flow: revalidating issue paths failed: {}",
-                    errors(&resp).unwrap_or_else(|| "no data".into())
-                );
+                bail!("wf.flow: revalidating issue paths failed: no data");
             }
             for (i, (query_repo, number)) in chunk.iter().enumerate() {
                 let t = &resp["data"][format!("t{i}")];
@@ -4647,12 +4647,7 @@ impl Wf {
     }
 
     fn flow_cards(&self) -> Result<Vec<(Card, FlowPick)>> {
-        Ok(self
-            .cards()?
-            .into_iter()
-            .filter_map(|c| c.flow.clone().map(|p| (c, p)))
-            .filter(|(c, _)| !self.flow_card_claimed(c.seq))
-            .collect())
+        Ok(self.cards()?.into_iter().filter_map(|c| c.flow.clone().map(|p| (c, p))).collect())
     }
 
     fn retire_flow_card(&self, c: &Card, note: &str) -> Result<bool> {
@@ -4909,11 +4904,16 @@ impl Wf {
         let most_left = active.most;
         let flow_cards = self.flow_cards()?;
         let card_refs: Vec<(String, FlowPick)> = flow_cards.iter().map(|(c, p)| (c.id.clone(), p.clone())).collect();
-        let PickPlan { offered, retire, picks } =
+        let PickPlan { mut offered, retire, picks } =
             plan_picks(cfg.launch, &queue, &card_refs, free, most.map(|_| most_left), conflict_adj.as_ref());
+        let has_room = free > offered.len();
         let mut retired = Vec::new();
         for (idx, note) in retire {
-            let (c, _) = &flow_cards[idx];
+            let (c, pick) = &flow_cards[idx];
+            if cfg.launch == Launch::Ask && self.flow_card_claimed(c.seq) {
+                offered.push((pick.clone(), c.id.clone()));
+                continue;
+            }
             if self.retire_flow_card(c, note)? {
                 retired.push(c.id.clone());
             }
@@ -4925,7 +4925,7 @@ impl Wf {
             "offered": offered.iter().map(|(p, id)| json!({"label": p.label, "card": id})).collect::<Vec<_>>()});
         if picks.is_empty() && run_picks.is_empty() {
             out["picked"] = json!([]);
-            out["reason"] = if free > offered.len() {
+            out["reason"] = if has_room {
                 json!("no ready issue to launch")
             } else if let Some(full) = self.flow_cap_full()? {
                 json!(format!("no free ticket slot: {full}"))
@@ -5200,12 +5200,24 @@ impl Wf {
                 }
                 None => None,
             };
+            let check_mode = || -> Result<()> {
+                if recheck && !self.config().flow.as_ref().is_some_and(|c| c.queue_enabled() && c.launch == Launch::Ask)
+                {
+                    if self.retire_flow_card(card, "flow.launch is no longer ask")? {
+                        self.changed();
+                    }
+                    bail!("card {} is resolved and nothing launched: flow.launch is no longer ask", card.id);
+                }
+                Ok(())
+            };
+            check_mode()?;
             let blocked = match &mut live {
                 Some(live) => Box::pin(self.launch_blocked(&i, None, live, &own)).await?,
                 None => None,
             };
             if recheck {
                 let _g = self.lock.lock().await;
+                check_mode()?;
                 resolve()?;
             }
             if let Some(block) = blocked {

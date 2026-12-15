@@ -4267,7 +4267,9 @@ async fn live_conflict_check_leaves_the_same_card_open_on_a_failed_issue_read() 
     let (answer, ()) = within("the card recheck", async {
         tokio::join!(h.app.wf.answer(&id, "launch"), async {
             preview.arrived().await;
-            assert_eq!(next(&h).await["picked"], json!([]));
+            let during = next(&h).await;
+            assert_eq!(during["picked"], json!([]));
+            assert_eq!(during["offered"], json!([{"label": "widgets#2", "card": id}]));
             let duplicate = h.app.wf.answer(&id, "launch").await.unwrap_err();
             assert!(duplicate.to_string().contains("already being answered"), "{duplicate}");
             preview.release();
@@ -4285,6 +4287,56 @@ async fn live_conflict_check_leaves_the_same_card_open_on_a_failed_issue_read() 
     h.app.wf.answer(&id, "launch").await.unwrap();
     assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
     assert!(flow_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn live_conflict_check_keeps_the_card_on_a_partial_github_error() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let before = flow_cards(&h);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&gate));
+
+    let (answer, ()) = within("the partial issue read", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            gate.arrived().await;
+            let candidate = h.github.issue(REPO, 2).unwrap();
+            h.github.remove_repo(REPO);
+            h.github.set_issue(REPO, candidate);
+            gate.release();
+        })
+    })
+    .await;
+
+    let err = format!("{:#}", answer.unwrap_err());
+    assert!(err.contains("no issue"), "{err}");
+    assert!(titles(&h).is_empty());
+    assert_eq!(flow_cards(&h), before);
+}
+
+#[tokio::test]
+async fn live_conflict_check_retires_a_previewing_card_when_flow_turns_off() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let preview = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+
+    let (answer, ()) = within("switching flow off", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            preview.arrived().await;
+            let cfg = json!({"flow": {"repos": [REPO], "maxTickets": 5, "launch": "off"}});
+            std::fs::write(h.dir.path().join("inspan-config.json"), cfg.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            assert_eq!(next(&h).await["launch"], "off");
+            assert!(flow_cards(&h).is_empty());
+            preview.release();
+        })
+    })
+    .await;
+
+    assert!(answer.is_err(), "{answer:?}");
+    assert!(titles(&h).is_empty());
+    assert!(!h.github.operations().iter().any(|op| op == "flowOpenPrs"));
 }
 
 #[tokio::test]
