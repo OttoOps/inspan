@@ -1519,7 +1519,11 @@ async fn a_ticket_that_hands_off_on_an_open_issue_cards_the_issue() {
     assert!(card.pr.is_none(), "{:?}", card.pr);
     let shown =
         snapshot(&h)["cards"].as_array().unwrap().iter().find(|c| c["id"] == card.id.as_str()).cloned().unwrap();
-    assert_eq!(shown["openIssue"], json!({"issue": "Acme/widgets#41", "ticket": TICKET}), "{shown}");
+    assert_eq!(
+        shown["openIssue"],
+        json!({"issue": "Acme/widgets#41", "ticket": TICKET, "node": "I_acme/widgets#41"}),
+        "{shown}"
+    );
     assert_eq!(
         card.text,
         "Acme/widgets#41 is still open (https://github.com/Acme/widgets/issues/41): close it and reply \

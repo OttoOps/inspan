@@ -7417,6 +7417,311 @@ async fn a_replacement_ticket_closed_from_the_board_clears_an_older_handoffs_sta
     assert_ne!(runs[0]["members"][0]["status"], "stalled", "{runs}");
 }
 
+fn run_by_id<'a>(runs: &'a Value, id: &str) -> &'a Value {
+    runs.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap_or_else(|| panic!("missing run {id} in {runs}"))
+}
+
+fn member_by_number(run: &Value, n: u64) -> &Value {
+    run["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["number"] == n)
+        .unwrap_or_else(|| panic!("missing member #{n} in {run}"))
+}
+
+#[tokio::test]
+async fn a_closed_label_only_ticket_does_not_stall_another_repo_after_workspace_repointing_and_restart() {
+    let fork = "fork/widgets";
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    let mut h = H::build(Vec::new(), cfg);
+    h.github.add_repo(fork);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    issue(&h, fork, 1, &["track: fork-lane"], 2);
+    issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
+    issue(&h, REPO, 1, &["track: acme-lane"], 1);
+
+    // Start the fork lane run while fork/widgets#1 is open so it is a tracked run member.
+    let fork_started = result(&h.exec("async () => wf.flow.start({ lane: 'fork-lane', slots: 1 })").await);
+    let fork_id = fork_started["run"]["id"].as_str().unwrap().to_string();
+
+    // Label-only ticket under fork/widgets hands off while fork/widgets#1 stays open.
+    let mut th = inspan::fake::thread("mcp:t-fork", "running", T0);
+    th["projectId"] = json!("p-widgets");
+    h.fake.put(th);
+    h.wf("mcp:t-fork", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.wf("mcp:t-fork", "send", json!({"kind": "handoff", "body": "handed off, issue left open"})).await;
+
+    let saved = h.app.store.link_get("mcp:t-fork").unwrap().unwrap();
+    assert_eq!(saved.identity.issue.as_deref(), Some("fork/widgets#1"));
+    assert_eq!(saved.identity.issue_node.as_deref(), Some("I_fork/widgets#1"));
+
+    // Repoint the project workspace to acme/widgets and restart the service.
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.reopen();
+    reconcile(&h).await;
+
+    // acme/widgets#1 must not be marked stalled by fork/widgets#1's closed ticket.
+    let acme_started = result(&h.exec("async () => wf.flow.start({ lane: 'acme-lane' })").await);
+    let acme_id = acme_started["run"]["id"].as_str().unwrap().to_string();
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let acme_run = run_by_id(&runs, &acme_id);
+    assert_ne!(member_by_number(acme_run, 1)["status"], "stalled", "{acme_run}");
+    assert_eq!(acme_run["progress"]["stalled"], 0, "{acme_run}");
+
+    // fork/widgets#1 still stalls on its own verified closed ticket until it closes.
+    let fork_run = run_by_id(&runs, &fork_id);
+    assert_eq!(fork_run["state"], "active", "{fork_run}");
+    assert_eq!(member_by_number(fork_run, 1)["status"], "stalled", "{fork_run}");
+    assert_eq!(fork_run["progress"]["stalled"], 1, "{fork_run}");
+
+    h.github.close_issue(fork, 1);
+    h.github.close_issue(fork, 2);
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let fork_after = run_by_id(&runs, &fork_id);
+    assert_eq!(member_by_number(fork_after, 1)["status"], "done", "{fork_after}");
+    assert_eq!(fork_after["state"], "done", "{fork_after}");
+}
+
+#[tokio::test]
+async fn a_legacy_label_only_closed_link_without_placement_evidence_does_not_stall_a_run_member() {
+    let fork = "fork/widgets";
+    for include in [vec![fork, REPO], vec![REPO]] {
+        let cfg = Config::from_value(json!({
+            "maxTicketsTotal": 8,
+            "flow": {"includeRepos": include, "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+        }))
+        .unwrap();
+        let mut h = H::build(Vec::new(), cfg);
+        h.github.add_repo(fork);
+        h.github.add_repo(REPO);
+        h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+        h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+        issue(&h, fork, 1, &[], 1);
+        issue(&h, REPO, 1, &[LANE], 2);
+        issue(&h, REPO, 2, &[LANE, "priority: high"], 1);
+
+        // Start the run with both #2 (launched) and #1 (member) before the legacy closed link
+        // marks #1 skipped.
+        let started = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
+        let run_id = started["run"]["id"].as_str().unwrap().to_string();
+
+        // Legacy closed board link stored before verified issue recording: no identity.issue,
+        // no closed_repo, no PR, and no child workers; project currently points to acme/widgets.
+        let legacy = json!({
+            "child": "mcp:legacy",
+            "parent": BOARD,
+            "label": "widgets#1",
+            "role": "ticket",
+            "parentRole": null,
+            "params": {"down": 45, "miss": 2, "stall": 240},
+            "link": null,
+            "opened": T0,
+            "lastUp": T0,
+            "lastSeen": null,
+            "lastNudge": null,
+            "nudges": 0,
+            "escalated": false,
+            "reported": [],
+            "gate": null,
+            "gateSince": null,
+            "closed": true,
+            "closedAt": T0,
+            "closedHow": "handoff",
+            "unread": [],
+            "badRun": null,
+            "project": "p-widgets",
+        });
+        let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+        conn.execute(
+            "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:legacy', ?1, 1, ?2)",
+            rusqlite::params![BOARD, legacy.to_string()],
+        )
+        .unwrap();
+
+        h.reopen();
+        reconcile(&h).await;
+
+        let runs = result(&h.exec("async () => wf.flow.runs()").await);
+        let run = run_by_id(&runs, &run_id);
+        assert_eq!(member_by_number(run, 1)["status"], "skipped", "{run}");
+        assert_eq!(run["progress"]["stalled"], 0, "{run}");
+
+        // Finishing the only other member must finish the run rather than leaving #1 stalled.
+        h.github.close_issue(REPO, 2);
+        reconcile(&h).await;
+        let runs = result(&h.exec("async () => wf.flow.runs()").await);
+        let run_after = run_by_id(&runs, &run_id);
+        assert_eq!(run_after["state"], "done", "legacy unplaced ticket must not keep the run stalled: {run_after}");
+    }
+}
+
+#[tokio::test]
+async fn a_legacy_label_only_closed_link_with_closing_time_placement_evidence_pins_to_its_own_repo() {
+    let fork = "fork/widgets";
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    let mut h = H::build(Vec::new(), cfg);
+    h.github.add_repo(fork);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    issue(&h, fork, 1, &["track: fork-lane"], 2);
+    issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
+    issue(&h, REPO, 1, &["track: acme-lane"], 1);
+
+    let fork_started = result(&h.exec("async () => wf.flow.start({ lane: 'fork-lane', slots: 1 })").await);
+    let fork_id = fork_started["run"]["id"].as_str().unwrap().to_string();
+
+    // GitHub is briefly unreachable when the label-only ticket hands off, so verification cannot
+    // populate identity.issue, but closing-time repo placement is recorded on the link.
+    let mut th = inspan::fake::thread("mcp:t-outage", "running", T0);
+    th["projectId"] = json!("p-widgets");
+    h.fake.put(th);
+    h.wf("mcp:t-outage", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("GitHub is down")));
+    h.wf("mcp:t-outage", "send", json!({"kind": "handoff", "body": "handed off during outage"})).await;
+
+    let saved = h.app.store.link_get("mcp:t-outage").unwrap().unwrap();
+    assert_eq!(saved.identity.issue, None);
+    assert_eq!(saved.closed_repo.as_deref(), Some("fork/widgets"));
+
+    // Repoint workspace to acme/widgets and restart; closing-time placement keeps it on fork/widgets.
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.reopen();
+    reconcile(&h).await;
+
+    let acme_started = result(&h.exec("async () => wf.flow.start({ lane: 'acme-lane' })").await);
+    let acme_id = acme_started["run"]["id"].as_str().unwrap().to_string();
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let acme_run = run_by_id(&runs, &acme_id);
+    assert_ne!(member_by_number(acme_run, 1)["status"], "stalled", "{acme_run}");
+    assert_eq!(acme_run["progress"]["stalled"], 0, "{acme_run}");
+
+    let fork_run = run_by_id(&runs, &fork_id);
+    assert_eq!(member_by_number(fork_run, 1)["status"], "stalled", "{fork_run}");
+    assert_eq!(fork_run["progress"]["stalled"], 1, "{fork_run}");
+}
+
+#[tokio::test]
+async fn a_closed_link_records_verified_issue_node_and_pins_stall_to_that_node() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 2);
+    issue(&h, REPO, 2, &[LANE, "priority: high"], 1);
+    let started = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
+    let run_id = started["run"]["id"].as_str().unwrap().to_string();
+
+    h.fake.put(inspan::fake::thread("mcp:t-id", "running", T0));
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("GitHub blinked during join")));
+    h.wf(
+        "mcp:t-id",
+        "join",
+        json!({"parent": BOARD, "label": "widgets#1", "role": "ticket", "issue": "acme/widgets#1"}),
+    )
+    .await;
+    assert_eq!(h.app.store.link_get("mcp:t-id").unwrap().unwrap().identity.issue_node, None);
+
+    h.wf("mcp:t-id", "send", json!({"kind": "closed", "body": "closing with open issue"})).await;
+    let saved = h.app.store.link_get("mcp:t-id").unwrap().unwrap();
+    assert_eq!(saved.identity.issue.as_deref(), Some("acme/widgets#1"));
+    assert_eq!(saved.identity.issue_node.as_deref(), Some("I_acme/widgets#1"));
+
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let run = run_by_id(&runs, &run_id);
+    assert_eq!(member_by_number(run, 1)["status"], "stalled", "{run}");
+    assert_eq!(run["progress"]["stalled"], 1, "{run}");
+
+    // Replacing the slug with a different GitHub issue node must not inherit the old stall.
+    let mut other = github_issue(1, "Different issue", &[LANE], "2026-10-02T09:00:00Z");
+    other["id"] = json!("I_different_issue");
+    h.github.set_issue(REPO, other);
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let run_after = run_by_id(&runs, &run_id);
+    assert_ne!(member_by_number(run_after, 1)["status"], "stalled", "{run_after}");
+}
+
+#[tokio::test]
+async fn a_legacy_label_only_closed_link_with_pr_evidence_pins_to_its_own_repo_after_repointing() {
+    let fork = "fork/widgets";
+    let cfg = Config::from_value(json!({
+        "maxTicketsTotal": 8,
+        "flow": {"includeRepos": [fork, REPO], "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+    }))
+    .unwrap();
+    let mut h = H::build(Vec::new(), cfg);
+    h.github.add_repo(fork);
+    h.github.add_repo(REPO);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
+    h.remotes.set("/src/widgets", "git@github.com:fork/widgets.git");
+    issue(&h, fork, 1, &["track: fork-lane"], 2);
+    issue(&h, fork, 2, &["track: fork-lane", "priority: high"], 1);
+    issue(&h, REPO, 1, &["track: acme-lane"], 1);
+
+    let fork_started = result(&h.exec("async () => wf.flow.start({ lane: 'fork-lane', slots: 1 })").await);
+    let fork_id = fork_started["run"]["id"].as_str().unwrap().to_string();
+
+    // Repoint workspace to acme/widgets and insert a legacy closed link with no identity.issue and
+    // no closedRepo, but a persisted PR in fork/widgets.
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    let legacy = json!({
+        "child": "mcp:legacy-pr",
+        "parent": BOARD,
+        "label": "widgets#1",
+        "role": "ticket",
+        "parentRole": null,
+        "params": {"down": 45, "miss": 2, "stall": 240},
+        "link": null,
+        "opened": T0,
+        "lastUp": T0,
+        "lastSeen": null,
+        "lastNudge": null,
+        "nudges": 0,
+        "escalated": false,
+        "reported": [],
+        "gate": null,
+        "gateSince": null,
+        "closed": true,
+        "closedAt": T0,
+        "closedHow": "handoff",
+        "unread": [],
+        "badRun": null,
+        "project": "p-widgets",
+        "pr": {"repo": fork, "number": 9, "head": "abc1234"},
+    });
+    let conn = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    conn.execute(
+        "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:legacy-pr', ?1, 1, ?2)",
+        rusqlite::params![BOARD, legacy.to_string()],
+    )
+    .unwrap();
+
+    h.reopen();
+    reconcile(&h).await;
+
+    let acme_started = result(&h.exec("async () => wf.flow.start({ lane: 'acme-lane' })").await);
+    let acme_id = acme_started["run"]["id"].as_str().unwrap().to_string();
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    let acme_run = run_by_id(&runs, &acme_id);
+    assert_ne!(member_by_number(acme_run, 1)["status"], "stalled", "{acme_run}");
+    assert_eq!(acme_run["progress"]["stalled"], 0, "{acme_run}");
+
+    let fork_run = run_by_id(&runs, &fork_id);
+    assert_eq!(member_by_number(fork_run, 1)["status"], "stalled", "{fork_run}");
+    assert_eq!(fork_run["progress"]["stalled"], 1, "{fork_run}");
+}
+
 fn relabel(h: &H, n: u64, labels: &[&str]) {
     let labels = github_issue(n, "", labels, "2026-10-01T09:00:00Z")["labels"].clone();
     h.github.update_issue(REPO, n, json!({ "labels": labels }));
