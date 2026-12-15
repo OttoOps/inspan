@@ -1873,3 +1873,156 @@ async fn board_redaction_covers_round2_edge_cases() {
     assert_eq!(code, 404, "stale pending drop must stay 404 even when 'pending' is redacted: {err}");
     assert!(err["error"].as_str().unwrap().contains("[redacted]"), "{err}");
 }
+
+#[tokio::test]
+async fn board_redaction_covers_round3_edge_cases() {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+
+    let dir = tempfile::tempdir().unwrap();
+    let escaped_path = dir.path().join("escaped.token");
+    let merge_path = dir.path().join("merge.token");
+    let hold_path = dir.path().join("hold.token");
+    let stuck_path = dir.path().join("stuck.token");
+    let slug_path = dir.path().join("slug.token");
+    let missing_path = dir.path().join("absent.token");
+    std::fs::write(&escaped_path, "quote\"secret-99\n").unwrap();
+    std::fs::write(&merge_path, "merge\n").unwrap();
+    std::fs::write(&hold_path, "hold\n").unwrap();
+    std::fs::write(&stuck_path, "stuck\n").unwrap();
+    std::fs::write(&slug_path, "slugcred77\n").unwrap();
+
+    // S2: URL has a literal password/api_key alongside an unresolved file ref in another query param.
+    // S12: On Unix, a named pipe with no writer must not block startup preloading.
+    let mut headers = serde_json::Map::new();
+    headers.insert("X-Esc".into(), json!(format!("${{file:{}}}", escaped_path.display())));
+    headers.insert("X-Merge".into(), json!(format!("${{file:{}}}", merge_path.display())));
+    headers.insert("X-Hold".into(), json!(format!("${{file:{}}}", hold_path.display())));
+    headers.insert("X-Stuck".into(), json!(format!("${{file:{}}}", stuck_path.display())));
+    headers.insert("X-Slug".into(), json!(format!("${{file:{}}}", slug_path.display())));
+    #[cfg(unix)]
+    {
+        let fifo = dir.path().join("hang.fifo");
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(status.success());
+        headers.insert("X-Fifo".into(), json!(format!("${{file:{}}}", fifo.display())));
+    }
+
+    let config = Config::from_value(json!({
+        "upstreams": [{
+            "name": "docs",
+            "transport": "http",
+            "http": {
+                "url": format!("http://user:urlpass88@127.0.0.1:9/mcp?api_key=urlkey99&other=${{file:{}}}", missing_path.display()),
+                "headers": headers,
+            }
+        }]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    let s = start(H::with_upstreams(config, manager)).await;
+    let csrf = s.csrf();
+    s.h.fake.set_voice(&s.base, &["vtok-tail-secret-88"]);
+
+    // S2: URL password and api_key preloaded despite the missing sibling query file ref.
+    let seq_url =
+        s.h.app
+            .store
+            .ask_insert(
+                "mcp:url-ask",
+                &json!({"question": "URL?", "status": "answered", "answer": "Saw urlpass88 and urlkey99.", "at": T0}),
+            )
+            .unwrap();
+    assert_eq!(
+        ask_by_id(&s.get("/api/state").await["asks"], &format!("q{seq_url}"))["answer"],
+        "Saw [redacted] and [redacted]."
+    );
+
+    // S3: legacy 1503-char ask rows with JSON-escaped upstream prefix AND T3 token prefix.
+    let esc_prefix = r#"quote\"sec"#;
+    let legacy_esc = format!("{}{esc_prefix}...", "x".repeat(1500 - esc_prefix.chars().count()));
+    let seq_esc =
+        s.h.app
+            .store
+            .ask_insert("mcp:esc", &json!({"question": "Esc?", "status": "answered", "answer": legacy_esc, "at": T0}))
+            .unwrap();
+    let t3_prefix = "vtok-tail-sec";
+    let legacy_t3 = format!("{}{t3_prefix}...", "y".repeat(1500 - t3_prefix.chars().count()));
+    let seq_t3 =
+        s.h.app
+            .store
+            .ask_insert("mcp:t3", &json!({"question": "T3?", "status": "answered", "answer": legacy_t3, "at": T0}))
+            .unwrap();
+    let st_tails = s.get("/api/state").await;
+    assert!(
+        ask_by_id(&st_tails["asks"], &format!("q{seq_esc}"))["answer"].as_str().unwrap().ends_with("[redacted]...")
+    );
+    assert!(ask_by_id(&st_tails["asks"], &format!("q{seq_t3}"))["answer"].as_str().unwrap().ends_with("[redacted]..."));
+
+    // S7: colliding redacted card options ["merge", "hold"] disambiguate and route Hold to worker.
+    crate::board::join_board(&s.h, TICKET, "widgets#77").await;
+    s.h.wf(TICKET, "openChild", json!({"role": "worker", "label": "worker#77"})).await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "worker#77", "role": "worker"})).await;
+    s.h.wf(
+        WORKER,
+        "send",
+        json!({
+            "kind": "gate",
+            "gate": "review",
+            "options": ["merge", "hold"],
+            "body": "**ACTION NEEDED:** reply \"merge\" or \"hold\""
+        }),
+    )
+    .await;
+    let st_opts = s.get("/api/state").await;
+    let card_id = st_opts["cards"][0]["id"].as_str().unwrap().to_string();
+    let card_token = st_opts["cards"][0]["token"].as_str().unwrap().to_string();
+    assert_eq!(st_opts["cards"][0]["options"], json!(["[redacted] (1)", "[redacted] (2)"]));
+    let (code, ans) = call(
+        &s,
+        Method::POST,
+        &format!("/api/cards/{card_id}/answer"),
+        Some(json!({"text": "[redacted] (2)", "token": card_token})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 200, "{ans}");
+    assert_eq!(
+        s.h.fake.sent().last().unwrap()["threadId"],
+        WORKER,
+        "second colliding option (hold) must route to worker"
+    );
+
+    // S10: theme proposal draft id does not leak a lowercase slug-compatible credential.
+    let (_, session) = start_session(&s, "slugged", Value::Null).await;
+    let session_thread = session["thread"].as_str().unwrap().to_string();
+    let mut leaked_name = harbor_night();
+    leaked_name["name"] = json!("Harbor slugcred77");
+    let proposed = propose(&s, &session_thread, json!({"theme": leaked_name})).await;
+    assert!(!proposed["theme"]["id"].as_str().unwrap().contains("slugcred77"), "{proposed}");
+    let st_theme = s.get("/api/state").await;
+    assert!(!st_theme.to_string().contains("slugcred77"), "{st_theme}");
+
+    // S11: launch clarification option strips query credentials via canonical issue slug.
+    s.h.fake.set_projects(vec![inspan::fake::project("p1", "/tmp/w")]);
+    let (code, launch) =
+        call(&s, Method::POST, "/api/launch", Some(json!({"issues": ["open the url issue"]})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{launch}");
+    let launch_id = launch["results"][0]["resolve"].as_str().unwrap().to_string();
+    let launch_thread = s.h.app.store.asks_open().unwrap().last().unwrap().1["thread"].as_str().unwrap().to_string();
+    let structured = json!({
+        "lines": [{
+            "line": 1,
+            "question": "Which one?",
+            "options": [{"issue": "https://github.com/acme/widgets/issues/99?token=slugcred77", "project": "p1"}]
+        }]
+    })
+    .to_string();
+    agent_said(&s, &launch_thread, &[("resolve", &structured)]);
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let launch_status = s.get(&format!("/api/launch/{launch_id}")).await;
+    assert!(!launch_status.to_string().contains("slugcred77"), "{launch_status}");
+    assert_eq!(launch_status["results"][0]["options"][0]["issue"], "acme/widgets#99");
+}

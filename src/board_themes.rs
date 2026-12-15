@@ -548,6 +548,27 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
     }
 }
 
+pub(crate) fn safe_theme_id(id: &str, redact: &dyn Fn(String) -> String) -> String {
+    if redact(id.to_string()) == id {
+        return id.to_string();
+    }
+    let mut h: u32 = 0x811c_9dc5;
+    for b in id.as_bytes() {
+        h ^= u32::from(*b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("draft-redacted-{h:08x}")
+}
+
+fn resolve_theme_id(rows: &[LayoutRow], id: &str, redact: &dyn Fn(String) -> String) -> String {
+    if rows.iter().any(|r| r.kind == THEME && r.id == id) {
+        return id.to_string();
+    }
+    rows.iter()
+        .find(|r| r.kind == THEME && safe_theme_id(&r.id, redact) == id)
+        .map_or_else(|| id.to_string(), |r| r.id.clone())
+}
+
 impl Wf {
     pub fn board_theme_sheet(&self) -> anyhow::Result<ThemeSheet> {
         Ok(sheet(&self.store.board_themes_all()?))
@@ -557,8 +578,19 @@ impl Wf {
         let mut out = library(&self.store.board_themes_all()?);
         let redact = self.redactor();
         for t in &mut out.themes {
+            t.id = safe_theme_id(&t.id, &redact);
             t.name = redact(std::mem::take(&mut t.name));
             t.file = crate::board_theme_sessions::redact_theme_file(t.file.clone(), &redact);
+        }
+        if let Some(pick) = out.pick.as_mut() {
+            pick.light = pick.light.take().map(|id| safe_theme_id(&id, &redact));
+            pick.dark = pick.dark.take().map(|id| safe_theme_id(&id, &redact));
+        }
+        if let Some(l) = out.active.light.take() {
+            out.active.light = Some(safe_theme_id(&l, &redact));
+        }
+        if let Some(d) = out.active.dark.take() {
+            out.active.dark = Some(safe_theme_id(&d, &redact));
         }
         Ok(out)
     }
@@ -615,25 +647,29 @@ impl Wf {
             let what = if builtin_theme(id).is_some() { "a built-in theme" } else { "a reserved theme id" };
             return Err(ThemeError::Protected(format!("{name:?} is {what} and cannot be deleted")));
         }
+        let redact = self.redactor();
         let mut deleted = false;
+        let mut removed_id = id.to_string();
         let rows = self.store.board_theme_batch(&self.now(), |rows| {
-            if !rows.iter().any(|r| r.kind == THEME && r.id == id) {
+            let target = resolve_theme_id(rows, id, &redact);
+            if !rows.iter().any(|r| r.kind == THEME && r.id == target) {
                 return Ok(Vec::new());
             }
-            expect.check(id, rows)?;
-            if read_pick(rows).is_some_and(|pick| pick.names(id)) {
+            expect.check(&target, rows)?;
+            if read_pick(rows).is_some_and(|pick| pick.names(&target)) {
                 return Err(invalid(format!(
                     "{id:?} is the board's picked theme; pick another theme before deleting it"
                 )));
             }
             deleted = true;
-            Ok(vec![(THEME.to_string(), id.to_string(), None), (PROPOSAL.to_string(), id.to_string(), None)])
+            removed_id = safe_theme_id(&target, &redact);
+            Ok(vec![(THEME.to_string(), target.clone(), None), (PROPOSAL.to_string(), target, None)])
         })??;
         if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
         }
         let sheet = sheet(&rows);
-        Ok(ThemeDeleted { deleted: id.to_string(), active: sheet.active, rev: sheet.rev })
+        Ok(ThemeDeleted { deleted: removed_id, active: sheet.active, rev: sheet.rev })
     }
 
     pub fn pick_board_theme(&self, raw: &[u8]) -> Result<ThemePicked, ThemeError> {
@@ -1036,7 +1072,7 @@ impl Wf {
                             "the board keeps at most {MAX_THEMES} themes; ask the user to delete one before proposing"
                         )));
                     }
-                    id = free_id(rows, &file.name);
+                    id = free_id(rows, &self.redact(file.name.clone()));
                 }
             }
             let mut writes = vec![

@@ -3444,7 +3444,11 @@ impl Wf {
             return Some(raw.clone());
         }
         let redact = self.redactor();
-        options.iter().find(|o| redact((*o).clone()).eq_ignore_ascii_case(text)).cloned()
+        redacted_options(options, &redact)
+            .into_iter()
+            .zip(options.iter())
+            .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
+            .map(|(_, raw)| raw.clone())
     }
 
     async fn answer_relayed(&self, card: &Card, w: &CardWorker, text: &str) -> Result<Option<Value>> {
@@ -8141,6 +8145,35 @@ fn redact_opt(opt: &mut Option<String>, redact: &dyn Fn(String) -> String) {
     }
 }
 
+fn redacted_options(options: &[String], redact: &dyn Fn(String) -> String) -> Vec<String> {
+    let raw: Vec<String> = options.iter().cloned().map(redact).collect();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for o in &raw {
+        *counts.entry(o.to_ascii_lowercase()).or_insert(0) += 1;
+    }
+    let mut used: HashSet<String> = HashSet::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(raw.len());
+    for o in raw {
+        let key = o.to_ascii_lowercase();
+        let label = if counts[&key] > 1 {
+            let n = seen.entry(key).or_insert(0);
+            loop {
+                *n += 1;
+                let cand = format!("{o} ({n})");
+                if used.insert(cand.to_ascii_lowercase()) {
+                    break cand;
+                }
+            }
+        } else {
+            used.insert(key);
+            o
+        };
+        out.push(label);
+    }
+    out
+}
+
 fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     card.text = redact(std::mem::take(&mut card.text));
     redact_opt(&mut card.label, redact);
@@ -8148,9 +8181,7 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     redact_opt(&mut card.ask, redact);
     redact_opt(&mut card.cause, redact);
     redact_opt(&mut card.ready_when, redact);
-    for o in &mut card.options {
-        *o = redact(std::mem::take(o));
-    }
+    card.options = redacted_options(&card.options, redact);
     for a in &mut card.asked {
         a.text = redact(std::mem::take(&mut a.text));
         if let Some(ans) = a.answer.as_mut() {
@@ -8214,6 +8245,7 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
             redact_opt(&mut turn.reply, redact);
         }
         for rev in &mut session.revisions {
+            rev.theme = crate::board_themes::safe_theme_id(&rev.theme, redact);
             rev.name = redact(std::mem::take(&mut rev.name));
         }
     }
