@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.94.1](https://github.com/OttoOps/inspan/compare/v0.94.0...v0.94.1) - 2026-12-15
+
+### Fixed
+
+- honor watcher limits and peer snoozes
+- release merge leases before handoff delivery
+- recheck escalation and wake eligibility
+- guard repeated closes and stale escalations
+- scope retries and guard escalation enqueue
+- recheck handoff routes under dispatch locks
+- guard dispatch per recipient and retry wakes
+- coordinate adoption with wake dispatch
+- route handoffs to the adopting parent
+- *(board)* retire claimed closing PR rows
+- guard approvals during adoption and retry
+- keep gate and forge decisions consistent
+- preserve merge ownership across adoption
+- guard recovered decisions through delivery
+- bind merge recovery to the approved PR
+- keep merge answer approval across restart
+- *(flow)* guard alias and cache publication
+- *(flow)* reject renamed duplicate reads
+- *(flow)* reject conflicting repository reads
+- *(flow)* guard sibling reads and renamed repos
+- *(flow)* bind cursors to repository and PR IDs
+- preserve flow retries and known paths
+- recheck flow slots and missing issues
+- recheck previewing cards before flow picks
+- respect flow shutdown and partial errors
+- guard launches and retries on issue refresh
+- keep issue paths current across flow picks
+- refresh issue paths before flow launches
+- *(board)* verify launches and archive retries
+- *(themes)* archive cancelled session launches
+- keep buttons on multiline refusal cards
+- *(board)* let resends survive failed notes
+- *(store)* bind scratch picks atomically
+- *(board)* bind scratch picks before briefing
+- *(board)* detach triage and resolver launches
+
+### Other
+
+- crash after moving a handoff and approval
+
 ## [0.94.0](https://github.com/OttoOps/inspan/compare/v0.93.1...v0.94.0) - 2026-12-15
 
 ### Added
