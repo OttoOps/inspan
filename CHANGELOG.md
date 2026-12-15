@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.92.1](https://github.com/OttoOps/inspan/compare/v0.92.0...v0.92.1) - 2026-12-15
+
+### Other
+
+- move icon to assets for T3 project icon
+
 ## [0.92.0](https://github.com/OttoOps/inspan/compare/v0.91.2...v0.92.0) - 2026-12-15
 
 ### Added
