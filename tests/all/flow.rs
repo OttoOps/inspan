@@ -4141,8 +4141,7 @@ async fn exact_spaced_paths_pending_worktrees_priority_displacement_optional_pr_
     );
 }
 
-#[tokio::test]
-async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
+async fn auto_launch_with_running_ticket(count: u64) -> H {
     let cfg = Config::from_value(json!({
         "flow": {
             "repos": [REPO], "optIn": {"label": FLOW}, "maxTickets": 5,
@@ -4154,10 +4153,16 @@ async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
     h.github.add_repo(REPO);
     h.fake.set_projects(vec![project("p-widgets", "/src/widgets")]);
     h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
-    for n in 1..=5 {
+    for n in 1..=count {
         issue(&h, REPO, n, &[FLOW], n as u32);
     }
     ticket(&h, "mcp:t1", "widgets#1").await;
+    h
+}
+
+#[tokio::test]
+async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
+    let h = auto_launch_with_running_ticket(5).await;
     let shared = "## Flow\n- Touches: `src/shared.rs`";
     h.github.set_body(REPO, 3, shared);
     h.github.set_body(REPO, 4, "## Flow\n- Touches: `src/old.rs`");
@@ -4181,6 +4186,53 @@ async fn auto_launch_rechecks_issue_paths_after_the_first_pick() {
     let launched = h.fake.launched();
     let titles: Vec<_> = launched.iter().map(|l| l["title"].as_str().unwrap()).collect();
     assert_eq!(titles, ["widgets#2: Issue 2", "widgets#4: Issue 4"]);
+}
+
+#[tokio::test]
+async fn auto_launch_keeps_paths_added_during_the_pr_read_when_the_next_body_is_missing() {
+    let h = auto_launch_with_running_ticket(3).await;
+    h.github.set_body(REPO, 2, "## Flow\n- Touches: `src/a.rs`");
+    h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/b.rs`");
+    let first = Gate::new();
+    let second = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&first));
+    h.github.fault(Rule::on("flowOpenPrs").call(2).gate(&second));
+
+    within("both PR reads", async {
+        tokio::join!(reconcile(&h), async {
+            first.arrived().await;
+            h.github.set_body(REPO, 1, "## Flow\n- Touches: `src/a.rs`, `src/b.rs`");
+            first.release();
+            second.arrived().await;
+            h.github.update_issue(REPO, 1, json!({"body": null}));
+            second.release();
+        })
+    })
+    .await;
+
+    assert!(h.fake.launched().is_empty(), "{:?}", h.fake.launched());
+}
+
+#[tokio::test]
+async fn auto_launch_rechecks_a_running_ticket_reopened_after_planning() {
+    let h = auto_launch_with_running_ticket(3).await;
+    h.github.close_issue(REPO, 1);
+    h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/shared.rs`");
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+
+    within("the first launch", async {
+        tokio::join!(reconcile(&h), async {
+            gate.arrived().await;
+            h.github.update_issue(REPO, 1, json!({"state": "OPEN", "body": "## Flow\n- Touches: `src/shared.rs`"}));
+            gate.release();
+        })
+    })
+    .await;
+
+    let launched = h.fake.launched();
+    assert_eq!(launched.len(), 1, "{launched:?}");
+    assert_eq!(launched[0]["title"], "widgets#2: Issue 2");
 }
 
 #[tokio::test]
