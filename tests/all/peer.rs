@@ -602,6 +602,34 @@ async fn a_peer_close_prevents_a_stale_board_escalation() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_peer_snooze_during_the_limit_check_prevents_a_board_escalation() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(TICKET, "send", json!({"kind": "report", "body": "Waiting for telemetry"})).await;
+    let card = h.app.wf.cards().unwrap().remove(0);
+    let peer = h.peer();
+    let mut ticket = peer.store.link_get(TICKET).unwrap().unwrap();
+    ticket.nudges = ticket.params.miss;
+    peer.store.link_save(&ticket).unwrap();
+    h.fake.update(TICKET, json!({"status": "failed", "latestRunId": "run:failed", "updatedAt": T0}));
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(2).gate(&gate));
+    let (actions, ()) = tokio::join!(h.tick(1), async {
+        tokio::time::timeout(std::time::Duration::from_secs(1), gate.arrived()).await.unwrap();
+        peer.wf.snooze_at(&card.id, &at(10), None, &Default::default()).await.unwrap();
+        gate.release();
+    });
+    assert!(actions.is_empty(), "{actions:?}");
+    assert_eq!(h.app.wf.cards().unwrap().len(), 1);
+    assert!(peer.store.msgs_recent(&["escalate"], &[BOARD.into()], 1).unwrap().is_empty());
+    let ticket = peer.store.link_get(TICKET).unwrap().unwrap();
+    assert!(!ticket.escalated && ticket.escalation.is_none());
+    assert!(h.tick(9).await.is_empty());
+    assert!(h.tick(10).await.contains(&"escalate widgets#41 to board".to_string()));
+    assert_eq!(h.app.wf.cards().unwrap().iter().filter(|c| c.kind == "escalate").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_peer_flush_holds_the_next_wake_when_dispatch_starts_a_turn() {
     let h = H::new();
     link_ticket_worker(&h).await;

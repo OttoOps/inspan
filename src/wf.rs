@@ -2510,13 +2510,13 @@ impl Wf {
                 continue;
             }
             let th = if force && !items.iter().any(watcher_wake) { None } else { self.read_thread(&to).await.ok() };
-            if let Some(th) = &th
-                && items.iter().any(watcher_wake)
-                && self.limited(&to, Some(th)).await
-            {
-                items.retain(|i| !watcher_wake(i));
-                if items.is_empty() {
-                    continue;
+            if items.iter().any(watcher_wake) {
+                let limited = match &th {
+                    Some(th) => self.limit_status(&to, Some(th)).await,
+                    None => None,
+                };
+                if limited != Some(false) {
+                    items.retain(|i| !watcher_wake(i));
                 }
             }
             let pending = self.store.outbox_ids_to(&to)?;
@@ -2660,6 +2660,10 @@ impl Wf {
     }
 
     pub(crate) async fn limited(&self, id: &str, read: Option<&Value>) -> bool {
+        self.limit_status(id, read).await.unwrap_or(false)
+    }
+
+    async fn limit_status(&self, id: &str, read: Option<&Value>) -> Option<bool> {
         let thread = match read {
             Some(th) => serde_json::from_value::<Thread>(th.clone()).map_err(anyhow::Error::from),
             None => self.harness().read_thread(&ReadThread::latest(id)).await.map(|r| r.thread).map_err(Into::into),
@@ -2669,10 +2673,10 @@ impl Wf {
             Err(e) => Err(e),
         };
         match until {
-            Ok(until) => until.is_some(),
+            Ok(until) => Some(until.is_some()),
             Err(e) => {
                 tracing::warn!("usage limit check skipped thread {id}: {}", self.t3.redact(format!("{e:#}")));
-                false
+                None
             }
         }
     }
