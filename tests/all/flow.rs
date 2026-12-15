@@ -3411,6 +3411,24 @@ async fn a_failed_live_conflict_check_defers_only_the_affected_pick() {
 }
 
 #[tokio::test]
+async fn a_partial_live_ticket_read_defers_the_pick_until_the_issue_is_readable() {
+    let h = serializing_flow("auto");
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    issue(&h, REPO, 2, &[], 2);
+
+    let pick = next(&h).await;
+    let deferred = &pick["picked"][0];
+    assert_eq!(deferred["label"], "widgets#2", "{pick}");
+    assert_eq!(deferred["retryable"], true, "{pick}");
+    assert!(deferred["reason"].as_str().unwrap().contains("acme/widgets#1: no issue"), "{pick}");
+    assert!(h.fake.launched().is_empty());
+
+    issue(&h, REPO, 1, &[], 1);
+    assert_eq!(next(&h).await["picked"][0]["launched"]["ok"], true);
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
 async fn a_failed_live_conflict_check_on_a_card_allows_a_new_offer() {
     let h = serializing_flow("ask");
     issue(&h, REPO, 1, &[], 1);

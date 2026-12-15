@@ -4486,23 +4486,26 @@ impl Wf {
                         live_closed.insert(tk);
                         continue;
                     }
-                    if issue.is_object()
-                        && let Ok(parsed) = parse_node(final_repo, issue)
-                    {
-                        extra_refs.insert(
-                            tk.clone(),
-                            IssueRef {
-                                repo: parsed.issue.repo.clone(),
-                                number: parsed.issue.number,
-                                label: parsed.issue.label.clone(),
-                                url: parsed.issue.url.clone(),
-                                title: Some(parsed.issue.title.clone()),
-                            },
+                    if !issue["body"].is_string() {
+                        bail!(
+                            "wf.flow: could not read the body of {query_repo}#{number}: {}",
+                            errors(&resp).unwrap_or_else(|| "missing issue body".into())
                         );
-                        let sp = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
-                        if !sp.is_empty() {
-                            static_paths.insert(tk, sp);
-                        }
+                    }
+                    let parsed = parse_node(final_repo, issue)?;
+                    extra_refs.insert(
+                        tk.clone(),
+                        IssueRef {
+                            repo: parsed.issue.repo,
+                            number: parsed.issue.number,
+                            label: parsed.issue.label,
+                            url: parsed.issue.url,
+                            title: Some(parsed.issue.title),
+                        },
+                    );
+                    let sp = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
+                    if !sp.is_empty() {
+                        static_paths.insert(tk, sp);
                     }
                 }
             }
