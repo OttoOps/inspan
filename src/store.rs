@@ -574,6 +574,20 @@ pub struct PickHold {
     pub debit: BTreeMap<String, i64>,
 }
 
+#[derive(Clone, Debug)]
+pub enum AskLaunchState {
+    Pending,
+    AlreadyRecorded(i64, Value),
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub enum AskLaunchFinish {
+    Recorded(i64),
+    AlreadyRecorded(i64, Value),
+    Cancelled,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AskLaunch {
@@ -2700,6 +2714,38 @@ impl Store {
         Ok(())
     }
 
+    /// Reserve an Ask launch only while a matching `board_themes` row still exists, in one
+    /// immediate transaction, so a concurrent `board_theme_batch_cancelling` cannot drop the
+    /// session before the launch row lands.
+    pub fn ask_launch_put_if_theme(
+        &self,
+        kind: &str,
+        id: &str,
+        a: &AskLaunch,
+        check: impl FnOnce(&LayoutRow) -> bool,
+    ) -> Result<bool> {
+        let data = serde_json::to_string(a)?;
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let row: Option<LayoutRow> = tx
+            .query_row(
+                "SELECT kind, id, data, updated_at FROM board_themes WHERE kind = ?1 AND id = ?2",
+                params![kind, id],
+                |r| Ok(LayoutRow { kind: r.get(0)?, id: r.get(1)?, data: r.get(2)?, updated_at: r.get(3)? }),
+            )
+            .optional()?;
+        if !row.as_ref().is_some_and(check) {
+            return Ok(false);
+        }
+        tx.execute(
+            "INSERT INTO ask_launches (request, data) VALUES (?1, ?2)
+             ON CONFLICT (request) DO UPDATE SET data = excluded.data",
+            params![a.client_request_id, data],
+        )?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
     pub fn scratch_launch_waiting(&self, kind: &str) -> Result<bool> {
         self.with(|c| {
             c.query_row(
@@ -2747,6 +2793,41 @@ impl Store {
             c.query_row("SELECT data FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()
         })?;
         raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
+    }
+
+    pub fn ask_launch_state(&self, request: &str) -> Result<AskLaunchState> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let pending: Option<i64> =
+            tx.query_row("SELECT 1 FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()?;
+        if pending.is_some() {
+            return Ok(AskLaunchState::Pending);
+        }
+        if let Some((seq, data)) = Self::ask_of_request_in(&tx, request)? {
+            return Ok(AskLaunchState::AlreadyRecorded(seq, data));
+        }
+        Ok(AskLaunchState::Cancelled)
+    }
+
+    /// Delete an unbound theme session row only when its launch is neither still pending in
+    /// `ask_launches` nor already recorded in `asks`, in one immediate transaction.
+    pub fn drop_theme_session_if_unlaunched(&self, kind: &str, id: &str, request: &str) -> Result<AskLaunchState> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let pending: Option<i64> =
+            tx.query_row("SELECT 1 FROM ask_launches WHERE request = ?1", [request], |r| r.get(0)).optional()?;
+        if pending.is_some() {
+            return Ok(AskLaunchState::Pending);
+        }
+        if let Some((seq, data)) = Self::ask_of_request_in(&tx, request)? {
+            return Ok(AskLaunchState::AlreadyRecorded(seq, data));
+        }
+        tx.execute(
+            "DELETE FROM board_themes WHERE kind = ?1 AND id = ?2 AND json_extract(data, '$.thread') IS NULL",
+            params![kind, id],
+        )?;
+        self.commit(tx)?;
+        Ok(AskLaunchState::Cancelled)
     }
 
     pub fn ask_launches(&self) -> Result<Vec<AskLaunch>> {
@@ -2863,6 +2944,24 @@ impl Store {
         rows.into_iter().map(|(t, d)| Ok((t, serde_json::from_str(&d)?))).collect()
     }
 
+    fn ask_launch_finish_in(
+        tx: &rusqlite::Transaction,
+        request: &str,
+        thread: &str,
+        data: &Value,
+        brief: Option<&UnsentBrief>,
+    ) -> Result<Option<i64>> {
+        let removed = tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
+        if removed != 1 {
+            return Ok(None);
+        }
+        tx.execute(
+            "INSERT INTO asks (thread, open, data, brief, brief_request) VALUES (?1, 1, ?2, ?3, ?4)",
+            params![thread, data.to_string(), brief.map(|b| &b.brief), brief.map(|b| &b.send_request_id)],
+        )?;
+        Ok(Some(tx.last_insert_rowid()))
+    }
+
     pub fn ask_launch_finish(
         &self,
         request: &str,
@@ -2871,19 +2970,39 @@ impl Store {
         brief: Option<&UnsentBrief>,
     ) -> Result<Option<i64>> {
         let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        let removed = tx.execute("DELETE FROM ask_launches WHERE request = ?1", [request])?;
-        let seq = if removed == 1 {
-            tx.execute(
-                "INSERT INTO asks (thread, open, data, brief, brief_request) VALUES (?1, 1, ?2, ?3, ?4)",
-                params![thread, data.to_string(), brief.map(|b| &b.brief), brief.map(|b| &b.send_request_id)],
-            )?;
-            Some(tx.last_insert_rowid())
-        } else {
-            None
-        };
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let seq = Self::ask_launch_finish_in(&tx, request, thread, data, brief)?;
         self.commit(tx)?;
         Ok(seq)
+    }
+
+    pub fn ask_launch_finish_with_theme(
+        &self,
+        request: &str,
+        thread: &str,
+        data: &Value,
+        brief: Option<&UnsentBrief>,
+        at: &str,
+        theme_write: impl FnOnce(&[LayoutRow]) -> Result<Option<(String, String, String)>>,
+    ) -> Result<AskLaunchFinish> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(seq) = Self::ask_launch_finish_in(&tx, request, thread, data, brief)? else {
+            return Ok(match Self::ask_of_request_in(&tx, request)? {
+                Some((seq, existing)) => AskLaunchFinish::AlreadyRecorded(seq, existing),
+                None => AskLaunchFinish::Cancelled,
+            });
+        };
+        let rows = Self::board_rows_in(&tx, BoardTable::Themes)?;
+        if let Some((kind, id, row_data)) = theme_write(&rows)? {
+            tx.execute(
+                "INSERT INTO board_themes (kind, id, data, updated_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (kind, id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                params![kind, id, row_data, at],
+            )?;
+        }
+        self.commit(tx)?;
+        Ok(AskLaunchFinish::Recorded(seq))
     }
 
     pub fn ask_insert(&self, thread: &str, data: &Value) -> Result<i64> {
@@ -3091,16 +3210,20 @@ impl Store {
         row.map(|(seq, open, d)| Ok((seq, open, serde_json::from_str(&d)?))).transpose()
     }
 
-    pub fn ask_of_request(&self, request: &str) -> Result<Option<(i64, Value)>> {
-        let row: Option<(i64, String)> = self.with(|c| {
-            c.query_row(
+    fn ask_of_request_in(c: &Connection, request: &str) -> Result<Option<(i64, Value)>> {
+        let row: Option<(i64, String)> = c
+            .query_row(
                 "SELECT seq, data FROM asks WHERE json_extract(data, '$.request') = ?1 ORDER BY seq DESC LIMIT 1",
                 params![request],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()
-        })?;
+            .optional()?;
         row.map(|(seq, d)| Ok((seq, serde_json::from_str(&d)?))).transpose()
+    }
+
+    pub fn ask_of_request(&self, request: &str) -> Result<Option<(i64, Value)>> {
+        let conn = self.lock();
+        Self::ask_of_request_in(&conn, request)
     }
 
     pub fn ask_thread(&self, thread: &str) -> Result<bool> {
@@ -4537,5 +4660,52 @@ mod tests {
         ln.closed = true;
         assert_eq!(store.link_close(&ln, true, Some(("mcp:t", "bye", "m1")), "t").unwrap(), None);
         assert!(store.outbox_all().unwrap().is_empty(), "a close of a moved link queued its wake");
+    }
+
+    #[test]
+    fn drop_theme_session_if_unlaunched_keeps_pending_and_recorded_sessions() {
+        let store = Store::open_memory().unwrap();
+        let row = serde_json::json!({"launch": "req-1", "thread": null, "at": "t", "turns": [], "revisions": []});
+        store
+            .board_theme_batch("t", |_| {
+                Ok::<_, anyhow::Error>(vec![("session".into(), "ts1".into(), Some(row.to_string()))])
+            })
+            .unwrap()
+            .unwrap();
+        let launch = AskLaunch {
+            client_request_id: "req-1".into(),
+            question: "Theme: warmer".into(),
+            request: serde_json::json!({}),
+            pick: None,
+            scratch: None,
+        };
+        assert!(store.ask_launch_put_if_theme("session", "ts1", &launch, |_| true).unwrap());
+
+        assert!(matches!(
+            store.drop_theme_session_if_unlaunched("session", "ts1", "req-1").unwrap(),
+            AskLaunchState::Pending
+        ));
+        assert_eq!(store.board_themes_all().unwrap().len(), 1);
+
+        let ask = serde_json::json!({"question": "Theme: warmer", "thread": "launch:1", "request": "req-1", "at": "t"});
+        assert!(store.ask_launch_finish("req-1", "launch:1", &ask, None).unwrap().is_some());
+        assert!(matches!(
+            store.drop_theme_session_if_unlaunched("session", "ts1", "req-1").unwrap(),
+            AskLaunchState::AlreadyRecorded(_, _)
+        ));
+        assert_eq!(store.board_themes_all().unwrap().len(), 1);
+
+        let row2 = serde_json::json!({"launch": "req-2", "thread": null, "at": "t", "turns": [], "revisions": []});
+        store
+            .board_theme_batch("t", |_| {
+                Ok::<_, anyhow::Error>(vec![("session".into(), "ts2".into(), Some(row2.to_string()))])
+            })
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            store.drop_theme_session_if_unlaunched("session", "ts2", "req-2").unwrap(),
+            AskLaunchState::Cancelled
+        ));
+        assert!(store.board_themes_all().unwrap().iter().all(|r| r.id != "ts2"));
     }
 }

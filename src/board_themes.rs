@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::board_theme_sessions::{SESSION, read_session, session_of_thread};
+use crate::board_theme_sessions::{PENDING_ARCHIVE, SESSION, read_session, session_of_thread};
 use crate::contexts::name_order;
 use crate::store::LayoutRow;
 use crate::theme::builtins::{BUILTIN_IDS, BUILTIN_THEMES, DEFAULT_THEME_ID, EXACT_BUILTINS, builtin_theme};
@@ -521,6 +521,7 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
             PICK if row.id == ORDER_ID => {}
             PROPOSAL if rows.iter().any(|r| r.kind == THEME && r.id == row.id) => {}
             SESSION if read_session(row).is_some() => {}
+            PENDING_ARCHIVE if !row.id.is_empty() => {}
             _ => discarded.push(row.id.clone()),
         }
     }

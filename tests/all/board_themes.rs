@@ -1,6 +1,6 @@
 use inspan::board_themes::{MAX_THEMES, PICK_ORDER_KEEP_MINUTES, ThemeExpect};
 use inspan::config::Config;
-use inspan::fake::{Failure, Rule};
+use inspan::fake::{Failure, Gate, Rule};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -1435,6 +1435,377 @@ async fn ending_a_session_t3_has_not_confirmed_cancels_its_launch() {
     s.h.fake.clear_faults();
     s.h.app.wf.resume_launches().await.unwrap();
     assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+}
+
+#[tokio::test]
+async fn deleting_a_session_during_model_resolution_cancels_its_launch() {
+    let s = start(H::new()).await;
+    let seen = s.h.fake.calls().iter().filter(|op| *op == "orchestrator_capabilities").count();
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("orchestrator_capabilities").call(seen + 1).gate(&gate));
+
+    let http = s.http.clone();
+    let base = s.base.clone();
+    let csrf = s.csrf();
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let start_req = tokio::spawn(async move {
+        let r = http
+            .post(format!("{base}/api/board/theme/sessions"))
+            .header("Origin", &base)
+            .header("X-Inspan-CSRF", &csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+    });
+
+    gate.arrived().await;
+    let st = s.get("/api/state").await;
+    let sessions = st["themeSessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 1, "{st}");
+    let id = sessions[0]["id"].as_str().unwrap().to_string();
+    assert_eq!((&sessions[0]["status"], &sessions[0]["thread"]), (&json!("pending"), &Value::Null), "{sessions:?}");
+
+    let (code, gone) =
+        call(&s, Method::DELETE, &format!("/api/board/theme/sessions/{id}"), None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+    assert_eq!(gone["deleted"], json!(id));
+
+    gate.release();
+    let (start_code, start_body) = start_req.await.unwrap();
+    assert_eq!(start_code, 404, "{start_body}");
+    assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty(), "{:?}", s.h.app.store.ask_launches().unwrap());
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+    let after = s.get("/api/state").await;
+    assert_eq!(after["themeSessions"], json!([]));
+    assert_eq!(after["asks"], json!([]));
+    assert_eq!(after["cards"], json!([]));
+}
+
+#[tokio::test]
+async fn deleting_a_pooled_session_during_model_resolution_refunds_its_pick() {
+    let c = json!({
+        "pools": {"opus": {
+            "driver": "claudeAgent",
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "members": [
+                {"instanceId": "claude-a", "weight": 1},
+                {"instanceId": "claude-b", "weight": 1}
+            ]
+        }},
+        "board": {"askPool": "opus"},
+    });
+    let s = start(H::build(Vec::new(), Config::from_value(c).unwrap())).await;
+    s.h.fake.set_providers(vec![
+        inspan::fake::provider("claude-a", "claudeAgent", &["claude-opus-5-5"]),
+        inspan::fake::provider("claude-b", "claudeAgent", &["claude-opus-5-5"]),
+    ]);
+    let seen = s.h.fake.calls().iter().filter(|op| *op == "orchestrator_capabilities").count();
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("orchestrator_capabilities").call(seen + 1).gate(&gate));
+
+    let http = s.http.clone();
+    let base = s.base.clone();
+    let csrf = s.csrf();
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let start_req = tokio::spawn(async move {
+        let r = http
+            .post(format!("{base}/api/board/theme/sessions"))
+            .header("Origin", &base)
+            .header("X-Inspan-CSRF", &csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+    });
+
+    gate.arrived().await;
+    let id = s.get("/api/state").await["themeSessions"][0]["id"].as_str().unwrap().to_string();
+    let (code, gone) =
+        call(&s, Method::DELETE, &format!("/api/board/theme/sessions/{id}"), None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+
+    gate.release();
+    let (start_code, start_body) = start_req.await.unwrap();
+    assert_eq!(start_code, 404, "{start_body}");
+    assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty(), "{:?}", s.h.app.store.ask_launches().unwrap());
+    assert!(s.h.app.store.picks("opus", 100).unwrap().is_empty(), "{:?}", s.h.app.store.picks("opus", 100).unwrap());
+    let nonzero: Vec<_> = s.h.app.store.pool_credits("opus").unwrap().into_iter().filter(|(_, c)| *c != 0).collect();
+    assert!(nonzero.is_empty(), "pool pick debit must be refunded: {nonzero:?}");
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.fake.launched().is_empty(), "{:?}", s.h.fake.launched());
+}
+
+#[tokio::test]
+async fn deleting_a_session_while_t3_is_launching_archives_the_thread_and_skips_ask() {
+    let s = start(H::new()).await;
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+
+    let http = s.http.clone();
+    let base = s.base.clone();
+    let csrf = s.csrf();
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let start_req = tokio::spawn(async move {
+        let r = http
+            .post(format!("{base}/api/board/theme/sessions"))
+            .header("Origin", &base)
+            .header("X-Inspan-CSRF", &csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+    });
+
+    gate.arrived().await;
+    let id = s.get("/api/state").await["themeSessions"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(s.h.app.store.ask_launches().unwrap().len(), 1);
+    let (code, gone) =
+        call(&s, Method::DELETE, &format!("/api/board/theme/sessions/{id}"), None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+    assert!(s.h.app.store.ask_launches().unwrap().is_empty());
+
+    gate.release();
+    let (start_code, start_body) = start_req.await.unwrap();
+    assert_eq!(start_code, 404, "{start_body}");
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId": "launch:1", "action": "archive"})]);
+    let after = s.get("/api/state").await;
+    assert_eq!(after["themeSessions"], json!([]));
+    assert_eq!(after["asks"], json!([]));
+    assert_eq!(after["cards"], json!([]));
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.launched().len(), 1, "{:?}", s.h.fake.launched());
+}
+
+#[tokio::test]
+async fn a_refused_archive_after_cancelling_an_in_flight_launch_is_retried() {
+    let s = start(H::new()).await;
+    let gate = Gate::new();
+    let archive_gate = Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).gate(&archive_gate));
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::refused("t3_thread_organize: busy")));
+
+    let http = s.http.clone();
+    let base = s.base.clone();
+    let csrf = s.csrf();
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let start_req = tokio::spawn(async move {
+        let r = http
+            .post(format!("{base}/api/board/theme/sessions"))
+            .header("Origin", &base)
+            .header("X-Inspan-CSRF", &csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+    });
+
+    gate.arrived().await;
+    let id = s.get("/api/state").await["themeSessions"][0]["id"].as_str().unwrap().to_string();
+    let (code, gone) =
+        call(&s, Method::DELETE, &format!("/api/board/theme/sessions/{id}"), None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+
+    gate.release();
+    archive_gate.arrived().await;
+    assert!(
+        s.h.app.store.board_themes_all().unwrap().iter().any(|r| r.kind == "archive" && r.id == "launch:1"),
+        "pending archive row must be persisted before calling T3 organize"
+    );
+
+    archive_gate.release();
+    let (start_code, start_body) = start_req.await.unwrap();
+    assert_eq!(start_code, 404, "{start_body}");
+    assert!(s.h.fake.organized().is_empty(), "first archive failed: {:?}", s.h.fake.organized());
+    assert_eq!(s.get("/api/board/themes").await["discarded"], json!([]));
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId": "launch:1", "action": "archive"})]);
+    assert!(
+        s.h.app.store.board_themes_all().unwrap().iter().all(|r| r.kind != "archive"),
+        "pending archive row must be cleared once archive succeeds"
+    );
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(s.h.fake.organized().len(), 1, "cleared after retry succeeds");
+}
+
+#[tokio::test]
+async fn failing_archive_retries_rotate_so_later_threads_are_not_starved() {
+    let s = start(H::new()).await;
+    // Seed launch:5 with a future updated_at so a backward wall-clock step puts failed retries
+    // at an earlier updated_at; sequence-based ordering must still rotate past them.
+    s.h.app
+        .store
+        .board_theme_batch("2026-12-16T00:00:00Z", |_| {
+            Ok::<_, anyhow::Error>(vec![(
+                "archive".into(),
+                "launch:5".into(),
+                Some(r#"{"seq":5,"token":"t5"}"#.into()),
+            )])
+        })
+        .unwrap()
+        .unwrap();
+    s.h.app
+        .store
+        .board_theme_batch(T0, |_| {
+            Ok::<_, anyhow::Error>(
+                (1..=4)
+                    .map(|n| {
+                        ("archive".into(), format!("launch:{n}"), Some(format!(r#"{{"seq":{n},"token":"t{n}"}}"#)))
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    for n in 1..=4 {
+        let target = format!("launch:{n}");
+        s.h.fake.fault(Rule::on("t3_thread_organize").target(&target).fail(Failure::refused("busy")));
+    }
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert!(s.h.fake.organized().is_empty(), "first pass hits the 4 failing rows: {:?}", s.h.fake.organized());
+
+    s.h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(
+        s.h.fake.organized(),
+        vec![json!({"threadId": "launch:5", "action": "archive"})],
+        "second pass must rotate past failing rows even when updated_at is earlier"
+    );
+    assert!(s.h.app.store.board_themes_all().unwrap().iter().all(|r| r.id != "launch:5"));
+}
+
+#[tokio::test]
+async fn a_failed_archive_retry_does_not_recreate_a_cleared_archive_row() {
+    let s = start(H::new()).await;
+    s.h.app
+        .store
+        .board_theme_batch(T0, |_| {
+            Ok::<_, anyhow::Error>(vec![(
+                "archive".into(),
+                "launch:1".into(),
+                Some(r#"{"seq":1,"token":"tok1"}"#.into()),
+            )])
+        })
+        .unwrap()
+        .unwrap();
+
+    let retry_gate = Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).gate(&retry_gate));
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::refused("busy")));
+
+    let wf = s.h.app.wf.clone();
+    let retry_task = tokio::spawn(async move {
+        wf.resume_launches().await.unwrap();
+    });
+
+    retry_gate.arrived().await;
+    // Simulate another caller succeeding and clearing the archive row while the retry RPC is in flight.
+    s.h.app
+        .store
+        .board_theme_batch(T0, |_| Ok::<_, anyhow::Error>(vec![("archive".into(), "launch:1".into(), None)]))
+        .unwrap()
+        .unwrap();
+
+    retry_gate.release();
+    retry_task.await.unwrap();
+
+    assert!(
+        s.h.app.store.board_themes_all().unwrap().iter().all(|r| r.kind != "archive"),
+        "failed retry must not recreate a cleared archive row"
+    );
+}
+
+#[tokio::test]
+async fn a_peer_watcher_recording_a_theme_launch_does_not_archive_the_live_thread() {
+    let s = start(H::new()).await;
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+
+    let http = s.http.clone();
+    let base = s.base.clone();
+    let csrf = s.csrf();
+    let body = json!({"request": "warmer", "basedOn": null, "theme": harbor_night()});
+    let start_req = tokio::spawn(async move {
+        let r = http
+            .post(format!("{base}/api/board/theme/sessions"))
+            .header("Origin", &base)
+            .header("X-Inspan-CSRF", &csrf)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        (r.status().as_u16(), r.json::<Value>().await.unwrap_or(Value::Null))
+    });
+
+    gate.arrived().await;
+    let launches = s.h.app.store.ask_launches().unwrap();
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    let request_id = launches[0].client_request_id.clone();
+    let recorded = json!({
+        "question": "Theme: warmer",
+        "thread": "launch:1",
+        "link": null,
+        "status": "running",
+        "answer": null,
+        "at": T0,
+        "answeredAt": null,
+        "archived": false,
+        "request": request_id,
+    });
+    assert!(s.h.app.store.ask_launch_finish(&request_id, "launch:1", &recorded, None).unwrap().is_some());
+
+    gate.release();
+    let (start_code, start_body) = start_req.await.unwrap();
+    assert_eq!(start_code, 201, "{start_body}");
+    assert_eq!((&start_body["status"], &start_body["thread"]), (&json!("running"), &json!("launch:1")), "{start_body}");
+    assert!(s.h.fake.organized().is_empty(), "{:?}", s.h.fake.organized());
+    let after = s.get("/api/state").await;
+    assert_eq!(after["themeSessions"][0]["thread"], json!("launch:1"), "{after}");
+}
+
+#[tokio::test]
+async fn deleting_an_unbound_session_whose_ask_was_already_recorded_archives_its_thread() {
+    let s = start(H::new()).await;
+    s.h.fake.fault(Rule::on("t3_thread_launch").call(1).fail_after_effect(Failure::down("the reply was lost")));
+    let (code, r) = start_session(&s, "warmer", Value::Null).await;
+    assert_eq!((code, &r["status"], &r["thread"]), (201, &json!("pending"), &Value::Null), "{r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    let request_id = s.h.app.store.ask_launches().unwrap()[0].client_request_id.clone();
+    let recorded = json!({
+        "question": "Theme: warmer",
+        "thread": "launch:1",
+        "link": null,
+        "status": "running",
+        "answer": null,
+        "at": T0,
+        "answeredAt": null,
+        "archived": false,
+        "request": request_id,
+    });
+    assert!(s.h.app.store.ask_launch_finish(&request_id, "launch:1", &recorded, None).unwrap().is_some());
+
+    let path = format!("/api/board/theme/sessions/{id}");
+    s.h.fake.fault(Rule::on("t3_thread_organize").call(1).fail(Failure::refused("t3_thread_organize: refused")));
+    let (code, e) = call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await;
+    assert_ne!(code, 200, "{e}");
+    assert_eq!(call(&s, Method::GET, &path, None, None).await.0, 200, "the session stays until archive succeeds");
+
+    let (code, gone) = call(&s, Method::DELETE, &path, None, Some(&s.csrf())).await;
+    assert_eq!(code, 200, "{gone}");
+    assert_eq!(s.h.fake.organized(), vec![json!({"threadId": "launch:1", "action": "archive"})]);
 }
 
 #[tokio::test]
