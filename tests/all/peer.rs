@@ -87,12 +87,9 @@ async fn a_handoff_adopted_by_the_board_before_close_never_wakes_a_thread() {
     assert_eq!(h.wf(BOARD, "show", json!({"handle": handoff["handle"]})).await["to"], BOARD);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_handoff_queued_before_adoption_follows_the_retiring_ticket() {
-    let h = H::new();
-    link_ticket_worker(&h).await;
+async fn adopt_queued_handoff(h: &H, heir: &'static str) -> Value {
+    link_ticket_worker(h).await;
     let peer = h.peer();
-    call(&peer, BOSS, "init", json!({"role": "ticket", "root": true})).await;
     h.app.store.meta_set(LAST_PASS, T0).unwrap();
     let gate = Gate::new();
     h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(1).gate(&gate));
@@ -100,15 +97,85 @@ async fn a_handoff_queued_before_adoption_follows_the_retiring_ticket() {
         gate.arrived().await;
         assert!(peer.store.link_get(WORKER).unwrap().unwrap().closed);
         assert_eq!(peer.store.outbox_all().unwrap()[0].to, TICKET);
-        call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
-        assert_eq!(peer.store.outbox_all().unwrap()[0].to, BOSS);
+        call(&peer, heir, "adopt", json!({"from": TICKET})).await;
         gate.release();
     });
-    assert_eq!(handoff["delivery"], "queued");
     assert!(h.sent().is_empty());
+    assert_eq!(h.wf(heir, "show", json!({"handle": handoff["handle"]})).await["to"], heir);
+    handoff
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_queued_before_adoption_follows_the_retiring_ticket() {
+    let h = H::new();
+    h.wf(BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    let handoff = adopt_queued_handoff(&h, BOSS).await;
+    assert_eq!(handoff["delivery"], "queued");
+    assert_eq!(h.app.store.outbox_all().unwrap()[0].to, BOSS);
     h.tick(1).await;
     assert_handoff_to_heir(&h, &handoff);
     assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_queued_before_board_adoption_reaches_the_feed() {
+    let h = H::new();
+    let handoff = adopt_queued_handoff(&h, BOARD).await;
+    assert_eq!(handoff["delivery"], "board");
+    let feed = h.wf(BOARD, "feed", json!({})).await;
+    assert!(feed[0]["head"].as_str().unwrap().contains("PR merged"), "{feed}");
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn adoption_retries_a_queued_handoff_without_a_watcher() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.fake.fail_tool("t3_thread_send");
+    let handoff = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+    assert_eq!(handoff["delivery"], "queued");
+    h.fake.clear_faults_on("t3_thread_send");
+    call(&h.peer(), BOSS, "adopt", json!({"from": TICKET})).await;
+    assert_handoff_to_heir(&h, &handoff);
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn adoption_waits_for_a_handoff_already_in_the_transport() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let peer = h.peer();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").target(TICKET).call(1).gate(&gate));
+    let (handoff, ()) = tokio::join!(h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})), async {
+        gate.arrived().await;
+        let adopt = call(&peer, BOSS, "adopt", json!({"from": TICKET}));
+        tokio::pin!(adopt);
+        assert!(futures_util::FutureExt::now_or_never(adopt.as_mut()).is_none());
+        assert_eq!(peer.store.outbox_all().unwrap()[0].to, TICKET);
+        gate.release();
+        adopt.await;
+    });
+    assert_eq!(handoff["delivery"], "sent");
+    assert_eq!(h.sent().len(), 1);
+    assert_eq!(h.sent()[0]["threadId"], TICKET);
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_retires_an_escalation_moved_by_adoption() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let store = &h.app.store;
+    let mut worker = store.link_get(WORKER).unwrap().unwrap();
+    let handle = store.msg_new("watcher", TICKET, "escalate", "idle worker", T0).unwrap();
+    store.outbox_push(TICKET, "[inspan escalate from=watcher] idle worker", &handle, T0).unwrap();
+    worker.escalated = true;
+    worker.escalation = Some(inspan::store::Escalation { handle: Some(handle), run: None });
+    store.link_save(&worker).unwrap();
+    let handoff = handoff_during_adoption(&h, BOSS).await;
+    assert_handoff_to_heir(&h, &handoff);
+    assert!(!h.last_message().contains("idle worker"));
 }
 
 const PEER_SEEDS: u64 = 64;

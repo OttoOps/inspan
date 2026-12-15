@@ -296,6 +296,14 @@ struct SavedLink {
     binding: i64,
 }
 
+#[derive(Default)]
+pub(crate) struct AdoptionState<'a> {
+    pub cards: &'a [crate::board::Card],
+    pub answers: &'a [Answered],
+    pub seen_prs: &'a [(String, u64)],
+    pub heir: Option<&'a Link>,
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum LinkClose {
     Moved,
@@ -1262,6 +1270,28 @@ impl Store {
         &self.path
     }
 
+    /// Serialize adoption with close cleanup and the final delivery attempt across
+    /// processes. Never hold a SQLite transaction while awaiting the transport.
+    pub(crate) async fn lock_routing(&self) -> Result<Option<std::fs::File>> {
+        if self.path == Path::new(":memory:") {
+            return Ok(None);
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.path.with_extension("routing.lock"))?;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
         let conn = self.lock();
         let out = f(&conn);
@@ -1598,6 +1628,7 @@ impl Store {
         &self,
         ln: &Link,
         purge: bool,
+        escalation: Option<&str>,
         body: &str,
         at: &str,
         text: impl FnOnce(&str) -> String,
@@ -1612,6 +1643,7 @@ impl Store {
             return Ok(LinkClose::Board);
         }
         let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
+        Self::drop_escalation(&tx, &saved.parent, &ln.child, escalation)?;
         let kind = ln.closed_how.as_deref().context("missing close kind")?;
         let handle = Self::msg_insert(&tx, &ln.child, &saved.parent, kind, body, at)?;
         tx.execute(
@@ -2589,12 +2621,16 @@ impl Store {
         self.with(|c| c.execute("DELETE FROM outbox WHERE to_id = ?1", [to]))
     }
 
-    pub fn outbox_delete(&self, ids: &[i64]) -> Result<()> {
+    pub(crate) fn outbox_ack(&self, to: &str, items: &[OutboxItem]) -> Result<Vec<String>> {
         self.with(|c| {
-            for id in ids {
-                c.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+            let mut st = c.prepare("DELETE FROM outbox WHERE id = ?1 AND to_id = ?2 RETURNING handle")?;
+            let mut removed = Vec::new();
+            for item in items {
+                if let Some(handle) = st.query_row(params![item.id, to], |r| r.get(0)).optional()? {
+                    removed.push(handle);
+                }
             }
-            Ok(())
+            Ok(removed)
         })
     }
 
@@ -2744,8 +2780,44 @@ impl Store {
         Ok(rebound)
     }
 
-    pub fn outbox_retarget(&self, from: &str, to: &str) -> Result<usize> {
-        self.with(|c| c.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![from, to]))
+    pub(crate) fn adopt_links(
+        &self,
+        from: &str,
+        to: &str,
+        children: Vec<Link>,
+        at: &str,
+        state: AdoptionState<'_>,
+    ) -> Result<usize> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::adopt_cards_and_prs(&tx, &children, to, state)?;
+        for mut ln in children {
+            ln.parent = to.into();
+            if let Some(saved) = Self::save_link(&tx, &ln)? {
+                self.saved(&ln, saved);
+            }
+        }
+        let closing = {
+            let mut st = tx.prepare(
+                "SELECT handle, text FROM outbox WHERE to_id = ?1 AND
+                 (text LIKE '[inspan handoff %' OR text LIKE '[inspan closed %')",
+            )?;
+            st.query_map([from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (handle, text) in &closing {
+            tx.execute("UPDATE messages SET to_id = ?2 WHERE seq = ?1", params![handle_seq(handle), to])?;
+            if to == crate::board::BOARD {
+                Self::msg_insert(&tx, from, to, "event", text, at)?;
+            }
+        }
+        if to == crate::board::BOARD {
+            tx.execute("DELETE FROM outbox WHERE to_id = ?1", [from])?;
+        } else {
+            tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![from, to])?;
+        }
+        self.commit(tx)?;
+        Ok(closing.len())
     }
 
     pub fn pending_retarget(&self, from: &str, to: &str, unlinked: bool) -> Result<Vec<String>> {
@@ -2931,20 +3003,11 @@ impl Store {
         Ok(answers)
     }
 
-    pub(crate) fn adopt_links(
-        &self,
-        children: Vec<Link>,
-        cards: &[crate::board::Card],
-        answers: &[Answered],
-        seen_prs: &[(String, u64)],
-        ticket: &str,
-        heir: Option<&Link>,
-    ) -> Result<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        for child in &children {
+    fn adopt_cards_and_prs(tx: &Connection, children: &[Link], ticket: &str, state: AdoptionState<'_>) -> Result<()> {
+        let AdoptionState { cards, answers, seen_prs, heir } = state;
+        for child in children {
             let raw = Self::link_rows(
-                &tx,
+                tx,
                 "WHERE child = ?1 AND parent = ?2 AND closed = 0",
                 params![child.child, child.parent],
             )?
@@ -2957,7 +3020,7 @@ impl Store {
                 bail!("a worker changed pull requests during adoption; try again");
             }
         }
-        let mut current = Self::read_merge_answers(&tx)?;
+        let mut current = Self::read_merge_answers(tx)?;
         current.retain(|a| children.iter().any(|w| w.child == a.worker));
         if current != answers {
             bail!("the merge answers changed during adoption; try again");
@@ -2968,7 +3031,7 @@ impl Store {
                 Some(w) => w.link.as_deref(),
                 None => heir.and_then(|t| t.link.as_deref()),
             };
-            Self::retarget_card(&tx, crate::board::BOARD, card.seq, label.or(card.label.as_deref()), link, ticket)?;
+            Self::retarget_card(tx, crate::board::BOARD, card.seq, label.or(card.label.as_deref()), link, ticket)?;
         }
         for rec in answers {
             if tx.execute(
@@ -2993,16 +3056,10 @@ impl Store {
         }
         if let Some(first) = children.first().filter(|w| w.parent != ticket) {
             for (repo, number) in seen_prs {
-                Self::adopt_seen(&tx, repo, *number, &first.parent, ticket)?;
+                Self::adopt_seen(tx, repo, *number, &first.parent, ticket)?;
             }
         }
-        for mut ln in children {
-            ln.parent = ticket.into();
-            if let Some(saved) = Self::save_link(&tx, &ln)? {
-                self.saved(&ln, saved);
-            }
-        }
-        self.commit(tx)
+        Ok(())
     }
 
     fn adopt_seen(tx: &Connection, repo: &str, number: u64, from: &str, to: &str) -> Result<()> {
@@ -4913,8 +4970,8 @@ mod tests {
         store.link_save(&worker_link()).unwrap();
         let first = store.children("mcp:t1", true).unwrap();
         let second = first.clone();
-        store.adopt_links(first, &[], &[], &[], "mcp:t2", None).unwrap();
-        assert!(store.adopt_links(second, &[], &[], &[], "mcp:t3", None).is_err());
+        store.adopt_links("mcp:t1", "mcp:t2", first, "t", Default::default()).unwrap();
+        assert!(store.adopt_links("mcp:t1", "mcp:t3", second, "t", Default::default()).is_err());
         assert_eq!(store.link_get("mcp:w1").unwrap().unwrap().parent, "mcp:t2");
     }
 
@@ -4927,13 +4984,13 @@ mod tests {
         let old = store.children("mcp:t1", true).unwrap();
         worker.pr = Some(serde_json::from_value(json!({"repo":"acme/widgets","number":7,"head":"abc"})).unwrap());
         store.link_save(&worker).unwrap();
-        assert!(store.adopt_links(old, &[], &[], &[], "mcp:t2", None).is_err());
+        assert!(store.adopt_links("mcp:t1", "mcp:t2", old, "t", Default::default()).is_err());
 
         let current = store.children("mcp:t1", true).unwrap();
         let answer = json!({"repo":"acme/widgets","pr":7,"head":"abc","ticket":"mcp:t1","worker":"mcp:w1",
             "workerLabel":"widgets","answer":"merge","card":"b1","approved":[],"after":[]});
         store.meta_set("merge_answer:acme/widgets#7", &answer.to_string()).unwrap();
-        assert!(store.adopt_links(current, &[], &[], &[], "mcp:t2", None).is_err());
+        assert!(store.adopt_links("mcp:t1", "mcp:t2", current, "t", Default::default()).is_err());
         assert_eq!(store.link_get("mcp:w1").unwrap().unwrap().parent, "mcp:t1");
     }
 
@@ -5406,6 +5463,16 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_outbox_ack_leaves_a_retargeted_wake_queued() {
+        let store = Store::open_memory().unwrap();
+        store.outbox_push("old", "done", "m1", "t").unwrap();
+        let stale = store.outbox_all().unwrap();
+        store.adopt_links("old", "new", vec![], "t", Default::default()).unwrap();
+        assert!(store.outbox_ack("old", &stale).unwrap().is_empty());
+        assert_eq!(store.outbox_all().unwrap()[0].to, "new");
+    }
+
+    #[test]
     fn a_save_after_the_row_moved_away_does_not_bring_it_back() {
         let store = Store::open_memory().unwrap();
         let raw = serde_json::json!({"child": "mcp:old", "parent": "mcp:t", "label": "w", "role": "worker",
@@ -5427,7 +5494,7 @@ mod tests {
         store.link_save(&ln).unwrap();
         assert!(store.link_get("mcp:old").unwrap().is_none());
         ln.closed = true;
-        assert_eq!(store.link_close(&ln, true, "bye", "t", |_| unreachable!()).unwrap(), LinkClose::Moved);
+        assert_eq!(store.link_close(&ln, true, None, "bye", "t", |_| unreachable!()).unwrap(), LinkClose::Moved);
         assert!(store.outbox_all().unwrap().is_empty(), "a close of a moved link queued its wake");
     }
 
