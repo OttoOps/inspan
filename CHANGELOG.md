@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.93.1](https://github.com/OttoOps/inspan/compare/v0.93.0...v0.93.1) - 2026-12-15
+
+### Fixed
+
+- *(flow)* recheck ticket evidence before writes
+- *(flow)* bind ticket closes to the current join
+- *(flow)* address round 4 review findings
+- *(flow)* address round 3 review findings
+- *(flow)* address round 2 review findings
+- *(flow)* address round 1 review findings
+- *(flow)* pin closed ticket placement to issue
+
 ## [0.93.0](https://github.com/OttoOps/inspan/compare/v0.92.3...v0.93.0) - 2026-12-15
 
 ### Added
