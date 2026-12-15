@@ -427,6 +427,32 @@ impl ProcessIdentity {
     pub fn exe(&self) -> &Path {
         &self.exe
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn holds_write_lock(&self, path: &Path) -> bool {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::OpenOptionsExt;
+        let Ok(file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path) else {
+            return false;
+        };
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        lock.l_type = libc::F_RDLCK as libc::c_short;
+        let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+        rc == 0 && lock.l_type == libc::F_WRLCK as libc::c_short && u32::try_from(lock.l_pid) == Ok(self.pid)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn started_by(&self, recorded: jiff::Timestamp) -> bool {
+        let Ok(stat) = std::fs::read_to_string("/proc/stat") else {
+            return false;
+        };
+        let boot = stat.lines().find_map(|line| line.strip_prefix("btime ")?.parse::<u64>().ok());
+        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let (Some(boot), Ok(at)) = (boot, u64::try_from(recorded.as_second())) else {
+            return false;
+        };
+        ticks > 0 && boot.checked_add(self.start_time / ticks as u64).is_some_and(|start| start <= at)
+    }
 }
 
 #[cfg(target_os = "linux")]

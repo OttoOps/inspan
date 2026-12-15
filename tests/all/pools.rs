@@ -1787,15 +1787,30 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
     let bin = t3_home.join("bin").join(exe);
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::copy(std::fs::canonicalize("/bin/bash").unwrap(), &bin).unwrap();
+    let userdata = t3_home.join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    let lock = std::ffi::CString::new(userdata.join("server-owner.sqlite").as_os_str().as_encoded_bytes()).unwrap();
     let spawn = || {
-        std::process::Command::new(&bin)
-            .arg0("bash")
+        let lock = lock.clone();
+        let mut cmd = std::process::Command::new(&bin);
+        cmd.arg0("bash")
             .args(["-c", "printf 'ready\\n'; read -r _"])
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .env_clear()
-            .env("CLAUDE_CONFIG_DIR", claude_config_dir)
-            .spawn()
+            .env("T3CODE_HOME", t3_home)
+            .env("CLAUDE_CONFIG_DIR", claude_config_dir);
+        // Opening the lock only in the child avoids a duplicate fd whose close on exec releases the lock.
+        unsafe {
+            cmd.pre_exec(move || {
+                let fd = libc::open(lock.as_ptr(), libc::O_CREAT | libc::O_RDWR, 0o600);
+                if fd == -1 || libc::lockf(fd, libc::F_TLOCK, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        cmd.spawn()
     };
     let mut tries = 0;
     let child = loop {
@@ -1815,10 +1830,55 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
         .read_line(&mut ready)
         .expect("read fake t3 server readiness");
     assert_eq!(ready, "ready\n", "fake t3 server exited before readiness: {:?}", server.0.try_wait());
-    let runtime = t3_home.join("userdata").join("server-runtime.json");
-    std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
-    std::fs::write(runtime, json!({"pid": server.0.id(), "port": 3773}).to_string()).unwrap();
+    let runtime = json!({
+        "pid": server.0.id(), "port": 3773, "ownerId": "test-owner",
+        "startedAt": jiff::Timestamp::now().to_string()
+    });
+    std::fs::write(userdata.join("server-runtime.json"), runtime.to_string()).unwrap();
     server
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stale_runtime_cannot_select_another_t3_homes_claude_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let stale = dir.path().join("stale");
+    let live = dir.path().join("live");
+    let other_account = dir.path().join("other-account");
+    for exe in ["t3", "t3code"] {
+        let server = t3_server(exe, &live, &other_account);
+        let owner = t3_server(exe, &stale, &dir.path().join("original-account"));
+        let file = stale.join("userdata/server-runtime.json");
+        let runtime = json!({
+            "pid": server.0.id(), "port": 3773, "ownerId": "previous-owner",
+            "startedAt": jiff::Timestamp::now().to_string()
+        });
+        std::fs::write(&file, runtime.to_string()).unwrap();
+        assert!(inspan::t3_http::server_identity_in(&stale).is_err(), "{exe}");
+        drop(owner);
+        assert!(inspan::claude_usage::t3_config_dir(&stale).is_err(), "{exe}");
+        assert_eq!(inspan::claude_usage::t3_config_dir(&live).unwrap(), Some(other_account.clone()));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_legacy_runtime_must_match_the_server_home_and_lifetime() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("live");
+    let account = dir.path().join("account");
+    let server = t3_server("t3", &home, &account);
+    let file = home.join("userdata/server-runtime.json");
+    let mut runtime = json!({"pid": server.0.id(), "port": 3773, "startedAt": jiff::Timestamp::now().to_string()});
+    std::fs::write(&file, runtime.to_string()).unwrap();
+    assert_eq!(inspan::claude_usage::t3_config_dir(&home).unwrap(), Some(account));
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(other.join("userdata")).unwrap();
+    std::fs::copy(&file, other.join("userdata/server-runtime.json")).unwrap();
+    assert!(inspan::claude_usage::t3_config_dir(&other).is_err());
+    runtime["startedAt"] = json!("2000-01-01T00:00:00Z");
+    std::fs::write(&file, runtime.to_string()).unwrap();
+    assert!(inspan::claude_usage::t3_config_dir(&home).is_err());
 }
 
 #[cfg(target_os = "linux")]

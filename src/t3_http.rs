@@ -35,7 +35,13 @@ pub fn t3_home() -> PathBuf {
 
 struct Runtime {
     origin: String,
-    pid: Option<u32>,
+    record: Value,
+}
+
+impl Runtime {
+    fn pid(&self) -> Option<u32> {
+        self.record["pid"].as_u64().and_then(|p| u32::try_from(p).ok())
+    }
 }
 
 fn runtime() -> Result<Runtime, T3Error> {
@@ -45,29 +51,26 @@ fn runtime() -> Result<Runtime, T3Error> {
 fn runtime_in(t3_home: &Path) -> Result<Runtime, T3Error> {
     let path = t3_home.join("userdata").join("server-runtime.json");
     let explicit = std::env::var("INSPAN_T3_ORIGIN").ok().filter(|s| !s.is_empty());
-    let parsed = std::fs::read_to_string(&path).ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    let parsed = std::fs::read_to_string(&path)
+        .map_err(|_| T3Error::Unavailable(format!("T3 Code is not running here: no readable {}", path.display())))
+        .and_then(|raw| {
+            serde_json::from_str::<Value>(&raw).map_err(|e| T3Error::Unavailable(format!("{}: {e}", path.display())))
+        });
     if let Some(origin) = explicit {
-        let pid = parsed.as_ref().and_then(|v| pid_of(&v["pid"]));
-        return checked(origin, pid, "INSPAN_T3_ORIGIN");
+        return checked(origin, parsed.unwrap_or_default(), "INSPAN_T3_ORIGIN");
     }
-    let raw = std::fs::read_to_string(&path)
-        .map_err(|_| T3Error::Unavailable(format!("T3 Code is not running here: no readable {}", path.display())))?;
-    let v: Value = serde_json::from_str(&raw).map_err(|e| T3Error::Unavailable(format!("{}: {e}", path.display())))?;
+    let v = parsed?;
     let origin = v["origin"]
         .as_str()
         .map(String::from)
         .unwrap_or_else(|| format!("http://127.0.0.1:{}", v["port"].as_u64().unwrap_or(3773)));
-    checked(origin, pid_of(&v["pid"]), &path.display().to_string())
+    checked(origin, v, &path.display().to_string())
 }
 
-fn pid_of(v: &Value) -> Option<u32> {
-    v.as_u64().and_then(|p| u32::try_from(p).ok())
-}
-
-fn checked(origin: String, pid: Option<u32>, source: &str) -> Result<Runtime, T3Error> {
+fn checked(origin: String, record: Value, source: &str) -> Result<Runtime, T3Error> {
     let origin = origin.trim_end_matches('/').to_string();
     if private_origin(&origin) {
-        return Ok(Runtime { origin, pid });
+        return Ok(Runtime { origin, record });
     }
     let shown = reqwest::Url::parse(&origin).ok().filter(|u| matches!(u.scheme(), "http" | "https")).and_then(|u| {
         Some(format!("{}://{}{}", u.scheme(), u.host_str()?, u.port().map(|p| format!(":{p}")).unwrap_or_default()))
@@ -90,7 +93,7 @@ pub fn private_origin(origin: &str) -> bool {
 }
 
 pub fn t3_pid() -> Option<u32> {
-    let pid = runtime().ok()?.pid?;
+    let pid = runtime().ok()?.pid()?;
     let name = exe_name("t3");
     process_exe(pid).filter(|real| real.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&name))).map(|_| pid)
 }
@@ -98,11 +101,50 @@ pub fn t3_pid() -> Option<u32> {
 pub fn server_identity_in(t3_home: &Path) -> Result<ProcessIdentity, String> {
     let runtime = runtime_in(t3_home).map_err(|e| e.to_string())?;
     let file = t3_home.join("userdata").join("server-runtime.json");
-    let pid = runtime.pid.ok_or_else(|| format!("{} names no server pid", file.display()))?;
+    let pid = runtime.pid().ok_or_else(|| format!("{} names no server pid", file.display()))?;
     let names = [exe_name("t3"), exe_name("t3code")];
-    ProcessIdentity::capture(pid)
+    let server = ProcessIdentity::capture(pid)
         .filter(|id| id.exe().file_name().is_some_and(|n| names.iter().any(|m| n.eq_ignore_ascii_case(m))))
-        .ok_or_else(|| format!("{} names no live t3 or t3code process", file.display()))
+        .ok_or_else(|| format!("{} names no live t3 or t3code process", file.display()))?;
+    if !owns_runtime(&server, t3_home, &runtime.record) {
+        return Err(format!("cannot verify that process {pid} owns {}", file.display()));
+    }
+    Ok(server)
+}
+
+#[cfg(target_os = "linux")]
+fn owns_runtime(server: &ProcessIdentity, t3_home: &Path, record: &Value) -> bool {
+    if record.get("ownerId").is_some() {
+        return server.holds_write_lock(&t3_home.join("userdata/server-owner.sqlite"));
+    }
+    let Some(started_at) = record["startedAt"].as_str().and_then(parse_ts) else {
+        return false;
+    };
+    if started_at > jiff::Timestamp::now() || !server.started_by(started_at) {
+        return false;
+    }
+    let Ok(expected) = t3_home.canonicalize() else {
+        return false;
+    };
+    legacy_server_home(server).is_some_and(|home| home == expected)
+}
+
+#[cfg(target_os = "linux")]
+fn legacy_server_home(server: &ProcessIdentity) -> Option<PathBuf> {
+    use crate::platform::process_env_for;
+    let home = match process_env_for(server, "T3CODE_HOME").ok()? {
+        Some(path) => PathBuf::from(path),
+        None => PathBuf::from(process_env_for(server, "HOME").ok()??).join(".t3"),
+    };
+    if !home.is_absolute() {
+        return None;
+    }
+    home.canonicalize().ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn owns_runtime(_: &ProcessIdentity, _: &Path, _: &Value) -> bool {
+    false
 }
 
 pub fn server_pid_in(t3_home: &Path) -> Result<u32, String> {
@@ -798,6 +840,25 @@ impl T3Client for HttpT3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_runtime_requires_proof_of_ownership() {
+        let server = ProcessIdentity::capture(std::process::id()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let now = jiff::Timestamp::now();
+        assert!(server.started_by(now));
+        assert!(!server.started_by(jiff::Timestamp::UNIX_EPOCH));
+        for record in [
+            json!({}),
+            json!({"startedAt": "invalid"}),
+            json!({"startedAt": "2100-01-01T00:00:00Z"}),
+            json!({"ownerId": "owner", "startedAt": now.to_string()}),
+        ] {
+            assert!(!owns_runtime(&server, home, &record), "{record}");
+        }
+    }
 
     #[test]
     fn legacy_labels_cover_the_store_and_its_pre_rename_path() {
