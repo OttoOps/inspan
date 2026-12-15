@@ -270,10 +270,25 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
   useEffect(
     () => () => {
       ro.current?.disconnect();
+      watched.current = null;
       window.clearTimeout(settle.current);
     },
     [],
   );
+
+  const keyOf = (t: EventTarget | null) => {
+    const r = t instanceof Element ? t.closest<HTMLElement>(row) : null;
+    const k = r?.dataset.key;
+    return r && k ? { r, k: id(k) } : null;
+  };
+
+  const cut = (t: EventTarget | null) => {
+    const at = keyOf(t);
+    if (!at || !pins.current.has(at.k) || !at.r.hasAttribute("data-pinned") || !(t instanceof Element)) return null;
+    const box = at.r.getBoundingClientRect();
+    const c = t.getBoundingClientRect();
+    return c.bottom > box.bottom + 0.5 || c.top < box.top - 0.5 ? at.k : null;
+  };
 
   useLayoutEffect(() => {
     const el = list();
@@ -301,13 +316,12 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
       if (p) pins.current.set(k, p);
       loose.current.delete(k);
     }
+    const a = document.activeElement;
+    const k = a && el.contains(a) ? cut(a) : null;
+    if (!k) return;
+    pins.current.delete(k);
+    bump();
   });
-
-  const keyOf = (t: EventTarget | null) => {
-    const r = t instanceof Element ? t.closest<HTMLElement>(row) : null;
-    const k = r?.dataset.key;
-    return r && k ? { r, k: id(k) } : null;
-  };
 
   const free = (e: ReactMouseEvent<HTMLElement>) => {
     const at = keyOf(e.target);
@@ -323,12 +337,9 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
   };
 
   const reveal = (e: FocusEvent<HTMLElement>) => {
-    const at = keyOf(e.target);
-    if (!at || !pins.current.has(at.k) || !(e.target instanceof Element)) return;
-    const box = at.r.getBoundingClientRect();
-    const t = e.target.getBoundingClientRect();
-    if (t.bottom <= box.bottom + 0.5 && t.top >= box.top - 0.5) return;
-    pins.current.delete(at.k);
+    const k = cut(e.target);
+    if (!k) return;
+    pins.current.delete(k);
     bump();
   };
 

@@ -489,6 +489,34 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(more).toBeFocused();
     await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
   });
+
+  test("a held Issues in progress row keeps its focused control in view when a live update pushes it past the row's edge", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 844 });
+    const workers = Array.from({ length: 8 }, (_, i) => ({ thread: `w-${i}`, label: `widgets#10 PR ${i + 1}/8`, link: null, status: "running", done: false, upAt: ago(5) }));
+    const first = { ...boardState(), tree: [{ ...ticket(10), workers }, ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await page.getByRole("tab", { name: /^Issues/ }).click();
+    const box = pane(page, "issues");
+    await ready(page, box, ".ix-row");
+    const row = box.locator('.ix-row[data-key="th-10"]');
+    const more = row.getByRole("button", { name: "Show all 8 workers for widgets#10" });
+    await page.mouse.move(0, 0);
+    await more.focus();
+    await emit({ ...first, rev: 2, tree: [{ ...ticket(10), workers }, ticket(11), ticket(12)] });
+    await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
+    await frames(page);
+    const failed = workers.map((w, i) => (i === 7 ? { ...w, status: "failed", label: "widgets#10 PR 8/8 with a much longer worker label" } : w));
+    await emit({ ...first, rev: 3, tree: [{ ...ticket(10), workers: failed }, ticket(11), ticket(12)] });
+    await expect(row.locator(".ix-ws")).toContainText("much longer worker label");
+    await frames(page);
+    const shown = (await row.boundingBox())!;
+    const ctl = (await more.boundingBox())!;
+    expect(ctl.y + ctl.height).toBeLessThanOrEqual(shown.y + shown.height);
+    await expect(more).toBeFocused();
+    await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
+  });
 });
 
 test("shows new cards in Needs you once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
