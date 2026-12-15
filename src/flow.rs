@@ -4036,7 +4036,8 @@ impl Wf {
         let mut open_prs: BTreeMap<String, RepoPrs> = BTreeMap::new();
         let mut names_by_id = HashMap::new();
         let mut aliases = self.repo_aliases_snapshot();
-        let mut confirmed = Vec::new();
+        let revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut ids_by_name = HashMap::new();
         let mut cache_reads = Vec::new();
         let mut first_discovered_err: Option<anyhow::Error> = None;
         let scope = scope.filter(|s| {
@@ -4060,8 +4061,11 @@ impl Wf {
                     let cached = scope.filter(|_| all_open).and_then(|s| self.repo_read_cached(&r.repo, s));
                     async move {
                         let read = match cached {
-                            Some(hit) => Ok((hit, false)),
-                            None => self.read_repo(&r.repo, label, with_pr_files).await.map(|fresh| (fresh, true)),
+                            Some(hit) => Ok((hit, None)),
+                            None => self
+                                .read_repo(&r.repo, label, with_pr_files)
+                                .await
+                                .map(|fresh| (fresh, Some(self.clock.now()))),
                         };
                         (r, read)
                     }
@@ -4070,34 +4074,35 @@ impl Wf {
             let mut fetched = stream::iter(batch).buffered(REPO_READ_CONCURRENCY);
             while let Some((ResolvedRepo { repo, explicit, project_ids }, read)) = fetched.next().await {
                 match read {
-                    Ok(((full, rs, repo_prs), fresh)) => {
+                    Ok(((full, rs, repo_prs), read_at)) => {
                         let full_key = full.to_ascii_lowercase();
-                        let previous = open_prs.get(&full_key);
-                        if previous.is_some_and(|prev| prev.repo_id != repo_prs.repo_id) {
-                            bail!("wf.flow: GitHub returned conflicting repository IDs for {full}");
-                        }
-                        if let Some(name) = names_by_id.insert(repo_prs.repo_id.clone(), full_key.clone())
-                            && name != full_key
+                        let id = &repo_prs.repo_id;
+                        if let Some(name) = names_by_id.insert(id.clone(), full.clone())
+                            && !name.eq_ignore_ascii_case(&full)
                         {
                             bail!("wf.flow: GitHub returned conflicting repository names {name} and {full}");
                         }
-                        if repo.eq_ignore_ascii_case(&full) {
-                            aliases.remove(&full_key);
-                        } else {
+                        for slug in [&repo, &full] {
+                            if let Some(previous) = ids_by_name.insert(slug.to_ascii_lowercase(), id.clone())
+                                && previous != *id
+                            {
+                                bail!("wf.flow: GitHub returned conflicting repository IDs for {slug}");
+                            }
+                        }
+                        aliases.remove(&full_key);
+                        if !repo.eq_ignore_ascii_case(&full) {
                             aliases.insert(repo.to_ascii_lowercase(), full.clone());
                         }
-                        confirmed.push((repo, full.clone()));
-                        if is_excluded(&full) || previous.is_some() {
+                        if is_excluded(&full) || open_prs.contains_key(&full_key) {
                             continue;
                         }
-                        let start = reads.len();
+                        if all_open && let Some(at) = read_at {
+                            cache_reads.push(RepoRead::new(at, &full, &rs, &repo_prs));
+                        }
                         for r in rs {
                             if seen_issues.insert(node_key(&r.issue.repo, r.issue.number)) {
                                 reads.push(r);
                             }
-                        }
-                        if all_open && fresh {
-                            cache_reads.push((full.clone(), start..reads.len()));
                         }
                         covered.insert(full);
                         open_prs.insert(full_key, repo_prs);
@@ -4134,13 +4139,7 @@ impl Wf {
         {
             return Err(e);
         }
-        for (repo, full) in confirmed {
-            self.record_github_repo_alias(&repo, &full);
-        }
-        for (full, range) in cache_reads {
-            let prs = &open_prs[&full.to_ascii_lowercase()];
-            self.repo_read_keep(&prs.requested, &full, &reads[range], prs);
-        }
+        self.publish_repo_reads(&revisions, &ids_by_name, &names_by_id, cache_reads)?;
         Ok(Reads {
             reads,
             covered,

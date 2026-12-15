@@ -2545,7 +2545,12 @@ impl Wf {
         self.write_github_repo_alias(&mut revisions, requested, canonical);
     }
 
-    fn write_github_repo_alias(&self, revisions: &mut HashMap<String, u64>, requested: &str, canonical: &str) {
+    pub(crate) fn write_github_repo_alias(
+        &self,
+        revisions: &mut HashMap<String, u64>,
+        requested: &str,
+        canonical: &str,
+    ) {
         let key = requested.to_ascii_lowercase();
         *revisions.entry(key.clone()).or_default() += 1;
         let mut aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
@@ -2578,7 +2583,7 @@ impl Wf {
         self.repo_unchecked.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
     }
 
-    fn stored_github_repo_answer_is(&self, repo: &str, canonical: &str) -> bool {
+    pub(crate) fn stored_github_repo_answer_is(&self, repo: &str, canonical: &str) -> bool {
         let key = repo.to_ascii_lowercase();
         let aliases = self.repo_aliases.lock().unwrap_or_else(|e| e.into_inner());
         let confirmed = self.repo_confirmed.lock().unwrap_or_else(|e| e.into_inner());
