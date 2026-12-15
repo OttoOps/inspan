@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { StrictMode, useRef } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HOLD_FREE, IDLE_MS, TOUCH_MS, useLiveEdge, usePaneHold } from "./liveEdge";
+import { HOLD_FREE, IDLE_MS, TOUCH_MS, useHeldHeights, useLiveEdge, usePaneHold } from "./liveEdge";
 
 function blurWindow() {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
@@ -520,5 +521,45 @@ describe("usePaneHold", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
     expect(held()).toBe("false");
+  });
+});
+
+describe("useHeldHeights", () => {
+  function Held() {
+    const list = useRef<HTMLUListElement>(null);
+    useHeldHeights(true, () => list.current, "li", "span");
+    return (
+      <ul ref={list} data-testid="list">
+        <li data-key="a">
+          <span>A</span>
+        </li>
+      </ul>
+    );
+  }
+
+  it("keeps watching the list's width after Strict Mode replays its effects", () => {
+    const watching = new Set<Element>();
+    class Watch {
+      observe(el: Element) {
+        watching.add(el);
+      }
+      unobserve(el: Element) {
+        watching.delete(el);
+      }
+      disconnect() {
+        watching.clear();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", Watch);
+    try {
+      render(
+        <StrictMode>
+          <Held />
+        </StrictMode>,
+      );
+      expect(watching.has(screen.getByTestId("list"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
