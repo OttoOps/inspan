@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { usePaneSlot } from "../layout/paneSlot";
+import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { forgeTag } from "../forge";
 import type { PaneSummary } from "../layout/registry";
@@ -221,7 +221,7 @@ export function PrsInProgress() {
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
-  const slot = usePaneSlot(pane);
+  const { slot, extra } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
@@ -353,7 +353,7 @@ export function PrsInProgress() {
           : "No pull requests in progress.";
 
   const fresh = held.length ? (
-    <button type="button" className="pr-new" aria-label={`Show ${held.length} new in PRs in progress`} onClick={showHeld}>
+    <button type="button" className="pr-new" data-slot-extra="" aria-label={`Show ${held.length} new in PRs in progress`} onClick={showHeld}>
       {held.length} new
     </button>
   ) : null;
@@ -394,16 +394,13 @@ export function PrsInProgress() {
       {slot ? (
         createPortal(
           <div className="pr-ctl">
-            {fresh}
+            {extra ? fresh : null}
             {seg}
           </div>,
           slot,
         )
       ) : (
-        <div className="pr-ctl">
-          {fresh}
-          {seg}
-        </div>
+        <div className="pr-ctl">{seg}</div>
       )}
       {groups.length ? (
         <div ref={hold.list.ref} className="pr-list" role="list" aria-label="Pull requests" {...menuOn}>
@@ -414,6 +411,7 @@ export function PrsInProgress() {
       ) : (
         <p className="pane-note pr-empty" data-fit-row="">{empty}</p>
       )}
+      {extra ? null : fresh}
       {menu}
     </div>
   );

@@ -22,6 +22,7 @@
   color: var(--fg); font: 700 12px/1 var(--sans); cursor: pointer;
 }
 .pr-new:hover { border-color: var(--blue); }
+.pr-pane > .pr-new { align-self: flex-start; }
 .pr-ctl { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .pr-ctl > .pr-seg { align-self: auto; }
 

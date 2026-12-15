@@ -228,6 +228,68 @@ test.describe("PRs in progress holds while in use", () => {
   });
 });
 
+test.describe("Show N new leaves the pane's buttons where they were", () => {
+  test.skip(({ isMobile }) => isMobile, "the phone shows one pane at a time and has no hover");
+
+  const withPr = (n: number) => ({ ...ticket(n), upAt: ago(1), pr: { url: `https://github.com/acme/widgets/pull/${n + 80}`, number: n + 80, state: "open", verdict: "review" } });
+  const panes = [
+    { id: "prs", wide: 975, tab: /^PRs/, name: "PRs in progress", row: ".pr-row .pr-age", seg: ".pr-seg-btn", item: withPr },
+    { id: "issues", wide: 1100, tab: /^Issues/, name: "Issues in progress", row: ".ix-row", seg: ".ix-seg-btn", item: ticket },
+  ];
+  const ready = async (page: Page, box: ReturnType<typeof pane>, row: string) => {
+    await expect(box.locator(".pr-hd, .ix-hd").first()).toBeVisible();
+    const head = box.locator(".ix-hd").first();
+    if ((await head.count()) && (await head.getAttribute("aria-expanded")) === "false") await head.click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expect(box.locator(row).first()).toBeVisible();
+  };
+  const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
+  const boxes = (loc: ReturnType<typeof pane>) => loc.evaluateAll((els) => els.map((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.x), width: Math.round(r.width) };
+  }));
+
+  for (const p of panes) {
+    test(`keeps ${p.name}'s Maximize button in view when Show 20 new appears in its title bar`, async ({ page }) => {
+      await page.setViewportSize({ width: p.wide, height: 900 });
+      const first = { ...boardState(), tree: [p.item(10), p.item(11)] };
+      const emit = await liveStream(page, first);
+      await serveBoard(page, first);
+      await page.goto("./");
+      const box = pane(page, p.id);
+      const max = page.getByRole("button", { name: `Maximize ${p.name}` });
+      await ready(page, box, p.row);
+      const before = await max.boundingBox();
+      await box.locator(p.row).first().hover();
+      await emit({ ...first, rev: 2, tree: [p.item(10), p.item(11), ...range(30, 20).map(p.item)] });
+      const news = box.locator(".pane-slot").getByRole("button", { name: `Show 20 new in ${p.name}` });
+      await expect(news).toBeVisible();
+      await frames(page);
+      const edge = await box.boundingBox();
+      const after = await max.boundingBox();
+      expect(after).toEqual(before);
+      expect(after!.x + after!.width).toBeLessThanOrEqual(edge!.x + edge!.width);
+    });
+
+    test(`keeps ${p.name}'s filter buttons still when Show N new appears in a narrow window`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const first = { ...boardState(), tree: [p.item(10), p.item(11)] };
+      const emit = await liveStream(page, first);
+      await serveBoard(page, first);
+      await page.goto("./");
+      await page.getByRole("tab", { name: p.tab }).click();
+      const box = pane(page, p.id);
+      await ready(page, box, p.row);
+      await box.locator(p.row).first().hover();
+      const before = await boxes(box.locator(p.seg));
+      await emit({ ...first, rev: 2, tree: [p.item(10), p.item(11), p.item(12)] });
+      await expect(box.getByRole("button", { name: `Show 1 new in ${p.name}` })).toBeVisible();
+      await frames(page);
+      expect(await boxes(box.locator(p.seg))).toEqual(before);
+    });
+  }
+});
+
 test("shows new cards in Needs you once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
   test.skip(isMobile, "the phone has no hover and no second window");
   const [c0, c1, c2] = gateCards(3);

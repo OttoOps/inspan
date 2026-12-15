@@ -1059,7 +1059,10 @@ the pane's, a live update keeps its groups, and the tickets in each, in their or
 each ticket under the group and sub-epic it showed under with the same indent
 and idle fold, a ticket that leaves and comes back in its old place, and each
 group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
-whose card resolves folds only after you leave the list. As in Needs you,
+whose card resolves folds only after you leave the list. The button sits in
+the pane's title bar beside the group-by buttons, shortening the pane's title
+when it needs the room, or under the list when the title bar has none, so the
+buttons around it stay where they were. As in Needs you,
 switching to another window or hiding the tab lets go of the pointer and
 focus left here, and in PRs in progress, Activity and Finished, until the pointer moves over
 the list again or you come back to the window. When a live update
@@ -1073,8 +1076,12 @@ seconds after a touch or a scroll, or while the top of its list is scrolled
 out of view, a live update keeps its groups, and the pull requests in each, in
 their order, and each group open or folded as it was. A row's pill, decision
 link and age still update in place. A new pull request waits behind a "Show N
-new" button beside the Active, Merged and All buttons, and selecting it shows
-the new pull requests, opens the group of the first, and moves focus to it. A
+new" button, and selecting it shows the new pull requests, opens the group of
+the first, and moves focus to it. The button sits beside the Active, Merged
+and All buttons in the pane's title bar, shortening the pane's title when it
+needs the room, or under the list when the title bar has none, so neither
+those buttons nor Maximize move when it appears. A count that grows in the
+title bar shortens the title too, rather than moving the buttons out of it. A
 pull request that leaves the list you picked, such as one that merges while
 Active is picked, keeps a line of the same height in its place until the hold
 ends, such as `PR #95 merged`, and one that comes back meanwhile waits behind

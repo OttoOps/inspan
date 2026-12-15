@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { usePaneSlot } from "../layout/paneSlot";
+import { useSlotRoom } from "../layout/paneSlot";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { launchAgainFailed } from "../api/board";
 import { forgeTag } from "../forge";
@@ -612,7 +612,7 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
-  const slot = usePaneSlot(pane);
+  const { slot, extra } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
@@ -864,13 +864,14 @@ export function IssuesInProgress() {
   const ctx: RowCtx = { now, busy, act, jump, wopen, flipWorkers, external, arrive: (k) => (arriving.current.get(k) ?? 0) > at };
   const unmatched = !!view?.filter.on;
 
+  const news = held.length ? (
+    <button type="button" className="ix-new" data-slot-extra="" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
+      {held.length} new
+    </button>
+  ) : null;
   const ctl = (
     <div className="ix-ctl">
-      {held.length ? (
-        <button type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
-          {held.length} new
-        </button>
-      ) : null}
+      {extra ? news : null}
       <div className="ix-seg" role="group" aria-label="Group issues by">
         {TIX_BY.map((b) => (
           <button key={b} type="button" className="ix-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
@@ -935,6 +936,7 @@ export function IssuesInProgress() {
       ) : (
         <p className="pane-note ix-empty" data-fit-row="">{unmatched ? "No open tickets match the filter." : "No open tickets. Launch an issue to start one."}</p>
       )}
+      {extra ? null : news}
       {menu}
     </div>
   );
