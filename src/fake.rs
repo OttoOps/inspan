@@ -742,7 +742,16 @@ impl FakeT3 {
                 th["model"] = args["modelSelection"]["model"].clone();
                 st.threads.insert(id.clone(), th);
                 if let Some(msg) = args.get("message").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    st.items.insert(id.clone(), vec![json!({"position": 0, "type": "user_message", "text": msg})]);
+                    st.items.insert(
+                        id.clone(),
+                        vec![json!({
+                            "position": 0,
+                            "type": "user_message",
+                            "visibility": "local",
+                            "sourceThreadId": id,
+                            "text": msg,
+                        })],
+                    );
                 }
                 let run_id = if has_msg { json!(format!("run:{id}:1")) } else { Value::Null };
                 let out = json!({"threadId": id, "link": format!("https://t3/{id}"), "projectId": args["projectId"],

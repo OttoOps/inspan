@@ -1213,6 +1213,14 @@ fn after_launch_key(thread: &str) -> String {
 
 const LAUNCH_AFTER_TRIES: u32 = 5;
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResendScan {
+    pub cursor: Option<String>,
+    pub seen_cursors: HashSet<String>,
+    pub seen_threads: HashSet<String>,
+    pub checked_threads: HashSet<String>,
+}
+
 enum NodeAtSlug {
     Same,
     Moved(String),
@@ -5248,6 +5256,7 @@ impl Wf {
         };
         match dispatch {
             Dispatch::Launched(Launched { thread_id: thread, link, status, .. }) => {
+                self.clear_resend_scan(&p);
                 let launched = launch.as_ref().ok();
                 let project_id = p.project.clone().or_else(|| match launched.map(|l| &l.place) {
                     Some(Place::Project(id)) => Some(id.clone()),
@@ -5275,6 +5284,7 @@ impl Wf {
                 self.changed();
             }
             Dispatch::Refused(why) => {
+                self.clear_resend_scan(&p);
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 refused request {request_id}, rolling back: {why}");
                 self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
             }
@@ -5284,23 +5294,35 @@ impl Wf {
         }
     }
 
+    fn resend_scan_key(p: &Pending) -> String {
+        p.launch
+            .client_request_id
+            .clone()
+            .unwrap_or_else(|| format!("{}:{}", p.label, p.launch_id.as_deref().unwrap_or_default()))
+    }
+
+    fn clear_resend_scan(&self, p: &Pending) {
+        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&Self::resend_scan_key(p));
+    }
+
     async fn find_existing_launch_thread(&self, p: &Pending, launch: &Launch) -> ExistingLaunch {
         let Some(launch_id) = p.launch_id.as_deref().filter(|s| !s.is_empty()) else {
             return ExistingLaunch::Unknown("launch has no launchId".into());
         };
         let needle = format!("launchId: {}", json!(launch_id));
+        let scan_key = Self::resend_scan_key(p);
         let project_id = p.project.clone().or_else(|| match &launch.place {
             Place::Project(id) => Some(id.clone()),
             Place::Scratch => None,
         });
-        let (early_links, known_other): (Vec<String>, HashSet<String>) =
+        let (exact_links, known_other): (Vec<String>, HashSet<String>) =
             match (self.store.links_all(), self.store.pending_all()) {
                 (Ok(links), Ok(pending)) => {
-                    let mut early = Vec::new();
+                    let mut exact = Vec::new();
                     let mut known = HashSet::new();
                     for ln in links {
-                        if !ln.closed && ln.parent == BOARD && ln.label == p.label {
-                            early.push(ln.child);
+                        if ln.parent == BOARD && ln.launch_id.as_deref() == Some(launch_id) {
+                            exact.push(ln.child);
                         } else {
                             known.insert(ln.child);
                         }
@@ -5310,74 +5332,109 @@ impl Wf {
                             known.insert(t);
                         }
                     }
-                    (early, known)
+                    (exact, known)
                 }
                 (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
             };
-        let mut threads = Vec::new();
-        let mut cursor: Option<String> = None;
-        let mut complete = false;
-        for _ in 0..RESEND_LIST_PAGES {
-            let query = ListThreads {
-                project_id: project_id.clone(),
-                statuses: Vec::new(),
-                limit: Some(100),
-                cursor: cursor.clone(),
-                include_subagents: false,
-            };
-            let page = match self.harness().list_threads(&query).await {
-                Ok(page) => page,
-                Err(e) => return ExistingLaunch::Unknown(e.to_string()),
-            };
-            threads.extend(page.items);
-            match page.next_cursor {
-                Some(c) if Some(&c) != cursor.as_ref() => cursor = Some(c),
-                _ => {
-                    complete = true;
-                    break;
-                }
-            }
-        }
-        if !complete {
-            return ExistingLaunch::Unknown(format!("T3 thread list exceeded {RESEND_LIST_PAGES} pages"));
-        }
-        let mut candidates: Vec<String> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for id in early_links {
-            if seen.insert(id.clone()) {
-                candidates.push(id);
-            }
-        }
-        let launched_since = parse_ts(&p.at).map(|t| plus_minutes(t, -1.0));
-        for th in &threads {
-            if let Some(pid) = project_id.as_deref()
-                && th.project_id.as_deref().is_some_and(|got| got != pid)
-            {
-                continue;
-            }
-            let matches_title = th.title.as_deref() == Some(launch.title.as_str());
-            let recent_unbound = !known_other.contains(&th.id)
-                && launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
-            if (matches_title || recent_unbound) && seen.insert(th.id.clone()) {
-                candidates.push(th.id.clone());
-            }
-        }
-        if candidates.len() > RESEND_READ_CANDIDATES {
-            return ExistingLaunch::Unknown(format!(
-                "too many candidate threads ({}) to confirm whether launch {} exists",
-                candidates.len(),
-                p.label
-            ));
-        }
-        for id in candidates {
+        for id in exact_links {
             match self.thread_has_launch_id(&id, &needle).await {
-                Ok(Some(found)) => return ExistingLaunch::Found(found),
+                Ok(Some(found)) => {
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    return ExistingLaunch::Found(found);
+                }
                 Ok(None) => {}
                 Err(e) if e.is_not_found() => {}
                 Err(e) => return ExistingLaunch::Unknown(e.to_string()),
             }
         }
-        ExistingLaunch::Absent
+        let launched_since = parse_ts(&p.at).map(|t| plus_minutes(t, -1.0));
+        let mut scan =
+            self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).get(&scan_key).cloned().unwrap_or_default();
+        let mut reads_this_pass = 0usize;
+        for _ in 0..RESEND_LIST_PAGES {
+            let query = ListThreads {
+                project_id: project_id.clone(),
+                statuses: Vec::new(),
+                limit: Some(100),
+                cursor: scan.cursor.clone(),
+                include_subagents: false,
+            };
+            let page = match self.harness().list_threads(&query).await {
+                Ok(page) => page,
+                Err(HarnessError::Tool(m)) if scan.cursor.is_some() => {
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    return ExistingLaunch::Unknown(m);
+                }
+                Err(e) => {
+                    if scan.cursor.is_some() || !scan.checked_threads.is_empty() {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(scan_key, scan);
+                    }
+                    return ExistingLaunch::Unknown(e.to_string());
+                }
+            };
+            for th in &page.items {
+                if let Some(pid) = project_id.as_deref()
+                    && th.project_id.as_deref().is_some_and(|got| got != pid)
+                {
+                    continue;
+                }
+                let matches_title = th.title.as_deref() == Some(launch.title.as_str());
+                let recent_unbound = !known_other.contains(&th.id)
+                    && launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
+                if !(matches_title || recent_unbound) || scan.checked_threads.contains(&th.id) {
+                    continue;
+                }
+                if reads_this_pass >= RESEND_READ_CANDIDATES {
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(scan_key, scan);
+                    return ExistingLaunch::Unknown(format!(
+                        "paused candidate inspection after {RESEND_READ_CANDIDATES} reads; resuming next pass"
+                    ));
+                }
+                reads_this_pass += 1;
+                match self.thread_has_launch_id(&th.id, &needle).await {
+                    Ok(Some(found)) => {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                        return ExistingLaunch::Found(found);
+                    }
+                    Ok(None) => {
+                        scan.checked_threads.insert(th.id.clone());
+                    }
+                    Err(e) if e.is_not_found() => {
+                        scan.checked_threads.insert(th.id.clone());
+                    }
+                    Err(e) => {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(scan_key, scan);
+                        return ExistingLaunch::Unknown(e.to_string());
+                    }
+                }
+            }
+            for th in &page.items {
+                scan.seen_threads.insert(th.id.clone());
+            }
+            match page.next_cursor {
+                Some(c) => {
+                    if !scan.seen_cursors.insert(c.clone()) {
+                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                        return ExistingLaunch::Unknown(format!("T3 thread list repeated cursor {c:?}"));
+                    }
+                    scan.cursor = Some(c);
+                }
+                None => {
+                    self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    if let Some(total) = page.total
+                        && (scan.seen_threads.len() as u64) < total
+                    {
+                        return ExistingLaunch::Unknown(format!(
+                            "T3 thread list ended after {} of {total} threads",
+                            scan.seen_threads.len()
+                        ));
+                    }
+                    return ExistingLaunch::Absent;
+                }
+            }
+        }
+        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(scan_key, scan);
+        ExistingLaunch::Unknown(format!("paused thread list scan after {RESEND_LIST_PAGES} pages; resuming next pass"))
     }
 
     async fn thread_has_launch_id(
@@ -5386,6 +5443,9 @@ impl Wf {
         needle: &str,
     ) -> std::result::Result<Option<Launched>, HarnessError> {
         let mut before = None;
+        let mut seen_before: HashSet<u64> = HashSet::new();
+        let mut opening: Option<(Option<u64>, crate::harness::Item)> = None;
+        let mut latest_thread: Option<Thread> = None;
         for _ in 0..RESEND_READ_PAGES {
             let read = self
                 .harness()
@@ -5398,22 +5458,48 @@ impl Wf {
                     run_limit: Some(1),
                 })
                 .await?;
-            if read
-                .items
-                .iter()
-                .any(|i| i.kind == "user_message" && i.text.as_deref().is_some_and(|t| t.contains(needle)))
-            {
-                let th = read.thread;
-                return Ok(Some(Launched {
-                    thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
-                    link: th.link,
-                    status: (!th.status.is_empty()).then_some(th.status),
-                    run_id: th.latest_run_id,
-                }));
+            if latest_thread.is_none() {
+                latest_thread = Some(read.thread);
+            }
+            for item in read.items {
+                if item.kind != "user_message" {
+                    continue;
+                }
+                let replace = match (&opening, item.position) {
+                    (None, _) => true,
+                    (Some((Some(cur), _)), Some(pos)) => pos < *cur,
+                    (Some((None, _)), _) => true,
+                    (Some((Some(_), _)), None) => false,
+                };
+                if replace {
+                    opening = Some((item.position, item));
+                }
             }
             match read.earlier_position {
-                Some(pos) if Some(pos) != before => before = Some(pos),
-                _ => return Ok(None),
+                Some(pos) => {
+                    if !seen_before.insert(pos) {
+                        return Err(HarnessError::Unavailable(format!(
+                            "reading {thread_id} repeated earlierPosition {pos}"
+                        )));
+                    }
+                    before = Some(pos);
+                }
+                None => {
+                    let Some((_, item)) = opening else { return Ok(None) };
+                    let local = item.visibility.as_deref().is_none_or(|v| v == "local");
+                    let same_source = item.source_thread_id.as_deref().is_none_or(|s| s == thread_id);
+                    let matches = item.text.as_deref().is_some_and(|t| t.contains(needle));
+                    if !(local && same_source && matches) {
+                        return Ok(None);
+                    }
+                    let th = latest_thread.unwrap_or_default();
+                    return Ok(Some(Launched {
+                        thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
+                        link: th.link,
+                        status: (!th.status.is_empty()).then_some(th.status),
+                        run_id: th.latest_run_id,
+                    }));
+                }
             }
         }
         Err(HarnessError::Unavailable(format!("reading {thread_id} did not reach its opening message")))

@@ -125,7 +125,9 @@ impl Harness for T3CodeHarness {
                 args["includeSubagents"] = json!(true);
             }
             let r = self.call(TOOL, args).await?;
-            let items = parse(TOOL, "thread list", r.get("threads").cloned().unwrap_or_else(|| json!([])))?;
+            let threads =
+                r.get("threads").ok_or_else(|| HarnessError::Malformed(format!("{TOOL}: missing threads array")))?;
+            let items = parse(TOOL, "thread list", threads.clone())?;
             Ok(Page { items, next_cursor: cursor_out(&r["nextCursor"]), total: r["total"].as_u64() })
         })
     }
@@ -549,6 +551,7 @@ mod tests {
         let err = h.launch_thread(&launch).await.unwrap_err();
         assert!(matches!(&err, HarnessError::Malformed(m) if m.contains("t3_thread_launch")), "{err:?}");
         assert!(matches!(h.transfer("w", "t").await, Err(HarnessError::Malformed(_))));
+        assert!(matches!(h.list_threads(&ListThreads::default()).await, Err(HarnessError::Malformed(_))));
         assert!(matches!(h.list_projects(None, 10).await, Ok(p) if p.items.is_empty()));
         assert!(matches!(h.capabilities(None).await, Err(HarnessError::Malformed(_))));
     }
