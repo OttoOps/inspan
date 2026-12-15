@@ -2444,7 +2444,7 @@ impl Wf {
         let mut out = Settled { status, open_issue: None };
         match at {
             IssueAt::Open => match self.open_issue_card(&ln, &issue, node.as_deref()).await {
-                Ok(v) => out.open_issue = Some(v),
+                Ok(v) => out.open_issue = v,
                 Err(e) => tracing::warn!("carding {issue}, still open after {} closed, failed: {e:#}", ln.label),
             },
             IssueAt::Closed => {

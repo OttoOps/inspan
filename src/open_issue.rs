@@ -45,7 +45,7 @@ fn same_issue(card: &Card, key: &str, node: Option<&str>) -> bool {
 }
 
 impl Wf {
-    pub(crate) async fn open_issue_card(&self, ln: &Link, issue: &str, node: Option<&str>) -> Result<Value> {
+    pub(crate) async fn open_issue_card(&self, ln: &Link, issue: &str, node: Option<&str>) -> Result<Option<Value>> {
         let key = issue_key(issue).ok_or_else(|| anyhow!("{issue} is not a GitHub issue"))?;
         let (repo, number) = key.rsplit_once('#').unwrap_or((&key, ""));
         let url = format!("https://github.com/{repo}/issues/{number}");
@@ -64,6 +64,12 @@ impl Wf {
              - Any other reply: launches a new ticket for {key} with your reply as what remains.",
         );
         let _g = self.lock.lock().await;
+        let still_same_close = self.store.link_get(&ln.child)?.is_some_and(|cur| {
+            cur.closed && cur.opened == ln.opened && cur.closed_at == ln.closed_at && cur.last_up == ln.last_up
+        });
+        if !still_same_close {
+            return Ok(None);
+        }
         self.resolve_cards(|c| same_issue(c, &key, node), "superseded by a newer open-issue card")?;
         let handle = self.store.msg_new(WATCHER, BOARD, "report", &body, &self.now())?;
         let added = self.card_add_about_issue(
@@ -97,7 +103,7 @@ impl Wf {
                 return Err(e);
             }
         };
-        Ok(json!({"issue": key, "card": id}))
+        Ok(Some(json!({"issue": key, "card": id})))
     }
 
     pub(crate) async fn resolve_open_issue_cards(
