@@ -4034,7 +4034,10 @@ impl Wf {
         let mut unreadable = CoveredRepos::default();
         let mut unreadable_projects: HashSet<String> = unavailable_projects.into_iter().collect();
         let mut open_prs: BTreeMap<String, RepoPrs> = BTreeMap::new();
-        let mut succeeded = 0usize;
+        let mut names_by_id = HashMap::new();
+        let mut aliases = self.repo_aliases_snapshot();
+        let mut confirmed = Vec::new();
+        let mut cache_reads = Vec::new();
         let mut first_discovered_err: Option<anyhow::Error> = None;
         let scope = scope.filter(|s| {
             let found = repos.iter().any(|r| self.same_github_repo(&r.repo, s.epic_repo()));
@@ -4073,28 +4076,38 @@ impl Wf {
                         if previous.is_some_and(|prev| prev.repo_id != repo_prs.repo_id) {
                             bail!("wf.flow: GitHub returned conflicting repository IDs for {full}");
                         }
-                        self.record_github_repo_alias(&repo, &full);
+                        if let Some(name) = names_by_id.insert(repo_prs.repo_id.clone(), full_key.clone())
+                            && name != full_key
+                        {
+                            bail!("wf.flow: GitHub returned conflicting repository names {name} and {full}");
+                        }
+                        if repo.eq_ignore_ascii_case(&full) {
+                            aliases.remove(&full_key);
+                        } else {
+                            aliases.insert(repo.to_ascii_lowercase(), full.clone());
+                        }
+                        confirmed.push((repo, full.clone()));
                         if is_excluded(&full) || previous.is_some() {
                             continue;
                         }
-                        if all_open && fresh {
-                            self.repo_read_keep(&repo, &full, &rs, &repo_prs);
-                        }
-                        succeeded += 1;
-                        covered.insert(full);
-                        open_prs.insert(full_key, repo_prs);
+                        let start = reads.len();
                         for r in rs {
                             if seen_issues.insert(node_key(&r.issue.repo, r.issue.number)) {
                                 reads.push(r);
                             }
                         }
+                        if all_open && fresh {
+                            cache_reads.push((full.clone(), start..reads.len()));
+                        }
+                        covered.insert(full);
+                        open_prs.insert(full_key, repo_prs);
                     }
                     Err(RepoReadError::Fatal(e)) => return Err(e),
                     Err(RepoReadError::Graphql(e)) if explicit => return Err(e),
                     Err(RepoReadError::Graphql(e)) => {
                         tracing::warn!("flow: skipping discovered repo {repo}: {e:#}");
                         unreadable.insert(repo.clone());
-                        let canonical = self.canonical_github_repo(&repo);
+                        let canonical = canonicalize_repo(&aliases, &repo);
                         if !canonical.eq_ignore_ascii_case(&repo) {
                             unreadable.insert(canonical);
                         }
@@ -4106,22 +4119,28 @@ impl Wf {
                 }
             }
             if let Some(s) = scope {
-                let want = s.wanted(&reads, &self.repo_aliases_snapshot());
+                let want = s.wanted(&reads, &aliases);
                 (todo, rest) = std::mem::take(&mut rest)
                     .into_iter()
-                    .partition(|r| want.iter().any(|w| self.same_github_repo(&r.repo, w)));
+                    .partition(|r| want.contains(&canonicalize_repo(&aliases, &r.repo).to_ascii_lowercase()));
             }
         }
         if !rest.is_empty() {
             let skipped: Vec<&str> = rest.iter().map(|r| r.repo.as_str()).collect();
             tracing::debug!("flow: the epic preview left out {}", skipped.join(", "));
         }
-        if succeeded == 0
+        if open_prs.is_empty()
             && let Some(e) = first_discovered_err
         {
             return Err(e);
         }
-        let aliases = self.repo_aliases_snapshot();
+        for (repo, full) in confirmed {
+            self.record_github_repo_alias(&repo, &full);
+        }
+        for (full, range) in cache_reads {
+            let prs = &open_prs[&full.to_ascii_lowercase()];
+            self.repo_read_keep(&prs.requested, &full, &reads[range], prs);
+        }
         Ok(Reads {
             reads,
             covered,
