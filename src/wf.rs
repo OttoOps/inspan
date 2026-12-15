@@ -2329,7 +2329,7 @@ impl Wf {
             if me == BOARD {
                 self.changed();
             } else if !self.watcher_alive() {
-                let flush = self.flush_outbox(Some(me), true).await?;
+                let flush = self.flush_outbox(Some(me), true, Some(&closing)).await?;
                 if let Some(handle) = flush.dropped.iter().flat_map(|(_, hs)| hs).find(|h| closing.contains(h)) {
                     bail!("adoption saved, but the recipient's link is closed; handoff {handle} was dropped");
                 }
@@ -2370,7 +2370,7 @@ impl Wf {
 
     pub(crate) async fn flush_to(&self, to: &str) -> Result<()> {
         let _g = self.lock.lock().await;
-        self.flush_outbox(Some(to), !self.watcher_alive()).await.map(|_| ())
+        self.flush_outbox(Some(to), !self.watcher_alive(), None).await.map(|_| ())
     }
 
     pub(crate) async fn send_wake(&self, to: &str, text: &str, handle: &str) -> Result<Value> {
@@ -2384,7 +2384,7 @@ impl Wf {
 
     pub(crate) async fn deliver_queued(&self, to: &str, handle: &str) -> Result<Value> {
         let force = !self.watcher_alive();
-        let f = self.flush_outbox(Some(to), force).await?;
+        let f = self.flush_outbox(Some(to), force, None).await?;
         if f.dropped.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
             return Ok(json!({"handle": handle, "delivery": "noted",
                 "detail": "the recipient's link is closed; wake dropped"}));
@@ -2451,10 +2451,13 @@ impl Wf {
         ))
     }
 
-    async fn flush_outbox(&self, only_to: Option<&str>, force: bool) -> Result<Flush> {
+    async fn flush_outbox(&self, only_to: Option<&str>, force: bool, only_handles: Option<&[String]>) -> Result<Flush> {
         self.store.outbox_drop_to(BOARD)?;
         let mut groups: Vec<(String, Vec<crate::store::OutboxItem>)> = Vec::new();
         for item in self.store.outbox_all()? {
+            if only_handles.is_some_and(|handles| !handles.contains(&item.handle)) {
+                continue;
+            }
             match groups.iter_mut().find(|(to, _)| *to == item.to) {
                 Some((_, g)) => g.push(item),
                 None => groups.push((item.to.clone(), vec![item])),
@@ -2834,9 +2837,6 @@ impl Wf {
                 if ln.parent != BOARD && self.limited(&ln.parent, None).await {
                     return Ok(());
                 }
-                ln.escalated = true;
-                self.reach.hit(ReachPoint::IdleEscalated);
-                actions.push(format!("escalate {} to {}", ln.label, ln.parent));
                 let in_a_row = ln.failed_runs.clamp(0, ln.nudges) + 1;
                 if ln.parent == BOARD {
                     if bad_end {
@@ -2852,26 +2852,30 @@ impl Wf {
                         thread: None,
                         recovered: false,
                     };
+                    ln.escalated = true;
                     let handle = self.escalate_to_board(ln, &esc)?;
                     ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
-                    return Ok(());
-                }
-                let how = match status {
-                    "failed" if bad_end => format!("failed {in_a_row} runs in a row"),
-                    _ if bad_end => format!("had its last run end {status}"),
-                    _ => format!("has sat idle for {idle:.0} min"),
-                };
-                let body = format!(
-                    "{} {how} through {} nudges, with no gate open. Look at it \
+                } else {
+                    let how = match status {
+                        "failed" if bad_end => format!("failed {in_a_row} runs in a row"),
+                        _ if bad_end => format!("had its last run end {status}"),
+                        _ => format!("has sat idle for {idle:.0} min"),
+                    };
+                    let body = format!(
+                        "{} {how} through {} nudges, with no gate open. Look at it \
                      (t3.t3_thread_read), then wf.reply, relaunch it, or {}. Its thread: {}",
-                    ln.label,
-                    ln.nudges,
-                    crate::store::close_call(&ln.child),
-                    Self::where_is(ln)
-                );
-                let handle = self.store.msg_new(WATCHER, &ln.parent, "escalate", &body, &now)?;
-                self.deliver_up(ln, "escalate", &handle, &body, None)?;
-                ln.escalation = Some(Escalation { handle: Some(handle), run: latest_run });
+                        ln.label,
+                        ln.nudges,
+                        crate::store::close_call(&ln.child),
+                        Self::where_is(ln)
+                    );
+                    let _routing = self.store.lock_routing().await?;
+                    if !self.store.queue_escalation(ln, &body, latest_run, &now)? {
+                        return Ok(());
+                    }
+                }
+                self.reach.hit(ReachPoint::IdleEscalated);
+                actions.push(format!("escalate {} to {}", ln.label, ln.parent));
             }
             return Ok(());
         }
@@ -2978,7 +2982,7 @@ impl Wf {
         }
         self.retire_stale_escalations()?;
         self.reconcile_pending(&mut actions).await?;
-        let f = self.flush_outbox(None, false).await?;
+        let f = self.flush_outbox(None, false, None).await?;
         actions.extend(f.sent.iter().map(|(to, h)| format!("delivered {} to {to}", h.join("+"))));
         actions.extend(f.errors.iter().map(|e| format!("delivery failed: {e}")));
         self.mark_pass()?;
