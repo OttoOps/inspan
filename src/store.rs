@@ -1620,6 +1620,23 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn close_by_parent(&self, ln: &Link, purge: bool) -> Result<Option<usize>> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?
+            .pop()
+            .filter(|l| l.parent == ln.parent && l.binding == ln.binding)
+            .context("the child changed while it was closing; check wf.board()")?;
+        if current.closed {
+            return Ok(None);
+        }
+        let saved = Self::save_link(&tx, ln)?.expect("child exists in this transaction");
+        let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
+        self.commit(tx)?;
+        self.saved(ln, saved);
+        Ok(Some(dropped))
+    }
+
     pub(crate) fn save_ticket_close<T>(
         &self,
         ln: &mut Link,
@@ -2592,7 +2609,17 @@ impl Store {
         let Some(current) = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?.pop() else {
             return Ok(false);
         };
-        if current.closed || current.binding != ln.binding || current.parent != ln.parent || current.escalated {
+        if current.closed
+            || current.binding != ln.binding
+            || current.parent != ln.parent
+            || current.escalated
+            || current.gate.is_some()
+            || current.paused_at.is_some()
+            || current.nudges != ln.nudges
+            || current.nudges < current.params.miss
+            || current.last_nudge != ln.last_nudge
+            || current.last_up != ln.last_up
+        {
             *ln = current;
             return Ok(false);
         }
@@ -5580,6 +5607,22 @@ mod tests {
             })
             .unwrap();
         store.link_get("mcp:old").unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_stale_parent_close_cannot_purge_wakes_queued_after_a_peer_closed() {
+        let store = Store::open_memory().unwrap();
+        let mut stale = stored_worker(&store);
+        let mut peer = store.link_get(&stale.child).unwrap().unwrap();
+        peer.closed = true;
+        peer.closed_how = Some("handoff".into());
+        store.link_save(&peer).unwrap();
+        store.outbox_push(&stale.child, "new work", "m1", "t").unwrap();
+        stale.closed = true;
+        stale.closed_how = Some("closed-by-parent".into());
+        assert_eq!(store.close_by_parent(&stale, true).unwrap(), None);
+        assert_eq!(store.link_get(&stale.child).unwrap().unwrap(), peer);
+        assert_eq!(store.outbox_all().unwrap()[0].handle, "m1");
     }
 
     #[test]

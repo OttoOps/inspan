@@ -238,7 +238,29 @@ async fn adoption_retries_only_handoffs_transferred_from_the_requested_source() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_watcher_cannot_escalate_a_worker_closed_during_the_parent_limit_check() {
+async fn repeating_close_on_a_historical_link_preserves_the_roots_adopted_handoff() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    h.wf(BOSS, "join", json!({"parent": BOARD, "label": "old", "role": "ticket"})).await;
+    h.wf(BOSS, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.wf(BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    h.fake.fail_tool("t3_thread_send");
+    let handoff = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+    let peer = h.peer();
+    let err = peer.wf.dispatch("adopt", Some(BOSS), json!({"from": TICKET})).await.unwrap_err();
+    assert!(err.to_string().contains("retry wf.adopt"));
+    let before = peer.store.link_get(BOSS).unwrap().unwrap();
+    let close = h.wf(BOARD, "close", json!({"child": BOSS})).await;
+    assert_eq!(close["closed"], "old");
+    assert_eq!(peer.store.link_get(BOSS).unwrap().unwrap(), before);
+    assert_eq!(peer.store.outbox_all().unwrap().len(), 1);
+    h.fake.clear_faults_on("t3_thread_send");
+    call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
+    assert_handoff_to_heir(&h, &handoff);
+    assert!(peer.store.outbox_all().unwrap().is_empty());
+}
+
+async fn during_parent_limit_check(method: &'static str, args: Value) -> (H, Value) {
     let h = H::new();
     link_ticket_worker(&h).await;
     let peer = h.peer();
@@ -248,17 +270,40 @@ async fn a_watcher_cannot_escalate_a_worker_closed_during_the_parent_limit_check
     peer.store.link_save(&worker).unwrap();
     let gate = Gate::new();
     h.fake.fault(Rule::on("t3_thread_read").target(BOSS).call(1).gate(&gate));
-    let (actions, handoff) = tokio::join!(h.tick(135), async {
+    let (actions, result) = tokio::join!(h.tick(135), async {
         tokio::time::timeout(std::time::Duration::from_secs(1), gate.arrived()).await.unwrap();
-        let result = call(&peer, WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+        let result = call(&peer, WORKER, method, args).await;
         gate.release();
         result
     });
     assert!(actions.is_empty(), "{actions:?}");
-    assert_handoff_to_heir(&h, &handoff);
     let worker = peer.store.link_get(WORKER).unwrap().unwrap();
-    assert!(worker.closed && !worker.escalated && worker.escalation.is_none());
+    assert!(!worker.escalated && worker.escalation.is_none());
     assert!(peer.store.outbox_all().unwrap().is_empty());
+    (h, result)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watcher_cannot_escalate_a_worker_closed_during_the_parent_limit_check() {
+    let (h, handoff) = during_parent_limit_check("send", json!({"kind": "handoff", "body": "PR merged"})).await;
+    assert!(h.app.store.link_get(WORKER).unwrap().unwrap().closed);
+    assert_handoff_to_heir(&h, &handoff);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_watcher_rechecks_progress_gates_and_pauses_after_the_parent_limit_check() {
+    for (method, args) in [
+        ("send", json!({"kind": "note", "body": "checks passed"})),
+        ("gate", json!({"open": "review"})),
+        ("pause", json!({})),
+    ] {
+        let (h, _) = during_parent_limit_check(method, args).await;
+        let worker = h.app.store.link_get(WORKER).unwrap().unwrap();
+        assert_eq!(worker.nudges, 0);
+        assert_eq!(worker.gate.is_some(), method == "gate");
+        assert_eq!(worker.paused_at.is_some(), method == "pause");
+        assert!(h.sent().is_empty(), "{method}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
