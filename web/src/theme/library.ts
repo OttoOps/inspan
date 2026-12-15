@@ -399,7 +399,7 @@ export class ThemeLibrary {
     this.drop(id);
   }
 
-  async saved(saved: ThemeSaved, edited: EditTarget, pick: PickTarget, painter: ThemePainter, dark: boolean): Promise<Notice> {
+  async saved(saved: ThemeSaved, edited: EditTarget, pick: PickTarget, painter: ThemePainter, dark: boolean): Promise<Applied> {
     this.keep(saved.theme);
     const before = edited.id && restorable(edited.id, edited.file) ? { id: edited.id, file: edited.file, guard: { version: saved.theme.version } } : undefined;
     const lost = edited.id && !before ? " The earlier version no longer passes the board's checks, so Undo cannot bring it back." : "";
@@ -409,12 +409,12 @@ export class ThemeLibrary {
     try {
       const { saved: picked, paintError } = await this.pick(choiceFor(saved.theme.id, pick), painter, { [saved.theme.id]: saved.theme.version });
       const undo = { ...undoFor(picked.previous, pick, picked.previousVersions), ...(before ? { restore: before } : {}) };
-      if (paintError) return { text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.${lost}`, undo, fail: true };
-      return { text: `${word}: ${name}, saved to your themes.${lost}`, undo, fail: false };
+      if (paintError) return { text: `${word} ${name} is saved, but ${paintError}. Reload the page to see it.${lost}`, undo, fail: true, ok: true };
+      return { text: `${word}: ${name}, saved to your themes.${lost}`, undo, fail: false, ok: true };
     } catch (e) {
       painter.release();
       void this.repaint();
-      return { text: `${name} is saved, but could not switch to it: ${errorText(e)}.${lost}`, undo: before ? { choice: null, restore: before } : null, fail: true };
+      return { text: `${name} is saved, but could not switch to it: ${errorText(e)}.${lost}`, undo: before ? { choice: null, restore: before } : null, fail: true, ok: false };
     }
   }
 

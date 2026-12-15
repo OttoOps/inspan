@@ -76,9 +76,9 @@ class FakeBoard {
     this.set(id, (s) => ({ ...s, thread: s.thread ?? "th-1", link: s.link ?? "https://t3.example/th-1", status, turns: s.turns.map((t, i) => (i === s.turns.length - 1 ? { ...t, status, reply } : t)) }));
   }
 
-  propose(id: string, file: ThemeFile): void {
+  propose(id: string, file: ThemeFile, fresh?: string): void {
     const s = this.session(id);
-    const draft = s.revisions.at(-1)?.theme ?? "quay-warm";
+    const draft = fresh ?? s.revisions.at(-1)?.theme ?? "quay-warm";
     const n = (s.revisions.at(-1)?.n ?? 0) + 1;
     this.files.set(id, [...(this.files.get(id) ?? []), file]);
     this.themes = [...this.themes.filter((t) => t.id !== draft), { id: draft, name: file.name, updatedAt: AT, version: `p${n}`, file, proposal: { thread: "th-1", basedOn: "quay-night", at: AT } }];
@@ -456,6 +456,72 @@ describe("ThemeChat", () => {
     await user.paste("\u{1F525}".repeat(1500));
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(client.start).toHaveBeenCalledWith(expect.objectContaining({ request: "\u{1F525}".repeat(1500) })));
+  });
+
+  it("keeps a draft the agent proposed again with the same colors while Discard read Your themes", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const list = vi.mocked(library.client.list);
+    const read = list.getMockImplementation()!;
+    list.mockImplementationOnce(async () => {
+      board.propose("ts1", WARM);
+      return read();
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session and kept Quay Warm, because it is not the draft shown here.");
+    expect(board.removes).toEqual([]);
+  });
+
+  it("names the new draft it kept when the agent proposed one under a fresh id during Discard", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: Quay Warm.");
+    const list = vi.mocked(library.client.list);
+    const read = list.getMockImplementation()!;
+    list.mockImplementationOnce(async () => {
+      board.propose("ts1", WARMER, "quay-warmer");
+      return read();
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    expect(board.removes).toEqual([]);
+  });
+
+  it("stops previewing a draft the board picked even when its stylesheet failed to load", async () => {
+    const { user, board, paint } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(paint.preview).toHaveBeenCalled());
+    paint.commit.mockRejectedValueOnce(new Error("the stylesheet did not load"));
+    const before = paint.preview.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText(/Theme Quay Warm is saved, but the stylesheet did not load/);
+    expect(board.picks).toEqual([{ theme: "quay-warm" }]);
+    expect(paint.preview.mock.calls.length).toBe(before);
+  });
+
+  it("treats the same colors spelled another way as the same theme", async () => {
+    const { user, board } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await follow(user, "warmer still");
+    act(() => board.propose("ts1", WARMER));
+    act(() => board.status("ts1", "answered", "Warmer."));
+    board.themes = [...board.themes, { id: "my-warm", name: "My Warm", updatedAt: AT, version: "m1", file: { ...WARM, name: "My Warm", canvas: "rgb(28, 23, 20)" } }];
+    await user.click(await screen.findByRole("button", { name: "Draft 1: Quay Warm" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: My Warm.");
+    expect(board.saves).toEqual([]);
   });
 
   it("keeps a draft that changed while the session was ending, and says so", async () => {
