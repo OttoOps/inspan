@@ -7123,7 +7123,7 @@ impl Wf {
         if matches!(refreshed, "running" | "waiting") {
             bail!("{label} is {refreshed}; only idle, paused or failed tickets can be closed");
         }
-        let resolved_close = self.resolve_closing_board_issue(&ln_before).await?;
+        let resolved_close = Box::pin(self.resolve_closing_board_issue(&ln_before, refreshed != "gone")).await?;
         let label = {
             let _g = self.lock.lock().await;
             let mut ln = self.board_ticket(thread)?;
@@ -7139,9 +7139,6 @@ impl Wf {
             ln.gate_pr = None;
             ln.paused_at = None;
             self.save_board_close(&mut ln, resolved_close)?;
-            if !self.sentinel(crate::sentinels::Sentinel::OutboxNoPurge) {
-                self.store.outbox_drop_to(&ln.child)?;
-            }
             self.resolve_ticket_cards(&ln.child, "ticket closed from the board")?;
             self.reach.hit(crate::reach::ReachPoint::TicketClosed);
             self.flow_soon();

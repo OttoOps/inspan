@@ -4557,64 +4557,47 @@ impl Wf {
             }
         }
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut latest_by_node: HashMap<String, (usize, &crate::store::Link, EndedTicket)> = HashMap::new();
-        let mut latest_unpinned_by_slug: HashMap<String, (usize, &crate::store::Link, EndedTicket)> = HashMap::new();
-        let mut latest_any_by_slug: HashMap<String, (Option<&str>, usize)> = HashMap::new();
-        for (idx, l) in board_links.iter().filter(|l| l.closed).enumerate() {
-            let placed = closed_ticket_placement(l, &r.aliases);
-            if l.identity.issue.is_some() && placed.is_none() {
-                continue;
-            }
-            let done_key = match &placed {
-                Some(p) => match p.node.as_deref() {
-                    Some(n) => live_slug_by_node.get(n).cloned(),
-                    None => Some(node_key(&p.repo, p.number)),
-                },
-                None => Some(l.label.to_ascii_lowercase()),
-            };
-            if let Some(done_key) = done_key {
-                done.entry(done_key).or_default().push(l.child.clone());
-            }
-            let Some(placed) = placed else { continue };
-            let slug = node_key(&placed.repo, placed.number);
-            let stamp = (l.closed_at.as_deref(), idx);
-            let any_slug = match placed.node.as_deref() {
-                Some(n) => live_slug_by_node.get(n).cloned(),
-                None => Some(slug.clone()),
-            };
-            if let Some(any_slug) = any_slug
-                && latest_any_by_slug.get(&any_slug).is_none_or(|&prev| prev <= stamp)
-            {
-                latest_any_by_slug.insert(any_slug, stamp);
-            }
-            if let Some(node) = placed.node.clone() {
-                if latest_by_node.get(&node).is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp) {
-                    latest_by_node.insert(node, (idx, l, placed));
+        let mut closed_links: Vec<_> = board_links.iter().filter(|l| l.closed && !l.issue_missing).collect();
+        closed_links.sort_by_key(|l| (l.closed_at.as_deref(), l.close_order));
+        let mut latest_by_node = HashMap::new();
+        let mut latest_unpinned_by_slug = HashMap::new();
+        for l in closed_links {
+            let Some(placed) = closed_ticket_placement(l, &r.aliases) else {
+                if l.identity.issue.is_none() {
+                    done.entry(l.label.to_ascii_lowercase()).or_default().push(l.child.clone());
                 }
-            } else if latest_unpinned_by_slug
-                .get(&slug)
-                .is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp)
-            {
-                latest_unpinned_by_slug.insert(slug, (idx, l, placed));
+                continue;
+            };
+            if let Some(node) = placed.node.as_deref() {
+                if let Some(slug) = live_slug_by_node.get(node) {
+                    done.entry(slug.clone()).or_default().push(l.child.clone());
+                    latest_unpinned_by_slug.remove(slug);
+                }
+                latest_by_node.insert(node.to_owned(), (l, placed));
+            } else {
+                let slug = node_key(&placed.repo, placed.number);
+                done.entry(slug.clone()).or_default().push(l.child.clone());
+                latest_unpinned_by_slug.insert(slug, (l, placed));
             }
         }
-        let mut ended: Vec<EndedTicket> = Vec::new();
-        for (_, l, p) in latest_by_node.into_values() {
-            if l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)) {
-                ended.push(p);
-            }
-        }
-        for (idx, l, p) in latest_unpinned_by_slug.into_values() {
-            if !l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)) {
+        let handoff =
+            |l: &crate::store::Link| l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how));
+        let mut ended = Vec::new();
+        for (node, (l, p)) in latest_by_node {
+            if !handoff(l) {
                 continue;
             }
             let slug = node_key(&p.repo, p.number);
-            let stamp = (l.closed_at.as_deref(), idx);
-            if latest_any_by_slug.get(&slug).is_some_and(|&a| a > stamp) {
+            if live_slug_by_node.get(node.as_str()) == Some(&slug)
+                && let Some((later, _)) = latest_unpinned_by_slug.get(&slug)
+                && later.identity.issue.is_some()
+                && !handoff(later)
+            {
                 continue;
             }
             ended.push(p);
         }
+        ended.extend(latest_unpinned_by_slug.into_values().filter_map(|(l, p)| handoff(l).then_some(p)));
         let cap = top.max_tickets_total;
         let cap_free = self.flow_room_in(top)?;
         let plan = plan_flow(

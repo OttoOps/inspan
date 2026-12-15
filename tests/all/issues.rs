@@ -1412,6 +1412,33 @@ async fn ticket_sends(h: &H, kind: &str) -> Value {
 }
 
 #[tokio::test]
+async fn a_rejoin_during_the_status_read_prevents_a_stale_write() {
+    let h = H::new();
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    h.github.set_issue("Acme/widgets", github_issue(41, "Fix the grader", &[], T0));
+    ticket_on(&h, "Acme/widgets#41").await;
+    h.github.close_issue("Acme/widgets", 41);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueStatus").call(1).gate(&gate));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(ticket_sends(&h, "handoff"), async {
+            gate.arrived().await;
+            h.wf(
+                TICKET,
+                "join",
+                json!({"parent":BOARD,"role":"ticket","label":"widgets#42","issue":"Acme/widgets#42"}),
+            )
+            .await;
+            gate.release();
+        })
+    })
+    .await
+    .unwrap();
+    assert!(!h.github.operations().iter().any(|op| op == "setIssueStatus"));
+    assert_eq!(h.github.issue_status("Acme/widgets", 41), None);
+}
+
+#[tokio::test]
 async fn conflicting_workers_cannot_move_either_closed_issues_status() {
     let h = H::new();
     h.wf(TICKET, "join", json!({"parent": BOARD, "role": "ticket", "label": "widgets#41"})).await;

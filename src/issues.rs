@@ -2396,6 +2396,11 @@ impl Wf {
         self.move_issue_status_held(issue, status, only_from, node).await
     }
 
+    pub(crate) async fn binding_guard(&self, child: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = shared_lock(&mut self.binding_locks.lock().unwrap_or_else(|e| e.into_inner()), child.into());
+        lock.lock_owned().await
+    }
+
     pub(crate) async fn issue_status_guard(&self, repo: &str, number: u64) -> tokio::sync::OwnedMutexGuard<()> {
         let key = format!("{}#{number}", self.canonical_github_repo(repo).to_ascii_lowercase());
         let lock = { shared_lock(&mut self.issue_status_locks.lock().unwrap_or_else(|e| e.into_inner()), key) };
@@ -2434,7 +2439,7 @@ impl Wf {
         };
         let issue = close.issue;
         let node = ln.identity.issue.as_ref().and(ln.identity.issue_node.clone());
-        let (status, at) = self.settle_closed_status(&issue, node.as_deref()).await;
+        let (status, at) = self.settle_closed_status(&issue, node.as_deref(), Some(&ln)).await;
         let mut out = Settled { status, open_issue: None };
         match at {
             IssueAt::Open => match self.open_issue_card(&ln, &issue, node.as_deref()).await {
@@ -2451,12 +2456,26 @@ impl Wf {
         out
     }
 
-    pub(crate) async fn settle_closed_status(&self, issue: &str, node: Option<&str>) -> (Option<Value>, IssueAt) {
+    pub(crate) async fn settle_closed_status(
+        &self,
+        issue: &str,
+        node: Option<&str>,
+        close: Option<&crate::store::Link>,
+    ) -> (Option<Value>, IssueAt) {
         let Some(parsed) = parse_github_issue_only(issue) else { return (None, IssueAt::Unknown) };
         let Some((owner, repo, number)) = parsed.github_parts() else { return (None, IssueAt::Unknown) };
         let _status = self.issue_status_guard(&format!("{owner}/{repo}"), number).await;
         let mv = github::StatusMove::Closed { node };
-        let outcome = github::move_issue_status(&*self.github, owner, repo, number, mv).await;
+        let guard = async {
+            let Some(ln) = close else { return Some(None) };
+            let guard = self.binding_guard(&ln.child).await;
+            self.same_ticket_close(ln).unwrap_or(false).then_some(Some(guard))
+        };
+        let Some(outcome) =
+            github::move_issue_status_guarded(&*self.github, owner, repo, number, mv, guard).await.transpose()
+        else {
+            return (None, IssueAt::Unknown);
+        };
         if let Err(e) = &outcome {
             tracing::warn!("settling the Status of closed {owner}/{repo}#{number} failed: {}", e.message);
         }

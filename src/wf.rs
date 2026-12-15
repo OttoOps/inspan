@@ -494,6 +494,7 @@ pub struct Wf {
     pub(crate) launch_resolve_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>>,
     pub(crate) issue_edit_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) issue_status_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pub(crate) binding_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) flow_due: std::sync::atomic::AtomicBool,
     pub(crate) flow_last: Mutex<Option<crate::flow_rollup::FlowLast>>,
     pub(crate) flow_scans: Arc<crate::flow::ScanCache>,
@@ -690,6 +691,7 @@ impl Wf {
             launch_resolve_locks: std::sync::Mutex::default(),
             issue_edit_locks: Mutex::new(HashMap::new()),
             issue_status_locks: Mutex::new(HashMap::new()),
+            binding_locks: Mutex::new(HashMap::new()),
             flow_due: std::sync::atomic::AtomicBool::new(false),
             flow_last: Mutex::new(None),
             flow_scans: Arc::default(),
@@ -898,7 +900,7 @@ impl Wf {
     }
 
     pub async fn dispatch(&self, method: &str, caller: Option<&str>, args: Value) -> Result<Value> {
-        self.dispatch_from(method, caller, &crate::wf_slots::Reported::default(), args).await
+        Box::pin(self.dispatch_from(method, caller, &crate::wf_slots::Reported::default(), args)).await
     }
 
     pub async fn dispatch_from(
@@ -1299,6 +1301,7 @@ impl Wf {
         let (link_url, project) = (field("link"), field("projectId"));
         let given = checked_identity("join", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         let given_profile = crate::slots::checked_profile("join", a.profile.as_deref())?;
+        let binding_guard = self.binding_guard(me).await;
         let _g = self.lock.lock().await;
         let parent_role = self.store.node_role(&a.parent)?;
         let config = self.config();
@@ -1387,7 +1390,10 @@ impl Wf {
                 closed_at: None,
                 closed_how: None,
                 closed_repo: None,
+                issue_missing: false,
+                close_order: 0,
                 binding,
+                parent_binding: None,
                 unread: old.as_ref().map(|o| o.unread.clone()).unwrap_or_default(),
                 bad_run: None,
                 failed_runs: 0,
@@ -1412,6 +1418,7 @@ impl Wf {
                 auto_init: Some(auto),
             })
         })?;
+        drop(binding_guard);
         self.store.pending_mark_linked(me)?;
         let ln = match bound {
             Bind::Kept(l) => return Ok(json!({"parent": l.parent, "label": l.label})),
@@ -1486,12 +1493,8 @@ impl Wf {
         let closing = CLOSING.contains(&a.kind.as_str());
         let resolved_close =
             if closing && let Some(pre) = self.store.link_get(me)?.filter(|l| !l.closed && l.parent == BOARD) {
-                if let Err(e) = self.read_thread(me).await
-                    && !e.is_not_found()
-                {
-                    self.forget_live(me);
-                }
-                Some(self.resolve_closing_board_issue(&pre).await?)
+                let refreshed = self.read_thread(me).await.is_ok();
+                Some(self.resolve_closing_board_issue(&pre, refreshed).await?)
             } else {
                 None
             };
@@ -1599,9 +1602,6 @@ impl Wf {
                 self.store.link_save(&ln)?;
                 None
             };
-            if closing && !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
-                self.reach.hit(ReachPoint::OutboxHeldThenClosed);
-            }
             return Ok((self.board_receive(&ln, &a.kind, &handle, &body, options, blocker)?, close));
         }
         if closing {
@@ -1661,7 +1661,8 @@ impl Wf {
                 bail!("{} is {status}; only idle, paused or failed tickets can be closed", ln.label);
             }
         }
-        self.store.save_ticket_close(ln, |ln, current, children| {
+        let purge = !self.sentinel(Sentinel::OutboxNoPurge);
+        let (close, dropped) = self.store.save_ticket_close(ln, purge, |ln, current, children| {
             if current.identity.issue != resolved.original_issue || ln.identity.issue != current.identity.issue {
                 return None;
             }
@@ -1671,15 +1672,20 @@ impl Wf {
                 }
                 ln.identity.issue = resolved.issue;
                 ln.closed_repo = resolved.closed_repo;
+                ln.issue_missing = resolved.issue_missing;
             }
             if ln.identity.issue.is_some() {
                 ln.identity.issue_node = current.identity.issue_node.clone().or(resolved.node);
             }
             TicketClose::new(ln, resolved.worker_issue)
-        })
+        })?;
+        if dropped > 0 {
+            self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+        }
+        Ok(close)
     }
 
-    pub(crate) async fn resolve_closing_board_issue(&self, ln: &Link) -> Result<ClosedIdentity> {
+    pub(crate) async fn resolve_closing_board_issue(&self, ln: &Link, refreshed: bool) -> Result<ClosedIdentity> {
         let mut out =
             ClosedIdentity { binding: ln.binding, original_issue: ln.identity.issue.clone(), ..Default::default() };
         let (repo, number) = if let Some(existing) = ln.identity.issue.as_deref() {
@@ -1703,6 +1709,7 @@ impl Wf {
                         out.worker_issue = Some(format!("{repo}#{number}"));
                         (repo.clone(), *number)
                     }
+                    WorkerIssue::None if !refreshed => return Ok(out),
                     WorkerIssue::None => {
                         let Some((short, number)) = crate::flow::short_label_issue(&ln.label) else { return Ok(out) };
                         let Some(pid) = evidence.project.as_deref() else { return Ok(out) };
@@ -1749,6 +1756,7 @@ impl Wf {
             }
             Ok(Err(e)) => {
                 if !e.permission && crate::board::not_found(&e) {
+                    out.issue_missing = true;
                     out.closed_repo = None;
                     out.worker_issue = None;
                 }
@@ -2600,7 +2608,10 @@ impl Wf {
                 ln.gate = None;
                 ln.gate_since = None;
                 ln.gate_pr = None;
-                if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
+                if ln.parent != BOARD
+                    && !self.sentinel(Sentinel::OutboxNoPurge)
+                    && self.store.outbox_drop_to(&ln.child)? > 0
+                {
                     self.reach.hit(ReachPoint::OutboxHeldThenClosed);
                 }
                 let body = format!("{}'s thread is gone; its link is closed.", ln.label);
@@ -2624,7 +2635,10 @@ impl Wf {
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
-            if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
+            if ln.parent != BOARD
+                && !self.sentinel(Sentinel::OutboxNoPurge)
+                && self.store.outbox_drop_to(&ln.child)? > 0
+            {
                 self.reach.hit(ReachPoint::OutboxHeldThenClosed);
             }
             if ln.parent == BOARD {
@@ -2831,7 +2845,8 @@ impl Wf {
                 Ok(th) => th["archived"] == true,
                 Err(e) => e.is_not_found(),
             };
-            let resolved = if closing { Some(self.resolve_closing_board_issue(&ln).await?) } else { None };
+            let resolved =
+                if closing { Some(Box::pin(self.resolve_closing_board_issue(&ln, read.is_ok())).await?) } else { None };
             preflight.insert(ln.child, (ln.binding, read, resolved));
         }
         let _g = self.lock.lock().await;
@@ -2852,6 +2867,15 @@ impl Wf {
                 let Some((binding, read, resolved)) = preflight.remove(&ln.child) else { continue };
                 if binding != ln.binding {
                     continue;
+                }
+                if resolved.is_some() {
+                    let still_closed = match self.read_thread(&ln.child).await {
+                        Ok(th) => read.is_ok() && th["archived"] == true,
+                        Err(e) => read.is_err() && e.is_not_found(),
+                    };
+                    if !still_closed {
+                        continue;
+                    }
                 }
                 (read, resolved)
             } else {
@@ -2918,7 +2942,7 @@ struct CloseEvidence {
 impl CloseEvidence {
     fn new(ln: &Link, live: &Value, children: &[Link]) -> Self {
         let short = crate::flow::short_label_issue(&ln.label);
-        let workers = children.iter().filter(|w| w.role == "worker" && w.opened >= ln.opened);
+        let workers = children.iter().filter(|w| w.role == "worker" && w.parent_binding == Some(ln.binding));
         let mut pr_repos = Vec::new();
         if let Some((name, _)) = short {
             pr_repos = live_github_pr_repos(live, name);
@@ -2935,9 +2959,6 @@ impl CloseEvidence {
             let Some(raw) = w.identity.parent_issue.as_deref().or(w.identity.issue.as_deref()) else { continue };
             let Some(parsed) = crate::board::parse_github_issue_only(raw) else { continue };
             let Some((owner, repo, number)) = parsed.github_parts() else { continue };
-            if short.is_some_and(|(name, n)| n != number || !repo.eq_ignore_ascii_case(name)) {
-                continue;
-            }
             let repo = format!("{owner}/{repo}");
             match &worker_issue {
                 WorkerIssue::None => worker_issue = WorkerIssue::Match(repo, number),
@@ -2947,6 +2968,11 @@ impl CloseEvidence {
                     break;
                 }
             }
+        }
+        if let (WorkerIssue::Match(repo, number), Some((name, n))) = (&worker_issue, short)
+            && (*number != n || crate::flow::matching_github_repo(repo, name).is_none())
+        {
+            worker_issue = WorkerIssue::Conflict;
         }
         let live_project = live["project"].as_str().map(String::from);
         Self {
@@ -2967,6 +2993,7 @@ pub(crate) struct ClosedIdentity {
     issue: Option<String>,
     node: Option<String>,
     closed_repo: Option<String>,
+    issue_missing: bool,
     worker_issue: Option<String>,
 }
 

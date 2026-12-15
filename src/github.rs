@@ -967,7 +967,9 @@ pub async fn move_issue_status(
     number: u64,
     mv: StatusMove<'_>,
 ) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
-    as_repos(&[&format!("{owner}/{name}")], move_issue_status_as(gh, owner, name, number, mv)).await
+    move_issue_status_guarded(gh, owner, name, number, mv, std::future::ready(Some(())))
+        .await
+        .map(|out| out.expect("unconditional status move"))
 }
 
 pub struct IssueState {
@@ -998,21 +1000,37 @@ pub async fn issue_state(
     as_repos(&[&format!("{owner}/{name}")], read).await
 }
 
-async fn move_issue_status_as(
+pub(crate) async fn move_issue_status_guarded<G>(
     gh: &dyn GitHub,
     owner: &str,
     name: &str,
     number: u64,
     mv: StatusMove<'_>,
-) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    guard: impl std::future::Future<Output = Option<G>>,
+) -> std::result::Result<Option<IssueStatusOutcome>, GraphQlError> {
     if number == 0 || number > i32::MAX as u64 {
         return Err(GraphQlError::new(format!("invalid GitHub issue number #{number}"), false));
     }
-    let resp = gh
-        .graphql(ISSUE_STATUS, json!({"owner": owner, "name": name, "number": number}))
-        .await
-        .map_err(GraphQlError::from_transport)?;
-    if let Some(err) = graphql_error(&resp) {
+    as_repos(&[&format!("{owner}/{name}")], async {
+        let resp = gh
+            .graphql(ISSUE_STATUS, json!({"owner": owner, "name": name, "number": number}))
+            .await
+            .map_err(GraphQlError::from_transport)?;
+        let Some(_guard) = guard.await else { return Ok(None) };
+        apply_issue_status(gh, owner, name, number, mv, &resp).await.map(Some)
+    })
+    .await
+}
+
+async fn apply_issue_status(
+    gh: &dyn GitHub,
+    owner: &str,
+    name: &str,
+    number: u64,
+    mv: StatusMove<'_>,
+    resp: &Value,
+) -> std::result::Result<IssueStatusOutcome, GraphQlError> {
+    if let Some(err) = graphql_error(resp) {
         return Err(err);
     }
     let repo = &resp["data"]["repository"];
