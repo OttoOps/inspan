@@ -49,7 +49,7 @@ pub(crate) use voice::VoiceStatus;
 pub const CSRF_HEADER: &str = "x-inspan-csrf";
 pub const LEGACY_CSRF_HEADER: &str = "x-t3cm-csrf";
 const PAIR_PAGE: &str = include_str!("pair.html");
-const ICON_SVG: &str = include_str!("icon.svg");
+const ICON_SVG: &str = include_str!("../assets/icon.svg");
 const PCM_WORKLET_JS: &str = include_str!("pcm-worklet.js");
 const ICON_192_PNG: &[u8] = include_bytes!("icon-192.png");
 const ICON_512_PNG: &[u8] = include_bytes!("icon-512.png");
