@@ -4365,7 +4365,7 @@ impl Wf {
         &self,
         i: &FlowIssue,
         run: Option<&str>,
-        live: &LiveChecks,
+        live: &mut LiveChecks,
         except: &[u64],
     ) -> Result<Option<LaunchBlock>> {
         let key = node_key(&i.repo, i.number);
@@ -4395,10 +4395,7 @@ impl Wf {
             }
         }
         if live.serialize {
-            let holds = match self
-                .revalidate_live_file_conflicts(i, &live.covered, &live.aliases, &live.closed, &open, &live.sc)
-                .await
-            {
+            let holds = match self.revalidate_live_file_conflicts(i, &open, live).await {
                 Ok(holds) => holds,
                 Err(e) => {
                     return Ok(Some(LaunchBlock {
@@ -4421,21 +4418,17 @@ impl Wf {
     async fn revalidate_live_file_conflicts(
         &self,
         candidate: &FlowIssue,
-        covered: &CoveredRepos,
-        aliases: &std::collections::HashMap<String, String>,
-        closed: &HashSet<String>,
         open: &[Ticket],
-        sc: &SourceControlEdges,
+        live: &mut LiveChecks,
     ) -> Result<Vec<FileConflictBlock>> {
+        let LiveChecks { covered, aliases, closed, sc, .. } = live;
         let cand_repo = canonicalize_repo(aliases, &candidate.repo);
         let rkey = cand_repo.to_ascii_lowercase();
-        let ck = node_key(&cand_repo, candidate.number);
         let mut running_nums: Vec<u64> = Vec::new();
         let mut running_seen: HashSet<u64> = HashSet::new();
         for t in open {
             let Some((tr, tn)) = ticket_repo_canonical(covered, aliases, t) else { continue };
-            let tk = node_key(&tr, tn);
-            if closed.contains(&tk) || !tr.eq_ignore_ascii_case(&cand_repo) || tk == ck {
+            if !tr.eq_ignore_ascii_case(&cand_repo) || tn == candidate.number {
                 continue;
             }
             if running_seen.insert(tn) {
@@ -4446,14 +4439,16 @@ impl Wf {
             return Ok(Vec::new());
         }
 
+        let local = sc.local_repos.get(&rkey);
+        let repo_prs = self.read_repo_open_prs(&cand_repo, true).await?;
+        let live_local = match local {
+            Some(prev) => Some(flow_git::refresh_local_repo_worktrees(prev, repo_prs.default_branch.as_deref()).await),
+            None => None,
+        };
         let asks: Vec<_> = std::iter::once(candidate.number)
             .chain(running_nums.iter().copied())
             .map(|n| (cand_repo.clone(), n))
             .collect();
-        let local = sc.local_repos.get(&rkey);
-        let mut live_closed = closed.clone();
-        let mut static_paths: BTreeMap<String, BTreeSet<TargetPath>> = BTreeMap::new();
-        let mut extra_refs: BTreeMap<String, IssueRef> = BTreeMap::new();
         for chunk in asks.chunks(50) {
             let (query, vars) = tickets_query(chunk, false);
             let resp = self.github.graphql(&query, vars).await?;
@@ -4469,41 +4464,37 @@ impl Wf {
                 let issue = &t["issue"];
                 let tk = node_key(&cand_repo, *number);
                 if *number != candidate.number && issue["state"] == "CLOSED" {
-                    live_closed.insert(tk);
+                    closed.insert(tk);
                     continue;
                 }
-                let Ok(parsed) = parse_node(final_repo, issue) else {
-                    if let Some(paths) = sc.static_issue_paths.get(&tk) {
-                        static_paths.insert(tk, paths.clone());
-                    }
+                if issue["state"] == "OPEN" {
+                    closed.remove(&tk);
+                }
+                if !issue["body"].is_string() {
                     continue;
-                };
+                }
+                let parsed = parse_node(final_repo, issue)?;
                 let paths = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
-                if !paths.is_empty() {
-                    static_paths.insert(tk.clone(), paths);
+                if paths.is_empty() {
+                    sc.static_issue_paths.remove(&tk);
+                } else {
+                    sc.static_issue_paths.insert(tk.clone(), paths);
                 }
-                extra_refs.insert(
-                    tk,
-                    IssueRef {
-                        repo: parsed.issue.repo,
-                        number: parsed.issue.number,
-                        label: parsed.issue.label,
-                        url: parsed.issue.url,
-                        title: Some(parsed.issue.title),
-                    },
-                );
+                let iref = IssueRef {
+                    repo: parsed.issue.repo,
+                    number: parsed.issue.number,
+                    label: parsed.issue.label,
+                    url: parsed.issue.url,
+                    title: Some(parsed.issue.title),
+                };
+                sc.known_refs.insert(tk, (iref, parsed.state));
             }
         }
-        running_nums.retain(|tn| !live_closed.contains(&node_key(&cand_repo, *tn)));
+        running_nums.retain(|tn| !closed.contains(&node_key(&cand_repo, *tn)));
         if running_nums.is_empty() {
             return Ok(Vec::new());
         }
 
-        let repo_prs = self.read_repo_open_prs(&cand_repo, true).await?;
-        let live_local = match local {
-            Some(prev) => Some(flow_git::refresh_local_repo_worktrees(prev, repo_prs.default_branch.as_deref()).await),
-            None => None,
-        };
         let (_, active_branches) = self.collect_active_source_links_for(covered, aliases)?;
         let overlaps = flow_git::live_repo_conflicts_with_running(LiveConflictInput {
             repo: &cand_repo,
@@ -4511,11 +4502,11 @@ impl Wf {
             running: &running_nums,
             aliases,
             parent_of: &sc.parent_of,
-            closed_issues: &live_closed,
+            closed_issues: closed,
             repo_prs: Some(&repo_prs),
             local: live_local.as_ref(),
             active_branches: &active_branches,
-            static_paths: &static_paths,
+            static_paths: &sc.static_issue_paths,
         })
         .await;
         let dismissed_rows = self.store.flow_dismissed_edges()?;
@@ -4527,7 +4518,7 @@ impl Wf {
                 continue;
             }
             let tk = node_key(&repo, number);
-            let iref = extra_refs.get(&tk).or_else(|| sc.known_refs.get(&tk).map(|(r, _)| r));
+            let iref = sc.known_refs.get(&tk).map(|(r, _)| r);
             out.push(FileConflictBlock {
                 repo: iref.map_or_else(|| repo.clone(), |r| r.repo.clone()),
                 number,
@@ -4964,7 +4955,7 @@ impl Wf {
             launches.extend(picks.into_iter().map(|i| (i, None)));
         }
         drop(g);
-        let live = LiveChecks { covered, aliases, closed, sc, serialize: cfg.serialize_file_conflicts };
+        let mut live = LiveChecks { covered, aliases, closed, sc, serialize: cfg.serialize_file_conflicts };
         let mut claims = Vec::with_capacity(launches.len());
         for (i, _) in &launches {
             claims.push(self.claim_launch(&i.url, i.node.as_deref()).await?);
@@ -5004,7 +4995,7 @@ impl Wf {
                     done.push(v);
                     continue;
                 }
-                if let Some(block) = Box::pin(self.launch_blocked(i, run.as_deref(), &live, &batch)).await? {
+                if let Some(block) = Box::pin(self.launch_blocked(i, run.as_deref(), &mut live, &batch)).await? {
                     if block.retryable {
                         self.flow_event(&format!("{by} deferred {} for retry: {}", i.label, block.reason));
                         v["retryable"] = json!(true);
@@ -5118,7 +5109,7 @@ impl Wf {
             .as_ref()
             .zip(fresh.as_ref())
             .and_then(|(c, (_, _, sc))| c.serialize_file_conflicts.then(|| sc.conflict_adj()));
-        let (view, live) = match (&cfg, fresh) {
+        let (view, mut live) = match (&cfg, fresh) {
             (Some(c), Some((reads, closed, sc))) => {
                 let (covered, aliases) = (reads.capacity_repos(), reads.aliases.clone());
                 let view =
@@ -5204,7 +5195,7 @@ impl Wf {
                 }
                 None => None,
             };
-            if let Some(live) = &live
+            if let Some(live) = &mut live
                 && let Some(block) = Box::pin(self.launch_blocked(&i, None, live, &own)).await?
             {
                 let why = block.reason;
