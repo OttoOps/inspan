@@ -131,8 +131,10 @@ thread, or long titles in a wider system font make the rows taller, the
 rest of that tile row may need a scroll. To make that room, a pane puts its own controls in its title bar
 when the bar has space for them: the Needs you line for held cards, the
 Initiative, State and Repo buttons, and the Active, Merged and All buttons.
-In a narrow pane they stay in a line above the list. They move only when the
-pane's width changes, never on a live update.
+In a narrow pane they stay in a line above the list. While Issues in progress
+or PRs in progress holds its layout, its filters stay where they are unless
+you resize the pane. An idle pane checks the space again when its summary
+changes, so clearing a merge gate can put the filters back in the title bar.
 As asks arrive and resolve, Needs you grows or shrinks to match, but not
 while the pointer or focus is in a pane below it, on a border between panes,
 or in a menu or dialog, so nothing moves under you. It fits once you move
@@ -1079,6 +1081,8 @@ link and age still update in place. A new pull request waits behind a "Show N
 new" button, and selecting it shows the new pull requests, opens the group of
 the first, and moves focus to it. As in Issues in progress, the button
 appears in the title bar if it fits and below the list if it doesn't.
+If the count changes while the button has keyboard focus, focus follows
+the button and the pane scrolls it into view.
 The pane heading still shows the live count. The counts on Active, Merged
 and All update when the hold ends or you select "Show N new", so an extra
 digit can't move a button under your pointer. A
