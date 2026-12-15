@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.91.0](https://github.com/OttoOps/inspan/compare/v0.90.1...v0.91.0) - 2026-12-15
+
+### Added
+
+- *(board)* expose roles and tiers settings API
+
+### Fixed
+
+- *(board)* align role view origin and rev checks
+- *(web)* keep pins across scrollbars, scroll focus
+- *(web)* reveal a focused control a held row cuts
+- *(web)* repin freed rows in their own commit
+- *(web)* keep held rows still when content wraps
+
+### Other
+
+- *(web)* drive ShortcutsDialog r chord timers
+
 ## [0.90.1](https://github.com/OttoOps/inspan/compare/v0.90.0...v0.90.1) - 2026-12-15
 
 ### Fixed
