@@ -10,6 +10,7 @@ use crate::theme::schema::ThemeFile;
 use crate::wf::{ENDED_BADLY, Wf};
 
 pub const SESSION: &str = "session";
+pub const PENDING_ARCHIVE: &str = "archive";
 pub const MAX_SESSIONS: usize = 8;
 pub const MAX_TURNS: usize = 20;
 pub const MAX_REVISIONS: usize = 12;
@@ -17,6 +18,8 @@ const REPLY_CAP: usize = 1500;
 const READ_CHARS: u32 = 6000;
 const SILENT_MINUTES: f64 = 2.0;
 const ID_PREFIX: &str = "ts";
+const ARCHIVE_RETRY_BUDGET: usize = 4;
+const ARCHIVE_RETRY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -118,10 +121,57 @@ pub(crate) fn read_session(row: &LayoutRow) -> Option<SessionRow> {
     (row.kind == SESSION).then(|| serde_json::from_str(&row.data).ok()).flatten()
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+struct PendingArchiveRow {
+    #[serde(default)]
+    seq: u64,
+    #[serde(default)]
+    token: String,
+}
+
+fn read_pending_archive(row: &LayoutRow) -> Option<PendingArchiveRow> {
+    (row.kind == PENDING_ARCHIVE).then(|| serde_json::from_str(&row.data).unwrap_or_default())
+}
+
+fn next_archive_seq(rows: &[LayoutRow]) -> u64 {
+    rows.iter().filter_map(read_pending_archive).map(|a| a.seq).max().unwrap_or(0).saturating_add(1)
+}
+
 pub(crate) fn session_of_thread(rows: &[LayoutRow], thread: &str) -> Option<(String, SessionRow)> {
     rows.iter()
         .filter_map(|r| read_session(r).map(|s| (r.id.clone(), s)))
         .find(|(_, s)| s.thread.as_deref() == Some(thread))
+}
+
+pub(crate) fn bind_session_write(
+    rows: &[LayoutRow],
+    launch: &str,
+    thread: &str,
+    link: Option<&str>,
+    at: &str,
+) -> Result<Option<(String, String, String)>> {
+    let Some((id, mut s)) = rows
+        .iter()
+        .filter_map(|r| read_session(r).map(|s| (r.id.clone(), s)))
+        .find(|(_, s)| s.launch.as_deref() == Some(launch))
+    else {
+        return Ok(None);
+    };
+    let unbound = s.thread.is_none();
+    s.thread = Some(thread.to_string());
+    s.link = link.map(str::to_string);
+    if let Some(t) = s.turns.first_mut()
+        && (t.status == TurnStatus::Pending || (unbound && t.status == TurnStatus::Failed))
+    {
+        t.status = TurnStatus::Running;
+        t.at = at.to_string();
+    }
+    if s.revisions.is_empty() {
+        for (draft, file, draft_at) in crate::board_themes::thread_drafts(rows, thread) {
+            s.add_revision(&draft, &file, &draft_at);
+        }
+    }
+    Ok(Some((SESSION.to_string(), id, s.data()?)))
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -279,7 +329,7 @@ impl fmt::Display for SessionError {
 
 impl std::error::Error for SessionError {}
 
-fn missing(id: &str) -> anyhow::Error {
+pub(crate) fn missing(id: &str) -> anyhow::Error {
     SessionError::Missing(format!("no theme session {id:?}")).into()
 }
 
@@ -409,6 +459,17 @@ impl Wf {
         self.store.board_themes_all().is_ok_and(|rows| session_of_thread(&rows, thread).is_some())
     }
 
+    pub(crate) fn theme_session_exists(&self, id: &str) -> Result<bool> {
+        Ok(self.store.board_themes_all()?.iter().any(|r| r.kind == SESSION && r.id == id && read_session(r).is_some()))
+    }
+
+    pub(crate) fn reserve_theme_session_launch(&self, id: &str, launch: &crate::store::AskLaunch) -> Result<bool> {
+        self.store.ask_launch_put_if_theme(SESSION, id, launch, |row| {
+            read_session(row)
+                .is_some_and(|s| s.launch.as_deref() == Some(launch.client_request_id.as_str()) && s.thread.is_none())
+        })
+    }
+
     fn update_session<T>(
         &self,
         id: &str,
@@ -481,57 +542,196 @@ impl Wf {
         Ok(())
     }
 
-    pub(crate) fn drop_theme_session(&self, id: &str) -> Result<()> {
+    fn drop_theme_session_if_archived(&self, id: &str, archived: Option<&str>) -> Result<bool> {
         let at = self.now();
+        let mut dropped = false;
         self.store.board_theme_batch_cancelling(&at, |rows| {
-            let cancels = rows
-                .iter()
-                .find(|r| r.kind == SESSION && r.id == id)
-                .and_then(read_session)
-                .filter(|s| s.thread.is_none())
-                .and_then(|s| s.launch)
-                .into_iter()
-                .collect();
-            Ok::<_, anyhow::Error>((vec![(SESSION.to_string(), id.to_string(), None)], cancels))
+            let existing = rows.iter().find(|r| r.kind == SESSION && r.id == id).and_then(read_session);
+            if let Some(s) = &existing
+                && let Some(t) = s.thread.as_deref()
+                && archived != Some(t)
+            {
+                return Ok::<_, anyhow::Error>((Vec::new(), Vec::new()));
+            }
+            dropped = true;
+            let cancels = existing.filter(|s| s.thread.is_none()).and_then(|s| s.launch).into_iter().collect();
+            Ok((vec![(SESSION.to_string(), id.to_string(), None)], cancels))
         })??;
-        self.changed();
-        Ok(())
+        if dropped {
+            self.changed();
+        }
+        Ok(dropped)
+    }
+
+    fn persist_pending_archive(&self, thread: &str) -> Result<String> {
+        let at = self.now();
+        let mut token = String::new();
+        self.store.board_theme_batch(&at, |rows| {
+            if let Some(existing) =
+                rows.iter().find(|r| r.kind == PENDING_ARCHIVE && r.id == thread).and_then(read_pending_archive)
+                && !existing.token.is_empty()
+            {
+                token = existing.token;
+                return Ok::<_, anyhow::Error>(Vec::new());
+            }
+            token = crate::board::random_id();
+            let row = PendingArchiveRow { seq: next_archive_seq(rows), token: token.clone() };
+            Ok(vec![(PENDING_ARCHIVE.to_string(), thread.to_string(), Some(serde_json::to_string(&row)?))])
+        })??;
+        Ok(token)
+    }
+
+    fn clear_pending_archive(&self, thread: &str, expected_token: Option<&str>) {
+        self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).remove(thread);
+        let at = self.now();
+        let cleared = self.store.board_theme_batch(&at, |rows| {
+            let Some(existing) =
+                rows.iter().find(|r| r.kind == PENDING_ARCHIVE && r.id == thread).and_then(read_pending_archive)
+            else {
+                return Ok::<_, std::convert::Infallible>(Vec::new());
+            };
+            if expected_token.is_some_and(|tok| existing.token != tok) {
+                return Ok(Vec::new());
+            }
+            Ok(vec![(PENDING_ARCHIVE.to_string(), thread.to_string(), None)])
+        });
+        if let Err(e) = cleared {
+            tracing::warn!(thread = %thread, "theme session: clearing archived thread {thread} failed: {e:#}");
+        }
+    }
+
+    fn rotate_pending_archive(&self, thread: &str, expected_token: &str) {
+        let at = self.now();
+        let rotated = self.store.board_theme_batch(&at, |rows| {
+            let Some(existing) =
+                rows.iter().find(|r| r.kind == PENDING_ARCHIVE && r.id == thread).and_then(read_pending_archive)
+            else {
+                return Ok::<_, anyhow::Error>(Vec::new());
+            };
+            if existing.token != expected_token {
+                return Ok(Vec::new());
+            }
+            let next = PendingArchiveRow { seq: next_archive_seq(rows), token: existing.token };
+            Ok(vec![(PENDING_ARCHIVE.to_string(), thread.to_string(), Some(serde_json::to_string(&next)?))])
+        });
+        match rotated {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) | Err(e) => {
+                tracing::warn!(thread = %thread, "theme session: rotating pending archive {thread} failed: {e:#}");
+            }
+        }
     }
 
     pub(crate) async fn archive_threads(&self, threads: &[String]) {
         for t in threads {
-            if let Err(e) = self.harness().organize(t, Organize::Archive).await {
-                tracing::warn!(thread = %t, "theme session: archiving thread {t} failed: {e:#}");
+            let token = match self.persist_pending_archive(t) {
+                Ok(tok) => Some(tok),
+                Err(store_err) => {
+                    tracing::warn!(
+                        thread = %t,
+                        "theme session: recording pending archive for {t} before calling T3 failed, holding in memory: {store_err:#}"
+                    );
+                    self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).insert(t.clone());
+                    None
+                }
+            };
+            let done = match tokio::time::timeout(ARCHIVE_RETRY_TIMEOUT, self.harness().organize(t, Organize::Archive))
+                .await
+            {
+                Ok(Ok(())) => true,
+                Ok(Err(e)) if e.is_not_found() => true,
+                Ok(Err(e)) => {
+                    tracing::warn!(thread = %t, "theme session: archiving thread {t} failed, keeping retry: {e:#}");
+                    false
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        thread = %t,
+                        "theme session: archiving thread {t} timed out after {ARCHIVE_RETRY_TIMEOUT:?}, keeping retry"
+                    );
+                    false
+                }
+            };
+            if done {
+                self.clear_pending_archive(t, token.as_deref());
+            } else if token.is_none() && self.persist_pending_archive(t).is_ok() {
+                self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).remove(t);
+            }
+        }
+    }
+
+    pub(crate) async fn retry_pending_theme_archives(&self) {
+        let mem: Vec<String> =
+            self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect();
+        let mut unpersisted = Vec::new();
+        for thread in mem {
+            if self.persist_pending_archive(&thread).is_ok() {
+                self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).remove(&thread);
+            } else {
+                unpersisted.push(thread);
+            }
+        }
+        let mut pending: Vec<(String, u64, Option<String>)> = match self.store.board_themes_all() {
+            Ok(rows) => rows
+                .into_iter()
+                .filter_map(|r| read_pending_archive(&r).map(|a| (r.id, a.seq, Some(a.token))))
+                .collect(),
+            Err(e) => {
+                tracing::warn!("theme session: reading pending archive retries failed: {e:#}");
+                Vec::new()
+            }
+        };
+        pending.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        for thread in unpersisted {
+            if pending.iter().all(|(id, _, _)| id != &thread) {
+                pending.push((thread, 0, None));
+            }
+        }
+        for (thread, _, token) in pending.into_iter().take(ARCHIVE_RETRY_BUDGET) {
+            let done =
+                match tokio::time::timeout(ARCHIVE_RETRY_TIMEOUT, self.harness().organize(&thread, Organize::Archive))
+                    .await
+                {
+                    Ok(Ok(())) => true,
+                    Ok(Err(e)) if e.is_not_found() => true,
+                    Ok(Err(e)) => {
+                        tracing::debug!(
+                            thread = %thread,
+                            "theme session: retrying archive for {thread} failed: {e:#}"
+                        );
+                        false
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            thread = %thread,
+                            "theme session: retrying archive for {thread} timed out after {ARCHIVE_RETRY_TIMEOUT:?}"
+                        );
+                        false
+                    }
+                };
+            if done {
+                self.clear_pending_archive(&thread, token.as_deref());
+            } else if let Some(tok) = token.as_deref() {
+                self.rotate_pending_archive(&thread, tok);
+            } else if self.persist_pending_archive(&thread).is_ok() {
+                self.pending_theme_archives.lock().unwrap_or_else(|e| e.into_inner()).remove(&thread);
             }
         }
     }
 
     pub(crate) fn bind_theme_session(&self, launch: &str, thread: &str, link: Option<&str>, at: &str) {
-        let found = self.store.board_themes_all().ok().and_then(|rows| {
-            rows.iter()
-                .filter_map(|r| read_session(r).map(|s| (r.id.clone(), s)))
-                .find(|(_, s)| s.launch.as_deref() == Some(launch))
+        let now = self.now();
+        let bound = self.store.board_theme_batch(&now, |rows| {
+            let writes = bind_session_write(rows, launch, thread, link, at)?
+                .map(|(kind, id, data)| vec![(kind, id, Some(data))])
+                .unwrap_or_default();
+            Ok::<_, anyhow::Error>(writes)
         });
-        let Some((id, _)) = found else { return };
-        let bound = self.update_session(&id, |s, rows| {
-            let unbound = s.thread.is_none();
-            s.thread = Some(thread.to_string());
-            s.link = link.map(str::to_string);
-            if let Some(t) = s.turns.first_mut()
-                && (t.status == TurnStatus::Pending || (unbound && t.status == TurnStatus::Failed))
-            {
-                t.status = TurnStatus::Running;
-                t.at = at.to_string();
+        match bound {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) | Err(e) => {
+                tracing::warn!(thread, launch, "theme session: recording thread {thread} failed: {e:#}");
             }
-            if s.revisions.is_empty() {
-                for (draft, file, at) in crate::board_themes::thread_drafts(rows, thread) {
-                    s.add_revision(&draft, &file, &at);
-                }
-            }
-            Ok(())
-        });
-        if let Err(e) = bound {
-            tracing::warn!(thread, "theme session {id}: recording thread {thread} failed: {e:#}");
         }
         self.changed();
     }
@@ -673,17 +873,43 @@ impl Wf {
         Ok(())
     }
 
+    fn session_thread_for_delete(&self, id: &str) -> Result<Option<String>> {
+        if !id_shape(id) {
+            return Err(missing(id));
+        }
+        let rows = self.store.board_themes_all()?;
+        let row = rows.iter().find(|r| r.kind == SESSION && r.id == id).ok_or_else(|| missing(id))?;
+        let s = read_session(row).ok_or_else(|| missing(id))?;
+        if let Some(t) = s.thread {
+            return Ok(Some(t));
+        }
+        if let Some(launch) = s.launch.as_deref()
+            && let Some((_, data)) = self.store.ask_of_request(launch)?
+            && let Some(thread) = data["thread"].as_str().filter(|t| !t.is_empty())
+        {
+            return Ok(Some(thread.to_string()));
+        }
+        Ok(None)
+    }
+
     pub async fn end_theme_session(&self, id: &str) -> Result<ThemeSessionDeleted> {
-        let s = self.theme_session(id)?;
-        if let Some(t) = &s.thread {
-            match self.harness().organize(t, Organize::Archive).await {
-                Ok(()) => {}
-                Err(e) if e.is_not_found() => {}
-                Err(e) => return Err(anyhow!("archiving the session's thread failed, so the session stays: {e}")),
+        let mut archived = None;
+        loop {
+            let thread = self.session_thread_for_delete(id)?;
+            if let Some(t) = &thread
+                && archived.as_deref() != Some(t.as_str())
+            {
+                match self.harness().organize(t, Organize::Archive).await {
+                    Ok(()) => {}
+                    Err(e) if e.is_not_found() => {}
+                    Err(e) => return Err(anyhow!("archiving the session's thread failed, so the session stays: {e}")),
+                }
+                archived = Some(t.clone());
+            }
+            if self.drop_theme_session_if_archived(id, archived.as_deref())? {
+                return Ok(ThemeSessionDeleted { deleted: id.to_string() });
             }
         }
-        self.drop_theme_session(id)?;
-        Ok(ThemeSessionDeleted { deleted: id.to_string() })
     }
 
     async fn recover_launch(&self, id: &str, s: &SessionRow, timeout: bool) -> Result<bool> {

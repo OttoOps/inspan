@@ -5175,6 +5175,7 @@ impl Wf {
                 None => self.resend_ask(a).await,
             }
         }
+        self.retry_pending_theme_archives().await;
         Ok(())
     }
 
@@ -5799,7 +5800,7 @@ impl Wf {
         based_on: Option<&str>,
         file: &ThemeFile,
     ) -> Result<(crate::board_theme_sessions::ThemeSession, Option<i64>)> {
-        use crate::board_theme_sessions::{SessionError, first_session, new_session_id};
+        use crate::board_theme_sessions::{SessionError, first_session, missing, new_session_id};
         let started = std::time::Instant::now();
         tracing::info!("board theme session starting");
         let q = asked_text(request, "request")?;
@@ -5813,24 +5814,63 @@ impl Wf {
         let request_id = format!("inspan-ask-{}", random_id());
         self.create_theme_session(&id, &first_session(raw_based_on.as_deref(), &request_id, q, &self.now()))?;
         self.changed();
-        let seq = match self.launch_ask_as(&format!("Theme: {q}"), brief, started, request_id.clone()).await {
+        let seq = match self.launch_ask_as(&format!("Theme: {q}"), brief, started, request_id.clone(), Some(&id)).await
+        {
             Ok(v) => v["seq"].as_i64(),
             Err(e) if e.downcast_ref::<Unconfirmed>().is_some() => {
-                let ended = match self.theme_session(&id) {
-                    Ok(_) => false,
-                    Err(e) if matches!(e.downcast_ref::<SessionError>(), Some(SessionError::Missing(_))) => true,
-                    Err(e) => return Err(e),
-                };
-                if ended && let Err(e) = self.store.ask_launch_refund(&request_id) {
-                    tracing::warn!("theme session {id}: cancelling the launch of an ended session failed: {e:#}");
+                if !self.theme_session_exists(&id)? {
+                    if let Err(e) = self.store.ask_launch_refund(&request_id) {
+                        tracing::warn!("theme session {id}: cancelling the launch of an ended session failed: {e:#}");
+                    }
+                    return Err(missing(&id));
                 }
                 None
             }
-            Err(e) => {
-                if let Err(gone) = self.drop_theme_session(&id) {
-                    tracing::warn!("theme session {id}: dropping it after its failed launch failed: {gone:#}");
-                }
+            Err(e) if matches!(e.downcast_ref::<SessionError>(), Some(SessionError::Missing(_))) => {
                 return Err(e);
+            }
+            Err(e) => {
+                let (dropped, state) = match self.store.drop_theme_session_if_unlaunched(
+                    crate::board_theme_sessions::SESSION,
+                    &id,
+                    &request_id,
+                ) {
+                    Ok(state) => (matches!(state, crate::store::AskLaunchState::Cancelled), Ok(state)),
+                    Err(drop_err) => {
+                        tracing::warn!(
+                            "theme session {id}: checking session cleanup after launch error failed: {drop_err:#}"
+                        );
+                        (false, self.store.ask_launch_state(&request_id))
+                    }
+                };
+                match state {
+                    Ok(crate::store::AskLaunchState::Pending) => {
+                        tracing::warn!(
+                            request = %request_id,
+                            "theme session {id}: keeping pending session after launch recording error so resume_launches can finish it: {e:#}"
+                        );
+                        None
+                    }
+                    Ok(crate::store::AskLaunchState::AlreadyRecorded(seq, data)) => {
+                        if let Some(thread) = data["thread"].as_str().filter(|t| !t.is_empty()) {
+                            let at = data["at"].as_str().map(str::to_string).unwrap_or_else(|| self.now());
+                            self.bind_theme_session(&request_id, thread, data["link"].as_str(), &at);
+                        }
+                        Some(seq)
+                    }
+                    Ok(crate::store::AskLaunchState::Cancelled) => {
+                        if dropped {
+                            self.changed();
+                        }
+                        return Err(e);
+                    }
+                    Err(read_err) => {
+                        tracing::warn!(
+                            "theme session {id}: reading launch state after cleanup error failed: {read_err:#}"
+                        );
+                        return Err(e);
+                    }
+                }
             }
         };
         if let Err(e) = self.prune_theme_sessions().await {
@@ -5840,7 +5880,7 @@ impl Wf {
     }
 
     async fn launch_ask(&self, q: &str, brief: String, started: std::time::Instant) -> Result<Value> {
-        self.launch_ask_as(q, brief, started, format!("inspan-ask-{}", random_id())).await
+        self.launch_ask_as(q, brief, started, format!("inspan-ask-{}", random_id()), None).await
     }
 
     async fn launch_ask_as(
@@ -5849,10 +5889,21 @@ impl Wf {
         brief: String,
         started: std::time::Instant,
         request_id: String,
+        theme_session: Option<&str>,
     ) -> Result<Value> {
         let resolved = match self.resolve_ask_model().await {
             Ok(r) => r,
             Err(e) => {
+                if let Some(id) = theme_session
+                    && !self.theme_session_exists(id)?
+                {
+                    tracing::info!(
+                        request = %request_id,
+                        session = %id,
+                        "theme session ended before model resolution finished; stopping launch"
+                    );
+                    return Err(crate::board_theme_sessions::missing(id));
+                }
                 let text = format!("Cannot ask the board question: {e:#}");
                 let card = self.launch_failed("ask", &text)?;
                 return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
@@ -5872,13 +5923,35 @@ impl Wf {
         });
         let _busy = Launching::claim(self, ask_launch_key(&request_id));
         if let Ok(launch) = &launch {
-            self.store.ask_launch_put(&AskLaunch {
+            let record = AskLaunch {
                 client_request_id: request_id.clone(),
                 question: q.to_string(),
                 request: serde_json::to_value(launch)?,
                 pick: resolved.pick_hold(),
                 scratch: None,
-            })?;
+            };
+            match theme_session {
+                Some(id) => {
+                    if !self.reserve_theme_session_launch(id, &record)? {
+                        tracing::info!(
+                            request = %request_id,
+                            session = %id,
+                            "theme session ended before its launch could be reserved; stopping launch"
+                        );
+                        return Err(crate::board_theme_sessions::missing(id));
+                    }
+                }
+                None => self.store.ask_launch_put(&record)?,
+            }
+        } else if let Some(id) = theme_session
+            && !self.theme_session_exists(id)?
+        {
+            tracing::info!(
+                request = %request_id,
+                session = %id,
+                "theme session ended before its launch could be built; stopping launch"
+            );
+            return Err(crate::board_theme_sessions::missing(id));
         }
         tracing::info!(
             request = %request_id,
@@ -5913,13 +5986,23 @@ impl Wf {
                     t3_ms = dispatched.elapsed().as_millis() as u64,
                     "board question: the launch failed: {why}"
                 );
-                match self.store.ask_launch_refund(&request_id) {
-                    Ok(true) => resolved.keep_pick(),
-                    Ok(false) => {}
+                let refunded = match self.store.ask_launch_refund(&request_id) {
+                    Ok(true) => {
+                        resolved.keep_pick();
+                        true
+                    }
+                    Ok(false) => false,
                     Err(e) => {
                         resolved.keep_pick();
                         tracing::warn!("board question: rolling back its launch request failed: {e:#}");
+                        true
                     }
+                };
+                if !refunded
+                    && let Some(id) = theme_session
+                    && !self.theme_session_exists(id)?
+                {
+                    return Err(crate::board_theme_sessions::missing(id));
                 }
                 let text = format!("Launching the board question failed: {why}");
                 let card = self.launch_failed("ask", &text)?;
@@ -5933,11 +6016,54 @@ impl Wf {
             "board question: T3 launched thread {thread}"
         );
         let mut pooled = json!({});
-        if let Some(p) = &resolved.picked {
-            pooled["pool"] = json!(p.pool);
-            self.note_pool_launch(&mut pooled, p, "Board question", thread);
-        }
-        let (seq, data) = self.record_ask(&request_id, q, thread, &json!(r.link))?;
+        let (seq, data) = match self.store.ask_launch_state(&request_id)? {
+            crate::store::AskLaunchState::Pending => {
+                if let Some(p) = &resolved.picked {
+                    pooled["pool"] = json!(p.pool);
+                    self.note_pool_launch(&mut pooled, p, "Board question", thread);
+                }
+                match self.try_record_ask(&request_id, q, thread, &json!(r.link))? {
+                    Some((seq, data)) => (seq, data),
+                    None => {
+                        if let Some(id) = theme_session {
+                            tracing::info!(
+                                thread,
+                                request = %request_id,
+                                session = %id,
+                                "theme session ended before thread {thread} could be recorded; archiving it"
+                            );
+                            self.archive_threads(&[thread.to_string()]).await;
+                            return Err(crate::board_theme_sessions::missing(id));
+                        }
+                        bail!("board question: launch request {request_id} was cancelled before it could be recorded");
+                    }
+                }
+            }
+            crate::store::AskLaunchState::AlreadyRecorded(seq, data) => {
+                if theme_session.is_some() {
+                    self.bind_theme_session(
+                        &request_id,
+                        thread,
+                        r.link.as_deref(),
+                        data["at"].as_str().unwrap_or_default(),
+                    );
+                }
+                (seq, data)
+            }
+            crate::store::AskLaunchState::Cancelled => {
+                if let Some(id) = theme_session {
+                    tracing::info!(
+                        thread,
+                        request = %request_id,
+                        session = %id,
+                        "theme session ended while T3 was launching thread {thread}; archiving it"
+                    );
+                    self.archive_threads(&[thread.to_string()]).await;
+                    return Err(crate::board_theme_sessions::missing(id));
+                }
+                bail!("board question: launch request {request_id} was cancelled before it could be recorded");
+            }
+        };
         let mut out = ask_view(seq, &data);
         out["instanceId"] = json!(resolved.instance_id);
         out["model"] = json!(resolved.model);
@@ -5952,15 +6078,23 @@ impl Wf {
         Ok(out)
     }
 
-    fn record_ask(&self, request_id: &str, question: &str, thread: &str, link: &Value) -> Result<(i64, Value)> {
+    fn try_record_ask(
+        &self,
+        request_id: &str,
+        question: &str,
+        thread: &str,
+        link: &Value,
+    ) -> Result<Option<(i64, Value)>> {
+        let at = self.now();
         let data = json!({"question": question, "thread": thread, "link": link, "status": "running",
-                          "answer": null, "at": self.now(), "answeredAt": null, "archived": false, "request": request_id});
-        let seq = self
-            .store
-            .ask_launch_finish(request_id, thread, &data, None)?
-            .ok_or_else(|| anyhow!("board question: launch request {request_id} was already recorded"))?;
-        self.bind_theme_session(request_id, thread, link.as_str(), data["at"].as_str().unwrap_or_default());
-        Ok((seq, data))
+                          "answer": null, "at": at, "answeredAt": null, "archived": false, "request": request_id});
+        match self.store.ask_launch_finish_with_theme(request_id, thread, &data, None, &at, |rows| {
+            crate::board_theme_sessions::bind_session_write(rows, request_id, thread, link.as_str(), &at)
+        })? {
+            crate::store::AskLaunchFinish::Recorded(seq) => Ok(Some((seq, data))),
+            crate::store::AskLaunchFinish::AlreadyRecorded(seq, existing) => Ok(Some((seq, existing))),
+            crate::store::AskLaunchFinish::Cancelled => Ok(None),
+        }
     }
 
     async fn resend_ask(&self, a: AskLaunch) {
@@ -5974,11 +6108,37 @@ impl Wf {
             Dispatch::Launched(r) => {
                 let thread = r.thread_id.as_str();
                 tracing::info!(thread, request = %id, "board question: T3 confirmed thread {thread}");
+                match self.store.ask_launch_state(id) {
+                    Ok(crate::store::AskLaunchState::Pending) => {}
+                    Ok(crate::store::AskLaunchState::AlreadyRecorded(_, _)) => return,
+                    Ok(crate::store::AskLaunchState::Cancelled) => {
+                        tracing::info!(
+                            thread,
+                            request = %id,
+                            "board question: launch request {id} was cancelled while T3 was confirming {thread}; archiving it"
+                        );
+                        self.archive_threads(&[thread.to_string()]).await;
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!("board question: checking launch request {id} failed: {e:#}");
+                        return;
+                    }
+                }
                 if !self.note_hold_launch(a.pick.as_ref(), "Board question", thread) {
                     return;
                 }
-                if let Err(e) = self.record_ask(id, &a.question, thread, &json!(r.link)) {
-                    tracing::warn!("board question: recording thread {thread} failed: {e:#}");
+                match self.try_record_ask(id, &a.question, thread, &json!(r.link)) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        tracing::info!(
+                            thread,
+                            request = %id,
+                            "board question: launch request {id} was cancelled before thread {thread} could be recorded; archiving it"
+                        );
+                        self.archive_threads(&[thread.to_string()]).await;
+                    }
+                    Err(e) => tracing::warn!("board question: recording thread {thread} failed: {e:#}"),
                 }
                 self.changed();
             }
