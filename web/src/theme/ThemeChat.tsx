@@ -5,7 +5,7 @@ import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { ThemeSessionClient } from "../api/themes";
 import { useOptionalBoardStore } from "../store/react";
 import { BUILTIN_IDS } from "./builtins";
-import { blockedWhy, droppedBefore, fresher, MAX_REQUEST, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, recap, revisionsOf, sameColors, sameFile, statusLine, turnOpen } from "./chat";
+import { blockedWhy, droppedBefore, fresher, MAX_REQUEST, MAX_SESSIONS, MAX_TURNS, MAX_REVISIONS, boardTrim, recap, revisionsOf, sameFile, samePalettes, statusLine, turnOpen } from "./chat";
 import { newThemeId } from "./editor";
 import type { StoredTheme } from "../api/generated/StoredTheme";
 import { errorText, READ_GIVE_UP_MS, type Applied, type Notice, type ThemeLibrary } from "./library";
@@ -77,11 +77,12 @@ function entryIn(themes: readonly StoredTheme[], id: string): ThemeEntry | null 
   return themeEntries("dispatch", themes).find((e) => e.group === "library" && e.id === id) ?? null;
 }
 
-function holding(themes: readonly StoredTheme[], id: string, file: ThemeFile, thread: string | null): ThemeEntry | null {
+function holding(themes: readonly StoredTheme[], id: string, file: ThemeFile, shown: ResolvedTheme | null, thread: string | null): ThemeEntry | null {
   const free = (e: ThemeEntry) => !e.proposal || (thread !== null && e.proposal.thread === thread);
   const own = entryIn(themes, id);
-  if (own?.file && free(own) && (own.proposal ? sameFile(own.file, file) : sameColors(own.file, file))) return own;
-  return themeEntries("dispatch", themes).find((e) => e.group === "library" && !e.proposal && e.file !== undefined && sameColors(e.file, file)) ?? null;
+  if (own?.file && free(own) && (own.proposal ? sameFile(own.file, file) : shown !== null && samePalettes(own.theme, shown))) return own;
+  if (!shown) return null;
+  return themeEntries("dispatch", themes).find((e) => e.group === "library" && !e.proposal && e.file !== undefined && samePalettes(e.theme, shown)) ?? null;
 }
 
 async function readThemes(library: ThemeLibrary): Promise<readonly StoredTheme[]> {
@@ -213,7 +214,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const asked = text.trim();
+    const asked = boardTrim(text);
     if (!asked || sending || acting || lost) return;
     if ([...asked].length > MAX_REQUEST) {
       setError(`A change can be at most ${MAX_REQUEST} characters.`);
@@ -236,7 +237,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
       if (!alive.current) return;
       if (!following) {
         if (chosen.current !== sessionId) {
-          setText((now) => (now.trim() === asked ? "" : now));
+          setText((now) => (boardTrim(now) === asked ? "" : now));
           return;
         }
         onSession(next.id);
@@ -245,7 +246,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
       setStepped(null);
       setApplied(null);
       setPreviewOn(true);
-      setText((now) => (now.trim() === asked ? "" : now));
+      setText((now) => (boardTrim(now) === asked ? "" : now));
     } catch (err) {
       if (alive.current) setError(following ? sendError(err) : startError(err));
     } finally {
@@ -265,13 +266,13 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
     const since = library.pickCount;
     const overtaken = () => library.pickCount !== since;
     try {
-      let match = reread.current ? null : holding(library.snapshot().themes ?? [], selected.theme, file, live.thread);
+      let match = reread.current ? null : holding(library.snapshot().themes ?? [], selected.theme, file, selectedTheme, live.thread);
       let themes: readonly StoredTheme[] = [];
       if (!match) {
         themes = await readThemes(library);
         if (!alive.current) return;
         reread.current = false;
-        match = holding(themes, selected.theme, file, live.thread);
+        match = holding(themes, selected.theme, file, selectedTheme, live.thread);
       }
       let done: Applied;
       if (overtaken()) {
@@ -464,7 +465,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         disabled={blocked !== null}
         onChange={(e) => setText(e.target.value)}
       />
-      <button type="submit" className="pbtn" disabled={sending || acting || blocked !== null || !text.trim()}>
+      <button type="submit" className="pbtn" disabled={sending || acting || blocked !== null || !boardTrim(text)}>
         {sending ? "Sending…" : "Send"}
       </button>
     </form>
