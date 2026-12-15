@@ -1,6 +1,8 @@
 use crate::common::*;
+use inspan::board::BOARD;
 use inspan::fake::{Gate, Rule};
 use inspan::reach::ReachPoint;
+use inspan::wf::LAST_PASS;
 use serde_json::{Value, json};
 
 async fn link_ticket_worker(h: &H) {
@@ -30,6 +32,83 @@ async fn a_tick_keeps_a_gate_a_peer_process_opened_while_it_read_the_thread() {
     assert_eq!(ln.gate.as_deref(), Some("review"), "the tick's save erased the peer's gate");
     assert!(ln.last_seen.is_some(), "the tick's own fields still land: {ln:?}");
     assert_eq!(h.app.wf.reach().count(ReachPoint::LinkSaveMerged), 1);
+}
+
+async fn handoff_during_adoption(h: &H, heir: &'static str) -> Value {
+    let peer = h.peer();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(WORKER).call(1).gate(&gate));
+    let (handoff, ()) = tokio::join!(h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})), async {
+        gate.arrived().await;
+        let adopted = call(&peer, heir, "adopt", json!({"from": TICKET})).await;
+        assert_eq!(adopted["adopted"], json!(["#41 PR 1/2"]));
+        gate.release();
+    });
+    let link = h.app.store.link_get(WORKER).unwrap().unwrap();
+    assert!(link.closed);
+    assert_eq!(link.parent, heir);
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+    handoff
+}
+
+fn assert_handoff_to_heir(h: &H, handoff: &Value) {
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["threadId"], BOSS);
+    let text = sent[0]["message"].as_str().unwrap();
+    assert!(text.contains(&format!("msg={}]", handoff["handle"].as_str().unwrap())), "{text}");
+    assert_eq!(text.lines().nth(1), Some("PR merged"), "{text}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_wakes_the_ticket_that_adopted_the_worker_before_close() {
+    let h = H::new();
+    for thread in [TICKET, BOSS] {
+        h.wf(thread, "join", json!({"parent": BOARD, "label": thread, "role": "ticket"})).await;
+    }
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/2", "role": "worker"})).await;
+    let gate = h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": "review PR"})).await;
+    assert_eq!(gate["delivery"], "board");
+    let handoff = handoff_during_adoption(&h, BOSS).await;
+    assert!(h.app.store.link_get(BOSS).unwrap().unwrap().gate.is_none());
+    assert_eq!(handoff["delivery"], "sent");
+    assert_handoff_to_heir(&h, &handoff);
+    assert_eq!(h.wf(BOSS, "show", json!({"handle": handoff["handle"]})).await["to"], BOSS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_adopted_by_the_board_before_close_never_wakes_a_thread() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let handoff = handoff_during_adoption(&h, BOARD).await;
+    assert!(h.app.store.link_get(WORKER).unwrap().unwrap().close_order > 0);
+    assert_eq!(handoff["delivery"], "board");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.wf(BOARD, "show", json!({"handle": handoff["handle"]})).await["to"], BOARD);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_queued_before_adoption_follows_the_retiring_ticket() {
+    let h = H::new();
+    link_ticket_worker(&h).await;
+    let peer = h.peer();
+    call(&peer, BOSS, "init", json!({"role": "ticket", "root": true})).await;
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(1).gate(&gate));
+    let (handoff, ()) = tokio::join!(h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})), async {
+        gate.arrived().await;
+        assert!(peer.store.link_get(WORKER).unwrap().unwrap().closed);
+        assert_eq!(peer.store.outbox_all().unwrap()[0].to, TICKET);
+        call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
+        assert_eq!(peer.store.outbox_all().unwrap()[0].to, BOSS);
+        gate.release();
+    });
+    assert_eq!(handoff["delivery"], "queued");
+    assert!(h.sent().is_empty());
+    h.tick(1).await;
+    assert_handoff_to_heir(&h, &handoff);
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
 }
 
 const PEER_SEEDS: u64 = 64;

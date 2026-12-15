@@ -286,6 +286,20 @@ pub struct Link {
     pub base: LinkBase,
 }
 
+struct SavedLink {
+    ours: String,
+    merged: bool,
+    parent: String,
+    binding: i64,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum LinkClose {
+    Moved,
+    Board,
+    Queued { parent: String, handle: String, dropped: usize },
+}
+
 pub fn close_call(child: &str) -> String {
     format!("wf.close({{child: {}}})", Value::from(child))
 }
@@ -1559,29 +1573,35 @@ impl Store {
         Ok((result, dropped))
     }
 
-    /// Save a closing link, drop its own held wakes when `purge`, and queue `last` (to, text, handle)
-    /// in one transaction, so a crash never closes the link without its last wake.
-    /// Returns how many held wakes it dropped, or `None` when the link moved away since it was read.
-    pub fn link_close(
+    /// Commit the close, message and wake together. Board adoption rolls back so
+    /// the caller can use the board's ticket-close transaction instead.
+    pub(crate) fn link_close(
         &self,
         ln: &Link,
         purge: bool,
-        last: Option<(&str, &str, &str)>,
+        body: &str,
         at: &str,
-    ) -> Result<Option<usize>> {
+        text: impl FnOnce(&str) -> String,
+    ) -> Result<LinkClose> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(saved) = Self::save_link(&tx, ln)? else { return Ok(None) };
-        let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
-        if let Some((to, text, handle)) = last {
-            tx.execute(
-                "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
-                params![to, text, handle, at],
-            )?;
+        let Some(saved) = Self::save_link(&tx, ln)? else { return Ok(LinkClose::Moved) };
+        if saved.binding != ln.binding {
+            return Ok(LinkClose::Moved);
         }
+        if saved.parent == crate::board::BOARD {
+            return Ok(LinkClose::Board);
+        }
+        let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
+        let kind = ln.closed_how.as_deref().context("missing close kind")?;
+        let handle = Self::msg_insert(&tx, &ln.child, &saved.parent, kind, body, at)?;
+        tx.execute(
+            "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
+            params![saved.parent, text(&handle), handle, at],
+        )?;
         self.commit(tx)?;
-        self.saved(ln, saved);
-        Ok(Some(dropped))
+        let parent = self.saved(ln, saved);
+        Ok(LinkClose::Queued { parent, handle, dropped })
     }
 
     pub fn link_set_issue_node(&self, child: &str, parent: &str, issue: &str, node: &str) -> Result<bool> {
@@ -1600,7 +1620,7 @@ impl Store {
         Ok(true)
     }
 
-    fn save_link(tx: &rusqlite::Transaction, ln: &Link) -> Result<Option<(String, bool)>> {
+    fn save_link(tx: &rusqlite::Transaction, ln: &Link) -> Result<Option<SavedLink>> {
         let ours = serde_json::to_string(ln)?;
         let theirs: Option<String> =
             tx.query_row("SELECT data FROM links WHERE child = ?1", [&ln.child], |r| r.get(0)).optional()?;
@@ -1615,14 +1635,17 @@ impl Store {
              ON CONFLICT (child) DO UPDATE SET parent = excluded.parent, closed = excluded.closed, data = excluded.data",
             params![row.child, row.parent, row.closed as i64, data],
         )?;
-        Ok(Some((ours, merged)))
+        Ok(Some(SavedLink { ours, merged, parent: row.parent, binding: row.binding }))
     }
 
-    fn saved(&self, ln: &Link, (ours, merged): (String, bool)) {
-        ln.base.set(ours);
-        if merged && let Some(reach) = self.reach.get() {
+    fn saved(&self, ln: &Link, saved: SavedLink) -> String {
+        ln.base.set(saved.ours);
+        if saved.merged
+            && let Some(reach) = self.reach.get()
+        {
             reach.hit(crate::reach::ReachPoint::LinkSaveMerged);
         }
+        saved.parent
     }
 
     pub fn link_stop_waiting(&self, child: &str, waits: impl FnOnce(&LinkPr) -> bool) -> Result<bool> {
@@ -2372,6 +2395,13 @@ impl Store {
                 })
             })?
             .collect()
+        })
+    }
+
+    pub(crate) fn outbox_ids_to(&self, to: &str) -> Result<std::collections::HashSet<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id FROM outbox WHERE to_id = ?1")?;
+            st.query_map([to], |r| r.get(0))?.collect()
         })
     }
 
@@ -5187,7 +5217,7 @@ mod tests {
         store.link_save(&ln).unwrap();
         assert!(store.link_get("mcp:old").unwrap().is_none());
         ln.closed = true;
-        assert_eq!(store.link_close(&ln, true, Some(("mcp:t", "bye", "m1")), "t").unwrap(), None);
+        assert_eq!(store.link_close(&ln, true, "bye", "t", |_| unreachable!()).unwrap(), LinkClose::Moved);
         assert!(store.outbox_all().unwrap().is_empty(), "a close of a moved link queued its wake");
     }
 
