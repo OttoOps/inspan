@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 
+use crate::flow_triage::{TriagePending, TriageRunning};
 use crate::wf::Wf;
 
 #[derive(Debug)]
@@ -19,7 +20,7 @@ impl std::error::Error for Carded {}
 
 fn undelivered(what: &str, r: &Result<Value>) -> Option<(String, String)> {
     match r {
-        Err(e) if e.downcast_ref::<Carded>().is_some() => None,
+        Err(e) if e.is::<Carded>() || e.is::<TriagePending>() || e.is::<TriageRunning>() => None,
         Err(e) => Some((what.to_string(), format!("{e:#}"))),
         Ok(v) => [v.get("launch").filter(|launch| launch["ok"] == false).unwrap_or(v), &v["launched"]]
             .into_iter()

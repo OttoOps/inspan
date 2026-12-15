@@ -35,6 +35,17 @@ impl std::fmt::Display for TriageRunning {
 
 impl std::error::Error for TriageRunning {}
 
+#[derive(Debug)]
+pub(crate) struct TriagePending(String);
+
+impl std::fmt::Display for TriagePending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TriagePending {}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriageSnapshotNode {
@@ -733,14 +744,9 @@ impl Wf {
             brief: triage_dag_brief(&context, projects.as_deref()),
             send_request_id: format!("inspan-triage-send-{}", random_id()),
         };
-        let (seq, data, thread) =
-            self.launch_scratch(launch, &scratch, &resolved).await?.map_err(|why| anyhow!(why))?;
-        let mut out = self.triage_view_redacted(seq, &data);
-        if let Some(p) = &resolved.picked {
-            self.note_pool_launch(&mut out, p, "Triage DAG", &thread);
-        }
+        let (seq, data) = self.launch_scratch(launch, &scratch, &resolved).await?.map_err(TriagePending)?;
         self.changed();
-        Ok(out)
+        Ok(self.triage_view_redacted(seq, &data))
     }
 
     pub(crate) async fn brief_triage(
