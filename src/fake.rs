@@ -2596,11 +2596,13 @@ impl crate::github::GitHub for FakeGitHub {
             if let Some(f) = hit.before() {
                 if op == "flowIssues"
                     && let Failure::Field { field, message } = f
+                    && field == "title"
                 {
                     let mut resp = flow_issues(&self.st(), query, &variables);
-                    if resp["data"]["repository"].is_object() {
-                        resp["data"]["repository"][field] = Value::Null;
-                        resp["errors"] = json!([{"path": ["repository", field], "message": message}]);
+                    if let Some(node) = resp.pointer_mut("/data/repository/issues/nodes/0") {
+                        *node = Value::Null;
+                        resp["errors"] =
+                            json!([{"path": ["repository", "issues", "nodes", 0, field], "message": message}]);
                     }
                     return Ok(resp);
                 }

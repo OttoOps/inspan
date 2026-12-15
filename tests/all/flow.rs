@@ -374,6 +374,25 @@ async fn watched_names_cannot_merge_distinct_repositories_under_one_slug() {
 }
 
 #[tokio::test]
+async fn watched_names_cannot_publish_one_repository_under_two_slugs() {
+    let h = flowing(2);
+    h.github.alias_repo(REPO, TOOLS);
+    issue(&h, TOOLS, 1, &[FLOW], 1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").call(2).gate(&gate));
+    let (view, ()) = within("rename between watched reads", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            h.github.update_issue(TOOLS, 1, json!({"nameWithOwner": "other/tools"}));
+            gate.release();
+        })
+    })
+    .await;
+    let error = view.unwrap_err();
+    assert!(error.to_string().contains("conflicting repository names"), "{error}");
+}
+
+#[tokio::test]
 async fn duplicate_watched_names_keep_the_first_reads_sibling_scope() {
     let h = flowing(2);
     h.github.alias_repo(REPO, TOOLS);
@@ -403,7 +422,7 @@ async fn losing_the_repository_during_a_closed_sibling_read_stops_the_scan() {
                 gate.arrived().await;
                 let failure = if partial {
                     h.github.update_issue(REPO, 2, json!({"nameWithOwner": "other/widgets"}));
-                    Failure::field("issues", "connection unavailable")
+                    Failure::field("title", "issue title unavailable")
                 } else {
                     Failure::typed("NOT_FOUND", "no access to node")
                 };
@@ -2697,8 +2716,7 @@ async fn failed_sibling_read_and_out_of_range_issue_numbers_keep_dependents_safe
     h.github.set_body(REPO, 12, "After #1, \"Dup auth\"\n");
 
     h.github.fault(
-        Rule::on("flowIssues.unlabelledOpen")
-            .fail(Failure::field("issues", "transient GraphQL error on open siblings")),
+        Rule::on("flowIssues.unlabelledOpen").fail(Failure::field("title", "transient GraphQL error on open siblings")),
     );
 
     let q = flow(&h).await;
