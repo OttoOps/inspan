@@ -305,7 +305,7 @@ async fn each_slot_comes_back_with_how_to_run_it() {
     s.h.fake.set_providers(vec![
         provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
         provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
-        codex,
+        codex.clone(),
     ]);
     let r = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
     assert_eq!((r["source"].as_str(), r["skill"]["how"].as_str()), (Some("user"), Some("Skill tool")));
@@ -325,6 +325,16 @@ async fn each_slot_comes_back_with_how_to_run_it() {
         m["ticket"]["modelSelection"],
         json!({"instanceId": "codex", "model": "gpt-6.2-sol", "options": [{"id": "reasoningEffort", "value": "high"}]})
     );
+    assert_eq!(
+        m["worker"]["modelSelection"]["instanceId"], "claudeAgent",
+        "a provider matching an instance id selects that named instance, not a sibling"
+    );
+    s.h.fake.set_providers(vec![
+        provider("claude-1", "claudeAgent", &["claude-opus-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        codex,
+    ]);
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
     assert_eq!(
         m["worker"]["modelSelection"]["instanceId"], "claude-2",
         "a driver name picks the caller's instance when it offers the model"
@@ -3460,4 +3470,436 @@ async fn expired_execute_deadline_aborts_slot_and_skill_scans_without_caching() 
     let v = out.result.expect("generous budget succeeds");
     assert_eq!(v["passes"]["skills"][0]["status"], "ok");
     assert!(s.h.app.store.slot_resolution(key).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn named_instance_in_slot_never_substitutes_sibling_and_reports_disabled_constraint() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    let sol = "gpt-6.2-sol";
+    let crowded = [
+        "gpt-6.2-sol-1",
+        "gpt-6.2-sol-2",
+        "gpt-6.2-sol-3",
+        "gpt-6.2-sol-4",
+        "gpt-6.2-sol-5",
+        "gpt-6.2-sol-6",
+        "gpt-6.2-sol-7",
+        "gpt-6.2-sol-8",
+        sol,
+    ];
+    s.config(json!({
+        "models": {
+            "worker": {"provider": "codex", "model": sol},
+            "reviewer": {"provider": "codex", "model": sol}
+        }
+    }));
+
+    // 1. Named instance missing model from both short list and capped search never falls back to sibling codex-b.
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex", "codex", &crowded),
+        provider("codex-b", "codex", &[sol]),
+    ]);
+    s.h.fake.set_short_list(1);
+    s.h.fake.set_search_limit(8);
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(m["worker"]["modelSelection"], Value::Null, "{m}");
+    assert!(m["worker"]["problem"].as_str().is_some_and(|p| p.contains("on codex")), "{m}");
+    let rev = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!(rev["model"]["modelSelection"], Value::Null, "{rev}");
+    assert!(rev["model"]["problem"].as_str().is_some_and(|p| p.contains("on codex")), "{rev}");
+
+    // 2. Named instance with model beyond short list triggers search and wins over sibling codex-b.
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex-b", "codex", &[sol]),
+        provider("codex", "codex", &["house-model", sol]),
+    ]);
+    s.h.fake.set_short_list(1);
+    s.h.fake.set_search_limit(0);
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(m["worker"]["modelSelection"]["instanceId"], "codex", "{m}");
+    assert!(m["worker"].get("problem").is_none(), "{m}");
+
+    // 3. Disabled named instance with an empty catalog reports its disabled constraint instead of substituting codex-b.
+    let mut off = inspan::fake::disabled_provider("codex", "codex");
+    off["constraints"] = json!(["Provider instance is disabled by workspace policy."]);
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        off,
+        provider("codex-b", "codex", &[sol]),
+    ]);
+    s.h.fake.set_short_list(0);
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(m["worker"]["modelSelection"], Value::Null, "{m}");
+    let why = m["worker"]["problem"].as_str().unwrap_or_default();
+    assert!(why.contains("codex") && why.contains("Provider instance is disabled by workspace policy."), "{m}");
+    assert!(!why.contains("T3 offers no enabled provider"), "{m}");
+    let rev = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!(rev["model"]["modelSelection"], Value::Null, "{rev}");
+    assert!(
+        rev["model"]["problem"]
+            .as_str()
+            .is_some_and(|p| p.contains("Provider instance is disabled by workspace policy.")),
+        "{rev}"
+    );
+
+    // 4. Implicit Claude defaults still resolve via another Claude instance when stock claudeAgent is disabled.
+    let s_def = S::new("claude-work");
+    let work_dir = s_def.home.join(".claude-work");
+    s_def.h.fake.set_providers(vec![
+        inspan::fake::disabled_provider("claudeAgent", "claudeAgent"),
+        provider("claude-work", "claudeAgent", &["claude-opus-5-5"]),
+    ]);
+    let m = s_def.call("async () => wf.slot(\"models\")", own(&work_dir)).await;
+    assert_eq!(m["worker"]["modelSelection"]["instanceId"], "claude-work", "{m}");
+    assert_eq!(m["ticket"]["modelSelection"]["instanceId"], "claude-work", "{m}");
+    assert!(m["worker"].get("problem").is_none(), "{m}");
+
+    // 5. A padded model id is rejected consistently (never problem: null with modelSelection: null).
+    s_def.config(json!({"models": {"worker": {"model": " claude-opus-5-5 "}}}));
+    let m = s_def.call("async () => wf.slot(\"models\")", own(&work_dir)).await;
+    assert_eq!(m["worker"]["modelSelection"], Value::Null, "{m}");
+    assert!(m["worker"]["problem"].as_str().is_some(), "padded model id must report a problem: {m}");
+}
+
+#[tokio::test]
+async fn ticket_effort_override_on_a_pool_matches_by_driver_when_stock_instance_lacks_effort() {
+    let cfg = inspan::config::Config::from_value(json!({
+        "pools": {
+            "sol": {
+                "driver": "codex",
+                "model": "gpt-6.2-sol",
+                "effort": "medium",
+                "members": [{"instanceId": "codex-b"}]
+            }
+        }
+    }))
+    .unwrap();
+    let s = S::on("claude-2", cfg);
+    s.h.remotes.set(&s.repo.to_string_lossy(), "git@github.com:acme/widgets.git");
+    let mut stock = provider("codex", "codex", &["gpt-6.2-sol"]);
+    stock["models"][0]["options"] = json!([{"id": "reasoningEffort", "values": ["low", "medium"]}]);
+    let mut member = provider("codex-b", "codex", &["gpt-6.2-sol"]);
+    member["models"][0]["options"] = json!([{"id": "reasoningEffort", "values": ["low", "medium", "high"]}]);
+    s.h.fake.set_providers(vec![stock, member.clone()]);
+
+    // Both a lone pool and a ticket list containing that pool must succeed when launching with effort "high".
+    for (n, ticket_cfg) in [(99, json!({"pool": "sol"})), (100, json!([{"pool": "sol"}]))] {
+        s.config(json!({"models": {"ticket": ticket_cfg}}));
+        let out = s
+            .run(
+                Some(ME),
+                &format!("async () => wf.launchTicket({{ issue: 'acme/widgets#{n}', effort: 'high' }})"),
+                Reported::default(),
+            )
+            .await;
+        assert!(!out.is_error, "ticket_cfg={ticket_cfg}: {}", out.text);
+        let launched = s.h.fake.launched().pop().unwrap();
+        assert_eq!(launched["modelSelection"]["instanceId"], "codex-b", "{launched}");
+        assert_eq!(launched["modelSelection"]["options"], json!([{"id": "reasoningEffort", "value": "high"}]));
+    }
+
+    // An instance of another driver whose id collides with the pool's driver name ("codex") must never win.
+    let mut foreign = provider("codex", "opencode", &["gpt-6.2-sol"]);
+    foreign["models"][0]["options"] = json!([{"id": "reasoningEffort", "values": ["low", "medium", "high"]}]);
+    s.h.fake.set_providers(vec![foreign, member]);
+    s.config(json!({"models": {"ticket": {"pool": "sol"}}}));
+    let out = s
+        .run(
+            Some(ME),
+            "async () => wf.launchTicket({ issue: 'acme/widgets#101', effort: 'high' })",
+            Reported::default(),
+        )
+        .await;
+    assert!(!out.is_error, "{}", out.text);
+    let launched = s.h.fake.launched().pop().unwrap();
+    assert_eq!(launched["modelSelection"]["instanceId"], "codex-b", "{launched}");
+}
+
+#[tokio::test]
+async fn slot_resolution_preserves_disabled_constraints_returned_on_model_search() {
+    use inspan::fake::{Gate, Rule};
+
+    let sol = "gpt-6.2-sol";
+    for (slot_name, model_path) in [("review", "model"), ("models", "worker")] {
+        let s = S::new("claude-2");
+        let mine = s.home.join(".claude-2");
+        s.h.fake.set_providers(vec![
+            provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+            provider("codex", "codex", &["house-model", sol]),
+            provider("codex-b", "codex", &[sol]),
+        ]);
+        s.h.fake.set_short_list(1);
+        s.config(json!({
+            "models": {
+                "worker": {"provider": "codex", "model": sol},
+                "reviewer": {"provider": "codex", "model": sol}
+            }
+        }));
+        let gate = Gate::new();
+        s.h.fake.fault(Rule::on("orchestrator_capabilities").target(sol).call(1).gate(&gate));
+        let code = format!("async () => wf.slot({slot_name:?})");
+        let fut = s.call(&code, own(&mine));
+        tokio::pin!(fut);
+        tokio::select! {
+            _ = &mut fut => panic!("{slot_name}: expected search call to pause at gate"),
+            _ = gate.arrived() => {}
+        }
+        let mut off = inspan::fake::disabled_provider("codex", "codex");
+        off["constraints"] = json!(["Provider instance is disabled mid-search."]);
+        s.h.fake.set_providers(vec![
+            provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+            off,
+            provider("codex-b", "codex", &[sol]),
+        ]);
+        gate.release();
+        let out = fut.await;
+        assert_eq!(out[model_path]["modelSelection"], Value::Null, "{slot_name}: {out}");
+        let why = out[model_path]["problem"].as_str().unwrap_or_default();
+        assert!(
+            why.contains("codex") && why.contains("Provider instance is disabled mid-search."),
+            "{slot_name}: {out}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_slot_returns_null_selection_when_named_instance_lacks_requested_effort() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    let sol = "gpt-6.2-sol";
+    let mut named = provider("codex", "codex", &[sol]);
+    named["models"][0]["options"] = json!([{"id": "reasoningEffort", "values": ["medium"]}]);
+    let mut sibling = provider("codex-b", "codex", &[sol]);
+    sibling["models"][0]["options"] = json!([{"id": "reasoningEffort", "values": ["medium", "high"]}]);
+    s.h.fake.set_providers(vec![provider("claude-2", "claudeAgent", &["claude-opus-5-5"]), named, sibling]);
+    s.config(json!({
+        "models": {
+            "worker": {"provider": "codex", "model": sol, "effort": "high"},
+            "reviewer": {"provider": "codex", "model": sol, "effort": "high"}
+        }
+    }));
+    let m = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(m["worker"]["modelSelection"], Value::Null, "{m}");
+    assert!(m["worker"]["problem"].as_str().is_some_and(|p| p.contains("effort high is not offered")), "{m}");
+    let rev = s.call("async () => wf.slot(\"review\")", own(&mine)).await;
+    assert_eq!(rev["model"]["modelSelection"], Value::Null, "{rev}");
+    assert!(rev["model"]["problem"].as_str().is_some_and(|p| p.contains("effort high is not offered")), "{rev}");
+}
+
+#[tokio::test]
+async fn slot_pool_fallback_reads_fresh_caps_so_newer_disabled_constraint_is_not_overwritten() {
+    use inspan::fake::{Gate, Rule};
+
+    let crowded_b = [
+        "gpt-6-b-1",
+        "gpt-6-b-2",
+        "gpt-6-b-3",
+        "gpt-6-b-4",
+        "gpt-6-b-5",
+        "gpt-6-b-6",
+        "gpt-6-b-7",
+        "gpt-6-b-8",
+        "gpt-6-b",
+    ];
+    let cfg = inspan::config::Config::from_value(json!({
+        "pools": {
+            "mixed": {
+                "mixed": true,
+                "strategy": "priority",
+                "members": [
+                    {"instanceId": "codex-a", "model": "gpt-6-a"},
+                    {"instanceId": "codex-b", "model": "gpt-6-b"}
+                ]
+            }
+        }
+    }))
+    .unwrap();
+    let s = S::on("claude-2", cfg);
+    let mine = s.home.join(".claude-2");
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex-a", "codex", &["gpt-6-a"]),
+        provider("codex-b", "codex", &crowded_b),
+    ]);
+    s.h.fake.set_search_limit(8);
+    s.h.fake.set_short_list(1);
+    s.config(json!({"models": {"worker": [{"pool": "mixed"}, {"model": "claude-opus-5-5"}]}}));
+
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("orchestrator_capabilities").target("gpt-6-a").call(1).gate(&gate));
+    let fut = s.call("async () => wf.slot(\"models\")", own(&mine));
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("expected pool search call to pause at gate"),
+        _ = gate.arrived() => {}
+    }
+    let mut a_off = inspan::fake::disabled_provider("codex-a", "codex");
+    a_off["constraints"] = json!(["Provider instance is disabled before search."]);
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        a_off,
+        provider("codex-b", "codex", &crowded_b),
+    ]);
+    gate.release();
+    let out = fut.await;
+    assert_eq!(out["worker"]["chosen"], 1, "disabled pool must not be kept runnable by stale memoized caps: {out}");
+    assert!(
+        out["worker"]["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|w| w.contains("Provider instance is disabled before search.")),
+        "{out}"
+    );
+}
+
+#[tokio::test]
+async fn slot_pool_merge_orders_constraints_by_fetch_sequence_over_model_sort_order() {
+    use inspan::fake::{Gate, Rule};
+
+    let cfg = inspan::config::Config::from_value(json!({
+        "pools": {
+            "mixed": {
+                "mixed": true,
+                "strategy": "priority",
+                "members": [
+                    {"instanceId": "codex-a", "model": "gpt-6-a"},
+                    {"instanceId": "codex-z", "model": "gpt-6-z"}
+                ]
+            }
+        }
+    }))
+    .unwrap();
+    let s = S::on("claude-2", cfg);
+    let mine = s.home.join(".claude-2");
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex-a", "codex", &["other-a", "gpt-6-a"]),
+        provider("codex-z", "codex", &["other-z", "gpt-6-z"]),
+    ]);
+    s.h.fake.set_short_list(1);
+    // ticket triggers and caches capabilities(Some("gpt-6-z")) first while codex-z is enabled.
+    // worker's pool later fetches capabilities(Some("gpt-6-a")) where both codex-a and codex-z are disabled.
+    s.config(json!({
+        "models": {
+            "ticket": {"model": "gpt-6-z"},
+            "worker": [{"pool": "mixed"}, {"model": "claude-opus-5-5"}]
+        }
+    }));
+
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("orchestrator_capabilities").target("gpt-6-a").call(1).gate(&gate));
+    let fut = s.call("async () => wf.slot(\"models\")", own(&mine));
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("expected gpt-6-a search to pause at gate"),
+        _ = gate.arrived() => {}
+    }
+    let mut a_off = inspan::fake::disabled_provider("codex-a", "codex");
+    a_off["constraints"] = json!(["Provider instance is disabled later."]);
+    let mut z_off = inspan::fake::disabled_provider("codex-z", "codex");
+    z_off["constraints"] = json!(["Provider instance is disabled later."]);
+    s.h.fake.set_providers(vec![provider("claude-2", "claudeAgent", &["claude-opus-5-5"]), a_off, z_off]);
+    gate.release();
+    let out = fut.await;
+    assert_eq!(out["worker"]["chosen"], 1, "older cached gpt-6-z search must not revive codex-z: {out}");
+    assert!(
+        out["worker"]["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|w| w.contains("codex-z disabled (Provider instance is disabled later.)")),
+        "{out}"
+    );
+}
+
+#[tokio::test]
+async fn builtin_tier_searches_past_foreign_instance_colliding_with_default_driver_name() {
+    let s = S::new("claude-work");
+    let mine = s.home.join(".claude-work");
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "opencode", &["claude-sonnet-5-5"]),
+        provider("claude-work", "claudeAgent", &["claude-opus-5-5", "claude-sonnet-5-5"]),
+    ]);
+    s.h.fake.set_short_list(1);
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    let grade = s.call("async () => wf.slot(\"role\", { role: \"build-grade\" })", own(&mine)).await;
+    assert_eq!(grade["source"], "built-in tier", "{grade}");
+    assert_eq!(grade["modelSelection"]["instanceId"], "claude-work", "{grade}");
+    assert_eq!(grade["modelSelection"]["model"], "claude-sonnet-5-5", "{grade}");
+}
+
+#[tokio::test]
+async fn profile_clearing_worker_model_keeps_claude_driver_matching_over_colliding_instance_id() {
+    let s = S::new("codex");
+    let mine = s.home.join(".codex");
+    let mut foreign = provider("claudeAgent", "opencode", &["claude-opus-5-5"]);
+    foreign["models"][0]["options"] = json!([{"id": "effort", "values": ["high"]}]);
+    let mut claude = provider("claude-work", "claudeAgent", &["claude-opus-5-5"]);
+    claude["models"][0]["options"] = json!([{"id": "effort", "values": ["high"]}]);
+    s.h.fake.set_providers(vec![provider("codex", "codex", &["gpt-6.2-sol"]), foreign, claude]);
+    s.config(json!({
+        "models": {"worker": {"provider": "codex", "model": "gpt-6.2-sol"}},
+        "profiles": {"clear": {"models": {"worker": null}}}
+    }));
+    let out = s.call("async () => wf.slot(\"models\", { profile: \"clear\" })", own(&mine)).await;
+    assert_eq!(out["worker"]["source"], "profile clear", "{out}");
+    assert_eq!(out["worker"]["modelSelection"]["instanceId"], "claude-work", "{out}");
+    assert_eq!(out["worker"]["modelSelection"]["model"], "claude-opus-5-5", "{out}");
+}
+
+#[tokio::test]
+async fn single_model_pool_applies_newer_disabled_constraint_from_unrelated_memo_search() {
+    use inspan::fake::{Gate, Rule};
+
+    let cfg = inspan::config::Config::from_value(json!({
+        "pools": {
+            "solo": {
+                "driver": "codex",
+                "model": "gpt-6-a",
+                "strategy": "priority",
+                "members": [{"instanceId": "codex-a"}]
+            }
+        }
+    }))
+    .unwrap();
+    let s = S::on("claude-2", cfg);
+    let mine = s.home.join(".claude-2");
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex-a", "codex", &["other-a", "gpt-6-a"]),
+        provider("codex-r", "codex", &["other-r", "gpt-6-r"]),
+    ]);
+    s.h.fake.set_short_list(1);
+    s.config(json!({
+        "models": {
+            "ticket": {"model": "gpt-6-a"},
+            "reviewer": {"model": "gpt-6-r"},
+            "worker": [{"pool": "solo"}, {"model": "claude-opus-5-5"}]
+        }
+    }));
+
+    let gate = Gate::new();
+    s.h.fake.fault(Rule::on("orchestrator_capabilities").target("gpt-6-r").call(1).gate(&gate));
+    let fut = s.call("async () => wf.slot(\"models\")", own(&mine));
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("expected gpt-6-r search to pause at gate"),
+        _ = gate.arrived() => {}
+    }
+    let mut a_off = inspan::fake::disabled_provider("codex-a", "codex");
+    a_off["constraints"] = json!(["Provider instance is disabled on reviewer search."]);
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        a_off,
+        provider("codex-r", "codex", &["other-r", "gpt-6-r"]),
+    ]);
+    gate.release();
+    let out = fut.await;
+    assert_eq!(out["worker"]["chosen"], 1, "newer reviewer search disabled codex-a: {out}");
+    assert!(
+        out["worker"]["skipped"][0]["reason"]
+            .as_str()
+            .is_some_and(|w| w.contains("codex-a disabled (Provider instance is disabled on reviewer search.)")),
+        "{out}"
+    );
 }

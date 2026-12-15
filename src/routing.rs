@@ -68,7 +68,7 @@ pub fn skip_kind(reason: &str) -> &'static str {
         if reason.ends_with("% reserve until every other member is out") { "unread" } else { "reserve" }
     } else if reason.starts_with("held: no usage reading") {
         "unread"
-    } else if reason == "disabled" {
+    } else if reason == "disabled" || reason.starts_with("disabled (") {
         "disabled"
     } else if reason.starts_with("constrained") {
         "constrained"

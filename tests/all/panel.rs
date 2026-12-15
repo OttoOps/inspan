@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::app::ToolOutput;
 use inspan::config::Config;
-use inspan::fake::{Failure, Rule, provider};
+use inspan::fake::{Failure, Gate, Rule, provider};
 use inspan::store::Limit;
 use serde_json::{Value, json};
 
@@ -421,4 +421,112 @@ async fn a_ready_model_whose_id_reads_like_a_last_resort_keeps_its_rank() {
     );
     let r = result(&panel(&h, "{ spec: ['odd', 'claudes'], seats: 2, minFamilies: 1 }").await);
     assert!(models(&r).contains(&odd), "{r}");
+}
+
+#[tokio::test]
+async fn a_named_instance_never_falls_back_to_a_same_driver_sibling() {
+    let crowded = [
+        "gpt-6.2-sol-1",
+        "gpt-6.2-sol-2",
+        "gpt-6.2-sol-3",
+        "gpt-6.2-sol-4",
+        "gpt-6.2-sol-5",
+        "gpt-6.2-sol-6",
+        "gpt-6.2-sol-7",
+        "gpt-6.2-sol-8",
+        SOL,
+    ];
+    let h = harness_with(json!({}), vec![provider("codex", "codex", &crowded)]);
+    h.fake.set_short_list(1);
+    h.fake.set_search_limit(8);
+
+    // SOL is missing from both short list and capped search on "codex", while sibling "codex-a" lists it.
+    let out =
+        panel(&h, &format!("{{ spec: {{ model: '{SOL}', provider: 'codex' }}, seats: 1, minFamilies: 1 }}")).await;
+    let e = err_text(&out);
+    assert!(e.contains("on codex"), "{e}");
+    assert_eq!(picks(&h, ""), 0);
+
+    // When "codex" does list SOL but is usage-limited, sibling "codex-a" still cannot win the seat.
+    h.fake.set_short_list(0);
+    h.fake.set_search_limit(0);
+    limit(&h, "codex");
+    let out =
+        panel(&h, &format!("{{ spec: {{ model: '{SOL}', provider: 'codex' }}, seats: 1, minFamilies: 1 }}")).await;
+    let e = err_text(&out);
+    assert!(e.contains("codex limited until"), "{e}");
+    assert_eq!(picks(&h, ""), 0);
+
+    // When no instance has id "codex", provider "codex" still selects by driverKind across siblings.
+    let driver_only = harness_with(json!({}), vec![provider("codex-b", "codex", &[SOL])]);
+    limit(&driver_only, "codex-a");
+    let r = result(
+        &panel(&driver_only, &format!("{{ spec: {{ model: '{SOL}', provider: 'codex' }}, seats: 1, minFamilies: 1 }}"))
+            .await,
+    );
+    assert_eq!(r["seats"][0]["instanceId"], "codex-b", "{r}");
+}
+
+#[tokio::test]
+async fn a_disabled_named_instance_with_an_empty_catalog_reports_its_constraint() {
+    let mut codex = inspan::fake::disabled_provider("codex", "codex");
+    codex["constraints"] = json!(["Provider instance is disabled by policy."]);
+    let cursor = inspan::fake::disabled_provider("cursor", "cursor");
+    let h = harness_with(json!({}), vec![codex, cursor]);
+
+    // Refusal names the disabled constraint and never substitutes sibling "codex-a".
+    let out =
+        panel(&h, &format!("{{ spec: {{ model: '{SOL}', provider: 'codex' }}, seats: 1, minFamilies: 1 }}")).await;
+    let e = err_text(&out);
+    assert!(e.contains("codex") && e.contains("Provider instance is disabled by policy."), "{e}");
+    assert!(!e.contains("T3 offers no enabled provider") && !e.contains("T3 lists no instance"), "{e}");
+    assert_eq!(picks(&h, ""), 0);
+
+    // When another entry fills the panel, the disabled named instance appears in skipped with its constraint.
+    let r = result(
+        &panel(
+            &h,
+            &format!("{{ spec: [{{ model: '{SOL}', provider: 'cursor' }}, {{ model: '{OPUS}' }}], seats: 1, minFamilies: 1 }}"),
+        )
+        .await,
+    );
+    assert_eq!(models(&r), [OPUS], "{r}");
+    let skipped = r["skipped"].as_array().unwrap();
+    assert!(
+        skipped.iter().any(|s| s["source"] == format!("model {SOL} on cursor")
+            && s["reason"].as_str().is_some_and(|why| why.contains("Provider instance is disabled."))),
+        "{r}"
+    );
+}
+
+#[tokio::test]
+async fn a_named_instance_disabled_on_the_search_response_records_no_pick() {
+    let h = harness_with(json!({}), vec![provider("codex", "codex", &[SOL])]);
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("orchestrator_capabilities").target(SOL).call(1).gate(&gate));
+    let call = format!("{{ spec: {{ model: '{SOL}', provider: 'codex' }}, seats: 1, minFamilies: 1 }}");
+    let fut = panel(&h, &call);
+    tokio::pin!(fut);
+    tokio::select! {
+        _ = &mut fut => panic!("expected search call to pause at gate"),
+        _ = gate.arrived() => {}
+    }
+    let mut off = inspan::fake::disabled_provider("codex", "codex");
+    off["constraints"] = json!(["Provider instance is disabled mid-check."]);
+    h.fake.set_providers(vec![provider("codex-a", "codex", &[SOL]), off]);
+    gate.release();
+    let out = fut.await;
+    let e = err_text(&out);
+    assert!(e.contains("codex") && e.contains("Provider instance is disabled mid-check."), "{e}");
+    assert_eq!(picks(&h, ""), 0);
+}
+
+#[tokio::test]
+async fn an_implicit_default_role_uses_another_claude_instance_when_stock_claude_agent_is_disabled() {
+    let h = harness_with(json!({}), vec![inspan::fake::disabled_provider("claudeAgent", "claudeAgent")]);
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = repo.to_string_lossy().into_owned();
+    let r = result(&panel(&h, &format!("{{ role: 'worker', repo: {repo:?}, seats: 1, minFamilies: 1 }}")).await);
+    assert_eq!(r["seats"][0]["instanceId"], "claude-a", "{r}");
 }

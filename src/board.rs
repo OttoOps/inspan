@@ -1121,6 +1121,7 @@ struct SpecificModel<'a> {
     model: &'a str,
     effort: Option<&'a str>,
     exact_instance: bool,
+    driver_only: bool,
     hint: Option<&'a str>,
     source: &'a str,
 }
@@ -3941,6 +3942,7 @@ impl Wf {
             });
         }
         let exact_instance = ask.instance_id.is_some();
+        let driver_only = !exact_instance && !ask.explicit;
         let provider = if exact_instance {
             ask.instance_id
         } else if ask.explicit {
@@ -3950,15 +3952,18 @@ impl Wf {
         };
         let hint = if !exact_instance && ask.explicit { Some(slots::DEFAULT_PROVIDER.into()) } else { None };
         let source = if ask.explicit { "board" } else { "default" };
-        self.resolve_specific_model(provider, ask.model, ask.effort, exact_instance, hint, source.into()).await
+        self.resolve_specific_model(provider, ask.model, ask.effort, exact_instance, driver_only, hint, source.into())
+            .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn resolve_specific_model(
         &self,
         provider: Option<String>,
         model: String,
         effort: Option<String>,
         exact_instance: bool,
+        driver_only: bool,
         hint: Option<String>,
         source: String,
     ) -> Result<ResolvedLaunch> {
@@ -3970,16 +3975,25 @@ impl Wf {
         if let Some(e) = &effort {
             spec.insert("effort".into(), json!(e));
         }
-        let caps = self.caps_for_spec(Some(&spec), exact_instance).await;
+        let caps = self.caps_for_spec_with(Some(&spec), exact_instance, driver_only).await;
         let caps_val = match &caps {
             Caps::Got(v) => v,
             Caps::Failed(e) => bail!("T3 capabilities unreachable: {e}"),
             Caps::Unchecked => bail!("T3 capabilities not checked"),
         };
-        if let Some(problem) = slots::check_model(&spec, caps_val) {
+        let problem = if driver_only {
+            slots::check_model_for_driver(&spec, caps_val)
+        } else {
+            slots::check_model(&spec, caps_val)
+        };
+        if let Some(problem) = problem {
             bail!("{problem}");
         }
-        let selection = crate::wf_slots::model_selection(&json!({"spec": spec}), hint.as_deref(), &caps);
+        let selection = if driver_only {
+            crate::wf_slots::model_selection_for_driver(&json!({"spec": spec}), hint.as_deref(), &caps)
+        } else {
+            crate::wf_slots::model_selection(&json!({"spec": spec}), hint.as_deref(), &caps)
+        };
         let Some(instance_id) = selection["instanceId"].as_str().map(String::from) else {
             bail!("T3 offers no enabled provider with model {model}");
         };
@@ -4123,12 +4137,14 @@ impl Wf {
                     })
                 }
                 BaseSpec::Model { provider, model, effort, source, exact_instance } => {
+                    let driver_only = !exact_instance && provider.is_some() && source == "board";
                     let hint = if !exact_instance && source == "board" {
                         Some(config.board.instance_id.clone())
                     } else {
                         None
                     };
-                    self.resolve_specific_model(provider, model, effort, exact_instance, hint, source).await
+                    self.resolve_specific_model(provider, model, effort, exact_instance, driver_only, hint, source)
+                        .await
                 }
                 BaseSpec::Default => {
                     let caps = self.caps_for_spec(None, false).await;
@@ -4137,7 +4153,9 @@ impl Wf {
                         Caps::Failed(e) => bail!("T3 capabilities unreachable: {e}"),
                         Caps::Unchecked => bail!("T3 capabilities not checked"),
                     };
-                    if slots::model_offers(caps_val, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
+                    if slots::model_offers_for_driver(caps_val, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER))
+                        .is_empty()
+                    {
                         bail!(
                             "no ticket model is configured and T3 offers no enabled Claude provider with {}; set models.ticket with inspan-setup",
                             slots::DEFAULT_MODEL
@@ -4147,7 +4165,7 @@ impl Wf {
                         bail!("{problem}");
                     }
                     let spec = slots::default_model_spec();
-                    let selection = crate::wf_slots::model_selection(&json!({"spec": spec}), None, &caps);
+                    let selection = crate::wf_slots::model_selection_for_driver(&json!({"spec": spec}), None, &caps);
                     let Some(instance_id) = selection["instanceId"].as_str().map(String::from) else {
                         bail!("T3 offers no enabled provider with model {}", slots::DEFAULT_MODEL);
                     };
@@ -4164,20 +4182,24 @@ impl Wf {
                 }
             },
             (Some(model), effort_arg) => {
-                let (provider, effort, exact_instance, hint) = match base {
-                    BaseSpec::Model { provider, model: base_model, effort: base_effort, exact_instance, .. }
+                let (provider, effort, exact_instance, driver_only, hint) = match base {
+                    BaseSpec::Model { provider, model: base_model, effort: base_effort, exact_instance, source }
                         if model == base_model =>
                     {
-                        (provider, effort_arg.map(String::from).or(base_effort), exact_instance, None)
+                        let driver_only = !exact_instance && provider.is_some() && source == "board";
+                        (provider, effort_arg.map(String::from).or(base_effort), exact_instance, driver_only, None)
                     }
-                    BaseSpec::Model { provider, .. } => (None, effort_arg.map(String::from), false, provider),
-                    BaseSpec::Pool { .. } | BaseSpec::Default => (None, effort_arg.map(String::from), false, None),
+                    BaseSpec::Model { provider, .. } => (None, effort_arg.map(String::from), false, false, provider),
+                    BaseSpec::Pool { .. } | BaseSpec::Default => {
+                        (None, effort_arg.map(String::from), false, false, None)
+                    }
                 };
                 self.resolve_specific_model(
                     provider,
                     model.to_string(),
                     effort,
                     exact_instance,
+                    driver_only,
                     hint,
                     "argument".into(),
                 )
@@ -4185,6 +4207,7 @@ impl Wf {
             }
             (None, Some(effort)) => match base {
                 BaseSpec::Model { provider, model, exact_instance, source, .. } => {
+                    let driver_only = !exact_instance && provider.is_some() && source == "board";
                     let hint = if !exact_instance && source == "board" {
                         Some(config.board.instance_id.clone())
                     } else {
@@ -4195,6 +4218,7 @@ impl Wf {
                         model,
                         Some(effort.to_string()),
                         exact_instance,
+                        driver_only,
                         hint,
                         "argument".into(),
                     )
@@ -4206,6 +4230,7 @@ impl Wf {
                         slots::DEFAULT_MODEL.into(),
                         Some(effort.to_string()),
                         false,
+                        true,
                         None,
                         "argument".into(),
                     )
@@ -4236,6 +4261,7 @@ impl Wf {
                         model,
                         Some(effort.to_string()),
                         false,
+                        true,
                         None,
                         "argument".into(),
                     )
@@ -7582,6 +7608,7 @@ impl Wf {
                     model.clone(),
                     effort.clone(),
                     exact_instance,
+                    false,
                     None,
                     "user".into(),
                 )
@@ -7646,7 +7673,12 @@ impl Wf {
             });
         };
         let mut scoped = Self::scoped_caps(base, m.provider, m.exact_instance);
-        if slots::model_needs_search(&spec, &scoped) {
+        let needs_search = if m.driver_only {
+            slots::model_needs_search_for_driver(&spec, &scoped)
+        } else {
+            slots::model_needs_search(&spec, &scoped)
+        };
+        if needs_search {
             match self.harness().capabilities(Some(m.model)).await {
                 Ok(extra) => {
                     slots::merge_caps(base, &to_json(&extra));
@@ -7666,7 +7698,12 @@ impl Wf {
                 }
             }
         }
-        if let Some(problem) = slots::check_model(&spec, &scoped) {
+        let problem = if m.driver_only {
+            slots::check_model_for_driver(&spec, &scoped)
+        } else {
+            slots::check_model(&spec, &scoped)
+        };
+        if let Some(problem) = problem {
             return json!({
                 "mode": "model",
                 "source": m.source,
@@ -7678,7 +7715,11 @@ impl Wf {
                 "error": problem,
             });
         }
-        let selection = crate::wf_slots::model_selection(&json!({"spec": spec}), m.hint, &Caps::Got(scoped));
+        let selection = if m.driver_only {
+            crate::wf_slots::model_selection_for_driver(&json!({"spec": spec}), m.hint, &Caps::Got(scoped))
+        } else {
+            crate::wf_slots::model_selection(&json!({"spec": spec}), m.hint, &Caps::Got(scoped))
+        };
         let instance_id = selection["instanceId"].as_str().map(String::from);
         let effort_out = effort_from_selection(&selection).or_else(|| m.effort.map(String::from));
         let error = instance_id.is_none().then(|| format!("T3 offers no enabled provider with model {}", m.model));
@@ -7756,7 +7797,7 @@ impl Wf {
                 }
             }
         }
-        if slots::model_offers(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
+        if slots::model_offers_for_driver(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
             return json!({
                 "mode": "model",
                 "source": "default",
@@ -7784,7 +7825,8 @@ impl Wf {
             });
         }
         let spec = slots::default_model_spec();
-        let selection = crate::wf_slots::model_selection(&json!({"spec": spec}), None, &Caps::Got(base.clone()));
+        let selection =
+            crate::wf_slots::model_selection_for_driver(&json!({"spec": spec}), None, &Caps::Got(base.clone()));
         let instance_id = selection["instanceId"].as_str().map(String::from);
         let effort_out = effort_from_selection(&selection).or_else(|| Some(slots::DEFAULT_EFFORT.into()));
         let error =
@@ -7818,7 +7860,7 @@ impl Wf {
         {
             slots::merge_caps(base, &to_json(&extra));
         }
-        if slots::model_offers(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
+        if slots::model_offers_for_driver(base, slots::DEFAULT_MODEL, Some(slots::DEFAULT_PROVIDER)).is_empty() {
             return provider_default;
         }
         if let Some(problem) = slots::check_default_model(base) {
@@ -7839,6 +7881,7 @@ impl Wf {
         match base {
             BaseSpec::Pool { pool, source } => self.inspect_pool(caps_base.as_deref(), &pool, &source),
             BaseSpec::Model { provider, model, effort, source, exact_instance } => {
+                let driver_only = !exact_instance && provider.is_some() && source == "board";
                 let hint =
                     if !exact_instance && source == "board" { Some(config.board.instance_id.as_str()) } else { None };
                 self.inspect_specific_model(
@@ -7849,6 +7892,7 @@ impl Wf {
                         model: &model,
                         effort: effort.as_deref(),
                         exact_instance,
+                        driver_only,
                         hint,
                         source: &source,
                     },
@@ -8180,6 +8224,7 @@ impl Wf {
                 } else {
                     Some(slots::DEFAULT_PROVIDER)
                 };
+                let driver_only = !exact && !ask_cfg.explicit;
                 let hint = if !exact && ask_cfg.explicit { Some(slots::DEFAULT_PROVIDER) } else { None };
                 self.inspect_specific_model(
                     caps_base.as_mut(),
@@ -8189,6 +8234,7 @@ impl Wf {
                         model: &ask_cfg.model,
                         effort: ask_cfg.effort.as_deref(),
                         exact_instance: exact,
+                        driver_only,
                         hint,
                         source,
                     },
@@ -8258,7 +8304,7 @@ impl Wf {
         }
         let model = nonempty(body.model).ok_or_else(|| anyhow!("model is required for mode \"model\""))?;
         let effort = nonempty(body.effort);
-        self.resolve_specific_model(None, model.clone(), effort.clone(), false, None, "user".into()).await?;
+        self.resolve_specific_model(None, model.clone(), effort.clone(), false, false, None, "user".into()).await?;
         let mut m = serde_json::Map::new();
         m.insert("model".into(), json!(model));
         if let Some(e) = effort {

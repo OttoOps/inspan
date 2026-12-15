@@ -466,6 +466,15 @@ impl Wf {
         spec: Option<&serde_json::Map<String, Value>>,
         exact_instance: bool,
     ) -> Caps {
+        self.caps_for_spec_with(spec, exact_instance, false).await
+    }
+
+    pub(crate) async fn caps_for_spec_with(
+        &self,
+        spec: Option<&serde_json::Map<String, Value>>,
+        exact_instance: bool,
+        driver_only: bool,
+    ) -> Caps {
         let mut base = match self.capabilities(None).await {
             Ok(c) => c,
             Err(e) => return Caps::Failed(e.to_string()),
@@ -492,7 +501,13 @@ impl Wf {
             Some(s) => s
                 .get("model")
                 .and_then(Value::as_str)
-                .filter(|_| slots::model_needs_search(s, &check))
+                .filter(|_| {
+                    if driver_only {
+                        slots::model_needs_search_for_driver(s, &check)
+                    } else {
+                        slots::model_needs_search(s, &check)
+                    }
+                })
                 .map(String::from),
         };
         if let Some(model) = search
@@ -508,18 +523,30 @@ impl Wf {
     }
 
     pub(crate) async fn caps_for_specs(&self, specs: &[Option<serde_json::Map<String, Value>>]) -> Caps {
+        let tagged: Vec<(Option<serde_json::Map<String, Value>>, bool)> =
+            specs.iter().cloned().map(|s| (s, false)).collect();
+        self.caps_for_specs_with(&tagged).await
+    }
+
+    pub(crate) async fn caps_for_specs_with(&self, specs: &[(Option<serde_json::Map<String, Value>>, bool)]) -> Caps {
         let mut base = match self.capabilities(None).await {
             Ok(c) => c,
             Err(e) => return Caps::Failed(e.to_string()),
         };
-        let searches = slots::model_searches(specs);
+        let raw: Vec<Option<serde_json::Map<String, Value>>> = specs.iter().map(|(s, _)| s.clone()).collect();
+        let searches = slots::model_searches(&raw);
         if !searches.is_empty() {
             let needs_search = |caps: &Value, model: &str| {
-                specs.iter().any(|spec| match spec {
+                specs.iter().any(|(spec, driver_only)| match spec {
                     None => model == slots::DEFAULT_MODEL && slots::default_model_needs_search(caps),
                     Some(s) if s.contains_key("pool") => false,
                     Some(s) => {
-                        s.get("model").and_then(Value::as_str) == Some(model) && slots::model_needs_search(s, caps)
+                        s.get("model").and_then(Value::as_str) == Some(model)
+                            && if *driver_only {
+                                slots::model_needs_search_for_driver(s, caps)
+                            } else {
+                                slots::model_needs_search(s, caps)
+                            }
                     }
                 })
             };
@@ -570,7 +597,10 @@ impl Wf {
         let id = m.instance_id.as_str();
         let why = match provider_in(caps, id) {
             None => return Some(format!("{id} is not a T3 provider instance")),
-            Some(p) if slots::provider_disabled(p) => return Some(format!("{id} is disabled")),
+            Some(p) if slots::provider_disabled(p) => {
+                let disabled = slots::provider_disabled_constraints(p);
+                return Some(format!("{id} is disabled ({})", disabled.join("; ")));
+            }
             Some(p) => match pools::member_unready(pool, m, p)? {
                 (why, false) => return Some(format!("{id} {why}")),
                 (why, true) => why,
@@ -655,14 +685,23 @@ impl Wf {
             }
         }
         let slot = ModelSlot { chain: Some(chain.clone()), ..slot.clone() };
-        let mut specs: Vec<Option<serde_json::Map<String, Value>>> = chain.iter().cloned().map(Some).collect();
-        specs.extend(checks.values().cloned().map(Some));
-        let caps = self.caps_for_specs(&specs).await;
+        let specs: Vec<Option<serde_json::Map<String, Value>>> = chain.iter().cloned().map(Some).collect();
+        let mut caps = self.caps_for_specs(&specs).await;
+        if let Caps::Got(base) = &mut caps {
+            for m in checks.values() {
+                if slots::model_needs_search_for_driver(m, base)
+                    && let Some(model) = m.get("model").and_then(Value::as_str)
+                    && let Ok(extra) = self.capabilities(Some(model)).await
+                {
+                    slots::merge_caps(base, &extra);
+                }
+            }
+        }
         let names = chain.iter().filter_map(|s| s.get("pool").and_then(Value::as_str)).map(String::from).collect();
         let mut base = self.pool_bases(&names).await;
         for (p, m) in &checks {
             let why = match caps.get() {
-                Some(c) => slots::check_model(m, c),
+                Some(c) => slots::check_model_for_driver(m, c),
                 None => Some(format!("unverified: {}", caps.why())),
             };
             let can = match why {
@@ -960,7 +999,7 @@ impl Wf {
                 let active = self
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
-                let caps = self.caps_for_specs(&r.role_specs(None)).await;
+                let caps = self.caps_for_specs_with(&r.role_checked_specs(None)).await;
                 let tagger = Tagger::new(&self.config());
                 let look = self.role_looks(&r, None).await;
                 let mut v = r.all_listing(&caps, active.as_ref(), Some(&look), &tagger);
@@ -1030,7 +1069,7 @@ impl Wf {
                 };
                 let caps = match a.name.as_str() {
                     "models" => self.caps_for(&view).await,
-                    ROLE_SLOT => self.caps_for_specs(&view.role_specs(role.as_ref())).await,
+                    ROLE_SLOT => self.caps_for_specs_with(&view.role_checked_specs(role.as_ref())).await,
                     "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
                         Some(m) if m.chain.is_some() => self.caps_for(&view).await,
                         Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
@@ -1101,7 +1140,7 @@ impl Wf {
                     }
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
-                let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
+                let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files, &view.models);
                 if let Some(role) = &role {
                     let needs = capabilities::needs_of(role);
                     let tagger = Tagger::new(&self.config());
@@ -1306,6 +1345,15 @@ fn with_how(e: &Value) -> Value {
 }
 
 pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) -> Value {
+    let driver_only = matches!(m["source"].as_str(), Some("default" | slots::BUILTIN_TIER_SOURCE));
+    model_selection_with(m, instance, caps, driver_only)
+}
+
+pub(crate) fn model_selection_for_driver(m: &Value, instance: Option<&str>, caps: &Caps) -> Value {
+    model_selection_with(m, instance, caps, true)
+}
+
+fn model_selection_with(m: &Value, instance: Option<&str>, caps: &Caps, driver_only: bool) -> Value {
     let spec = &m["spec"];
     if m["chain"].is_array() && m["chosen"].is_null() {
         return Value::Null;
@@ -1332,14 +1380,19 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
             fits.then(|| json!({"id": o["id"], "value": effort}))
         })
     };
-    let mut offers = slots::model_offers(caps, model, spec["provider"].as_str());
+    let mut offers = if driver_only {
+        slots::model_offers_for_driver(caps, model, spec["provider"].as_str())
+    } else {
+        slots::model_offers(caps, model, spec["provider"].as_str())
+    };
     let (_, avoid) = slots::avoid_hints(m);
     if !avoid.is_empty() {
         offers.retain(|(id, _)| slots::instance_driver(caps, id).is_none_or(|d| !avoid.contains(&d)));
     }
-    let fitting: Vec<&(String, Value)> =
-        offers.iter().filter(|(_, e)| effort.is_some_and(|want| slots::offers_effort(e, want))).collect();
-    let pool: Vec<&(String, Value)> = if fitting.is_empty() { offers.iter().collect() } else { fitting };
+    let pool: Vec<&(String, Value)> = match effort.filter(|e| !e.is_empty()) {
+        Some(want) => offers.iter().filter(|(_, e)| slots::offers_effort(e, want)).collect(),
+        None => offers.iter().collect(),
+    };
     let pick = pool
         .iter()
         .find(|(id, _)| Some(id.as_str()) == instance)
@@ -1352,7 +1405,14 @@ pub(crate) fn model_selection(m: &Value, instance: Option<&str>, caps: &Caps) ->
     sel
 }
 
-fn slot_view(name: &str, eff: &Value, instance: Option<&str>, caps: &Caps, files: Option<&[String]>) -> Value {
+fn slot_view(
+    name: &str,
+    eff: &Value,
+    instance: Option<&str>,
+    caps: &Caps,
+    files: Option<&[String]>,
+    models: &[slots::ModelSlot],
+) -> Value {
     match name {
         "review" => {
             let mut v = eff["review"].clone();
@@ -1396,7 +1456,13 @@ fn slot_view(name: &str, eff: &Value, instance: Option<&str>, caps: &Caps, files
             let mut out = json!({"slot": "models"});
             for (role, m) in eff["models"].as_object().into_iter().flatten() {
                 let mut m = m.clone();
-                m["modelSelection"] = model_selection(&m, instance, caps);
+                let synthesized_default =
+                    models.iter().any(|s| s.role == *role && s.spec.is_none() && s.chain.is_none());
+                m["modelSelection"] = if synthesized_default {
+                    model_selection_for_driver(&m, instance, caps)
+                } else {
+                    model_selection(&m, instance, caps)
+                };
                 out[role] = m;
             }
             out
