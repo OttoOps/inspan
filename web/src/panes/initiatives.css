@@ -1,4 +1,5 @@
 .ini-pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pane[data-pane="initiatives"] > .pane-body { scrollbar-gutter: stable; }
 .pane:not(.phone-pane) > .pane-body:has(> .ini-pane):not([data-tight]) { padding-bottom: 0; border-bottom: var(--sp-md) solid transparent; }
 .ini-fresh { align-self: flex-end; color: var(--fg-2); font-size: 12px; line-height: 16px; white-space: nowrap; }
 
@@ -138,4 +139,19 @@
   .ini-tab .ini-c-prog { grid-column: 1 / span 2; grid-row: 2; width: auto; }
   .ini-tab .ini-c-att { grid-column: 1 / span 2; grid-row: 3; width: auto; }
   .ini-tab .ini-c-att:empty { display: none; }
+  .ini-tab tr.ini-gone { display: block; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  .ini-tab tr.ini-gone > td { display: block; padding: 0; border: 0; }
 }
+
+.ini-gone { box-sizing: border-box; color: var(--fg-2); }
+.ini-inv-row.ini-gone, .ini-tab tr.ini-gone > td { outline: 1px dashed var(--border-strong); outline-offset: -3px; }
+.ini-gone-t { font-size: 12px; line-height: 18px; }
+.ini-inv-row.ini-gone { position: relative; }
+.ini-gone-ghost { display: contents; visibility: hidden; }
+.ini-inv-row .ini-gone-t { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 8px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ini-new {
+  flex: none; display: inline-flex; align-items: center; align-self: flex-start; height: 26px; padding: 0 10px;
+  border: 1px solid var(--blue-bd); border-radius: 13px; background: var(--blue-bg);
+  color: var(--fg); font: 700 12px/1 var(--sans); cursor: pointer;
+}
+.ini-new:hover { border-color: var(--blue); }

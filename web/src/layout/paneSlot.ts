@@ -29,7 +29,7 @@ export function headerRoom(slot: HTMLElement): number {
   return Math.floor(bar.clientWidth - used);
 }
 
-export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, measure = true): HTMLElement | null {
+export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, measure = true, watchBar = false): HTMLElement | null {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState(true);
   const need = useRef(0);
@@ -56,8 +56,9 @@ export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, 
     });
     observer.observe(slot);
     if (slot.parentElement) observer.observe(slot.parentElement);
+    if (watchBar) for (const el of slot.parentElement?.children ?? []) if (el !== slot) observer.observe(el);
     return () => observer.disconnect();
-  }, [slot, reserve, measure]);
+  }, [slot, reserve, measure, watchBar]);
 
   return room ? slot : null;
 }

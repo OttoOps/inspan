@@ -169,6 +169,18 @@ function Pane({ busy = false, menu = false, strip = false, tip = false }: { busy
   );
 }
 
+function Late({ on }: { on: boolean }) {
+  const hold = usePaneHold<HTMLDivElement, HTMLUListElement>(false);
+  return (
+    <>
+      <p data-testid="held">{String(hold.held)}</p>
+      <div ref={on ? hold.body.ref : undefined}>
+        <button type="button">In the frame</button>
+      </div>
+    </>
+  );
+}
+
 describe("usePaneHold", () => {
   beforeEach(() => vi.useFakeTimers({ now: Date.parse("2026-12-01T10:30:00Z") }));
   afterEach(() => {
@@ -188,6 +200,38 @@ describe("usePaneHold", () => {
     await wait(IDLE_MS - 1);
     expect(held()).toBe("true");
     await wait(1);
+    expect(held()).toBe("false");
+  });
+
+  it("holds when focus is already inside the pane as it attaches", () => {
+    const { rerender } = render(<Late on={false} />);
+    act(() => screen.getByRole("button", { name: "In the frame" }).focus());
+    expect(held()).toBe("false");
+    rerender(<Late on />);
+    expect(held()).toBe("true");
+  });
+
+  const hoverAll = () => {
+    const matches = Element.prototype.matches;
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (this: Element, sel: string) {
+      return sel === ":hover" || matches.call(this, sel);
+    });
+  };
+
+  it("holds when a mouse already rests on the pane as it attaches", () => {
+    const { rerender } = render(<Late on={false} />);
+    fireEvent.pointerMove(document, { pointerType: "mouse" });
+    hoverAll();
+    rerender(<Late on />);
+    expect(held()).toBe("true");
+  });
+
+  it("does not hold for the hover a tap leaves behind as the pane attaches", async () => {
+    const { rerender } = render(<Late on={false} />);
+    fireEvent.pointerDown(document, { pointerType: "touch" });
+    hoverAll();
+    rerender(<Late on />);
+    await wait(IDLE_MS);
     expect(held()).toBe("false");
   });
 

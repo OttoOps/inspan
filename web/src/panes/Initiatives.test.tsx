@@ -8,6 +8,7 @@ import { FilterProvider } from "../filter/FilterProvider";
 import { boardState, card } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
 import { Initiatives, useInitiativesSummary } from "./Initiatives";
+import { keepSlots } from "./initiatives";
 import { FlowIndex } from "./needs";
 import { issueLayout, tixTally } from "./issues";
 import { dispatchOf } from "./tickets";
@@ -694,5 +695,23 @@ describe("Needs investigation", () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(200)));
     expect(items().map((x) => x[0])).toEqual(["failed:th-30"]);
     expect(screen.getByTestId("summary")).toHaveTextContent(/^1\/2 \(folded: 1 to investigate\)$/);
+  });
+});
+
+describe("keepSlots", () => {
+  const key = (x: { k: string }) => x.k;
+  it("passes items through in order when nothing is held", () => {
+    expect(keepSlots([{ k: "a" }, { k: "b" }], null, key, new Map())).toEqual([
+      { key: "a", x: { k: "a" }, gone: false },
+      { key: "b", x: { k: "b" }, gone: false },
+    ]);
+  });
+  it("keeps the held order and values, marks a row that left as gone and leaves an arrival out", () => {
+    const last = new Map([["a", { k: "a", v: 1 }], ["b", { k: "b", v: 1 }]]);
+    const now = [{ k: "c", v: 1 }, { k: "b", v: 2 }];
+    expect(keepSlots(now, ["a", "b"], key, last)).toEqual([
+      { key: "a", x: { k: "a", v: 1 }, gone: true },
+      { key: "b", x: { k: "b", v: 1 }, gone: false },
+    ]);
   });
 });

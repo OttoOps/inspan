@@ -1,16 +1,20 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { useBoardFilter, type BoardFilter } from "../filter/FilterProvider";
 import { FLOW_FORGE } from "../forge";
 import { useTraceOnGraph } from "../graph/trace";
+import { usePaneSlot } from "../layout/paneSlot";
 import type { PaneSummary } from "../layout/registry";
+import { focusStop } from "../layout/rowNav";
 import { measureFit } from "../layout/stackedDispatch";
 import { stamp } from "../shell/time";
 import { useBoard, useBoardStore } from "../store/react";
 import { AskLink, askWord, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
-import { initRows, investigations, type InitRow, type Investigation } from "./initiatives";
+import { initRows, investigations, keepSlots, type InitRow, type Investigation, type Kept } from "./initiatives";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
+import { usePaneHold } from "./liveEdge";
 import { Mark } from "./Mark";
 import { age, FlowIndex, shortRef } from "./needs";
 import { minsText } from "./tickets";
@@ -77,63 +81,80 @@ function targetOf(x: Investigation): InspectTarget {
   return x.pending ? { kind: "issue", key: x.pending } : { kind: "init", key: x.init };
 }
 
+function InvCells({ x, on, inspect, trace }: { x: Investigation; on: boolean; inspect: (t: InspectTarget, from: HTMLElement) => void; trace: (ref: string) => void }) {
+  const dur = x.mins !== null ? minsText(x.mins) : "";
+  const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
+  const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
+  return (
+    <>
+      <span className={`ini-inv-why num ${SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
+        <Mark state={SHAPE[x.kind]} word={why} />
+      </span>
+      <span className="ini-inv-name">{x.name}</span>
+      <span className="ini-inv-work">
+        <span className="ini-inv-ref">{x.work}</span>
+        {x.impact ? <span className="ini-inv-imp"> · {x.impact}</span> : null}
+      </span>
+      <span className="ini-inv-acts">
+        {x.ask ? (
+          <button type="button" className="ini-inv-btn" aria-label={`Open the ask on ${x.work}`} onClick={(e) => inspect({ kind: "card", key: x.ask ?? "" }, e.currentTarget)}>
+            Open ask
+          </button>
+        ) : null}
+        {x.trace ? (
+          <button type="button" className="ini-inv-btn" aria-label={`Trace ${shortRef(x.trace)} on the dependency graph`} onClick={() => trace(x.trace ?? "")}>
+            Trace
+          </button>
+        ) : null}
+        <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(targetOf(x), e.currentTarget)}>
+          Inspect
+        </button>
+      </span>
+    </>
+  );
+}
+
 function Investigate({
   items,
+  count,
   asOf,
-  t3Down,
-  now,
+  t3,
   current,
   inspect,
 }: {
-  items: Investigation[];
-  asOf: number | null;
-  t3Down: boolean;
-  now: number;
+  items: Kept<Investigation>[];
+  count: number;
+  asOf: string;
+  t3: string;
   current: InspectTarget | null;
   inspect: (t: InspectTarget, from: HTMLElement) => void;
 }) {
   const trace = useTraceOnGraph();
   const head = useId();
-  if (!items.length && !t3Down) return null;
+  if (!items.length && !t3) return null;
   return (
     <section className="ini-inv" aria-labelledby={head}>
       <h3 className="ini-inv-hd" id={head}>
-        Needs investigation <span className="ini-inv-n num">{items.length}</span>
+        Needs investigation <span className="ini-inv-n num">{count}</span>
       </h3>
-      {asOf !== null ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{`Board offline · times as of ${minsText(Math.floor((now - asOf) / 60000))} ago`}</p> : null}
-      {t3Down ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>T3 is not connected, so thread states may be stale and silence is not judged</p> : null}
+      {asOf ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{asOf}</p> : null}
+      {t3 ? <p className="ini-inv-note" data-fit-row={items.length ? undefined : ""}>{t3}</p> : null}
       <ul className="ini-inv-list">
-        {items.map((x) => {
-          const target = targetOf(x);
-          const on = isInspected(current, target);
-          const dur = x.mins !== null ? minsText(x.mins) : "";
-          const why = x.kind === "silent" ? `${x.reason} ${dur}`.trim() : dur ? `${x.reason} · ${dur}` : x.reason;
-          const since = dur ? `${SINCE[x.kind][0]} ${dur}${SINCE[x.kind][1]}` : undefined;
+        {items.map(({ key, x, gone }) => {
+          if (gone) {
+            return (
+              <li key={key} className="ini-inv-row ini-gone" data-fit-row="" data-key={key} data-gone="" tabIndex={-1}>
+                <span className="ini-gone-ghost" aria-hidden="true">
+                  <InvCells x={x} on={false} inspect={inspect} trace={trace} />
+                </span>
+                <span className="ini-gone-t">{`${x.work} no longer needs investigation`}</span>
+              </li>
+            );
+          }
+          const on = isInspected(current, targetOf(x));
           return (
-            <li key={x.key} className="ini-inv-row" data-fit-row="" data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
-              <span className={`ini-inv-why num ${SHAPE[x.kind] === "pause" ? "a-stall" : "a-blk"}`} title={since}>
-                <Mark state={SHAPE[x.kind]} word={why} />
-              </span>
-              <span className="ini-inv-name">{x.name}</span>
-              <span className="ini-inv-work">
-                <span className="ini-inv-ref">{x.work}</span>
-                {x.impact ? <span className="ini-inv-imp"> · {x.impact}</span> : null}
-              </span>
-              <span className="ini-inv-acts">
-                {x.ask ? (
-                  <button type="button" className="ini-inv-btn" aria-label={`Open the ask on ${x.work}`} onClick={(e) => inspect({ kind: "card", key: x.ask ?? "" }, e.currentTarget)}>
-                    Open ask
-                  </button>
-                ) : null}
-                {x.trace ? (
-                  <button type="button" className="ini-inv-btn" aria-label={`Trace ${shortRef(x.trace)} on the dependency graph`} onClick={() => trace(x.trace ?? "")}>
-                    Trace
-                  </button>
-                ) : null}
-                <button type="button" className="ini-inv-btn ini-inv-go" aria-label={`Inspect ${x.work} in ${x.name}`} aria-pressed={on} onClick={(e) => inspect(target, e.currentTarget)}>
-                  Inspect
-                </button>
-              </span>
+            <li key={key} className="ini-inv-row" data-fit-row="" data-key={key} data-inv={x.key} data-kind={x.kind} data-inspected={on ? "true" : undefined}>
+              <InvCells x={x} on={on} inspect={inspect} trace={trace} />
             </li>
           );
         })}
@@ -152,17 +173,18 @@ type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
 function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean; onInspect: (id: string, from: HTMLElement) => void; jump: Jump }) {
   const { progress: p } = x;
-  const filter = useBoardFilter();
-  const asks = [...x.asks].sort((a, b) => Number(!filter.card(a.card)) - Number(!filter.card(b.card)));
+  const asks = x.asks;
   const prog = p.lead + (p.rest ? ` · ${p.rest}` : "");
   const click = (e: MouseEvent<HTMLTableRowElement>) => {
     const t = e.target as HTMLElement;
     if (e.defaultPrevented || e.button !== 0 || t.closest("a, button")) return;
     const go = e.currentTarget.querySelector<HTMLElement>(".ini-go");
-    if (go) onInspect(x.id, go);
+    if (!go) return;
+    go.focus({ preventScroll: true });
+    onInspect(x.id, go);
   };
   return (
-    <tr data-init={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={click}>
+    <tr data-init={x.id} data-key={x.id} data-fit-row="" data-mark={x.mark} data-inspected={inspected ? "true" : undefined} onClick={click}>
       <td className="ini-c-name" title={x.name + (x.meta ? ` · ${x.meta}` : "")}>
         <span className="ini-name">{x.name}</span>
         {x.meta ? <span className="ini-meta">{x.meta}</span> : null}
@@ -224,6 +246,25 @@ function Row({ x, inspected, onInspect, jump }: { x: InitRow; inspected: boolean
   );
 }
 
+function GoneRow({ id, name, height }: { id: string; name: string; height: number | undefined }) {
+  return (
+    <tr className="ini-gone" data-fit-row="" data-key={id} data-gone="" tabIndex={-1} style={{ height }}>
+      <td className="ini-gone-t" colSpan={7}>{`${name} is no longer active`}</td>
+    </tr>
+  );
+}
+
+const NEWS_ROOM = 88;
+
+const invKey = (x: Investigation) => (x.worker ? `${x.key}@${x.worker}` : x.key);
+
+interface Frame {
+  inv: string[];
+  body: string[];
+  foot: string[];
+  notes: [string, string, string];
+}
+
 function useTightBody(pane: RefObject<HTMLDivElement | null>, ready: boolean) {
   useLayoutEffect(() => {
     const el = pane.current;
@@ -252,18 +293,127 @@ export function Initiatives() {
   const { current, inspect } = useInspector();
   const [said, setSaid] = useState("");
   const jump = useAskJump(setSaid);
-  const pane = useRef<HTMLDivElement>(null);
+  const hold = usePaneHold<HTMLElement, HTMLDivElement>(false);
+  const { ref: bodyRef } = hold.body;
+  const { ref: listRef } = hold.list;
+  const pane = useRef<HTMLDivElement | null>(null);
+  const [frameEl, setFrameEl] = useState<HTMLElement | null>(null);
+  const paneRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      pane.current = el;
+      const frame = el?.closest<HTMLElement>(".pane") ?? el;
+      bodyRef(frame);
+      listRef(el?.closest<HTMLDivElement>(".pane-body") ?? el);
+      setFrameEl(frame);
+    },
+    [bodyRef, listRef],
+  );
+  const pointer = useRef(hold.body);
+  pointer.current = hold.body;
+  useEffect(() => {
+    if (!frameEl) return;
+    const on = (name: "onPointerEnter" | "onPointerLeave" | "onPointerDown" | "onPointerOver") => (e: globalThis.PointerEvent) => {
+      const { pointerType, target, currentTarget, relatedTarget, clientX, clientY } = e;
+      pointer.current[name]({ nativeEvent: e, pointerType, target, currentTarget, relatedTarget, clientX, clientY } as unknown as ReactPointerEvent<HTMLElement>);
+    };
+    const handlers = [
+      ["pointerenter", on("onPointerEnter")],
+      ["pointerleave", on("onPointerLeave")],
+      ["pointerdown", on("onPointerDown")],
+      ["pointerover", on("onPointerOver")],
+    ] as const;
+    for (const [type, fn] of handlers) frameEl.addEventListener(type, fn);
+    return () => {
+      for (const [type, fn] of handlers) frameEl.removeEventListener(type, fn);
+    };
+  }, [frameEl]);
+  const slot = usePaneSlot(pane, NEWS_ROOM, false, true);
+  const newsBtn = useRef<HTMLButtonElement>(null);
+  const newsAt = useRef<HTMLElement | null>(null);
+  const frame = useRef<Frame | null>(null);
+  const lastInv = useRef(new Map<string, Investigation>());
+  const lastRow = useRef(new Map<string, InitRow>());
+  const sizes = useRef(new Map<string, number>());
+  const focusKey = useRef<string | null>(null);
+  const land = useRef<string | null>(null);
+  const sig = useRef<string | null>(null);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  useLayoutEffect(() => {
+    const root = pane.current;
+    if (!root) return;
+    for (const el of root.querySelectorAll<HTMLElement>("tr[data-init]")) {
+      sizes.current.set(el.dataset.init ?? "", el.getBoundingClientRect().height);
+    }
+    const a = document.activeElement;
+    const k = focusKey.current;
+    const spot = k && (!a || a === document.body) ? [...root.querySelectorAll<HTMLElement>("[data-key]")].find((el) => el.dataset.key === k) : undefined;
+    if (spot) (spot.dataset.gone !== undefined ? spot : spot.querySelector<HTMLElement>(".ini-inv-go, .ini-go"))?.focus();
+    const to = land.current;
+    if (to === null) return;
+    land.current = null;
+    const go = [...root.querySelectorAll<HTMLElement>("[data-inv], tr[data-init]")].find((el) => el.dataset.key === to)?.querySelector<HTMLElement>(".ini-inv-go, .ini-go");
+    if (go) focusStop(go);
+  });
   useTightBody(pane, !!shown);
   if (!shown) return <p className="pane-note">Loading the board.</p>;
+  if (sig.current !== shown.filter.sig) {
+    sig.current = shown.filter.sig;
+    frame.current = null;
+  }
   const { rows, inv, asOf } = shown;
   const v = flow?.data?.enabled ? flow.data : null;
-  const fresh = v && (v.stale || flow?.error) ? `${FLOW_FORGE.name} sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
+  const freshNow = v && (v.stale || flow?.error) ? `${FLOW_FORGE.name} sync ${v.syncedAt ? `${age(v.syncedAt, now)} ago` : "stale"}` : "";
+  const asOfNow = asOf !== null ? `Board offline · times as of ${minsText(Math.floor((now - asOf) / 60000))} ago` : "";
+  const t3Now = shown.t3Down ? "T3 is not connected, so thread states may be stale and silence is not judged" : "";
+  const was = hold.held ? frame.current : null;
+  const invSlots = keepSlots(inv, was?.inv ?? null, invKey, lastInv.current);
+  const ordered = rows.map((x) => ({ ...x, asks: [...x.asks].sort((a, b) => Number(!shown.filter.card(a.card)) - Number(!shown.filter.card(b.card))) }));
+  const bodySlots = keepSlots(was ? ordered : ordered.filter((x) => !x.foot), was?.body ?? null, (x) => x.id, lastRow.current);
+  const footSlots = keepSlots(was ? ordered : ordered.filter((x) => x.foot), was?.foot ?? null, (x) => x.id, lastRow.current);
+  const [fresh, asOfText, t3Text] = was?.notes ?? [freshNow, asOfNow, t3Now];
+  const placed = new Set([...invSlots, ...bodySlots, ...footSlots].map((x) => x.key));
+  const arrived = [...inv.map(invKey), ...rows.map((x) => x.id)].filter((k) => !placed.has(k));
+  frame.current = { inv: invSlots.map((x) => x.key), body: bodySlots.map((x) => x.key), foot: footSlots.map((x) => x.key), notes: [fresh, asOfText, t3Text] };
+  if (!was) {
+    lastInv.current = new Map(invSlots.map((x) => [x.key, x.x]));
+    lastRow.current = new Map([...bodySlots, ...footSlots].map((x) => [x.key, x.x]));
+  }
   const onInspect = (id: string, from: HTMLElement) => inspect({ kind: "init", key: id }, from);
-  const body = rows.filter((x) => !x.foot);
-  const foot = rows.filter((x) => x.foot);
-  const row = (x: InitRow) => <Row key={x.id} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
+  const leaving = (key: string) => {
+    const el = [...(pane.current?.querySelectorAll<HTMLElement>("tr[data-init]") ?? [])].find((r) => r.dataset.init === key);
+    if (el) sizes.current.set(key, el.getBoundingClientRect().height);
+    return sizes.current.get(key);
+  };
+  const row = ({ key, x, gone }: Kept<InitRow>) =>
+    gone ? <GoneRow key={key} id={key} name={x.name} height={leaving(key)} /> : <Row key={key} x={x} inspected={isInspected(current, { kind: "init", key: x.id })} onInspect={onInspect} jump={jump} />;
+  const showHeld = () => {
+    land.current = arrived[0] ?? null;
+    frame.current = null;
+    hold.list.toTop();
+    setSaid(`Showing ${arrived.length} new in Initiatives.`);
+    bump();
+  };
+  const track = (e: FocusEvent<HTMLDivElement>) => {
+    focusKey.current = (e.target as HTMLElement).closest<HTMLElement>("[data-key]")?.dataset.key ?? null;
+  };
+  const untrack = (e: FocusEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null) && e.target.isConnected) focusKey.current = null;
+  };
+  if (!newsBtn.current?.matches(":focus, :hover")) newsAt.current = slot;
+  const news = arrived.length ? (
+    <button ref={newsBtn} type="button" className="ini-new" aria-label={`Show ${arrived.length} new in Initiatives`} onClick={showHeld} onBlur={bump} onPointerLeave={bump}>
+      {arrived.length} new
+    </button>
+  ) : null;
+  const total = bodySlots.length + footSlots.length;
   return (
-    <div ref={pane} className="ini-pane" data-fit="">
+    <div
+      ref={paneRef}
+      className="ini-pane"
+      data-fit=""
+      onFocus={track}
+      onBlur={untrack}
+    >
       <p className="sr" role="status" aria-live="polite">
         {said}
       </p>
@@ -272,8 +422,8 @@ export function Initiatives() {
           {fresh}
         </p>
       ) : null}
-      <Investigate items={inv} asOf={asOf} t3Down={shown.t3Down} now={now} current={current} inspect={inspect} />
-      {rows.length === 0 ? (
+      <Investigate items={invSlots} count={invSlots.filter((x) => !x.gone).length} asOf={asOfText} t3={t3Text} current={current} inspect={inspect} />
+      {total === 0 ? (
         <p className="pane-note ini-empty" data-fit-row="">{shown.filter.on ? "No initiatives match the filter." : "No active initiatives"}</p>
       ) : (
         <table className="ini-tab" aria-label="Initiatives">
@@ -302,10 +452,11 @@ export function Initiatives() {
               </th>
             </tr>
           </thead>
-          <tbody>{body.map(row)}</tbody>
-          {foot.length ? <tfoot>{foot.map(row)}</tfoot> : null}
+          <tbody>{bodySlots.map(row)}</tbody>
+          {footSlots.length ? <tfoot>{footSlots.map(row)}</tfoot> : null}
         </table>
       )}
+      {news && newsAt.current ? createPortal(news, newsAt.current) : news}
     </div>
   );
 }

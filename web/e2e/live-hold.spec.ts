@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { blurWindow, boardState, gateCards, liveStream, pane, serveBoard, watchCsp } from "./board";
+import { blurWindow, boardState, gateCards, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { ASKS_BY_COUNT, BLOCKER, evidenceBoard } from "./evidence";
 
 let violations: (() => Promise<string[]>) | null = null;
 
@@ -514,5 +515,375 @@ test.describe("Needs you resizes only when the panes below are not in use", () =
     await expect(dialog).toBeHidden();
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await expect.poll(() => top(page, "issues")).toBeGreaterThan(before + 100);
+  });
+});
+
+test.describe("Initiatives holds still while it is in use", () => {
+  test.skip(({ isMobile }) => isMobile, "the phone shows one pane at a time and has no hover");
+
+  type Tree = { thread: string; workers: { status: string }[] }[];
+  const healed = (state: ReturnType<typeof evidenceBoard>) => ({
+    ...state,
+    rev: 2,
+    tree: (state.tree as Tree).map((t) => (t.thread === "th-themes-120" ? { ...t, workers: t.workers.map((w) => ({ ...w, status: "running" })) } : t)),
+  });
+  const ledger = { ...ticket(7), thread: "th-ledger-7", label: "ledger#7", issue: "acme/ledger#7", repo: "acme/ledger", activeSlots: 1 };
+
+  async function box(page: Page, sel: string) {
+    const b = await pane(page, "initiatives").locator(sel).boundingBox();
+    if (!b) throw new Error(`${sel} not laid out`);
+    return { x: Math.round(b.x), y: Math.round(b.y) };
+  }
+
+  test("keeps Inspect under a resting pointer when the row above it clears, then lands the change", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const go = '[data-inv="silent:repo:acme/atlas"] .ini-inv-go';
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await ini.locator(go).hover();
+    await frames(page);
+    const before = await box(page, go);
+    await emit(healed(first));
+    await expect(ini.locator(".ini-gone .ini-gone-t")).toHaveText("themes#120 PR 1/1 no longer needs investigation");
+    await expect(ini.locator(".ini-gone")).toHaveCSS("outline-style", "dashed");
+    await expect(ini.locator(".ini-inv-n")).toHaveText("2");
+    await frames(page);
+    expect(await box(page, go)).toEqual(before);
+    await page.mouse.move(0, 0);
+    await expect(ini.locator(".ini-gone")).toHaveCount(0);
+    await expect(ini.locator('[data-inv="failed:th-themes-120"]')).toHaveCount(0);
+    expect((await box(page, go)).y).toBeLessThan(before.y);
+  });
+
+  test("keeps holding while the pointer moves from one row to another", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await ini.locator('[data-inv="silent:repo:acme/atlas"] .ini-inv-go').hover();
+    await ini.locator(".ini-inv-row .ini-inv-go").first().hover();
+    expect(await ini.locator(".pane-body").evaluate((el) => el.scrollTop)).toBe(0);
+    await page.waitForTimeout(1500);
+    await emit(healed(first));
+    await expect(ini.locator(".ini-gone .ini-gone-t")).toHaveText("themes#120 PR 1/1 no longer needs investigation");
+  });
+
+  test("lets go of the pointer and focus left in it when the window loses focus, and holds again once the pointer moves", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const go = '[data-inv="silent:repo:acme/atlas"] .ini-inv-go';
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await ini.locator(go).hover();
+    await ini.locator(go).focus();
+    await blurWindow(page);
+    const next = healed(first);
+    await emit(next);
+    await expect(ini.locator('[data-inv="failed:th-themes-120"]')).toHaveCount(0);
+    await expect(ini.locator(".ini-gone")).toHaveCount(0);
+    const at = (await ini.locator(go).boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2 + 3, at.y + at.height / 2);
+    await emit({ ...next, rev: 3, tree: [...(next.tree as unknown[]), ledger] });
+    await expect(ini.getByRole("button", { name: /^Show 1 new/ })).toBeVisible();
+  });
+
+  test("keeps the focused initiative row still while rows leave and arrive, then lands them together", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.mouse.move(0, 0);
+    const go = ini.getByRole("button", { name: "Inspect acme/atlas", exact: true });
+    await go.focus();
+    await frames(page);
+    const sel = 'tr[data-init="repo:acme/atlas"] .ini-go';
+    const before = await box(page, sel);
+    const rest = (first.tree as Tree).filter((t) => !t.thread.startsWith("th-themes-"));
+    await emit({ ...first, rev: 2, tree: [...rest, ledger] });
+    await expect(ini.locator("tr.ini-gone")).toHaveText("acme/themes is no longer active");
+    await expect(page.getByRole("button", { name: "Show 1 new in Initiatives" })).toBeVisible();
+    await expect(ini.locator('tr[data-init="repo:acme/ledger"]')).toHaveCount(0);
+    await frames(page);
+    expect(await box(page, sel)).toEqual(before);
+    await expect(go).toBeFocused();
+    await go.blur();
+    await expect(ini.locator('tr[data-init="repo:acme/ledger"]')).toHaveCount(1);
+    await expect(ini.locator(".ini-gone")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Show 1 new in Initiatives" })).toHaveCount(0);
+    expect((await box(page, sel)).y).toBeLessThan(before.y);
+  });
+
+  test("sizes a leaving row's line from its height at the update, after a reflow with no render", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.mouse.move(0, 0);
+    const go = ini.getByRole("button", { name: "Inspect acme/atlas", exact: true });
+    await go.focus();
+    await frames(page);
+    const themes = ini.locator('tr[data-init="repo:acme/themes"]');
+    const short = (await themes.boundingBox())!.height;
+    await page.evaluate(() => document.styleSheets[0]!.insertRule('tr[data-init="repo:acme/themes"] > td { padding-bottom: 60px }'));
+    await expect.poll(async () => (await themes.boundingBox())!.height).toBeGreaterThan(short + 50);
+    const tall = (await themes.boundingBox())!.height;
+    const sel = 'tr[data-init="repo:acme/atlas"] .ini-go';
+    const before = await box(page, sel);
+    const rest = (first.tree as Tree).filter((t) => !t.thread.startsWith("th-themes-"));
+    await emit({ ...first, rev: 2, tree: rest });
+    await expect(ini.locator("tr.ini-gone")).toHaveText("acme/themes is no longer active");
+    await frames(page);
+    expect(Math.round((await ini.locator("tr.ini-gone").boundingBox())!.height)).toBe(Math.round(tall));
+    expect(await box(page, sel)).toEqual(before);
+  });
+
+  test("holds while its list is scrolled a little from the top", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await page.mouse.move(0, 0);
+    const body = ini.locator(".pane-body");
+    expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(20);
+    await body.evaluate((el) => {
+      el.scrollTop = 6;
+    });
+    await page.waitForTimeout(6500);
+    await emit({ ...first, rev: 2, tree: [...(first.tree as Tree), ledger] });
+    const news = page.getByRole("button", { name: "Show 1 new in Initiatives" });
+    await expect(news).toBeVisible();
+    await expect(ini.locator('tr[data-init="repo:acme/ledger"]')).toHaveCount(0);
+    await news.click();
+    await expect(ini.locator('tr[data-init="repo:acme/ledger"]')).toHaveCount(1);
+  });
+
+  test("keeps focus on the line left by a focused initiative that goes", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.mouse.move(0, 0);
+    await ini.getByRole("button", { name: "Inspect acme/themes", exact: true }).focus();
+    const rest = (first.tree as Tree).filter((t) => !t.thread.startsWith("th-themes-"));
+    await emit({ ...first, rev: 2, tree: rest });
+    await expect(ini.locator("tr.ini-gone")).toBeFocused();
+    await frames(page, 70);
+    await expect(ini.locator("tr.ini-gone")).toBeFocused();
+  });
+
+  test("keeps a focused row still while the row above it grows", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.mouse.move(0, 0);
+    const go = ini.getByRole("button", { name: "Inspect acme/atlas", exact: true });
+    await go.focus();
+    await frames(page);
+    const sel = 'tr[data-init="repo:acme/atlas"] .ini-go';
+    const before = await box(page, sel);
+    const more = [122, 123, 124, 125, 126, 127].map((n) => ({ ...ticket(n), thread: `th-themes-${n}`, label: `themes#${n}`, issue: `acme/themes#${n}`, repo: "acme/themes", activeSlots: 1 }));
+    await emit({ ...first, rev: 2, tree: [...(first.tree as Tree), ...more] });
+    await frames(page, 20);
+    expect(await box(page, sel)).toEqual(before);
+    await expect(ini.locator('tr[data-init="repo:acme/themes"] .ini-key')).toHaveCount(2);
+    await go.blur();
+    await expect(ini.locator('tr[data-init="repo:acme/themes"] .ini-key')).toHaveCount(8);
+  });
+
+  test("shows a failed worker swapped for another as a gone line and one new", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const go = '[data-inv="silent:repo:acme/atlas"] .ini-inv-go';
+    await ini.locator(go).hover();
+    await frames(page);
+    const before = await box(page, go);
+    const tree = (first.tree as Tree).map((t) =>
+      t.thread === "th-themes-120" ? { ...t, workers: t.workers.map((w) => ({ ...w, thread: "w-122", label: "themes#120 PR 2/2" })) } : t,
+    );
+    await emit({ ...first, rev: 2, tree });
+    await expect(ini.locator(".ini-gone .ini-gone-t")).toHaveText("themes#120 PR 1/1 no longer needs investigation");
+    await expect(page.getByRole("button", { name: "Show 1 new in Initiatives" })).toBeVisible();
+    await expect(ini.locator('[data-inv="failed:th-themes-120"]')).toHaveCount(0);
+    await frames(page);
+    expect(await box(page, go)).toEqual(before);
+    await page.mouse.move(0, 0);
+    await expect(ini.locator(".ini-gone")).toHaveCount(0);
+    await expect(ini.locator('[data-inv="failed:th-themes-120"]')).toContainText("themes#120 PR 2/2");
+  });
+
+  test("keeps the ask under a resting pointer when the ask beside it resolves", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const c6 = ASKS_BY_COUNT[6].find((c) => (c as { id: string }).id === "c6") as Record<string, unknown>;
+    const c7 = { ...c6, id: "c7", label: "atlas#348", ticket: "th-atlas-348", handle: "m-c7", token: "tok-c7", text: "Trace through closed issues?" };
+    const first = evidenceBoard([c6, c7]);
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    const asks = ini.locator('tr[data-init="repo:acme/atlas"] .ini-ask');
+    await expect(asks).toHaveCount(2);
+    const [lead, next] = await asks.evaluateAll((els) => els.map((e) => e.getAttribute("data-ask")));
+    await asks.first().hover();
+    await frames(page);
+    const before = await box(page, 'tr[data-init="repo:acme/atlas"] .ini-ask >> nth=0');
+    await emit(evidenceBoard([c6, c7].filter((c) => c.id !== lead)));
+    await frames(page, 20);
+    expect(await box(page, 'tr[data-init="repo:acme/atlas"] .ini-ask >> nth=0')).toEqual(before);
+    await expect(asks.first()).toHaveAttribute("data-ask", lead!);
+    await page.mouse.move(0, 0);
+    await expect(asks).toHaveCount(1);
+    await expect(asks.first()).toHaveAttribute("data-ask", next!);
+  });
+
+  test("holds while focus is in the pane's title bar", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const go = '[data-inv="silent:repo:acme/atlas"] .ini-inv-go';
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await page.mouse.move(0, 0);
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).focus();
+    await frames(page);
+    const before = await box(page, go);
+    await emit(healed(first));
+    await expect(ini.locator(".ini-gone")).toHaveCount(1);
+    await frames(page, 70);
+    expect(await box(page, go)).toEqual(before);
+  });
+
+  test("holds while the pointer rests on the pane's title bar", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const go = '[data-inv="silent:repo:acme/atlas"] .ini-inv-go';
+    await expect(ini.locator(".ini-inv-row")).toHaveCount(3);
+    await ini.locator(".pane-title").hover();
+    await frames(page);
+    const before = await box(page, go);
+    await emit(healed(first));
+    await expect(ini.locator(".ini-gone")).toHaveCount(1);
+    await frames(page, 70);
+    expect(await box(page, go)).toEqual(before);
+  });
+
+  test("puts focus back on a focused initiative that leaves and returns", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.mouse.move(0, 0);
+    const go = ini.getByRole("button", { name: "Inspect acme/themes", exact: true });
+    await go.focus();
+    const rest = (first.tree as Tree).filter((t) => !t.thread.startsWith("th-themes-"));
+    await emit({ ...first, rev: 2, tree: rest });
+    await expect(ini.locator("tr.ini-gone")).toBeFocused();
+    await emit({ ...first, rev: 3 });
+    await expect(go).toBeFocused();
+    await expect(ini.locator("tr.ini-gone")).toHaveCount(0);
+  });
+
+  test("holds while the inspector a row click opened has focus", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await ini.locator('tr[data-init="repo:acme/atlas"] .ini-name').click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.mouse.move(0, 0);
+    await frames(page);
+    const sel = 'tr[data-init="repo:acme/atlas"] .ini-go';
+    const before = await box(page, sel);
+    const rest = (first.tree as Tree).filter((t) => !t.thread.startsWith("th-themes-"));
+    await emit({ ...first, rev: 2, tree: rest });
+    await expect(ini.locator("tr.ini-gone")).toHaveCount(1);
+    await frames(page, 70);
+    expect(await box(page, sel)).toEqual(before);
+  });
+
+  test("keeps a focused Show N new in a title bar that fills, then moves it under the rows once focus leaves it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard([]);
+    const themes = (first.tree as Tree).filter((t) => t.thread === "th-themes-120").map((t) => ({ ...t, workers: [] }));
+    const base = { ...first, tree: themes };
+    const emit = await liveStream(page, base);
+    await serveBoard(page, base);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    const max = ini.getByRole("button", { name: "Maximize Initiatives" });
+    await max.focus();
+    await slot(page, "initiatives", 295);
+    await emit({ ...base, rev: 2, tree: [...themes, ledger] });
+    const news = page.getByRole("button", { name: "Show 1 new in Initiatives" });
+    await expect(ini.locator(".pane-slot > .ini-new")).toHaveCount(1);
+    await news.focus();
+    await emit({ ...base, rev: 3, cards: [BLOCKER], tree: [...themes, ledger] });
+    await expect(ini.locator(".pane-signal-word")).toBeVisible();
+    await frames(page, 10);
+    await expect(news).toBeFocused();
+    await expect(ini.locator(".pane-slot > .ini-new")).toHaveCount(1);
+    await max.focus();
+    await expect(ini.locator(".ini-pane > .ini-new")).toHaveCount(1);
+  });
+
+  test("Show N new lands held rows at once and focuses the first", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const first = evidenceBoard();
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const ini = pane(page, "initiatives");
+    await ini.getByRole("button", { name: "Maximize Initiatives" }).click();
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await ini.locator('tr[data-init="repo:acme/atlas"] .ini-go').hover();
+    await emit({ ...first, rev: 2, tree: [...(first.tree as Tree), ledger] });
+    const news = page.getByRole("button", { name: "Show 1 new in Initiatives" });
+    await expect(news).toBeVisible();
+    await news.click();
+    await expect(ini.getByRole("button", { name: "Inspect acme/ledger", exact: true })).toBeFocused();
   });
 });
