@@ -340,6 +340,31 @@ async fn an_up_to_date_update_still_repairs_the_skills() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn update_migrates_codex_even_when_the_binary_is_current() {
+    for managed in [false, true] {
+        let env = serve_release(&reports(NEW), None, false, ".local/bin").await;
+        tokio::task::spawn_blocking(move || {
+            let cfg = env.dir.path().join(".codex/config.toml");
+            std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            if managed {
+                install_skills(&env);
+            }
+            std::fs::write(&cfg, "[mcp_servers.inspan]\nurl = 'http://127.0.0.1:47731/mcp'\n").unwrap();
+            let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+            let out = env.inspan(&["update", "--no-restart", "--port", "9", "--version", &current]);
+            assert!(out.status.success(), "{}", text(&out));
+            let doc = std::fs::read_to_string(cfg).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+            let entry = &doc["mcp_servers"]["inspan"];
+            assert_eq!(entry["command"].as_str(), env.bin.to_str(), "{}", text(&out));
+            assert_eq!(entry["args"][0].as_str(), Some("stdio"));
+            assert!(entry.get("url").is_none());
+        })
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_up_to_date_update_waits_for_a_running_update() {
     let env = setup(NEW, false).await;
     let current = format!("v{}", env!("CARGO_PKG_VERSION"));

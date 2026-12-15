@@ -2,7 +2,7 @@
 
 The `inspan` service runs the T3 workflow. Every thread reaches it through its
 two MCP tools, `mcp__inspan__search` and `mcp__inspan__execute`, or, when those
-tools are not listed (Codex, other non-Claude agents, or a session started
+tools are not listed (including Codex on older T3 builds or a session started
 before inspan connected), by piping the same async arrow function to
 `inspan exec -` (`~/.local/bin/inspan` when `inspan` is not on `PATH`). The
 protocol state, message bodies, notes, slots, the waiting list and your own
@@ -272,7 +272,9 @@ text-generation model, while Antigravity agent threads continue to work.
 3. **Verify.** `curl -s http://127.0.0.1:47731/healthz` must show
    `"connected": true` under `t3` (Windows:
    `(Invoke-RestMethod http://127.0.0.1:47731/healthz).t3.connected` must be
-   `True`). Run `claude mcp get inspan` from the project directory where the
+   `True`). For Codex, check `codex mcp get inspan` shows stdio. On older T3
+   builds without per-thread MCP identity use `inspan exec -`. For Claude
+   Code, run `claude mcp get inspan` from the project directory where the
    next thread will run, because project-scope MCP entries override
    user-scope ones: it must show an HTTP entry for
    `http://127.0.0.1:47731/mcp` with the `X-T3-Thread` and
@@ -280,6 +282,5 @@ text-generation model, while Antigravity agent threads continue to work.
    `claude mcp add` command instead, run it first. When an older `inspan` or `t3cm`
    entry points elsewhere, ask the user before replacing it.
 4. **Tell the user** Claude Code loads MCP tools at session start, so new
-   Claude sessions use `mcp__inspan__execute` directly, and this session (and
-   non-Claude agents such as Codex) reaches the same service through
+   Claude sessions use `mcp__inspan__execute` directly, and sessions without that tool use
    `inspan exec -`. The board is at http://127.0.0.1:47731/.

@@ -394,8 +394,8 @@ pub fn steps_status(env: &Env, bundle: &Bundle) -> Result<Value> {
     let antigravity_missing = steps::antigravity_targets(env)
         .iter()
         .any(|t| matches!(t.status, AntigravityState::Missing | AntigravityState::Stale));
-    let codex_missing =
-        crate::codex_mcp::inspect(&env.codex).is_some_and(|t| t.status == crate::codex_mcp::CodexState::Stale);
+    let codex_missing = crate::codex_mcp::inspect(&env.codex, &env.bin)
+        .is_some_and(|t| t.status == crate::codex_mcp::CodexState::Stale);
     let mut missing = Vec::new();
     for s in &catalog {
         if s.kind == Kind::Interview && !recorded.contains(&s.id) {

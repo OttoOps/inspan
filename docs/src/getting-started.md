@@ -8,7 +8,7 @@
 - A running T3 Code server and its `t3` CLI.
 - `curl` and `tar` for `deploy/install.sh`; Windows PowerShell 5.1 or newer for
   `deploy/install.ps1`.
-- Claude Code or T3 Code Antigravity profiles, if you want the installer to
+- Claude Code, Codex or T3 Code Antigravity profiles, if you want the installer to
   register the MCP server for you.
 - `gh`, signed in, if you want the installer to check build provenance.
 - Rust 1.95 or newer and Node 24, only to build from source. `oxc` is pinned
@@ -21,8 +21,8 @@ The installers fetch the latest release from
 [Releases](https://github.com/OttoOps/inspan/releases), check the archive
 against the release's `SHA256SUMS`, and, when `gh` is signed in, check its
 build provenance with `gh attestation verify`. Then they install the binary and
-a per-user service, start it, and register the MCP server with Claude Code and
-any T3 Antigravity profiles.
+a per-user service, start it, and register the MCP server with Claude Code,
+Codex and any T3 Antigravity profiles.
 Last, they ask `Use the Inspan workflow? [Y/n]`, and on yes run
 `inspan skills install`, described [below](#install-the-skills-with-inspan).
 Nothing needs administrator rights. Release builds came in with
@@ -158,6 +158,24 @@ from (empty means `~/.claude`), so [slots](#slots) resolve to the skills that
 session has installed and enabled. `inspan skills update` re-registers an
 existing entry that lacks it (setup step `mcp:config-dir-header`); new sessions
 send it.
+
+### Codex
+
+The installer and `inspan update` register `inspan stdio` in the existing
+`$CODEX_HOME` directory (default `~/.codex`). They create `config.toml` if
+needed, including when you skip the workflow skills. If you installed Codex
+later, run `inspan mcp-update` and start a new thread. Check the entry with
+`codex mcp get inspan`.
+
+Inspan converts the default local HTTP entry and legacy `t3cm` registration.
+It preserves settings such as `enabled = false` and tool timeouts. Custom
+endpoints, wrappers and malformed files stay untouched. Uninstall removes
+the managed entry when it still points at the installed binary.
+
+T3 Code supplies `T3CODE_THREAD_ID` to each stdio server. The managed entry
+sets `INSPAN_REQUIRE_T3_THREAD=1`. If an older T3 build supplies the id only
+to shells, Inspan lists no MCP tools. The skills then pipe the same function
+to `inspan exec -` or `inspan search -`. Both routes use the same store.
 
 ### Antigravity
 
@@ -478,6 +496,7 @@ that is absent:
 - `retire:t3wf` cleans up retired `t3wf` timers, shims and
   `scripts/__pycache__`, leaving old registry data alone until `inspan doctor`
   says it is safe to delete.
+- `mcp:codex` registers `inspan stdio` in Codex’s `config.toml`.
 - `mcp:antigravity` adds the `inspan stdio` entry to each T3 Antigravity
   profile's `config/mcp_config.json`.
 When the user's [`workflow.json`](config.md#the-workflow-config) exists, Inspan

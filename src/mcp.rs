@@ -184,6 +184,17 @@ pub async fn handle(app: &Arc<App>, msg: Value, caller: Option<&str>) -> Option<
 }
 
 pub async fn handle_with(app: &Arc<App>, msg: Value, caller: Option<&str>, reported: &Reported) -> Option<Value> {
+    handle_connection(app, msg, caller, reported, false).await
+}
+
+pub(crate) async fn handle_connection(
+    app: &Arc<App>,
+    msg: Value,
+    caller: Option<&str>,
+    reported: &Reported,
+    shell_only: bool,
+) -> Option<Value> {
+    const FALLBACK: &str = "T3 did not supply a thread id. Pipe the async function to inspan exec - or inspan search - in this thread's shell.";
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
         return msg.get("id").map(|id| err(id.clone(), -32600, "invalid request: no method"));
     };
@@ -199,11 +210,13 @@ pub async fn handle_with(app: &Arc<App>, msg: Value, caller: Option<&str>, repor
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "inspan", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": instructions(&app.upstreams.descriptions())
+                    "instructions": if shell_only { FALLBACK.to_owned() } else { instructions(&app.upstreams.descriptions()) }
                 }),
             )
         }
         "ping" => ok(id, json!({})),
+        "tools/list" if shell_only => ok(id, json!({"tools": []})),
+        "tools/call" if shell_only => err(id, -32601, FALLBACK),
         "tools/list" => ok(id, json!({"tools": tools_with(&app.upstreams.descriptions())})),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
