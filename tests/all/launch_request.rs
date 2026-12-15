@@ -668,3 +668,120 @@ async fn a_resend_dispatches_and_moves_status_when_the_issue_node_still_matches(
     assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
     assert_eq!(h.github.issue_status("acme/widgets", 1).as_deref(), Some("In progress"));
 }
+
+#[tokio::test]
+async fn a_fork_inheriting_the_launch_prompt_is_not_bound_as_the_original_launch() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let launched = h.fake.launched()[0].clone();
+    let msg = launched["message"].as_str().unwrap().to_string();
+    let title = launched["title"].as_str().unwrap().to_string();
+
+    // Put a fork and a later-message bystander with the same title so they would sort before "launch:1" in BTreeMap.
+    let mut fork = inspan::fake::thread("a-fork", "running", T0);
+    fork["title"] = json!(title);
+    fork["projectId"] = json!("p-widgets");
+    h.fake.put(fork);
+    h.fake.set_items(
+        "a-fork",
+        vec![json!({
+            "position": 0,
+            "type": "user_message",
+            "visibility": "inherited",
+            "sourceThreadId": "launch:1",
+            "text": msg,
+        })],
+    );
+    let mut bystander = inspan::fake::thread("a-bystander", "running", T0);
+    bystander["title"] = json!(title);
+    bystander["projectId"] = json!("p-widgets");
+    h.fake.put(bystander);
+    h.fake.set_items(
+        "a-bystander",
+        vec![
+            json!({"position": 2, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "text": msg}),
+            json!({"position": 0, "type": "user_message", "visibility": "local", "sourceThreadId": "a-bystander", "text": "unrelated"}),
+        ],
+    );
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn an_early_joined_launch_reconciles_by_launch_id_without_listing_threads() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let joined = h.exec_as("launch:1", &join_call(&h)).await;
+    assert!(!joined.is_error, "{}", joined.text);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    let list_calls_before = h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count();
+    h.fake.fault(Rule::on("t3_thread_list").fail(Failure::down("list should not be needed")));
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.fake.calls().iter().filter(|c| *c == "t3_thread_list").count(), list_calls_before);
+}
+
+#[tokio::test]
+async fn a_large_project_resumes_its_moved_node_scan_across_passes() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    for i in 0..2_050 {
+        let mut th = inspan::fake::thread(&format!("old-{i:04}"), "idle", "2026-11-16T00:00:00Z");
+        th["title"] = json!(format!("Old thread {i}"));
+        th["projectId"] = json!("p-widgets");
+        h.fake.put(th);
+    }
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching), "first pass pauses at 20 pages");
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "second pass finishes page 21 and rolls back");
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert_eq!(error_cards(&h).len(), 1);
+    assert_eq!(sends(&h), 1);
+}
