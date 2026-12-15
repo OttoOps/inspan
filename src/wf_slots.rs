@@ -777,16 +777,25 @@ impl Wf {
         seen.insert(key, why);
     }
 
-    async fn bound_unready(
-        &self,
-        r: &Resolved,
-        only: Option<&Value>,
-    ) -> BTreeMap<(String, Vec<String>), Option<String>> {
-        let mut seen = BTreeMap::new();
-        for (pool, needs) in r.role_pool_needs(only).into_iter().filter(|(p, _)| self.config().pools.contains_key(p)) {
-            self.probe_needs(&pool, &needs, &mut seen).await;
+    async fn role_looks(&self, r: &Resolved, only: Option<&Value>) -> slots::RoleLooks {
+        let names = r.role_pools(only);
+        let base = self.pool_bases(&names).await;
+        let mut failures = BTreeMap::new();
+        for (pool, needs) in r.role_pool_needs(only) {
+            if matches!(base.get(&pool), Some(Some(Ok(()))))
+                && let Err(e) = self.could_pick_with(&pool, &[], &[], &needs).await
+            {
+                let why = format!("{e:#}");
+                let failure = if pools::refused(&e) {
+                    slots::RolePoolFailure::Unmet(why)
+                } else {
+                    slots::RolePoolFailure::Unavailable(why)
+                };
+                failures.insert((pool, needs), failure);
+            }
         }
-        seen
+        let pools = names.into_iter().map(|name| (name.clone(), launch_look(&base, &name))).collect();
+        slots::RoleLooks { pools, failures }
     }
 
     async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
@@ -838,9 +847,8 @@ impl Wf {
                     .await?;
                 let caps = self.caps_for_specs(&r.role_specs(None)).await;
                 let tagger = Tagger::new(&self.config());
-                let base = self.pool_bases(&r.role_pools(None)).await;
-                let unready = self.bound_unready(&r, None).await;
-                let mut v = r.all_listing(&caps, active.as_ref(), Some(&role_looks(&base, &unready)), &tagger);
+                let look = self.role_looks(&r, None).await;
+                let mut v = r.all_listing(&caps, active.as_ref(), Some(&look), &tagger);
                 let unchosen = v["models"].clone();
                 self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
                 let entries = self.role_needs(&ctx.caller(), &v, &unchosen, &caps).await;
@@ -954,9 +962,8 @@ impl Wf {
                 if let Some(role) = &role {
                     let needs = capabilities::needs_of(role);
                     let tagger = Tagger::new(&self.config());
-                    let base = self.pool_bases(&view.role_pools(Some(role))).await;
-                    let unready = self.bound_unready(&view, Some(role)).await;
-                    out = view.role_entry(role, &out, &caps, Some(&role_looks(&base, &unready)), &tagger);
+                    let look = self.role_looks(&view, Some(role)).await;
+                    out = view.role_entry(role, &out, &caps, Some(&look), &tagger);
                     if !slots::through_side(&out) {
                         out["modelSelection"] = if out["problem"].is_string() {
                             Value::Null
@@ -964,15 +971,14 @@ impl Wf {
                             model_selection(&out, ctx.instance.as_deref(), &caps)
                         };
                         capabilities::needs_selection(&mut out, &needs);
-                    }
-                    let sel = out["modelSelection"].clone();
-                    let (families, drivers) = slots::avoid_hints(&sel);
-                    if !needs.is_empty()
-                        && let Some(pool) = sel["pool"].as_str()
-                        && let Err(e) = self.could_pick_with(pool, &drivers, &families, &needs).await
+                    } else if !needs.is_empty()
+                        && let Some(pool) = out["modelSelection"]["pool"].as_str()
                     {
-                        out["modelSelection"] = Value::Null;
-                        out["problem"] = json!(format!("{e:#}"));
+                        let (families, drivers) = slots::avoid_hints(&out["modelSelection"]);
+                        if let Err(e) = self.could_pick_with(pool, &drivers, &families, &needs).await {
+                            out["modelSelection"] = Value::Null;
+                            out["problem"] = json!(format!("{e:#}"));
+                        }
                     }
                     warnings.extend(r.role_warnings.iter().cloned());
                 }
@@ -1219,18 +1225,6 @@ pub(crate) const LAUNCH_ROLES: &[&str] = &["ticket", "worker"];
 pub(crate) const REVIEW_LAUNCH_ROLES: &[&str] = &["worker"];
 
 use slots::require_caps;
-
-fn role_looks<'a>(
-    base: &'a PoolBases,
-    unready: &'a BTreeMap<(String, Vec<String>), Option<String>>,
-) -> slots::RoleLooks<'a> {
-    slots::RoleLooks {
-        pool: Box::new(|pool: &str, _: &Caller| launch_look(base, pool)),
-        unready: Box::new(|pool: &str, needs: &[String]| {
-            unready.get(&(pool.to_string(), needs.to_vec())).cloned().flatten()
-        }),
-    }
-}
 
 fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
     match base.get(pool) {

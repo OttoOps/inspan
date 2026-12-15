@@ -1551,14 +1551,14 @@ pub fn profile_needs(eff: &mut Value, tagger: &capabilities::Tagger) {
     }
 }
 
-pub type PoolLooker<'a> = &'a dyn Fn(&str, &Caller) -> PoolLook;
+pub struct RoleLooks {
+    pub pools: BTreeMap<String, PoolLook>,
+    pub failures: BTreeMap<(String, Vec<String>), RolePoolFailure>,
+}
 
-pub type PoolLookFn<'a> = Box<dyn Fn(&str, &Caller) -> PoolLook + 'a>;
-pub type UnreadyLook<'a> = Box<dyn Fn(&str, &[String]) -> Option<String> + 'a>;
-
-pub struct RoleLooks<'a> {
-    pub pool: PoolLookFn<'a>,
-    pub unready: UnreadyLook<'a>,
+pub enum RolePoolFailure {
+    Unmet(String),
+    Unavailable(String),
 }
 
 fn bound_view(
@@ -1574,20 +1574,28 @@ fn bound_view(
     let mut out = model_entry(&slot, caps);
     let needs = capabilities::needs_of(role);
     capabilities::mark_needs(&mut out, side, &needs, tagger);
-    if let (Some(look), Some((_, key))) = (look, role_needs_key(role)) {
-        capabilities::mark_unready(&mut out, &key, &|pool| (look.unready)(pool, &key));
-    }
-    let unchecked = |_: &str, _: &Caller| PoolLook::Unchecked;
+    let key = role_needs_key(role).map(|(_, needs)| needs).unwrap_or_default();
+    let failure = |pool: &str| look?.failures.get(&(pool.to_string(), key.clone()));
+    capabilities::mark_unready(&mut out, &key, &|pool| match failure(pool) {
+        Some(RolePoolFailure::Unmet(why)) => Some(why.clone()),
+        _ => None,
+    });
+    let pool_look = |pool: &str| match (look, failure(pool)) {
+        (None, _) if tagger.missing_pool(pool) => PoolLook::Missing,
+        (None, _) => PoolLook::Unchecked,
+        (_, Some(RolePoolFailure::Unavailable(why))) => PoolLook::Unrunnable(why.clone()),
+        (Some(look), _) => look.pools.get(pool).cloned().unwrap_or(PoolLook::Missing),
+    };
     if out["chain"].is_array() {
         if look.is_some() {
             require_caps(&mut out, caps);
         }
-        choose_reviewer(&mut out, &Caller::default(), caps, look.map_or(&unchecked as PoolLooker, |l| l.pool.as_ref()));
-    } else if let Some(look) = look
+        choose_reviewer(&mut out, &Caller::default(), caps, &|pool, _| pool_look(pool));
+    } else if look.is_some()
         && out["problem"].is_null()
         && let Some(pool) = out["spec"]["pool"].as_str()
     {
-        match (look.pool)(pool, &Caller::default()) {
+        match pool_look(pool) {
             PoolLook::Missing => out["problem"] = json!(format!("pool {pool} is not in inspan's config")),
             PoolLook::Unrunnable(why) => out["problem"] = json!(why),
             PoolLook::Ready { .. } | PoolLook::Unchecked => {}
@@ -4088,6 +4096,7 @@ pub struct Side {
     pub unready: Option<String>,
 }
 
+#[derive(Clone)]
 pub enum PoolLook {
     Unchecked,
     Missing,
