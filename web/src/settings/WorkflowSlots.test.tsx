@@ -43,12 +43,16 @@ function deferred<T>() {
 
 function Toggle({ start }: { start: boolean }) {
   const [on, setOn] = useState(start);
+  const [opened, setOpened] = useState(0);
   return (
     <>
       <button type="button" onClick={() => setOn((v) => !v)}>
         Toggle workflow
       </button>
-      <WorkflowSlots active={on} />
+      <button type="button" onClick={() => setOpened((n) => n + 1)}>
+        Reopen workflow
+      </button>
+      <WorkflowSlots active={on} opened={opened} />
     </>
   );
 }
@@ -820,7 +824,10 @@ describe("WorkflowSlots", () => {
 
     it("overrides a built-in tier with a model and resets it", async () => {
       const put = vi.fn(async () => tierView(TIERS, { modelsRev: 2 }));
-      const clear = vi.fn(async () => tierView(TIERS, { modelsRev: 3 }));
+      const resetTiers = TIERS.map((t) =>
+        typeof t === "object" && t && !Array.isArray(t) && t.name === "mid" ? { ...t, set: false, value: null, source: "built-in tier", target: "claude-sonnet-5-5", line: "claude-sonnet-5-5" } : t,
+      );
+      const clear = vi.fn(async () => tierView(resetTiers, { modelsRev: 3 }));
       const { user } = await setup({ workflow: vi.fn(async () => tierView()), models: vi.fn(async () => MODELS), putWorkflowTier: put, clearWorkflowTier: clear });
       const sec = section("Tiers");
       await user.click(within(sec).getByRole("button", { name: "Override tier senior" }));
@@ -898,6 +905,59 @@ describe("WorkflowSlots", () => {
 
       await user.click(within(sec).getByRole("button", { name: "Clear tier deep" }));
       expect(await within(sec).findByText(/still used by acme\/widgets role design/)).toHaveAttribute("data-tone", "bad");
+    });
+
+    it("does not let a late save erase a newer draft opened after Settings reopens", async () => {
+      const firstSave = deferred<JsonValue>();
+      const put = vi.fn().mockReturnValueOnce(firstSave.promise).mockResolvedValueOnce(tierView(TIERS, { modelsRev: 2 }));
+      const { user } = await setup({ workflow: vi.fn(async () => tierView()), models: vi.fn(async () => MODELS), putWorkflowTier: put });
+      const sec = section("Tiers");
+      await user.click(within(sec).getByRole("button", { name: "Override tier senior" }));
+      await user.click(within(sec).getByRole("button", { name: "Save tier" }));
+      await user.click(screen.getByRole("button", { name: "Reopen workflow" }));
+      await user.click(within(sec).getByRole("button", { name: "Add tier" }));
+      const addEd = within(sec).getByRole("group", { name: "Add a custom tier" });
+      await user.type(within(addEd).getByRole("textbox", { name: "Tier name" }), "nightly");
+
+      await act(async () => firstSave.resolve(tierView(TIERS, { modelsRev: 2 })));
+      const stillOpen = within(sec).getByRole("group", { name: "Add a custom tier" });
+      expect(within(stillOpen).getByRole("textbox", { name: "Tier name" })).toHaveValue("nightly");
+    });
+
+    it("reports a remaining case-duplicate override when resetting a built-in tier", async () => {
+      const dupTiers: JsonValue[] = [
+        {
+          name: "senior",
+          builtin: true,
+          set: true,
+          editable: true,
+          value: { pool: "opus" },
+          default: { model: "claude-opus-5-5", effort: "high" },
+          defaultLine: "claude-opus-5-5 effort high",
+          source: "user tier",
+          target: "pool opus",
+          line: "pool opus",
+          problems: [],
+        },
+        {
+          name: "Senior",
+          builtin: true,
+          set: true,
+          editable: true,
+          value: { provider: "codex-a", model: "gpt-6.2-sol" },
+          default: { model: "claude-opus-5-5", effort: "high" },
+          defaultLine: "claude-opus-5-5 effort high",
+          source: "user tier",
+          target: "gpt-6.2-sol on codex-a",
+          line: "gpt-6.2-sol on codex-a",
+          problems: [],
+        },
+      ];
+      const clear = vi.fn(async () => tierView([dupTiers[1]!], { modelsRev: 2 }));
+      const { user } = await setup({ workflow: vi.fn(async () => tierView(dupTiers)), models: vi.fn(async () => MODELS), clearWorkflowTier: clear });
+      const sec = section("Tiers");
+      await user.click(within(sec).getByRole("button", { name: "Reset tier senior" }));
+      expect(await within(sec).findByText("Removed tier senior; Senior still overrides this tier.")).toBeInTheDocument();
     });
   });
 
@@ -1137,6 +1197,142 @@ describe("WorkflowSlots", () => {
       expect(await within(ed).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
       await user.click(within(ed).getByRole("button", { name: "Save role binding" }));
       expect(put).toHaveBeenLastCalledWith("acme/widgets", "security", { mode: "pool", pool: "opus" }, 3, "s1");
+    });
+
+    it("offers Clear on a declared role with an explicit null binding and anchors one editor per checkout", async () => {
+      const multiRoles: JsonValue[] = [
+        {
+          projectId: "p-a",
+          title: "Widgets A",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "design",
+              description: "Checkout A architect",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: null,
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "claude-opus-5-5 effort high",
+              line: "",
+              info: [],
+              problems: ['workflow.json.repos["acme/widgets"].roles.design: must be an object or list'],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+        {
+          projectId: "p-b",
+          title: "Widgets B",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "design",
+              description: "Checkout B architect",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: null,
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "claude-opus-5-5 effort high",
+              line: "",
+              info: [],
+              problems: ['workflow.json.repos["acme/widgets"].roles.design: must be an object or list'],
+              warnings: [],
+            },
+            {
+              role: "audit",
+              description: "Checkout B auditor",
+              side: "reviewer",
+              needs: [],
+              tier: null,
+              seats: 1,
+              minFamilies: 1,
+              set: false,
+              binding: null,
+              source: "default",
+              via: "models.reviewer",
+              target: "unset",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+      ];
+      let puts = 0;
+      const put = vi.fn(async () => {
+        puts += 1;
+        if (puts === 1) throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+        return roleView(multiRoles, { modelsRev: 4 });
+      });
+      const clear = vi.fn(async () => roleView(multiRoles, { modelsRev: 2 }));
+      let reads = 0;
+      const read = vi.fn(async () => roleView(multiRoles, { modelsRev: (reads += 1) > 1 ? 3 : 1 }));
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: put, clearRepoRole: clear });
+      const sec = section("Roles");
+
+      // Explicit null binding renders Edit + Clear + Saved binding: null.
+      const groupA = within(sec).getByRole("group", { name: "Widgets A acme/widgets" });
+      const groupB = within(sec).getByRole("group", { name: "Widgets B acme/widgets" });
+      expect(groupA).toHaveTextContent("Saved binding: null");
+      expect(within(groupA).getByRole("button", { name: "Clear role design for acme/widgets" })).toBeInTheDocument();
+
+      // Clicking Edit in checkout B mounts only ONE editor (inside checkout B, not A).
+      await user.click(within(groupB).getByRole("button", { name: "Edit role design for acme/widgets" }));
+      expect(within(sec).getAllByRole("group", { name: "Edit role design for acme/widgets" })).toHaveLength(1);
+      expect(within(groupA).queryByRole("group", { name: "Edit role design for acme/widgets" })).toBeNull();
+      expect(within(groupB).getByRole("group", { name: "Edit role design for acme/widgets" })).toBeInTheDocument();
+
+      // Clear deletes the explicit null leaf.
+      await user.click(within(groupA).getByRole("button", { name: "Clear role design for acme/widgets" }));
+      expect(clear).toHaveBeenCalledWith("acme/widgets", "design", 1, "s1");
+
+      // Role declared only in checkout B survives a 409 conflict reload and retries at the reloaded rev.
+      await user.click(within(groupB).getByRole("button", { name: "Bind role audit for acme/widgets" }));
+      const auditEd = within(groupB).getByRole("group", { name: "Edit role audit for acme/widgets" });
+      await user.click(within(auditEd).getByRole("button", { name: "Save role binding" }));
+      expect(await within(auditEd).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
+      await user.click(within(auditEd).getByRole("button", { name: "Save role binding" }));
+      expect(put).toHaveBeenLastCalledWith("acme/widgets", "audit", { mode: "model", provider: "codex-a", model: "gpt-6.2-sol" }, 3, "s1");
+    });
+
+    it("keeps a role draft open when a 409 reload returns projectsError", async () => {
+      const put = vi.fn(async () => {
+        throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+      });
+      let reads = 0;
+      const read = vi.fn(async () =>
+        (reads += 1) > 1 ? roleView([], { modelsRev: 3, projectsError: "T3 offline" }) : roleView(ROLES, { modelsRev: 1 }),
+      );
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: put });
+      const sec = section("Roles");
+      await user.click(within(sec).getByRole("button", { name: "Edit role security for acme/widgets" }));
+      const ed = within(sec).getByRole("group", { name: "Edit role security for acme/widgets" });
+      await user.click(within(ed).getByRole("button", { name: "Save role binding" }));
+      const recovered = await within(sec).findByRole("group", { name: "Edit role security for acme/widgets" });
+      expect(recovered).toHaveTextContent(/T3 projects could not load/);
+      expect(within(recovered).getByRole("button", { name: "Save role binding" })).toBeDisabled();
     });
   });
 });

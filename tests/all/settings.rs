@@ -1782,3 +1782,89 @@ async fn roles_view_normalizes_tilde_root_and_keeps_case_duplicate_repos_for_rep
     assert_eq!(repaired["roles"][0]["key"], "acme/widgets", "{repaired}");
     assert_eq!(repaired["roles"][0]["roles"][0]["source"], "role binding", "{repaired}");
 }
+
+#[tokio::test]
+async fn null_role_binding_reports_set_and_provider_kind_saves_in_tiers_and_roles() {
+    let b = roles_board().await;
+    let widgets = b.h.dir.path().join("widgets");
+    if !init_git_origin(&widgets, "https://github.com/acme/widgets.git") {
+        return;
+    }
+    std::fs::write(
+        widgets.join(".inspan.json"),
+        json!({
+            "version": 1,
+            "roles": {
+                "design": {"description": "Architect", "side": "worker", "tier": "senior"},
+                "qa": {"description": "QA", "side": "worker", "tier": "fast"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    b.h.fake.set_projects(vec![json!({
+        "id": "p-widgets",
+        "title": "Widgets",
+        "workspaceRoot": widgets.to_string_lossy()
+    })]);
+    write_workflow_json(&b, &json!({"version": 1, "repos": {"acme/widgets": {"roles": {"design": null}}}}));
+
+    let view = b.get("/api/settings/workflow").await;
+    let rows = view["roles"][0]["roles"].as_array().unwrap();
+    let design = rows.iter().find(|r| r["role"] == "design").unwrap();
+    let qa = rows.iter().find(|r| r["role"] == "qa").unwrap();
+    assert_eq!(design["set"], true, "{design}");
+    assert_eq!(design["binding"], Value::Null, "{design}");
+    assert!(!design["problems"].as_array().unwrap().is_empty(), "{design}");
+    assert_eq!(qa["set"], false, "{qa}");
+
+    let mut rev = view["modelsRev"].as_u64().unwrap();
+    let (code, cleared) = send_wf(
+        &b,
+        "DELETE",
+        "/api/settings/workflow/repos/roles",
+        &json!({"repo": "acme/widgets", "role": "design", "rev": rev}),
+    )
+    .await;
+    assert_eq!(code, 200, "{cleared}");
+    rev = cleared["modelsRev"].as_u64().unwrap();
+    let design_after = cleared["roles"][0]["roles"].as_array().unwrap().iter().find(|r| r["role"] == "design").unwrap();
+    assert_eq!(design_after["set"], false, "{design_after}");
+
+    // Provider-kind selector ("codex" when instance id is "codex-b") saves cleanly in tiers and repo roles.
+    let (code, tier_saved) = send_wf(
+        &b,
+        "PUT",
+        "/api/settings/workflow/tiers",
+        &json!({
+            "tier": "custom",
+            "value": [{"mode": "model", "provider": "codex", "model": "gpt-6.2-sol"}, {"mode": "pool", "pool": "opus"}],
+            "rev": rev
+        }),
+    )
+    .await;
+    assert_eq!(code, 200, "{tier_saved}");
+    rev = tier_saved["modelsRev"].as_u64().unwrap();
+    assert_eq!(
+        read_workflow_json(&b)["tiers"]["custom"],
+        json!([{"provider": "codex", "model": "gpt-6.2-sol"}, {"pool": "opus"}])
+    );
+
+    let (code, role_saved) = send_wf(
+        &b,
+        "PUT",
+        "/api/settings/workflow/repos/roles",
+        &json!({
+            "repo": "acme/widgets",
+            "role": "design",
+            "value": {"mode": "model", "provider": "claudeAgent", "model": "claude-opus-5-5"},
+            "rev": rev
+        }),
+    )
+    .await;
+    assert_eq!(code, 200, "{role_saved}");
+    assert_eq!(
+        read_workflow_json(&b)["repos"]["acme/widgets"]["roles"]["design"],
+        json!({"provider": "claudeAgent", "model": "claude-opus-5-5"})
+    );
+}

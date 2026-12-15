@@ -7112,6 +7112,14 @@ impl Wf {
     }
 
     async fn validate_model_setting(&self, body: ModelSettingBody) -> Result<ValidatedModelSetting> {
+        self.validate_model_setting_with(body, true).await
+    }
+
+    async fn validate_model_setting_with(
+        &self,
+        body: ModelSettingBody,
+        exact_instance: bool,
+    ) -> Result<ValidatedModelSetting> {
         let mode = body.mode.trim();
         let provider = nonempty(body.provider);
         let model = nonempty(body.model);
@@ -7128,7 +7136,7 @@ impl Wf {
                     Some(provider.clone()),
                     model.clone(),
                     effort.clone(),
-                    true,
+                    exact_instance,
                     None,
                     "user".into(),
                 )
@@ -7823,13 +7831,14 @@ impl Wf {
         if bodies.is_empty() {
             bail!("list at least one reviewer model or pool, or clear models.reviewer");
         }
-        self.model_list_value("reviewer", false, bodies).await
+        self.model_list_value("reviewer", false, true, bodies).await
     }
 
     pub(crate) async fn model_list_value(
         &self,
         label: &str,
         single: bool,
+        exact_instance: bool,
         bodies: Vec<ModelSettingBody>,
     ) -> Result<Value> {
         if bodies.is_empty() {
@@ -7840,7 +7849,7 @@ impl Wf {
             for (i, body) in bodies.into_iter().enumerate() {
                 let spec = match (body.mode.trim(), nonempty(body.provider.clone())) {
                     ("model", None) => self.any_instance_spec(body).await,
-                    _ => self.validate_model_setting(body).await.map(ValidatedModelSetting::spec),
+                    _ => self.validate_model_setting_with(body, exact_instance).await.map(ValidatedModelSetting::spec),
                 };
                 specs.push(spec.map_err(|e| {
                     if single { anyhow!("{label}: {e:#}") } else { anyhow!("{label} {}: {e:#}", i + 1) }

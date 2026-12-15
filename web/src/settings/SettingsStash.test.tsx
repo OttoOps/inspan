@@ -276,5 +276,33 @@ describe("Settings drafts across a refused session", () => {
     await third.emit();
     await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
     expect(await within(within(dialog()).getByRole("region", { name: "Tiers" })).findByText(/not kept: it may hold a secret/)).toBeInTheDocument();
+
+    // A restored role draft whose row disappeared before sign-in stays visible for recovery with Save disabled.
+    sessionStorage.setItem(
+      "inspan:v2:settings:workflow-roles",
+      JSON.stringify({
+        ed: {
+          projectId: "p-gone",
+          isUnused: false,
+          repo: "acme/gone",
+          role: "design",
+          draft: { mode: "tier", single: { mode: "model", provider: "", model: "", effort: "", pool: "" }, tier: "senior", list: [] },
+          msg: null,
+          rowErr: {},
+          busy: false,
+          rev: 2,
+          session: "s1",
+          touched: true,
+        },
+      }),
+    );
+    cleanup();
+    const fourth = load({ workflow });
+    await fourth.emit();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    await user.click(within(dialog()).getByRole("tab", { name: "Workflow" }));
+    const detached = await within(within(dialog()).getByRole("region", { name: "Roles" })).findByRole("group", { name: "Edit role design for acme/gone" });
+    expect(detached).toHaveTextContent(/no longer listed in the current projects/);
+    expect(within(detached).getByRole("button", { name: "Save role binding" })).toBeDisabled();
   });
 });
