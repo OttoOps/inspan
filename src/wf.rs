@@ -1173,7 +1173,9 @@ impl Wf {
         let id = checked_identity("init", a.issue.as_deref(), a.parent_issue.as_deref(), a.part.as_deref())?;
         let profile = crate::slots::checked_profile("init", a.profile.as_deref())?;
         let guard = self.lock.lock().await;
-        let open = self.store.link_get(me)?.filter(|l| !l.closed);
+        let link = self.store.link_get(me)?;
+        let old_binding = link.as_ref().filter(|l| l.closed).map(|l| l.binding);
+        let open = link.filter(|l| !l.closed);
         if !a.root && open.is_none() && config.board_oversees(&a.role) {
             drop(guard);
             let thread = self.read_thread(me).await.ok();
@@ -1208,6 +1210,9 @@ impl Wf {
             );
         }
         self.store.node_set(me, &a.role, &self.now())?;
+        if let Some(binding) = old_binding {
+            self.store.meta_set(&format!("root_binding:{me}"), &binding.to_string())?;
+        }
         let mut out = json!({"thread": me, "role": a.role, "root": open.is_none(), "watcher": self.watcher_line()});
         if let Some(mut l) = open {
             self.store.pending_mark_linked(me)?;
@@ -1497,18 +1502,46 @@ impl Wf {
             None => None,
         };
         let closing = CLOSING.contains(&a.kind.as_str());
-        let mut resolved_close =
-            if closing && let Some(pre) = self.store.link_get(me)?.filter(|l| !l.closed && l.parent == BOARD) {
-                let refreshed = self.read_thread(me).await.is_ok();
-                Some(self.resolve_closing_board_issue(&pre, refreshed).await?)
+        let link = || {
+            self.store
+                .link_get(me)?
+                .ok_or_else(|| anyhow!("this thread has no parent link; it reports to the user directly"))
+        };
+        let (_g, dispatch, routing, mut ln, resolved_close) = if closing {
+            let mut pre = link()?;
+            let refreshed = if pre.closed {
+                false
             } else {
-                None
+                match self.read_thread(me).await {
+                    Ok(_) => true,
+                    Err(e) => {
+                        if !e.is_not_found() {
+                            self.forget_live(me);
+                        }
+                        false
+                    }
+                }
             };
-        let mut _g = self.lock.lock().await;
-        let mut ln = self
-            .store
-            .link_get(me)?
-            .ok_or_else(|| anyhow!("this thread has no parent link; it reports to the user directly"))?;
+            loop {
+                let resolved = if !pre.closed && pre.parent == BOARD {
+                    Some(self.resolve_closing_board_issue(&pre, refreshed).await?)
+                } else {
+                    None
+                };
+                let (guard, dispatch) = self.lock_recipient(&pre.parent).await?;
+                let routing = self.store.lock_routing().await?;
+                let current = link()?;
+                if current.binding != pre.binding {
+                    bail!("the ticket rejoined while it was closing; try again");
+                }
+                if current.parent == pre.parent || current.closed {
+                    break (guard, dispatch, routing, current, resolved);
+                }
+                pre = current;
+            }
+        } else {
+            (self.lock.lock().await, None, None, link()?, None)
+        };
         if ln.closed {
             if a.expect_pr.is_some() {
                 return Ok((
@@ -1529,22 +1562,6 @@ impl Wf {
         {
             p.stop_waiting();
         }
-        if closing && resolved_close.as_ref().map(|c| c.binding) != (ln.parent == BOARD).then_some(ln.binding) {
-            bail!("the ticket rejoined while it was closing; try again");
-        }
-        let refreshed = if closing && resolved_close.is_none() {
-            match self.read_thread(me).await {
-                Ok(_) => true,
-                Err(e) => {
-                    if !e.is_not_found() {
-                        self.forget_live(me);
-                    }
-                    false
-                }
-            }
-        } else {
-            false
-        };
         let now = self.now();
         if a.kind == "gate" {
             let name = gate_name(a.gate.as_deref().unwrap_or("user"));
@@ -1579,7 +1596,6 @@ impl Wf {
             ln.gate_pr = None;
         }
         if closing && ln.parent != BOARD {
-            let routing = self.store.lock_routing().await?;
             let escalation = ln.escalation.take().and_then(|e| e.handle);
             self.drop_relayed(&ln.child, &ln.parent, "the worker finished")?;
             let worker_issue = if ln.role == "ticket" && ln.identity.issue.is_none() {
@@ -1597,13 +1613,6 @@ impl Wf {
             })?;
             match result {
                 LinkClose::Moved => bail!("this thread's link moved while it closed; send it again"),
-                LinkClose::Board => {
-                    drop(routing);
-                    ln.parent = BOARD.into();
-                    drop(_g);
-                    resolved_close = Some(self.resolve_closing_board_issue(&ln, refreshed).await?);
-                    _g = self.lock.lock().await;
-                }
                 LinkClose::Queued { parent, handle, dropped } => {
                     self.flow_soon();
                     if dropped > 0 {
@@ -1613,6 +1622,7 @@ impl Wf {
                         self.sync_relay_gate(&parent)?;
                     }
                     drop(routing);
+                    drop(dispatch);
                     let mut out = self.deliver_queued(&parent, &handle).await?;
                     out["closed"] = json!(true);
                     return Ok((out, TicketClose::new(&ln, worker_issue)));
@@ -2165,9 +2175,23 @@ impl Wf {
         Ok(json!({"parent": parent, "children": children}))
     }
 
+    async fn lock_recipient(
+        &self,
+        to: &str,
+    ) -> Result<(tokio::sync::MutexGuard<'_, ()>, Option<crate::store::DispatchGuard>)> {
+        loop {
+            let dispatch = self.store.lock_dispatch(to).await?;
+            if let Ok(guard) = self.lock.try_lock() {
+                return Ok((guard, dispatch));
+            }
+            // A local flush may be waiting for this recipient while it holds the workflow lock.
+            drop(dispatch);
+            drop(self.lock.lock().await);
+        }
+    }
+
     async fn adopt(&self, me: &str, from: &str) -> Result<Value> {
-        let _g = self.lock.lock().await;
-        let dispatch = self.store.lock_dispatch(from).await?;
+        let (_g, dispatch) = self.lock_recipient(from).await?;
         let routing = self.store.lock_routing().await?;
         let children = self.store.children(from, true)?;
         let workers: Vec<String> = children.iter().map(|l| l.child.clone()).collect();
@@ -2301,13 +2325,17 @@ impl Wf {
         let pending = self.store.pending_retarget(from, me, unlinked)?;
         drop(routing);
         drop(dispatch);
-        if closing > 0 && from != me {
+        if !closing.is_empty() && from != me {
             if me == BOARD {
                 self.changed();
-            } else if !self.watcher_alive()
-                && let Some(error) = self.flush_outbox(Some(me), true).await?.errors.first()
-            {
-                bail!("adoption saved, but handoff delivery failed ({error}); retry wf.adopt");
+            } else if !self.watcher_alive() {
+                let flush = self.flush_outbox(Some(me), true).await?;
+                if let Some(handle) = flush.dropped.iter().flat_map(|(_, hs)| hs).find(|h| closing.contains(h)) {
+                    bail!("adoption saved, but the recipient's link is closed; handoff {handle} was dropped");
+                }
+                if let Some(error) = flush.errors.first() {
+                    bail!("adoption saved, but handoff delivery failed ({error}); retry wf.adopt");
+                }
             }
         }
         Ok(json!({"adopted": adopted, "pending": pending}))
@@ -2451,9 +2479,15 @@ impl Wf {
             if all_held(&mut items)? {
                 continue;
             }
-            if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.link_get(&to)?.is_some_and(|l| l.closed) {
+            if !self.sentinel(Sentinel::OutboxNoPurge)
+                && let Some(retired) = self.store.link_get(&to)?.filter(|l| l.closed)
+            {
                 let _dispatch = self.store.lock_dispatch(&to).await?;
-                let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.allow_closed);
+                let root = self.store.meta_get(&format!("root_binding:{to}"))? == Some(retired.binding.to_string());
+                let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| {
+                    i.allow_closed
+                        || (root && CLOSING.iter().any(|kind| i.text.starts_with(&format!("[inspan {kind} from="))))
+                });
                 if !drop.is_empty() {
                     let removed = self.store.outbox_ack(&to, &drop)?;
                     if !removed.is_empty() {

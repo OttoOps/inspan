@@ -308,7 +308,6 @@ pub(crate) struct AdoptionState<'a> {
 #[derive(Debug, PartialEq)]
 pub(crate) enum LinkClose {
     Moved,
-    Board,
     Queued { parent: String, handle: String, dropped: usize },
 }
 
@@ -1646,8 +1645,7 @@ impl Store {
         Ok((result, dropped))
     }
 
-    /// Commit the close, message and wake together. Board adoption rolls back so
-    /// the caller can use the board's ticket-close transaction instead.
+    /// Commit a thread close, message and wake together. Board closes use save_ticket_close.
     pub(crate) fn link_close(
         &self,
         ln: &Link,
@@ -1660,11 +1658,8 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let Some(saved) = Self::save_link(&tx, ln)? else { return Ok(LinkClose::Moved) };
-        if saved.binding != ln.binding {
+        if saved.binding != ln.binding || saved.parent == crate::board::BOARD {
             return Ok(LinkClose::Moved);
-        }
-        if saved.parent == crate::board::BOARD {
-            return Ok(LinkClose::Board);
         }
         let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
         Self::drop_escalation(&tx, &saved.parent, &ln.child, escalation)?;
@@ -2811,7 +2806,7 @@ impl Store {
         children: Vec<Link>,
         at: &str,
         state: AdoptionState<'_>,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         Self::adopt_cards_and_prs(&tx, &children, to, state)?;
@@ -2850,7 +2845,7 @@ impl Store {
             tx.execute("UPDATE outbox SET to_id = ?2 WHERE to_id = ?1", params![from, to])?;
         }
         self.commit(tx)?;
-        Ok(closing.len())
+        Ok(closing.into_iter().map(|(_, handle, _)| handle).collect())
     }
 
     pub fn pending_retarget(&self, from: &str, to: &str, unlinked: bool) -> Result<Vec<String>> {
@@ -5526,9 +5521,7 @@ mod tests {
         assert_eq!(store.outbox_all().unwrap()[0].to, "new");
     }
 
-    #[test]
-    fn a_save_after_the_row_moved_away_does_not_bring_it_back() {
-        let store = Store::open_memory().unwrap();
+    fn stored_worker(store: &Store) -> Link {
         let raw = serde_json::json!({"child": "mcp:old", "parent": "mcp:t", "label": "w", "role": "worker",
             "parentRole": null, "params": {"down": 45, "miss": 2, "stall": 240}, "link": null, "opened": "t",
             "lastUp": "t", "lastSeen": null, "lastNudge": null, "nudges": 0, "escalated": false, "reported": [],
@@ -5542,7 +5535,28 @@ mod tests {
                 )
             })
             .unwrap();
-        let mut ln = store.link_get("mcp:old").unwrap().unwrap();
+        store.link_get("mcp:old").unwrap().unwrap()
+    }
+
+    #[test]
+    fn link_close_queues_the_handoff_for_the_parent_in_the_merged_row() {
+        let store = Store::open_memory().unwrap();
+        let mut ln = stored_worker(&store);
+        let peer = store.link_get(&ln.child).unwrap().unwrap();
+        store.adopt_links("mcp:t", "heir", vec![peer], "t", Default::default()).unwrap();
+        ln.closed = true;
+        ln.closed_how = Some("handoff".into());
+        let result = store.link_close(&ln, true, None, "done", "t", |h| h.into()).unwrap();
+        let LinkClose::Queued { parent, handle, .. } = result else { panic!("{result:?}") };
+        assert_eq!(parent, "heir");
+        assert_eq!(store.msg_get(&handle).unwrap().unwrap().to, parent);
+        assert_eq!(store.outbox_all().unwrap()[0].to, parent);
+    }
+
+    #[test]
+    fn a_save_after_the_row_moved_away_does_not_bring_it_back() {
+        let store = Store::open_memory().unwrap();
+        let mut ln = stored_worker(&store);
         store.with(|c| c.execute("DELETE FROM links WHERE child = 'mcp:old'", [])).unwrap();
         ln.nudges = 1;
         store.link_save(&ln).unwrap();
