@@ -19,7 +19,7 @@ use crate::store::Store;
 use crate::t3::{BoxFut, T3Client};
 use crate::tailscale::{TailscaleCli, TailscaleRunner};
 use crate::theme::schema::ThemeFile;
-use crate::upstream::{T3_NAMESPACE, UpstreamManager, qualified, redact_json, split_qualified};
+use crate::upstream::{T3_NAMESPACE, UpstreamManager, qualified, split_qualified};
 use crate::wf::{LAST_PASS, Wf, join_target};
 use crate::{js, truncate};
 
@@ -316,7 +316,16 @@ impl App {
         Outside { remotes, github, gitlab, desktop, tailscale }: Outside,
     ) -> Arc<App> {
         let runs = Arc::new(Semaphore::new(config.max_concurrent_runs));
-        let wf = Wf::new(store.clone(), t3.clone(), clock.clone(), Arc::new(config), remotes, github, gitlab);
+        let wf = Wf::new(
+            store.clone(),
+            t3.clone(),
+            clock.clone(),
+            Arc::new(config),
+            remotes,
+            github,
+            gitlab,
+            upstreams.clone(),
+        );
         let cached: Vec<Value> =
             store.meta_get(TOOLS_CACHE).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let generation = upstreams.generation();
@@ -423,12 +432,11 @@ impl App {
     }
 
     pub fn redact(&self, text: String) -> String {
-        self.upstreams.redact(self.t3.redact(text))
+        self.wf.redact(text)
     }
 
     pub(crate) fn redact_value(&self, value: Value) -> Value {
-        let r = self.upstreams.redactor();
-        redact_json(value, &|s| r.apply(self.t3.redact(s)))
+        self.wf.redact_value(value)
     }
 
     fn limits(&self, timeout_ms: Option<u64>) -> Limits {
@@ -581,7 +589,7 @@ impl App {
                 match app.wf.check_asks(Some(seq)).await {
                     Ok(false) => break,
                     Ok(true) => {}
-                    Err(e) => tracing::warn!("ask q{seq} check failed: {}", app.t3.redact(e.to_string())),
+                    Err(e) => tracing::warn!("ask q{seq} check failed: {}", app.redact(e.to_string())),
                 }
                 if !app.wf.ask_poll_due(seq) {
                     break;
@@ -662,7 +670,7 @@ impl App {
                 match app.wf.check_theme_sessions(Some(&id)).await {
                     Ok(false) => break,
                     Ok(true) => {}
-                    Err(e) => tracing::warn!("theme session {id} check failed: {}", app.t3.redact(e.to_string())),
+                    Err(e) => tracing::warn!("theme session {id} check failed: {}", app.redact(e.to_string())),
                 }
             }
         });

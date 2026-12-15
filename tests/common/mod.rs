@@ -66,7 +66,24 @@ impl H {
         H::build_with_store(dir, tools, config, store, false)
     }
 
+    pub fn with_upstreams(config: Config, upstreams: Arc<inspan::upstream::UpstreamManager>) -> H {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        H::build_with_store_and_upstreams(dir, Vec::new(), config, store, false, Some(upstreams))
+    }
+
     fn build_with_store(dir: tempfile::TempDir, tools: Vec<Value>, config: Config, store: Store, in_memory: bool) -> H {
+        H::build_with_store_and_upstreams(dir, tools, config, store, in_memory, None)
+    }
+
+    fn build_with_store_and_upstreams(
+        dir: tempfile::TempDir,
+        tools: Vec<Value>,
+        config: Config,
+        store: Store,
+        in_memory: bool,
+        upstreams: Option<Arc<inspan::upstream::UpstreamManager>>,
+    ) -> H {
         inspan::clock::pin_local_zone(jiff::tz::TimeZone::get("America/Denver").unwrap());
         let fake = Arc::new(FakeT3::with_tools(tools));
         for id in [BOSS, TICKET, WORKER] {
@@ -81,17 +98,20 @@ impl H {
         let gitlab = Arc::new(FakeGitLab::default());
         let desktop = Arc::new(FakeDesktop::default());
         let tailscale = Arc::new(FakeTailscale::default());
-        let app = App::with_forges(
-            config.clone(),
-            store,
-            fake.clone(),
-            clock.clone(),
-            remotes.clone(),
-            github.clone(),
-            gitlab.clone(),
-            desktop.clone(),
-            tailscale.clone(),
-        );
+        let app = match upstreams {
+            Some(u) => App::build(config.clone(), store, fake.clone(), clock.clone(), remotes.clone(), u),
+            None => App::with_forges(
+                config.clone(),
+                store,
+                fake.clone(),
+                clock.clone(),
+                remotes.clone(),
+                github.clone(),
+                gitlab.clone(),
+                desktop.clone(),
+                tailscale.clone(),
+            ),
+        };
         app.wf.set_skills_home(Home::under(&dir.path().join("home")));
         app.wf.set_slot_folders(inspan::slots::Folders::under(&dir.path().join("home"), None));
         app.wf.set_config_path(dir.path().join("inspan-config.json"));

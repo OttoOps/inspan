@@ -712,7 +712,7 @@ impl Wf {
                     if let Some(t) = s.turns.iter_mut().find(|t| t.n == n && t.status.open()) {
                         t.status = status;
                         if let Some(text) = &reply {
-                            t.reply = Some(truncate_chars(&self.t3.redact(text.clone()), REPLY_CAP));
+                            t.reply = Some(truncate_chars(&self.redact(text.clone()), REPLY_CAP));
                             t.replied_at = Some(now.clone());
                         }
                     }

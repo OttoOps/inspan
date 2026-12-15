@@ -452,6 +452,7 @@ fn gate_name(s: &str) -> String {
 pub struct Wf {
     pub(crate) store: Arc<Store>,
     pub(crate) t3: Arc<dyn T3Client>,
+    pub(crate) upstreams: Arc<crate::upstream::UpstreamManager>,
     pub(crate) clock: Arc<dyn Clock>,
     pub(crate) config: tokio::sync::watch::Sender<Arc<Config>>,
     pub(crate) lock: tokio::sync::Mutex<()>,
@@ -536,6 +537,7 @@ struct Flush {
 }
 
 impl Wf {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         store: Arc<Store>,
         t3: Arc<dyn T3Client>,
@@ -544,6 +546,7 @@ impl Wf {
         remotes: Arc<dyn Remotes>,
         github: Arc<dyn GitHub>,
         gitlab: Arc<dyn crate::gitlab::GitLab>,
+        upstreams: Arc<crate::upstream::UpstreamManager>,
     ) -> Arc<Wf> {
         let reach = Arc::new(Reach::new());
         store.report_to(reach.clone());
@@ -569,6 +572,7 @@ impl Wf {
             me: me.clone(),
             store,
             t3,
+            upstreams,
             clock,
             config,
             lock: tokio::sync::Mutex::new(()),
@@ -641,6 +645,15 @@ impl Wf {
 
     pub fn reach(&self) -> &Reach {
         &self.reach
+    }
+
+    pub fn redact(&self, text: String) -> String {
+        self.upstreams.redact(self.t3.redact(text))
+    }
+
+    pub(crate) fn redact_value(&self, value: Value) -> Value {
+        let r = self.upstreams.redactor();
+        crate::upstream::redact_json(value, &|s| r.apply(self.t3.redact(s)))
     }
 
     #[cfg(feature = "test-sentinels")]

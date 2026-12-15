@@ -1513,3 +1513,176 @@ async fn a_follow_up_whose_send_receipt_was_lost_still_takes_its_reply_at_the_de
     let turn = &s.get("/api/state").await["themeSessions"][0]["turns"][1];
     assert_eq!((&turn["status"], &turn["reply"]), (&json!("answered"), &json!("Proposed a cooler one.")), "{turn}");
 }
+
+async fn server_with_upstream_secret(secret: &str) -> (Srv, tempfile::TempDir) {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+
+    let dir = tempfile::tempdir().unwrap();
+    let secret_path = dir.path().join("docs.token");
+    std::fs::write(&secret_path, format!("{secret}\n")).unwrap();
+    let config = Config::from_value(json!({
+        "upstreams": [{
+            "name": "docs",
+            "transport": "http",
+            "http": {
+                "url": "http://127.0.0.1:9/mcp",
+                "headers": {"Authorization": format!("Bearer ${{file:{}}}", secret_path.display())}
+            }
+        }]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    (start(H::with_upstreams(config, manager)).await, dir)
+}
+
+fn ask_by_id<'a>(asks: &'a Value, id: &str) -> &'a Value {
+    asks.as_array().unwrap().iter().find(|a| a["id"] == id).unwrap_or_else(|| panic!("no ask {id} in {asks}"))
+}
+
+#[tokio::test]
+async fn board_snapshot_and_events_redact_upstream_and_t3_credentials_across_agent_replies() {
+    const UP_CRED: &str = "up-cred-snapshot-98765";
+    const T3_CRED: &str = "vtok-snapshot-43210";
+
+    let (s, _secret_dir) = server_with_upstream_secret(UP_CRED).await;
+    let csrf = s.csrf();
+    s.h.app.upstreams.tools().await;
+    s.h.fake.set_voice(&s.base, &[T3_CRED]);
+
+    let mut events = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
+    let mut buf = Vec::new();
+    let initial = crate::board::next_state(&mut events, &mut buf).await;
+    assert_eq!(initial["asks"], json!([]));
+
+    // 1. Board Ask answer quoting both an upstream credential and a T3 token.
+    let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Status?"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{ask}");
+    let ask_id = ask["id"].as_str().unwrap().to_string();
+    let ask_thread = ask["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &ask_thread, &[("Status?", &format!("Used {UP_CRED} and {T3_CRED}."))]);
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+    let ev_ask = state_until(&mut events, &mut buf, |st| ask_by_id(&st["asks"], &ask_id)["status"] == "answered").await;
+    assert!(!ev_ask.to_string().contains(UP_CRED), "{ev_ask}");
+    assert!(!ev_ask.to_string().contains(T3_CRED), "{ev_ask}");
+    assert_eq!(ask_by_id(&ev_ask["asks"], &ask_id)["answer"], "Used [redacted] and [redacted].");
+
+    // 2. Theme session turn reply quoting both an upstream credential and a T3 token.
+    let (_, session) = start_session(&s, "warmer", Value::Null).await;
+    let sid = session["id"].as_str().unwrap().to_string();
+    let session_thread = session["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &session_thread, &[("brief", &format!("Proposed it with {UP_CRED} and {T3_CRED}."))]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+    let ev_session =
+        state_until(&mut events, &mut buf, |st| st["themeSessions"][0]["turns"][0]["status"] == "answered").await;
+    assert!(!ev_session.to_string().contains(UP_CRED), "{ev_session}");
+    assert!(!ev_session.to_string().contains(T3_CRED), "{ev_session}");
+    assert_eq!(ev_session["themeSessions"][0]["turns"][0]["reply"], "Proposed it with [redacted] and [redacted].");
+
+    // 3. Agent-written card/feed message via wf.send quoting the upstream credential.
+    crate::board::join_board(&s.h, TICKET, "widgets#41").await;
+    let sent =
+        s.h.wf(
+            TICKET,
+            "send",
+            json!({
+                "kind": "gate",
+                "gate": "review",
+                "body": format!("**ACTION NEEDED:** reply \"ok\" after checking {UP_CRED}")
+            }),
+        )
+        .await;
+    let handle = sent["handle"].as_str().unwrap().to_string();
+    let ev_card = state_until(&mut events, &mut buf, |st| !st["cards"].as_array().unwrap().is_empty()).await;
+    assert!(!ev_card.to_string().contains(UP_CRED), "{ev_card}");
+    assert!(ev_card["cards"][0]["text"].as_str().unwrap().contains("[redacted]"), "{ev_card}");
+
+    // Verify /api/state, /api/board/theme/sessions/{id}, and /api/msg/{handle} match.
+    let st = s.get("/api/state").await;
+    assert!(!st.to_string().contains(UP_CRED), "{st}");
+    assert!(!st.to_string().contains(T3_CRED), "{st}");
+    assert_eq!(ask_by_id(&st["asks"], &ask_id)["answer"], "Used [redacted] and [redacted].");
+    assert_eq!(st["themeSessions"][0]["turns"][0]["reply"], "Proposed it with [redacted] and [redacted].");
+    assert!(st["cards"][0]["text"].as_str().unwrap().contains("[redacted]"), "{st}");
+
+    let (_, full_session) = call(&s, Method::GET, &format!("/api/board/theme/sessions/{sid}"), None, None).await;
+    assert!(!full_session.to_string().contains(UP_CRED), "{full_session}");
+    assert!(!full_session.to_string().contains(T3_CRED), "{full_session}");
+
+    let msg = s.get(&format!("/api/msg/{handle}")).await;
+    assert!(!msg.to_string().contains(UP_CRED), "{msg}");
+    assert!(msg["body"].as_str().unwrap().contains("[redacted]"), "{msg}");
+}
+
+#[tokio::test]
+async fn board_snapshot_and_events_redact_credentials_learned_after_replies_are_stored() {
+    const LATE_CRED: &str = "late-upstream-cred-24680";
+
+    // Do NOT connect the upstream yet so the answers land raw in SQLite.
+    let (s, _secret_dir) = server_with_upstream_secret(LATE_CRED).await;
+    let csrf = s.csrf();
+
+    let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Late?"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{ask}");
+    let ask_id = ask["id"].as_str().unwrap().to_string();
+    let ask_thread = ask["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &ask_thread, &[("Late?", &format!("Answer saw {LATE_CRED}."))]);
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+
+    let (_, session) = start_session(&s, "cooler", Value::Null).await;
+    let session_thread = session["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &session_thread, &[("brief", &format!("Reply saw {LATE_CRED}."))]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+
+    // Now connect the upstream so its credential is learned after persistence.
+    s.h.app.upstreams.tools().await;
+
+    let st = s.get("/api/state").await;
+    assert!(!st.to_string().contains(LATE_CRED), "{st}");
+    assert_eq!(ask_by_id(&st["asks"], &ask_id)["answer"], "Answer saw [redacted].");
+    assert_eq!(st["themeSessions"][0]["turns"][0]["reply"], "Reply saw [redacted].");
+
+    let mut events = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
+    let mut buf = Vec::new();
+    let frame = crate::board::next_state(&mut events, &mut buf).await;
+    assert!(!frame.to_string().contains(LATE_CRED), "{frame}");
+    assert_eq!(ask_by_id(&frame["asks"], &ask_id)["answer"], "Answer saw [redacted].");
+    assert_eq!(frame["themeSessions"][0]["turns"][0]["reply"], "Reply saw [redacted].");
+
+    // Settled asks must be redacted in the snapshot too.
+    let (code, settled) = call(&s, Method::POST, &format!("/api/asks/{ask_id}/settle"), None, Some(&csrf)).await;
+    assert_eq!(code, 200, "{settled}");
+    let st_after = s.get("/api/state").await;
+    assert!(!st_after.to_string().contains(LATE_CRED), "{st_after}");
+    assert_eq!(ask_by_id(&st_after["settled"]["asks"], &ask_id)["answer"], "Answer saw [redacted].");
+}
+
+#[tokio::test]
+async fn board_replies_redact_upstream_credentials_before_truncation() {
+    const EDGE_CRED: &str = "edge-boundary-secret-77777";
+
+    let (s, _secret_dir) = server_with_upstream_secret(EDGE_CRED).await;
+    let csrf = s.csrf();
+    s.h.app.upstreams.tools().await;
+
+    let long_reply = format!("{}{EDGE_CRED}-tail", "a".repeat(1490));
+
+    let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Long?"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{ask}");
+    let ask_id = ask["id"].as_str().unwrap().to_string();
+    let ask_thread = ask["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &ask_thread, &[("Long?", &long_reply)]);
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+
+    let (_, session) = start_session(&s, "contrast", Value::Null).await;
+    let session_thread = session["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &session_thread, &[("brief", &long_reply)]);
+    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
+
+    let st = s.get("/api/state").await;
+    assert!(!st.to_string().contains("edge-boundary"), "{st}");
+    assert!(ask_by_id(&st["asks"], &ask_id)["answer"].as_str().unwrap().contains("[redacted]"), "{st}");
+    assert!(st["themeSessions"][0]["turns"][0]["reply"].as_str().unwrap().contains("[redacted]"), "{st}");
+}

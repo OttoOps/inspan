@@ -6327,17 +6327,18 @@ impl Wf {
             let mut archive = false;
             let close = match (&answer, busy) {
                 (Some(text), false) => {
+                    let clean = self.redact(text.clone());
                     if is_triage {
-                        crate::flow_triage::finalize_triage_answer(&mut data, text, &self.now());
+                        crate::flow_triage::finalize_triage_answer(&mut data, &clean, &self.now());
                         data["threadStopped"] = json!(true);
                     } else if is_launch {
-                        crate::launch_line::finish_launch_answer(&mut data, text, &self.now());
+                        crate::launch_line::finish_launch_answer(&mut data, &clean, &self.now());
                         data["status"] = json!("answered");
                         data["answeredAt"] = json!(self.now());
                     } else {
                         data["status"] = json!("answered");
-                        data["answer"] = json!(truncate_chars(text, ANSWER_CAP));
-                        data["answerCut"] = json!(text.chars().count() > ANSWER_CAP);
+                        data["answer"] = json!(truncate_chars(&clean, ANSWER_CAP));
+                        data["answerCut"] = json!(clean.chars().count() > ANSWER_CAP);
                         data["answeredAt"] = json!(self.now());
                     }
                     data["archived"] = json!(false);
@@ -6949,10 +6950,10 @@ impl Wf {
     }
 
     pub fn snapshot(&self) -> Result<Value> {
-        Ok(serde_json::to_value(self.board_state()?)?)
+        Ok(self.redact_value(serde_json::to_value(self.board_state()?)?))
     }
 
-    pub fn board_state(&self) -> Result<BoardState> {
+    fn board_state(&self) -> Result<BoardState> {
         let rev = self.revision();
         let raw_cards = self.cards()?;
         let cards: Vec<PlacedCard> = raw_cards
@@ -8128,6 +8129,7 @@ mod thread_read_tests {
             Arc::new(crate::fake::FakeRemotes::default()),
             Arc::new(crate::fake::FakeGitHub::default()),
             Arc::new(crate::fake::FakeGitLab::default()),
+            Arc::new(crate::upstream::UpstreamManager::empty()),
         );
         (wf, clock)
     }
