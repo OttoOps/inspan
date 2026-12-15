@@ -243,6 +243,37 @@ pub fn mark_needs(entry: &mut Value, side: &str, needs: &[String], tagger: &Tagg
     }
 }
 
+pub fn open_pools(entry: &Value) -> Vec<String> {
+    let targets: Vec<&Value> = match entry["chain"].as_array() {
+        Some(chain) => chain.iter().collect(),
+        None => vec![entry],
+    };
+    targets
+        .into_iter()
+        .filter(|t| t["problem"].is_null())
+        .filter_map(|t| t["spec"]["pool"].as_str())
+        .map(String::from)
+        .collect()
+}
+
+pub fn mark_unready(entry: &mut Value, needs: &[String], unready: &dyn Fn(&str) -> Option<String>) {
+    let single = !entry["chain"].is_array();
+    let targets: Vec<&mut Value> = match entry["chain"].as_array_mut() {
+        Some(chain) => chain.iter_mut().collect(),
+        None => vec![entry],
+    };
+    for t in targets {
+        let Some(why) = t["spec"]["pool"].as_str().filter(|_| t["problem"].is_null()).and_then(unready) else {
+            continue;
+        };
+        t["lacks"] = json!(needs);
+        t["problem"] = json!(why);
+        if single {
+            t["needsProblem"] = json!(format!("needs {}: {why}", needs.join(", ")));
+        }
+    }
+}
+
 pub fn unmet(entry: &Value, side: &str, needs: &[String], tagger: &Tagger) -> Option<String> {
     let mut e = entry.clone();
     mark_needs(&mut e, side, needs, tagger);

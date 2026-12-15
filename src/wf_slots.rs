@@ -752,30 +752,41 @@ impl Wf {
         needs: &[String],
         seen: &mut BTreeMap<(String, Vec<String>), Option<String>>,
     ) {
-        let single = !entry["chain"].is_array();
-        let targets: Vec<&mut Value> = match entry["chain"].as_array_mut() {
-            Some(chain) => chain.iter_mut().collect(),
-            None => vec![entry],
-        };
-        for t in targets {
-            let Some(pool) = t["spec"]["pool"].as_str().filter(|_| t["problem"].is_null()).map(String::from) else {
-                continue;
-            };
-            let key = (pool.clone(), needs.to_vec());
-            if !seen.contains_key(&key) {
-                let why = match self.could_pick_with(&pool, &[], &[], needs).await {
-                    Err(e) if pools::refused(&e) => Some(format!("{e:#}")),
-                    _ => None,
-                };
-                seen.insert(key.clone(), why);
-            }
-            let Some(why) = seen[&key].clone() else { continue };
-            t["lacks"] = json!(needs);
-            t["problem"] = json!(why);
-            if single {
-                t["needsProblem"] = json!(format!("needs {}: {why}", needs.join(", ")));
-            }
+        for pool in capabilities::open_pools(entry) {
+            self.probe_needs(&pool, needs, seen).await;
         }
+        capabilities::mark_unready(entry, needs, &|pool| {
+            seen.get(&(pool.to_string(), needs.to_vec())).cloned().flatten()
+        });
+    }
+
+    async fn probe_needs(
+        &self,
+        pool: &str,
+        needs: &[String],
+        seen: &mut BTreeMap<(String, Vec<String>), Option<String>>,
+    ) {
+        let key = (pool.to_string(), needs.to_vec());
+        if seen.contains_key(&key) {
+            return;
+        }
+        let why = match self.could_pick_with(pool, &[], &[], needs).await {
+            Err(e) if pools::refused(&e) => Some(format!("{e:#}")),
+            _ => None,
+        };
+        seen.insert(key, why);
+    }
+
+    async fn bound_unready(
+        &self,
+        r: &Resolved,
+        only: Option<&Value>,
+    ) -> BTreeMap<(String, Vec<String>), Option<String>> {
+        let mut seen = BTreeMap::new();
+        for (pool, needs) in r.role_pool_needs(only).into_iter().filter(|(p, _)| self.config().pools.contains_key(p)) {
+            self.probe_needs(&pool, &needs, &mut seen).await;
+        }
+        seen
     }
 
     async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
@@ -826,10 +837,10 @@ impl Wf {
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
                 let caps = self.caps_for_specs(&r.role_specs(None)).await;
-                let mut v = r.all_with(&caps, active.as_ref());
                 let tagger = Tagger::new(&self.config());
                 let base = self.pool_bases(&r.role_pools(None)).await;
-                v["roles"] = json!(r.role_list(&caps, Some(&|pool, _| launch_look(&base, pool)), &tagger));
+                let unready = self.bound_unready(&r, None).await;
+                let mut v = r.all_listing(&caps, active.as_ref(), Some(&role_looks(&base, &unready)), &tagger);
                 let unchosen = v["models"].clone();
                 self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
                 let entries = self.role_needs(&ctx.caller(), &v, &unchosen, &caps).await;
@@ -944,7 +955,8 @@ impl Wf {
                     let needs = capabilities::needs_of(role);
                     let tagger = Tagger::new(&self.config());
                     let base = self.pool_bases(&view.role_pools(Some(role))).await;
-                    out = view.role_entry(role, &out, &caps, Some(&|pool, _| launch_look(&base, pool)), &tagger);
+                    let unready = self.bound_unready(&view, Some(role)).await;
+                    out = view.role_entry(role, &out, &caps, Some(&role_looks(&base, &unready)), &tagger);
                     if !slots::through_side(&out) {
                         out["modelSelection"] = if out["problem"].is_string() {
                             Value::Null
@@ -1207,6 +1219,18 @@ pub(crate) const LAUNCH_ROLES: &[&str] = &["ticket", "worker"];
 pub(crate) const REVIEW_LAUNCH_ROLES: &[&str] = &["worker"];
 
 use slots::require_caps;
+
+fn role_looks<'a>(
+    base: &'a PoolBases,
+    unready: &'a BTreeMap<(String, Vec<String>), Option<String>>,
+) -> slots::RoleLooks<'a> {
+    slots::RoleLooks {
+        pool: Box::new(|pool: &str, _: &Caller| launch_look(base, pool)),
+        unready: Box::new(|pool: &str, needs: &[String]| {
+            unready.get(&(pool.to_string(), needs.to_vec())).cloned().flatten()
+        }),
+    }
+}
 
 fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
     match base.get(pool) {
