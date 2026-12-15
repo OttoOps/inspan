@@ -4340,6 +4340,57 @@ async fn live_conflict_check_retires_a_previewing_card_when_flow_turns_off() {
 }
 
 #[tokio::test]
+async fn live_conflict_check_yields_a_previewing_card_to_an_auto_pick() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let preview = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+
+    let (answer, pick) = within("switching flow to auto", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            preview.arrived().await;
+            let cfg =
+                json!({"flow": {"repos": [REPO], "maxTickets": 2, "launch": "auto", "serializeFileConflicts": true}});
+            std::fs::write(h.dir.path().join("inspan-config.json"), cfg.to_string()).unwrap();
+            h.app.wf.reload_config().await.unwrap();
+            let pick = next(&h).await;
+            preview.release();
+            pick
+        })
+    })
+    .await;
+
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(pick["retired"], json!([id]));
+    assert_eq!(pick["picked"][0]["launched"]["ok"], true, "{pick}");
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
+async fn live_conflict_check_retires_a_previewing_card_when_a_pick_sees_a_blocker() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let preview = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+
+    let (answer, pick) = within("blocking the previewing issue", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            preview.arrived().await;
+            h.github.update_issue(REPO, 2, json!({"labels": {"nodes": [{"name": FLOW}, {"name": "blocked"}]}}));
+            let pick = next(&h).await;
+            preview.release();
+            pick
+        })
+    })
+    .await;
+
+    assert_eq!(pick["retired"], json!([id]));
+    assert_eq!(pick["offered"], json!([]));
+    assert!(answer.is_err(), "{answer:?}");
+    assert!(titles(&h).is_empty());
+}
+
+#[tokio::test]
 async fn a_flow_read_gives_a_url_titled_ticket_its_issue_title_with_no_extra_read() {
     let h = flowing(3);
     issue(&h, REPO, 1, &[FLOW], 1);
