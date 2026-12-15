@@ -39,7 +39,11 @@ impl Parent {
 impl Wf {
     pub async fn drop_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
         let d = self.drop_board_launch(label, launch_id).await?;
-        Ok(self.dropped_by_hand(d))
+        let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.");
+        if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
+            tracing::warn!(label, "dropped {label}, but noting it on the board failed: {e:#}");
+        }
+        Ok(self.finish_drop(d))
     }
 
     pub async fn retry_launch(&self, label: &str, launch_id: &str) -> Result<Value> {
@@ -75,17 +79,21 @@ impl Wf {
         let launched = Box::pin(self.launch_unlocked(args, Prelaunch::new(claim, epic).swapping(&swap))).await;
         drop(flow);
         drop(held);
-        let dropped = swap.into_dropped().map(|d| self.dropped_by_hand(d));
-        if let Ok((v, _)) = &launched
-            && v["nodeMoved"] == true
-        {
-            let why = v["error"].as_str().unwrap_or_default();
+        let dropped = swap.into_dropped().map(|d| self.finish_drop(d));
+        let (mut launch, moved) = match launched {
+            Err(e) if dropped.is_some() => {
+                let error = self.redact(format!("{e:#}"));
+                (json!({"ok": false, "label": label, "error": error}), None)
+            }
+            other => other?,
+        };
+        if dropped.is_none() && launch["nodeMoved"] == true {
+            let why = launch["error"].as_str().unwrap_or_default();
             if self.board_pending(label, launch_id).is_ok() {
                 bail!("cannot retry {label} yet: {why}; its stuck launch stays");
             }
             bail!("cannot retry {label} yet: {why}");
         }
-        let (mut launch, moved) = launched?;
         self.move_launched_status(&mut launch, moved).await;
         Ok(json!({"ok": launch["ok"], "dropped": dropped, "launch": launch}))
     }
@@ -161,7 +169,7 @@ impl Wf {
             .ok_or_else(|| anyhow!("no pending launch {label:?} with launch id {launch_id} on the board"))
     }
 
-    fn dropped_by_hand(&self, d: DroppedLaunch) -> Value {
+    fn finish_drop(&self, d: DroppedLaunch) -> Value {
         self.clear_resend_scan(&d.pending);
         let label = d.pending.label.as_str();
         let mut cards = d.cards;
@@ -170,10 +178,6 @@ impl Wf {
                 Ok(more) => cards.extend(more),
                 Err(e) => tracing::warn!(label, "dropped {label}, but resolving its thread's cards failed: {e:#}"),
             }
-        }
-        let body = format!("{label}'s launch was dropped by hand before it joined, so its slot is free.");
-        if let Err(e) = self.store.msg_new(WATCHER, BOARD, "note", &body, &self.now()) {
-            tracing::warn!(label, "dropped {label}, but noting it on the board failed: {e:#}");
         }
         tracing::info!(label, "dropped pending launch {label} by hand");
         self.changed();

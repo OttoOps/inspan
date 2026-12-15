@@ -113,6 +113,8 @@ async fn dropping_a_stuck_launch_frees_its_slot_and_resolves_its_card() {
     let v: Value = r.json().await.unwrap();
     assert_eq!((v["label"].clone(), v["thread"].clone()), (json!("widgets#9"), json!("launch:1")), "{v}");
     assert_eq!(v["cards"], json!([card]), "{v}");
+    let notes = s.h.app.store.msgs_recent(&["note"], &[BOARD.into()], 10).unwrap();
+    assert!(notes.iter().any(|n| n.body.contains("its slot is free")), "{notes:?}");
     let left: Vec<Value> = cards(&s.h).into_iter().map(|c| c["label"].clone()).collect();
     assert_eq!(left, vec![json!("widgets#8")], "only the at-cap error for widgets#8 stays");
     assert!(labels(&s.h).is_empty());
@@ -260,6 +262,8 @@ async fn retrying_a_stuck_launch_launches_its_issue_again() {
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["dropped"]["thread"], "launch:1", "{v}");
     assert_eq!(v["launch"]["thread"], "launch:2", "{v}");
+    let notes = s.h.app.store.msgs_recent(&["note"], &[BOARD.into()], 10).unwrap();
+    assert!(!notes.iter().any(|n| n.body.contains("slot is free")), "{notes:?}");
     assert!(cards(&s.h).is_empty(), "{:?}", cards(&s.h));
     let p = s.h.app.store.pending_all().unwrap();
     assert_eq!(p.len(), 1);
@@ -499,21 +503,26 @@ async fn a_crash_at_any_write_of_a_retry_before_its_swap_keeps_the_stuck_launch(
 }
 
 #[tokio::test]
-async fn a_retry_launches_again_when_its_board_note_cannot_be_written() {
-    let h = one_ticket_board();
-    launch(&h, json!({"issue": "o/widgets#9"})).await;
-    let id = json!({"launchId": launch_id(&h, "widgets#9")});
+async fn a_retry_reports_the_swap_when_saving_the_dispatch_fails() {
+    let (h, id) = stuck_on_one_ticket_board().await;
+    let card = cards(&h)[0]["id"].clone();
     let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
     db.execute_batch(
-        "CREATE TRIGGER no_drop_note BEFORE INSERT ON messages WHEN NEW.body LIKE '%dropped by hand%'
-         BEGIN SELECT RAISE(FAIL, 'note refused'); END;",
+        "CREATE TRIGGER no_dispatch BEFORE UPDATE ON pending WHEN NEW.label = 'widgets#9'
+         BEGIN SELECT RAISE(FAIL, 'dispatch refused'); END;",
     )
     .unwrap();
     let s = start(h).await;
-    let r = s.post("/api/pending/widgets%239/retry", id, Some(&s.csrf()), None).await;
+    let r = s.post("/api/pending/widgets%239/retry", json!({"launchId": id}), Some(&s.csrf()), None).await;
     assert_eq!(r.status(), 200);
     let v: Value = r.json().await.unwrap();
-    assert_eq!((v["dropped"]["thread"].clone(), v["launch"]["thread"].clone()), (json!("launch:1"), json!("launch:2")));
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(v["dropped"]["thread"], "launch:1", "{v}");
+    assert_eq!(v["dropped"]["cards"], json!([card]), "{v}");
+    assert_eq!(v["launch"]["ok"], false, "{v}");
+    assert!(v["launch"]["error"].as_str().unwrap().contains("dispatch refused"), "{v}");
+    assert_ne!(launch_id(&s.h, "widgets#9"), id);
+    assert_eq!(s.h.fake.launched().len(), 1);
 }
 
 #[tokio::test]

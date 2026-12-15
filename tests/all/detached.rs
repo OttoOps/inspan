@@ -417,6 +417,27 @@ async fn an_ask_that_fails_after_its_caller_left_leaves_one_error_card() {
 }
 
 #[tokio::test]
+async fn a_retry_that_fails_after_its_caller_left_reports_the_store_error() {
+    let h = launch_harness();
+    h.app.wf.launch_ticket(launch_args()).await.unwrap();
+    let stuck = h.app.store.pending_all().unwrap().pop().unwrap();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").gate(&gate));
+    drop_at_gate(h.app.wf.retry_launch(&stuck.label, stuck.launch_id.as_deref().unwrap()), &gate).await;
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_bind BEFORE UPDATE ON pending
+         BEGIN SELECT RAISE(FAIL, 'binding refused'); END;",
+    )
+    .unwrap();
+    gate.release();
+    settle("failed retry", || !cards(&h).is_empty()).await;
+    let c = cards(&h);
+    assert_eq!(c[0]["kind"], "error", "{c:?}");
+    assert!(c[0]["text"].as_str().unwrap().contains("binding refused"), "{c:?}");
+}
+
+#[tokio::test]
 async fn a_retryable_launch_whose_caller_left_leaves_an_error_card() {
     let h = launch_harness();
     h.remotes.set_unavailable("/src/widgets");
