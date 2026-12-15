@@ -39,6 +39,7 @@ type HeldGroup = PrGroup & { slots: Slot[] };
 
 interface Frame {
   shape: string;
+  counts: PrView["counts"];
   groups: PrGroup[];
 }
 
@@ -258,7 +259,7 @@ export function PrsInProgress() {
     gone.current.clear();
     if (v) {
       groups = v.groups.map(liveGroup);
-      frame.current = { shape, groups: v.groups };
+      frame.current = { shape, groups: v.groups, counts: v.counts };
     }
   }
   if (!was) wasOpen.current.clear();
@@ -357,6 +358,7 @@ export function PrsInProgress() {
       {held.length} new
     </button>
   ) : null;
+  const counts = frame.current?.counts ?? v.counts;
   const seg = (
     <div className="pr-seg" role="group" aria-label="Which pull requests">
       {PR_FILTERS.map((f) => (
@@ -365,11 +367,11 @@ export function PrsInProgress() {
           type="button"
           className="pr-seg-btn"
           aria-pressed={mode === f}
-          aria-label={`${FILTER_WORD[f]}, ${plural(v.counts[f])}`}
+          aria-label={`${FILTER_WORD[f]}, ${plural(counts[f])}`}
           onClick={() => setMode(f)}
         >
           {FILTER_WORD[f]}
-          {f === mode ? null : <span className="pr-seg-n num">{v.counts[f]}</span>}
+          {f === mode ? null : <span className="pr-seg-n num">{counts[f]}</span>}
         </button>
       ))}
     </div>

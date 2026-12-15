@@ -1058,11 +1058,11 @@ or the top of its list is scrolled out of view, by the list's own scroll or
 the pane's, a live update keeps its groups, and the tickets in each, in their order,
 each ticket under the group and sub-epic it showed under with the same indent
 and idle fold, a ticket that leaves and comes back in its old place, and each
-group open or folded as it was, and a new ticket waits behind a "Show N new" button, so a group
-whose card resolves folds only after you leave the list. The button sits in
-the pane's title bar beside the group-by buttons, shortening the pane's title
-when it needs the room, or under the list when the title bar has none, so the
-buttons around it stay where they were. As in Needs you,
+group open or folded as it was. A group whose card resolves folds only after
+you leave the list. New tickets wait behind "Show N new" beside the group-by
+buttons in the title bar. The pane shortens its title to make room. If the
+button still won't fit, it appears below the list so the group-by buttons
+stay put. As in Needs you,
 switching to another window or hiding the tab lets go of the pointer and
 focus left here, and in PRs in progress, Activity and Finished, until the pointer moves over
 the list again or you come back to the window. When a live update
@@ -1077,11 +1077,11 @@ out of view, a live update keeps its groups, and the pull requests in each, in
 their order, and each group open or folded as it was. A row's pill, decision
 link and age still update in place. A new pull request waits behind a "Show N
 new" button, and selecting it shows the new pull requests, opens the group of
-the first, and moves focus to it. The button sits beside the Active, Merged
-and All buttons in the pane's title bar, shortening the pane's title when it
-needs the room, or under the list when the title bar has none, so neither
-those buttons nor Maximize move when it appears. A count that grows in the
-title bar shortens the title too, rather than moving the buttons out of it. A
+the first, and moves focus to it. As in Issues in progress, the button
+appears in the title bar if it fits and below the list if it doesn't.
+The pane heading still shows the live count. The counts on Active, Merged
+and All update when the hold ends or you select "Show N new", so an extra
+digit can't move a button under your pointer. A
 pull request that leaves the list you picked, such as one that merges while
 Active is picked, keeps a line of the same height in its place until the hold
 ends, such as `PR #95 merged`, and one that comes back meanwhile waits behind

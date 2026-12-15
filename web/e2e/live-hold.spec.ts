@@ -233,8 +233,8 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
 
   const withPr = (n: number) => ({ ...ticket(n), upAt: ago(1), pr: { url: `https://github.com/acme/widgets/pull/${n + 80}`, number: n + 80, state: "open", verdict: "review" } });
   const panes = [
-    { id: "prs", wide: 975, tab: /^PRs/, name: "PRs in progress", row: ".pr-row .pr-age", seg: ".pr-seg-btn", item: withPr },
-    { id: "issues", wide: 1100, tab: /^Issues/, name: "Issues in progress", row: ".ix-row", seg: ".ix-seg-btn", item: ticket },
+    { id: "prs", tab: /^PRs/, name: "PRs in progress", row: ".pr-row .pr-age", seg: ".pr-seg-btn", item: withPr },
+    { id: "issues", tab: /^Issues/, name: "Issues in progress", row: ".ix-row", seg: ".ix-seg-btn", item: ticket },
   ];
   const ready = async (page: Page, box: ReturnType<typeof pane>, row: string) => {
     await expect(box.locator(".pr-hd, .ix-hd").first()).toBeVisible();
@@ -246,12 +246,12 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
   const range = (from: number, n: number) => Array.from({ length: n }, (_, i) => from + i);
   const boxes = (loc: ReturnType<typeof pane>) => loc.evaluateAll((els) => els.map((el) => {
     const r = el.getBoundingClientRect();
-    return { x: Math.round(r.x), width: Math.round(r.width) };
+    return { x: r.x, y: r.y, width: r.width, height: r.height };
   }));
 
   for (const p of panes) {
     test(`keeps ${p.name}'s Maximize button in view when Show 20 new appears in its title bar`, async ({ page }) => {
-      await page.setViewportSize({ width: p.wide, height: 900 });
+      await page.setViewportSize({ width: 975, height: 900 });
       const first = { ...boardState(), tree: [p.item(10), p.item(11)] };
       const emit = await liveStream(page, first);
       await serveBoard(page, first);
@@ -259,7 +259,11 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       const box = pane(page, p.id);
       const max = page.getByRole("button", { name: `Maximize ${p.name}` });
       await ready(page, box, p.row);
-      const before = await max.boundingBox();
+      if (p.id === "issues") await page.getByRole("separator", { name: "Resize Issues in progress and PRs in progress" }).press("Shift+ArrowRight");
+      await expect(box.locator(`.pane-slot ${p.seg}`)).toHaveCount(3);
+      await frames(page);
+      const controls = box.locator(".pane-bar button:not([data-slot-extra])");
+      const before = await boxes(controls);
       await box.locator(p.row).first().hover();
       await emit({ ...first, rev: 2, tree: [p.item(10), p.item(11), ...range(30, 20).map(p.item)] });
       const news = box.locator(".pane-slot").getByRole("button", { name: `Show 20 new in ${p.name}` });
@@ -267,8 +271,12 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       await frames(page);
       const edge = await box.boundingBox();
       const after = await max.boundingBox();
-      expect(after).toEqual(before);
+      expect(await boxes(controls)).toEqual(before);
       expect(after!.x + after!.width).toBeLessThanOrEqual(edge!.x + edge!.width);
+      if (p.id === "prs") {
+        await news.click();
+        await expect(box.getByRole("button", { name: "All, 22 pull requests" })).toBeVisible();
+      }
     });
 
     test(`keeps ${p.name}'s filter buttons still when Show N new appears in a narrow window`, async ({ page }) => {
@@ -281,6 +289,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       const box = pane(page, p.id);
       await ready(page, box, p.row);
       await box.locator(p.row).first().hover();
+      await expect(box.locator(p.seg)).toHaveCount(3);
       const before = await boxes(box.locator(p.seg));
       await emit({ ...first, rev: 2, tree: [p.item(10), p.item(11), p.item(12)] });
       await expect(box.getByRole("button", { name: `Show 1 new in ${p.name}` })).toBeVisible();
