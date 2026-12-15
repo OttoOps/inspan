@@ -785,3 +785,121 @@ async fn a_large_project_resumes_its_moved_node_scan_across_passes() {
     assert_eq!(error_cards(&h).len(), 1);
     assert_eq!(sends(&h), 1);
 }
+
+#[tokio::test]
+async fn a_partial_transcript_missing_provenance_defers_instead_of_binding_or_refunding() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    // Drop visibility and sourceThreadId from the transcript item.
+    h.fake.set_items("launch:1", vec![json!({"position": 0, "type": "user_message", "text": msg})]);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "missing provenance must stay inconclusive");
+    assert!(error_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn an_archived_thread_shifting_a_resumed_scan_restarts_and_finds_the_created_launch() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    // Seed 2,000 threads that sort BEFORE "launch:1" in FakeT3's BTreeMap so "launch:1" sits past page 20.
+    for i in 0..2_000 {
+        let mut th = inspan::fake::thread(&format!("a-{i:04}"), "idle", "2026-11-16T00:00:00Z");
+        th["title"] = json!(format!("Old thread {i}"));
+        th["projectId"] = json!("p-widgets");
+        h.fake.put(th);
+    }
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    // Pass 1 scans pages 1..=20 (1,981 threads) and pauses before reaching "launch:1".
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+
+    // Remove an earlier thread (simulating archive on page 1) so "launch:1" shifts left in offset pagination!
+    h.fake.remove("a-0000");
+
+    // Pass 2 detects the total/boundary shift and restarts instead of skipping "launch:1" and refunding.
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+    assert!(error_cards(&h).is_empty());
+
+    // Pass 3 (fresh pages 1..=20) + Pass 4 (page 21) reach "launch:1" and reconcile it cleanly.
+    h.app.wf.resume_launches().await.unwrap();
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&h), 0);
+    assert!(error_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn an_early_joined_deep_thread_reconciles_from_after_position_minus_one() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let mut items = vec![json!({
+        "position": 0,
+        "type": "user_message",
+        "visibility": "local",
+        "sourceThreadId": "launch:1",
+        "textTruncated": false,
+        "text": msg,
+    })];
+    for pos in 1..=1_200 {
+        items.push(json!({
+            "position": pos,
+            "type": "assistant_message",
+            "visibility": "local",
+            "sourceThreadId": "launch:1",
+            "textTruncated": false,
+            "text": "work",
+        }));
+    }
+    h.fake.set_items("launch:1", items);
+    let joined = h.exec_as("launch:1", &join_call(&h)).await;
+    assert!(!joined.is_error, "{}", joined.text);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+}

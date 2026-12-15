@@ -162,6 +162,7 @@ impl Wf {
     }
 
     fn dropped_by_hand(&self, d: DroppedLaunch) -> Value {
+        self.clear_resend_scan(&d.pending);
         let label = d.pending.label.as_str();
         let mut cards = d.cards;
         if let Some(thread) = &d.pending.thread {

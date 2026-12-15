@@ -128,7 +128,27 @@ impl Harness for T3CodeHarness {
             let threads =
                 r.get("threads").ok_or_else(|| HarnessError::Malformed(format!("{TOOL}: missing threads array")))?;
             let items = parse(TOOL, "thread list", threads.clone())?;
-            Ok(Page { items, next_cursor: cursor_out(&r["nextCursor"]), total: r["total"].as_u64() })
+            let next_cursor = match r.get("nextCursor") {
+                Some(Value::Null) => None,
+                Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
+                Some(Value::Number(n)) if n.as_u64().is_some() => Some(n.to_string()),
+                Some(other) => {
+                    return Err(HarnessError::Malformed(format!(
+                        "{TOOL}: nextCursor must be a non-empty string, integer, or null (got {other})"
+                    )));
+                }
+                None => return Err(HarnessError::Malformed(format!("{TOOL}: missing nextCursor"))),
+            };
+            let total = match r.get("total") {
+                Some(v) if v.as_u64().is_some() => v.as_u64(),
+                Some(other) => {
+                    return Err(HarnessError::Malformed(format!(
+                        "{TOOL}: total must be a non-negative integer (got {other})"
+                    )));
+                }
+                None => return Err(HarnessError::Malformed(format!("{TOOL}: missing total"))),
+            };
+            Ok(Page { items, next_cursor, total })
         })
     }
 
@@ -140,6 +160,9 @@ impl Harness for T3CodeHarness {
                     View::Messages => "messages",
                     View::Activity => "activity",
                 });
+            }
+            if let Some(after) = read.after_position {
+                args["afterPosition"] = json!(after);
             }
             for (k, v) in [
                 ("limit", read.limit.map(u64::from)),
@@ -552,6 +575,15 @@ mod tests {
         assert!(matches!(&err, HarnessError::Malformed(m) if m.contains("t3_thread_launch")), "{err:?}");
         assert!(matches!(h.transfer("w", "t").await, Err(HarnessError::Malformed(_))));
         assert!(matches!(h.list_threads(&ListThreads::default()).await, Err(HarnessError::Malformed(_))));
+        let missing_pagination = T3CodeHarness::new(Arc::new(Canned(json!({"threads": []}))));
+        assert!(matches!(
+            missing_pagination.list_threads(&ListThreads::default()).await,
+            Err(HarnessError::Malformed(_))
+        ));
+        let bad_cursor = T3CodeHarness::new(Arc::new(Canned(json!({"threads": [], "nextCursor": true, "total": 0}))));
+        assert!(matches!(bad_cursor.list_threads(&ListThreads::default()).await, Err(HarnessError::Malformed(_))));
+        let bad_total = T3CodeHarness::new(Arc::new(Canned(json!({"threads": [], "nextCursor": null, "total": "0"}))));
+        assert!(matches!(bad_total.list_threads(&ListThreads::default()).await, Err(HarnessError::Malformed(_))));
         assert!(matches!(h.list_projects(None, 10).await, Ok(p) if p.items.is_empty()));
         assert!(matches!(h.capabilities(None).await, Err(HarnessError::Malformed(_))));
     }
