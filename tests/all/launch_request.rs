@@ -522,7 +522,103 @@ async fn a_resend_refuses_to_dispatch_and_rolls_back_when_the_issue_node_moved()
 }
 
 #[tokio::test]
-async fn a_resend_rolls_back_when_github_cannot_confirm_the_issue_node() {
+async fn a_resend_defers_while_github_cannot_confirm_the_issue_node_then_resumes() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    assert_eq!(unbound_picks(&h), 1);
+
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("GitHub is down")));
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "resend must not dispatch without confirming the node");
+    assert!(h.fake.launched().is_empty());
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "pick stays held while GitHub is unreachable");
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 2);
+    assert_eq!(h.fake.launched().len(), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.github.issue_status("acme/widgets", 1).as_deref(), Some("In progress"));
+}
+
+#[tokio::test]
+async fn a_lost_reply_launch_whose_node_moved_reconciles_the_created_thread_without_resending() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    assert_eq!(h.fake.launched().len(), 1);
+    assert_eq!(unbound_picks(&h), 1);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "must reconcile read-only without calling t3_thread_launch");
+    let bound = reservation(&h);
+    assert_eq!((bound.thread.as_deref(), bound.launch.stage), (Some("launch:1"), Some(LaunchStage::AwaitingJoin)));
+    assert_eq!(unbound_picks(&h), 0, "the pick stays bound to the created thread");
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
+
+    let joined = h.exec_as("launch:1", &join_call(&h)).await;
+    assert!(!joined.is_error, "{}", joined.text);
+    assert_eq!(h.app.store.children(BOARD, true).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_early_joined_launch_whose_node_moved_binds_its_pick_and_retires_pending() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    lose_reply(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    let joined = h.exec_as("launch:1", &join_call(&h)).await;
+    assert!(!joined.is_error, "{}", joined.text);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1);
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "must not resend launch after node moved");
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "pending row retires cleanly");
+    assert_eq!(h.app.store.children(BOARD, true).unwrap().len(), 1, "joined ticket stays live");
+    assert_eq!(unbound_picks(&h), 0);
+    assert_eq!(h.app.store.picks("opus", 100).unwrap()[0].thread.as_deref(), Some("launch:1"));
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn a_moved_node_resend_defers_rollback_while_t3_cannot_list_threads() {
     let h = pooled();
     h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
     let mut first = github_issue(1, "Original issue", &[], T0);
@@ -533,17 +629,24 @@ async fn a_resend_rolls_back_when_github_cannot_confirm_the_issue_node() {
     let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
     assert_eq!(out["pending"], true, "{out}");
 
-    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is down")));
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+    h.fake.fault(Rule::on("t3_thread_list").call(1).fail(Failure::down("T3 is down")));
+
     h.app.wf.resume_launches().await.unwrap();
 
-    assert_eq!(sends(&h), 1, "resend must not dispatch without confirming the node");
-    assert!(h.fake.launched().is_empty());
+    assert_eq!(sends(&h), 1);
+    assert_eq!(reservation(&h).launch.stage, Some(LaunchStage::Dispatching));
+    assert_eq!(unbound_picks(&h), 1, "pick stays held until T3 confirms no thread was created");
+    assert!(error_cards(&h).is_empty(), "{:?}", error_cards(&h));
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1);
     assert!(h.app.store.pending_all().unwrap().is_empty());
     assert!(credits(&h).is_empty(), "{:?}", credits(&h));
-    let errors = error_cards(&h);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("GitHub is down"), "{errors:?}");
-    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+    assert_eq!(error_cards(&h).len(), 1);
 }
 
 #[tokio::test]

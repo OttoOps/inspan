@@ -19,8 +19,8 @@ use crate::flow::FlowPick;
 use crate::flow_run::{EpicHolding, EpicLaunch, RunArgs, RunCard, RunWatch, START_RUN, epic_run_offer};
 use crate::flow_triage::ThreadStop;
 use crate::harness::{
-    Delivery, HarnessError, Launch, Launched, Message, ModelSelection, Organize, Place, Project, ReadThread, Thread,
-    View, to_json,
+    Delivery, HarnessError, Launch, Launched, ListThreads, Message, ModelSelection, Organize, Place, Project,
+    ReadThread, Thread, View, to_json,
 };
 use crate::issues::{NewIssueView, issue_key};
 use crate::moves::Offer;
@@ -1212,6 +1212,22 @@ fn after_launch_key(thread: &str) -> String {
 }
 
 const LAUNCH_AFTER_TRIES: u32 = 5;
+
+enum NodeAtSlug {
+    Same,
+    Moved(String),
+    Unknown(String),
+}
+
+enum ExistingLaunch {
+    Found(Launched),
+    Absent,
+    Unknown(String),
+}
+
+const RESEND_LIST_PAGES: usize = 20;
+const RESEND_READ_PAGES: usize = 10;
+const RESEND_READ_CANDIDATES: usize = 50;
 
 pub(crate) struct LaunchSteps<'a> {
     thread: String,
@@ -4241,13 +4257,20 @@ impl Wf {
         Some(LaunchClaim { wf: self, id, repo: format!("{owner}/{repo}"), number })
     }
 
-    pub(crate) async fn node_left_slug(&self, slug: &str, node: &str) -> Option<String> {
-        let issue = parse_github_issue_only(slug)?;
-        let (owner, repo, number) = issue.github_parts()?;
+    async fn check_node_at_slug(&self, slug: &str, node: &str) -> NodeAtSlug {
+        let Some(issue) = parse_github_issue_only(slug) else { return NodeAtSlug::Same };
+        let Some((owner, repo, number)) = issue.github_parts() else { return NodeAtSlug::Same };
         match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
-            Ok(now) if now.id == node => None,
-            Ok(_) => Some(format!("{slug} now points at another issue")),
-            Err(e) => Some(format!("reading {slug} from GitHub failed ({})", e.message)),
+            Ok(now) if now.id == node => NodeAtSlug::Same,
+            Ok(_) => NodeAtSlug::Moved(format!("{slug} now points at another issue")),
+            Err(e) => NodeAtSlug::Unknown(format!("reading {slug} from GitHub failed ({})", e.message)),
+        }
+    }
+
+    pub(crate) async fn node_left_slug(&self, slug: &str, node: &str) -> Option<String> {
+        match self.check_node_at_slug(slug, node).await {
+            NodeAtSlug::Same => None,
+            NodeAtSlug::Moved(why) | NodeAtSlug::Unknown(why) => Some(why),
         }
     }
 
@@ -5073,18 +5096,8 @@ impl Wf {
         for (thread, _) in self.store.launch_after_all()? {
             let Some(_steps) = Launching::claim(self, after_launch_key(&thread)) else { continue };
             let Some(q) = self.store.launch_after_get(&thread)? else { continue };
-            let link_row = self.store.link_get(&thread)?;
-            let pending_row = if link_row.is_none() {
-                self.store.pending_all()?.into_iter().find(|p| p.thread.as_deref() == Some(&thread))
-            } else {
-                None
-            };
-            let link = link_row
-                .as_ref()
-                .and_then(|l| l.link.clone())
-                .or_else(|| pending_row.as_ref().and_then(|p| p.link.clone()));
-            let identity = link_row.as_ref().map(|l| &l.identity).or_else(|| pending_row.as_ref().map(|p| &p.identity));
-            let after = match identity {
+            let (link, identity) = self.store.thread_launch_context(&thread)?;
+            let after = match identity.as_ref() {
                 Some(id) => self.with_status_node(q.after, id),
                 None => q.after,
             };
@@ -5178,28 +5191,59 @@ impl Wf {
         let request_id = p.launch.client_request_id.clone().unwrap_or_default();
         tracing::info!(label, request = %request_id, "launch of {label}: resending launch request {request_id}");
         let launch = stored_launch(p.launch.request.as_ref().unwrap_or(&Value::Null));
-        if launch.is_ok() {
-            let slug =
-                p.identity.issue.as_deref().or_else(|| p.launch.after.as_ref().and_then(|a| a.status.as_deref()));
-            let node = p
-                .identity
-                .issue_node
-                .as_deref()
-                .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
-            if let (Some(slug), Some(node)) = (slug, node)
-                && let Some(why) = self.node_left_slug(slug, node).await
-            {
-                tracing::warn!(
-                    label,
-                    request = %request_id,
-                    "launch of {label}: stopped before resending request {request_id}, rolling back: {why}"
-                );
-                self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
-                return;
-            }
-        }
         let dispatch = match &launch {
-            Ok(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
+            Ok(launch) => {
+                let slug =
+                    p.identity.issue.as_deref().or_else(|| p.launch.after.as_ref().and_then(|a| a.status.as_deref()));
+                let node = p
+                    .identity
+                    .issue_node
+                    .as_deref()
+                    .or_else(|| p.launch.after.as_ref().and_then(|a| a.status_node.as_deref()));
+                match (slug, node) {
+                    (Some(slug), Some(node)) => match self.check_node_at_slug(slug, node).await {
+                        NodeAtSlug::Same => Dispatch::of(self.harness().launch_thread(launch).await),
+                        NodeAtSlug::Unknown(why) => {
+                            tracing::warn!(
+                                label,
+                                request = %request_id,
+                                "launch of {label}: deferring resend of request {request_id}, {why}"
+                            );
+                            return;
+                        }
+                        NodeAtSlug::Moved(why) => match self.find_existing_launch_thread(&p, launch).await {
+                            ExistingLaunch::Found(found) => {
+                                tracing::info!(
+                                    label,
+                                    thread = %found.thread_id,
+                                    request = %request_id,
+                                    "launch of {label}: {why}, reconciled already-created thread {} without resending",
+                                    found.thread_id
+                                );
+                                Dispatch::Launched(found)
+                            }
+                            ExistingLaunch::Absent => {
+                                tracing::warn!(
+                                    label,
+                                    request = %request_id,
+                                    "launch of {label}: stopped before resending request {request_id}, rolling back: {why}"
+                                );
+                                self.rollback_resend(label, p.launch.client_request_id.as_deref(), &why).await;
+                                return;
+                            }
+                            ExistingLaunch::Unknown(err) => {
+                                tracing::warn!(
+                                    label,
+                                    request = %request_id,
+                                    "launch of {label}: {why}, deferring rollback until T3 confirms whether a thread exists: {err}"
+                                );
+                                return;
+                            }
+                        },
+                    },
+                    _ => Dispatch::of(self.harness().launch_thread(launch).await),
+                }
+            }
             Err(why) => Dispatch::Refused(why.clone()),
         };
         match dispatch {
@@ -5238,6 +5282,141 @@ impl Wf {
                 tracing::warn!(label, request = %request_id, "launch of {label}: T3 still did not confirm request {request_id}: {why}");
             }
         }
+    }
+
+    async fn find_existing_launch_thread(&self, p: &Pending, launch: &Launch) -> ExistingLaunch {
+        let Some(launch_id) = p.launch_id.as_deref().filter(|s| !s.is_empty()) else {
+            return ExistingLaunch::Unknown("launch has no launchId".into());
+        };
+        let needle = format!("launchId: {}", json!(launch_id));
+        let project_id = p.project.clone().or_else(|| match &launch.place {
+            Place::Project(id) => Some(id.clone()),
+            Place::Scratch => None,
+        });
+        let (early_links, known_other): (Vec<String>, HashSet<String>) =
+            match (self.store.links_all(), self.store.pending_all()) {
+                (Ok(links), Ok(pending)) => {
+                    let mut early = Vec::new();
+                    let mut known = HashSet::new();
+                    for ln in links {
+                        if !ln.closed && ln.parent == BOARD && ln.label == p.label {
+                            early.push(ln.child);
+                        } else {
+                            known.insert(ln.child);
+                        }
+                    }
+                    for row in pending {
+                        if let Some(t) = row.thread {
+                            known.insert(t);
+                        }
+                    }
+                    (early, known)
+                }
+                (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
+            };
+        let mut threads = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut complete = false;
+        for _ in 0..RESEND_LIST_PAGES {
+            let query = ListThreads {
+                project_id: project_id.clone(),
+                statuses: Vec::new(),
+                limit: Some(100),
+                cursor: cursor.clone(),
+                include_subagents: false,
+            };
+            let page = match self.harness().list_threads(&query).await {
+                Ok(page) => page,
+                Err(e) => return ExistingLaunch::Unknown(e.to_string()),
+            };
+            threads.extend(page.items);
+            match page.next_cursor {
+                Some(c) if Some(&c) != cursor.as_ref() => cursor = Some(c),
+                _ => {
+                    complete = true;
+                    break;
+                }
+            }
+        }
+        if !complete {
+            return ExistingLaunch::Unknown(format!("T3 thread list exceeded {RESEND_LIST_PAGES} pages"));
+        }
+        let mut candidates: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for id in early_links {
+            if seen.insert(id.clone()) {
+                candidates.push(id);
+            }
+        }
+        let launched_since = parse_ts(&p.at).map(|t| plus_minutes(t, -1.0));
+        for th in &threads {
+            if let Some(pid) = project_id.as_deref()
+                && th.project_id.as_deref().is_some_and(|got| got != pid)
+            {
+                continue;
+            }
+            let matches_title = th.title.as_deref() == Some(launch.title.as_str());
+            let recent_unbound = !known_other.contains(&th.id)
+                && launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
+            if (matches_title || recent_unbound) && seen.insert(th.id.clone()) {
+                candidates.push(th.id.clone());
+            }
+        }
+        if candidates.len() > RESEND_READ_CANDIDATES {
+            return ExistingLaunch::Unknown(format!(
+                "too many candidate threads ({}) to confirm whether launch {} exists",
+                candidates.len(),
+                p.label
+            ));
+        }
+        for id in candidates {
+            match self.thread_has_launch_id(&id, &needle).await {
+                Ok(Some(found)) => return ExistingLaunch::Found(found),
+                Ok(None) => {}
+                Err(e) if e.is_not_found() => {}
+                Err(e) => return ExistingLaunch::Unknown(e.to_string()),
+            }
+        }
+        ExistingLaunch::Absent
+    }
+
+    async fn thread_has_launch_id(
+        &self,
+        thread_id: &str,
+        needle: &str,
+    ) -> std::result::Result<Option<Launched>, HarnessError> {
+        let mut before = None;
+        for _ in 0..RESEND_READ_PAGES {
+            let read = self
+                .harness()
+                .read_thread(&ReadThread {
+                    thread_id: thread_id.into(),
+                    view: Some(View::Messages),
+                    limit: Some(100),
+                    max_chars_per_item: Some(20_000),
+                    before_position: before,
+                    run_limit: Some(1),
+                })
+                .await?;
+            if read
+                .items
+                .iter()
+                .any(|i| i.kind == "user_message" && i.text.as_deref().is_some_and(|t| t.contains(needle)))
+            {
+                let th = read.thread;
+                return Ok(Some(Launched {
+                    thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
+                    link: th.link,
+                    status: (!th.status.is_empty()).then_some(th.status),
+                    run_id: th.latest_run_id,
+                }));
+            }
+            match read.earlier_position {
+                Some(pos) if Some(pos) != before => before = Some(pos),
+                _ => return Ok(None),
+            }
+        }
+        Err(HarnessError::Unavailable(format!("reading {thread_id} did not reach its opening message")))
     }
 
     async fn rollback_resend(&self, label: &str, request_id: Option<&str>, why: &str) {

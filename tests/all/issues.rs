@@ -1954,3 +1954,82 @@ async fn a_legacy_queued_status_move_uses_its_links_recorded_issue_node() {
     assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write on another issue");
     assert!(h.app.store.launch_after_all().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_legacy_queued_status_move_keeps_its_node_across_pending_to_link_handoff() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+    h.github.fault(Rule::on("setIssueStatus").call(1).fail(Failure::down("GitHub is down")));
+
+    let out = h.app.wf.launch_ticket(launch_args_with_node("Acme/widgets#41", "I_orig_41")).await.unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    let thread = out["thread"].as_str().unwrap().to_string();
+    let (_, before_join) = h.app.store.thread_launch_context(&thread).unwrap();
+    assert_eq!(before_join.and_then(|i| i.issue_node).as_deref(), Some("I_orig_41"));
+
+    // Overwrite launch_after with a legacy row (no statusNode) while the thread is still pending.
+    let legacy = LaunchAfter {
+        label: "widgets#41".into(),
+        project: Some("p-widgets".into()),
+        after: AfterLaunch { status: Some("Acme/widgets#41".into()), ..Default::default() },
+        attempts: 0,
+    };
+    h.app.store.launch_after_put(&thread, &legacy).unwrap();
+
+    // Join hands identity atomically from pending -> link; thread_launch_context must still see I_orig_41.
+    let msg = h.fake.launched()[0]["message"].as_str().unwrap().to_string();
+    let call = msg.lines().find(|l| l.starts_with("async () =>")).expect("join call").to_string();
+    let joined = h.exec_as(&thread, &call).await;
+    assert!(!joined.is_error, "{}", joined.text);
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    let (_, after_join) = h.app.store.thread_launch_context(&thread).unwrap();
+    assert_eq!(after_join.and_then(|i| i.issue_node).as_deref(), Some("I_orig_41"));
+
+    let mut other = github_issue(41, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_41");
+    h.github.set_issue("Acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(
+        h.github.operations().iter().filter(|o| *o == "setIssueStatus").count(),
+        1,
+        "legacy retry after pending->link handoff must not write Status to another issue"
+    );
+    assert!(h.app.store.launch_after_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn launch_again_resend_recovers_after_a_transient_github_outage() {
+    let h = H::new();
+    map_widgets(&h);
+    h.github.set_planning_statuses("Acme/widgets", STATUSES);
+    let mut first = github_issue(41, "Fix the grader", &[], T0);
+    first["id"] = json!("I_orig_41");
+    h.github.set_issue("Acme/widgets", first);
+    ticket_on(&h, "Acme/widgets#41").await;
+    pin_node(&h, "I_orig_41").await;
+    ticket_sends(&h, "handoff").await;
+    let card = open_issue_cards(&h).remove(0).id;
+
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+    let out = h.app.wf.answer(&card, "finish the docs").await.unwrap();
+    assert_eq!(out["launch"]["pending"], true, "{out}");
+    assert!(open_issue_cards(&h).is_empty());
+
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("GitHub is down")));
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.fake.launched().is_empty(), "must not dispatch while GitHub is unreachable");
+    assert_eq!(h.app.store.pending_all().unwrap().len(), 1, "pending launch stays queued for recovery");
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(h.fake.launched().len(), 1);
+    assert!(h.fake.launched()[0]["message"].as_str().unwrap().contains("finish the docs"));
+    assert_eq!(h.github.issue_status("Acme/widgets", 41).as_deref(), Some("In progress"));
+}
