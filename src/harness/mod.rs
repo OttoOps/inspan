@@ -32,6 +32,19 @@ impl HarnessError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, HarnessError::Tool(m) if m.to_lowercase().contains("not found"))
     }
+
+    pub(crate) fn is_thread_not_found(&self, thread: &str) -> bool {
+        let HarnessError::Tool(message) = self else { return false };
+        let body = message
+            .strip_prefix("t3_thread_read:")
+            .or_else(|| message.strip_prefix("t3_thread_organize:"))
+            .unwrap_or(message)
+            .trim()
+            .trim_end_matches('.');
+        body == "The thread was not found"
+            || body == format!("Thread {thread} was not found")
+            || body == format!("thread {thread} not found")
+    }
 }
 
 impl std::fmt::Display for HarnessError {
