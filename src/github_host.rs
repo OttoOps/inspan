@@ -33,7 +33,7 @@ const MERGE_PR: &str = "mutation($id: ID!, $head: GitObjectID!, $method: PullReq
 mergePullRequest(input: { pullRequestId: $id, expectedHeadOid: $head, mergeMethod: $method }) { \
 pullRequest { mergeCommit { oid } } } }";
 const PR_BRANCH: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { \
-pullRequest(number: $number) { state headRefName headRefOid isCrossRepository headRef { id target { oid } } } } }";
+pullRequest(number: $number) { id state headRefName headRefOid isCrossRepository headRef { id target { oid } } } } }";
 const REQUESTED_CHANGES: &str = "query RequestedChanges($owner: String!, $name: String!, $number: Int!) { \
 repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
 reviewThreads(first: 100) { nodes { id isResolved isOutdated path line originalLine \
@@ -488,7 +488,7 @@ impl GithubHost {
         Ok(out)
     }
 
-    async fn deleted(&self, r: &ChangeRef) -> Branch {
+    async fn deleted(&self, r: &ChangeRef, id: &str, head: &str) -> Branch {
         let (owner, name) = owner_name(r);
         let read = match self.0.graphql(PR_BRANCH, json!({"owner": owner, "name": name, "number": r.number})).await {
             Ok(v) => v,
@@ -498,6 +498,9 @@ impl GithubHost {
             return Branch::Unread(e);
         }
         let p = &read["data"]["repository"]["pullRequest"];
+        if id.is_empty() || p["id"] != id || p["headRefOid"] != head {
+            return Branch::Unread("the pull request identity or head changed".into());
+        }
         let branch = p["headRefName"].as_str().unwrap_or("of the PR").to_string();
         if p["state"] != "MERGED" {
             return Branch::NotMerged(branch);
@@ -585,12 +588,12 @@ impl CodeHost for GithubHost {
         })
     }
 
-    fn delete_branch<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Branch> {
+    fn delete_branch<'a>(&'a self, r: &'a ChangeRef, id: &'a str, head: &'a str) -> BoxFut<'a, Branch> {
         Box::pin(async move {
             if r.forge != Forge::Github {
                 return Branch::Unread(not_github(r));
             }
-            self.deleted(r).await
+            self.deleted(r, id, head).await
         })
     }
 

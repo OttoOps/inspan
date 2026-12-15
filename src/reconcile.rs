@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card, NewCard, gh_name};
 use crate::clock::{local_clock, parse_ts};
-use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State};
+use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State, Viewed};
 use crate::config::{ForgeKind, Forges};
 use crate::merge::{Ready, checks, initial_refusal, ready};
 use crate::merge_answer::Answered;
@@ -683,6 +683,20 @@ impl Wf {
     }
 
     async fn fix(&self, t: &Tracked, o: Change, read_at: &str, floor: &str, pass: &mut Pass) -> Result<()> {
+        let first = t.answer.as_ref().is_some_and(|rec| {
+            rec.approval.is_none() && !rec.enqueuing && rec.matches(&o) && rec.head == o.head && t.cards.is_empty()
+        });
+        let train = matches!(t.change().forge, Forge::Gitlab { .. })
+            && (first || t.approval.is_some() && ready(&o) == Ready::Yes);
+        let o = if o.state == State::Open && !o.queued && (train || first && o.merge_state == "UNKNOWN") {
+            match self.view_settled(&t.change()).await? {
+                Viewed::Found(d) => d.change,
+                Viewed::NotFound => return self.missing(t, "the forge could not find it", read_at, pass).await,
+                Viewed::Refused(why) => bail!("{why}"),
+            }
+        } else {
+            o
+        };
         self.name_workers(t, &o).await?;
         let asked =
             o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
@@ -893,17 +907,24 @@ impl Wf {
             rec.pr,
             rec.head
         );
-        self.return_answer(rec, &body, None)?;
-        pass.woken.push(rec.ticket.clone());
+        let (ticket, _) = self.return_answer(rec, &body, None)?;
+        pass.woken.push(ticket);
         Ok(())
     }
 
     fn answer_or_wait(&self, t: &Tracked, current: &Tracked, o: &Change, pass: &mut Pass) -> Result<Option<MergeWait>> {
-        let Some(rec) = current.answer.as_ref().filter(|r| o.state == State::Open && r.approval.is_none()) else {
-            return self.wait(t);
+        let wait = self.wait(t)?;
+        let Some(rec) = current.answer.as_ref().filter(|_| o.state == State::Open) else {
+            return Ok(wait);
         };
-        if current.approval.is_some() || !current.cards.is_empty() {
-            return self.wait(t);
+        if let Some(w) = &wait
+            && rec.approval.as_ref() != Some(&w.approval)
+        {
+            self.retire_merge_wait(w)?;
+            return Ok(None);
+        }
+        if rec.approval.is_some() || current.approval.is_some() || !current.cards.is_empty() {
+            return Ok(wait);
         }
         let kind = if t.forge() == "GitHub" { "pull request" } else { "merge request" };
         if rec.head == o.head
@@ -914,7 +935,9 @@ impl Wf {
             self.report_answer(rec, &reason, pass)?;
             return Ok(None);
         }
-        Ok(Some(self.resume_answer(rec, o)?))
+        let mut rec = rec.clone();
+        rec.ticket = self.answer_ticket(&rec)?;
+        Ok(Some(self.resume_answer(&rec, o)?))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1367,7 +1390,13 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let resp = self.host.merge(&t.change(), o.id.as_deref().unwrap_or_default(), &w.head, how).await;
         let _g = self.lock.lock().await;
         let queued = match &resp {
-            Err(e) => return self.failed(t, w, &format!("{e:#}"), None, pass),
+            Err(e) => {
+                let mut attempted = w;
+                if o.queue && t.answer.is_some() {
+                    attempted.status = WaitStatus::Sent;
+                }
+                return self.failed(t, attempted, &format!("{e:#}"), None, pass);
+            }
             Ok(Landed::Refused(e)) => return self.failed(t, w, e, None, pass),
             Ok(Landed::Waiting(e)) => {
                 let mut next = w.clone();

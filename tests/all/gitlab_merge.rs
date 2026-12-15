@@ -80,7 +80,7 @@ async fn a_mergeable_merge_request_merges_directly_and_drops_its_branch() {
     assert_eq!(r["commit"], commit.as_str());
     assert_eq!(r["method"], "merge");
     let put = &writes(&h)[0];
-    assert_eq!(put["path"], "projects/acme%2Fplatform%2Fwidgets/merge_requests/7/merge");
+    assert_eq!(put["path"], "projects/1/merge_requests/7/merge");
     assert_eq!(put["method"], "PUT");
     assert_eq!(
         put["body"],
@@ -118,7 +118,7 @@ async fn a_merge_train_project_joins_the_train_and_reports_its_position() {
     let post = &writes(&h)[0];
     assert_eq!(
         (post["method"].as_str(), post["path"].as_str()),
-        (Some("POST"), Some("projects/acme%2Fplatform%2Fwidgets/merge_trains/merge_requests/7"))
+        (Some("POST"), Some("projects/1/merge_trains/merge_requests/7"))
     );
     assert_eq!(post["body"], json!({"sha": HEAD, "auto_merge": true, "squash": false}));
     assert!(h.gitlab.operations().contains(&"trainCar".to_string()));
@@ -360,6 +360,7 @@ async fn a_train_merge_deletes_the_source_branch_afterwards() {
     let h = setup();
     ticket_and_worker(&h).await;
     open_mr(&h, "mergeable", "success");
+    h.gitlab.update_mr(HOST, PATH, 7, json!({"source_project_id": 42, "target_project_id": 42}));
     let opened = json!({"event": "opened", "repo": URL, "head": HEAD, "checks": "pending",
                         "publishing": "Publishing: pr skill; passes: none configured"});
     h.wf(WORKER, "pr", opened).await;
@@ -371,8 +372,9 @@ async fn a_train_merge_deletes_the_source_branch_afterwards() {
     h.gitlab.merge(HOST, PATH, 7, &"c".repeat(40), T0);
     h.app.wf.reconcile().await.unwrap();
 
+    assert_eq!(writes(&h)[0]["path"], "projects/42/merge_trains/merge_requests/7");
     let delete = writes(&h).into_iter().find(|c| c["operation"] == "deleteBranch").expect("a branch delete");
-    assert_eq!(delete["path"], "projects/acme%2Fplatform%2Fwidgets/repository/branches/fix%2F7");
+    assert_eq!(delete["path"], "projects/42/repository/branches/fix%2F7");
     assert_eq!(h.gitlab.mr(HOST, PATH, 7)["branch_deleted"], true);
     assert!(to(&h, WORKER).iter().any(|m| m.contains(&format!("Merged #7 at {}. Hand off.", "c".repeat(40)))));
     let handled = digest(&h).await.join("\n");

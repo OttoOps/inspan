@@ -3192,18 +3192,20 @@ impl Wf {
             return self.discuss_card(&card, &ticket, text, Asked::Typed).await;
         }
         let chosen = matched.as_deref().unwrap_or(text);
-        if let Some(job) = self.merge_job(&card, &ticket, chosen)? {
-            drop(g);
-            return match job {
-                crate::merge_answer::Job::Done(v) => Ok(v),
-                crate::merge_answer::Job::Reply(handle) => {
-                    let mut out = self.deliver_queued(&ticket, &handle).await?;
-                    out["card"] = json!(id);
-                    Ok(out)
-                }
-                crate::merge_answer::Job::Merge(rec, _lease) => self.run_merge(*rec, chosen, &card.text).await,
-            };
-        }
+        let _lease = match self.merge_job(&card, &ticket, chosen)? {
+            Some(crate::merge_answer::Job::Done(v)) => return Ok(v),
+            Some(crate::merge_answer::Job::Reply((to, handle))) => {
+                let mut out = self.deliver_queued(&to, &handle).await?;
+                out["card"] = json!(id);
+                return Ok(out);
+            }
+            Some(crate::merge_answer::Job::Merge(rec, _lease)) => {
+                drop(g);
+                return self.run_merge(*rec, chosen, &card.text).await;
+            }
+            Some(crate::merge_answer::Job::Forward(lease)) => Some(lease),
+            None => None,
+        };
         if let Some(w) = card.worker.clone()
             && let Some(out) = self.answer_relayed(&card, &w, chosen, matched.is_some()).await?
         {

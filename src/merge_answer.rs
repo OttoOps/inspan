@@ -96,12 +96,13 @@ impl Drop for MergeLease<'_> {
 pub(crate) enum Job<'a> {
     Merge(Box<Answered>, MergeLease<'a>),
     Done(Value),
-    Reply(String),
+    Reply((String, String)),
+    Forward(MergeLease<'a>),
 }
 
 const ANSWERED: &str = "merge_answer:";
 
-fn key(repo: &str, pr: u64) -> String {
+pub(crate) fn key(repo: &str, pr: u64) -> String {
     format!("{ANSWERED}{repo}#{pr}")
 }
 
@@ -191,7 +192,12 @@ impl Wf {
         Ok(wait)
     }
 
-    pub(crate) fn return_answer(&self, rec: &Answered, body: &str, card: Option<(i64, &str)>) -> Result<String> {
+    pub(crate) fn return_answer(
+        &self,
+        rec: &Answered,
+        body: &str,
+        card: Option<(i64, &str)>,
+    ) -> Result<(String, String)> {
         let handle = self.store.return_merge_answer(rec, card, body, &self.now(), |h| {
             format!("{}\n{}", header("reply", BOARD, h, None), capped(body, h, self.config().reply_cap))
         })?;
@@ -203,6 +209,15 @@ impl Wf {
         let body = format!("The user says {} about {}: {}", json!(text), card.id, card.text);
         let note = format!("answered: {}", self.redact(text.to_string()));
         Ok(Some(Job::Reply(self.return_answer(rec, &body, Some((card.seq, &note)))?)))
+    }
+
+    pub(crate) fn answer_ticket(&self, rec: &Answered) -> Result<String> {
+        Ok(self
+            .store
+            .link_get(&rec.worker)?
+            .map(|l| l.parent)
+            .filter(|p| p != BOARD)
+            .unwrap_or_else(|| rec.ticket.clone()))
     }
 
     fn worker_of(&self, ticket: &str, repo: &str, pr: u64) -> Result<Option<Link>> {
@@ -217,7 +232,8 @@ impl Wf {
             return Ok(None);
         }
         let ready = card.kind == "gate" && p.ready;
-        if !ready && card.approval.is_none() {
+        let hold = card.kind == "gate" && matches!(text.to_ascii_lowercase().as_str(), "hold" | "fix");
+        if !ready && !hold && card.approval.is_none() {
             return Ok(None);
         }
         let enabled = self.config().board.reconcile_idle_minutes != 0;
@@ -228,11 +244,25 @@ impl Wf {
             return Ok(Some(job));
         }
         let lease = self.lease_merge(p);
-        let Some(mut rec) = self.answered_get(&p.repo, p.number)?.filter(|r| r.ticket == ticket) else {
+        let Some(mut rec) = self.answered_get(&p.repo, p.number)? else {
+            if ready
+                && enabled
+                && self.worker_of(ticket, &p.repo, p.number)?.is_some_and(|w| w.brief.and_then(|b| b.method).is_some())
+            {
+                let lease = lease?;
+                if !self.cards()?.iter().any(|c| c.seq == card.seq) {
+                    anyhow::bail!("merge card {} was already resolved", card.id);
+                }
+                return Ok(Some(Job::Forward(lease)));
+            }
             return Ok(None);
         };
         let lease = lease?;
-        if ready || !enabled {
+        rec.ticket = self.answer_ticket(&rec)?;
+        if rec.ticket != ticket {
+            return Ok(None);
+        }
+        if ready || hold || !enabled {
             return self.supersede(card, &rec, text);
         }
         let Some(head) = full_sha(p.head.as_ref()) else { return Ok(None) };
@@ -248,6 +278,7 @@ impl Wf {
         }
         rec.head = head;
         rec.card = card.id.clone();
+        rec.answer = text.to_string();
         rec.at = Some(self.now());
         rec.approval = None;
         let note = format!("answered: {text}");
@@ -362,8 +393,9 @@ impl Wf {
                     rec.card,
                     rec.head
                 );
-                let handle = self.return_answer(&rec, &body, None)?;
-                result["ticket"] = self.deliver_queued(&rec.ticket, &handle).await?;
+                let _g = self.lock.lock().await;
+                let (ticket, handle) = self.return_answer(&rec, &body, None)?;
+                result["ticket"] = self.deliver_queued(&ticket, &handle).await?;
             }
         }
         Ok(result)
@@ -439,7 +471,7 @@ impl Wf {
         if finished()? {
             return Ok(Vec::new());
         }
-        let branch = self.delete_branch(&rec.repo, rec.pr).await;
+        let branch = self.delete_branch(rec).await;
         let _g = self.lock.lock().await;
         if finished()? {
             return Ok(Vec::new());
@@ -463,8 +495,8 @@ impl Wf {
             };
             self.store.pr_event_wake(&w, text).map(|_| ())
         };
-        let parent = self.store.link_get(&rec.worker)?.map(|l| l.parent).filter(|p| p != BOARD);
-        let ticket = parent.as_deref().unwrap_or(&rec.ticket);
+        let owner = self.answer_ticket(rec)?;
+        let ticket = owner.as_str();
         let pr_left: Vec<&str> = rec.after.iter().filter(|s| s.scope == "pr").map(|s| s.id.as_str()).collect();
         let handoff = format!("Merged #{} at {commit}. Hand off.", rec.pr);
         let mut flush = Vec::new();
@@ -528,14 +560,14 @@ impl Wf {
         Ok(flush)
     }
 
-    async fn delete_branch(&self, repo: &str, pr: u64) -> String {
-        let change = ChangeRef::of_key(repo, pr);
+    async fn delete_branch(&self, rec: &Answered) -> String {
+        let change = rec.change();
         let forge = change.forge.name();
         let what = match change.forge {
             Forge::Github => "the PR",
             Forge::Gitlab { .. } => "the merge request",
         };
-        match self.host.delete_branch(&change).await {
+        match self.host.delete_branch(&change, rec.pull_request_id.as_deref().unwrap_or_default(), &rec.head).await {
             Branch::Unread(e) => format!("left the branch, as it could not read it on {forge} ({e})"),
             Branch::NotMerged(b) => format!("left branch {b}, as {forge} does not show {what} merged yet"),
             Branch::Fork(b) => format!("left branch {b}, which is on a fork"),
