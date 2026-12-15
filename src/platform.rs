@@ -397,15 +397,20 @@ pub fn process_exe(_pid: u32) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
-fn process_identity(pid: u32) -> Option<(u64, PathBuf)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let rest = stat.rsplit_once(") ")?.1;
+fn parse_stat_start_time(stat: &[u8]) -> Option<u64> {
+    let close = stat.iter().rposition(|&b| b == b')')?;
+    let rest = std::str::from_utf8(stat.get(close + 1..)?).ok()?;
     let mut fields = rest.split_whitespace();
     if matches!(fields.next()?, "Z" | "X" | "x") {
         return None;
     }
-    let start = fields.nth(18)?.parse().ok()?;
-    Some((start, process_exe(pid)?))
+    fields.nth(18)?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn process_identity(pid: u32) -> Option<(u64, PathBuf)> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    Some((parse_stat_start_time(&stat)?, process_exe(pid)?))
 }
 
 #[cfg(target_os = "linux")]
@@ -708,5 +713,17 @@ mod tests {
 
         let err = super::process_env(pid, "INSPAN_TEST_ENV").unwrap_err();
         assert!(err.to_string().contains("not running"), "{err:#}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parse_stat_start_time_handles_non_utf8_comm_and_rejects_exited_states() {
+        let mut live = b"42 (t3) ".to_vec();
+        live.extend_from_slice(&[0xff, 0xfe]);
+        live.extend_from_slice(b") S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20\n");
+        assert_eq!(super::parse_stat_start_time(&live), Some(987654));
+
+        let zombie = b"42 (t3) Z 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 987654 20\n";
+        assert_eq!(super::parse_stat_start_time(zombie), None);
     }
 }
