@@ -4539,7 +4539,7 @@ impl Wf {
                 None,
             ));
         }
-        let (label, launch_id) = match self
+        let (label, launch_id, busy) = match self
             .reserve_label(
                 &issue.label(),
                 false,
@@ -4613,7 +4613,7 @@ impl Wf {
             ..Default::default()
         };
         let (mut out, mut steps) =
-            match self.launch_reserved(&label, &title, &project_id, message, &resolved, started, &after).await? {
+            match self.launch_reserved(&label, busy, &title, &project_id, message, &resolved, started, &after).await? {
                 Ok(done) => done,
                 Err(failed) => return Ok((failed, None)),
             };
@@ -4678,7 +4678,7 @@ impl Wf {
             Ok(r) => r,
             Err(e) => return self.launch_failed(&base, &format!("Cannot dispatch {base}: {e:#}")),
         };
-        let (label, launch_id) = match self
+        let (label, launch_id, busy) = match self
             .reserve_label(
                 &base,
                 true,
@@ -4703,7 +4703,7 @@ impl Wf {
             ..Default::default()
         };
         let (out, steps) =
-            match self.launch_reserved(&label, &label, &project_id, message, &resolved, started, &after).await? {
+            match self.launch_reserved(&label, busy, &label, &project_id, message, &resolved, started, &after).await? {
                 Ok(done) => done,
                 Err(failed) => return Ok(failed),
             };
@@ -4896,7 +4896,7 @@ impl Wf {
         profile: Option<&str>,
         own: Own<'_>,
         flow: bool,
-    ) -> Result<std::result::Result<(String, String), Unreserved>> {
+    ) -> Result<std::result::Result<(String, String, Launching<'_>), Unreserved>> {
         let params = self.config().link_params("overseer", "ticket")?;
         if !flow {
             self.recheck_watcher_slugs().await;
@@ -4978,19 +4978,20 @@ impl Wf {
             }
             None => self.store.pending_put(&row)?,
         }
-        self.launching_set().insert(board_launch_key(&label));
+        let busy = Launching::adopt(self, board_launch_key(&label));
         if let Some(id) = own.claim {
             self.unclaim(id);
         }
         drop(_g);
         self.changed();
-        Ok(Ok((label, launch_id)))
+        Ok(Ok((label, launch_id, busy)))
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn launch_reserved(
         &self,
         label: &str,
+        _busy: Launching<'_>,
         title: &str,
         project_id: &str,
         message: String,
@@ -4998,7 +4999,6 @@ impl Wf {
         started: std::time::Instant,
         after: &AfterLaunch,
     ) -> Result<std::result::Result<(Value, LaunchSteps<'_>), Value>> {
-        let _busy = Launching::adopt(self, board_launch_key(label));
         let model = ModelSelection::from_json(&resolved.selection);
         let mut launch = model.as_ref().ok().map(|model| Launch {
             place: Place::Project(project_id.into()),
@@ -8863,7 +8863,7 @@ fn workflow_digest(bytes: Option<&[u8]>) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod thread_read_tests {
+mod tests {
     use super::ThreadRead;
 
     fn stale(r: &ThreadRead) -> Option<(&str, &str)> {
@@ -8884,6 +8884,39 @@ mod thread_read_tests {
             Arc::new(crate::upstream::UpstreamManager::empty()),
         );
         (wf, clock)
+    }
+
+    #[tokio::test]
+    async fn a_panic_after_reserving_a_retry_releases_the_label() {
+        use super::{BOARD, Own, Swap};
+        use futures_util::FutureExt;
+
+        let (wf, _) = wf();
+        let label = "widgets#9";
+        let stuck = serde_json::from_value(serde_json::json!({
+            "parent": BOARD, "label": label, "role": "ticket", "issue": "o/widgets#9",
+            "params": {"down": 45, "miss": 2, "stall": 240}, "at": wf.now(),
+            "reported": true, "launchId": "old"
+        }))
+        .unwrap();
+        wf.store.pending_put(&stuck).unwrap();
+        let swap = Swap::new(stuck);
+        let retry = async {
+            let _held = wf.hold_stuck(&swap).await.unwrap();
+            let own = Own { claim: None, swap: Some(&swap) };
+            let _reservation = wf
+                .reserve_label(label, false, None, None, &swap.stuck.identity, None, own, false)
+                .await
+                .unwrap()
+                .ok()
+                .unwrap();
+            panic!("before dispatch");
+        };
+        assert!(std::panic::AssertUnwindSafe(retry).catch_unwind().await.is_err());
+        let replacement = wf.store.pending_all().unwrap().pop().unwrap();
+        let id = replacement.launch_id.unwrap();
+        assert_ne!(id, "old");
+        wf.drop_launch(label, &id).await.unwrap();
     }
 
     fn row(wf: &crate::wf::Wf) -> serde_json::Value {

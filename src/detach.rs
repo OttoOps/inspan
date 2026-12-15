@@ -21,7 +21,7 @@ fn undelivered(what: &str, r: &Result<Value>) -> Option<(String, String)> {
     match r {
         Err(e) if e.downcast_ref::<Carded>().is_some() => None,
         Err(e) => Some((what.to_string(), format!("{e:#}"))),
-        Ok(v) => [v, &v["launched"]]
+        Ok(v) => [v.get("launch").filter(|launch| launch["ok"] == false).unwrap_or(v), &v["launched"]]
             .into_iter()
             .find(|v| v["ok"] == false && v["card"].is_null())
             .map(|v| {
