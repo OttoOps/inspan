@@ -1015,7 +1015,7 @@ async fn card_context(
         return error(StatusCode::FORBIDDEN, "a card's thread context is only shown on loopback");
     }
     match web.app.wf.card_context(&id).await {
-        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
         Err(e) => failed(&web.app, e),
     }
 }
@@ -1606,7 +1606,7 @@ async fn post_flow_triage(State(web): State<Web>, raw: Bytes) -> Response {
         return error(StatusCode::BAD_REQUEST, e);
     }
     match web.app.start_flow_triage().await {
-        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
         Err(e) if e.is::<TriageRunning>() => error(StatusCode::CONFLICT, web.app.t3.redact(format!("{e:#}"))),
         Err(e) => failed(&web.app, e),
     }
@@ -1619,7 +1619,7 @@ async fn post_flow_triage_apply(State(web): State<Web>, Path(id): Path<String>, 
     };
     match web.app.wf.apply_flow_triage(&id, b).await {
         Ok(res) => match serde_json::to_value(res) {
-            Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+            Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
             Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
         },
         Err(e) => failed(&web.app, e),
@@ -1636,7 +1636,7 @@ async fn post_flow_triage_dismiss(State(web): State<Web>, Path(id): Path<String>
         }
     };
     match web.app.wf.dismiss_flow_triage(&id, b).await {
-        Ok(v) => json_ok(StatusCode::OK, web.app.redact_value(v)),
+        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
         Err(e) => failed(&web.app, e),
     }
 }
@@ -1743,7 +1743,7 @@ fn theme_failed(app: &App, e: ThemeError) -> Response {
     match e {
         ThemeError::Refused(r) => json_ok(status, json!(r)),
         ThemeError::Stale(s) => json_ok(status, json!(s)),
-        e => error(status, app.t3.redact(e.to_string())),
+        e => error(status, app.redact(e.to_string())),
     }
 }
 

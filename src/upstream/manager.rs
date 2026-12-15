@@ -40,12 +40,8 @@ impl Redactor {
         out
     }
 
-    /// For legacy values already clipped with `...`, redact any trailing prefix
-    /// of a configured secret (raw or JSON-escaped, at least `MIN_SECRET_LEN` bytes)
-    /// immediately before `...`.
-    pub fn apply_clipped_tail(&self, text: String) -> String {
-        let refs: Vec<&str> = self.secrets.iter().map(Secret::expose).collect();
-        super::redact_clipped_tail_strings(text, &refs)
+    pub(crate) fn secret_values(&self) -> Vec<String> {
+        self.secrets.iter().map(|s| s.expose().to_string()).collect()
     }
 }
 

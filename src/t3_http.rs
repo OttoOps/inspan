@@ -715,12 +715,10 @@ impl T3Client for HttpT3 {
         )
     }
 
-    fn redact_clipped_tail(&self, text: String) -> String {
+    fn secret_values(&self) -> Vec<String> {
         let mcp = self.token.read().unwrap().as_ref().map(|t| t.access_token.clone());
         let voice = self.voice.read().unwrap().as_ref().map(|t| t.access_token.clone());
-        let secrets: Vec<String> = [mcp, voice].into_iter().flatten().filter(|s| !s.is_empty()).collect();
-        let refs: Vec<&str> = secrets.iter().map(String::as_str).collect();
-        crate::upstream::redact_clipped_tail_strings(text, &refs)
+        [mcp, voice].into_iter().flatten().filter(|s| !s.is_empty()).collect()
     }
 
     fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {

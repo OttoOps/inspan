@@ -262,6 +262,45 @@ struct Resolved {
     parts: Vec<String>,
 }
 
+const PRELOAD_MAX_FILE_BYTES: u64 = 64 * 1024;
+
+fn open_regular_file(path: &Path, max_bytes: Option<u64>) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    if let Some(limit) = max_bytes
+        && meta.len() > limit
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file too large"));
+    }
+    Ok(file)
+}
+
+fn read_regular_secret_file(path: &Path, max_bytes: Option<u64>) -> std::io::Result<String> {
+    use std::io::Read;
+    let file = open_regular_file(path, max_bytes)?;
+    let mut text = String::new();
+    match max_bytes {
+        Some(limit) => {
+            file.take(limit).read_to_string(&mut text)?;
+        }
+        None => {
+            let mut f = file;
+            f.read_to_string(&mut text)?;
+        }
+    }
+    Ok(text.trim_end_matches(['\r', '\n']).to_string())
+}
+
 fn resolve_parts(raw: &str) -> Result<Resolved, UpstreamError> {
     let refs = parse_references(raw).map_err(|e| UpstreamError::Config(e.to_string()))?;
     let mut value = String::new();
@@ -279,14 +318,8 @@ fn resolve_parts(raw: &str) -> Result<Resolved, UpstreamError> {
             Reference::File(path) => {
                 let shown = path.display().to_string();
                 let full = expand_tilde(&shown);
-                let meta = std::fs::metadata(&full)
-                    .map_err(|e| UpstreamError::Config(format!("cannot read file {shown}: {}", e.kind())))?;
-                if !meta.is_file() {
-                    return Err(UpstreamError::Config(format!("cannot read file {shown}: not a regular file")));
-                }
-                let text = std::fs::read_to_string(&full)
-                    .map_err(|e| UpstreamError::Config(format!("cannot read file {shown}: {}", e.kind())))?;
-                text.trim_end_matches(['\r', '\n']).to_string()
+                read_regular_secret_file(&full, None)
+                    .map_err(|e| UpstreamError::Config(format!("cannot read file {shown}: {}", e.kind())))?
             }
         };
         value.push_str(&part);
@@ -299,87 +332,107 @@ pub fn resolve_value(raw: &str) -> Result<Secret, UpstreamError> {
     resolve_parts(raw).map(|r| Secret::new(r.value))
 }
 
-const PRELOAD_MAX_FILE_BYTES: u64 = 64 * 1024;
-const UNRESOLVED_URL_PART: &str = "__inspan_unresolved__";
-
-fn read_regular_secret_file(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > PRELOAD_MAX_FILE_BYTES {
-        return None;
+fn collect_refs(raw: &str, secrets: &mut Vec<Secret>, include_composite: bool) -> Option<String> {
+    let refs = parse_references(raw).ok()?;
+    let mut composite = String::new();
+    let mut all_resolved = true;
+    let mut had_ref = false;
+    for r in refs {
+        match r {
+            Reference::Literal(s) => composite.push_str(&s),
+            Reference::Env(name) => {
+                had_ref = true;
+                match std::env::var(&name) {
+                    Ok(v) if !v.is_empty() => {
+                        composite.push_str(&v);
+                        push_secret(secrets, v);
+                    }
+                    _ => all_resolved = false,
+                }
+            }
+            Reference::File(path) => {
+                had_ref = true;
+                let shown = path.display().to_string();
+                let full = expand_tilde(&shown);
+                match read_regular_secret_file(&full, Some(PRELOAD_MAX_FILE_BYTES)) {
+                    Ok(v) => {
+                        composite.push_str(&v);
+                        push_secret(secrets, v);
+                    }
+                    Err(_) => all_resolved = false,
+                }
+            }
+        }
     }
-    let file = std::fs::File::open(path).ok()?;
-    let mut text = String::new();
-    file.take(PRELOAD_MAX_FILE_BYTES).read_to_string(&mut text).ok()?;
-    Some(text.trim_end_matches(['\r', '\n']).to_string())
+    if all_resolved && had_ref && include_composite {
+        push_secret(secrets, composite.clone());
+    }
+    all_resolved.then_some(composite)
 }
 
-/// Best-effort resolution of configured credential values for redaction before any transport connects.
-/// Resolves each `${env:...}` and `${file:...}` reference independently so one missing reference does
-/// not hide another readable credential in the same value, and skips non-regular or oversized files so
-/// startup never blocks on a named pipe.
-pub fn configured_secrets(cfg: &UpstreamConfig) -> Vec<Secret> {
-    let mut secrets = Vec::new();
-    let collect_value = |raw: &str, secrets: &mut Vec<Secret>, include_composite: bool| -> Option<String> {
-        let refs = parse_references(raw).ok()?;
-        let mut composite = String::new();
-        let mut all_resolved = true;
-        let mut had_ref = false;
-        for r in refs {
-            match r {
-                Reference::Literal(s) => composite.push_str(&s),
-                Reference::Env(name) => {
-                    had_ref = true;
-                    match std::env::var(&name) {
-                        Ok(v) if !v.is_empty() => {
-                            composite.push_str(&v);
-                            push_secret(secrets, v);
-                        }
-                        _ => {
-                            all_resolved = false;
-                            composite.push_str(UNRESOLVED_URL_PART);
-                        }
-                    }
-                }
-                Reference::File(path) => {
-                    had_ref = true;
-                    let shown = path.display().to_string();
-                    let full = expand_tilde(&shown);
-                    match read_regular_secret_file(&full) {
-                        Some(v) => {
-                            composite.push_str(&v);
-                            push_secret(secrets, v);
-                        }
-                        None => {
-                            all_resolved = false;
-                            composite.push_str(UNRESOLVED_URL_PART);
-                        }
+fn extract_partial_url_credentials(raw_url: &str, secrets: &mut Vec<Secret>) {
+    let without_frag = raw_url.split('#').next().unwrap_or(raw_url);
+    let (before_query, query) = match without_frag.split_once('?') {
+        Some((a, q)) => (a, Some(q)),
+        None => (without_frag, None),
+    };
+    if let Some((_, after_scheme)) = before_query.split_once("://") {
+        let authority = after_scheme.split('/').next().unwrap_or(after_scheme);
+        if let Some((userinfo, _)) = authority.rsplit_once('@')
+            && let Some((_, raw_pass)) = userinfo.split_once(':')
+            && let Some(pass) = collect_refs(raw_pass, secrets, false)
+            && !pass.is_empty()
+        {
+            let decoded = reqwest::Url::parse(&format!("http://u:{pass}@example.invalid/"))
+                .ok()
+                .and_then(|u| u.password().map(String::from))
+                .unwrap_or(pass);
+            push_secret(secrets, decoded);
+        }
+    }
+    if let Some(q) = query {
+        for pair in q.split('&').filter(|p| !p.is_empty()) {
+            let Some((raw_k, raw_v)) = pair.split_once('=') else { continue };
+            let Some(k) = collect_refs(raw_k, secrets, false) else { continue };
+            let Some(v) = collect_refs(raw_v, secrets, false) else { continue };
+            if let Ok(parsed) = reqwest::Url::parse(&format!("http://example.invalid/?{k}={v}")) {
+                for (dk, dv) in parsed.query_pairs() {
+                    if is_secret_name(&dk, false) && dv.len() >= MIN_SECRET_LEN {
+                        push_secret(secrets, dv.into_owned());
                     }
                 }
             }
         }
-        if all_resolved && had_ref && include_composite {
-            push_secret(secrets, composite.clone());
-        }
-        Some(composite)
-    };
+    }
+}
+
+/// Best-effort resolution of configured credential values for redaction before any transport connects.
+/// Resolves each `${env:...}` and `${file:...}` reference independently so one missing reference does
+/// not hide another readable credential in the same value, extracts URL credentials per component even
+/// when unrelated URL parts (such as a port reference) are missing, and opens files nonblocking as
+/// regular files so startup never blocks on a named pipe.
+pub fn configured_secrets(cfg: &UpstreamConfig) -> Vec<Secret> {
+    let mut secrets = Vec::new();
     let mut collect_map = |map: &BTreeMap<String, String>| {
         for v in map.values() {
-            let _ = collect_value(v, &mut secrets, true);
+            let _ = collect_refs(v, &mut secrets, true);
         }
     };
     match (cfg.transport, &cfg.stdio, &cfg.http) {
         (Transport::Stdio, Some(s), _) => collect_map(&s.env),
         (Transport::Http, _, Some(h)) => {
             collect_map(&h.headers);
-            if let Some(url) = collect_value(&h.url, &mut secrets, false)
-                && let Ok(parsed) = reqwest::Url::parse(&url)
-            {
-                for s in url_credentials(&parsed) {
-                    if !s.contains(UNRESOLVED_URL_PART) {
-                        push_secret(&mut secrets, s);
+            match collect_refs(&h.url, &mut secrets, false) {
+                Some(url) => {
+                    if let Ok(parsed) = reqwest::Url::parse(&url) {
+                        for s in url_credentials(&parsed) {
+                            push_secret(&mut secrets, s);
+                        }
+                    } else {
+                        extract_partial_url_credentials(&h.url, &mut secrets);
                     }
                 }
+                None => extract_partial_url_credentials(&h.url, &mut secrets),
             }
         }
         _ => {}

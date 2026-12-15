@@ -3052,18 +3052,20 @@ impl Wf {
             .clone()
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to answer; dismiss it instead"))?;
         self.refuse_stale_loose(&card)?;
-        if self.matched_option(&card.options, text).is_none() && is_question(&card.options, text) {
+        let matched = self.matched_option(&card.options, text);
+        if matched.is_none() && is_question(&card.options, text) {
             return self.discuss_card(&card, &ticket, text, Asked::Typed).await;
         }
-        if let Some(job) = self.merge_job(&card, &ticket, text)? {
+        let chosen = matched.as_deref().unwrap_or(text);
+        if let Some(job) = self.merge_job(&card, &ticket, chosen)? {
             drop(g);
             return match job {
                 crate::merge_answer::Job::Done(v) => Ok(v),
-                crate::merge_answer::Job::Merge(rec) => self.run_merge(*rec, text, &card.text).await,
+                crate::merge_answer::Job::Merge(rec) => self.run_merge(*rec, chosen, &card.text).await,
             };
         }
         if let Some(w) = card.worker.clone()
-            && let Some(out) = self.answer_relayed(&card, &w, text).await?
+            && let Some(out) = self.answer_relayed(&card, &w, chosen, matched.is_some()).await?
         {
             return Ok(out);
         }
@@ -3074,12 +3076,12 @@ impl Wf {
             Some(w) => format!(
                 "The user says {} about {id}, which {} sent past you to the board and still waits on \
                  (answer it with wf.reply to {}): {}",
-                json!(text),
+                json!(chosen),
                 w.label,
                 json!(w.label),
                 card.text
             ),
-            None => format!("The user says {} about {id}: {}", json!(text), card.text),
+            None => format!("The user says {} about {id}: {}", json!(chosen), card.text),
         };
         let handle = self.store.msg_new(BOARD, &ticket, "reply", &body, &self.now())?;
         let msg =
@@ -3088,7 +3090,8 @@ impl Wf {
         if out["delivery"] == "noted" {
             bail!("card {id}'s ticket is closed; dismiss it instead");
         }
-        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {text}"), &self.now(), &handle)?;
+        let stored = self.redact(chosen.to_string());
+        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {stored}"), &self.now(), &handle)?;
         if card.kind == "gate"
             && card.worker.is_none()
             && let Some(mut tl) = self
@@ -3411,26 +3414,23 @@ impl Wf {
     }
 
     fn matched_option(&self, options: &[String], text: &str) -> Option<String> {
-        if let Some(raw) = options.iter().find(|o| o.eq_ignore_ascii_case(text)) {
-            return Some(raw.clone());
-        }
         let redact = self.redactor();
-        redacted_options(options, &redact)
+        if let Some((_, raw)) = redacted_options(options, &redact)
             .into_iter()
             .zip(options.iter())
             .find(|(shown, _)| shown.eq_ignore_ascii_case(text))
-            .map(|(_, raw)| raw.clone())
+        {
+            return Some(raw.clone());
+        }
+        options.iter().find(|o| o.eq_ignore_ascii_case(text)).cloned()
     }
 
-    async fn answer_relayed(&self, card: &Card, w: &CardWorker, text: &str) -> Result<Option<Value>> {
-        let matched = self.matched_option(&card.options, text);
-        let passes = !is_merge_word(text)
-            && matched.as_deref().is_none_or(|o| !is_merge_word(o))
-            && (text.eq_ignore_ascii_case("hold") || matched.is_some());
+    async fn answer_relayed(&self, card: &Card, w: &CardWorker, chosen: &str, matched: bool) -> Result<Option<Value>> {
+        let passes = !is_merge_word(chosen) && (chosen.eq_ignore_ascii_case("hold") || matched);
         let Some(mut wl) = self.store.link_get(&w.thread)?.filter(|l| !l.closed && passes) else {
             return Ok(None);
         };
-        let body = format!("The user says {} about {}: {}", json!(text), card.id, card.text);
+        let body = format!("The user says {} about {}: {}", json!(chosen), card.id, card.text);
         let handle = self.store.msg_new(BOARD, &w.thread, "reply", &body, &self.now())?;
         let msg =
             format!("{}\n{}", header("reply", BOARD, &handle, None), capped(&body, &handle, self.config().reply_cap));
@@ -3438,10 +3438,11 @@ impl Wf {
         if out["delivery"] == "noted" {
             return Ok(None);
         }
-        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {text}"), &self.now(), &handle)?;
+        let stored = self.redact(chosen.to_string());
+        self.store.waiting_resolve_replied(BOARD, card.seq, &format!("answered: {stored}"), &self.now(), &handle)?;
         self.reach.hit(crate::reach::ReachPoint::RelayedGateAnswered);
         let note =
-            format!("the board's answer {} on card {} went straight to {} ({handle})", json!(text), card.id, w.label);
+            format!("the board's answer {} on card {} went straight to {} ({handle})", json!(stored), card.id, w.label);
         let h = self.store.msg_new(WATCHER, &wl.parent, HANDLED, &note, &self.now())?;
         wl.unread.push(h);
         self.store.link_save(&wl)?;
@@ -5282,7 +5283,14 @@ impl Wf {
         let q = asked_text(request, "request")?;
         let since = self.now();
         let question = format!("Theme: {q}");
-        let mut out = match self.launch_ask(&question, theme_ask_brief(q, based_on, file, false)?, started).await {
+        let rows = self.store.board_themes_all()?;
+        let redact = self.redactor();
+        let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
+        let pub_based_on = based_on.map(|b| ids.to_public(ids.to_raw(b), &redact));
+        let mut out = match self
+            .launch_ask(&question, theme_ask_brief(q, pub_based_on.as_deref(), file, false)?, started)
+            .await
+        {
             Err(e) => match e.downcast_ref::<Unconfirmed>() {
                 Some(u) => json!({"pending": true, "request": u.request, "question": question,
                                   "note": "T3 did not confirm the launch; inspan resends it until T3 answers"}),
@@ -5304,10 +5312,15 @@ impl Wf {
         let started = std::time::Instant::now();
         tracing::info!("board theme session starting");
         let q = asked_text(request, "request")?;
-        let brief = theme_ask_brief(q, based_on, file, true)?;
+        let rows = self.store.board_themes_all()?;
+        let redact = self.redactor();
+        let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
+        let raw_based_on = based_on.map(|b| ids.to_raw(b).to_string());
+        let pub_based_on = raw_based_on.as_deref().map(|r| ids.to_public(r, &redact));
+        let brief = theme_ask_brief(q, pub_based_on.as_deref(), file, true)?;
         let id = new_session_id();
         let request_id = format!("inspan-ask-{}", random_id());
-        self.create_theme_session(&id, &first_session(based_on, &request_id, q, &self.now()))?;
+        self.create_theme_session(&id, &first_session(raw_based_on.as_deref(), &request_id, q, &self.now()))?;
         self.changed();
         let seq = match self.launch_ask_as(&format!("Theme: {q}"), brief, started, request_id.clone()).await {
             Ok(v) => v["seq"].as_i64(),
@@ -5741,7 +5754,7 @@ impl Wf {
                 .iter()
                 .rev()
                 .filter(|i| i.kind == "assistant_message")
-                .find_map(|i| i.text.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from));
+                .find_map(|i| i.text.as_deref().filter(|t| !t.trim().is_empty()).map(String::from));
             if found.is_some() {
                 return Ok((th.clone(), found));
             }
@@ -5759,7 +5772,7 @@ impl Wf {
         let sent = card.handle.as_deref().map(|h| self.store.msg_get(h)).transpose()?.flatten();
         let thread = sent.map(|m| m.from).or_else(|| card.worker.map(|w| w.thread)).or(card.ticket);
         let message = match &thread {
-            Some(t) => self.last_answer(t, CARD_CONTEXT_CHARS).await?.1,
+            Some(t) => self.last_answer(t, CARD_CONTEXT_CHARS).await?.1.map(|s| self.redact(s).trim().to_string()),
             None => None,
         };
         Ok(json!({"id": card.id, "thread": thread, "message": message}))
@@ -5885,7 +5898,7 @@ impl Wf {
                         let clean = redact(text.clone());
                         data["status"] = json!("answered");
                         data["answer"] = json!(clean);
-                        data["answerCut"] = json!(clean.chars().count() > ANSWER_CAP);
+                        data["answerCut"] = json!(clean.trim().chars().count() > ANSWER_CAP);
                         data["answeredAt"] = json!(self.now());
                     }
                     data["archived"] = json!(false);
@@ -7615,13 +7628,24 @@ fn redact_opt(opt: &mut Option<String>, redact: &dyn Fn(String) -> String) {
     }
 }
 
+fn is_command_card(card: &Card) -> bool {
+    card.flow.is_some()
+        || card.offer.is_some()
+        || card.move_offer
+        || card.run.is_some()
+        || card.escalation.is_some()
+        || card.open_issue.is_some()
+        || card.approval.is_some()
+}
+
 fn redacted_options(options: &[String], redact: &dyn Fn(String) -> String) -> Vec<String> {
     let raw: Vec<String> = options.iter().cloned().map(redact).collect();
     let mut counts: HashMap<String, usize> = HashMap::new();
     for o in &raw {
         *counts.entry(o.to_ascii_lowercase()).or_insert(0) += 1;
     }
-    let mut used: HashSet<String> = HashSet::new();
+    let mut used: HashSet<String> =
+        counts.keys().cloned().chain(options.iter().map(|o| o.to_ascii_lowercase())).collect();
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut out = Vec::with_capacity(raw.len());
     for o in raw {
@@ -7636,7 +7660,6 @@ fn redacted_options(options: &[String], redact: &dyn Fn(String) -> String) -> Ve
                 }
             }
         } else {
-            used.insert(key);
             o
         };
         out.push(label);
@@ -7651,7 +7674,9 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     redact_opt(&mut card.ask, redact);
     redact_opt(&mut card.cause, redact);
     redact_opt(&mut card.ready_when, redact);
-    card.options = redacted_options(&card.options, redact);
+    if !is_command_card(card) {
+        card.options = redacted_options(&card.options, redact);
+    }
     for a in &mut card.asked {
         a.text = redact(std::mem::take(&mut a.text));
         if let Some(ans) = a.answer.as_mut() {
@@ -7715,7 +7740,6 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
             redact_opt(&mut turn.reply, redact);
         }
         for rev in &mut session.revisions {
-            rev.theme = crate::board_themes::safe_theme_id(&rev.theme, redact);
             rev.name = redact(std::mem::take(&mut rev.name));
         }
     }
@@ -7738,17 +7762,18 @@ pub(crate) fn ask_view_with(
     if let Some(a) = d["answer"].as_str() {
         let legacy_cut = a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3;
         let clean = if legacy_cut { redact_clipped(a.to_string()) } else { redact(a.to_string()) };
-        let changed = clean != a;
-        let over = clean.chars().count() > ANSWER_CAP;
+        let trimmed = clean.trim().to_string();
+        let changed = trimmed != a;
+        let over = trimmed.chars().count() > ANSWER_CAP;
         if d.get("answerCut").is_none() {
             v["answerCut"] = json!(legacy_cut);
             v["answer"] =
-                json!(if !legacy_cut && changed && over { truncate_chars(&clean, ANSWER_CAP) } else { clean });
+                json!(if !legacy_cut && changed && over { truncate_chars(&trimmed, ANSWER_CAP) } else { trimmed });
         } else if d["answerCut"] == json!(false) && !changed {
-            v["answer"] = json!(clean);
+            v["answer"] = json!(trimmed);
         } else {
             v["answerCut"] = json!(over || legacy_cut);
-            v["answer"] = json!(if legacy_cut { clean } else { truncate_chars(&clean, ANSWER_CAP) });
+            v["answer"] = json!(if legacy_cut { trimmed } else { truncate_chars(&trimmed, ANSWER_CAP) });
         }
     }
     v

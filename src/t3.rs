@@ -68,8 +68,9 @@ pub trait T3Client: Send + Sync {
         text
     }
 
-    fn redact_clipped_tail(&self, text: String) -> String {
-        text
+    #[doc(hidden)]
+    fn secret_values(&self) -> Vec<String> {
+        Vec::new()
     }
 
     fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {
