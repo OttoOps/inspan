@@ -511,7 +511,6 @@ struct SourceControlEdges {
     conflict_index: BTreeMap<String, Vec<(String, usize, bool)>>,
     known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
-    analyzed_issues: HashSet<String>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
     active_links: String,
@@ -523,7 +522,6 @@ struct SourceControlEdgesParts {
     code_deps: Vec<CodeDepEdge>,
     known_refs: BTreeMap<String, (IssueRef, Option<&'static str>)>,
     static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
-    analyzed_issues: HashSet<String>,
     local_repos: BTreeMap<String, LocalRepoInfo>,
     parent_of: BTreeMap<String, Vec<String>>,
     active_links: String,
@@ -560,7 +558,6 @@ impl SourceControlEdges {
             conflict_index,
             known_refs: parts.known_refs,
             static_issue_paths: parts.static_issue_paths,
-            analyzed_issues: parts.analyzed_issues,
             local_repos: parts.local_repos,
             parent_of: parts.parent_of,
             active_links: parts.active_links,
@@ -3483,7 +3480,6 @@ impl Wf {
             code_deps,
             known_refs,
             static_issue_paths: analysis.static_issue_paths,
-            analyzed_issues: analysis.analyzed_issues,
             local_repos,
             parent_of,
             active_links,
@@ -4436,7 +4432,6 @@ impl Wf {
         let ck = node_key(&cand_repo, candidate.number);
         let mut running_nums: Vec<u64> = Vec::new();
         let mut running_seen: HashSet<u64> = HashSet::new();
-        let mut missing_asks: Vec<(String, u64)> = Vec::new();
         for t in open {
             let Some((tr, tn)) = ticket_repo_canonical(covered, aliases, t) else { continue };
             let tk = node_key(&tr, tn);
@@ -4445,78 +4440,67 @@ impl Wf {
             }
             if running_seen.insert(tn) {
                 running_nums.push(tn);
-                if !sc.analyzed_issues.contains(&tk) {
-                    missing_asks.push((cand_repo.clone(), tn));
-                }
             }
         }
         if running_nums.is_empty() {
             return Ok(Vec::new());
         }
 
+        let asks: Vec<_> = std::iter::once(candidate.number)
+            .chain(running_nums.iter().copied())
+            .map(|n| (cand_repo.clone(), n))
+            .collect();
+        let local = sc.local_repos.get(&rkey);
         let mut live_closed = closed.clone();
         let mut static_paths: BTreeMap<String, BTreeSet<TargetPath>> = BTreeMap::new();
-        if let Some(p) = sc.static_issue_paths.get(&ck) {
-            static_paths.insert(ck.clone(), p.clone());
-        }
-        for &tn in &running_nums {
-            let tk = node_key(&cand_repo, tn);
-            if let Some(p) = sc.static_issue_paths.get(&tk) {
-                static_paths.insert(tk, p.clone());
-            }
-        }
         let mut extra_refs: BTreeMap<String, IssueRef> = BTreeMap::new();
-        if !missing_asks.is_empty() {
-            let local = sc.local_repos.get(&rkey);
-            for chunk in missing_asks.chunks(50) {
-                let (query, vars) = tickets_query(chunk, false);
-                let resp = self.github.graphql(&query, vars).await?;
-                if !resp["data"].is_object() {
-                    bail!(
-                        "wf.flow: revalidating running tickets' issues failed: {}",
-                        errors(&resp).unwrap_or_else(|| "no data".into())
-                    );
-                }
-                for (i, (query_repo, number)) in chunk.iter().enumerate() {
-                    let t = &resp["data"][format!("t{i}")];
-                    let final_repo = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(query_repo);
-                    let issue = &t["issue"];
-                    let tk = node_key(&cand_repo, *number);
-                    if issue["state"] == "CLOSED" {
-                        live_closed.insert(tk);
-                        continue;
-                    }
-                    if !issue["body"].is_string() {
-                        bail!(
-                            "wf.flow: could not read the body of {query_repo}#{number}: {}",
-                            errors(&resp).unwrap_or_else(|| "missing issue body".into())
-                        );
-                    }
-                    let parsed = parse_node(final_repo, issue)?;
-                    extra_refs.insert(
-                        tk.clone(),
-                        IssueRef {
-                            repo: parsed.issue.repo,
-                            number: parsed.issue.number,
-                            label: parsed.issue.label,
-                            url: parsed.issue.url,
-                            title: Some(parsed.issue.title),
-                        },
-                    );
-                    let sp = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
-                    if !sp.is_empty() {
-                        static_paths.insert(tk, sp);
-                    }
-                }
+        for chunk in asks.chunks(50) {
+            let (query, vars) = tickets_query(chunk, false);
+            let resp = self.github.graphql(&query, vars).await?;
+            if !resp["data"].is_object() {
+                bail!(
+                    "wf.flow: revalidating issue paths failed: {}",
+                    errors(&resp).unwrap_or_else(|| "no data".into())
+                );
             }
-            running_nums.retain(|tn| !live_closed.contains(&node_key(&cand_repo, *tn)));
-            if running_nums.is_empty() {
-                return Ok(Vec::new());
+            for (i, (query_repo, number)) in chunk.iter().enumerate() {
+                let t = &resp["data"][format!("t{i}")];
+                let final_repo = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(query_repo);
+                let issue = &t["issue"];
+                let tk = node_key(&cand_repo, *number);
+                if *number != candidate.number && issue["state"] == "CLOSED" {
+                    live_closed.insert(tk);
+                    continue;
+                }
+                let Ok(parsed) = parse_node(final_repo, issue) else {
+                    if let Some(paths) = sc.static_issue_paths.get(&tk) {
+                        static_paths.insert(tk, paths.clone());
+                    }
+                    continue;
+                };
+                let paths = flow_git::extract_static_issue_paths(&parsed.body_touches, &parsed.body_text, local);
+                if !paths.is_empty() {
+                    static_paths.insert(tk.clone(), paths);
+                }
+                extra_refs.insert(
+                    tk,
+                    IssueRef {
+                        repo: parsed.issue.repo,
+                        number: parsed.issue.number,
+                        label: parsed.issue.label,
+                        url: parsed.issue.url,
+                        title: Some(parsed.issue.title),
+                    },
+                );
             }
+        }
+        running_nums.retain(|tn| !live_closed.contains(&node_key(&cand_repo, *tn)));
+        if running_nums.is_empty() {
+            return Ok(Vec::new());
         }
 
         let repo_prs = self.read_repo_open_prs(&cand_repo, true).await?;
-        let live_local = match sc.local_repos.get(&rkey) {
+        let live_local = match local {
             Some(prev) => Some(flow_git::refresh_local_repo_worktrees(prev, repo_prs.default_branch.as_deref()).await),
             None => None,
         };
