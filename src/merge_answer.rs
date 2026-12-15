@@ -1,9 +1,9 @@
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, Card};
-use crate::codehost::{Branch, ChangeRef, CodeHost, Forge};
+use crate::codehost::{Branch, Change, ChangeRef, CodeHost, Forge};
 use crate::merge::MergeArgs;
 use crate::reconcile::{CardPr, CardStage};
 use crate::store::{Link, MergeWait, WaitStatus, Wake};
@@ -33,6 +33,10 @@ pub(crate) struct Answered {
 }
 
 impl Answered {
+    pub(crate) fn key(&self) -> String {
+        key(&self.repo, self.pr)
+    }
+
     fn change(&self) -> ChangeRef {
         ChangeRef::of_key(&self.repo, self.pr)
     }
@@ -61,8 +65,19 @@ impl Answered {
     }
 }
 
-pub(crate) enum Job {
-    Merge(Box<Answered>),
+pub(crate) struct MergeLease<'a> {
+    wf: &'a Wf,
+    key: (String, u64),
+}
+
+impl Drop for MergeLease<'_> {
+    fn drop(&mut self) {
+        self.wf.merging.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
+}
+
+pub(crate) enum Job<'a> {
+    Merge(Box<Answered>, MergeLease<'a>),
     Done(Value),
 }
 
@@ -99,11 +114,54 @@ impl Wf {
     }
 
     fn answered_put(&self, a: &Answered) -> Result<()> {
-        self.store.meta_set(&key(&a.repo, a.pr), &serde_json::to_string(a)?)
+        self.store.meta_set(&a.key(), &serde_json::to_string(a)?)
     }
 
     pub(crate) fn answered_drop(&self, repo: &str, pr: u64) -> Result<()> {
         self.store.meta_del(&key(repo, pr)).map(|_| ())
+    }
+
+    fn lease_merge(&self, rec: &Answered) -> Result<MergeLease<'_>> {
+        let key = (rec.repo.clone(), rec.pr);
+        let fresh = self.merging.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone());
+        ensure!(fresh, "a merge is already running for {}#{}", rec.repo, rec.pr);
+        Ok(MergeLease { wf: self, key })
+    }
+
+    pub(crate) fn merging(&self, key: &(String, u64)) -> bool {
+        self.merging.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
+    }
+
+    fn answer_wait(&self, rec: &Answered, status: WaitStatus, state: String, id: String) -> Result<MergeWait> {
+        Ok(MergeWait {
+            repo: rec.repo.clone(),
+            pr: rec.pr,
+            head: rec.head.clone(),
+            pull_request_id: id,
+            method: rec.method.as_ref().map(|m| m.to_ascii_uppercase()),
+            thread: Some(rec.ticket.clone()),
+            label: self.store.link_get(&rec.ticket)?.map(|l| l.label),
+            merge_state: state,
+            at: rec.at.clone().unwrap_or_else(|| self.now()),
+            status,
+            approval: self.new_id(),
+            failures: 0,
+            last_error: None,
+            advancing: None,
+        })
+    }
+
+    pub(crate) fn resume_answer(&self, rec: &Answered, change: &Change) -> Result<MergeWait> {
+        let status = if change.queued { WaitStatus::Sent } else { WaitStatus::Waiting };
+        let wait = self.answer_wait(rec, status, change.merge_state.clone(), change.id.clone().unwrap_or_default())?;
+        self.store.merge_wait_put(&wait)?;
+        Ok(wait)
+    }
+
+    pub(crate) fn bind_answer(&self, rec: &Answered, approval: &str) -> Result<()> {
+        let mut rec = rec.clone();
+        rec.approval = Some(approval.into());
+        self.answered_put(&rec)
     }
 
     fn worker_of(&self, ticket: &str, repo: &str, pr: u64) -> Result<Option<Link>> {
@@ -112,7 +170,7 @@ impl Wf {
         }))
     }
 
-    pub(crate) fn merge_job(&self, card: &Card, ticket: &str, text: &str) -> Result<Option<Job>> {
+    pub(crate) fn merge_job(&self, card: &Card, ticket: &str, text: &str) -> Result<Option<Job<'_>>> {
         let Some(p) = card.pr.as_ref().filter(|_| card.worker.is_none()) else { return Ok(None) };
         if self.config().board.reconcile_idle_minutes == 0 {
             return Ok(None);
@@ -148,36 +206,21 @@ impl Wf {
         }
         rec.head = head;
         rec.card = card.id.clone();
-        if !merge {
-            let approval = self.new_id();
-            let seen = self.store.pr_seen_get(&p.repo, p.number)?;
-            self.store.merge_wait_put(&MergeWait {
-                repo: p.repo.clone(),
-                pr: p.number,
-                head: rec.head.clone(),
-                pull_request_id: String::new(),
-                method: rec.method.clone(),
-                thread: Some(ticket.into()),
-                label: self.store.link_get(ticket)?.map(|l| l.label),
-                merge_state: seen.and_then(|s| s.merge_state).unwrap_or_else(|| "UNKNOWN".into()),
-                at: self.now(),
-                status: WaitStatus::Sent,
-                approval: approval.clone(),
-                failures: 0,
-                last_error: None,
-                advancing: None,
-            })?;
-            rec.approval = Some(approval);
-        }
-        self.answered_put(&rec)?;
-        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&format!("answered: {text}")), &self.now())? {
-            return Ok(None);
-        }
-        self.sync_merge_gate_pr(ticket)?;
-        self.changed();
+        rec.at = Some(self.now());
+        rec.approval = None;
+        let note = format!("answered: {text}");
         if merge {
-            return Ok(Some(Job::Merge(Box::new(rec))));
+            let lease = self.lease_merge(&rec)?;
+            self.store.resolve_merge_answer(card.seq, &note, &self.now(), &rec, None)?;
+            self.changed();
+            return Ok(Some(Job::Merge(Box::new(rec), lease)));
         }
+        let seen = self.store.pr_seen_get(&p.repo, p.number)?;
+        let state = seen.and_then(|s| s.merge_state).unwrap_or_else(|| "UNKNOWN".into());
+        let wait = self.answer_wait(&rec, WaitStatus::Sent, state, String::new())?;
+        rec.approval = Some(wait.approval.clone());
+        self.store.resolve_merge_answer(card.seq, &note, &self.now(), &rec, Some(&wait))?;
+        self.changed();
         let note = format!(
             "the board's answer \"ok\" on card {} accepted {} at head {}; inspan keeps waiting for {} to merge it",
             card.id,
@@ -189,7 +232,7 @@ impl Wf {
         Ok(Some(Job::Done(json!({"card": card.id, "accepted": rec.head, "delivery": "inspan"}))))
     }
 
-    fn ready_job(&self, card: &Card, p: &CardPr, ticket: &str, text: &str) -> Result<Option<Job>> {
+    fn ready_job(&self, card: &Card, p: &CardPr, ticket: &str, text: &str) -> Result<Option<Job<'_>>> {
         let Some(option) = card.options.iter().find(|o| o.eq_ignore_ascii_case(text) && o.starts_with("merge")) else {
             return Ok(None);
         };
@@ -217,15 +260,8 @@ impl Wf {
             approval: None,
             at: Some(self.now()),
         };
-        self.answered_put(&rec)?;
-        if !self.store.waiting_resolve_seq(BOARD, card.seq, Some(&format!("answered: {text}")), &self.now())? {
-            self.answered_drop(&rec.repo, rec.pr)?;
-            return Ok(None);
-        }
-        if let Some(mut tl) = self.store.link_get(ticket)?.filter(|l| l.gate.as_deref() == Some("merge")) {
-            tl.gate_pr = None;
-            self.store.link_save(&tl)?;
-        }
+        let lease = self.lease_merge(&rec)?;
+        self.store.resolve_merge_answer(card.seq, &format!("answered: {text}"), &self.now(), &rec, None)?;
         let note = format!(
             "the board's answer {} on card {} went to inspan, which merges {} at head {} in code",
             json!(option),
@@ -235,7 +271,7 @@ impl Wf {
         );
         self.handled(&rec.worker, ticket, &note)?;
         self.changed();
-        Ok(Some(Job::Merge(Box::new(rec))))
+        Ok(Some(Job::Merge(Box::new(rec), lease)))
     }
 
     pub(crate) async fn run_merge(&self, rec: Answered, said: &str, card_text: &str) -> Result<Value> {
