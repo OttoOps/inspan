@@ -649,7 +649,7 @@ impl Wf {
         if started.is_err() && self.store.launch_resolve_of_request(&request_id)?.is_some() {
             *one.held = Some(request_id.clone());
         }
-        let (seq, data, thread) = match started? {
+        let (seq, data) = match started? {
             Ok(launched) => launched,
             Err(_) => {
                 *one.held = Some(request_id.clone());
@@ -657,9 +657,6 @@ impl Wf {
             }
         };
         *one.held = Some(request_id);
-        if let Some(p) = &resolved.picked {
-            self.note_pool_launch(&mut json!({}), p, "Launch resolver", &thread);
-        }
         self.changed();
         Ok((Some(seq), views(&format!("l{seq}"), &data, &self.redactor(), &self.clipped_tail_redactor())))
     }

@@ -1210,6 +1210,13 @@ fn scratch_name(kind: &str) -> &'static str {
     }
 }
 
+fn scratch_pick_label(kind: &str) -> &'static str {
+    match kind {
+        crate::flow_triage::TRIAGE_KIND => "Triage DAG",
+        _ => "Launch resolver",
+    }
+}
+
 fn board_launch_key(label: &str) -> String {
     format!("board:{label}")
 }
@@ -6489,7 +6496,7 @@ impl Wf {
         launch: Launch,
         scratch: &ScratchLaunch,
         resolved: &ResolvedLaunch,
-    ) -> Result<std::result::Result<(i64, Value, String), String>> {
+    ) -> Result<std::result::Result<(i64, Value), String>> {
         let what = scratch_name(&scratch.kind);
         let request_id = launch.client_request_id.clone().unwrap_or_default();
         let _busy = Launching::claim(self, ask_launch_key(&request_id));
@@ -6526,11 +6533,14 @@ impl Wf {
             }
         };
         let thread = r.thread_id;
-        let (seq, data) = self
+        let (seq, mut data) = self
             .record_scratch(&request_id, scratch, &thread, &json!(r.link))?
             .ok_or_else(|| anyhow!("{what}: launch request {request_id} was already recorded"))?;
+        if let Some(p) = &resolved.picked {
+            self.note_pool_launch(&mut data, p, scratch_pick_label(&scratch.kind), &thread);
+        }
         let data = self.brief_scratch(scratch, seq, &thread, data).await?;
-        Ok(Ok((seq, data, thread)))
+        Ok(Ok((seq, data)))
     }
 
     fn refused_scratch(&self, request_id: &str, scratch: &ScratchLaunch, why: &str) -> Option<Value> {
@@ -6582,11 +6592,7 @@ impl Wf {
             Dispatch::Launched(r) => {
                 let thread = r.thread_id.as_str();
                 tracing::info!(thread, request = %id, "{what}: T3 confirmed thread {thread}");
-                let noted = match scratch.kind.as_str() {
-                    crate::flow_triage::TRIAGE_KIND => "Triage DAG",
-                    _ => "Launch resolver",
-                };
-                if !self.note_hold_launch(a.pick.as_ref(), noted, thread) {
+                if !self.note_hold_launch(a.pick.as_ref(), scratch_pick_label(&scratch.kind), thread) {
                     return;
                 }
                 let _triage = match scratch.kind.as_str() {

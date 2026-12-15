@@ -350,10 +350,7 @@ async fn a_dropped_triage_with_a_model_error_leaves_one_redacted_card() {
     h.fake.set_voice("https://example.test", &["private detail"]);
     h.fake.fault(Rule::on("orchestrator_capabilities").gate(&gate));
     h.fake.fault(Rule::on("orchestrator_capabilities").fail(Failure::down("private detail")));
-    tokio::select! {
-        result = h.app.start_flow_triage() => panic!("triage finished before model resolution: {result:?}"),
-        _ = gate.arrived() => {}
-    }
+    drop_at_gate(h.app.start_flow_triage(), &gate).await;
     gate.release();
     settle("triage failure", || !error_cards(&h).is_empty()).await;
     let cards = error_cards(&h);
@@ -371,23 +368,32 @@ async fn a_dropped_resolver_caller_keeps_the_pick_for_the_resend() {
     drop_scratch_and_resend(&h, h.app.resolve_launch_lines(lines)).await;
 }
 
+async fn drop_at_gate<T: std::fmt::Debug>(start: impl Future<Output = T>, gate: &Gate) {
+    tokio::select! {
+        result = start => panic!("the start finished while T3 held its call: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+}
+
+async fn release_unconfirmed(h: &H, gate: &Gate) {
+    let mut changed = h.app.wf.subscribe();
+    gate.release();
+    tokio::time::timeout(Duration::from_secs(5), changed.recv()).await.unwrap().unwrap();
+    assert!(error_cards(h).is_empty());
+}
+
 async fn drop_scratch_and_resend<T: std::fmt::Debug>(h: &H, start: impl Future<Output = T>) {
     let gate = Gate::new();
     h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
     lose_reply(h, 1);
-    tokio::select! {
-        result = start => panic!("the start finished while T3 held the launch: {result:?}"),
-        _ = gate.arrived() => {}
-    }
+    drop_at_gate(start, &gate).await;
     let requests = h.app.store.ask_launches().unwrap();
     assert_eq!(requests.len(), 1);
     let pick = requests[0].pick.as_ref().unwrap();
     assert_eq!(unbound_picks(h), 1);
     assert!(!pick.debit.is_empty());
     assert_eq!(credits(h), pick.debit);
-    let mut changed = h.app.wf.subscribe();
-    gate.release();
-    tokio::time::timeout(Duration::from_secs(5), changed.recv()).await.unwrap().unwrap();
+    release_unconfirmed(h, &gate).await;
     assert_eq!(credits(h), pick.debit);
     h.app.wf.resume_launches().await.unwrap();
     assert_eq!(sends(h), 2);
@@ -395,6 +401,68 @@ async fn drop_scratch_and_resend<T: std::fmt::Debug>(h: &H, start: impl Future<O
     assert!(h.app.store.ask_launches().unwrap().is_empty());
     assert_eq!(h.app.store.pick_get(pick.seq).unwrap().unwrap().thread.as_deref(), Some("launch:1"));
     assert_eq!(credits(h), pick.debit);
+    assert!(error_cards(h).is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_triage_refused_on_resend_reports_only_the_refusal() {
+    let h = pooled_triage();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate(&gate));
+    fail_to_reach(&h, 1);
+    refuse(&h, 2);
+    drop_at_gate(h.app.start_flow_triage(), &gate).await;
+    release_unconfirmed(&h, &gate).await;
+    h.app.wf.resume_launches().await.unwrap();
+    let cards = error_cards(&h);
+    assert!(cards.len() == 1 && cards[0].contains("launch refused"), "{cards:?}");
+    assert!(credits(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_duplicate_triage_leaves_no_failure_card() {
+    let h = pooled_triage();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").gate(&gate));
+    let first = h.app.start_flow_triage();
+    let duplicate = async {
+        gate.arrived().await;
+        tokio::select! {
+            biased;
+            result = h.app.start_flow_triage() => panic!("duplicate finished before the first launch: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
+        gate.release();
+    };
+    let (first, ()) = tokio::join!(first, duplicate);
+    first.unwrap();
+    let conflict = h.app.start_flow_triage().await.unwrap_err();
+    assert!(conflict.is::<inspan::flow_triage::TriageRunning>());
+    assert!(error_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_brief_keeps_the_confirmed_scratch_threads_pick() {
+    let h = pooled_triage();
+    refuse_brief(&h, h.app.start_flow_triage()).await;
+
+    let h = pooled();
+    refuse_brief(&h, h.app.resolve_launch_lines(vec![("the login bug".into(), None)])).await;
+}
+
+async fn refuse_brief<T: std::fmt::Debug>(h: &H, start: impl Future<Output = T>) {
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_send").gate(&gate));
+    h.fake.fault(Rule::on("t3_thread_send").fail(Failure::refused("brief refused")));
+    drop_at_gate(start, &gate).await;
+    let debited = credits(h);
+    assert!(!debited.is_empty());
+    assert!(h.app.store.pick_by_thread("launch:1").unwrap().is_some());
+    gate.release();
+    settle("brief refusal", || !error_cards(h).is_empty()).await;
+    assert_eq!(error_cards(h).len(), 1);
+    assert_eq!(credits(h), debited);
+    assert!(h.app.store.pick_by_thread("launch:1").unwrap().is_some());
 }
 
 #[tokio::test]
