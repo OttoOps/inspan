@@ -1076,7 +1076,6 @@ impl Wf {
                 let mut out = Box::pin(self.send(me, a)).await?;
                 warn_long_options(&mut out, asked);
                 if closing && out.is_object() {
-                    self.record_closed_ticket_issue(me).await;
                     let settled = self.settle_ticket_status(me).await;
                     if let Some(v) = settled.status {
                         out["issueStatus"] = v;
@@ -1446,6 +1445,24 @@ impl Wf {
             Some(o) => Some(checked_options(o)?),
             None => None,
         };
+        let closing = CLOSING.contains(&a.kind.as_str());
+        let mut read_before_lock = false;
+        let resolved_close = if closing {
+            let pre = self.store.link_get(me)?.filter(|l| !l.closed && l.parent == BOARD);
+            if let Some(pre) = pre {
+                if let Err(e) = self.read_thread(me).await
+                    && !e.is_not_found()
+                {
+                    self.forget_live(me);
+                }
+                read_before_lock = true;
+                Some((pre.opened.clone(), pre.label.clone(), self.resolve_closing_board_issue(&pre).await))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let _g = self.lock.lock().await;
         let mut ln = self
             .store
@@ -1468,7 +1485,8 @@ impl Wf {
         {
             p.stop_waiting();
         }
-        if CLOSING.contains(&a.kind.as_str())
+        if closing
+            && !read_before_lock
             && let Err(e) = self.read_thread(me).await
             && !e.is_not_found()
         {
@@ -1526,6 +1544,31 @@ impl Wf {
             return self.relay_up(ln, ticket, &a.kind, &handle, &body, options, blocker);
         }
         if closing {
+            if ln.parent == BOARD
+                && let Some((pre_opened, pre_label, resolved)) = resolved_close
+                && ln.opened == pre_opened
+                && ln.label == pre_label
+                && ln.identity.issue.as_deref() == resolved.expected_issue.as_deref()
+            {
+                if ln.identity.issue.is_none()
+                    && let Some(issue) = resolved.issue
+                {
+                    ln.identity.issue = Some(issue);
+                    ln.closed_repo = None;
+                }
+                if ln.identity.issue.is_some()
+                    && ln.identity.issue_node.is_none()
+                    && let Some(node) = resolved.node
+                {
+                    ln.identity.issue_node = Some(node);
+                }
+                if ln.identity.issue.is_none()
+                    && ln.closed_repo.is_none()
+                    && let Some(repo) = resolved.closed_repo
+                {
+                    ln.closed_repo = Some(repo);
+                }
+            }
             ln.closed = true;
             ln.closed_at = Some(now.clone());
             ln.closed_how = Some(a.kind.clone());
@@ -1534,18 +1577,21 @@ impl Wf {
             ln.gate_pr = None;
             wake = true;
         }
-        if closing {
-            self.flow_soon();
-        }
         if ln.parent == BOARD {
             if closing {
                 self.reach.hit(ReachPoint::TicketClosed);
             }
             self.store.link_save(&ln)?;
+            if closing {
+                self.flow_soon();
+            }
             if closing && !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
                 self.reach.hit(ReachPoint::OutboxHeldThenClosed);
             }
             return self.board_receive(&ln, &a.kind, &handle, &body, options, blocker);
+        }
+        if closing {
+            self.flow_soon();
         }
         if !wake {
             ln.unread.push(handle.clone());
@@ -1583,8 +1629,7 @@ impl Wf {
             return Some(repo);
         }
         let live = self.live_of(&ln.child).unwrap_or(Value::Null);
-        if let Some(repo) = live["pr"]["repository"].as_str().and_then(|r| crate::flow::matching_github_repo(r, short))
-        {
+        if let Some(repo) = live_github_pr_repo(&live, short) {
             return Some(repo);
         }
         if let Ok(all) = self.store.links_all() {
@@ -1603,62 +1648,41 @@ impl Wf {
             return Some(repo);
         }
         let live = self.live_of(&ln.child).unwrap_or(Value::Null);
-        if let Some(repo) = live["pr"]["repository"].as_str().and_then(|r| crate::flow::matching_github_repo(r, short))
-        {
+        if let Some(repo) = live_github_pr_repo(&live, short) {
             return Some(repo);
         }
         let pid = ln.project.as_deref().or_else(|| live["project"].as_str())?;
         self.known_project_github_repo(pid).and_then(|r| crate::flow::matching_github_repo(&r, short))
     }
 
-    pub(crate) async fn record_closed_ticket_issue(&self, me: &str) {
-        let Some(ln) = self.store.link_get(me).ok().flatten().filter(|l| l.closed && l.parent == BOARD) else {
-            return;
-        };
+    async fn resolve_closing_board_issue(&self, ln: &Link) -> ClosedIdentity {
+        let mut out = ClosedIdentity { expected_issue: ln.identity.issue.clone(), ..Default::default() };
         if ln.identity.issue.is_some() && ln.identity.issue_node.is_some() {
-            return;
+            return out;
         }
         if let Some(existing) = ln.identity.issue.as_deref() {
-            let Some(parsed) = crate::board::parse_github_issue_only(existing) else { return };
-            let Some((owner, repo, number)) = parsed.github_parts() else { return };
+            let Some(parsed) = crate::board::parse_github_issue_only(existing) else { return out };
+            let Some((owner, repo, number)) = parsed.github_parts() else { return out };
             match crate::github::read_issue_node(&*self.github, owner, repo, number).await {
-                Ok(node) => {
-                    let update = crate::store::ClosedIssueUpdate {
-                        closed_at: ln.closed_at.as_deref(),
-                        closed_how: ln.closed_how.as_deref(),
-                        expected_issue: Some(existing),
-                        issue: None,
-                        node: Some(&node.id),
-                        closed_repo: None,
-                    };
-                    match self.store.link_record_closed_issue(&ln.child, BOARD, update) {
-                        Ok(true) => {
-                            self.changed();
-                        }
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!("recording issue node for closed {} failed: {e:#}", ln.label),
-                    }
-                }
-                Err(e) => {
-                    tracing::debug!("verifying closed {}'s issue {existing} failed: {}", ln.label, e.message);
-                }
+                Ok(node) => out.node = Some(node.id),
+                Err(e) => tracing::debug!("verifying closing {}'s issue {existing} failed: {}", ln.label, e.message),
             }
-            return;
+            return out;
         }
         let (candidate, fallback_repo) = if let Some(parsed) = crate::board::parse_github_issue_only(&ln.label) {
-            let Some((o, r, n)) = parsed.github_parts() else { return };
+            let Some((o, r, n)) = parsed.github_parts() else { return out };
             let repo = format!("{o}/{r}");
             (Some((o.to_string(), r.to_string(), n)), Some(repo))
         } else if let Some((repo, number, _)) = self.store.links_all().ok().and_then(|all| {
             let workers: Vec<&Link> = all.iter().filter(|w| w.parent == ln.child && w.role == "worker").collect();
-            crate::flow::worker_closed_issue(&ln, &workers, &HashMap::new())
+            crate::flow::worker_closed_issue(ln, &workers, &HashMap::new())
         }) {
-            let Some((o, r)) = repo.split_once('/') else { return };
+            let Some((o, r)) = repo.split_once('/') else { return out };
             (Some((o.to_string(), r.to_string(), number)), None)
         } else if let Some((_, number)) = crate::flow::short_label_issue(&ln.label) {
-            match self.closing_repo_for_link(&ln).await {
+            match self.closing_repo_for_link(ln).await {
                 Some(repo) => {
-                    let Some((o, r)) = repo.split_once('/') else { return };
+                    let Some((o, r)) = repo.split_once('/') else { return out };
                     (Some((o.to_string(), r.to_string(), number)), Some(repo))
                 }
                 None => (None, None),
@@ -1666,60 +1690,32 @@ impl Wf {
         } else {
             (None, None)
         };
-        let Some((owner, repo, number)) = candidate else { return };
+        let Some((owner, repo, number)) = candidate else { return out };
         match crate::github::read_issue_node(&*self.github, &owner, &repo, number).await {
             Ok(issue_node) => {
                 let verified = crate::board::parse_github_issue_only(&issue_node.url)
                     .and_then(|p| p.github_parts().map(|(o, r, n)| format!("{o}/{r}#{n}")))
                     .unwrap_or_else(|| format!("{}#{}", issue_node.repo, issue_node.number));
-                let update = crate::store::ClosedIssueUpdate {
-                    closed_at: ln.closed_at.as_deref(),
-                    closed_how: ln.closed_how.as_deref(),
-                    expected_issue: None,
-                    issue: Some(&verified),
-                    node: Some(&issue_node.id),
-                    closed_repo: None,
-                };
-                match self.store.link_record_closed_issue(&ln.child, BOARD, update) {
-                    Ok(true) => {
-                        self.changed();
-                    }
-                    Ok(false) => {}
-                    Err(e) => tracing::warn!("recording verified issue for closed {} failed: {e:#}", ln.label),
-                }
+                out.issue = Some(verified);
+                out.node = Some(issue_node.id);
             }
             Err(e) if !e.permission && crate::board::not_found(&e) => {
                 tracing::debug!(
-                    "closed {}'s candidate {owner}/{repo}#{number} was not found on GitHub: {}",
+                    "closing {}'s candidate {owner}/{repo}#{number} was not found on GitHub: {}",
                     ln.label,
                     e.message
                 );
             }
             Err(e) => {
                 tracing::debug!(
-                    "verifying closed {}'s candidate {owner}/{repo}#{number} failed: {}",
+                    "verifying closing {}'s candidate {owner}/{repo}#{number} failed: {}",
                     ln.label,
                     e.message
                 );
-                if let Some(repo) = fallback_repo.as_deref() {
-                    let update = crate::store::ClosedIssueUpdate {
-                        closed_at: ln.closed_at.as_deref(),
-                        closed_how: ln.closed_how.as_deref(),
-                        expected_issue: None,
-                        issue: None,
-                        node: None,
-                        closed_repo: Some(repo),
-                    };
-                    match self.store.link_record_closed_issue(&ln.child, BOARD, update) {
-                        Ok(true) => {
-                            self.changed();
-                        }
-                        Ok(false) => {}
-                        Err(e) => tracing::warn!("recording closing repo for closed {} failed: {e:#}", ln.label),
-                    }
-                }
+                out.closed_repo = fallback_repo;
             }
         }
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2821,4 +2817,22 @@ impl Wf {
 
 fn closed_pr_counts(th: &Value) -> Option<(u64, u64)> {
     th["pullRequestCount"].as_u64().zip(th["openPullRequestCount"].as_u64()).filter(|(all, open)| all > open)
+}
+
+#[derive(Default)]
+struct ClosedIdentity {
+    expected_issue: Option<String>,
+    issue: Option<String>,
+    node: Option<String>,
+    closed_repo: Option<String>,
+}
+
+fn live_github_pr_repo(live: &Value, short: &str) -> Option<String> {
+    let pr = &live["pr"];
+    let url = pr["url"].as_str()?;
+    let host = url.split_once("://")?.1.split('/').next()?;
+    if !host.eq_ignore_ascii_case("github.com") {
+        return None;
+    }
+    pr["repository"].as_str().and_then(|r| crate::flow::matching_github_repo(r, short))
 }

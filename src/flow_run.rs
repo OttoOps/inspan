@@ -847,8 +847,11 @@ pub(crate) fn plan_run(members: &[RunIssue], inputs: RunPlanInputs<'_>, chosen: 
                 .get(&m.key())
                 .is_some_and(|ns| ns.iter().any(|n| n.is_none() || m.node.is_none() || *n == m.node.as_deref()))
     };
+    let stalled_nodes: HashSet<&str> = view.stalled.values().filter_map(|n| n.as_deref()).collect();
     let stalled = |m: &RunIssue| {
-        !preview && view.stalled.get(&m.key()).is_some_and(|n| m.node.is_none() || n.is_none() || m.node == *n)
+        !preview
+            && (m.node.as_deref().is_some_and(|n| stalled_nodes.contains(n))
+                || view.stalled.get(&m.key()).is_some_and(|n| m.node.is_none() || n.is_none() || m.node == *n))
     };
     let busy = if preview { 0 } else { members.iter().filter(|m| runs(m)).count() };
     let room = slots.saturating_sub(busy).min(cap_free).min(most);

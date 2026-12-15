@@ -473,16 +473,6 @@ pub enum Bind {
 
 pub const LEGACY_LAUNCH_ID: &str = "legacy-";
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ClosedIssueUpdate<'a> {
-    pub closed_at: Option<&'a str>,
-    pub closed_how: Option<&'a str>,
-    pub expected_issue: Option<&'a str>,
-    pub issue: Option<&'a str>,
-    pub node: Option<&'a str>,
-    pub closed_repo: Option<&'a str>,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
@@ -1541,52 +1531,6 @@ impl Store {
             return Ok(false);
         }
         ln.identity.issue_node = Some(node.to_string());
-        tx.execute("UPDATE links SET data = ?2 WHERE child = ?1", params![child, serde_json::to_string(&ln)?])?;
-        self.commit(tx)?;
-        Ok(true)
-    }
-
-    /// Record a verified issue (and node id when known) or closing-time repo placement on a closed
-    /// link, only while it still matches the close event and prior issue identity.
-    pub fn link_record_closed_issue(&self, child: &str, parent: &str, u: ClosedIssueUpdate<'_>) -> Result<bool> {
-        let mut conn = self.lock();
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let raw: Option<String> =
-            tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
-        let Some(mut ln) = raw.map(|s| serde_json::from_str::<Link>(&s)).transpose()? else { return Ok(false) };
-        if !ln.closed
-            || ln.parent != parent
-            || ln.closed_at.as_deref() != u.closed_at
-            || ln.closed_how.as_deref() != u.closed_how
-            || ln.identity.issue.as_deref() != u.expected_issue
-        {
-            return Ok(false);
-        }
-        let mut changed = false;
-        if ln.identity.issue.is_none()
-            && let Some(issue) = u.issue
-        {
-            ln.identity.issue = Some(issue.to_string());
-            ln.closed_repo = None;
-            changed = true;
-        }
-        if ln.identity.issue.is_some()
-            && ln.identity.issue_node.is_none()
-            && let Some(node) = u.node
-        {
-            ln.identity.issue_node = Some(node.to_string());
-            changed = true;
-        }
-        if ln.identity.issue.is_none()
-            && ln.closed_repo.is_none()
-            && let Some(repo) = u.closed_repo
-        {
-            ln.closed_repo = Some(repo.to_string());
-            changed = true;
-        }
-        if !changed {
-            return Ok(false);
-        }
         tx.execute("UPDATE links SET data = ?2 WHERE child = ?1", params![child, serde_json::to_string(&ln)?])?;
         self.commit(tx)?;
         Ok(true)
@@ -4778,9 +4722,9 @@ mod tests {
     }
 
     #[test]
-    fn link_record_closed_issue_pins_verified_identity_without_overwriting_existing_values() {
+    fn closed_repo_is_optional_for_legacy_links_and_round_trips_on_save() {
         let store = Store::open_memory().unwrap();
-        let raw = serde_json::json!({"child": "mcp:t1", "parent": "board", "label": "widgets#1", "role": "ticket",
+        let legacy = serde_json::json!({"child": "mcp:t1", "parent": "board", "label": "widgets#1", "role": "ticket",
             "parentRole": null, "params": {"down": 45, "miss": 2, "stall": 240}, "link": null, "opened": "t0",
             "lastUp": "t1", "lastSeen": null, "lastNudge": null, "nudges": 0, "escalated": false, "reported": [],
             "gate": null, "gateSince": null, "closed": true, "closedAt": "t1", "closedHow": "handoff", "unread": [],
@@ -4789,134 +4733,16 @@ mod tests {
             .with(|c| {
                 c.execute(
                     "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:t1', 'board', 1, ?1)",
-                    [raw.to_string()],
+                    [legacy.to_string()],
                 )
             })
             .unwrap();
-
-        assert!(
-            store
-                .link_record_closed_issue(
-                    "mcp:t1",
-                    "board",
-                    ClosedIssueUpdate {
-                        closed_at: Some("t1"),
-                        closed_how: Some("handoff"),
-                        expected_issue: None,
-                        issue: Some("fork/widgets#1"),
-                        node: Some("I_fork_1"),
-                        closed_repo: None,
-                    }
-                )
-                .unwrap()
-        );
-        let ln = store.link_get("mcp:t1").unwrap().unwrap();
-        assert_eq!(ln.identity.issue.as_deref(), Some("fork/widgets#1"));
-        assert_eq!(ln.identity.issue_node.as_deref(), Some("I_fork_1"));
+        let mut ln = store.link_get("mcp:t1").unwrap().unwrap();
         assert_eq!(ln.closed_repo, None);
 
-        // Stale close timestamp or mismatched expected issue is ignored.
-        assert!(
-            !store
-                .link_record_closed_issue(
-                    "mcp:t1",
-                    "board",
-                    ClosedIssueUpdate {
-                        closed_at: Some("t0"),
-                        closed_how: Some("handoff"),
-                        expected_issue: Some("fork/widgets#1"),
-                        issue: Some("acme/widgets#1"),
-                        node: Some("I_acme_1"),
-                        closed_repo: None,
-                    }
-                )
-                .unwrap()
-        );
-        assert!(
-            !store
-                .link_record_closed_issue(
-                    "mcp:t1",
-                    "board",
-                    ClosedIssueUpdate {
-                        closed_at: Some("t1"),
-                        closed_how: Some("handoff"),
-                        expected_issue: None,
-                        issue: Some("acme/widgets#1"),
-                        node: Some("I_acme_1"),
-                        closed_repo: None,
-                    }
-                )
-                .unwrap()
-        );
-        let ln = store.link_get("mcp:t1").unwrap().unwrap();
-        assert_eq!(ln.identity.issue.as_deref(), Some("fork/widgets#1"));
-        assert_eq!(ln.identity.issue_node.as_deref(), Some("I_fork_1"));
-    }
-
-    #[test]
-    fn link_record_closed_issue_adds_node_to_existing_issue_or_records_closed_repo_fallback() {
-        let store = Store::open_memory().unwrap();
-        let with_issue = serde_json::json!({"child": "mcp:t1", "parent": "board", "label": "widgets#1", "role": "ticket",
-            "parentRole": null, "params": {"down": 45, "miss": 2, "stall": 240}, "link": null, "opened": "t0",
-            "lastUp": "t1", "lastSeen": null, "lastNudge": null, "nudges": 0, "escalated": false, "reported": [],
-            "gate": null, "gateSince": null, "closed": true, "closedAt": "t1", "closedHow": "closed", "unread": [],
-            "badRun": null, "issue": "acme/widgets#1"});
-        let label_only = serde_json::json!({"child": "mcp:t2", "parent": "board", "label": "widgets#2", "role": "ticket",
-            "parentRole": null, "params": {"down": 45, "miss": 2, "stall": 240}, "link": null, "opened": "t0",
-            "lastUp": "t1", "lastSeen": null, "lastNudge": null, "nudges": 0, "escalated": false, "reported": [],
-            "gate": null, "gateSince": null, "closed": true, "closedAt": "t1", "closedHow": "handoff", "unread": [],
-            "badRun": null});
-        store
-            .with(|c| {
-                c.execute(
-                    "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:t1', 'board', 1, ?1)",
-                    [with_issue.to_string()],
-                )?;
-                c.execute(
-                    "INSERT INTO links (child, parent, closed, data) VALUES ('mcp:t2', 'board', 1, ?1)",
-                    [label_only.to_string()],
-                )
-            })
-            .unwrap();
-
-        assert!(
-            store
-                .link_record_closed_issue(
-                    "mcp:t1",
-                    "board",
-                    ClosedIssueUpdate {
-                        closed_at: Some("t1"),
-                        closed_how: Some("closed"),
-                        expected_issue: Some("acme/widgets#1"),
-                        issue: None,
-                        node: Some("I_acme_1"),
-                        closed_repo: None,
-                    }
-                )
-                .unwrap()
-        );
-        let t1 = store.link_get("mcp:t1").unwrap().unwrap();
-        assert_eq!(t1.identity.issue.as_deref(), Some("acme/widgets#1"));
-        assert_eq!(t1.identity.issue_node.as_deref(), Some("I_acme_1"));
-
-        assert!(
-            store
-                .link_record_closed_issue(
-                    "mcp:t2",
-                    "board",
-                    ClosedIssueUpdate {
-                        closed_at: Some("t1"),
-                        closed_how: Some("handoff"),
-                        expected_issue: None,
-                        issue: None,
-                        node: None,
-                        closed_repo: Some("fork/widgets"),
-                    }
-                )
-                .unwrap()
-        );
-        let t2 = store.link_get("mcp:t2").unwrap().unwrap();
-        assert_eq!(t2.identity.issue, None);
-        assert_eq!(t2.closed_repo.as_deref(), Some("fork/widgets"));
+        ln.closed_repo = Some("fork/widgets".into());
+        store.link_save(&ln).unwrap();
+        let reloaded = store.link_get("mcp:t1").unwrap().unwrap();
+        assert_eq!(reloaded.closed_repo.as_deref(), Some("fork/widgets"));
     }
 }
