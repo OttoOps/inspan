@@ -270,6 +270,10 @@ struct Ask {
     context: String,
 }
 
+fn action_line(what: &str, act: &str, url: &str) -> String {
+    format!("**ACTION NEEDED:** {what}: {act}, here: {url}")
+}
+
 fn exit_ask(what: String, context: String) -> Ask {
     Ask { what, reply: "reply \"requeue\" to queue it again, or \"hold\" to leave it out", context }
 }
@@ -1340,15 +1344,25 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
             return Ok(());
         }
         let verb = if w.status == WaitStatus::Sent { "keep" } else { "queue" };
-        let ask = Ask {
-            what: format!("{} would not {verb} {} ({why})", t.forge(), t.label()),
-            reply: "reply \"merge\" to try again, or \"hold\" to leave it",
-            context: format!(
-                "It was approved at head {}. {} refused {MAX_FAILURES} checks in a row.",
-                w.head,
-                t.forge()
-            ),
+        let mut context =
+            format!("It was approved at head {}. {} refused {MAX_FAILURES} checks in a row.", w.head, t.forge());
+        let reply = "reply \"merge\" to try again, or \"hold\" to leave it";
+        let what = if why.contains(['\r', '\n']) {
+            let details = self.redact(why.to_owned());
+            context.push('\n');
+            for line in details.lines().flat_map(|line| line.split('\r')) {
+                context.push_str("\n> ");
+                context.push_str(line);
+            }
+            let summary = |label: &str| format!("{} would not {verb} {label} (see full message)", t.forge());
+            let full = summary(&t.label());
+            let url = t.url(&*self.host);
+            let longest = action_line(&full, &no_ticket(t.forge()), &url);
+            if crate::board::card_text(&longest).ends_with(&url) { full } else { summary(&format!("#{}", t.number)) }
+        } else {
+            format!("{} would not {verb} {} ({why})", t.forge(), t.label())
         };
+        let ask = Ask { what, reply, context };
         self.raise(t, w.thread.as_deref(), "report", &ask, t.pr(&w.head), event, Some(&w.approval), pass)?;
         self.retire_merge_wait(&w)?;
         self.feed_note(t, w.thread.as_deref(), &format!("{} could not be queued: {why}", t.label()))?;
@@ -1383,9 +1397,9 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let unticketed = no_ticket(t.forge());
         let act = if link.is_some() { ask.reply } else { &unticketed };
         let from = t.sender();
-        let tail = if ask.context.is_empty() { String::new() } else { format!("\n\n{}", ask.context) };
         let url = t.url(&*self.host);
-        let body = format!("**ACTION NEEDED:** {}: {act}, here: {url}{tail}", ask.what);
+        let action = action_line(&ask.what, act, &url);
+        let body = if ask.context.is_empty() { action.clone() } else { format!("{action}\n\n{}", ask.context) };
         let pr = CardPr { url: Some(url), ..pr };
         let mark = |to: &str| match event {
             Some(e) => self.store.pr_event_mark(&t.repo, t.number, e, to, &self.now()).map(|_| ()),
@@ -1401,7 +1415,7 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                     link: l.link.as_deref(),
                     body: &body,
                     handle: Some(&handle),
-                    options: None,
+                    options: Some(crate::board::reply_options(&action)),
                     pr: Some(pr),
                     approval,
                     offer: None,

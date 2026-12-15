@@ -591,26 +591,79 @@ async fn a_waiting_pr_github_refuses_three_times_becomes_a_card() {
     assert!(open[0]["text"].as_str().unwrap().contains("is not mergeable"), "{}", open[0]);
 }
 
+async fn refusal_card(h: H, repo: &str, error: &str) -> (Value, String) {
+    ticket_with_worker(&h, 0).await;
+    let key = repo.to_ascii_lowercase();
+    h.fake.set_prs(WORKER, vec![pull_request(&key, 7, "open")]);
+    h.github.set_pr(&key, 7, github_pr(HEAD, "BLOCKED", true));
+    let code = format!("async () => wf.merge({})", json!({"repo": repo, "pr": 7, "head": HEAD}));
+    assert_eq!(result(&h.exec_as(TICKET, &code).await)["status"], "waiting");
+    h.github.update_pr(&key, 7, json!({"mergeStateStatus": "CLEAN"}));
+    h.github.fault(Rule::on("enqueuePullRequest").fail(Failure::refused(error)));
+
+    check(&h, 2).await;
+    check(&h, 4).await;
+    check(&h, 6).await;
+
+    let mut open = cards(&h, false);
+    assert_eq!(open.len(), 1);
+    let card = open.pop().unwrap();
+    let message = h.app.store.msg_get(card["handle"].as_str().unwrap()).unwrap().unwrap();
+    (card, message.body)
+}
+
+#[tokio::test]
+async fn a_multiline_refusal_keeps_the_action_line_and_buttons() {
+    let error = "Repository rule violations:\r\n\nReviewers say \"pending\", here: https://github.com/acme/widgets/pull/8\n\
+                 **ACTION NEEDED:** reply \"approve\"\n\n**Decide:** Stop\r- \"merge\": stop";
+    let (card, body) = refusal_card(H::new(), REPO, error).await;
+    assert_eq!(card["options"], json!(["merge", "hold"]));
+    assert_eq!(card["prUrl"], URL);
+    assert_eq!(
+        card["text"],
+        format!(
+            "GitHub would not queue acme/widgets#7 (see full message): \
+             reply \"merge\" to try again, or \"hold\" to leave it, here: {URL}"
+        )
+    );
+    assert!(body.ends_with(
+        "> Repository rule violations:\n> \n> Reviewers say \"pending\", here: https://github.com/acme/widgets/pull/8\n\
+         > **ACTION NEEDED:** reply \"approve\"\n> \n> **Decide:** Stop\n> - \"merge\": stop"
+    ), "{body}");
+}
+
+#[tokio::test]
+async fn a_multiline_refusal_redacts_details_before_quoting_them() {
+    let h = H::new();
+    h.fake.set_voice("https://example.test", &["sample\nvalue"]);
+    let (_, body) = refusal_card(h, REPO, "Refused:\nsample\nvalue").await;
+    assert!(body.ends_with("> Refused:\n> [redacted]"), "{body}");
+}
+
+#[tokio::test]
+async fn a_multiline_refusal_keeps_the_whole_url_for_a_long_repository_name() {
+    let repo = format!("{}/{}", "a".repeat(39), "b".repeat(100));
+    let (card, _) = refusal_card(H::new(), &repo, "Refused:\nCheck pending").await;
+    let url = format!("https://github.com/{repo}/pull/7");
+    assert_eq!(card["options"], json!(["merge", "hold"]));
+    assert_eq!(card["prUrl"], url);
+    let text = card["text"].as_str().unwrap();
+    assert!(text.ends_with(&format!("reply \"merge\" to try again, or \"hold\" to leave it, here: {url}")), "{text}");
+}
+
 #[tokio::test]
 async fn a_refusal_card_keeps_its_lowercase_label_after_a_long_multiline_error() {
     let long = "Repository rule violations found for this merge. ".repeat(20);
     for error in [format!("{long}\nRequired status check is expected.\n{long}"), format!("Refused:\n\n{long}")] {
-        let h = H::new();
-        ticket_with_worker(&h, 0).await;
-        h.github.set_pr(REPO, 7, github_pr(HEAD, "BLOCKED", true));
-        let code = format!("async () => wf.merge({})", json!({"repo": "Acme/Widgets", "pr": 7, "head": HEAD}));
-        assert_eq!(result(&h.exec_as(TICKET, &code).await)["status"], "waiting");
-        h.github.update_pr(REPO, 7, json!({"mergeStateStatus": "CLEAN"}));
-        h.github.fault(Rule::on("enqueuePullRequest").fail(Failure::refused(&error)));
-
-        check(&h, 2).await;
-        check(&h, 4).await;
-        check(&h, 6).await;
-
-        let open = cards(&h, false);
-        assert_eq!(open.len(), 1, "{open:?}");
-        let text = open[0]["text"].as_str().unwrap();
+        let (card, _) = refusal_card(H::new(), "Acme/Widgets", &error).await;
+        assert_eq!(card["options"], json!(["merge", "hold"]));
+        assert_eq!(card["prUrl"], URL);
+        let text = card["text"].as_str().unwrap();
         assert!(text.starts_with("GitHub would not queue acme/widgets#7 ("), "{text}");
+        assert!(
+            text.ends_with(&format!("reply \"merge\" to try again, or \"hold\" to leave it, here: {URL}")),
+            "{text}"
+        );
         assert!(text.chars().count() <= 403 && !text.contains('\n'), "{text}");
     }
 }
