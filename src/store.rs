@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS pr_seen (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (repo, pr));
 CREATE TABLE IF NOT EXISTS loose_prs (
   repo TEXT NOT NULL, pr INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (repo, pr));
+CREATE TABLE IF NOT EXISTS closing_claims (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, repo_id TEXT NOT NULL, pr INTEGER NOT NULL,
+  data TEXT NOT NULL, aliases TEXT NOT NULL, UNIQUE(repo_id, pr));
 CREATE TABLE IF NOT EXISTS launched_reports (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS instance_folders (
   instance TEXT PRIMARY KEY, driver TEXT NOT NULL, folder TEXT NOT NULL, at TEXT NOT NULL);
@@ -702,6 +705,10 @@ pub enum WaitStatus {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PrSeen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub observed_rev: i64,
     pub repo: String,
     pub pr: u64,
     pub state: String,
@@ -843,6 +850,10 @@ impl LooseSource {
 const LOOSE_OPEN_COUNT: &str = "SELECT COUNT(*) FROM loose_prs WHERE json_extract(data, '$.endedAt') IS NULL
                                 AND (?1 IS NULL OR json_extract(data, '$.thread') = ?1)";
 
+fn loose_open_count(tx: &rusqlite::Transaction<'_>, thread: Option<&str>) -> rusqlite::Result<usize> {
+    tx.query_row(LOOSE_OPEN_COUNT, [thread], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LooseAdmit {
     Saved,
@@ -873,10 +884,18 @@ pub struct LoosePr {
     pub at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recheck: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<String>,
+}
+
+pub(crate) struct ClosingClaim {
+    pub seq: i64,
+    pub row: LoosePr,
+    pub aliases: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2020,9 +2039,9 @@ impl Store {
             |r| r.get(0),
         )?;
         tx.execute(
-            "INSERT INTO pr_seen (repo, pr, data) VALUES (?1, ?2, json_set(?3, '$.rev', ?4))
+            "INSERT INTO pr_seen (repo, pr, data) VALUES (?1, ?2, json_set(?3, '$.rev', ?4, '$.observedRev', ?5))
              ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data",
-            params![p.repo, p.pr as i64, data, rev],
+            params![p.repo, p.pr as i64, data, rev, if p.rev == 0 { rev } else { p.observed_rev }],
         )?;
         Ok(())
     }
@@ -2040,6 +2059,19 @@ impl Store {
             c.query_row("SELECT data FROM pr_seen WHERE repo = ?1 AND pr = ?2", params![repo, pr as i64], |r| r.get(0))
                 .optional()
         })?;
+        raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
+    }
+
+    pub(crate) fn displayed_pr_seen(&self, repo: &str, pr: u64) -> Result<Option<PrSeen>> {
+        let sql = "SELECT s.data FROM pr_seen s WHERE s.pr = ?2 AND (s.repo = ?1 OR EXISTS (
+                   SELECT 1 FROM closing_claims l WHERE l.pr = ?2
+                   AND l.repo_id = json_extract(s.data, '$.repoId')
+                   AND NOT EXISTS (SELECT 1 FROM pr_seen e WHERE e.repo = ?1 AND e.pr = ?2
+                       AND json_extract(e.data, '$.repoId') <> l.repo_id)
+                   AND ?1 IN (SELECT value FROM json_each(l.aliases))
+                   AND s.repo IN (SELECT value FROM json_each(l.aliases))))
+                   ORDER BY json_extract(s.data, '$.at') DESC, json_extract(s.data, '$.observedRev') DESC LIMIT 1";
+        let raw: Option<String> = self.with(|c| c.query_row(sql, params![repo, pr as i64], |r| r.get(0)).optional())?;
         raw.map(|s| Ok(serde_json::from_str(&s)?)).transpose()
     }
 
@@ -2080,23 +2112,33 @@ impl Store {
             })
             .optional()?;
         let old: Option<LoosePr> = old.map(|s| serde_json::from_str(&s)).transpose()?;
-        let open = |thread: Option<&str>| -> rusqlite::Result<usize> {
-            tx.query_row(LOOSE_OPEN_COUNT, [thread], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
-        };
         let outranks = |o: &LoosePr| {
             o.source == LooseSource::Standalone
                 && p.source != LooseSource::Standalone
                 && (o.ended_at.is_none() || p.source == LooseSource::Closes)
         };
+        if p.source == LooseSource::Closes
+            && tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM closing_claims WHERE repo_id = ?1 AND pr = ?2)",
+                params![p.repo_id, p.number as i64],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Ok(LooseAdmit::Kept);
+        }
         let admit = match &old {
             Some(o) if !replace && !outranks(o) => LooseAdmit::Kept,
             Some(o) if o.ended_at.is_none() && o.thread != p.thread && !o.source.yields() => LooseAdmit::Taken,
-            Some(o) if o.ended_at.is_none() && o.thread != p.thread && open(Some(&p.thread))? >= per_thread => {
+            Some(o)
+                if o.ended_at.is_none()
+                    && o.thread != p.thread
+                    && loose_open_count(&tx, Some(&p.thread))? >= per_thread =>
+            {
                 LooseAdmit::ThreadFull
             }
             Some(o) if o.ended_at.is_none() => LooseAdmit::Saved,
-            _ if open(None)? >= total => LooseAdmit::BoardFull,
-            _ if open(Some(&p.thread))? >= per_thread => LooseAdmit::ThreadFull,
+            _ if loose_open_count(&tx, None)? >= total => LooseAdmit::BoardFull,
+            _ if loose_open_count(&tx, Some(&p.thread))? >= per_thread => LooseAdmit::ThreadFull,
             _ => LooseAdmit::Saved,
         };
         if admit == LooseAdmit::Saved {
@@ -2134,10 +2176,129 @@ impl Store {
     /// row created or reported since then is newer than the read and stays. The row stays as a
     /// marker, so a T3 sighting that still lists it open does not bring it back.
     pub fn loose_pr_end(&self, repo: &str, pr: u64, at: &str, read_at: &str) -> Result<bool> {
-        let sql = "UPDATE loose_prs SET data = json_set(data, '$.endedAt', ?3)
-                   WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NULL
-                   AND json_extract(data, '$.at') < ?4 AND COALESCE(json_extract(data, '$.headAt'), '') < ?4";
-        Ok(self.with(|c| c.execute(sql, params![repo.to_ascii_lowercase(), pr as i64, at, read_at]))? > 0)
+        self.loose_pr_end_read(repo, pr, at, read_at, None)
+    }
+
+    pub(crate) fn loose_pr_end_read(
+        &self,
+        repo: &str,
+        pr: u64,
+        at: &str,
+        read_at: &str,
+        id: Option<&str>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ended = tx.execute(
+            "UPDATE loose_prs SET data = json_set(data, '$.endedAt', ?3)
+             WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.endedAt') IS NULL
+             AND (?5 IS NULL OR json_extract(data, '$.repoId') IS NULL OR json_extract(data, '$.repoId') = ?5)
+             AND json_extract(data, '$.at') < ?4 AND COALESCE(json_extract(data, '$.headAt'), '') < ?4",
+            params![repo.to_ascii_lowercase(), pr as i64, at, read_at, id],
+        )?;
+        let cleared = tx.execute(
+            "DELETE FROM closing_claims WHERE repo_id = ?1 AND pr = ?2 AND json_extract(data, '$.at') < ?3",
+            params![id, pr as i64, read_at],
+        )?;
+        self.commit(tx)?;
+        Ok(ended + cleared > 0)
+    }
+
+    pub(crate) fn closing_claims(&self) -> Result<Vec<ClosingClaim>> {
+        let rows = self.with(|c| {
+            let mut st = c.prepare("SELECT seq, data, aliases FROM closing_claims ORDER BY seq")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        rows.into_iter()
+            .map(|(seq, data, aliases)| {
+                Ok(ClosingClaim { seq, row: serde_json::from_str(&data)?, aliases: serde_json::from_str(&aliases)? })
+            })
+            .collect()
+    }
+
+    pub(crate) fn loose_pr_retire_closing(
+        &self,
+        row: &LoosePr,
+        id: &str,
+        current: &str,
+        aliases: &BTreeSet<String>,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let removed = tx.execute(
+            "DELETE FROM loose_prs WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.source') = 'closes'
+             AND json_extract(data, '$.endedAt') IS NULL AND json_extract(data, '$.repoId') IS ?3
+             AND json_extract(data, '$.at') = ?4 AND json_extract(data, '$.issueRef') = ?5
+             AND json_extract(data, '$.thread') = ?6",
+            params![row.repo, row.number as i64, row.repo_id, row.at, row.issue_ref, row.thread],
+        )?;
+        if removed > 0 {
+            let mut stored = row.clone();
+            stored.repo_id = Some(id.into());
+            stored.repo = current.into();
+            tx.execute(
+                "INSERT OR IGNORE INTO closing_claims (repo_id, pr, data, aliases) VALUES (?1, ?2, ?3, ?4)",
+                params![id, row.number as i64, serde_json::to_string(&stored)?, serde_json::to_string(aliases)?],
+            )?;
+        }
+        self.commit(tx)?;
+        Ok(removed > 0)
+    }
+
+    pub(crate) fn closing_claim_refresh(
+        &self,
+        claim: &ClosingClaim,
+        repo: &str,
+        aliases: &BTreeSet<String>,
+    ) -> Result<bool> {
+        if claim.row.repo == repo && claim.aliases == *aliases {
+            return Ok(false);
+        }
+        let sql = "INSERT OR REPLACE INTO closing_claims (repo_id, pr, data, aliases)
+                   SELECT repo_id, pr, json_set(data, '$.repo', ?2), ?3 FROM closing_claims WHERE seq = ?1";
+        let args = params![claim.seq, repo, serde_json::to_string(aliases)?];
+        Ok(self.with(|c| c.execute(sql, args))? > 0)
+    }
+
+    pub(crate) fn closing_claim_release(
+        &self,
+        claim: &ClosingClaim,
+        repo: &str,
+        url: &str,
+        open: bool,
+        per_thread: usize,
+        total: usize,
+    ) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.execute("DELETE FROM closing_claims WHERE seq = ?1", [claim.seq])? == 0 {
+            return Ok(false);
+        }
+        let mut row = claim.row.clone();
+        row.repo = repo.into();
+        row.url = url.into();
+        let occupied: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM loose_prs WHERE repo = ?1 AND pr = ?2)",
+            params![repo, row.number as i64],
+            |r| r.get(0),
+        )?;
+        if open && !occupied {
+            let data = serde_json::to_string(&row)?;
+            if loose_open_count(&tx, None)? < total && loose_open_count(&tx, Some(&row.thread))? < per_thread {
+                tx.execute(
+                    "INSERT INTO loose_prs (repo, pr, data) VALUES (?1, ?2, ?3)",
+                    params![repo, row.number as i64, data],
+                )?;
+            } else {
+                tx.execute(
+                    "INSERT INTO closing_claims (repo_id, pr, data, aliases) VALUES (?1, ?2, ?3, '[]')",
+                    params![row.repo_id, row.number as i64, data],
+                )?;
+            }
+        }
+        self.commit(tx)?;
+        Ok(true)
     }
 
     /// Remove an open standalone row that a ticket, worker or thread now shows.
@@ -4947,6 +5108,7 @@ mod tests {
             head_at: None,
             at: "2026-01-01T00:00:00Z".into(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         };
@@ -4981,6 +5143,7 @@ mod tests {
             head_at: Some("2026-01-01T00:00:01Z".into()),
             at: "2026-01-01T00:00:00Z".into(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         };
@@ -5014,6 +5177,7 @@ mod tests {
             head_at: None,
             at: "2026-01-01T00:00:00Z".into(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         };
@@ -5050,7 +5214,8 @@ mod tests {
 
     #[test]
     fn a_reopened_loose_pr_needs_room_under_both_caps() {
-        let store = Store::open_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
         let row = |n: u64, thread: &str| LoosePr {
             repo: "acme/widgets".into(),
             number: n,
@@ -5065,6 +5230,7 @@ mod tests {
             head_at: None,
             at: "2026-01-01T00:00:00Z".into(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         };
@@ -5076,6 +5242,50 @@ mod tests {
         assert!(!store.loose_pr_reopen("acme/widgets", 1, 2, 3).unwrap(), "the thread is full");
         assert!(!store.loose_pr_reopen("acme/widgets", 1, 3, 2).unwrap(), "the board is full");
         assert!(store.loose_pr_reopen("acme/widgets", 1, 3, 3).unwrap());
+
+        let mut original = row(4, "t");
+        original.repo_id = Some("original".into());
+        assert_eq!(store.loose_pr_admit(&original, false, 4, 4).unwrap(), LooseAdmit::Saved);
+        let aliases = ["acme/widgets".to_owned(), "acme/new".to_owned()].into();
+        let at = "2026-01-03T00:00:00Z";
+        let url = "https://github.com/acme/new/pull/4";
+        assert!(store.loose_pr_retire_closing(&original, "original", "acme/new", &aliases).unwrap());
+        let parked = store.closing_claims().unwrap().remove(0);
+        assert!(!store.loose_pr_end_read("acme/widgets", 4, at, at, Some("replacement")).unwrap());
+        assert!(store.closing_claim_release(&parked, "acme/new", url, true, 3, 3).unwrap());
+        assert!(store.loose_pr_get("acme/new", 4).unwrap().is_none());
+        let waiting = store.closing_claims().unwrap().remove(0);
+        assert!(waiting.aliases.is_empty());
+        assert!(store.closing_claim_release(&waiting, "acme/new", url, true, 4, 4).unwrap());
+        let restored = store.loose_pr_get("acme/new", 4).unwrap().unwrap();
+        assert_eq!(restored.url, url);
+
+        assert!(store.loose_pr_retire_closing(&restored, "original", "acme/new", &aliases).unwrap());
+        let stale = store.closing_claims().unwrap().remove(0);
+        let watcher = Store::open(dir.path()).unwrap();
+        assert!(watcher.loose_pr_end_read("acme/new", 4, at, at, Some("original")).unwrap());
+        assert!(!store.closing_claim_release(&stale, "acme/new", url, true, 4, 4).unwrap());
+        assert!(store.loose_pr_get("acme/new", 4).unwrap().is_none());
+
+        assert_eq!(store.loose_pr_admit(&original, false, 4, 4).unwrap(), LooseAdmit::Saved);
+        assert!(store.loose_pr_retire_closing(&original, "original", "acme/new", &aliases).unwrap());
+        let claim = store.closing_claims().unwrap().remove(0);
+        let mut report = restored;
+        report.source = LooseSource::Report;
+        report.repo_id = None;
+        assert_eq!(watcher.loose_pr_admit(&report, true, 4, 4).unwrap(), LooseAdmit::Saved);
+        store
+            .pr_seen_put(&PrSeen {
+                repo: "acme/new".into(),
+                repo_id: Some("original".into()),
+                pr: 4,
+                ..PrSeen::default()
+            })
+            .unwrap();
+        assert!(store.displayed_pr_seen("acme/widgets", 4).unwrap().is_some());
+        assert!(store.closing_claim_release(&claim, "acme/new", url, true, 4, 4).unwrap());
+        assert!(store.displayed_pr_seen("acme/widgets", 4).unwrap().is_none());
+        assert_eq!(store.loose_pr_get("acme/new", 4).unwrap(), Some(report));
     }
 
     #[test]

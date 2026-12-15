@@ -43,7 +43,7 @@ latestOpinionatedReviews(first: 100) { nodes { id state url body author { __type
 const CLOSING_PAGE: usize = 100;
 const CLOSING_PAGES: usize = 5;
 const CLOSING_PRS: &str = "includeClosedPrs: false) { pageInfo { hasNextPage endCursor } \
-nodes { number url state repository { nameWithOwner } } }";
+nodes { number url state repository { id nameWithOwner } } }";
 const OPEN_PRS: &str = "nameWithOwner pullRequests(states: OPEN, first: 100, \
 orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { number url title author { __typename login } } }";
 const DELETE_REF: &str = "mutation($ref: ID!) { deleteRef(input: { refId: $ref }) { clientMutationId } }";
@@ -144,6 +144,7 @@ fn change(repo: &Value) -> std::result::Result<Change, String> {
     let s = |k: &str| pr[k].as_str().unwrap_or_default().to_string();
     let removal = &pr["timelineItems"]["nodes"][0];
     Ok(Change {
+        repo_id: repo["id"].as_str().map(String::from),
         id: pr["id"].as_str().map(String::from),
         state,
         draft: pr["isDraft"] == true,
@@ -311,7 +312,7 @@ fn batch_query(chunk: &[&ChangeRef]) -> (String, Value) {
         let (owner, name) = owner_name(r);
         params.push(format!("$o{i}: String!, $r{i}: String!, $n{i}: Int!"));
         fields.push(format!(
-            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F {} }} \
+            "p{i}: repository(owner: $o{i}, name: $r{i}) {{ id viewerDefaultMergeMethod pullRequest(number: $n{i}) {{ ...F {} }} \
 threads: pullRequest(number: $n{i}) {{ ...T }} }}",
             checks(&format!("$n{i}"))
         ));
@@ -416,9 +417,11 @@ fn closing_found<'a>(resp: &Value, chunk: &[ClosingAsk<'a>]) -> (Vec<ClosingPr>,
                 else {
                     continue;
                 };
-                if pr["state"] == "OPEN" {
+                if pr["state"] == "OPEN"
+                    && let Some(id) = pr["repository"]["id"].as_str()
+                {
                     let pr = ChangeRef::github(&name.to_ascii_lowercase(), number);
-                    out.push(ClosingPr { issue: (*asked).clone(), pr, url: url.to_string() });
+                    out.push(ClosingPr { repo_id: id.to_owned(), issue: (*asked).clone(), pr, url: url.to_string() });
                 }
             }
             if found["pageInfo"]["hasNextPage"] == true
@@ -445,7 +448,7 @@ fn open_query(repos: &[(&str, &str)], names: &[(&str, &str)]) -> (String, Value)
         params.push(format!("$p{k}: String!, $q{k}: String!"));
         vars.insert(format!("p{k}"), json!(owner));
         vars.insert(format!("q{k}"), json!(name));
-        fields.push(format!("n{k}: repository(owner: $p{k}, name: $q{k}) {{ nameWithOwner }}"));
+        fields.push(format!("n{k}: repository(owner: $p{k}, name: $q{k}) {{ id nameWithOwner }}"));
     }
     (format!("query OpenPrs({}) {{ {} }}", params.join(", "), fields.join(" ")), Value::Object(vars))
 }
@@ -654,14 +657,15 @@ fn open_names(resp: &Value, names: &[(&str, &str)]) -> std::collections::HashMap
         let alias = format!("n{k}");
         let asked = format!("{owner}/{name}").to_ascii_lowercase();
         let mut errs = resp["errors"].as_array().into_iter().flatten().filter(|e| e["path"][0] == alias.as_str());
-        match resp["data"][&alias]["nameWithOwner"].as_str() {
-            Some(full) => {
-                out.insert(asked, Named::Is(full.to_ascii_lowercase()));
+        let repo = &resp["data"][&alias];
+        match (repo["nameWithOwner"].as_str(), repo["id"].as_str()) {
+            (Some(full), Some(id)) => {
+                out.insert(asked, Named::Is { name: full.to_ascii_lowercase(), id: id.to_owned() });
             }
-            None if errs.any(|e| e["type"] == "NOT_FOUND") => {
+            _ if errs.any(|e| e["type"] == "NOT_FOUND") => {
                 out.insert(asked, Named::Gone);
             }
-            None => {}
+            _ => {}
         }
     }
     out
@@ -726,7 +730,7 @@ impl GithubHost {
         let (named, asked) = (valid(repos), valid(names));
         let named: Vec<(&str, &str)> = named.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
         let asked: Vec<(&str, &str)> = asked.iter().map(|(o, n)| (o.as_str(), n.as_str())).collect();
-        if named.is_empty() {
+        if named.is_empty() && (!repos.is_empty() || asked.is_empty()) {
             return Ok(OpenRead::default());
         }
         let (query, vars) = open_query(&named, &asked);
@@ -1041,7 +1045,9 @@ mod tests {
             json!({"o0": "acme", "r0": "widgets", "o1": "acme", "r1": "gadgets", "p0": "acme", "q0": "gizmos",
                    "p1": "acme", "q1": "missing"})
         );
-        assert_eq!(read.names.get("acme/gizmos"), Some(&Named::Is("acme/widgets".into())));
+        assert!(
+            matches!(read.names.get("acme/gizmos"), Some(Named::Is { name, id }) if name == "acme/widgets" && !id.is_empty())
+        );
         assert_eq!(read.names.get("acme/missing"), Some(&Named::Gone));
         let scope = crate::github::request_scope(&gh.calls()[0]["variables"]).unwrap();
         assert_eq!(scope.names, ["widgets", "gadgets"], "only the watched repositories choose the credentials");
@@ -1055,6 +1061,10 @@ mod tests {
             OpenRead::default()
         );
         assert_eq!(gh.operations().len(), 1, "no query for no valid repository");
+        let only_names = GithubHost::new(gh.clone()).open_changes(&[], &names).await.unwrap();
+        assert_eq!(only_names.names, read.names);
+        assert!(only_names.changes.is_empty());
+        assert!(!gh.calls()[1]["query"].as_str().unwrap().contains("pullRequests("));
     }
 
     struct SecondFails(Arc<FakeGitHub>, std::sync::atomic::AtomicUsize);

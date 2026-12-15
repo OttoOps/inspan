@@ -1057,6 +1057,7 @@ struct GhState {
     repos: BTreeMap<String, Value>,
     repo_names: BTreeMap<String, String>,
     repo_aliases: BTreeMap<String, String>,
+    repo_ids: BTreeMap<String, String>,
     forbidden_repos: BTreeSet<String>,
     default_branches: BTreeMap<String, String>,
     repo_labels: BTreeMap<String, Vec<(String, String, String)>>,
@@ -1082,6 +1083,11 @@ struct GhState {
 }
 
 impl GhState {
+    fn repo_id(&self, repo: &str) -> String {
+        let key = repo.to_ascii_lowercase();
+        self.repo_ids.get(&key).cloned().unwrap_or_else(|| repo_node_id(&key))
+    }
+
     fn stamp_required(&self, repo: &str, pr: &mut Value, query: &str, number: &str) {
         if !query.contains(&format!("isRequired(pullRequestNumber: {number})")) {
             return;
@@ -1438,6 +1444,10 @@ impl FakeGitHub {
         self.st().repo_aliases.insert(from.to_ascii_lowercase(), to.to_string());
     }
 
+    pub fn set_repo_id(&self, repo: &str, id: &str) {
+        self.st().repo_ids.insert(repo.to_ascii_lowercase(), id.into());
+    }
+
     pub fn forbid_repo(&self, repo: &str) {
         self.st().forbidden_repos.insert(repo.to_ascii_lowercase());
     }
@@ -1723,7 +1733,7 @@ fn closing_prs(st: &GhState, query: &str, variables: &Value) -> Value {
                 .map(|(r, n)| {
                     let state = st.prs.get(&(r.to_ascii_lowercase(), *n)).map_or(json!("OPEN"), |p| p["state"].clone());
                     json!({"number": n, "url": format!("https://github.com/{r}/pull/{n}"), "state": state,
-                           "repository": {"nameWithOwner": r}})
+                           "repository": {"id": st.repo_id(r), "nameWithOwner": r}})
                 })
                 .collect();
             issues
@@ -1762,7 +1772,8 @@ fn open_prs(st: &GhState, variables: &Value) -> Value {
             data.insert(alias.clone(), Value::Null);
             errors.push(json!({"type": "FORBIDDEN", "path": [alias], "message": "no access"}));
         } else if st.repos.contains_key(&repo) || st.prs.keys().any(|(r, _)| *r == repo) {
-            data.insert(alias, json!({"nameWithOwner": repo}));
+            let id = st.repo_id(&repo);
+            data.insert(alias, json!({"id": id, "nameWithOwner": repo}));
         } else {
             data.insert(alias.clone(), Value::Null);
             errors.push(json!({"type": "NOT_FOUND", "path": [alias], "message": "no repository"}));
@@ -2760,6 +2771,7 @@ impl FakeGitHub {
                     st.stamp_required(&repo, &mut pr, query, &format!("$n{i}"));
                 }
                 let mut repository = st.repos[&repo].clone();
+                repository["id"] = json!(st.repo_id(&repo));
                 repository["threads"] = pr.clone();
                 repository["pullRequest"] = pr;
                 data.insert(alias, repository);

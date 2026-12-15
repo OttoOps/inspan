@@ -432,6 +432,207 @@ async fn a_pr_whose_number_an_unreadable_held_name_holds_waits_and_others_still_
 }
 
 #[tokio::test]
+async fn a_ticket_claim_under_a_renamed_repo_clears_the_old_closing_row_even_if_discovery_fails() {
+    let h = H::new();
+    h.github.set_repo_id(REPO, "original");
+    h.github.set_repo_id("acme/gizmos", "original");
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_pr("acme/gizmos", 7, github_pr(HEAD, "DIRTY", false));
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h)[0]["source"], "closes");
+    assert_eq!(loose_cards(&h).len(), 1);
+
+    h.github.alias_repo(REPO, "acme/gizmos");
+    h.fake.set_prs(TICKET, vec![pull_request("Acme/Gizmos", 7, "open")]);
+    h.tick(2).await;
+    h.github.fault(Rule::on("closingPrs").fail(Failure::down("timed out")));
+    assert!(h.app.wf.reconcile().await.is_err());
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+    assert!(loose_cards(&h).is_empty());
+    assert_eq!(h.app.wf.snapshot().unwrap()["tree"][0]["pr"]["verdict"], "conflict");
+
+    h.github.clear_faults_on("closingPrs");
+    h.github.set_closing(REPO, 50, &[("acme/gizmos", 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert!(loose(&h).is_empty());
+
+    h.github.set_repo_id(REPO, "replacement");
+    h.github.unalias_repo(REPO);
+    h.github.set_closing(REPO, 50, &[]);
+    h.fake.set_prs(TICKET, vec![]);
+    h.tick(3).await;
+    h.app.wf.reconcile().await.unwrap();
+    let prs = loose(&h);
+    assert_eq!(prs.len(), 1, "{prs:?}");
+    assert_eq!(prs[0]["url"], "https://github.com/acme/gizmos/pull/7");
+    assert_eq!(h.app.store.loose_prs().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_legacy_row_needs_fresh_closing_evidence_to_establish_its_identity() {
+    let h = H::new();
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    let mut legacy = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    legacy.repo_id = None;
+    h.app.store.loose_pr_admit(&legacy, true, 10, 200).unwrap();
+
+    h.github.set_closing(REPO, 50, &[]);
+    h.github.set_repo_id(REPO, "replacement");
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().repo_id, None);
+
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.loose_pr_get(REPO, 7).unwrap().is_none());
+    h.fake.set_prs(TICKET, vec![]);
+    h.tick(3).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h)[0]["url"], URL);
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().repo_id.as_deref(), Some("replacement"));
+}
+
+#[tokio::test]
+async fn a_rename_during_a_claim_restores_one_row_before_discovery_catches_up() {
+    let h = H::new();
+    let new = "acme/gizmos";
+    h.github.set_repo_id(REPO, "original");
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    h.github.fault(Rule::on("openPrs").fail(Failure::down("unavailable")));
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert!(loose(&h).is_empty());
+
+    h.github.clear_faults_on("openPrs");
+    h.github.set_repo_id(REPO, "replacement");
+    h.github.set_closing(REPO, 50, &[]);
+    h.fake.set_prs(TICKET, vec![]);
+    h.tick(3).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert!(loose(&h).is_empty(), "a replacement must not inherit the original issue");
+
+    h.github.alias_repo(REPO, new);
+    h.github.set_repo_id(new, "original");
+    h.github.set_pr(new, 7, github_pr(HEAD, "CLEAN", false));
+    h.tick(4).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h)[0]["url"], "https://github.com/acme/gizmos/pull/7");
+
+    h.github.set_closing(REPO, 50, &[(new, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_retired_pr_and_a_replacement_can_both_return_without_a_redirect() {
+    let h = H::new();
+    let new = "acme/gizmos";
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_repo_id(REPO, "original");
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    let original = h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap();
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert!(h.app.store.loose_prs().unwrap().is_empty());
+
+    h.github.set_repo_id(REPO, "replacement");
+    h.fake.set_prs(TICKET, vec![]);
+    h.tick(3).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.store.loose_pr_get(REPO, 7).unwrap().unwrap().repo_id.as_deref(), Some("replacement"));
+
+    h.github.set_pr(new, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_repo_id(new, "original");
+    h.github.set_closing(REPO, 50, &[(REPO, 7), (new, 7)]);
+    h.tick(4).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h).len(), 2);
+    let restored = h.app.store.loose_pr_get(new, 7).unwrap().unwrap();
+    assert_eq!(restored.at, original.at);
+    assert_eq!(restored.repo_id, original.repo_id);
+}
+
+#[tokio::test]
+async fn a_worker_read_under_the_current_name_updates_a_ticket_using_the_old_name() {
+    let h = H::new();
+    h.github.set_repo_id(REPO, "original");
+    h.github.set_repo_id("acme/gizmos", "original");
+    let new = "acme/gizmos";
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#50 PR 1/1", "role": "worker"})).await;
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(loose(&h)[0]["verdict"], "conflict");
+
+    h.github.alias_repo(REPO, new);
+    h.github.set_pr(new, 7, github_pr(HEAD, "CLEAN", false));
+    h.github.set_closing(REPO, 50, &[]);
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.fake.set_prs(WORKER, vec![pull_request(new, 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+    let mut old = h.app.store.pr_seen_get(REPO, 7).unwrap().unwrap();
+    old.tickets.push((TICKET.to_owned(), at(2)));
+    h.app.store.pr_seen_put(&old).unwrap();
+    h.fake.set_prs(WORKER, vec![]);
+    h.tick(3).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.wf.snapshot().unwrap()["tree"][0]["pr"]["verdict"], "ready");
+
+    h.fake.set_prs(WORKER, vec![pull_request(new, 7, "open")]);
+    h.github.update_pr(new, 7, json!({"state": "CLOSED", "closedAt": at(4)}));
+    h.tick(5).await;
+    h.app.wf.reconcile().await.unwrap();
+    h.fake.set_prs(TICKET, vec![]);
+    h.fake.set_prs(WORKER, vec![]);
+    h.tick(6).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert!(loose(&h).is_empty());
+    assert!(loose_cards(&h).is_empty());
+}
+
+#[tokio::test]
+async fn a_ticket_claim_does_not_retire_a_distinct_pr_under_a_reused_slug() {
+    let h = H::new();
+    watched(&h, &["acme/gizmos"]);
+    h.github.alias_repo(REPO, "acme/gizmos");
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_pr("acme/gizmos", 7, github_pr(HEAD, "CLEAN", false));
+    let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});
+    h.wf(TICKET, "join", ticket).await;
+    h.github.set_closing(REPO, 50, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    let card = loose_cards(&h).remove(0);
+
+    h.github.unalias_repo(REPO);
+    h.fake.set_prs(TICKET, vec![pull_request("acme/gizmos", 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(loose(&h)[0]["url"], URL);
+    assert_eq!(loose_cards(&h)[0].id, card.id);
+}
+
+#[tokio::test]
 async fn a_standalone_row_under_a_repos_old_name_leaves_when_its_pr_closes_a_board_issue() {
     let h = H::new();
     watched(&h, &["acme/gizmos"]);
