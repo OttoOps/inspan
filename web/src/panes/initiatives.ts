@@ -462,3 +462,18 @@ export function investigations(d: Dispatch, ctx: InvContext): Investigation[] {
   }
   return out.sort((a, b) => TIER[a.kind] - TIER[b.kind] || b.holds - a.holds || (b.mins ?? 0) - (a.mins ?? 0) || a.key.localeCompare(b.key));
 }
+
+export interface Kept<T> {
+  key: string;
+  x: T;
+  gone: boolean;
+}
+
+export function keepSlots<T>(items: readonly T[], frame: readonly string[] | null, keyOf: (x: T) => string, last: ReadonlyMap<string, T>): Kept<T>[] {
+  if (!frame) return items.map((x) => ({ key: keyOf(x), x, gone: false }));
+  const live = new Set(items.map(keyOf));
+  return frame.flatMap((key): Kept<T>[] => {
+    const x = last.get(key);
+    return x === undefined ? [] : [{ key, x, gone: !live.has(key) }];
+  });
+}

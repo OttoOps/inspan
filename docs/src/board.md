@@ -1081,6 +1081,25 @@ ends, such as `PR #95 merged`, and one that comes back meanwhile waits behind
 "Show N new" too. When a live update removes the row that has focus, a line
 takes its place, focus moves to that group's header, and the list stays held.
 
+Initiatives holds still the same way while a mouse or pen is over it or focus
+is in it, its title bar included, while focus is in a menu or dialog it
+opened, for 5 seconds after a touch or a scroll in it, and while it is
+scrolled away from the top. A live update then keeps each Needs investigation row and each
+initiative row where it is, showing what it showed when the hold began, so
+its Inspect, Open ask and ask links keep their targets. A row that leaves
+keeps a dashed line of its own height, such as
+`themes#120 PR 1/1 no longer needs investigation` or `acme/themes is no
+longer active`, and when it had focus, focus stays on that line, and goes
+back to the row's Inspect if the row returns. The notes above the rows, such
+as the offline note, stay as they were until the hold ends, and a new
+row waits behind a "Show N new" button in the pane's title bar, or under the
+rows when the bar has no room. One second after the pane stops being in use,
+or at once when the browser tab is hidden, every held change lands together.
+As in Needs you, switching to another window lets go of the pointer and
+focus left in Initiatives, until the pointer moves over it again or you come
+back to the window. "Show N new" lands held changes at once and focuses the
+first new row.
+
 At 720 px and below, and on a touch screen 500 px tall or less and no more
 than 1120 px wide, such as a phone held sideways, Dispatch shows one pane at a time. A row of tabs under
 the view tabs picks Needs you, Initiatives, Issues or PRs, each with its

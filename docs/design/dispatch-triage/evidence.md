@@ -157,7 +157,7 @@ profiles, on 2026-12-14.
 | Degraded data | `overview.spec.ts`: first rows in view with T3 down. `dispatch.spec.ts`: the first decision under 200 px when a full, pooled board goes offline. `evidence.spec.ts`: T3-down capture | Passed |
 | Filters | `overview.spec.ts`: first rows in view under a search and a search that misses. `filter.spec.ts`: search, facets, contexts, and a search that survives maximize and collapse. `focus.spec.ts`: a filter that hides the queue | Passed |
 | New arrivals and undo | `live-hold.spec.ts`: held cards and tickets, Go to card behind `N new`. `needs.spec.ts`: Undo before a reply sends. `dispatch.spec.ts`: Undo while a header change holds taps | Passed |
-| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | Partial: Needs you and Issues in progress pass. PRs in progress ([#1105](https://github.com/OttoOps/inspan/issues/1105)) and Initiatives ([#1110](https://github.com/OttoOps/inspan/issues/1110)) have no hold |
+| No action moves under the user during live updates | `hierarchy.spec.ts`: an answer and a row action keep their box while asks and tickets arrive. `needs.spec.ts`: hovered and focused cards stay still when cards arrive, resolve or rerank. `live-hold.spec.ts`: in Initiatives, Inspect stays under a resting pointer when the row above it clears, and a focused initiative row stays put while rows leave and arrive; in PRs in progress, rows stay still under the pointer and while a row has focus, and a new pull request waits behind Show N new. `overview.spec.ts`: the dock stays still when the status line grows. `dispatch.spec.ts`: a tap where an answer was before the header moved is ignored | Passed |
 | 1280 by 800, 1440 by 900, 1920 by 1080 and 390 by 844 | `hierarchy.spec.ts` and `overview.spec.ts` at all four, `parity.spec.ts` at 1280, 1440 and 390, `focus.spec.ts` at the three desktop sizes | Passed |
 | Zoom | `hierarchy.spec.ts`: reflow at 640 by 400, 720 by 450 and 960 by 540 CSS px. `needs.spec.ts`: duplicate answers whole at 200 and 400 percent. `dispatch.spec.ts`: 130 percent text size on a phone. `evidence.spec.ts`: 125 and 150 percent of 1440 by 900, as the smaller CSS viewport a browser zoom gives, with each `+N` menu opened | Passed |
 | Keyboard | `hierarchy.spec.ts`: a visible focus ring on every Dispatch control reached by Tab. `needs.spec.ts`: Tab order through answers, numbered answers. `decision-jumps.spec.ts`: Up next by key. `focus.spec.ts`: `f`, `j`, `k`, Enter and Escape | Passed |
@@ -211,12 +211,6 @@ the guide promises first rows at, and Initiatives gives up room down to its
 
 - [#1104](https://github.com/OttoOps/inspan/issues/1104): Initiatives shows
   the top 12 px of the row after its last whole row, at every size measured.
-- [#1105](https://github.com/OttoOps/inspan/issues/1105): PRs in progress
-  does not hold still while it is in use, as Needs you and Issues in progress
-  do. The no-movement checks above cover only those two panes.
-- [#1110](https://github.com/OttoOps/inspan/issues/1110): Initiatives has no
-  hold either, so a live update can move an Inspect button under a resting
-  pointer.
 
 ## Timed observations
 

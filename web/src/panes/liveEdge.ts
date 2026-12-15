@@ -32,6 +32,16 @@ function shownBox(el: HTMLElement): { left: number; right: number; top: number; 
 
 const tabHidden = () => document.visibilityState === "hidden";
 
+let lastPointer = "";
+const notePointer = (e: globalThis.PointerEvent) => {
+  lastPointer = e.pointerType;
+};
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", notePointer, { capture: true, passive: true });
+  document.addEventListener("pointermove", notePointer, { capture: true, passive: true });
+}
+const hovered = (el: Element) => lastPointer !== "touch" && el.matches(":hover");
+
 function watchAway(away: () => void, back: () => void): () => void {
   const vis = () => (tabHidden() ? away() : back());
   window.addEventListener("blur", away);
@@ -275,12 +285,19 @@ export function usePaneHold<P extends HTMLElement, L extends HTMLElement, S exte
     return () => window.clearTimeout(t);
   });
 
-  const ref = useCallback((el: P | null) => {
-    node.current = el;
-    if (el) return;
-    setPointer(false);
-    setFocus(false);
-  }, []);
+  const ref = useCallback(
+    (el: P | null) => {
+      node.current = el;
+      if (el) {
+        if (hovered(el)) hover();
+        recheck();
+        return;
+      }
+      setPointer(false);
+      setFocus(false);
+    },
+    [hover, recheck, setPointer],
+  );
 
   const alsoRef = useCallback((el: S | null) => {
     alsoNode.current = el;
