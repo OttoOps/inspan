@@ -1,7 +1,7 @@
 use crate::common::*;
 use inspan::board::BOARD;
 use inspan::config::Config;
-use inspan::fake::{provider, thread, usage_limit_item};
+use inspan::fake::{Failure, Rule, provider, thread, usage_limit_item};
 use inspan::store::{Limit, Link, WaitingItem};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -269,6 +269,57 @@ async fn a_limit_stop_after_the_nudges_ran_out_resumes_at_the_reset_without_esca
     assert!(nudges[2].contains("stopped on a usage limit, which has now reset"), "{}", nudges[2]);
     assert!(protocol(&h, "escalate").is_empty(), "{:?}", protocol(&h, "escalate"));
     assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().nudges, 2);
+}
+
+#[tokio::test]
+async fn a_failed_dispatch_read_keeps_limited_watcher_wakes_queued() {
+    let h = limited_pool();
+    on(&h, TICKET, LIMITED);
+    let store = &h.app.store;
+    store.limit_set(LIMITED, &Limit { until: at(30), reason: None, at: T0.into(), thread: None }).unwrap();
+    store.outbox_push(TICKET, "[inspan nudge from=watcher msg=m1] idle", "m1", T0).unwrap();
+    store.outbox_push(TICKET, "[inspan escalate from=worker msg=m2] stuck", "m2", T0).unwrap();
+    store.outbox_push(TICKET, "[inspan event from=worker msg=m3] progress", "m3", T0).unwrap();
+    h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(2).fail(Failure::down("status unavailable")));
+
+    h.tick(1).await;
+    assert_eq!(h.last_message(), "[inspan event from=worker msg=m3] progress");
+    assert_eq!(store.outbox_all().unwrap().len(), 2);
+    h.tick(29).await;
+    assert_eq!(h.sent().len(), 1);
+    h.tick(30).await;
+    assert_eq!(protocol(&h, "nudge").len(), 1);
+    assert_eq!(protocol(&h, "escalate").len(), 1);
+    assert!(store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_unreadable_limit_stop_defers_a_queued_nudge_until_the_next_check() {
+    let h = limited_pool();
+    on(&h, TICKET, READY);
+    fail(&h, TICKET, 1, false, 1);
+    h.app.store.outbox_push(TICKET, "[inspan nudge from=watcher msg=m1] idle", "m1", T0).unwrap();
+    h.fake.fault(Rule::on("t3_thread_read").target(TICKET).call(3).fail(Failure::down("activity unavailable")));
+    h.tick(2).await;
+    assert!(h.sent().is_empty());
+    assert_eq!(h.app.store.outbox_all().unwrap().len(), 1);
+    h.tick(3).await;
+    assert_eq!(protocol(&h, "nudge").len(), 1);
+    assert!(h.app.store.outbox_all().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_snoozed_worker_card_does_not_suppress_its_tickets_escalation() {
+    let h = H::new();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    let mut ticket = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ticket.nudges = ticket.params.miss;
+    h.app.store.link_save(&ticket).unwrap();
+    let item = WaitingItem { id: "a1".into(), text: "Review".into(), from: None, link: None, at: T0.into() };
+    let card = json!({"kind": "gate", "ticket": TICKET, "snoozedUntil": at(180),
+        "worker": {"thread": WORKER, "label": "worker", "gate": "review"}});
+    h.app.store.waiting_insert(BOARD, &item, Some(&card)).unwrap();
+    assert_eq!(h.tick(135).await, ["escalate widgets#41 to board"]);
 }
 
 #[tokio::test]

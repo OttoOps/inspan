@@ -2442,6 +2442,17 @@ impl Store {
         })
     }
 
+    fn link_snoozed(tx: &Connection, child: &str, at: &str) -> rusqlite::Result<bool> {
+        tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM waiting
+             WHERE owner = ?1 AND resolved_at IS NULL AND json_valid(data)
+               AND COALESCE(json_extract(data, '$.worker.thread'), json_extract(data, '$.ticket')) = ?2
+               AND json_extract(data, '$.snoozedUntil') > ?3)",
+            params![crate::board::BOARD, child, at],
+            |r| r.get(0),
+        )
+    }
+
     pub(crate) fn queue_escalation(
         &self,
         ln: &mut Link,
@@ -2465,6 +2476,7 @@ impl Store {
             || current.nudges < current.params.miss
             || current.last_nudge != ln.last_nudge
             || current.last_up != ln.last_up
+            || (board_card.is_some() && Self::link_snoozed(&tx, &current.child, at)?)
         {
             *ln = current;
             return Ok(false);
