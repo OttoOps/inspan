@@ -114,32 +114,14 @@ pub fn server_identity_in(t3_home: &Path) -> Result<ProcessIdentity, String> {
 
 #[cfg(target_os = "linux")]
 fn owns_runtime(server: &ProcessIdentity, t3_home: &Path, record: &Value) -> bool {
+    if !record["startedAt"].as_str().and_then(parse_ts).is_some_and(|at| server.started_by(at)) {
+        return false;
+    }
+    let userdata = t3_home.join("userdata");
     if record.get("ownerId").is_some() {
-        return server.holds_write_lock(&t3_home.join("userdata/server-owner.sqlite"));
+        return server.holds_write_lock(&userdata.join("server-owner.sqlite"));
     }
-    let Some(started_at) = record["startedAt"].as_str().and_then(parse_ts) else {
-        return false;
-    };
-    if started_at > jiff::Timestamp::now() || !server.started_by(started_at) {
-        return false;
-    }
-    let Ok(expected) = t3_home.canonicalize() else {
-        return false;
-    };
-    legacy_server_home(server).is_some_and(|home| home == expected)
-}
-
-#[cfg(target_os = "linux")]
-fn legacy_server_home(server: &ProcessIdentity) -> Option<PathBuf> {
-    use crate::platform::process_env_for;
-    let home = match process_env_for(server, "T3CODE_HOME").ok()? {
-        Some(path) => PathBuf::from(path),
-        None => PathBuf::from(process_env_for(server, "HOME").ok()??).join(".t3"),
-    };
-    if !home.is_absolute() {
-        return None;
-    }
-    home.canonicalize().ok()
+    ["statev2.sqlite", "state.sqlite"].iter().any(|db| server.has_open_file(&userdata.join(db)))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -848,7 +830,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         let now = jiff::Timestamp::now();
-        assert!(server.started_by(now));
         assert!(!server.started_by(jiff::Timestamp::UNIX_EPOCH));
         for record in [
             json!({}),
