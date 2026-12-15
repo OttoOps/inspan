@@ -123,10 +123,10 @@ Take the spec from the first source that applies:
    When `models.reviewer` is a list, inspan has already chosen one entry
    for your model family, and `model` is that entry as above. Its
    `reason` says which entries it skipped and why; put it in the report.
-   A `warning` on `model`, whether a list or a lone reviewer, means the
-   reviewer is like your model family (or the avoid set the caller
-   passed), or cannot be told apart from it: run it, and put the warning
-   in the report word for word.
+   A `warning` on `model`, whether a list or a lone reviewer, or on any
+   round's `wf.pick` result, means the reviewer is like your model family
+   (or the avoid set the caller passed), or cannot be told apart from it:
+   run it, and put the warning in the report word for word.
 
    Then parse the slot's `args`, when set, as arguments above; their
    `rounds` and `focus` apply.

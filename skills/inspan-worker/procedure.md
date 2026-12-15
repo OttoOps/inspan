@@ -204,8 +204,9 @@ result:
    and `avoidDrivers` and `avoidFamilies` the same way;
    use the pick's `modelSelection`. When `models.reviewer` is a list,
    `model` is the entry inspan chose for this thread's model family. A
-   `warning` on `model` (every entry that can run shares that family, or a
-   lone reviewer is of it) goes into the PR description. The arguments
+   `warning` on `model` or on a `wf.pick` result (every entry that can run
+   shares that family, a lone reviewer is of it, or the pick fell back to
+   an unclassified member) goes into the PR description. The arguments
    open with `provider=<instanceId> model=<model>`, then
    `effort=<value>` when its `options` hold an effort (a pick also returns
    it as `effort`). A `modelSelection` of `null` means T3 does not offer the

@@ -259,7 +259,13 @@ parent and a child, and the service keeps every link and message in its store.
   `avoidDriver` then skips only members of that driver whose family is
   unknown. `avoidFamilies` and `avoidDrivers` take a set, such as every
   family the work under review was built on, and skip a member like any
-  of them; each adds to its singular form. `needs` lists
+  of them; each adds to its singular form. When avoiding families or
+  drivers, runnable members known to be unlike the avoid set take
+  precedence over unclassified members (skipped with `model family is
+  unknown` or `driver is unknown` when a known-unlike member can run);
+  when only an unclassified member can run, the pick still succeeds and
+  returns a `warning` saying the review may not be independent.
+  `needs` lists
   [capability tags](config.md#capability-tags), such as `imagegen`, that
   the member must have, and skips the others with the reason
   `lacks <tag>`; a pool with no such member throws. A role's
@@ -403,11 +409,13 @@ parent and a child, and the service keeps every link and message in its store.
   its own default. When that is a pool with a member unlike the caller,
   its `modelSelection` adds the caller's `avoidFamily` and `avoidDriver`
   to pass to `wf.pick`, as a pool in a list does. When every member is
-  like the caller, `model.warning` says so, and a mixed pool with members
-  of another driver than the caller's gets `{ pool, avoidDriver, pick }`,
-  with the caller's driver to pass to `wf.pick`. A call that names an
-  `instance` gets neither hint for a lone pool, from `review` or `models`,
-  unless it passes `avoidFamilies` or `avoidDrivers`. When `model` is a pool that `wf.pick` could
+  like the caller, `model.warning` says so, and a mixed pool with a
+  runnable member of another driver than the caller's gets
+  `{ pool, avoidDriver, pick }`, with the caller's driver to pass to
+  `wf.pick`. A call that names an `instance` gets neither hint for a lone
+  pool, from `review` or `models`, unless it passes `avoidFamilies` or
+  `avoidDrivers`, and warns when that unhinted pool can pick a member
+  like the caller. When `model` is a pool that `wf.pick` could
   not pick from (it is not configured, or no member can run), the
   selection is `null` with a `problem` saying why. The reviewer runs on
   the same T3 provider instances as any other thread; see
