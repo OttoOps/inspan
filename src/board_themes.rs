@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -352,31 +352,31 @@ impl ThemeExpect {
         Self { draft: true, ..self }
     }
 
-    fn check(&self, id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
-        let current = rows.iter().find(|r| r.kind == THEME && r.id == id).map(|row| theme_version(rows, row));
+    fn check(&self, raw_id: &str, shown_id: &str, rows: &[LayoutRow]) -> Result<(), ThemeError> {
+        let current = rows.iter().find(|r| r.kind == THEME && r.id == raw_id).map(|row| theme_version(rows, row));
         if let Some(tags) = &self.if_match
             && !tags.matches(current.as_deref())
         {
             return Err(ThemeError::Conflict(match current {
-                None => format!("the theme {id:?} was deleted since it was read"),
-                Some(_) => format!("the theme {id:?} changed since it was read; reload the themes and try again"),
+                None => format!("the theme {shown_id:?} was deleted since it was read"),
+                Some(_) => format!("the theme {shown_id:?} changed since it was read; reload the themes and try again"),
             }));
         }
         if let Some(tags) = &self.if_none_match
             && tags.matches(current.as_deref())
         {
             return Err(ThemeError::Conflict(match tags {
-                EntityTags::Any => format!("a theme {id:?} already exists; reload the themes and try again"),
+                EntityTags::Any => format!("a theme {shown_id:?} already exists; reload the themes and try again"),
                 EntityTags::List(_) => {
                     format!(
-                        "the theme {id:?} still has a version the request excluded; reload the themes and try again"
+                        "the theme {shown_id:?} still has a version the request excluded; reload the themes and try again"
                     )
                 }
             }));
         }
-        if self.draft && current.is_some() && proposal_of(rows, id).is_none() {
+        if self.draft && current.is_some() && proposal_of(rows, raw_id).is_none() {
             return Err(ThemeError::Conflict(format!(
-                "the theme {id:?} is no longer a draft; it was applied or saved since it was read"
+                "the theme {shown_id:?} is no longer a draft; it was applied or saved since it was read"
             )));
         }
         Ok(())
@@ -548,10 +548,7 @@ fn library(rows: &[LayoutRow]) -> BoardThemes {
     }
 }
 
-pub(crate) fn safe_theme_id(id: &str, redact: &dyn Fn(String) -> String) -> String {
-    if redact(id.to_string()) == id {
-        return id.to_string();
-    }
+fn fnv1a_alias(id: &str) -> String {
     let mut h: u32 = 0x811c_9dc5;
     for b in id.as_bytes() {
         h ^= u32::from(*b);
@@ -560,38 +557,175 @@ pub(crate) fn safe_theme_id(id: &str, redact: &dyn Fn(String) -> String) -> Stri
     format!("draft-redacted-{h:08x}")
 }
 
-fn resolve_theme_id(rows: &[LayoutRow], id: &str, redact: &dyn Fn(String) -> String) -> String {
-    if rows.iter().any(|r| r.kind == THEME && r.id == id) {
-        return id.to_string();
+pub(crate) struct ThemeIdMap {
+    raw_to_pub: HashMap<String, String>,
+    pub_to_raw: HashMap<String, String>,
+}
+
+impl ThemeIdMap {
+    pub(crate) fn from_rows(rows: &[LayoutRow], redact: &dyn Fn(String) -> String) -> Self {
+        let mut theme_ids: BTreeSet<String> = BTreeSet::new();
+        let mut extra_ids: BTreeSet<String> = BTreeSet::new();
+        for row in rows {
+            match row.kind.as_str() {
+                THEME => {
+                    theme_ids.insert(row.id.clone());
+                    if let Some(p) = proposal_of(rows, &row.id)
+                        && let Some(base) = p.based_on
+                    {
+                        extra_ids.insert(base);
+                    }
+                }
+                PROPOSAL => {
+                    extra_ids.insert(row.id.clone());
+                }
+                SESSION => {
+                    if let Some(s) = read_session(row) {
+                        for id in s.referenced_themes() {
+                            extra_ids.insert(id.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(pick) = read_pick(rows) {
+            if let Some(l) = pick.light {
+                extra_ids.insert(l);
+            }
+            if let Some(d) = pick.dark {
+                extra_ids.insert(d);
+            }
+        }
+        let mut raw_to_pub = HashMap::new();
+        let mut pub_to_raw = HashMap::new();
+        for raw in &theme_ids {
+            if reserved(raw).is_some() || redact(raw.clone()) == *raw {
+                raw_to_pub.insert(raw.clone(), raw.clone());
+                pub_to_raw.insert(raw.clone(), raw.clone());
+            }
+        }
+        for raw in &theme_ids {
+            if raw_to_pub.contains_key(raw) {
+                continue;
+            }
+            let base = fnv1a_alias(raw);
+            let taken =
+                |cand: &str| reserved(cand).is_some() || theme_ids.contains(cand) || pub_to_raw.contains_key(cand);
+            let alias = if !taken(&base) {
+                base
+            } else {
+                (2..)
+                    .map(|n| format!("{base}-{n}"))
+                    .find(|cand| !taken(cand))
+                    .expect("an unbounded range finds a free alias")
+            };
+            raw_to_pub.insert(raw.clone(), alias.clone());
+            pub_to_raw.insert(alias, raw.clone());
+        }
+        for raw in &extra_ids {
+            if raw_to_pub.contains_key(raw) || pub_to_raw.contains_key(raw) {
+                continue;
+            }
+            if reserved(raw).is_some() || redact(raw.clone()) == *raw {
+                raw_to_pub.insert(raw.clone(), raw.clone());
+                pub_to_raw.insert(raw.clone(), raw.clone());
+            }
+        }
+        for raw in &extra_ids {
+            if raw_to_pub.contains_key(raw) || pub_to_raw.contains_key(raw) {
+                continue;
+            }
+            let base = fnv1a_alias(raw);
+            let taken = |cand: &str| {
+                reserved(cand).is_some()
+                    || theme_ids.contains(cand)
+                    || extra_ids.contains(cand)
+                    || pub_to_raw.contains_key(cand)
+            };
+            let alias = if !taken(&base) {
+                base
+            } else {
+                (2..)
+                    .map(|n| format!("{base}-{n}"))
+                    .find(|cand| !taken(cand))
+                    .expect("an unbounded range finds a free alias")
+            };
+            raw_to_pub.insert(raw.clone(), alias.clone());
+            pub_to_raw.insert(alias, raw.clone());
+        }
+        Self { raw_to_pub, pub_to_raw }
     }
-    rows.iter()
-        .find(|r| r.kind == THEME && safe_theme_id(&r.id, redact) == id)
-        .map_or_else(|| id.to_string(), |r| r.id.clone())
+
+    pub(crate) fn to_public(&self, raw: &str, redact: &dyn Fn(String) -> String) -> String {
+        if let Some(p) = self.raw_to_pub.get(raw) {
+            return p.clone();
+        }
+        if reserved(raw).is_some() || redact(raw.to_string()) == raw {
+            return raw.to_string();
+        }
+        let base = fnv1a_alias(raw);
+        let taken = |cand: &str| reserved(cand).is_some() || self.pub_to_raw.contains_key(cand);
+        if !taken(&base) {
+            base
+        } else {
+            (2..)
+                .map(|n| format!("{base}-{n}"))
+                .find(|cand| !taken(cand))
+                .expect("an unbounded range finds a free alias")
+        }
+    }
+
+    pub(crate) fn to_raw<'a>(&'a self, id: &'a str) -> &'a str {
+        self.pub_to_raw.get(id).map(String::as_str).unwrap_or(id)
+    }
+
+    fn map_pick(&self, pick: Option<ThemePick>, redact: &dyn Fn(String) -> String) -> Option<ThemePick> {
+        pick.map(|p| ThemePick {
+            light: p.light.map(|id| self.to_public(&id, redact)),
+            dark: p.dark.map(|id| self.to_public(&id, redact)),
+        })
+    }
+
+    fn map_active(&self, active: ActiveTheme, redact: &dyn Fn(String) -> String) -> ActiveTheme {
+        ActiveTheme {
+            light: active.light.map(|id| self.to_public(&id, redact)),
+            dark: active.dark.map(|id| self.to_public(&id, redact)),
+        }
+    }
+
+    fn map_stored(&self, mut t: StoredTheme, redact: &dyn Fn(String) -> String) -> StoredTheme {
+        t.id = self.to_public(&t.id, redact);
+        t.name = redact(std::mem::take(&mut t.name));
+        t.file = crate::board_theme_sessions::redact_theme_file(t.file, redact);
+        if let Some(p) = t.proposal.as_mut()
+            && let Some(b) = p.based_on.take()
+        {
+            p.based_on = Some(self.to_public(&b, redact));
+        }
+        t
+    }
 }
 
 impl Wf {
     pub fn board_theme_sheet(&self) -> anyhow::Result<ThemeSheet> {
-        Ok(sheet(&self.store.board_themes_all()?))
+        let rows = self.store.board_themes_all()?;
+        let redact = self.redactor();
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
+        let mut s = sheet(&rows);
+        s.active = ids.map_active(s.active, &redact);
+        Ok(s)
     }
 
     pub fn board_themes(&self) -> anyhow::Result<BoardThemes> {
-        let mut out = library(&self.store.board_themes_all()?);
+        let rows = self.store.board_themes_all()?;
         let redact = self.redactor();
-        for t in &mut out.themes {
-            t.id = safe_theme_id(&t.id, &redact);
-            t.name = redact(std::mem::take(&mut t.name));
-            t.file = crate::board_theme_sessions::redact_theme_file(t.file.clone(), &redact);
-        }
-        if let Some(pick) = out.pick.as_mut() {
-            pick.light = pick.light.take().map(|id| safe_theme_id(&id, &redact));
-            pick.dark = pick.dark.take().map(|id| safe_theme_id(&id, &redact));
-        }
-        if let Some(l) = out.active.light.take() {
-            out.active.light = Some(safe_theme_id(&l, &redact));
-        }
-        if let Some(d) = out.active.dark.take() {
-            out.active.dark = Some(safe_theme_id(&d, &redact));
-        }
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
+        let mut out = library(&rows);
+        out.themes = out.themes.into_iter().map(|t| ids.map_stored(t, &redact)).collect();
+        out.pick = ids.map_pick(out.pick, &redact);
+        out.active = ids.map_active(out.active, &redact);
+        out.discarded = out.discarded.into_iter().map(|id| ids.to_public(&id, &redact)).collect();
         Ok(out)
     }
 
@@ -616,30 +750,38 @@ impl Wf {
         };
         let data = serde_json::to_string(&file).map_err(anyhow::Error::from)?;
         let at = self.now();
+        let redact = self.redactor();
         let mut created = false;
+        let mut target = id.to_string();
         let rows = self.store.board_theme_batch(&at, |rows| {
-            expect.check(id, rows)?;
-            if !rows.iter().any(|r| r.kind == THEME && r.id == id) {
+            let ids = ThemeIdMap::from_rows(rows, &redact);
+            target = ids.to_raw(id).to_string();
+            let shown = ids.to_public(&target, &redact);
+            expect.check(&target, &shown, rows)?;
+            if !rows.iter().any(|r| r.kind == THEME && r.id == target) {
                 if rows.iter().filter(|r| r.kind == THEME).count() >= MAX_THEMES {
                     return Err(invalid(format!("the board keeps at most {MAX_THEMES} themes")));
                 }
-                if read_pick(rows).is_some_and(|pick| pick.names(id)) {
+                if read_pick(rows).is_some_and(|pick| pick.names(&target)) {
                     return Err(invalid(format!(
-                        "the board's pick still names the deleted theme {id:?}; pick a theme again before saving it"
+                        "the board's pick still names the deleted theme {shown:?}; pick a theme again before saving it"
                     )));
                 }
                 created = true;
             }
             Ok(vec![
-                (THEME.to_string(), id.to_string(), Some(data.clone())),
-                (PROPOSAL.to_string(), id.to_string(), None),
+                (THEME.to_string(), target.clone(), Some(data.clone())),
+                (PROPOSAL.to_string(), target.clone(), None),
             ])
         })??;
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
         let sheet = sheet(&rows);
         let version = row_version(&at, &data);
-        let theme =
-            StoredTheme { id: id.to_string(), name: file.name.clone(), file, updated_at: at, version, proposal: None };
-        Ok((created, ThemeSaved { theme, active: sheet.active, rev: sheet.rev }))
+        let theme = ids.map_stored(
+            StoredTheme { id: target, name: file.name.clone(), file, updated_at: at, version, proposal: None },
+            &redact,
+        );
+        Ok((created, ThemeSaved { theme, active: ids.map_active(sheet.active, &redact), rev: sheet.rev }))
     }
 
     pub fn delete_board_theme(&self, id: &str, expect: &ThemeExpect) -> Result<ThemeDeleted, ThemeError> {
@@ -651,25 +793,28 @@ impl Wf {
         let mut deleted = false;
         let mut removed_id = id.to_string();
         let rows = self.store.board_theme_batch(&self.now(), |rows| {
-            let target = resolve_theme_id(rows, id, &redact);
+            let ids = ThemeIdMap::from_rows(rows, &redact);
+            let target = ids.to_raw(id).to_string();
             if !rows.iter().any(|r| r.kind == THEME && r.id == target) {
                 return Ok(Vec::new());
             }
-            expect.check(&target, rows)?;
+            let shown = ids.to_public(&target, &redact);
+            expect.check(&target, &shown, rows)?;
             if read_pick(rows).is_some_and(|pick| pick.names(&target)) {
                 return Err(invalid(format!(
-                    "{id:?} is the board's picked theme; pick another theme before deleting it"
+                    "{shown:?} is the board's picked theme; pick another theme before deleting it"
                 )));
             }
             deleted = true;
-            removed_id = safe_theme_id(&target, &redact);
+            removed_id = shown;
             Ok(vec![(THEME.to_string(), target.clone(), None), (PROPOSAL.to_string(), target, None)])
         })??;
         if !deleted {
             return Err(ThemeError::Missing(format!("no theme {id:?}")));
         }
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
         let sheet = sheet(&rows);
-        Ok(ThemeDeleted { deleted: removed_id, active: sheet.active, rev: sheet.rev })
+        Ok(ThemeDeleted { deleted: removed_id, active: ids.map_active(sheet.active, &redact), rev: sheet.rev })
     }
 
     pub fn pick_board_theme(&self, raw: &[u8]) -> Result<ThemePicked, ThemeError> {
@@ -693,11 +838,13 @@ impl Wf {
         if let Some(stray) = versions.keys().find(|id| !asked.contains(id)) {
             return Err(invalid(format!("versions names {stray:?}, which the pick does not")));
         }
+        let redact = self.redactor();
         let mut previous = None;
         let mut previous_versions = BTreeMap::new();
         let mut pick = None;
         let at = self.now();
         let rows = self.store.board_theme_batch(&at, |rows| {
+            let ids = ThemeIdMap::from_rows(rows, &redact);
             let orders = PickOrders::read(rows, |at| self.mins(Some(at)).is_some_and(|m| m < PICK_ORDER_KEEP_MINUTES));
             if let Some(order) = &order
                 && orders.last(&order.page).is_some_and(|last| order.seq <= last)
@@ -706,42 +853,54 @@ impl Wf {
                 return Err(ThemeError::Stale(Box::new(ThemeStale {
                     error: "a newer theme pick from this page reached the board first; the board keeps that pick"
                         .into(),
-                    pick: read_pick(rows),
-                    active: sheet.active,
+                    pick: ids.map_pick(read_pick(rows), &redact),
+                    active: ids.map_active(sheet.active, &redact),
                     rev: sheet.rev,
                 })));
             }
-            previous = read_pick(rows);
-            for id in previous.iter().flat_map(|p| p.light.iter().chain(&p.dark)) {
+            let raw_previous = read_pick(rows);
+            for id in raw_previous.iter().flat_map(|p| p.light.iter().chain(&p.dark)) {
                 if let Some(row) = rows.iter().find(|r| r.kind == THEME && r.id == *id) {
-                    previous_versions.insert(id.clone(), theme_version(rows, row));
+                    previous_versions.insert(ids.to_public(id, &redact), theme_version(rows, row));
                 }
             }
-            let (light, dark) = match write {
-                PickWrite::Both(one) => (one.clone(), one),
-                PickWrite::Pair(light, dark) => (light, dark),
-                PickWrite::Light(light) => (light, previous.as_ref().and_then(|p| p.dark.clone())),
-                PickWrite::Dark(dark) => (previous.as_ref().and_then(|p| p.light.clone()), dark),
+            previous = ids.map_pick(raw_previous.clone(), &redact);
+            let resolve = |opt: &Option<String>| opt.as_deref().map(|id| ids.to_raw(id).to_string());
+            let (light, dark) = match &write {
+                PickWrite::Both(one) => {
+                    let r = resolve(one);
+                    (r.clone(), r)
+                }
+                PickWrite::Pair(light, dark) => (resolve(light), resolve(dark)),
+                PickWrite::Light(light) => (resolve(light), raw_previous.as_ref().and_then(|p| p.dark.clone())),
+                PickWrite::Dark(dark) => (raw_previous.as_ref().and_then(|p| p.light.clone()), resolve(dark)),
             };
-            for (id, version) in &versions {
-                let current = rows.iter().find(|r| r.kind == THEME && r.id == *id).map(|row| theme_version(rows, row));
+            for (shown_id, version) in &versions {
+                let raw_id = ids.to_raw(shown_id);
+                let current =
+                    rows.iter().find(|r| r.kind == THEME && r.id == raw_id).map(|row| theme_version(rows, row));
                 if current.as_deref() != Some(version.as_str()) {
                     return Err(ThemeError::Conflict(match current {
-                        None => format!("the theme {id:?} was deleted since it was previewed"),
+                        None => format!("the theme {shown_id:?} was deleted since it was previewed"),
                         Some(_) => {
-                            format!("the theme {id:?} changed since it was previewed; reload the themes and try again")
+                            format!(
+                                "the theme {shown_id:?} changed since it was previewed; reload the themes and try again"
+                            )
                         }
                     }));
                 }
             }
-            for id in &asked {
-                if !exists(rows, id) {
-                    return Err(invalid(format!("no theme {id:?}")));
+            let mut raw_asked = Vec::with_capacity(asked.len());
+            for shown_id in &asked {
+                let raw_id = ids.to_raw(shown_id);
+                if !exists(rows, raw_id) {
+                    return Err(invalid(format!("no theme {shown_id:?}")));
                 }
+                raw_asked.push(raw_id.to_string());
             }
-            let earlier = previous.iter().flat_map(|p| p.light.iter().chain(&p.dark));
+            let earlier = raw_previous.iter().flat_map(|p| p.light.iter().chain(&p.dark));
             let mut applied = Vec::new();
-            for id in asked.iter().chain(earlier) {
+            for id in raw_asked.iter().chain(earlier) {
                 let data = match marker_of(rows, id) {
                     Some(marker) => Some(
                         serde_json::to_string(&ProposalRow { applied: true, ..marker }).map_err(anyhow::Error::from)?,
@@ -761,7 +920,7 @@ impl Wf {
                     versions: BTreeMap::new(),
                     order: None,
                 };
-                pick = Some(ThemePick { light, dark });
+                pick = ids.map_pick(Some(ThemePick { light, dark }), &redact);
                 Some(serde_json::to_string(&doc).map_err(anyhow::Error::from)?)
             };
             let ordered = match order {
@@ -774,8 +933,15 @@ impl Wf {
             };
             Ok(std::iter::once((PICK.to_string(), PICK_ID.to_string(), data)).chain(applied).chain(ordered).collect())
         })??;
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
         let sheet = sheet(&rows);
-        Ok(ThemePicked { pick, previous, previous_versions, active: sheet.active, rev: sheet.rev })
+        Ok(ThemePicked {
+            pick,
+            previous,
+            previous_versions,
+            active: ids.map_active(sheet.active, &redact),
+            rev: sheet.rev,
+        })
     }
 }
 
@@ -935,32 +1101,41 @@ impl Wf {
         if size > MAX_BODY_BYTES {
             return Err(invalid(format!("a theme file is at most {MAX_BODY_BYTES} bytes")));
         }
-        if let Some(base) = body.based_on.as_deref()
-            && builtin_theme(base).is_none()
-            && !self.store.board_themes_all()?.iter().any(|r| r.kind == THEME && r.id == base)
-        {
-            return Err(ThemeError::Missing(format!("no theme {base:?}")));
+        if let Some(base) = body.based_on.as_deref() {
+            let rows = self.store.board_themes_all()?;
+            let redact = self.redactor();
+            let ids = ThemeIdMap::from_rows(&rows, &redact);
+            let target = ids.to_raw(base);
+            if builtin_theme(target).is_none() && !rows.iter().any(|r| r.kind == THEME && r.id == target) {
+                return Err(ThemeError::Missing(format!("no theme {base:?}")));
+            }
         }
         validate_theme_file(&body.theme, &[]).map_err(|problems| refused(problems, Vec::new()))
     }
 
     pub fn read_board_theme(&self) -> anyhow::Result<ThemeRead> {
         let rows = self.store.board_themes_all()?;
+        let redact = self.redactor();
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
         let library = library(&rows);
         let skin = self.config().board.layout.as_str();
         let view = |mode: Appearance, id: &Option<String>| -> ThemeModeView {
-            let (id, picked) = match id {
+            let (raw_id, picked) = match id {
                 Some(id) => (id.as_str(), true),
                 None => (skin, false),
             };
-            let stored = library.themes.iter().find(|t| t.id == id);
-            let builtin = builtin_theme(id);
+            let stored = library.themes.iter().find(|t| t.id == raw_id).cloned().map(|t| ids.map_stored(t, &redact));
+            let builtin = builtin_theme(raw_id);
             ThemeModeView {
-                id: id.to_string(),
-                name: stored.map(|t| t.name.clone()).or_else(|| builtin.map(|t| t.name.clone())).unwrap_or_default(),
+                id: ids.to_public(raw_id, &redact),
+                name: stored
+                    .as_ref()
+                    .map(|t| t.name.clone())
+                    .or_else(|| builtin.map(|t| t.name.clone()))
+                    .unwrap_or_default(),
                 picked,
-                file: stored.map(|t| t.file.clone()).or_else(|| builtin.and_then(|t| t.file.clone())),
-                palette: resolved(&rows, id).map(|t| t.get(mode).clone()).unwrap_or_default(),
+                file: stored.map(|t| t.file).or_else(|| builtin.and_then(|t| t.file.clone())),
+                palette: resolved(&rows, raw_id).map(|t| t.get(mode).clone()).unwrap_or_default(),
             }
         };
         let active = ActiveModes {
@@ -992,14 +1167,15 @@ impl Wf {
                 ContrastRule { pair: format!("{} on {}", p.fg, p.bg), fg: p.fg, bg: p.bg, min: p.min, under }
             })
             .collect();
+        let themes = library.themes.into_iter().map(|t| ids.map_stored(t, &redact)).collect();
         Ok(ThemeRead {
             version: THEME_VERSION,
             default_theme: DEFAULT_THEME_ID.into(),
             max_themes: MAX_THEMES,
-            pick: library.pick,
+            pick: ids.map_pick(library.pick, &redact),
             active,
             builtins: library.builtins,
-            themes: library.themes,
+            themes,
             roles: ROLES.clone(),
             derived: DERIVED.to_vec(),
             opaque: OPAQUE_ROLES.to_vec(),
@@ -1039,31 +1215,35 @@ impl Wf {
         };
         let data = serde_json::to_string(&file).map_err(anyhow::Error::from)?;
         let at = self.now();
+        let redact = self.redactor();
         let thread = thread.filter(|t| t.len() <= PROPOSER_MAX).map(str::to_string);
-        let proposal = ThemeProposal { thread, based_on: based_on.map(str::to_string), at: at.clone() };
         let token = proposal_token();
         let version = row_version(&row_version(&at, &data), &token);
-        let marker = serde_json::to_string(&ProposalRow {
-            thread: proposal.thread.clone(),
-            based_on: proposal.based_on.clone(),
-            at: at.clone(),
-            version: row_version(&at, &data),
-            token,
-            applied: false,
-        })
-        .map_err(anyhow::Error::from)?;
         let mut id = String::new();
+        let mut stored_based_on: Option<String> = based_on.map(str::to_string);
         let rows = self.store.board_theme_batch(&at, |rows| {
-            if let Some(base) = based_on
-                && builtin_theme(base).is_none()
-                && !rows.iter().any(|r| r.kind == THEME && r.id == base)
-            {
-                return Err(invalid(format!("basedOn names no theme {base:?}; wf.theme.read() lists them")));
+            let ids = ThemeIdMap::from_rows(rows, &redact);
+            if let Some(base) = based_on {
+                let raw_base = ids.to_raw(base);
+                if builtin_theme(raw_base).is_none() && !rows.iter().any(|r| r.kind == THEME && r.id == raw_base) {
+                    return Err(invalid(format!("basedOn names no theme {base:?}; wf.theme.read() lists them")));
+                }
+                stored_based_on = Some(raw_base.to_string());
             }
-            let session = proposal.thread.as_deref().and_then(|t| session_of_thread(rows, t));
-            let reuse = session.as_ref().and_then(|(_, s)| s.latest_draft()).filter(|draft| {
-                proposal_of(rows, draft).is_some_and(|p| p.thread.is_some() && p.thread == proposal.thread)
-            });
+            let marker = serde_json::to_string(&ProposalRow {
+                thread: thread.clone(),
+                based_on: stored_based_on.clone(),
+                at: at.clone(),
+                version: row_version(&at, &data),
+                token: token.clone(),
+                applied: false,
+            })
+            .map_err(anyhow::Error::from)?;
+            let session = thread.as_deref().and_then(|t| session_of_thread(rows, t));
+            let reuse = session
+                .as_ref()
+                .and_then(|(_, s)| s.latest_draft())
+                .filter(|draft| proposal_of(rows, draft).is_some_and(|p| p.thread.is_some() && p.thread == thread));
             match reuse {
                 Some(draft) => id = draft.to_string(),
                 None => {
@@ -1072,7 +1252,7 @@ impl Wf {
                             "the board keeps at most {MAX_THEMES} themes; ask the user to delete one before proposing"
                         )));
                     }
-                    id = free_id(rows, &self.redact(file.name.clone()));
+                    id = free_id(rows, &redact(file.name.clone()));
                 }
             }
             let mut writes = vec![
@@ -1085,15 +1265,17 @@ impl Wf {
             }
             Ok(writes)
         })??;
+        let ids = ThemeIdMap::from_rows(&rows, &redact);
         let sheet = sheet(&rows);
-        let theme = StoredTheme {
-            id: id.clone(),
-            name: file.name.clone(),
-            file,
-            updated_at: at,
-            version,
-            proposal: Some(proposal),
-        };
-        Ok(ThemeProposed::Proposed { theme: Box::new(theme), active: sheet.active, rev: sheet.rev })
+        let proposal = ThemeProposal { thread, based_on: stored_based_on, at: at.clone() };
+        let theme = ids.map_stored(
+            StoredTheme { id, name: file.name.clone(), file, updated_at: at, version, proposal: Some(proposal) },
+            &redact,
+        );
+        Ok(ThemeProposed::Proposed {
+            theme: Box::new(theme),
+            active: ids.map_active(sheet.active, &redact),
+            rev: sheet.rev,
+        })
     }
 }

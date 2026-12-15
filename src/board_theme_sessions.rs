@@ -93,6 +93,10 @@ impl SessionRow {
         self.revisions.last().map(|r| r.theme.as_str())
     }
 
+    pub(crate) fn referenced_themes(&self) -> Vec<&str> {
+        self.based_on.as_deref().into_iter().chain(self.revisions.iter().map(|r| r.theme.as_str())).collect()
+    }
+
     pub(crate) fn add_revision(&mut self, theme: &str, file: &ThemeFile, at: &str) -> u32 {
         let n = self.revisions.last().map_or(1, |r| r.n + 1);
         let turn = self.last_turn().map_or(1, |t| t.n);
@@ -167,10 +171,17 @@ pub struct ThemeSession {
 
 pub(crate) fn redact_theme_file(mut file: ThemeFile, redact: &dyn Fn(String) -> String) -> ThemeFile {
     file.name = redact(file.name);
-    if let Some(src) = file.source.as_mut()
-        && let Some(label) = src.label.take()
-    {
-        src.label = Some(redact(label));
+    if let Some(src) = file.source.as_mut() {
+        if let Some(label) = src.label.take() {
+            src.label = Some(redact(label));
+        }
+        if let Some(pack) = src.pack.as_mut() {
+            if redact(pack.extension.clone()) != pack.extension || redact(pack.version.clone()) != pack.version {
+                src.pack = None;
+            } else {
+                pack.palette = redact(std::mem::take(&mut pack.palette));
+            }
+        }
     }
     file
 }
@@ -180,12 +191,13 @@ fn view(
     updated_at: &str,
     s: &SessionRow,
     files: bool,
+    ids: &crate::board_themes::ThemeIdMap,
     redact: &dyn Fn(String) -> String,
     redact_clipped: &dyn Fn(String) -> String,
 ) -> ThemeSession {
     ThemeSession {
         id: id.to_string(),
-        based_on: s.based_on.clone(),
+        based_on: s.based_on.as_deref().map(|b| ids.to_public(b, redact)),
         thread: s.thread.clone(),
         link: s.link.clone(),
         at: s.at.clone(),
@@ -201,9 +213,9 @@ fn view(
                 status: t.status,
                 reply: t.reply.as_ref().map(|r| {
                     if r.ends_with("...") && r.chars().count() == REPLY_CAP + 3 {
-                        redact_clipped(r.clone())
+                        redact_clipped(r.clone()).trim().to_string()
                     } else {
-                        truncate_chars(&redact(r.clone()), REPLY_CAP)
+                        truncate_chars(redact(r.clone()).trim(), REPLY_CAP)
                     }
                 }),
                 replied_at: t.replied_at.clone(),
@@ -215,7 +227,7 @@ fn view(
             .map(|r| ThemeRevision {
                 n: r.n,
                 turn: r.turn,
-                theme: crate::board_themes::safe_theme_id(&r.theme, redact),
+                theme: ids.to_public(&r.theme, redact),
                 name: redact(r.name.clone()),
                 at: r.at.clone(),
                 file: files.then(|| redact_theme_file(r.file.clone(), redact)),
@@ -343,7 +355,7 @@ fn reading(thread: Thread, items: &[crate::harness::Item], floor: Option<u64>) -
         .filter(|i| i.kind == "assistant_message" && i.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
         .max_by_key(|i| i.position)
         .and_then(|i| i.text.as_deref())
-        .map(|t| t.trim().to_string());
+        .map(String::from);
     Reading { thread, reply, heard }
 }
 
@@ -360,9 +372,14 @@ impl Wf {
     }
 
     pub fn theme_sessions(&self) -> Result<Vec<ThemeSession>> {
+        let rows = self.store.board_themes_all()?;
         let redact = self.redactor();
         let clipped = self.clipped_tail_redactor();
-        Ok(self.session_rows()?.iter().map(|(id, up, s)| view(id, up, s, false, &redact, &clipped)).collect())
+        let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
+        let mut sessions: Vec<(String, String, SessionRow)> =
+            rows.iter().filter_map(|r| read_session(r).map(|s| (r.id.clone(), r.updated_at.clone(), s))).collect();
+        sessions.sort_by(|a, b| b.2.at.cmp(&a.2.at).then_with(|| b.0.cmp(&a.0)));
+        Ok(sessions.iter().map(|(id, up, s)| view(id, up, s, false, &ids, &redact, &clipped)).collect())
     }
 
     pub fn theme_session(&self, id: &str) -> Result<ThemeSession> {
@@ -374,7 +391,8 @@ impl Wf {
         let s = read_session(row).ok_or_else(|| missing(id))?;
         let redact = self.redactor();
         let clipped = self.clipped_tail_redactor();
-        Ok(view(id, &row.updated_at, &s, true, &redact, &clipped))
+        let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
+        Ok(view(id, &row.updated_at, &s, true, &ids, &redact, &clipped))
     }
 
     pub(crate) fn theme_session_thread(&self, thread: &str) -> bool {
@@ -389,7 +407,7 @@ impl Wf {
         let at = self.now();
         let mut out = None;
         let mut fresh = None;
-        self.store.board_theme_batch(&at, |rows| {
+        let rows = self.store.board_theme_batch(&at, |rows| {
             let row = rows.iter().find(|r| r.kind == SESSION && r.id == id).ok_or_else(|| missing(id))?;
             let mut s = read_session(row).ok_or_else(|| missing(id))?;
             out = Some(change(&mut s, rows)?);
@@ -400,7 +418,8 @@ impl Wf {
         let s = fresh.expect("a written session");
         let redact = self.redactor();
         let clipped = self.clipped_tail_redactor();
-        Ok((out.expect("a changed session"), view(id, &at, &s, true, &redact, &clipped)))
+        let ids = crate::board_themes::ThemeIdMap::from_rows(&rows, &redact);
+        Ok((out.expect("a changed session"), view(id, &at, &s, true, &ids, &redact, &clipped)))
     }
 
     pub(crate) fn create_theme_session(&self, id: &str, row: &SessionRow) -> Result<()> {
@@ -585,8 +604,13 @@ impl Wf {
                     })?),
                     None => TurnStart::Latest,
                 };
-                let base = s.based_on.as_deref().filter(|b| crate::board_themes::theme_exists(rows, b));
-                let message = turn_brief(text, start, base)?;
+                let redact = self.redactor();
+                let ids = crate::board_themes::ThemeIdMap::from_rows(rows, &redact);
+                let base = s.based_on.as_deref().and_then(|b| {
+                    let raw = ids.to_raw(b);
+                    crate::board_themes::theme_exists(rows, raw).then(|| ids.to_public(raw, &redact))
+                });
+                let message = turn_brief(text, start, base.as_deref())?;
                 let n = s.turns.last().map_or(1, |t| t.n + 1);
                 s.turns.push(TurnRow {
                     n,

@@ -101,7 +101,7 @@ fn theme_link(sheet: &ThemeSheet) -> String {
 pub(super) async fn theme_css(State(web): State<Web>, uri: Uri) -> Response {
     let sheet = match web.app.wf.board_theme_sheet() {
         Ok(sheet) => sheet,
-        Err(e) => return super::error(StatusCode::INTERNAL_SERVER_ERROR, web.app.t3.redact(format!("{e:#}"))),
+        Err(e) => return super::error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
     };
     let asked = uri.query().into_iter().flat_map(|q| q.split('&')).find_map(|kv| kv.strip_prefix("rev="));
     let cache = if sheet.rev.is_some() && asked == sheet.rev.as_deref() { IMMUTABLE } else { "no-store" };

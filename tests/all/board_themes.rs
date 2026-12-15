@@ -2026,3 +2026,310 @@ async fn board_redaction_covers_round3_edge_cases() {
     assert!(!launch_status.to_string().contains("slugcred77"), "{launch_status}");
     assert_eq!(launch_status["results"][0]["options"][0]["issue"], "acme/widgets#99");
 }
+
+#[tokio::test]
+async fn board_redaction_covers_round4_edge_cases() {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+
+    let dir = tempfile::tempdir().unwrap();
+    let write_tok = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        p
+    };
+    let port_missing = dir.path().join("missing-port.txt");
+    let up_long = write_tok("up-long.token", "PREFIX-vtok-overlap-999\n");
+    let padded = write_tok("padded.token", " padded-cred-4 \n");
+    let merge_tok = write_tok("merge.token", "merge\n");
+    let hold_tok = write_tok("hold.token", "hold\n");
+    let slug_tok = write_tok("slug.token", "slugcred4\n");
+    let launch_tok = write_tok("launch.token", "launch\n");
+    let changes_tok = write_tok("changes.token", "changes\n");
+    let ready_tok = write_tok("ready.token", "ready\n");
+
+    let config = Config::from_value(json!({
+        "upstreams": [{
+            "name": "docs",
+            "transport": "http",
+            "http": {
+                "url": format!("http://user:portpass4@127.0.0.1:${{file:{}}}/mcp?api_key=portkey4", port_missing.display()),
+                "headers": {
+                    "X-UpLong": format!("${{file:{}}}", up_long.display()),
+                    "X-Padded": format!("${{file:{}}}", padded.display()),
+                    "X-Merge": format!("${{file:{}}}", merge_tok.display()),
+                    "X-Hold": format!("${{file:{}}}", hold_tok.display()),
+                    "X-Slug": format!("${{file:{}}}", slug_tok.display()),
+                    "X-Launch": format!("${{file:{}}}", launch_tok.display()),
+                    "X-Changes": format!("${{file:{}}}", changes_tok.display()),
+                    "X-Ready": format!("${{file:{}}}", ready_tok.display()),
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    let s = start(H::with_upstreams(config, manager)).await;
+    let csrf = s.csrf();
+    // S3: shorter T3 token matches a suffix of the longer upstream secret at the legacy cutoff.
+    s.h.fake.set_voice(&s.base, &["vtok-overlap-999"]);
+
+    // S2: URL with missing port ref still preloads userinfo password and query api_key.
+    let seq_port =
+        s.h.app
+            .store
+            .ask_insert(
+                "mcp:port-url",
+                &json!({"question": "Port?", "status": "answered", "answer": "Saw portpass4 and portkey4.", "at": T0}),
+            )
+            .unwrap();
+    assert_eq!(
+        ask_by_id(&s.get("/api/state").await["asks"], &format!("q{seq_port}"))["answer"],
+        "Saw [redacted] and [redacted]."
+    );
+
+    // S3: longest-match clipped tail across T3 + upstream replaces the full upstream prefix.
+    let overlap_prefix = "PREFIX-vtok-over";
+    let legacy_overlap = format!("{}{overlap_prefix}...", "a".repeat(1500 - overlap_prefix.chars().count()));
+    let seq_ov =
+        s.h.app
+            .store
+            .ask_insert("mcp:ov", &json!({"question": "Ov?", "status": "answered", "answer": legacy_overlap, "at": T0}))
+            .unwrap();
+    let ov_ans =
+        ask_by_id(&s.get("/api/state").await["asks"], &format!("q{seq_ov}"))["answer"].as_str().unwrap().to_string();
+    assert!(!ov_ans.contains("PREFIX-"), "T3 suffix must not prevent longer upstream match: {ov_ans}");
+    assert!(ov_ans.ends_with("[redacted]..."), "{ov_ans}");
+
+    // S7: generated disambiguation avoids later unchanged label, and worker receives matched raw answer ("hold").
+    crate::board::join_board(&s.h, TICKET, "widgets#88").await;
+    s.h.wf(TICKET, "openChild", json!({"role": "worker", "label": "worker#88"})).await;
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "worker#88", "role": "worker"})).await;
+    s.h.wf(
+        WORKER,
+        "send",
+        json!({
+            "kind": "gate",
+            "gate": "review",
+            "options": ["merge", "hold", "[redacted] (2)"],
+            "body": "**ACTION NEEDED:** pick one"
+        }),
+    )
+    .await;
+    let st_opts = s.get("/api/state").await;
+    let card_id = st_opts["cards"][0]["id"].as_str().unwrap().to_string();
+    let card_token = st_opts["cards"][0]["token"].as_str().unwrap().to_string();
+    assert_eq!(st_opts["cards"][0]["options"], json!(["[redacted] (1)", "[redacted] (3)", "[redacted] (2)"]));
+    let (code, ans) = call(
+        &s,
+        Method::POST,
+        &format!("/api/cards/{card_id}/answer"),
+        Some(json!({"text": "[redacted] (3)", "token": card_token})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 200, "{ans}");
+    let last_sent = s.h.fake.sent().last().unwrap().clone();
+    assert_eq!(last_sent["threadId"], WORKER);
+    assert!(
+        last_sent["message"].as_str().unwrap().contains("The user says \"hold\""),
+        "worker must receive matched raw option, not display label: {last_sent}"
+    );
+
+    // S10 + S14: collision-free theme alias across library, pick, put, describe, session basedOn, delete;
+    // plus source.pack.palette redaction and tainted source.pack omission.
+    let raw_id = "my-slugcred4-theme";
+    let mut h_val: u32 = 0x811c_9dc5;
+    for b in raw_id.as_bytes() {
+        h_val ^= u32::from(*b);
+        h_val = h_val.wrapping_mul(0x0100_0193);
+    }
+    let colliding_id = format!("draft-redacted-{h_val:08x}");
+    let mut pack_theme = harbor_night();
+    pack_theme["name"] = json!("Pack Theme");
+    pack_theme["source"] = json!({
+        "kind": "openvsx",
+        "label": "Label slugcred4",
+        "pack": {"extension": "acme.theme", "version": "1.0.0", "palette": "Dark slugcred4"}
+    });
+    let mut tainted_pack = harbor_night();
+    tainted_pack["name"] = json!("Tainted Pack");
+    tainted_pack["source"] = json!({
+        "kind": "openvsx",
+        "pack": {"extension": "acme.slugcred4", "version": "1.0.0", "palette": "Dark"}
+    });
+    let pack_json = serde_json::to_string(&pack_theme).unwrap();
+    let tainted_json = serde_json::to_string(&tainted_pack).unwrap();
+    s.h.app
+        .store
+        .board_theme_batch(T0, |_| {
+            Ok::<_, anyhow::Error>(vec![
+                ("theme".into(), raw_id.into(), Some(pack_json.clone())),
+                ("theme".into(), colliding_id.clone(), Some(tainted_json.clone())),
+            ])
+        })
+        .unwrap()
+        .unwrap();
+    let lib = s.get("/api/board/themes").await;
+    assert!(!lib.to_string().contains("slugcred4"), "library must not leak slugcred4: {lib}");
+    let themes = lib["themes"].as_array().unwrap();
+    let aliased = themes.iter().find(|t| t["name"] == "Pack Theme").unwrap();
+    let alias = aliased["id"].as_str().unwrap().to_string();
+    assert_ne!(alias, colliding_id, "alias must avoid colliding stored id");
+    assert_eq!(aliased["file"]["source"]["pack"]["palette"], "Dark [redacted]");
+    let tainted = themes.iter().find(|t| t["id"] == colliding_id).unwrap();
+    assert!(tainted["file"]["source"].get("pack").is_none(), "tainted pack extension must be omitted: {tainted}");
+
+    // Pick using alias.
+    let (code, picked) =
+        call(&s, Method::PUT, "/api/board/theme", Some(json!({"version": 1, "theme": alias})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{picked}");
+    assert_eq!(picked["active"]["light"], alias);
+    assert!(!picked.to_string().contains("slugcred4"), "{picked}");
+
+    // Edit (PUT) using alias.
+    let mut edited = harbor_night();
+    edited["name"] = json!("Pack Theme v2");
+    let (code, saved) =
+        call(&s, Method::PUT, &format!("/api/board/themes/{alias}"), Some(edited.clone()), Some(&csrf)).await;
+    assert_eq!(code, 200, "{saved}");
+    assert_eq!(saved["theme"]["id"], alias);
+    assert!(!saved.to_string().contains("slugcred4"), "{saved}");
+
+    // Start theme session with basedOn = alias; session view emits alias, not raw_id.
+    let (code, sess) = call(
+        &s,
+        Method::POST,
+        "/api/board/theme/sessions",
+        Some(json!({"request": "tweak", "basedOn": alias, "theme": edited})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 201, "{sess}");
+    assert_eq!(sess["basedOn"], alias);
+    assert!(!sess.to_string().contains("slugcred4"), "{sess}");
+
+    // Unpick, then DELETE alias: must remove raw_id and leave colliding_id intact.
+    let (code, _) =
+        call(&s, Method::PUT, "/api/board/theme", Some(json!({"version": 1, "theme": null})), Some(&csrf)).await;
+    assert_eq!(code, 200);
+    let (code, del) = call(&s, Method::DELETE, &format!("/api/board/themes/{alias}"), None, Some(&csrf)).await;
+    assert_eq!(code, 200, "{del}");
+    assert_eq!(del["deleted"], alias);
+    let lib_after = s.get("/api/board/themes").await;
+    assert!(lib_after["themes"].as_array().unwrap().iter().any(|t| t["id"] == colliding_id));
+    assert!(!lib_after["themes"].as_array().unwrap().iter().any(|t| t["id"] == alias));
+
+    // S11: pre-upgrade stored launch clarification option with query credential is canonicalized on GET.
+    let legacy_launch = json!({
+        "kind": "launchResolve",
+        "status": "answered",
+        "at": T0,
+        "lines": [{
+            "line": "open the old url",
+            "state": "done",
+            "result": {
+                "ok": false,
+                "resolution": "clarify",
+                "question": "Pick one?",
+                "options": [{"issue": "https://github.com/acme/widgets/issues/71?token=slugcred4", "project": "p1", "title": "P1"}]
+            }
+        }]
+    });
+    let legacy_seq = s.h.app.store.ask_insert("mcp:legacy-launch", &legacy_launch).unwrap();
+    let legacy_view = s.get(&format!("/api/launch/l{legacy_seq}")).await;
+    assert!(!legacy_view.to_string().contains("slugcred4"), "{legacy_view}");
+    assert_eq!(legacy_view["results"][0]["options"][0]["issue"], "acme/widgets#71");
+
+    // S13: Ask answer and theme session reply with leading/trailing whitespace matching a padded credential.
+    let (code, ask_r) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Padded?"})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{ask_r}");
+    let ask_id = ask_r["id"].as_str().unwrap().to_string();
+    let ask_thread = s.h.app.store.asks_open().unwrap().last().unwrap().1["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &ask_thread, &[("pad", " padded-cred-4 ")]);
+    s.h.app.wf.check_asks(None).await.unwrap();
+    let st_pad = s.get("/api/state").await;
+    assert_eq!(ask_by_id(&st_pad["asks"], &ask_id)["answer"], "[redacted]");
+    assert!(!st_pad.to_string().contains("padded-cred-4"), "{st_pad}");
+
+    let sess_thread = sess["thread"].as_str().unwrap().to_string();
+    agent_said(&s, &sess_thread, &[("tweak", " padded-cred-4 ")]);
+    s.h.app.wf.check_theme_sessions(None).await.unwrap();
+    let st_tpad = s.get("/api/state").await;
+    assert!(!st_tpad.to_string().contains("padded-cred-4"), "{st_tpad}");
+
+    // S15: triage HTTP action response preserves "changes" key and "ready" status even when those strings are secrets.
+    let triage_data = json!({
+        "kind": "triageDag",
+        "status": "ready",
+        "at": T0,
+        "summary": "Summary with slugcred4",
+        "changes": [
+            {
+                "id": "c1",
+                "kind": "priority",
+                "issue": "acme/widgets#1",
+                "issueLabel": "widgets#1",
+                "value": "p1",
+                "reason": "Reason with slugcred4",
+                "status": "pending"
+            },
+            {
+                "id": "c2",
+                "kind": "priority",
+                "issue": "acme/widgets#2",
+                "issueLabel": "widgets#2",
+                "value": "p2",
+                "reason": "Keep pending",
+                "status": "pending"
+            }
+        ]
+    });
+    let t_seq = s.h.app.store.ask_insert("mcp:triage-s15", &triage_data).unwrap();
+    s.h.app.store.ask_update_if_open_unsettled(t_seq, false, &triage_data, false).unwrap();
+    let (code, dis) = call(
+        &s,
+        Method::POST,
+        &format!("/api/flow/triage/t{t_seq}/dismiss"),
+        Some(json!({"changeIds": ["c1"]})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 200, "{dis}");
+    assert_eq!(dis["triage"]["status"], "ready", "status enum must survive redaction: {dis}");
+    assert!(dis["triage"]["changes"].is_array(), "changes key must survive redaction: {dis}");
+    assert!(!dis.to_string().contains("slugcred4"), "{dis}");
+
+    // S16: built-in flow card command options ["launch", "skip"] are not redacted when "launch" is a secret.
+    s.h.app
+        .store
+        .waiting_insert(
+            "board",
+            &inspan::store::WaitingItem {
+                id: "f1".into(),
+                text: "Launch acme/widgets#10?".into(),
+                from: None,
+                link: None,
+                at: T0.into(),
+            },
+            Some(&json!({
+                "kind": "flow",
+                "options": ["launch", "skip"],
+                "flow": {
+                    "repo": "acme/widgets",
+                    "number": 10,
+                    "label": "widgets#10",
+                    "title": "Fix slugcred4",
+                    "url": "https://github.com/acme/widgets/issues/10",
+                    "key": "acme/widgets#10"
+                }
+            })),
+        )
+        .unwrap();
+    let st_flow = s.get("/api/state").await;
+    let flow_card = st_flow["cards"].as_array().unwrap().iter().find(|c| c["id"] == "f1").unwrap();
+    assert_eq!(flow_card["options"], json!(["launch", "skip"]));
+    assert_eq!(flow_card["flow"]["title"], "Fix [redacted]");
+}

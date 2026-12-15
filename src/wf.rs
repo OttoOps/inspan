@@ -730,7 +730,13 @@ impl Wf {
 
     pub(crate) fn clipped_tail_redactor(&self) -> impl Fn(String) -> String + '_ {
         let r = self.upstreams.redactor();
-        move |s| r.apply_clipped_tail(self.t3.redact_clipped_tail(r.apply(self.t3.redact(s))))
+        let mut all = self.t3.secret_values();
+        all.extend(r.secret_values());
+        move |s| {
+            let full = r.apply(self.t3.redact(s));
+            let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+            crate::upstream::redact_clipped_tail_strings(full, &refs)
+        }
     }
 
     pub(crate) fn redact_value(&self, value: Value) -> Value {

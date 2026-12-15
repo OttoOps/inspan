@@ -342,9 +342,9 @@ fn parse_triage_proposal_with(
 ) -> Result<(Option<String>, Vec<TriageChange>)> {
     let obj =
         extract_json_object(raw).ok_or_else(|| anyhow!("triage reply did not contain a valid JSON proposal object"))?;
-    let summary = obj["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+    let summary = obj["summary"].as_str().filter(|s| !s.trim().is_empty()).map(|s| {
         let clean = redact(s.to_string());
-        if clip { truncate_chars(&clean, MAX_SUMMARY_CHARS) } else { clean }
+        if clip { truncate_chars(clean.trim(), MAX_SUMMARY_CHARS) } else { clean }
     });
     let raw_changes = match obj.get("changes") {
         Some(Value::Array(arr)) => arr.as_slice(),
@@ -397,11 +397,10 @@ fn parse_triage_proposal_with(
 
         let reason = entry["reason"]
             .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.trim().is_empty())
             .map(|s| {
                 let clean = redact(s.to_string());
-                if clip { truncate_chars(&clean, MAX_REASON_CHARS) } else { clean }
+                if clip { truncate_chars(clean.trim(), MAX_REASON_CHARS) } else { clean }
             })
             .unwrap_or_default();
 
@@ -587,9 +586,9 @@ fn triage_view_with(
 ) -> Value {
     let clip_field = |s: &str, max: usize| {
         if s.ends_with("...") && s.chars().count() == max + 3 {
-            redact_clipped(s.to_string())
+            redact_clipped(s.to_string()).trim().to_string()
         } else {
-            truncate_chars(&redact(s.to_string()), max)
+            truncate_chars(redact(s.to_string()).trim(), max)
         }
     };
     let mut v = data.clone();

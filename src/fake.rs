@@ -927,10 +927,9 @@ impl T3Client for FakeT3 {
         st.voice_tokens.iter().chain(&st.voice_rejected).fold(text, |t, s| t.replace(s.as_str(), "[redacted]"))
     }
 
-    fn redact_clipped_tail(&self, text: String) -> String {
+    fn secret_values(&self) -> Vec<String> {
         let st = self.st();
-        let refs: Vec<&str> = st.voice_tokens.iter().chain(&st.voice_rejected).map(String::as_str).collect();
-        crate::upstream::redact_clipped_tail_strings(text, &refs)
+        st.voice_tokens.iter().chain(&st.voice_rejected).cloned().collect()
     }
 
     fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {

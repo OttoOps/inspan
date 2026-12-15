@@ -362,7 +362,7 @@ fn line_outcome(
         }
         return Ok(refs);
     }
-    if let Some(question) = entry["question"].as_str().map(str::trim).filter(|q| !q.is_empty()) {
+    if let Some(question) = entry["question"].as_str().filter(|q| !q.trim().is_empty()) {
         let options: Vec<LaunchOption> = entry["options"]
             .as_array()
             .into_iter()
@@ -375,7 +375,7 @@ fn line_outcome(
             .collect();
         return Err(clarify(&redact(question.to_string()), &options));
     }
-    match entry["error"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
+    match entry["error"].as_str().filter(|e| !e.trim().is_empty()) {
         Some(e) => Err(failed(&redact(e.to_string()))),
         None => Err(failed("the board model could not resolve this line")),
     }
@@ -459,9 +459,9 @@ fn line_view(
 ) -> Value {
     let clip = |s: &str, max: usize| {
         if s.ends_with("...") && s.chars().count() == max + 3 {
-            redact_clipped(s.to_string())
+            redact_clipped(s.to_string()).trim().to_string()
         } else {
-            truncate_chars(&redact(s.to_string()), max)
+            truncate_chars(redact(s.to_string()).trim(), max)
         }
     };
     if line["state"] == "done" {
@@ -471,6 +471,19 @@ fn line_view(
         }
         if let Some(e) = r["error"].as_str().map(str::to_string) {
             r["error"] = json!(clip(&e, MAX_ERROR_CHARS));
+        }
+        if let Some(opts) = r["options"].as_array_mut() {
+            for o in opts.iter_mut() {
+                if let Some(raw) = o["issue"].as_str() {
+                    o["issue"] = match parse_issue(raw.trim()) {
+                        Some(parsed) => json!(parsed.slug()),
+                        None => json!(redact(raw.to_string())),
+                    };
+                }
+                if let Some(title) = o["title"].as_str() {
+                    o["title"] = json!(redact(title.to_string()));
+                }
+            }
         }
         r["issue"] = line["line"].clone();
         return r;
