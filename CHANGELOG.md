@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.90.0](https://github.com/OttoOps/inspan/compare/v0.89.0...v0.90.0) - 2026-12-15
+
+### Added
+
+- add user role bindings and tier aliases
+
+### Fixed
+
+- keep bound role pool choices consistent
+- apply role needs to bound pools and lists
+
+### Other
+
+- add ADR 0065 for role bindings and tiers
+
 ## [0.89.0](https://github.com/OttoOps/inspan/compare/v0.88.0...v0.89.0) - 2026-12-15
 
 ### Added
