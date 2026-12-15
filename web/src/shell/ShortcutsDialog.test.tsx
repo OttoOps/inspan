@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutClient } from "../api/layouts";
+import { QUERY_DELAY_MS } from "../filter/controller";
+import { IDLE_MS } from "../panes/liveEdge";
 import { BoardStoreProvider } from "../store/react";
-import { createBoardStore } from "../store/store";
+import { createBoardStore, type BoardStore } from "../store/store";
 import { boardLayouts, boardState, card } from "../test/fixtures";
-import { ticket } from "../test/tickets";
+import { NOW, ticket } from "../test/tickets";
 import { fakeEventSources } from "../test/fakeEventSource";
 import { App } from "./App";
 import { fakeApi } from "./harness";
@@ -13,7 +15,11 @@ import { setShortcutsOn } from "./shortcuts";
 import { KEYS, ShortcutsDialog } from "./ShortcutsDialog";
 import { VIEWS } from "./views";
 
+const stores: BoardStore[] = [];
+
 afterEach(() => {
+  cleanup();
+  while (stores.length) stores.pop()!.stop();
   setShortcutsOn(true);
   window.history.replaceState(null, "", "/");
 });
@@ -26,6 +32,7 @@ async function renderApp(state = boardState({ cards: [card()] })) {
   const api = fakeApi({ state: vi.fn(() => new Promise<never>(() => {})) });
   const layouts: LayoutClient = { list: vi.fn(async () => boardLayouts()), saveBucket: vi.fn(), savePreset: vi.fn(), remove: vi.fn() };
   const store = createBoardStore({ api, layouts, eventSource: sources.factory, loopback: true });
+  stores.push(store);
   store.start();
   render(
     <BoardStoreProvider store={store}>
@@ -33,7 +40,7 @@ async function renderApp(state = boardState({ cards: [card()] })) {
     </BoardStoreProvider>,
   );
   await act(async () => sources.last().emit("state", state));
-  if (state.cards.length) await waitFor(() => expect(document.querySelector("article.nc[data-card]")).not.toBeNull());
+  if (state.cards.length) expect(document.querySelector("article.nc[data-card]")).not.toBeNull();
   return { emit: (next: typeof state) => act(async () => sources.last().emit("state", next)) };
 }
 
@@ -115,8 +122,40 @@ const paneOf = (el: Element | null) => el?.closest<HTMLElement>("[data-pane]")?.
 const view = () => document.querySelector(".app")?.getAttribute("data-view");
 
 describe("the card, chord and list keys", () => {
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const nextFrame = () => wait(16);
+  const drainFrames = async (count = 40) => {
+    for (let i = 0; i < count; i++) await nextFrame();
+  };
+  const setupUser = () => userEvent.setup({ delay: null, advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+
+  async function pushLastFocusedPastFour() {
+    const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
+    const { emit } = await renderApp(boardState({ cards }));
+    act(() => tile("c4").focus());
+    act(() => (document.activeElement as HTMLElement).blur());
+    await wait(0);
+    const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
+    await emit(boardState({ rev: 2, cards: [...cards, blocker] }));
+    await wait(IDLE_MS);
+    expect(tile("c4")).toBeNull();
+    return { emit, cards, blocker };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+
+  afterEach(() => {
+    cleanup();
+    while (stores.length) stores.pop()!.stop();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
   it("r opens the reply on the focused card, else the card focused last", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     act(() => tile("c2").focus());
     await user.keyboard("r");
@@ -128,21 +167,16 @@ describe("the card, chord and list keys", () => {
   });
 
   it("r opens the reply on the card focused last after a new card pushes it past the first four", async () => {
-    const user = userEvent.setup();
-    const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
-    const { emit } = await renderApp(boardState({ cards }));
-    act(() => tile("c4").focus());
-    act(() => (document.activeElement as HTMLElement).blur());
-    const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
-    await emit(boardState({ rev: 2, cards: [...cards, blocker] }));
-    await waitFor(() => expect(tile("c4")).toBeNull(), { timeout: 8000 });
+    const user = setupUser();
+    await pushLastFocusedPastFour();
     await user.keyboard("r");
-    await waitFor(() => expect(within(tile("c4")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus(), { timeout: 8000 });
+    await nextFrame();
+    expect(within(tile("c4")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus();
     expect(tile("c9").querySelector("textbox, input")).toBeNull();
-  }, 20000);
+  });
 
   it("r does not open the reply of a new card that reuses the last-focused card's id", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
     const { emit } = await renderApp(boardState({ cards }));
     act(() => tile("c4").focus());
@@ -150,94 +184,66 @@ describe("the card, chord and list keys", () => {
     const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
     const reused = card({ id: "c4", label: "widgets#40", ticket: "thread-40", token: "tok-40", at: "2026-12-01T10:09:00Z" });
     await emit(boardState({ rev: 2, cards: [...cards.slice(0, 3), blocker, card({ id: "c5", label: "widgets#25", ticket: "thread-5", token: "tok-5", at: "2026-12-01T10:05:00Z" }), reused] }));
-    await waitFor(() => expect(tile("c9")).not.toBeNull(), { timeout: 8000 });
+    await wait(IDLE_MS);
+    expect(tile("c9")).not.toBeNull();
     expect(tile("c4")).toBeNull();
     await user.keyboard("r");
-    await waitFor(() => expect(within(tile("c9")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus(), { timeout: 8000 });
+    expect(within(tile("c9")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Show all 6" })).toBeInTheDocument();
-  }, 20000);
+  });
 
   it("r opens the first shown card's reply when the card focused last resolved past the first four under a hold", async () => {
-    const user = userEvent.setup();
-    const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
-    const { emit } = await renderApp(boardState({ cards }));
-    act(() => tile("c4").focus());
-    act(() => (document.activeElement as HTMLElement).blur());
-    const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
-    await emit(boardState({ rev: 2, cards: [...cards, blocker] }));
-    await waitFor(() => expect(tile("c4")).toBeNull(), { timeout: 8000 });
+    const user = setupUser();
+    const { emit, cards, blocker } = await pushLastFocusedPastFour();
     fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
     await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Show all 5" })).toBeInTheDocument(), { timeout: 8000 });
+    expect(screen.getByRole("button", { name: "Show all 5" })).toBeInTheDocument();
     await user.keyboard("r");
-    await waitFor(() => expect(within(tile("c9")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus(), { timeout: 8000 });
-  }, 20000);
+    expect(within(tile("c9")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus();
+  });
 
   it("r gives up on a card past the first four that resolves before it renders once focus moves elsewhere", async () => {
-    const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
-    const { emit } = await renderApp(boardState({ cards }));
-    act(() => tile("c4").focus());
-    act(() => (document.activeElement as HTMLElement).blur());
-    const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
-    await emit(boardState({ rev: 2, cards: [...cards, blocker] }));
-    await waitFor(() => expect(tile("c4")).toBeNull(), { timeout: 8000 });
-    const frames: FrameRequestCallback[] = [];
-    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
-    try {
-      fireEvent.keyDown(document.body, { key: "r" });
-      fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
-      await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
-      const search = screen.getByPlaceholderText("Search tickets, cards and activity (/)");
-      act(() => search.focus());
-      for (let i = 0; i < 40 && frames.length; i++) act(() => frames.shift()!(performance.now()));
-      expect(search).toHaveFocus();
-      expect(document.querySelector('[data-pane="needs"] textarea, [data-pane="needs"] [role="textbox"]')).toBeNull();
-    } finally {
-      raf.mockRestore();
-    }
-  }, 20000);
+    const { emit, cards, blocker } = await pushLastFocusedPastFour();
+    fireEvent.keyDown(document.body, { key: "r" });
+    fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
+    await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
+    const search = screen.getByPlaceholderText("Search tickets, cards and activity (/)");
+    act(() => search.focus());
+    await drainFrames();
+    expect(search).toHaveFocus();
+    expect(within(document.querySelector<HTMLElement>('[data-pane="needs"]')!).queryByRole("textbox", { name: /Reply to/ })).toBeNull();
+  });
 
   it("r on another card drops an earlier r still waiting for a card past the first four", async () => {
-    const cards = [1, 2, 3, 4].map((n) => card({ id: `c${n}`, label: `widgets#${20 + n}`, ticket: `thread-${n}`, token: `tok-${n}`, at: `2026-12-01T10:0${n}:00Z` }));
-    const { emit } = await renderApp(boardState({ cards }));
-    act(() => tile("c4").focus());
-    act(() => (document.activeElement as HTMLElement).blur());
-    const blocker = card({ id: "c9", kind: "blocker", label: "widgets#29", ticket: "thread-9", token: "tok-9", text: "CI is red", options: [] });
-    await emit(boardState({ rev: 2, cards: [...cards, blocker] }));
-    await waitFor(() => expect(tile("c4")).toBeNull(), { timeout: 8000 });
-    const frames: FrameRequestCallback[] = [];
-    const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
-    try {
-      fireEvent.keyDown(document.body, { key: "r" });
-      fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
-      await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
-      act(() => tile("c2").focus());
-      fireEvent.keyDown(tile("c2"), { key: "r" });
-      const reply = within(tile("c2")).getByRole("textbox", { name: /Reply to/ });
-      act(() => reply.focus());
-      for (let i = 0; i < 40 && frames.length; i++) act(() => frames.shift()!(performance.now()));
-      expect(reply).toHaveFocus();
-      expect(within(tile("c9")).queryByRole("textbox", { name: /Reply to/ })).toBeNull();
-    } finally {
-      raf.mockRestore();
-    }
-  }, 20000);
+    const { emit, cards, blocker } = await pushLastFocusedPastFour();
+    fireEvent.keyDown(document.body, { key: "r" });
+    fireEvent.pointerEnter(document.querySelector('[data-pane="needs"] .nc-list')!);
+    await emit(boardState({ rev: 3, cards: [...cards.slice(0, 3), blocker] }));
+    act(() => tile("c2").focus());
+    fireEvent.keyDown(tile("c2"), { key: "r" });
+    expect(within(tile("c2")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus();
+    act(() => tile("c2").focus());
+    await drainFrames();
+    expect(tile("c2")).toHaveFocus();
+    expect(within(tile("c9")).queryByRole("textbox", { name: /Reply to/ })).toBeNull();
+  });
 
   it("r opens the first shown card's reply when search hides the card focused last", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     act(() => tile("c1").focus());
     act(() => (document.activeElement as HTMLElement).blur());
     await user.click(screen.getByPlaceholderText("Search tickets, cards and activity (/)"));
     await user.keyboard("widgets#13");
-    await waitFor(() => expect(tile("c1")).toBeNull(), { timeout: 8000 });
+    await wait(QUERY_DELAY_MS);
+    expect(tile("c1")).toBeNull();
     act(() => (document.activeElement as HTMLElement).blur());
     await user.keyboard("r");
-    await waitFor(() => expect(within(tile("c2")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus(), { timeout: 8000 });
-  }, 20000);
+    expect(within(tile("c2")).getByRole("textbox", { name: /Reply to/ })).toHaveFocus();
+  });
 
   it("1 to 9 on a card focus that answer and leave the view alone", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     act(() => tile("c1").focus());
     await user.keyboard("2");
@@ -249,20 +255,23 @@ describe("the card, chord and list keys", () => {
   });
 
   it("g t and g p go to Issues and PRs in progress", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     await user.keyboard("gt");
-    await waitFor(() => expect(paneOf(document.activeElement)).toBe("issues"));
+    await nextFrame();
+    expect(paneOf(document.activeElement)).toBe("issues");
     await user.keyboard("gp");
-    await waitFor(() => expect(paneOf(document.activeElement)).toBe("prs"));
+    await nextFrame();
+    expect(paneOf(document.activeElement)).toBe("prs");
     await user.keyboard("2");
     await user.keyboard("gt");
-    await waitFor(() => expect(paneOf(document.activeElement)).toBe("issues"));
+    await nextFrame();
+    expect(paneOf(document.activeElement)).toBe("issues");
     expect(view()).toBe("dispatch");
   });
 
   it("g i, g s and g r group Issues in progress", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     const by = () => screen.getByRole("group", { name: "Group issues by" }).querySelector('[aria-pressed="true"]');
     await user.keyboard("gs");
@@ -275,7 +284,7 @@ describe("the card, chord and list keys", () => {
   });
 
   it("arrows, Home and End move through a list, with single keys off too", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     setShortcutsOn(false);
     act(() => tile("c1").focus());
@@ -292,7 +301,7 @@ describe("the card, chord and list keys", () => {
   });
 
   it("Esc goes from a field back to its list", async () => {
-    const user = userEvent.setup();
+    const user = setupUser();
     await renderApp(three());
     act(() => tile("c2").focus());
     await user.keyboard("r");
