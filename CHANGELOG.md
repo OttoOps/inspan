@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.92.3](https://github.com/OttoOps/inspan/compare/v0.92.2...v0.92.3) - 2026-12-15
+
+### Fixed
+
+- carry process identity across t3 env lookup
+- parse proc stat bytes and keep pid errors
+- reject exited process on env read
+
+### Other
+
+- *(platform)* wait for child exit with waitid
+- *(pools)* wait for fake t3 server startup
+
 ## [0.92.2](https://github.com/OttoOps/inspan/compare/v0.92.1...v0.92.2) - 2026-12-15
 
 ### Fixed
