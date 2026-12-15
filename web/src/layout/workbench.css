@@ -117,7 +117,8 @@
 
 .pane-slot { flex: 1 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-sm); }
 .pane-bar:has(> .pane-slot:not(:empty)) .pane-title { flex-shrink: 0; }
-.pane-bar:has(> .pane-slot[data-squeeze]) .pane-title { flex-shrink: 1000; }
+.pane-bar:has(> .pane-slot > :is(.pr-ctl, .ix-ctl)) .pane-title { flex-shrink: 1; }
+.pane-bar:has(> .pane-slot > :is(.pr-ctl, .ix-ctl)) .pane-summary:has(> .pane-count:only-child) { flex-shrink: 0; }
 .pane-slot > * { flex: none; }
 .pane[data-folded] .pane-slot { display: none; }
 .pane-actions { display: flex; align-items: center; gap: 2px; flex: none; }

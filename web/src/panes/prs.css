@@ -1,3 +1,4 @@
+.pane-body:has(> .pr-pane[data-short]) { scrollbar-gutter: stable; }
 .pr-pane { display: flex; flex-direction: column; gap: 8px; min-width: 0; height: 100%; min-height: 0; }
 .pr-pane[data-short] { height: auto; }
 .pr-pane[data-short] .pr-list { max-height: none; overflow: visible; }

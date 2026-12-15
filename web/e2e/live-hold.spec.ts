@@ -249,6 +249,46 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }));
 
+  test("a merge gate arriving with a PR leaves the focused filter in its title bar", async ({ page }) => {
+    await page.setViewportSize({ width: 975, height: 900 });
+    const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const box = pane(page, "prs");
+    const merged = box.getByRole("button", { name: /^Merged,/ });
+    await expect(box.locator(".pane-slot .pr-seg")).toBeVisible();
+    await merged.focus();
+    const before = await boxes(box.locator(".pane-bar button"));
+    const gate = { ...gateCards(1)[0], ticket: "th-12", text: "Merge https://github.com/acme/widgets/pull/92 at d4db97c?" };
+    await emit({ ...boardState([gate]), rev: 2, tree: [...first.tree, withPr(12)] });
+    await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
+    await expect(box.locator(".pr-pane > .pr-new")).toBeVisible();
+    await frames(page);
+    expect(await boxes(box.locator(".pane-bar button"))).toEqual(before);
+    await expect(merged).toBeFocused();
+  });
+
+  test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
+    await page.setViewportSize({ width: 961, height: 900 });
+    const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const box = pane(page, "prs");
+    await box.locator(".pr-row").first().hover();
+    const update = (rev: number, n: number) => emit({ ...first, rev, tree: [...first.tree, ...range(30, n).map(withPr)] });
+    const top = box.locator(".pane-slot .pr-new");
+    await update(2, 1);
+    await top.focus();
+    await update(3, 10);
+    await expect(box.locator(".pr-pane > .pr-new")).toHaveText("10 new");
+    await expect(box.locator(".pr-new")).toBeFocused();
+    await update(4, 1);
+    await expect(top).toHaveText("1 new");
+    await expect(top).toBeFocused();
+  });
+
   for (const p of panes) {
     test(`keeps ${p.name}'s Maximize button in view when Show 20 new appears in its title bar`, async ({ page }) => {
       await page.setViewportSize({ width: 975, height: 900 });
@@ -262,7 +302,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       if (p.id === "issues") await page.getByRole("separator", { name: "Resize Issues in progress and PRs in progress" }).press("Shift+ArrowRight");
       await expect(box.locator(`.pane-slot ${p.seg}`)).toHaveCount(3);
       await frames(page);
-      const controls = box.locator(".pane-bar button:not([data-slot-extra])");
+      const controls = box.locator(".pane-bar button:not(.pr-new, .ix-new)");
       const before = await boxes(controls);
       await box.locator(p.row).first().hover();
       await emit({ ...first, rev: 2, tree: [p.item(10), p.item(11), ...range(30, 20).map(p.item)] });

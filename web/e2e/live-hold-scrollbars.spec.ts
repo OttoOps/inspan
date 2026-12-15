@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { liveStream, pane, serveBoard, slot, watchCsp } from "./board";
+import { boardState, liveStream, pane, serveBoard, slot, watchCsp } from "./board";
 import { BLOCKER, evidenceBoard } from "./evidence";
 
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
@@ -63,4 +63,29 @@ test("keeps Inspect still when Show N new moves under rows that just fit", async
   await expect(ini.locator(".ini-pane > .ini-new")).toHaveCount(1);
   await frames(page, 10);
   expect(await go.boundingBox()).toEqual(before);
+});
+
+test("the scrollbar below held PRs leaves the filters still", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  const item = (n: number) => ({
+    ...ledger, thread: `th-${n}`, issue: `acme/ledger#${n}`, label: `ledger#${n}`,
+    pr: { url: `https://github.com/acme/ledger/pull/${n}`, number: n, state: "open", verdict: "review" },
+  });
+  const first = { ...boardState(), tree: [item(10), item(11)] };
+  const emit = await liveStream(page, first);
+  await serveBoard(page, first);
+  await page.goto("./");
+  await page.getByRole("tab", { name: /^PRs/ }).click();
+  const box = pane(page, "prs");
+  const overflow = () => box.locator(".pane-body").evaluate((el) => el.scrollHeight > el.clientHeight);
+  const filters = () => box.locator(".pr-seg-btn").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+  await box.locator(".pr-row").first().hover();
+  await frames(page, 5);
+  expect(await overflow()).toBe(false);
+  const before = await filters();
+  await emit({ ...first, rev: 2, tree: [...first.tree, item(12)] });
+  await expect(box.locator(".pr-new")).toHaveCount(1);
+  await frames(page, 5);
+  expect(await overflow()).toBe(true);
+  expect(await filters()).toEqual(before);
 });
