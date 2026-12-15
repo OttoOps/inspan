@@ -77,6 +77,42 @@ async fn a_handoff_wakes_the_ticket_that_adopted_the_worker_before_close() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_outbox_failure_rolls_back_adoption_of_links_and_cards() {
+    let h = H::new();
+    for thread in [TICKET, BOSS] {
+        h.wf(thread, "join", json!({"parent": BOARD, "label": thread, "role": "ticket"})).await;
+    }
+    for thread in [WORKER, W2] {
+        h.wf(thread, "join", json!({"parent": TICKET, "label": thread, "role": "worker"})).await;
+    }
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": "review PR"})).await;
+    h.fake.fail_tool("t3_thread_send");
+    let handoff = h.wf(W2, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
+    assert_eq!(handoff["delivery"], "queued");
+    h.fake.clear_faults_on("t3_thread_send");
+    h.app.store.meta_set(LAST_PASS, T0).unwrap();
+    let peer = h.peer();
+    let db = rusqlite::Connection::open(h.app.store.path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_transfer BEFORE UPDATE OF to_id ON outbox
+         BEGIN SELECT RAISE(ABORT, 'outbox transfer failed'); END;",
+    )
+    .unwrap();
+    let err = peer.wf.dispatch("adopt", Some(BOSS), json!({"from": TICKET})).await.unwrap_err();
+    assert!(err.to_string().contains("outbox transfer failed"), "{err}");
+    let check_owner = |owner: &str| {
+        assert_eq!(h.app.store.link_get(WORKER).unwrap().unwrap().parent, owner);
+        assert_eq!(h.app.wf.cards().unwrap()[0].ticket.as_deref(), Some(owner));
+        assert_eq!(h.app.store.outbox_all().unwrap()[0].to, owner);
+        assert_eq!(h.app.store.msg_get(handoff["handle"].as_str().unwrap()).unwrap().unwrap().to, owner);
+    };
+    check_owner(TICKET);
+    db.execute_batch("DROP TRIGGER refuse_transfer").unwrap();
+    call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
+    check_owner(BOSS);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_handoff_adopted_by_the_board_before_close_never_wakes_a_thread() {
     let h = H::new();
     link_ticket_worker(&h).await;
