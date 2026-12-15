@@ -442,17 +442,36 @@ impl ProcessIdentity {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn started_by(&self, recorded: jiff::Timestamp) -> bool {
-        let Ok(stat) = std::fs::read_to_string("/proc/stat") else {
+    pub(crate) fn has_open_file(&self, path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(target) = path.metadata() else {
             return false;
         };
-        let boot = stat.lines().find_map(|line| line.strip_prefix("btime ")?.parse::<u64>().ok());
-        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-        let (Some(boot), Ok(at)) = (boot, u64::try_from(recorded.as_second())) else {
+        let Ok(fds) = std::fs::read_dir(format!("/proc/{}/fd", self.pid)) else {
             return false;
         };
-        ticks > 0 && boot.checked_add(self.start_time / ticks as u64).is_some_and(|start| start <= at)
+        target.is_file()
+            && fds
+                .flatten()
+                .any(|fd| fd.path().metadata().is_ok_and(|m| m.dev() == target.dev() && m.ino() == target.ino()))
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn started_by(&self, recorded: jiff::Timestamp) -> bool {
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let mut uptime: libc::timespec = unsafe { std::mem::zeroed() };
+        if hz <= 0 || unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut uptime) } != 0 {
+            return false;
+        }
+        let now = jiff::Timestamp::now();
+        let boot_ns = now.as_nanosecond() - (i128::from(uptime.tv_sec) * 1_000_000_000 + i128::from(uptime.tv_nsec));
+        recorded <= now && start_tick_elapsed(self.start_time, hz, recorded.as_nanosecond() - boot_ns)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn start_tick_elapsed(start: u64, hz: libc::c_long, recorded_ns: i128) -> bool {
+    recorded_ns * i128::from(hz) >= (i128::from(start) + 1) * 1_000_000_000
 }
 
 #[cfg(target_os = "linux")]
@@ -798,6 +817,14 @@ mod tests {
 
         let err = super::process_env(pid, "INSPAN_TEST_ENV").unwrap_err();
         assert!(err.to_string().contains("not running"), "{err:#}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runtime_must_follow_the_entire_process_start_tick() {
+        assert!(!super::start_tick_elapsed(123, 100, 1_229_999_999));
+        assert!(!super::start_tick_elapsed(123, 100, 1_239_999_999));
+        assert!(super::start_tick_elapsed(123, 100, 1_240_000_000));
     }
 
     #[cfg(target_os = "linux")]

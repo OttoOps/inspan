@@ -1794,11 +1794,12 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
         let lock = lock.clone();
         let mut cmd = std::process::Command::new(&bin);
         cmd.arg0("bash")
-            .args(["-c", "printf 'ready\\n'; read -r _"])
+            .args(["-c", "exec 9<>\"$1\" || exit 1; printf 'ready\\n'; read -r _", "bash"])
+            .arg(userdata.join("statev2.sqlite"))
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .env_clear()
-            .env("T3CODE_HOME", t3_home)
+            .env("T3CODE_HOME", t3_home.with_file_name("other"))
             .env("CLAUDE_CONFIG_DIR", claude_config_dir);
         // Opening the lock only in the child avoids a duplicate fd whose close on exec releases the lock.
         unsafe {
@@ -1830,6 +1831,7 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
         .read_line(&mut ready)
         .expect("read fake t3 server readiness");
     assert_eq!(ready, "ready\n", "fake t3 server exited before readiness: {:?}", server.0.try_wait());
+    std::thread::sleep(std::time::Duration::from_millis(20));
     let runtime = json!({
         "pid": server.0.id(), "port": 3773, "ownerId": "test-owner",
         "startedAt": jiff::Timestamp::now().to_string()
@@ -1863,6 +1865,20 @@ fn a_stale_runtime_cannot_select_another_t3_homes_claude_account() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_replacement_holding_the_lock_cannot_use_its_predecessors_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let server = t3_server("t3code", home, &home.join("replacement-account"));
+    let runtime = json!({
+        "pid": server.0.id(), "port": 3773, "ownerId": "previous-owner",
+        "startedAt": "2000-01-01T00:00:00Z"
+    });
+    std::fs::write(home.join("userdata/server-runtime.json"), runtime.to_string()).unwrap();
+    assert!(inspan::claude_usage::t3_config_dir(home).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_legacy_runtime_must_match_the_server_home_and_lifetime() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("live");
@@ -1874,6 +1890,7 @@ fn a_legacy_runtime_must_match_the_server_home_and_lifetime() {
     assert_eq!(inspan::claude_usage::t3_config_dir(&home).unwrap(), Some(account));
     let other = dir.path().join("other");
     std::fs::create_dir_all(other.join("userdata")).unwrap();
+    std::fs::File::create(other.join("userdata/statev2.sqlite")).unwrap();
     std::fs::copy(&file, other.join("userdata/server-runtime.json")).unwrap();
     assert!(inspan::claude_usage::t3_config_dir(&other).is_err());
     runtime["startedAt"] = json!("2000-01-01T00:00:00Z");
