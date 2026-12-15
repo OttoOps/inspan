@@ -569,6 +569,9 @@ const BOARD_STRUCTURAL_KEYS: &[&str] = &[
     "target",
     "launch",
     "launchId",
+    "ticketStatus",
+    "t3Status",
+    "closedHow",
 ];
 
 pub(crate) fn redact_board_json(value: Value, redact: &dyn Fn(String) -> String) -> Value {
@@ -731,9 +734,9 @@ impl Wf {
         let mut all = self.t3.secret_values();
         all.extend(r.secret_values());
         move |s| {
-            let full = r.apply(self.t3.redact(s));
             let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-            crate::upstream::redact_clipped_tail_strings(full, &refs)
+            let tailed = crate::upstream::redact_clipped_tail_strings(s, &refs);
+            r.apply(self.t3.redact(tailed))
         }
     }
 

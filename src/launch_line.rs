@@ -369,8 +369,12 @@ fn line_outcome(
             .flatten()
             .filter_map(|o| {
                 let parsed = o["issue"].as_str().map(str::trim).and_then(parse_issue)?;
+                let slug = parsed.slug();
+                if redact(slug.clone()) != slug {
+                    return None;
+                }
                 let project = known(&o["project"]).ok().flatten()?;
-                Some(LaunchOption { title: titles[&project].clone(), project, issue: parsed.slug() })
+                Some(LaunchOption { title: titles[&project].clone(), project, issue: slug })
             })
             .collect();
         return Err(clarify(&redact(question.to_string()), &options));
@@ -473,17 +477,19 @@ fn line_view(
             r["error"] = json!(clip(&e, MAX_ERROR_CHARS));
         }
         if let Some(opts) = r["options"].as_array_mut() {
-            for o in opts.iter_mut() {
-                if let Some(raw) = o["issue"].as_str() {
-                    o["issue"] = match parse_issue(raw.trim()) {
-                        Some(parsed) => json!(parsed.slug()),
-                        None => json!(redact(raw.to_string())),
-                    };
+            opts.retain_mut(|o| {
+                let Some(raw) = o["issue"].as_str() else { return false };
+                let Some(parsed) = parse_issue(raw.trim()) else { return false };
+                let slug = parsed.slug();
+                if redact(slug.clone()) != slug {
+                    return false;
                 }
+                o["issue"] = json!(slug);
                 if let Some(title) = o["title"].as_str() {
                     o["title"] = json!(redact(title.to_string()));
                 }
-            }
+                true
+            });
         }
         r["issue"] = line["line"].clone();
         return r;
