@@ -170,58 +170,60 @@ async fn the_reconcile_joins_a_train_for_a_waiting_approval() {
 }
 
 #[tokio::test]
-async fn an_auto_merge_gitlab_holds_is_taken_back_so_the_approval_stays_with_inspan() {
+async fn a_scheduled_auto_merge_is_neither_cancelled_nor_resubmitted() {
     let h = setup();
     open_mr(&h, "mergeable", "success");
     h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
-
     let r = h.wf(TICKET, "merge", merge(KEY)).await;
-
     assert_eq!(r["status"], "waiting", "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
-    assert_eq!(ops(&h), ["merge", "cancelAutoMerge"]);
-    assert_eq!(h.gitlab.mr(HOST, PATH, 7)["merge_when_pipeline_succeeds"], false);
-    assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Waiting);
+    assert_eq!(r["unconfirmed"], true);
+    assert!(r["reason"].as_str().unwrap().contains("Verify the schedule"), "{r}");
+    assert_eq!(h.gitlab.mr(HOST, PATH, 7)["merge_when_pipeline_succeeds"], true);
+    assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Sent);
+    h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status":"mergeable"}));
+    for _ in 0..3 {
+        h.app.wf.reconcile().await.unwrap();
+    }
+    assert_eq!(ops(&h), ["merge"]);
+    assert!(h.app.wf.cards().unwrap()[0].text.contains("Verify the auto-merge schedule"));
 }
 
 #[tokio::test]
-async fn an_older_gitlab_cancels_through_the_merge_when_pipeline_succeeds_route() {
-    let h = setup();
-    open_mr(&h, "mergeable", "success");
-    h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
-    h.gitlab.fail_rest("/cancel_auto_merge", 404);
-
-    let r = h.wf(TICKET, "merge", merge(KEY)).await;
-
-    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
-    let paths: Vec<String> = writes(&h).iter().map(|c| c["path"].as_str().unwrap().to_string()).collect();
-    assert!(paths[2].ends_with("/merge_requests/7/cancel_merge_when_pipeline_succeeds"), "{paths:?}");
-    assert_eq!(h.gitlab.mr(HOST, PATH, 7)["merge_when_pipeline_succeeds"], false);
+async fn an_unreadable_train_after_scheduling_keeps_the_board_handoff() {
+    for train in [false, true] {
+        let mut h = setup();
+        let card = board_card(&h).await;
+        h.gitlab.set_trains(HOST, PATH, train);
+        h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
+        h.gitlab.fail_read(HOST, PATH, 7, "temporarily unavailable");
+        let out = h.app.wf.answer(&card, "merge").await.unwrap();
+        assert_eq!(out["merge"]["unconfirmed"], true, "{out}");
+        assert!(out["merge"]["reason"].as_str().unwrap().contains("cannot read the merge train"));
+        assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Sent);
+        h.reopen();
+        h.gitlab.clear_read_errors();
+        h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status":"mergeable"}));
+        h.app.wf.reconcile().await.unwrap();
+        h.gitlab.merge(HOST, PATH, 7, &"c".repeat(40), T0);
+        h.app.wf.reconcile().await.unwrap();
+        assert_eq!(ops(&h), [if train { "joinTrain" } else { "merge" }, "deleteBranch"]);
+        assert_eq!(to(&h, WORKER).len(), 1);
+        assert!(to(&h, WORKER)[0].contains("Hand off."));
+    }
 }
 
 #[tokio::test]
-async fn a_cancel_that_finds_nothing_armed_leaves_the_approval_with_inspan() {
+async fn a_schedule_during_reconcile_is_watched_without_retrying_the_merge() {
     let h = setup();
-    open_mr(&h, "mergeable", "success");
-    h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running"}));
-    h.gitlab.fail_rest("/cancel_auto_merge", 409);
-
-    let r = h.wf(TICKET, "merge", merge(KEY)).await;
-
-    assert!(r["reason"].as_str().unwrap().contains("inspan took back GitLab's auto-merge"), "{r}");
-}
-
-#[tokio::test]
-async fn a_cancel_gitlab_answers_with_an_error_status_says_gitlab_will_merge_on_its_own() {
-    let h = setup();
-    open_mr(&h, "mergeable", "success");
-    h.gitlab.patch_after("pipelines", json!({"detailed_merge_status": "ci_still_running", "cancel_fails": true}));
-    h.gitlab.fail_rest("/cancel_auto_merge", 404);
-
-    let r = h.wf(TICKET, "merge", merge(KEY)).await;
-
-    assert_eq!(r["status"], "waiting", "{r}");
-    assert!(r["reason"].as_str().unwrap().contains("GitLab will merge it on its own"), "{r}");
+    waiting_board_answer(&h).await;
+    h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status":"mergeable"}));
+    h.gitlab.set_pipeline(HOST, PATH, 7, "success");
+    h.gitlab.patch_after("diffs", json!({"detailed_merge_status":"ci_still_running"}));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Sent);
+    h.gitlab.update_mr(HOST, PATH, 7, json!({"detailed_merge_status":"mergeable"}));
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(ops(&h), ["merge"]);
 }
 
 #[tokio::test]
@@ -254,7 +256,10 @@ async fn a_train_that_schedules_the_merge_request_leaves_it_waiting() {
 
     assert_eq!(r["status"], "waiting", "{r}");
     assert!(r["reason"].as_str().unwrap().starts_with("GitLab scheduled it to join the merge train"), "{r}");
-    assert_eq!(ops(&h), ["joinTrain", "cancelAutoMerge"]);
+    assert_eq!(r["unconfirmed"], true);
+    assert_eq!(h.app.store.merge_wait_get(KEY, 7).unwrap().unwrap().status, WaitStatus::Sent);
+    assert_eq!(h.gitlab.mr(HOST, PATH, 7)["train_when_pipeline_succeeds"], true);
+    assert_eq!(ops(&h), ["joinTrain"]);
 }
 
 #[tokio::test]

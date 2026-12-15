@@ -1995,8 +1995,9 @@ impl Store {
 
     pub fn merge_wait_retire(&self, w: &MergeWait) -> Result<bool> {
         let sql = "DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2 \
-                   AND COALESCE(json_extract(data, '$.approval'), '') = ?3";
-        Ok(self.with(|c| c.execute(sql, params![w.repo, w.pr as i64, w.approval]))? > 0)
+                   AND COALESCE(json_extract(data, '$.approval'), '') = ?3 \
+                   AND json_extract(data, '$.pullRequestId') = ?4 AND json_extract(data, '$.head') = ?5";
+        Ok(self.with(|c| c.execute(sql, params![w.repo, w.pr as i64, w.approval, w.pull_request_id, w.head]))? > 0)
     }
 
     /// Save a pull request's last-seen state under a revision no earlier save in this store has used,
@@ -2723,6 +2724,22 @@ impl Store {
         Ok(Some(handle))
     }
 
+    pub(crate) fn merge_answers(&self) -> Result<Vec<Answered>> {
+        self.with(Self::read_merge_answers)
+    }
+
+    fn read_merge_answers(c: &Connection) -> rusqlite::Result<Vec<Answered>> {
+        let mut st = c.prepare("SELECT value FROM meta WHERE key GLOB ?1 ORDER BY key")?;
+        let rows = st.query_map([format!("{}*", crate::merge_answer::ANSWERED)], |r| r.get::<_, String>(0))?;
+        let mut answers = Vec::new();
+        for row in rows {
+            if let Ok(answer) = serde_json::from_str(&row?) {
+                answers.push(answer);
+            }
+        }
+        Ok(answers)
+    }
+
     pub(crate) fn adopt_links(
         &self,
         children: Vec<Link>,
@@ -2735,14 +2752,24 @@ impl Store {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for child in &children {
-            let current: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM links WHERE child = ?1 AND parent = ?2 AND closed = 0)",
+            let raw = Self::link_rows(
+                &tx,
+                "WHERE child = ?1 AND parent = ?2 AND closed = 0",
                 params![child.child, child.parent],
-                |r| r.get(0),
-            )?;
-            if !current {
+            )?
+            .pop();
+            let Some(raw) = raw else {
                 bail!("a worker changed owners during adoption; try again");
+            };
+            let current: Link = serde_json::from_str(&raw)?;
+            if current.pr != child.pr {
+                bail!("a worker changed pull requests during adoption; try again");
             }
+        }
+        let mut current = Self::read_merge_answers(&tx)?;
+        current.retain(|a| children.iter().any(|w| w.child == a.worker));
+        if current != answers {
+            bail!("the merge answers changed during adoption; try again");
         }
         let label = heir.map(|t| t.label.as_str());
         for card in cards {
@@ -4701,6 +4728,25 @@ mod tests {
     }
 
     #[test]
+    fn adoption_rejects_a_new_pr_or_answer_under_the_same_parent() {
+        use serde_json::json;
+        let store = Store::open_memory().unwrap();
+        let mut worker = worker_link();
+        store.link_save(&worker).unwrap();
+        let old = store.children("mcp:t1", true).unwrap();
+        worker.pr = Some(serde_json::from_value(json!({"repo":"acme/widgets","number":7,"head":"abc"})).unwrap());
+        store.link_save(&worker).unwrap();
+        assert!(store.adopt_links(old, &[], &[], &[], "mcp:t2", None).is_err());
+
+        let current = store.children("mcp:t1", true).unwrap();
+        let answer = json!({"repo":"acme/widgets","pr":7,"head":"abc","ticket":"mcp:t1","worker":"mcp:w1",
+            "workerLabel":"widgets","answer":"merge","card":"b1","approved":[],"after":[]});
+        store.meta_set("merge_answer:acme/widgets#7", &answer.to_string()).unwrap();
+        assert!(store.adopt_links(current, &[], &[], &[], "mcp:t2", None).is_err());
+        assert_eq!(store.link_get("mcp:w1").unwrap().unwrap().parent, "mcp:t1");
+    }
+
+    #[test]
     fn open_memory_is_isolated_and_supports_core_and_transactional_ops() {
         let a = Store::open_memory().unwrap();
         let b = Store::open_memory().unwrap();
@@ -4731,6 +4777,13 @@ mod tests {
             advancing: None,
         };
         a.merge_wait_put(&wait).unwrap();
+        for stale in [
+            MergeWait { pull_request_id: "prior".into(), ..wait.clone() },
+            MergeWait { head: "2222222".into(), ..wait.clone() },
+            MergeWait { approval: "prior".into(), ..wait.clone() },
+        ] {
+            assert!(!a.merge_wait_retire(&stale).unwrap());
+        }
         assert_eq!(a.merge_wait_rows().unwrap(), vec![("acme/widgets".into(), 7, wait)]);
 
         let wake = Wake {
