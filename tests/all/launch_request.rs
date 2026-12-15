@@ -328,6 +328,75 @@ async fn a_board_ask_t3_refuses_on_resend_refunds_its_pick_once() {
     assert!(h.app.wf.asks().unwrap().is_empty());
 }
 
+fn pooled_triage() -> H {
+    let h = pooled();
+    h.github.set_issue("acme/widgets", github_issue(1, "Login bug", &[], T0));
+    h
+}
+
+#[tokio::test]
+async fn a_dropped_triage_caller_keeps_the_pick_for_the_resend() {
+    let h = pooled_triage();
+    drop_scratch_and_resend(&h, h.app.wf.start_flow_triage()).await;
+
+    let h = pooled_triage();
+    drop_scratch_and_resend(&h, h.app.start_flow_triage()).await;
+}
+
+#[tokio::test]
+async fn a_dropped_triage_with_a_model_error_leaves_one_redacted_card() {
+    let h = pooled_triage();
+    let gate = Gate::new();
+    h.fake.set_voice("https://example.test", &["private detail"]);
+    h.fake.fault(Rule::on("orchestrator_capabilities").gate(&gate));
+    h.fake.fault(Rule::on("orchestrator_capabilities").fail(Failure::down("private detail")));
+    tokio::select! {
+        result = h.app.start_flow_triage() => panic!("triage finished before model resolution: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    gate.release();
+    settle("triage failure", || !error_cards(&h).is_empty()).await;
+    let cards = error_cards(&h);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(cards[0].contains("Cannot start DAG triage") && !cards[0].contains("private detail"), "{cards:?}");
+}
+
+#[tokio::test]
+async fn a_dropped_resolver_caller_keeps_the_pick_for_the_resend() {
+    let lines = vec![("the login bug".to_string(), None)];
+    let h = pooled();
+    drop_scratch_and_resend(&h, h.app.wf.start_launch_resolve(lines.clone())).await;
+
+    let h = pooled();
+    drop_scratch_and_resend(&h, h.app.resolve_launch_lines(lines)).await;
+}
+
+async fn drop_scratch_and_resend<T: std::fmt::Debug>(h: &H, start: impl Future<Output = T>) {
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).gate_after_effect(&gate));
+    lose_reply(h, 1);
+    tokio::select! {
+        result = start => panic!("the start finished while T3 held the launch: {result:?}"),
+        _ = gate.arrived() => {}
+    }
+    let requests = h.app.store.ask_launches().unwrap();
+    assert_eq!(requests.len(), 1);
+    let pick = requests[0].pick.as_ref().unwrap();
+    assert_eq!(unbound_picks(h), 1);
+    assert!(!pick.debit.is_empty());
+    assert_eq!(credits(h), pick.debit);
+    let mut changed = h.app.wf.subscribe();
+    gate.release();
+    tokio::time::timeout(Duration::from_secs(5), changed.recv()).await.unwrap().unwrap();
+    assert_eq!(credits(h), pick.debit);
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(h), 2);
+    assert_eq!(request_ids(h), [requests[0].client_request_id.clone()]);
+    assert!(h.app.store.ask_launches().unwrap().is_empty());
+    assert_eq!(h.app.store.pick_get(pick.seq).unwrap().unwrap().thread.as_deref(), Some("launch:1"));
+    assert_eq!(credits(h), pick.debit);
+}
+
 #[tokio::test]
 async fn a_dropped_caller_of_an_unconfirmed_launch_leaves_it_to_the_resend() {
     let h = pooled();

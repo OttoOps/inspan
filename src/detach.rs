@@ -59,11 +59,12 @@ impl Wf {
         let task = async move {
             let r = work.await;
             if let Err(e) = &r {
-                tracing::warn!(what, "{what} failed: {e:#}");
+                tracing::warn!(what, "{what} failed: {}", me.redact(format!("{e:#}")));
             }
             if caller.is_closed()
                 && let Some((label, why)) = undelivered(what, &r)
-                && let Err(card) = me.launch_failed(&label, &format!("{what} failed after its caller left: {why}"))
+                && let Err(card) =
+                    me.launch_failed(&label, &me.redact(format!("{what} failed after its caller left: {why}")))
             {
                 tracing::warn!(what, "recording the failed {what} on the board failed: {card:#}");
             }

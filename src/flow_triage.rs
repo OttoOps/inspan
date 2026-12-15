@@ -670,6 +670,10 @@ impl Wf {
     }
 
     pub async fn start_flow_triage(&self) -> Result<Value> {
+        self.detached("triage", |me| async move { me.start_flow_triage_inline().await }).await
+    }
+
+    pub(crate) async fn start_flow_triage_inline(&self) -> Result<Value> {
         let _guard = self.triage_lock.lock().await;
         if let Some((seq, _)) = self.store.triage_open()? {
             return Err(TriageRunning(format!("triage t{seq} is already running")).into());
@@ -685,9 +689,9 @@ impl Wf {
         let resolved = match self.resolve_ask_model().await {
             Ok(r) => r,
             Err(e) => {
-                let text = format!("Cannot start DAG triage: {e:#}");
+                let text = self.redact(format!("Cannot start DAG triage: {e:#}"));
                 let card = self.launch_failed("triage", &text)?;
-                bail!("{text} (recorded as board card {})", card["card"]);
+                return Err(crate::detach::Carded(format!("{text} (recorded as board card {})", card["card"])).into());
             }
         };
         let projects = self.ask_projects().await;
