@@ -104,6 +104,13 @@ fn gid(mr: &Value) -> Value {
     mr["id"].as_u64().map_or(Value::Null, |n| json!(format!("gid://gitlab/MergeRequest/{n}")))
 }
 
+fn verified_project(mr: &Value, id: &str, head: &str) -> Option<u64> {
+    if gid(mr) != id || text(&mr["sha"]) != head {
+        return None;
+    }
+    mr["target_project_id"].as_u64()
+}
+
 fn message(body: &Value) -> String {
     match &body["message"] {
         Value::String(m) => m.clone(),
@@ -261,8 +268,8 @@ impl GitlabHost {
         Some((text(&car["status"]), car["index"].as_u64().map(|i| i + 1)))
     }
 
-    async fn cancel(&self, to: Target<'_>, r: &ChangeRef, why: &str) -> Landed {
-        let base = format!("projects/{}/merge_requests/{}", project_id(&r.repo), r.number);
+    async fn cancel(&self, to: Target<'_>, project: u64, iid: u64, why: &str) -> Landed {
+        let base = format!("projects/{project}/merge_requests/{iid}");
         let mut sent = self.lab.send(to, "POST", &format!("{base}/cancel_auto_merge"), json!({})).await;
         if matches!(&sent, Ok(rest) if rest.status == 404) {
             sent = self.lab.send(to, "POST", &format!("{base}/cancel_merge_when_pipeline_succeeds"), json!({})).await;
@@ -286,7 +293,7 @@ impl GitlabHost {
         }
     }
 
-    async fn landed(&self, to: Target<'_>, r: &ChangeRef, head: &str, rest: Rest) -> Landed {
+    async fn landed(&self, to: Target<'_>, r: &ChangeRef, project: u64, head: &str, rest: Rest) -> Landed {
         let msg = message(&rest.body);
         let short = head.get(..7).unwrap_or(head);
         match rest.status {
@@ -299,9 +306,20 @@ impl GitlabHost {
             200 | 201 => match self.car(to, r).await {
                 Some((status, position)) if QUEUED.contains(&status.as_str()) => Landed::Queued { position },
                 _ if rest.status == 201 => Landed::Queued { position: None },
-                _ => self.cancel(to, r, "GitLab set the merge request to merge once its pipeline passes").await,
+                _ => {
+                    self.cancel(to, project, r.number, "GitLab set the merge request to merge once its pipeline passes")
+                        .await
+                }
             },
-            202 => self.cancel(to, r, "GitLab scheduled it to join the merge train once its pipeline passes").await,
+            202 => {
+                self.cancel(
+                    to,
+                    project,
+                    r.number,
+                    "GitLab scheduled it to join the merge train once its pipeline passes",
+                )
+                .await
+            }
             405 => Landed::Waiting(format!("GitLab cannot merge it yet ({msg})")),
             409 => Landed::Refused(format!("head moved: GitLab no longer has the merge request at {short} ({msg})")),
             422 => Landed::Refused(format!("GitLab could not merge it ({msg})")),
@@ -315,10 +333,13 @@ impl GitlabHost {
         }
     }
 
-    async fn deleted(&self, to: Target<'_>, r: &ChangeRef) -> Branch {
+    async fn deleted(&self, to: Target<'_>, r: &ChangeRef, id: &str, head: &str) -> Branch {
         let mr = match self.rest(to, r, "").await {
             Ok(mr) => mr,
             Err(e) => return Branch::Unread(e),
+        };
+        let Some(project) = verified_project(&mr, id, head) else {
+            return Branch::Unread("the merge request identity or head changed".into());
         };
         let branch = mr["source_branch"].as_str().unwrap_or("of the merge request").to_string();
         if text(&mr["state"]) != "merged" {
@@ -327,7 +348,7 @@ impl GitlabHost {
         if mr["source_project_id"] != mr["target_project_id"] {
             return Branch::Fork(branch);
         }
-        let path = format!("projects/{}/repository/branches/{}", project_id(&r.repo), encode(&branch));
+        let path = format!("projects/{project}/repository/branches/{}", encode(&branch));
         let tip = match self.lab.get(to, &path).await {
             Ok(rest) if rest.status == 404 => return Branch::Gone(branch),
             Ok(rest) if rest.status == 200 => text(&rest.body["commit"]["id"]),
@@ -466,7 +487,7 @@ impl CodeHost for GitlabHost {
     fn merge<'a>(
         &'a self,
         r: &'a ChangeRef,
-        _id: &'a str,
+        id: &'a str,
         head: &'a str,
         how: Landing<'a>,
     ) -> BoxFut<'a, Result<Landed>> {
@@ -476,9 +497,11 @@ impl CodeHost for GitlabHost {
                 Err(e) => return Ok(Landed::Refused(e)),
             };
             let to = Target { host: &host, cli: &cli };
-            let project = project_id(&r.repo);
-            let trains = self.trains(to, r).await.map_err(|e| anyhow!(e))?;
-            let (verb, path, mut body) = if trains {
+            let mr = self.rest(to, r, "").await.map_err(|e| anyhow!(e))?;
+            let Some(project) = verified_project(&mr, id, head) else {
+                return Ok(Landed::Refused("the merge request identity or head changed".into()));
+            };
+            let (verb, path, mut body) = if matches!(how, Landing::Queue { .. }) {
                 let path = format!("projects/{project}/merge_trains/merge_requests/{}", r.number);
                 ("POST", path, json!({"sha": head, "auto_merge": true}))
             } else {
@@ -488,17 +511,17 @@ impl CodeHost for GitlabHost {
             let (Landing::Queue { method } | Landing::Merge { method }) = how;
             body["squash"] = json!(method.eq_ignore_ascii_case("SQUASH"));
             let rest = self.lab.send(to, verb, &path, body).await?;
-            Ok(self.landed(to, r, head, rest).await)
+            Ok(self.landed(to, r, project, head, rest).await)
         })
     }
 
-    fn delete_branch<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Branch> {
+    fn delete_branch<'a>(&'a self, r: &'a ChangeRef, id: &'a str, head: &'a str) -> BoxFut<'a, Branch> {
         Box::pin(async move {
             let (host, cli) = match self.target(r) {
                 Ok(t) => t,
                 Err(e) => return Branch::Unread(e),
             };
-            self.deleted(Target { host: &host, cli: &cli }, r).await
+            self.deleted(Target { host: &host, cli: &cli }, r, id, head).await
         })
     }
 

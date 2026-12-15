@@ -241,7 +241,7 @@ pub trait CodeHost: Send + Sync {
         how: Landing<'a>,
     ) -> BoxFut<'a, Result<Landed>>;
 
-    fn delete_branch<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Branch>;
+    fn delete_branch<'a>(&'a self, r: &'a ChangeRef, id: &'a str, head: &'a str) -> BoxFut<'a, Branch>;
 
     fn url(&self, r: &ChangeRef) -> String;
 
@@ -312,8 +312,8 @@ impl CodeHost for Router {
         self.of(r).merge(r, id, head, how)
     }
 
-    fn delete_branch<'a>(&'a self, r: &'a ChangeRef) -> BoxFut<'a, Branch> {
-        self.of(r).delete_branch(r)
+    fn delete_branch<'a>(&'a self, r: &'a ChangeRef, id: &'a str, head: &'a str) -> BoxFut<'a, Branch> {
+        self.of(r).delete_branch(r, id, head)
     }
 
     fn url(&self, r: &ChangeRef) -> String {

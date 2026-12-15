@@ -1842,6 +1842,17 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn put_standalone_wait(&self, w: &MergeWait) -> Result<bool> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if tx.prepare("SELECT 1 FROM meta WHERE key = ?1")?.exists([crate::merge_answer::key(&w.repo, w.pr)])? {
+            return Ok(false);
+        }
+        Self::put_merge_wait(&tx, w, &serde_json::to_string(w)?)?;
+        self.commit(tx)?;
+        Ok(true)
+    }
+
     pub(crate) fn resolve_merge_answer(
         &self,
         seq: i64,
@@ -1900,7 +1911,7 @@ impl Store {
         body: &str,
         at: &str,
         text: impl FnOnce(&str) -> String,
-    ) -> Result<String> {
+    ) -> Result<(String, String)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if tx.execute(
@@ -1911,13 +1922,23 @@ impl Store {
             bail!("the merge answer for {} was superseded", rec.card);
         }
         tx.execute(
-            "DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2 AND json_extract(data, '$.approval') = ?3",
-            params![rec.repo, rec.pr as i64, rec.approval],
+            "DELETE FROM merge_waits WHERE repo = ?1 AND pr = ?2 AND
+             (json_extract(data, '$.approval') = ?3 OR
+              (?3 IS NULL AND json_extract(data, '$.thread') = ?4 AND json_extract(data, '$.head') = ?5))",
+            params![rec.repo, rec.pr as i64, rec.approval, rec.ticket, rec.head],
         )?;
-        let handle = Self::msg_insert(&tx, crate::board::BOARD, &rec.ticket, "reply", body, at)?;
+        let ticket = tx
+            .query_row(
+                "SELECT parent FROM links WHERE child = ?1 AND parent != ?2",
+                params![rec.worker, crate::board::BOARD],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| rec.ticket.clone());
+        let handle = Self::msg_insert(&tx, crate::board::BOARD, &ticket, "reply", body, at)?;
         tx.execute(
             "INSERT INTO outbox (to_id, text, handle, queued) VALUES (?1, ?2, ?3, ?4)",
-            params![rec.ticket, text(&handle), handle, at],
+            params![ticket, text(&handle), handle, at],
         )?;
         if let Some((seq, note)) = card {
             if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(note), at)? == 0 {
@@ -1927,7 +1948,7 @@ impl Store {
             Self::clear_answer_gate(&tx, rec)?;
         }
         self.commit(tx)?;
-        Ok(handle)
+        Ok((ticket, handle))
     }
 
     pub fn merge_wait_remove(&self, repo: &str, pr: u64) -> Result<bool> {

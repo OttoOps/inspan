@@ -176,7 +176,7 @@ impl Wf {
         )))
     }
 
-    async fn view_settled(&self, r: &ChangeRef) -> Result<Viewed> {
+    pub(crate) async fn view_settled(&self, r: &ChangeRef) -> Result<Viewed> {
         let mut viewed = Viewed::NotFound;
         for attempt in 0..UNKNOWN_READS {
             if attempt > 0 {
@@ -242,8 +242,8 @@ impl Wf {
         };
         if let Some(rec) = at.answer {
             self.store.bind_merge_wait(rec, &wait)?;
-        } else {
-            self.store.merge_wait_put(&wait)?;
+        } else if !self.store.put_standalone_wait(&wait)? {
+            return Ok(None);
         }
         Ok(Some(approval))
     }
@@ -275,6 +275,9 @@ impl Wf {
             Viewed::NotFound => return Ok(Some(out.refused(format!("{}#{} is not a {kind}", out.repo, out.pr)))),
             Viewed::Found(d) => d.change,
         };
+        if at.answer.is_none() && pr.state == State::Open && self.answered_get(&out.repo, out.pr)?.is_some() {
+            return Ok(Some(out.refused("the board already holds a merge answer for this change")));
+        }
         let advisory = match pr.head == out.head {
             true => pr.checks.as_ref().map(|c| c.advisory.clone()).unwrap_or_default(),
             false => Vec::new(),

@@ -3049,10 +3049,16 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn project_of(path: &str) -> Option<(String, &str)> {
+fn project_of<'a>(st: &GlState, host: &str, path: &'a str) -> Option<(String, &'a str)> {
     let path = path.split_once('?').map_or(path, |(p, _)| p);
     let rest = path.strip_prefix("projects/")?;
     let (project, tail) = rest.split_once('/').unwrap_or((rest, ""));
+    if let Ok(id) = project.parse::<u64>() {
+        let ((_, path, _), _) = st.mrs.iter().find(|((h, _, _), mr)| {
+            h.eq_ignore_ascii_case(host) && mr["target_project_id"].as_u64().unwrap_or(1) == id
+        })?;
+        return Some((path.clone(), tail));
+    }
     Some((decode(project).to_ascii_lowercase(), tail))
 }
 
@@ -3147,7 +3153,7 @@ impl crate::gitlab::GitLab for FakeGitLab {
             tokio::task::yield_now().await;
             let mut st = self.st();
             let parsed = rest_path(path);
-            let project = project_of(path);
+            let project = project_of(&st, to.host, path);
             let op = match (parsed.as_ref().map(|(_, _, sub)| *sub), project.as_ref().map(|(_, t)| *t)) {
                 (Some(""), _) => "mergeRequest",
                 (Some("pipelines"), _) => "pipelines",
@@ -3215,7 +3221,7 @@ impl crate::gitlab::GitLab for FakeGitLab {
             tokio::task::yield_now().await;
             let mut st = self.st();
             let bare = path.split_once('?').map_or(path, |(p, _)| p);
-            let project = project_of(path);
+            let project = project_of(&st, to.host, path);
             let tail = project.as_ref().map(|(_, t)| *t).unwrap_or_default();
             let op = match (method, rest_path(path).as_ref().map(|(_, _, sub)| *sub)) {
                 ("POST", _) if tail.starts_with("merge_trains/merge_requests/") => "joinTrain",
