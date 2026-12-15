@@ -7149,7 +7149,7 @@ impl Wf {
             ln.closed_at = Some(now);
             ln.closed_how = Some("closed-by-board".into());
             if let Some(resolved) = resolved_close {
-                crate::wf::apply_closed_identity(&mut ln, &ln_before.opened, &ln_before.label, resolved);
+                self.apply_closed_identity(&mut ln, resolved);
             }
             ln.gate = None;
             ln.gate_since = None;

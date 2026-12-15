@@ -4618,8 +4618,14 @@ impl Wf {
             let Some(placed) = placed else { continue };
             let slug = node_key(&placed.repo, placed.number);
             let stamp = (l.closed_at.as_deref(), idx);
-            if latest_any_by_slug.get(&slug).is_none_or(|&prev| prev <= stamp) {
-                latest_any_by_slug.insert(slug.clone(), stamp);
+            let any_slug = match placed.node.as_deref() {
+                Some(n) => live_slug_by_node.get(n).cloned(),
+                None => Some(slug.clone()),
+            };
+            if let Some(any_slug) = any_slug
+                && latest_any_by_slug.get(&any_slug).is_none_or(|&prev| prev <= stamp)
+            {
+                latest_any_by_slug.insert(any_slug, stamp);
             }
             if let Some(node) = placed.node.clone() {
                 if latest_by_node.get(&node).is_none_or(|(pi, pl, _)| (pl.closed_at.as_deref(), *pi) <= stamp) {

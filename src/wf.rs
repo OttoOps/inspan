@@ -917,13 +917,16 @@ impl Wf {
             _ => self.dispatch_inner(method, caller, args).await,
         };
         if matches!(method, "send" | "close" | "pause") {
-            let tight = crate::sandbox::call_deadline()
-                .is_some_and(|d| d.saturating_duration_since(std::time::Instant::now()) <= CLOSE_PERSIST_RESERVE);
-            if tight {
+            if let Some(deadline) = crate::sandbox::call_deadline() {
+                let budget =
+                    deadline.saturating_duration_since(std::time::Instant::now()).saturating_sub(CLOSE_PERSIST_RESERVE);
                 let wf = Arc::clone(self);
-                tokio::spawn(async move {
+                let mut handle = tokio::spawn(async move {
                     wf.flow_if_due().await;
                 });
+                if !budget.is_zero() {
+                    let _ = tokio::time::timeout(budget, &mut handle).await;
+                }
             } else {
                 self.flow_if_due().await;
             }
@@ -1488,7 +1491,7 @@ impl Wf {
                     self.forget_live(me);
                 }
                 read_before_lock = true;
-                Some((pre.opened.clone(), pre.label.clone(), self.resolve_closing_board_issue(&pre).await))
+                Some(self.resolve_closing_board_issue(&pre).await)
             } else {
                 None
             }
@@ -1577,9 +1580,9 @@ impl Wf {
         }
         if closing {
             if ln.parent == BOARD
-                && let Some((pre_opened, pre_label, resolved)) = resolved_close
+                && let Some(resolved) = resolved_close
             {
-                apply_closed_identity(&mut ln, &pre_opened, &pre_label, resolved);
+                self.apply_closed_identity(&mut ln, resolved);
             }
             ln.closed = true;
             ln.closed_at = Some(now.clone());
@@ -1665,8 +1668,81 @@ impl Wf {
         Some(proj_repo)
     }
 
+    fn close_evidence(&self, ln: &Link) -> CloseEvidence {
+        let live = self.live_of(&ln.child).unwrap_or(Value::Null);
+        let live_project = live["project"].as_str().map(String::from);
+        let mut live_prs = Vec::new();
+        let mut push_pr = |pr: &Value| {
+            if pr.is_object() {
+                live_prs.push((pr["url"].as_str().map(String::from), pr["repository"].as_str().map(String::from)));
+            }
+        };
+        push_pr(&live["pr"]);
+        if let Some(list) = live["prList"].as_array() {
+            for pr in list {
+                push_pr(pr);
+            }
+        }
+        let mut workers: Vec<_> = self
+            .store
+            .links_all()
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter(|w| w.parent == ln.child && w.role == "worker" && w.opened >= ln.opened)
+            .map(|w| WorkerEvidence {
+                child: w.child,
+                opened: w.opened,
+                issue: w.identity.issue,
+                parent_issue: w.identity.parent_issue,
+                pr: w.pr,
+            })
+            .collect();
+        workers.sort_by(|a, b| a.child.cmp(&b.child));
+        CloseEvidence {
+            opened: ln.opened.clone(),
+            label: ln.label.clone(),
+            issue: ln.identity.issue.clone(),
+            project: ln.project.clone(),
+            pr: ln.pr.clone(),
+            live_project,
+            live_prs,
+            workers,
+        }
+    }
+
+    pub(crate) fn apply_closed_identity(&self, ln: &mut Link, resolved: ClosedIdentity) {
+        if ln.opened != resolved.evidence.opened
+            || ln.label != resolved.evidence.label
+            || ln.identity.issue != resolved.evidence.issue
+        {
+            return;
+        }
+        if ln.identity.issue.is_none() && self.close_evidence(ln) != resolved.evidence {
+            return;
+        }
+        if ln.identity.issue.is_none()
+            && let Some(issue) = resolved.issue
+        {
+            ln.identity.issue = Some(issue);
+            ln.closed_repo = None;
+        }
+        if ln.identity.issue.is_some()
+            && ln.identity.issue_node.is_none()
+            && let Some(node) = resolved.node
+        {
+            ln.identity.issue_node = Some(node);
+        }
+        if ln.identity.issue.is_none()
+            && ln.closed_repo.is_none()
+            && let Some(repo) = resolved.closed_repo
+        {
+            ln.closed_repo = Some(repo);
+        }
+    }
+
     pub(crate) async fn resolve_closing_board_issue(&self, ln: &Link) -> ClosedIdentity {
-        let mut out = ClosedIdentity { expected_issue: ln.identity.issue.clone(), ..Default::default() };
+        let mut out = ClosedIdentity { evidence: self.close_evidence(ln), ..Default::default() };
         if ln.identity.issue.is_some() && ln.identity.issue_node.is_some() {
             return out;
         }
@@ -2594,23 +2670,26 @@ impl Wf {
         ln: &mut Link,
         snoozed: &HashSet<String>,
         actions: &mut Vec<String>,
-        need_closing_repo: &mut Vec<(String, String, String)>,
+        preflight_reads: &mut HashMap<String, std::result::Result<Value, crate::harness::HarnessError>>,
+        pre_resolved: &mut HashMap<String, ClosedIdentity>,
     ) -> Result<()> {
         let p = ln.params;
         let now = self.now();
-        let th = match self.read_thread(&ln.child).await {
+        let read = match preflight_reads.remove(&ln.child) {
+            Some(r) => r,
+            None => self.read_thread(&ln.child).await,
+        };
+        let th = match read {
             Ok(th) => th,
             Err(e) if e.is_not_found() => {
+                if ln.parent == BOARD
+                    && let Some(resolved) = pre_resolved.remove(&ln.child)
+                {
+                    self.apply_closed_identity(ln, resolved);
+                }
                 ln.closed = true;
                 ln.closed_at = Some(now.clone());
                 ln.closed_how = Some("thread-gone".into());
-                if ln.parent == BOARD
-                    && ln.identity.issue.is_none()
-                    && ln.closed_repo.is_none()
-                    && crate::flow::short_label_issue(&ln.label).is_some()
-                {
-                    need_closing_repo.push((ln.child.clone(), ln.opened.clone(), ln.label.clone()));
-                }
                 ln.gate = None;
                 ln.gate_since = None;
                 ln.gate_pr = None;
@@ -2634,16 +2713,14 @@ impl Wf {
             Err(_) => return Ok(()),
         };
         if th["archived"] == true {
+            if ln.parent == BOARD
+                && let Some(resolved) = pre_resolved.remove(&ln.child)
+            {
+                self.apply_closed_identity(ln, resolved);
+            }
             ln.closed = true;
             ln.closed_at = Some(now);
             ln.closed_how = Some("archived".into());
-            if ln.parent == BOARD
-                && ln.identity.issue.is_none()
-                && ln.closed_repo.is_none()
-                && crate::flow::short_label_issue(&ln.label).is_some()
-            {
-                need_closing_repo.push((ln.child.clone(), ln.opened.clone(), ln.label.clone()));
-            }
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;
@@ -2849,61 +2926,46 @@ impl Wf {
     }
 
     pub async fn tick(&self) -> Result<Vec<String>> {
+        let mut preflight_reads = HashMap::new();
+        let mut pre_resolved = HashMap::new();
+        for ln in self.store.links_open()? {
+            if ln.parent != BOARD || (ln.identity.issue.is_some() && ln.identity.issue_node.is_some()) {
+                continue;
+            }
+            let read = self.read_thread(&ln.child).await;
+            let closing = match &read {
+                Ok(th) => th["archived"] == true,
+                Err(e) => e.is_not_found(),
+            };
+            if closing {
+                pre_resolved.insert(ln.child.clone(), self.resolve_closing_board_issue(&ln).await);
+            }
+            preflight_reads.insert(ln.child, read);
+        }
+        let _g = self.lock.lock().await;
         let mut actions = Vec::new();
-        let mut need_closing_repo = Vec::new();
-        {
-            let _g = self.lock.lock().await;
-            self.wake_due_cards(&mut actions)?;
-            let links = self.store.links_open()?;
-            let pending = self.store.pending_all()?;
-            self.apply_self_settles(&mut actions).await?;
-            if links.is_empty() && pending.is_empty() && self.store.outbox_all()?.is_empty() {
-                self.mark_pass()?;
-                self.changed();
-                return Ok(actions);
-            }
-            let snoozed = self.snoozed_links()?;
-            for ln in links {
-                let Some(mut ln) = self.store.link_get(&ln.child)?.filter(|l| !l.closed) else { continue };
-                self.tick_link(&mut ln, &snoozed, &mut actions, &mut need_closing_repo).await?;
-                self.store.link_save(&ln)?;
-            }
-            self.retire_stale_escalations()?;
-            self.reconcile_pending(&mut actions).await?;
-            let f = self.flush_outbox(None, false).await?;
-            actions.extend(f.sent.iter().map(|(to, h)| format!("delivered {} to {to}", h.join("+"))));
-            actions.extend(f.errors.iter().map(|e| format!("delivery failed: {e}")));
+        self.wake_due_cards(&mut actions)?;
+        let links = self.store.links_open()?;
+        let pending = self.store.pending_all()?;
+        self.apply_self_settles(&mut actions).await?;
+        if links.is_empty() && pending.is_empty() && self.store.outbox_all()?.is_empty() {
             self.mark_pass()?;
             self.changed();
+            return Ok(actions);
         }
-        for (child, opened, label) in need_closing_repo {
-            let Some(ln) = self.store.link_get(&child)?.filter(|l| {
-                l.closed
-                    && l.parent == BOARD
-                    && l.opened == opened
-                    && l.label == label
-                    && l.identity.issue.is_none()
-                    && l.closed_repo.is_none()
-            }) else {
-                continue;
-            };
-            let Some(repo) = self.closing_repo_for_link(&ln).await else { continue };
-            let _g = self.lock.lock().await;
-            let Some(mut cur) = self.store.link_get(&child)?.filter(|l| {
-                l.closed
-                    && l.parent == BOARD
-                    && l.opened == opened
-                    && l.label == label
-                    && l.identity.issue.is_none()
-                    && l.closed_repo.is_none()
-            }) else {
-                continue;
-            };
-            cur.closed_repo = Some(repo);
-            self.store.link_save(&cur)?;
-            self.flow_soon();
-            self.changed();
+        let snoozed = self.snoozed_links()?;
+        for ln in links {
+            let Some(mut ln) = self.store.link_get(&ln.child)?.filter(|l| !l.closed) else { continue };
+            self.tick_link(&mut ln, &snoozed, &mut actions, &mut preflight_reads, &mut pre_resolved).await?;
+            self.store.link_save(&ln)?;
         }
+        self.retire_stale_escalations()?;
+        self.reconcile_pending(&mut actions).await?;
+        let f = self.flush_outbox(None, false).await?;
+        actions.extend(f.sent.iter().map(|(to, h)| format!("delivered {} to {to}", h.join("+"))));
+        actions.extend(f.errors.iter().map(|e| format!("delivery failed: {e}")));
+        self.mark_pass()?;
+        self.changed();
         Ok(actions)
     }
 }
@@ -2912,39 +2974,33 @@ fn closed_pr_counts(th: &Value) -> Option<(u64, u64)> {
     th["pullRequestCount"].as_u64().zip(th["openPullRequestCount"].as_u64()).filter(|(all, open)| all > open)
 }
 
+#[derive(PartialEq)]
+struct WorkerEvidence {
+    child: String,
+    opened: String,
+    issue: Option<String>,
+    parent_issue: Option<String>,
+    pr: Option<crate::store::LinkPr>,
+}
+
+#[derive(Default, PartialEq)]
+struct CloseEvidence {
+    opened: String,
+    label: String,
+    issue: Option<String>,
+    project: Option<String>,
+    pr: Option<crate::store::LinkPr>,
+    live_project: Option<String>,
+    live_prs: Vec<(Option<String>, Option<String>)>,
+    workers: Vec<WorkerEvidence>,
+}
+
 #[derive(Default)]
 pub(crate) struct ClosedIdentity {
-    expected_issue: Option<String>,
+    evidence: CloseEvidence,
     issue: Option<String>,
     node: Option<String>,
     closed_repo: Option<String>,
-}
-
-pub(crate) fn apply_closed_identity(ln: &mut Link, pre_opened: &str, pre_label: &str, resolved: ClosedIdentity) {
-    if ln.opened != pre_opened
-        || ln.label != pre_label
-        || ln.identity.issue.as_deref() != resolved.expected_issue.as_deref()
-    {
-        return;
-    }
-    if ln.identity.issue.is_none()
-        && let Some(issue) = resolved.issue
-    {
-        ln.identity.issue = Some(issue);
-        ln.closed_repo = None;
-    }
-    if ln.identity.issue.is_some()
-        && ln.identity.issue_node.is_none()
-        && let Some(node) = resolved.node
-    {
-        ln.identity.issue_node = Some(node);
-    }
-    if ln.identity.issue.is_none()
-        && ln.closed_repo.is_none()
-        && let Some(repo) = resolved.closed_repo
-    {
-        ln.closed_repo = Some(repo);
-    }
 }
 
 fn link_pr_conflicts(pr: &crate::store::LinkPr, short: &str, expected_repo: &str) -> bool {
