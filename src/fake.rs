@@ -1947,11 +1947,14 @@ fn open_prs_page(st: &GhState, repo: &str, display: &str, after: Option<&str>, w
 }
 
 fn flow_pr_files(st: &GhState, variables: &Value) -> Value {
-    let Some(pr) = st.prs.values().find(|pr| pr["id"] == variables["id"]) else {
+    let Some(((repo, _), pr)) =
+        st.prs.iter().find(|((repo, _), pr)| pr["id"] == variables["id"] && st.repos.contains_key(repo))
+    else {
         return json!({"data": {"node": null}});
     };
     let files = pr_files_page(st, pr, variables["after"].as_str());
     json!({"data": {"node": {
+        "repository": {"nameWithOwner": st.repo_names.get(repo).unwrap_or(repo)},
         "headRefOid": pr["headRefOid"].as_str().unwrap_or(""),
         "baseRefOid": pr["baseRefOid"].as_str().unwrap_or(""),
         "files": files,
