@@ -350,14 +350,11 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         }
       }
       const seenBefore = (e: ThemeEntry) => before.some((t) => t.id === e.id && t.version === e.version);
-      const lateDrafts = async (gone: string | null): Promise<string[]> => {
+      const reread = async (): Promise<readonly StoredTheme[] | null> => {
         try {
-          const after = await readThemes(library);
-          return themeEntries("dispatch", after)
-            .filter((e) => e.group === "library" && owns(e) && e.id !== gone && !seenBefore(e))
-            .map((e) => e.name);
+          return await readThemes(library);
         } catch {
-          return [];
+          return null;
         }
       };
       const arrived = (names: string[]) => (names.length === 0 ? "" : ` The agent proposed ${names.join(", ")} while the session was ending, so ${names.length === 1 ? "it stays" : "they stay"} in Your themes.`);
@@ -366,21 +363,35 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         let why = latest ? `its newest draft, ${latest.name}, was no longer an unapplied draft of this session` : "the session had proposed no draft yet";
         let fail = false;
         let deleted: ThemeEntry | null = null;
+        let unsure: unknown = null;
+        let unknown = "";
         if (draft?.id) {
           try {
             await library.discard(draft.id, draft.version ? { version: draft.version } : undefined);
             deleted = draft;
           } catch (e) {
-            fail = !guarded(e);
-            why = fail ? `${draft.name} could not be deleted: ${errorText(e)}` : `${draft.name} changed after Discard read it`;
+            if (guarded(e)) why = `${draft.name} changed after Discard read it`;
+            else unsure = e;
           }
         } else if (kept) {
           why = `${kept} is not the draft shown here`;
         }
-        const late = await lateDrafts(deleted?.id ?? null);
+        const after = await reread();
+        const late = after ? themeEntries("dispatch", after).filter((e) => e.group === "library" && owns(e) && !seenBefore(e)).map((e) => e.name) : [];
+        if (draft && unsure !== null) {
+          const still = after ? after.some((t) => t.id === draft.id && t.version === draft.version) : null;
+          if (still === false) deleted = draft;
+          else if (still === null) unknown = `Ended the theme session, but Discard could not confirm whether ${draft.name} was deleted: ${errorText(unsure)}.`;
+          else {
+            fail = true;
+            why = `${draft.name} could not be deleted: ${errorText(unsure)}`;
+          }
+        }
         done = deleted
           ? { text: `Discarded the draft ${deleted.name} and ended the theme session.${arrived(late)}`, undo: null, fail: false }
-          : { text: `Ended the theme session without deleting a draft, because ${why}.${arrived(late)}`, undo: null, fail };
+          : unknown
+            ? { text: unknown, undo: null, fail: true }
+            : { text: `Ended the theme session without deleting a draft, because ${why}.${arrived(late)}`, undo: null, fail };
       }
       if (!alive.current) return;
       leave();

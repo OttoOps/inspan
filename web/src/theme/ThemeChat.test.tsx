@@ -652,6 +652,51 @@ describe("ThemeChat", () => {
     await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
   });
 
+  it("names a draft the agent proposed under the deleted draft's id after Discard deleted it", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const remove = vi.mocked(library.client.remove);
+    const removing = remove.getMockImplementation()!;
+    remove.mockImplementationOnce(async (id, guard, opts) => {
+      const out = await removing(id, guard, opts);
+      board.themes = [...board.themes, { id: "quay-warm", name: "Quay Warmer", updatedAt: AT, version: "p9", file: WARMER, proposal: { thread: "th-1", basedOn: null, at: AT } }];
+      return out;
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Discarded the draft Quay Warm and ended the theme session. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
+  });
+
+  it("reports a delete whose answer was lost by what Your themes show afterwards", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    vi.mocked(library.client.remove).mockImplementationOnce(async () => {
+      board.themes = board.themes.filter((t) => t.id !== "quay-warm");
+      throw new ApiError("network", "the connection dropped", 0, null);
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Discarded the draft Quay Warm and ended the theme session.");
+  });
+
+  it("says it could not confirm a delete when neither the answer nor a later read came back", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    vi.mocked(library.client.remove).mockRejectedValueOnce(new ApiError("network", "the connection dropped", 0, null));
+    const list = vi.mocked(library.client.list);
+    const read = list.getMockImplementation()!;
+    list.mockImplementationOnce(read).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText(/^Ended the theme session, but Discard could not confirm whether Quay Warm was deleted/);
+  });
+
   it("keeps a draft that changed while the session was ending, and says so", async () => {
     const { user, board, library } = await setup();
     await start(user, "warmer");
