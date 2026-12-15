@@ -2097,6 +2097,7 @@ impl Wf {
 
     async fn close(&self, me: &str, child: &str) -> Result<Value> {
         let _g = self.lock.lock().await;
+        let _routing = self.store.lock_routing().await?;
         let mut ln = self.find_child(me, child)?;
         ln.closed = true;
         ln.closed_at = Some(self.now());
@@ -2106,8 +2107,10 @@ impl Wf {
             ln.gate_since = None;
             ln.gate_pr = None;
         }
-        self.store.link_save(&ln)?;
-        if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.outbox_drop_to(&ln.child)? > 0 {
+        let Some(dropped) = self.store.close_by_parent(&ln, !self.sentinel(Sentinel::OutboxNoPurge))? else {
+            return Ok(json!({"closed": ln.label}));
+        };
+        if dropped > 0 {
             self.reach.hit(ReachPoint::OutboxHeldThenClosed);
         }
         self.flow_soon();
