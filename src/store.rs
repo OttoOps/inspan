@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
@@ -1007,6 +1008,11 @@ pub struct Rebind<'a> {
     pub at: &'a str,
 }
 
+pub(crate) struct DispatchGuard {
+    _recipient: std::fs::File,
+    _outbox: std::fs::File,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     theme_archive: tokio::sync::Mutex<()>,
@@ -1251,9 +1257,22 @@ impl Store {
         &self.path
     }
 
-    /// Serialize adoption with close cleanup and the final delivery attempt across
-    /// processes. Never hold a SQLite transaction while awaiting the transport.
+    pub(crate) async fn lock_dispatch(&self, to: &str) -> Result<Option<DispatchGuard>> {
+        let key: String = Sha256::digest(to.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let Some(recipient) = self.routing_lock(&format!("dispatch.{key}.lock")).await? else {
+            return Ok(None);
+        };
+        // v0.94.0 takes this lock exclusively for the whole flush.
+        let outbox = crate::steps::open_lock_beside(&self.path.with_extension("outbox"))?;
+        Self::wait_for_lock(|| outbox.try_lock_shared()).await?;
+        Ok(Some(DispatchGuard { _recipient: recipient, _outbox: outbox }))
+    }
+
     pub(crate) async fn lock_routing(&self) -> Result<Option<std::fs::File>> {
+        self.routing_lock("routing.lock").await
+    }
+
+    async fn routing_lock(&self, suffix: &str) -> Result<Option<std::fs::File>> {
         if self.path == Path::new(":memory:") {
             return Ok(None);
         }
@@ -1261,10 +1280,15 @@ impl Store {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.path.with_extension("routing.lock"))?;
+            .open(self.path.with_extension(suffix))?;
+        Self::wait_for_lock(|| file.try_lock()).await?;
+        Ok(Some(file))
+    }
+
+    async fn wait_for_lock(attempt: impl Fn() -> Result<(), std::fs::TryLockError>) -> Result<()> {
         loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Some(file)),
+            match attempt() {
+                Ok(()) => return Ok(()),
                 Err(std::fs::TryLockError::WouldBlock) => {
                     tokio::time::sleep(std::time::Duration::from_millis(10)).await
                 }
@@ -2638,16 +2662,25 @@ impl Store {
         }
         let closing = {
             let mut st = tx.prepare(
-                "SELECT handle, text FROM outbox WHERE to_id = ?1 AND
+                "SELECT to_id, handle, text FROM outbox WHERE to_id IN (?1, ?2) AND
                  (text LIKE '[inspan handoff %' OR text LIKE '[inspan closed %')",
             )?;
-            st.query_map([from], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            st.query_map([from, to], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        for (handle, text) in &closing {
-            tx.execute("UPDATE messages SET to_id = ?2 WHERE seq = ?1", params![handle_seq(handle), to])?;
+        for (_, handle, text) in closing.iter().filter(|(recipient, _, _)| recipient == from) {
+            let original = tx
+                .query_row(
+                    "UPDATE messages SET to_id = ?2 WHERE seq = ?1 RETURNING from_id, body",
+                    params![handle_seq(handle), to],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?;
             if to == crate::board::BOARD {
-                Self::msg_insert(&tx, from, to, "event", text, at)?;
+                let (sender, body) = original
+                    .as_ref()
+                    .map_or((crate::wf::WATCHER, text.as_str()), |(sender, body)| (sender.as_str(), body.as_str()));
+                Self::msg_insert(&tx, sender, to, "event", body, at)?;
             }
         }
         if to == crate::board::BOARD {
@@ -5250,6 +5283,27 @@ mod tests {
             serde_json::from_str(&merge_fields(&base.to_string(), &ours.to_string(), &theirs.to_string()).unwrap())
                 .unwrap();
         assert_eq!(merged, serde_json::json!({"closed": true, "gate": null, "closedHow": "handoff"}));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recipient_dispatch_respects_an_older_peers_exclusive_outbox_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let target = store.path().with_extension("outbox");
+        let older = crate::steps::lock_beside(&target).unwrap();
+        let pending = store.lock_dispatch("first");
+        tokio::pin!(pending);
+        assert!(futures_util::FutureExt::now_or_never(pending.as_mut()).is_none());
+        drop(older);
+        let first = pending.await.unwrap();
+        let second = tokio::time::timeout(std::time::Duration::from_secs(1), store.lock_dispatch("second"))
+            .await
+            .unwrap()
+            .unwrap();
+        let older = crate::steps::open_lock_beside(&target).unwrap();
+        assert!(matches!(older.try_lock(), Err(std::fs::TryLockError::WouldBlock)));
+        drop((first, second));
+        older.try_lock().unwrap();
     }
 
     #[test]

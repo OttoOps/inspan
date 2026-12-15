@@ -1204,7 +1204,7 @@ where
     bail!("{} changed while updating; retry", path.display())
 }
 
-pub(crate) fn lock_beside(target: &Path) -> Result<std::fs::File> {
+pub(crate) fn open_lock_beside(target: &Path) -> Result<std::fs::File> {
     let dir = target.parent().context("a file path has a parent")?;
     let name = target.file_name().unwrap_or_default().to_string_lossy();
     let lock_path = dir.join(format!(".{name}.inspan-lock"));
@@ -1212,8 +1212,12 @@ pub(crate) fn lock_beside(target: &Path) -> Result<std::fs::File> {
     lock_opts.read(true).write(true).create(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut lock_opts, 0o600);
-    let lock_file = lock_opts.open(&lock_path).with_context(|| format!("opening {}", lock_path.display()))?;
-    lock_file.lock().with_context(|| format!("locking {}", lock_path.display()))?;
+    lock_opts.open(&lock_path).with_context(|| format!("opening {}", lock_path.display()))
+}
+
+pub(crate) fn lock_beside(target: &Path) -> Result<std::fs::File> {
+    let lock_file = open_lock_beside(target)?;
+    lock_file.lock().with_context(|| format!("locking beside {}", target.display()))?;
     Ok(lock_file)
 }
 

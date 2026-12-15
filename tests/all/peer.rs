@@ -87,8 +87,23 @@ async fn a_handoff_adopted_by_the_board_before_close_never_wakes_a_thread() {
     assert_eq!(h.wf(BOARD, "show", json!({"handle": handoff["handle"]})).await["to"], BOARD);
 }
 
+async fn retired_ticket_with_worker(h: &H) {
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "#41 PR 1/2", "role": "worker"})).await;
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "ticket done"})).await;
+    assert!(h.app.store.link_get(TICKET).unwrap().unwrap().closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_follows_adoption_from_a_closed_ticket_before_worker_close() {
+    let h = H::new();
+    retired_ticket_with_worker(&h).await;
+    let handoff = handoff_during_adoption(&h, BOSS).await;
+    assert_handoff_to_heir(&h, &handoff);
+}
+
 async fn adopt_queued_handoff(h: &H, heir: &'static str) -> Value {
-    link_ticket_worker(h).await;
+    retired_ticket_with_worker(h).await;
     let peer = h.peer();
     h.app.store.meta_set(LAST_PASS, T0).unwrap();
     let gate = Gate::new();
@@ -123,7 +138,11 @@ async fn a_handoff_queued_before_board_adoption_reaches_the_feed() {
     let handoff = adopt_queued_handoff(&h, BOARD).await;
     assert_eq!(handoff["delivery"], "board");
     let feed = h.wf(BOARD, "feed", json!({})).await;
-    assert!(feed[0]["head"].as_str().unwrap().contains("PR merged"), "{feed}");
+    assert_eq!(feed[0]["head"], "PR merged");
+    assert_eq!(feed[0]["label"], "#41 PR 1/2");
+    let event = h.wf(BOARD, "show", json!({"handle": feed[0]["handle"]})).await;
+    assert_eq!(event["from"], WORKER);
+    assert_eq!(event["body"], "PR merged");
     assert!(h.app.store.outbox_all().unwrap().is_empty());
 }
 
@@ -134,8 +153,12 @@ async fn adoption_retries_a_queued_handoff_without_a_watcher() {
     h.fake.fail_tool("t3_thread_send");
     let handoff = h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})).await;
     assert_eq!(handoff["delivery"], "queued");
+    let peer = h.peer();
+    let err = peer.wf.dispatch("adopt", Some(BOSS), json!({"from": TICKET})).await.unwrap_err();
+    assert!(err.to_string().contains("retry wf.adopt"), "{err}");
+    assert_eq!(peer.store.outbox_all().unwrap()[0].to, BOSS);
     h.fake.clear_faults_on("t3_thread_send");
-    call(&h.peer(), BOSS, "adopt", json!({"from": TICKET})).await;
+    call(&peer, BOSS, "adopt", json!({"from": TICKET})).await;
     assert_handoff_to_heir(&h, &handoff);
     assert!(h.app.store.outbox_all().unwrap().is_empty());
 }
@@ -145,6 +168,9 @@ async fn adoption_waits_for_a_handoff_already_in_the_transport() {
     let h = H::new();
     link_ticket_worker(&h).await;
     let peer = h.peer();
+    let other = h.peer();
+    h.fake.put(inspan::fake::thread(W2, "idle", T0));
+    call(&other, W2, "join", json!({"parent": BOSS, "role": "worker", "label": "other"})).await;
     let gate = Gate::new();
     h.fake.fault(Rule::on("t3_thread_send").target(TICKET).call(1).gate(&gate));
     let (handoff, ()) = tokio::join!(h.wf(WORKER, "send", json!({"kind": "handoff", "body": "PR merged"})), async {
@@ -153,12 +179,16 @@ async fn adoption_waits_for_a_handoff_already_in_the_transport() {
         tokio::pin!(adopt);
         assert!(futures_util::FutureExt::now_or_never(adopt.as_mut()).is_none());
         assert_eq!(peer.store.outbox_all().unwrap()[0].to, TICKET);
+        let unrelated = call(&other, W2, "send", json!({"kind": "handoff", "body": "unrelated"}));
+        let delivered = tokio::time::timeout(std::time::Duration::from_secs(1), unrelated).await.unwrap();
+        assert_eq!(delivered["delivery"], "sent");
         gate.release();
         adopt.await;
     });
     assert_eq!(handoff["delivery"], "sent");
-    assert_eq!(h.sent().len(), 1);
-    assert_eq!(h.sent()[0]["threadId"], TICKET);
+    assert_eq!(h.sent().len(), 2);
+    assert_eq!(h.sent()[0]["threadId"], BOSS);
+    assert_eq!(h.sent()[1]["threadId"], TICKET);
     assert!(h.app.store.outbox_all().unwrap().is_empty());
 }
 
