@@ -1100,7 +1100,6 @@ pub(crate) struct SourceControlAnalysis {
     pub(crate) file_conflicts: Vec<FileConflictEdge>,
     pub(crate) code_deps: Vec<CodeDepEdge>,
     pub(crate) static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>>,
-    pub(crate) analyzed_issues: HashSet<String>,
 }
 
 pub(crate) struct LiveConflictInput<'a> {
@@ -1664,8 +1663,8 @@ pub(crate) async fn analyze_source_control(input: SourceControlInput<'_>) -> Sou
     let mut file_conflicts = Vec::new();
     let mut code_deps = Vec::new();
     let mut static_issue_paths: BTreeMap<String, BTreeSet<TargetPath>> = BTreeMap::new();
-    let mut analyzed_issues: HashSet<String> = HashSet::new();
     if input.include_file_conflicts || input.include_code_deps {
+        let mut analyzed_issues = HashSet::new();
         type RepoIssuePaths = ((String, u64), String, BTreeSet<TargetPath>);
         let mut by_repo: BTreeMap<String, Vec<RepoIssuePaths>> = BTreeMap::new();
         let mut by_repo_code: BTreeMap<String, Vec<RepoIssueCodeInput>> = BTreeMap::new();
@@ -1771,7 +1770,7 @@ pub(crate) async fn analyze_source_control(input: SourceControlInput<'_>) -> Sou
             .then(a.to.1.cmp(&b.to.1))
     });
 
-    SourceControlAnalysis { pr_stacks, file_conflicts, code_deps, static_issue_paths, analyzed_issues }
+    SourceControlAnalysis { pr_stacks, file_conflicts, code_deps, static_issue_paths }
 }
 
 pub(crate) async fn live_repo_conflicts_with_running(input: LiveConflictInput<'_>) -> Vec<(String, u64, Vec<String>)> {
