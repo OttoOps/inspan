@@ -10,7 +10,7 @@ import type { TurnStatus } from "../api/generated/TurnStatus";
 import type { ThemeChoice, ThemeClient, ThemeGuard, ThemeSessionClient } from "../api/themes";
 import { BUILTIN_THEMES } from "./builtins";
 import { MAX_SESSIONS, MAX_TURNS } from "./chat";
-import { ThemeLibrary } from "./library";
+import { READ_GIVE_UP_MS, ThemeLibrary } from "./library";
 import type { ThemePainter } from "./paint";
 import type { PickTarget } from "./picker";
 import { resolveTheme } from "./resolve";
@@ -522,6 +522,61 @@ describe("ThemeChat", () => {
     await user.click(screen.getByRole("button", { name: "Apply" }));
     await screen.findByText("Theme: My Warm.");
     expect(board.saves).toEqual([]);
+  });
+
+  it("never picks a newer draft whose colors differ from the shown one only by a fraction", async () => {
+    const { user, board } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", { ...WARM, colors: { flash: "rgb(20.51, 23, 20)" } }));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await follow(user, "a touch warmer");
+    act(() => board.propose("ts1", { ...WARM, colors: { flash: "rgb(21.49, 23, 20)" } }));
+    act(() => board.status("ts1", "answered", "Warmer."));
+    await user.click(await screen.findByRole("button", { name: "Draft 1: Quay Warm" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: Quay Warm, saved to your themes.");
+    expect(board.picks).toEqual([{ theme: "quay-warm-2" }]);
+  });
+
+  it("names a draft the agent proposed under a fresh id while the session was ending", async () => {
+    const { user, board, client } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: Quay Warm.");
+    const end = vi.mocked(client.end);
+    const ending = end.getMockImplementation()!;
+    end.mockImplementationOnce(async (id) => {
+      board.propose("ts1", WARMER, "quay-warmer");
+      return ending(id);
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    expect(board.removes).toEqual([]);
+  });
+
+  it("gives up on a session read that never answers and leaves the controls usable", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user, board, client } = await setup();
+      await start(user, "warmer");
+      act(() => board.propose("ts1", WARM));
+      act(() => board.status("ts1", "answered", "Warmed it."));
+      await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+      vi.mocked(client.get).mockImplementationOnce((_id, opts) => new Promise((_ok, fail) => opts?.signal?.addEventListener("abort", () => fail(opts.signal!.reason))));
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(READ_GIVE_UP_MS);
+      });
+      await screen.findByText(/Could not read the session, so nothing was discarded/);
+      expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+      expect(board.ends).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a draft that changed while the session was ending, and says so", async () => {

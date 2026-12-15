@@ -1,0 +1,17 @@
+import { describe, expect, it } from "vitest";
+import { sameColors } from "./chat";
+import type { ThemeFile } from "./schema";
+
+const BASE: ThemeFile = { version: 1, name: "Quay Night", appearance: "dark", canvas: "#101820", accent: "#4ea1e8" };
+
+describe("sameColors", () => {
+  it("matches the same colors whatever the name, source or spelling", () => {
+    expect(sameColors({ ...BASE, canvas: "#1c1714" }, { ...BASE, name: "My Warm", canvas: "rgb(28, 23, 20)" })).toBe(true);
+    expect(sameColors({ ...BASE, colors: { flash: "rgb(28 23 20 / 0.5035)" } }, { ...BASE, colors: { flash: "rgb(28 23 20 / 50.35%)" } })).toBe(true);
+  });
+
+  it("keeps fractional channels apart even when they round to the same value", () => {
+    expect(sameColors({ ...BASE, canvas: "rgb(20.51, 23, 20)" }, { ...BASE, canvas: "rgb(21.49, 23, 20)" })).toBe(false);
+    expect(sameColors({ ...BASE, colors: { flash: "rgb(28 23 20 / 0.5004)" } }, { ...BASE, colors: { flash: "rgb(28 23 20 / 0.5)" } })).toBe(false);
+  });
+});
