@@ -1782,6 +1782,7 @@ impl Drop for FakeServer {
 
 #[cfg(target_os = "linux")]
 fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path::Path) -> FakeServer {
+    use std::io::BufRead;
     use std::os::unix::process::CommandExt;
     let bin = t3_home.join("bin").join(exe);
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
@@ -1789,8 +1790,10 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
     let spawn = || {
         std::process::Command::new(&bin)
             .arg0("bash")
-            .args(["-c", "read -r _"])
+            .args(["-c", "printf 'ready\\n'; read -r _"])
             .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .env_clear()
             .env("CLAUDE_CONFIG_DIR", claude_config_dir)
             .spawn()
     };
@@ -1804,10 +1807,18 @@ fn t3_server(exe: &str, t3_home: &std::path::Path, claude_config_dir: &std::path
             r => break r.unwrap(),
         }
     };
+    // Wait for the child to reach userspace before publishing its PID: on Linux, Command::spawn
+    // can return before /proc/<pid>/environ is populated.
+    let mut server = FakeServer(child);
+    let mut ready = String::new();
+    std::io::BufReader::new(server.0.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .expect("read fake t3 server readiness");
+    assert_eq!(ready, "ready\n", "fake t3 server exited before readiness: {:?}", server.0.try_wait());
     let runtime = t3_home.join("userdata").join("server-runtime.json");
     std::fs::create_dir_all(runtime.parent().unwrap()).unwrap();
-    std::fs::write(runtime, json!({"pid": child.id(), "port": 3773}).to_string()).unwrap();
-    FakeServer(child)
+    std::fs::write(runtime, json!({"pid": server.0.id(), "port": 3773}).to_string()).unwrap();
+    server
 }
 
 #[cfg(target_os = "linux")]
