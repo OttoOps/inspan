@@ -73,7 +73,7 @@ export function sameFile(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-const CHANNEL_EPSILON = 1e-6;
+const CHANNEL_EPSILON = 1e-9;
 
 function samePalette(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a);
