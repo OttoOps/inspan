@@ -6592,9 +6592,6 @@ impl Wf {
             Dispatch::Launched(r) => {
                 let thread = r.thread_id.as_str();
                 tracing::info!(thread, request = %id, "{what}: T3 confirmed thread {thread}");
-                if !self.note_hold_launch(a.pick.as_ref(), scratch_pick_label(&scratch.kind), thread) {
-                    return;
-                }
                 let _triage = match scratch.kind.as_str() {
                     crate::flow_triage::TRIAGE_KIND => Some(self.triage_lock.lock().await),
                     _ => None,
@@ -6602,6 +6599,7 @@ impl Wf {
                 let _briefing = Launching::claim(self, brief_key(&scratch.send_request_id));
                 match self.record_scratch(id, &scratch, thread, &json!(r.link)) {
                     Ok(Some((seq, data))) => {
+                        self.note_hold_launch(a.pick.as_ref(), scratch_pick_label(&scratch.kind), thread);
                         if let Err(e) = self.brief_scratch(&scratch, seq, thread, data).await {
                             tracing::warn!("{what}: briefing thread {thread} failed: {e:#}");
                         }
