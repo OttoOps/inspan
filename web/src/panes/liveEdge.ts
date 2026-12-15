@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FocusEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent,
+} from "react";
 import { useDeadline } from "./hooks";
 
 const EDGE = 2;
@@ -213,6 +224,101 @@ export function useLiveEdge<T extends HTMLElement>(): LiveEdge<T> {
     },
     toTop,
   };
+}
+
+export interface Pin {
+  h: number;
+  lines: number;
+}
+
+export interface HeldHeights {
+  pin: (key: string) => Pin | undefined;
+  free: (e: ReactMouseEvent<HTMLElement>) => void;
+}
+
+const same = (key: string) => key;
+
+export function pinStyle(p: Pin | undefined): CSSProperties | undefined {
+  return p ? ({ height: p.h, "--pin-lines": p.lines } as CSSProperties) : undefined;
+}
+
+function measure(r: HTMLElement, title: string): Pin | null {
+  const h = r.getBoundingClientRect().height;
+  if (!h) return null;
+  const t = r.querySelector<HTMLElement>(title);
+  const lh = t ? parseFloat(getComputedStyle(t).lineHeight) : NaN;
+  const lines = t && lh > 0 ? Math.max(1, Math.round(t.getBoundingClientRect().height / lh)) : 2;
+  return { h, lines };
+}
+
+export function useHeldHeights(held: boolean, list: () => HTMLElement | null, row: string, title: string, id: (key: string) => string = same): HeldHeights {
+  const pins = useRef(new Map<string, Pin>());
+  const loose = useRef(new Set<string>());
+  const settle = useRef(0);
+  const width = useRef(0);
+  const watched = useRef<HTMLElement | null>(null);
+  const ro = useRef<ResizeObserver | null>(null);
+  const [, bump] = useReducer((x: number) => x + 1, 0);
+  const on = useRef(held);
+  on.current = held;
+  if (!held) {
+    pins.current.clear();
+    loose.current.clear();
+  }
+
+  useEffect(
+    () => () => {
+      ro.current?.disconnect();
+      window.clearTimeout(settle.current);
+    },
+    [],
+  );
+
+  const pinAll = (el: HTMLElement, only?: ReadonlySet<string>) => {
+    for (const r of el.querySelectorAll<HTMLElement>(row)) {
+      const k = id(r.dataset.key ?? "");
+      if (!k || pins.current.has(k) || (only ? !only.has(k) : loose.current.has(k))) continue;
+      const p = measure(r, title);
+      if (p) pins.current.set(k, p);
+    }
+  };
+
+  useLayoutEffect(() => {
+    const el = list();
+    if (el !== watched.current) {
+      ro.current?.disconnect();
+      watched.current = el;
+      width.current = el?.clientWidth ?? 0;
+      if (el) {
+        ro.current ??= new ResizeObserver(() => {
+          const w = watched.current?.clientWidth ?? 0;
+          if (w === width.current) return;
+          width.current = w;
+          if (!pins.current.size) return;
+          pins.current.clear();
+          bump();
+        });
+        ro.current.observe(el);
+      }
+    }
+    if (held && el) pinAll(el);
+  });
+
+  const free = (e: ReactMouseEvent<HTMLElement>) => {
+    const k = e.target instanceof Element ? e.target.closest<HTMLElement>(row)?.dataset.key : undefined;
+    if (!k || !pins.current.delete(id(k))) return;
+    loose.current.add(id(k));
+    bump();
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => {
+      const keys = new Set(loose.current);
+      loose.current.clear();
+      const el = watched.current;
+      if (on.current && el && keys.size) pinAll(el, keys);
+    }, 0);
+  };
+
+  return { pin: (key) => (held ? pins.current.get(id(key)) : undefined), free };
 }
 
 interface HoldArea<E extends HTMLElement> {

@@ -9,7 +9,7 @@ import { useRowMenu, type MenuSpec } from "../shell/RowMenu";
 import { AskLink, useAskJump } from "./AskLink";
 import { AGE_TICK_MS, useNow } from "./hooks";
 import { isInspected, useInspector, type InspectTarget } from "./inspect";
-import { usePaneHold } from "./liveEdge";
+import { pinStyle, useHeldHeights, usePaneHold, type HeldHeights } from "./liveEdge";
 import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { age, safeUrl } from "./needs";
@@ -73,7 +73,7 @@ function targetOf(r: PrRow): InspectTarget | null {
 
 type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
 
-function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
+function Row({ r, now, jump, pin }: { r: PrRow; now: number; jump: Jump; pin: HeldHeights["pin"] }) {
   const { current, inspect } = useInspector();
   const target = targetOf(r);
   const badge = prBadge(r);
@@ -84,6 +84,7 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
   const src = r.w ?? r.t;
   const at = src.upAt && Date.parse(src.upAt) ? src.upAt : null;
   const url = r.pr ? safeUrl(r.pr.url) : null;
+  const pinned = pin(r.key);
   const open = (from: HTMLElement) => {
     if (target) inspect(target, from);
   };
@@ -102,6 +103,8 @@ function Row({ r, now, jump }: { r: PrRow; now: number; jump: Jump }) {
       data-kind={r.s.kind}
       data-thread={r.t.thread ?? undefined}
       data-inspected={target && isInspected(current, target) ? "true" : undefined}
+      data-pinned={pinned ? "" : undefined}
+      style={pinStyle(pinned)}
       aria-label={`${badge}${tag}: ${title}, ${r.s.word}, of ${parent}`}
       onClick={click}
     >
@@ -183,7 +186,7 @@ function GoneLine({ k, s }: { k: string; s: Stand }) {
   );
 }
 
-function Group({ g, open, onToggle, now, jump }: { g: HeldGroup; open: boolean; onToggle: () => void; now: number; jump: Jump }) {
+function Group({ g, open, onToggle, now, jump, pin }: { g: HeldGroup; open: boolean; onToggle: () => void; now: number; jump: Jump; pin: HeldHeights["pin"] }) {
   const id = useId();
   const tally = prTally(g.rows);
   const shown = prTally(g.rows, open);
@@ -210,7 +213,7 @@ function Group({ g, open, onToggle, now, jump }: { g: HeldGroup; open: boolean; 
         <span className="pr-hd-r num">{shown}</span>
       </button>
       <div role="list" id={id} aria-label={`${g.name} pull requests`} hidden={!open}>
-        {g.slots.map((x) => ("r" in x ? <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
+        {g.slots.map((x) => ("r" in x ? <Row key={idOf(x.key)} r={x.r} now={now} jump={jump} pin={pin} /> : <GoneLine key={`gone:${x.key}`} k={x.key} s={x.gone} />))}
       </div>
     </div>
   );
@@ -264,6 +267,7 @@ export function PrsInProgress() {
     }
   }
   if (!was) wasOpen.current.clear();
+  const pins = useHeldHeights(still, hold.list.el, ".pr-row", ".pr-t", idOf);
 
   useLayoutEffect(() => {
     const k = land.current;
@@ -409,9 +413,19 @@ export function PrsInProgress() {
         <div className="pr-ctl">{seg}</div>
       )}
       {groups.length ? (
-        <div ref={hold.list.ref} className="pr-list" role="list" aria-label="Pull requests" {...menuOn}>
+        <div
+          ref={hold.list.ref}
+          className="pr-list"
+          role="list"
+          aria-label="Pull requests"
+          {...menuOn}
+          onClickCapture={(e) => {
+            pins.free(e);
+            menuOn.onClickCapture(e);
+          }}
+        >
           {groups.map((g) => (
-            <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} />
+            <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} />
           ))}
         </div>
       ) : (

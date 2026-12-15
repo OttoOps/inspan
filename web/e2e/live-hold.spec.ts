@@ -233,8 +233,8 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
 
   const withPr = (n: number) => ({ ...ticket(n), upAt: ago(1), pr: { url: `https://github.com/acme/widgets/pull/${n + 80}`, number: n + 80, state: "open", verdict: "review" } });
   const panes = [
-    { id: "prs", tab: /^PRs/, name: "PRs in progress", row: ".pr-row .pr-age", seg: ".pr-seg-btn", item: withPr },
-    { id: "issues", tab: /^Issues/, name: "Issues in progress", row: ".ix-row", seg: ".ix-seg-btn", item: ticket },
+    { id: "prs", tab: /^PRs/, name: "PRs in progress", row: ".pr-row .pr-age", line: ".pr-row", title: ".pr-t", seg: ".pr-seg-btn", item: withPr },
+    { id: "issues", tab: /^Issues/, name: "Issues in progress", row: ".ix-row", line: ".ix-row", title: ".ix-t", seg: ".ix-seg-btn", item: ticket },
   ];
   const ready = async (page: Page, box: ReturnType<typeof pane>, row: string) => {
     await expect(box.locator(".pr-hd, .ix-hd").first()).toBeVisible();
@@ -366,7 +366,66 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
       await frames(page);
       expect(await boxes(box.locator(p.seg))).toEqual(before);
     });
+
+    test(`keeps the rows below a retitled row still while ${p.name} holds, then wraps the new title`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const long = "A much longer title that a live update gives this row so that it wraps onto a second line";
+      const retitled = (n: number) => ({ ...p.item(n), title: long });
+      const first = { ...boardState(), tree: [p.item(10), p.item(11), p.item(12)] };
+      const emit = await liveStream(page, first);
+      await serveBoard(page, first);
+      await page.goto("./");
+      await page.getByRole("tab", { name: p.tab }).click();
+      const box = pane(page, p.id);
+      await ready(page, box, p.row);
+      const rows = box.locator(p.line);
+      await expect(rows).toHaveCount(3);
+      const top = rows.nth(0);
+      const below = rows.nth(1);
+      const last = rows.nth(2);
+      const was = (await top.boundingBox())!.height;
+      await last.hover();
+      await frames(page);
+      const before = await boxes(rows);
+      await emit({ ...first, rev: 2, tree: [retitled(10), p.item(11), p.item(12)] });
+      await expect(top.locator(p.title)).toHaveText(long);
+      await frames(page);
+      expect(await boxes(rows)).toEqual(before);
+      await page.mouse.move(0, 0);
+      await expect.poll(async () => (await top.boundingBox())!.height, { timeout: 9000 }).toBeGreaterThan(was + 10);
+      await expect(top.locator(p.title)).toHaveText(long);
+      expect((await below.boundingBox())!.y).toBeGreaterThan(before[1]!.y + 10);
+    });
   }
+
+  test("a held Issues in progress row still grows when its own workers button is used", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const workers = Array.from({ length: 8 }, (_, n) => ({ thread: `w-${n}`, label: `widgets#10 PR ${n + 1}/8`, link: null, status: "running", done: false, upAt: ago(5) }));
+    const first = { ...boardState(), tree: [{ ...ticket(10), workers }, ticket(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await page.getByRole("tab", { name: /^Issues/ }).click();
+    const box = pane(page, "issues");
+    await ready(page, box, ".ix-row");
+    const row = box.locator('.ix-row[data-key="th-10"]');
+    const was = (await row.boundingBox())!.height;
+    await row.locator(".ix-age").hover();
+    await emit({ ...first, rev: 2, tree: [{ ...ticket(10), workers, title: "A retitled ticket" }, ticket(11), ticket(12)] });
+    await expect(box.getByRole("button", { name: "Show 1 new in Issues in progress" })).toBeVisible();
+    await expect(row).toHaveAttribute("data-pinned", "");
+    await row.getByRole("button", { name: "Show all 8 workers for widgets#10" }).click();
+    await expect(row.getByRole("button", { name: "Show fewer workers for widgets#10" })).toBeVisible();
+    await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThan(was + 10);
+    await frames(page);
+    const grown = await boxes(box.locator(".ix-row"));
+    const long = "A much longer title that a live update gives this row so that it wraps onto a second line";
+    await emit({ ...first, rev: 3, tree: [{ ...ticket(10), workers, title: long }, ticket(11), ticket(12)] });
+    await expect(row.locator(".ix-t")).toHaveText(long);
+    await frames(page);
+    expect(await boxes(box.locator(".ix-row"))).toEqual(grown);
+    await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
+  });
 });
 
 test("shows new cards in Needs you once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {

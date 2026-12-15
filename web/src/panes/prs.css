@@ -69,6 +69,8 @@
   cursor: pointer;
 }
 .pr-row:last-child { border-bottom: 0; }
+.pr-row[data-pinned] { overflow: clip; }
+.pr-row[data-pinned] .pr-t { -webkit-line-clamp: var(--pin-lines); line-clamp: var(--pin-lines); }
 .pr-gone {
   display: flex; align-items: center; min-height: 36px; padding: var(--row-pad) 12px;
   border-bottom: 1px dashed var(--border); color: var(--fg-2); font-size: 12.5px; line-height: 18px;
