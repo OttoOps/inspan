@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.89.0](https://github.com/OttoOps/inspan/compare/v0.88.0...v0.89.0) - 2026-12-15
+
+### Added
+
+- add capability tags and role needs
+
+### Fixed
+
+- *(web)* name late drafts after an unanswered delete
+- *(web)* claim a discard only when acknowledged
+- *(web)* confirm Discard's delete by reading back
+- *(web)* exact color match, plain Discard notes
+- *(web)* match drafts by file, report late drafts
+- *(web)* match exact colors and bound Discard
+- *(web)* check the session before Discard deletes
+- *(web)* close theme chat Apply and Discard gaps
+
+### Other
+
+- add ADR 0064 for role capability needs
+- *(web)* trim chat requests in linear time
+- *(web)* reuse resolved palettes in Apply's match
+
 ## [0.88.0](https://github.com/OttoOps/inspan/compare/v0.87.0...v0.88.0) - 2026-12-15
 
 ### Added
