@@ -492,6 +492,17 @@ struct LiveChecks {
     serialize: bool,
 }
 
+struct LaunchBlock {
+    reason: String,
+    retryable: bool,
+}
+
+impl LaunchBlock {
+    fn held(reason: String) -> Self {
+        Self { reason, retryable: false }
+    }
+}
+
 #[derive(Clone, Default)]
 struct SourceControlEdges {
     pr_stacks: Vec<PrStackEdge>,
@@ -4360,12 +4371,16 @@ impl Wf {
         run: Option<&str>,
         live: &LiveChecks,
         except: &[u64],
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<LaunchBlock>> {
         let key = node_key(&i.repo, i.number);
         if run.is_none()
             && let Some(r) = self.flow_runs()?.iter().find(|r| r.held_keys().contains(&key))
         {
-            return Ok(Some(format!("{} belongs to flow run {}, which launches it", i.label, r.id())));
+            return Ok(Some(LaunchBlock::held(format!(
+                "{} belongs to flow run {}, which launches it",
+                i.label,
+                r.id()
+            ))));
         }
         if i.parent.is_none() && !live.serialize {
             return Ok(None);
@@ -4380,19 +4395,28 @@ impl Wf {
                 .map(|(r, n)| node_key(&r, n))
                 .any(|k| k == parent && !live.closed.contains(&k));
             if has_ticket && !crate::flow_run::unheld_under(&unheld, &node_key(&i.repo, i.number), &parent) {
-                return Ok(Some(format!("its parent {} has a ticket now", p.label)));
+                return Ok(Some(LaunchBlock::held(format!("its parent {} has a ticket now", p.label))));
             }
         }
         if live.serialize {
-            let holds = self
+            let holds = match self
                 .revalidate_live_file_conflicts(i, &live.covered, &live.aliases, &live.closed, &open, &live.sc)
-                .await?;
+                .await
+            {
+                Ok(holds) => holds,
+                Err(e) => {
+                    return Ok(Some(LaunchBlock {
+                        reason: format!("live file conflict check failed: {e:#}"),
+                        retryable: true,
+                    }));
+                }
+            };
             if let Some(first) = holds.first() {
-                return Ok(Some(format!(
+                return Ok(Some(LaunchBlock::held(format!(
                     "conflicts with running ticket {} on {}",
                     first.label,
                     first.files.join(", ")
-                )));
+                ))));
             }
         }
         Ok(None)
@@ -4993,8 +5017,12 @@ impl Wf {
                     done.push(v);
                     continue;
                 }
-                if let Some(why) = Box::pin(self.launch_blocked(i, run.as_deref(), &live, &batch)).await? {
-                    v["reason"] = json!(why);
+                if let Some(block) = Box::pin(self.launch_blocked(i, run.as_deref(), &live, &batch)).await? {
+                    if block.retryable {
+                        self.flow_event(&format!("{by} deferred {} for retry: {}", i.label, block.reason));
+                        v["retryable"] = json!(true);
+                    }
+                    v["reason"] = json!(block.reason);
                     done.push(v);
                     continue;
                 }
@@ -5190,8 +5218,9 @@ impl Wf {
                 None => None,
             };
             if let Some(live) = &live
-                && let Some(why) = Box::pin(self.launch_blocked(&i, None, live, &own)).await?
+                && let Some(block) = Box::pin(self.launch_blocked(&i, None, live, &own)).await?
             {
+                let why = block.reason;
                 self.flow_event(&format!("Flow did not launch {} from its card: {why}", i.label));
                 bail!("card {} is resolved and nothing launched: {why}", card.id);
             }
