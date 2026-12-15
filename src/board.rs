@@ -7367,26 +7367,47 @@ impl Wf {
         &self,
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
     ) -> Result<bool> {
-        self.write_workflow_config_locked(edit, false)
+        self.write_workflow_config_locked(None, edit, false)
     }
 
     pub(crate) fn repair_workflow_config_locked(
         &self,
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
     ) -> Result<bool> {
-        self.write_workflow_config_locked(edit, true)
+        self.write_workflow_config_locked(None, edit, true)
+    }
+
+    pub(crate) fn repair_workflow_config_checked_locked(
+        &self,
+        expected_rev: (u64, Option<&str>),
+        edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
+    ) -> Result<bool> {
+        self.write_workflow_config_locked(Some(expected_rev), edit, true)
     }
 
     fn write_workflow_config_locked(
         &self,
+        expected_rev: Option<(u64, Option<&str>)>,
         edit: impl FnOnce(&std::path::Path, &mut serde_json::Map<String, Value>) -> Result<bool>,
         keep_old_problems: bool,
     ) -> Result<bool> {
         let folders = self.base_folders()?;
         let source = folders.user_config();
         let path = crate::steps::real(&folders.config);
-        let read = workflow_digest(std::fs::read(&source).ok().as_deref());
-        let mut merged = slots::load_user_config(&source).map_err(|e| anyhow!("{e}"))?;
+        let raw_bytes = slots::read_optional_bytes(&source);
+        let bytes_ref = raw_bytes.as_ref().ok().and_then(|o| o.as_deref());
+        let read = workflow_digest(bytes_ref);
+        if let Some((want_rev, want_session)) = expected_rev {
+            let cur_rev = self.sync_workflow_rev_bytes_locked(bytes_ref);
+            if cur_rev != want_rev || want_session.is_some_and(|s| s != self.models_session) {
+                return Err(crate::board_workflow::StaleRev.into());
+            }
+        }
+        let mut merged = match raw_bytes {
+            Ok(Some(bytes)) => slots::parse_user_config(&source, &bytes).map_err(|e| anyhow!("{e}"))?,
+            Ok(None) => serde_json::Map::new(),
+            Err(e) => bail!("{e}"),
+        };
         if let Some(v) = merged.get("version")
             && v.as_u64() != Some(slots::CONFIG_VERSION)
         {
@@ -7435,12 +7456,6 @@ impl Wf {
         self.models_rev.fetch_add(1, Ordering::AcqRel);
         *self.workflow_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(workflow_digest(Some(text.as_bytes())));
         Ok(true)
-    }
-
-    pub(crate) fn sync_workflow_rev_locked(&self) {
-        let Ok(folders) = self.base_folders() else { return };
-        let bytes = std::fs::read(folders.user_config()).ok();
-        self.sync_workflow_rev_bytes_locked(bytes.as_deref());
     }
 
     pub(crate) fn sync_workflow_rev_bytes_locked(&self, bytes: Option<&[u8]>) -> u64 {

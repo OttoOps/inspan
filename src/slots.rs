@@ -4972,7 +4972,7 @@ impl Snapshot {
     ) -> Snapshot {
         let config_path = folders.user_config();
         let config_raw = read_optional(&config_path);
-        Snapshot::capture_inner(folders, root, listed, enabled_override, config_path, config_raw)
+        Snapshot::capture_inner(folders, root, listed, enabled_override, config_path, config_raw, None)
     }
 
     pub fn capture_with_user_config(
@@ -4981,8 +4981,9 @@ impl Snapshot {
         listed: &[String],
         config_path: PathBuf,
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
+        origin: Option<String>,
     ) -> Snapshot {
-        Snapshot::capture_inner(folders, root, listed, None, config_path, config_raw)
+        Snapshot::capture_inner(folders, root, listed, None, config_path, config_raw, Some(origin))
     }
 
     fn capture_inner(
@@ -4992,6 +4993,7 @@ impl Snapshot {
         enabled_override: Option<&Enabled>,
         config_path: PathBuf,
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
+        precomputed_origin: Option<Option<String>>,
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
@@ -5004,7 +5006,10 @@ impl Snapshot {
         stamp_bytes(&mut h, &config_path, &config_raw);
         let repo_key = match &config_raw {
             Ok(Some(raw)) if parse_user_config(&config_path, raw).is_ok_and(|u| has_user_repos(&u)) => {
-                origin_repo(root)
+                match precomputed_origin {
+                    Some(origin) => origin,
+                    None => origin_repo(root),
+                }
             }
             _ => None,
         };

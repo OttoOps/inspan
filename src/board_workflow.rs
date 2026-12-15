@@ -1056,10 +1056,6 @@ impl Wf {
             Ok(ps) => (ps, None),
             Err(e) => (Vec::new(), Some(self.t3.redact(e.to_string()))),
         };
-        let project_repos = self.project_repos(&projects).await;
-        let repo_choices = self.repo_choices_from(project_repos.clone());
-        let origin_by_root: HashMap<&str, &str> =
-            project_repos.iter().map(|pr| (pr.root.as_str(), pr.key.as_str())).collect();
 
         let (rev, folders, config_path, config_raw, raw, config_error, resolved, skills) = {
             let _g = self.config_lock.lock().await;
@@ -1123,24 +1119,32 @@ impl Wf {
 
         let mut overrides = Vec::new();
         let mut roles_out = Vec::new();
+        let mut resolved_project_repos = Vec::new();
         let mut seen_saved_repos: HashSet<String> = HashSet::new();
         for p in &projects {
             let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
             let pid = p["id"].as_str().unwrap_or_default().to_string();
             let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(&pid).to_string();
-            let Ok(r) =
+            let Ok((r, origin_key)) =
                 self.resolve_project_slots_with_user_config(root, config_path.clone(), config_raw.clone()).await
             else {
                 continue;
             };
-            let origin_key = origin_by_root.get(root).copied();
+            if let Some(key) = origin_key.as_ref() {
+                resolved_project_repos.push(ProjectRepo {
+                    key: key.clone(),
+                    title: title.clone(),
+                    root: root.to_string(),
+                });
+            }
+            let origin_key = origin_key.as_deref();
             let saved_pair = origin_key.and_then(|ok| {
                 let m = raw_repos_map?;
                 let k = find_key_case(m, ok)?;
                 Some((k, m.get(k).and_then(Value::as_object)))
             });
             if let Some((k, _)) = saved_pair {
-                seen_saved_repos.insert(k.to_ascii_lowercase());
+                seen_saved_repos.insert(k.to_string());
             }
             if let Some(role_group) = self
                 .project_roles_entry(
@@ -1185,9 +1189,10 @@ impl Wf {
                 overrides.push(e);
             }
         }
+        let repo_choices = self.repo_choices_from(resolved_project_repos);
         if let Some(repos_map) = raw_repos_map {
             for (k, v) in repos_map {
-                if seen_saved_repos.contains(&k.to_ascii_lowercase()) {
+                if seen_saved_repos.contains(k) {
                     continue;
                 }
                 let Some(entry) = v.as_object() else { continue };
@@ -1225,6 +1230,7 @@ impl Wf {
             (
                 g["title"].as_str().or(g["key"].as_str()).unwrap_or_default().to_lowercase(),
                 g["key"].as_str().unwrap_or_default().to_lowercase(),
+                g["key"].as_str().unwrap_or_default().to_string(),
                 g["projectId"].as_str().unwrap_or_default().to_string(),
             )
         });
@@ -1349,10 +1355,8 @@ impl Wf {
         };
         {
             let _g = self.config_lock.lock().await;
-            self.sync_workflow_rev_locked();
-            self.check_rev(rev)?;
             off_worker(|| {
-                self.repair_workflow_config_locked(|path, merged| {
+                self.repair_workflow_config_checked_locked(rev, |path, merged| {
                 let before = (!roots.is_empty()).then(|| merged.clone());
                 let repos = merged.entry(slots::USER_REPOS_KEY).or_insert_with(|| json!({}));
                 let repos = entry_map(path, slots::USER_REPOS_KEY, repos)?;
@@ -1468,10 +1472,8 @@ impl Wf {
         };
         {
             let _g = self.config_lock.lock().await;
-            self.sync_workflow_rev_locked();
-            self.check_rev(rev)?;
             off_worker(|| {
-                self.repair_workflow_config_locked(|path, merged| {
+                self.repair_workflow_config_checked_locked(rev, |path, merged| {
                     let tiers = merged.entry(slots::TIERS_KEY).or_insert_with(|| json!({}));
                     let tiers = entry_map(path, slots::TIERS_KEY, tiers)?;
                     let key = find_key_case(tiers, &tier).map(str::to_string).unwrap_or(tier);
@@ -1491,10 +1493,8 @@ impl Wf {
         self.check_rev(rev)?;
         let wrote = {
             let _g = self.config_lock.lock().await;
-            self.sync_workflow_rev_locked();
-            self.check_rev(rev)?;
             off_worker(|| {
-                self.repair_workflow_config_locked(|path, merged| {
+                self.repair_workflow_config_checked_locked(rev, |path, merged| {
                     let Some(tiers_val) = merged.get_mut(slots::TIERS_KEY) else { return Ok(false) };
                     let tiers = entry_map(path, slots::TIERS_KEY, tiers_val)?;
                     let Some(key) = find_key_case(tiers, &tier).map(str::to_string) else { return Ok(false) };
@@ -1546,10 +1546,8 @@ impl Wf {
         };
         {
             let _g = self.config_lock.lock().await;
-            self.sync_workflow_rev_locked();
-            self.check_rev(rev)?;
             off_worker(|| {
-                self.repair_workflow_config_locked(|path, merged| {
+                self.repair_workflow_config_checked_locked(rev, |path, merged| {
                     let binding_val = match edit {
                         RoleBindingEdit::Models(v) => v,
                         RoleBindingEdit::Tier(want) => {
@@ -1598,10 +1596,8 @@ impl Wf {
         self.check_rev(rev)?;
         let wrote = {
             let _g = self.config_lock.lock().await;
-            self.sync_workflow_rev_locked();
-            self.check_rev(rev)?;
             off_worker(|| {
-                self.repair_workflow_config_locked(|path, merged| {
+                self.repair_workflow_config_checked_locked(rev, |path, merged| {
                     let Some(repos_val) = merged.get_mut(slots::USER_REPOS_KEY) else { return Ok(false) };
                     let repos = entry_map(path, slots::USER_REPOS_KEY, repos_val)?;
                     let Some(rkey) = find_key_case(repos, &repo).map(str::to_string) else { return Ok(false) };
