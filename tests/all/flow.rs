@@ -374,6 +374,17 @@ async fn watched_names_cannot_merge_distinct_repositories_under_one_slug() {
 }
 
 #[tokio::test]
+async fn a_requested_alias_cannot_also_name_another_repository() {
+    let h = flowing(2);
+    h.github.alias_repo(REPO, GADGETS);
+    issue(&h, GADGETS, 1, &[FLOW], 1);
+    issue(&h, TOOLS, 2, &[FLOW], 2);
+    h.github.update_issue(TOOLS, 2, json!({"nameWithOwner": REPO, "body": "Depends on #1"}));
+    let error = h.app.wf.flow(true).await.unwrap_err();
+    assert!(error.to_string().contains("conflicting repository IDs for acme/widgets"), "{error}");
+}
+
+#[tokio::test]
 async fn watched_names_cannot_publish_one_repository_under_two_slugs() {
     let h = flowing(2);
     h.github.alias_repo(REPO, TOOLS);
@@ -7711,6 +7722,25 @@ async fn a_sub_issue_blocked_by_its_own_epic_is_skipped_as_a_cycle() {
 }
 
 #[tokio::test]
+async fn a_slow_scan_does_not_refresh_the_age_of_an_earlier_repository_read() {
+    let h = flowing(2);
+    epic(&h);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target(TOOLS).gate(&gate));
+    within("delayed second repo", async {
+        tokio::join!(graph(&h), async {
+            gate.arrived().await;
+            h.clock.set("2026-11-17T12:02:00Z");
+            gate.release();
+        });
+    })
+    .await;
+    h.clock.set("2026-11-17T12:02:30Z");
+    launch_epic(&h, 10).await;
+    assert_eq!(repo_reads(&h, REPO), 2);
+}
+
+#[tokio::test]
 async fn epic_launches_inside_the_cache_window_reuse_the_last_repo_read() {
     let h = flowing(2);
     epic(&h);
@@ -11797,7 +11827,7 @@ async fn a_launch_through_a_cached_chain_longer_than_the_rechecked_hops_is_not_t
     let slugs = ["acme/aa", "acme/bb", "acme/cc", "acme/dd", "acme/ee", "acme/ff", GIZMOS];
     h.config = Config::from_value(json!({
         "maxTicketsTotal": 10,
-        "flow": {"repos": slugs, "optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
+        "flow": {"optIn": {"label": FLOW}, "maxTickets": 2, "launch": "ask"},
     }))
     .unwrap();
     h.reopen();
@@ -11808,7 +11838,13 @@ async fn a_launch_through_a_cached_chain_longer_than_the_rechecked_hops_is_not_t
         h.github.alias_repo(pair[0], pair[1]);
     }
     h.github.alias_repo("acme/aa", GIZMOS);
-    graph(&h).await;
+    for slug in slugs {
+        let before = repo_reads(&h, slug);
+        h.remotes.set("/src/widgets", &format!("git@github.com:{slug}.git"));
+        graph(&h).await;
+        assert_eq!(repo_reads(&h, slug), before + 1);
+    }
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
     h.github.unalias_repo("acme/bb");
     issue(&h, "acme/bb", 10, &[], 1);
     h.github.alias_repo("acme/aa", "acme/bb");
@@ -12226,6 +12262,29 @@ fn repo_checks(h: &H, from: usize) -> Vec<String> {
         .filter(|c| c["operation"] == "repoCanonical")
         .map(|c| format!("{}/{}", c["variables"]["owner"].as_str().unwrap(), c["variables"]["name"].as_str().unwrap()))
         .collect()
+}
+
+#[tokio::test]
+async fn a_slow_scan_cannot_restore_a_redirect_after_a_newer_check() {
+    let h = a_launch_board_that_cached_widgets_moving_to_gizmos().await;
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target(TOOLS).gate(&gate));
+    let (scan, ()) = within("a newer repository check", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            h.github.unalias_repo(REPO);
+            h.github.add_repo(REPO);
+            let launch = launch_widgets_10(&h).await;
+            assert!(launch.contains("no T3 project has github.com/acme/widgets"), "{launch}");
+            gate.release();
+        })
+    })
+    .await;
+    let error = scan.unwrap_err();
+    assert!(error.to_string().contains("acme/widgets changed during the scan"), "{error}");
+    let before = h.github.calls().len();
+    launch_widgets_10(&h).await;
+    assert!(repo_checks(&h, before).is_empty());
 }
 
 #[tokio::test]

@@ -19,6 +19,12 @@ pub(crate) struct RepoRead {
     prs: RepoPrs,
 }
 
+impl RepoRead {
+    pub(super) fn new(at: Timestamp, full: &str, reads: &[Read], prs: &RepoPrs) -> Self {
+        Self { at, full: full.to_string(), reads: reads.to_vec(), prs: prs.clone() }
+    }
+}
+
 pub(crate) struct EpicHead {
     repo: String,
     number: u64,
@@ -240,15 +246,44 @@ impl Wf {
         if age.is_negative() || age >= REPO_READ_FRESH {
             return None;
         }
+        if !self.stored_github_repo_answer_is(repo, &hit.full)
+            || !self.stored_github_repo_answer_is(&hit.full, &hit.full)
+        {
+            return None;
+        }
         if self.same_github_repo(repo, scope.epic_repo()) && !scope.holds_epic(&hit) {
             return None;
         }
         Some((hit.full, hit.reads, hit.prs))
     }
 
-    pub(super) fn repo_read_keep(&self, repo: &str, full: &str, reads: &[Read], prs: &RepoPrs) {
-        let entry = RepoRead { at: self.clock.now(), full: full.to_string(), reads: reads.to_vec(), prs: prs.clone() };
-        keep_repo_read(&mut self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner()), repo, entry);
+    pub(super) fn publish_repo_reads(
+        &self,
+        asked: &HashMap<String, u64>,
+        ids_by_name: &HashMap<String, String>,
+        names_by_id: &HashMap<String, String>,
+        entries: Vec<RepoRead>,
+    ) -> Result<()> {
+        let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = |key: &str| revisions.get(key) != asked.get(key);
+        for (key, id) in ids_by_name {
+            if changed(key) && !self.stored_github_repo_answer_is(key, &names_by_id[id]) {
+                bail!("wf.flow: repository {key} changed during the scan");
+            }
+        }
+        let mut cache = self.flow_repo_reads.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in entries {
+            let requested = entry.prs.requested.to_ascii_lowercase();
+            if !changed(&requested) && !changed(&entry.full.to_ascii_lowercase()) {
+                keep_repo_read(&mut cache, &requested, entry);
+            }
+        }
+        for (key, id) in ids_by_name {
+            if revisions.get(key) == asked.get(key) {
+                self.write_github_repo_alias(&mut revisions, key, &names_by_id[id]);
+            }
+        }
+        Ok(())
     }
 }
 
