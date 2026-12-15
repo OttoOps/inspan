@@ -4,8 +4,8 @@ import { flushSync } from "react-dom";
 const SLOT = ":scope > .pane-bar > .pane-slot";
 const WORDS = ".pane-signal-word, .pane-summary-text";
 const TITLE = ".pane-title-text";
-const EXTRA = "[data-slot-extra]";
 const WORD_FLOOR = 48;
+const TITLE_FLOOR = 44;
 
 function natural(el: HTMLElement): number {
   let clipped = 0;
@@ -13,15 +13,15 @@ function natural(el: HTMLElement): number {
   return el.getBoundingClientRect().width + clipped;
 }
 
-function floor(el: HTMLElement, words: string): number {
+function floor(el: HTMLElement, words: string, min: number): number {
   let width = natural(el);
-  for (const word of el.querySelectorAll<HTMLElement>(words)) width -= Math.max(0, word.scrollWidth - WORD_FLOOR);
+  for (const word of el.querySelectorAll<HTMLElement>(words)) width -= Math.max(0, word.scrollWidth - min);
   return width;
 }
 
 function used(el: HTMLElement, squeeze: boolean): number {
-  if (el.classList.contains("pane-summary")) return floor(el, WORDS);
-  if (squeeze && el.classList.contains("pane-title")) return floor(el, TITLE);
+  if (el.classList.contains("pane-summary")) return floor(el, WORDS, WORD_FLOOR);
+  if (squeeze && el.classList.contains("pane-title")) return floor(el, TITLE, TITLE_FLOOR);
   return natural(el);
 }
 
@@ -41,6 +41,7 @@ export function headerRoom(slot: HTMLElement, squeeze = false): number {
 export interface SlotRoom {
   slot: HTMLElement | null;
   extra: boolean;
+  newsRef: (button: HTMLButtonElement | null) => void;
 }
 
 export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, measure = true, watchBar = false): HTMLElement | null {
@@ -52,7 +53,7 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, reserve = 0, 
   const [room, setRoom] = useState(true);
   const [spare, setSpare] = useState(true);
   const need = useRef(0);
-  const extra = useRef(0);
+  const [news, newsRef] = useState<HTMLButtonElement | null>(null);
   const barWidth = useRef(-1);
 
   useLayoutEffect(() => {
@@ -63,37 +64,30 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, reserve = 0, 
   useLayoutEffect(() => {
     if (!slot) return;
     const check = () => {
-      if (slot.offsetParent === null) return;
+      if (slot.offsetParent === null || (news && !news.isConnected)) return;
       const content = slot.firstElementChild;
-      let aside = 0;
+      const bar = slot.parentElement?.clientWidth ?? 0;
+      const fixed = measure && need.current > 0 && bar === barWidth.current;
+      barWidth.current = bar;
+      let extra = 0;
       if (measure && content instanceof HTMLElement) {
-        const gap = parseFloat(getComputedStyle(content).columnGap) || 0;
-        const extras = [...content.querySelectorAll<HTMLElement>(EXTRA)];
-        aside = extras.reduce((w, el) => w + el.getBoundingClientRect().width + gap, 0);
-        if (extras.length) extra.current = Math.ceil(aside);
-        need.current = Math.ceil(content.getBoundingClientRect().width - aside);
+        if (news) extra = news.getBoundingClientRect().width + (parseFloat(getComputedStyle(content).columnGap) || 0);
+        const controls = content.getBoundingClientRect().width - (content.contains(news) ? extra : 0);
+        need.current = Math.ceil(controls);
       }
       const base = need.current + reserve;
-      const full = headerRoom(slot);
-      const tight = headerRoom(slot, true);
-      const bar = slot.parentElement?.clientWidth ?? 0;
-      const kept = bar === barWidth.current;
-      barWidth.current = bar;
-      setRoom((was) => full >= base || (was && kept && tight >= base));
-      setSpare(tight >= base + extra.current);
-      slot.toggleAttribute("data-squeeze", !!content && full < base + aside);
+      if (!fixed) setRoom(headerRoom(slot) >= base);
+      if (measure) setSpare(!news || headerRoom(slot, true) >= base + extra);
     };
     check();
     const observer = new ResizeObserver(() => flushSync(check));
     observer.observe(slot);
+    if (news) observer.observe(news);
     if (slot.parentElement) observer.observe(slot.parentElement);
-    if (watchBar) for (const el of slot.parentElement?.children ?? []) if (el !== slot) observer.observe(el);
-    return () => {
-      observer.disconnect();
-      slot.removeAttribute("data-squeeze");
-    };
-  }, [slot, reserve, measure, watchBar]);
+    if (watchBar || measure) for (const el of slot.parentElement?.children ?? []) if (el !== slot) observer.observe(el);
+    return () => observer.disconnect();
+  }, [slot, reserve, measure, watchBar, news]);
 
   const shown = room ? slot : null;
-  return { slot: shown, extra: !!shown && spare };
+  return { slot: shown, extra: !!shown && spare, newsRef };
 }

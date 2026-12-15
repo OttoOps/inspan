@@ -107,6 +107,7 @@ export function useTixBy(): [TixBy, (by: TixBy) => boolean] {
 const shownEl = (el: Element | null): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 
 interface Spot {
+  news: boolean;
   key: string | null;
   group: string | null;
 }
@@ -612,7 +613,7 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
-  const { slot, extra } = useSlotRoom(pane);
+  const { slot, extra, newsRef } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
@@ -797,6 +798,7 @@ export function IssuesInProgress() {
       return shownEl(el) ? el : null;
     };
     const next =
+      (was.news ? pick(".ix-new") : null) ??
       row?.querySelector<HTMLElement>(".ix-t, a") ?? group?.querySelector<HTMLElement>(".ix-hd") ?? pick(".ix-hd") ?? pick(".ix-seg-btn[aria-pressed='true']");
     if (next && next !== a) next.focus();
   });
@@ -851,6 +853,7 @@ export function IssuesInProgress() {
     toward.current = null;
     const t = e.target as HTMLElement;
     spot.current = {
+      news: t.matches(".ix-new"),
       key: t.closest<HTMLElement>(".ix-row")?.dataset.key ?? null,
       group: t.closest<HTMLElement>("[data-group]")?.dataset.group ?? null,
     };
@@ -865,7 +868,7 @@ export function IssuesInProgress() {
   const unmatched = !!view?.filter.on;
 
   const news = held.length ? (
-    <button type="button" className="ix-new" data-slot-extra="" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
+    <button ref={newsRef} type="button" className="ix-new" aria-label={`Show ${held.length} new in Issues in progress`} onClick={showHeld}>
       {held.length} new
     </button>
   ) : null;

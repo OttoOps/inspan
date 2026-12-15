@@ -25,6 +25,7 @@ const NO_FOLDS: ReadonlyMap<string, { open: boolean; att: boolean }> = new Map()
 
 type Folds = typeof NO_FOLDS;
 interface Spot {
+  news: boolean;
   key: string | null;
   group: string | null;
 }
@@ -222,7 +223,7 @@ export function PrsInProgress() {
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
-  const { slot, extra } = useSlotRoom(pane);
+  const { slot, extra, newsRef } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
@@ -296,6 +297,7 @@ export function PrsInProgress() {
     const row = was.key ? [...root.querySelectorAll<HTMLElement>(".pr-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
     const group = was.group ? [...root.querySelectorAll<HTMLElement>("[data-group]")].find((g) => g.dataset.group === was.group) : undefined;
     const next =
+      (was.news ? pick(".pr-new") : null) ??
       row?.querySelector<HTMLElement>(".pr-t, a") ??
       group?.querySelector<HTMLElement>(".pr-hd") ??
       pick(".pr-hd") ??
@@ -311,6 +313,7 @@ export function PrsInProgress() {
     toward.current = null;
     const t = e.target as HTMLElement;
     spot.current = {
+      news: t.matches(".pr-new"),
       key: t.closest<HTMLElement>(".pr-row")?.dataset.key ?? null,
       group: t.closest<HTMLElement>("[data-group]")?.dataset.group ?? null,
     };
@@ -354,7 +357,7 @@ export function PrsInProgress() {
           : "No pull requests in progress.";
 
   const fresh = held.length ? (
-    <button type="button" className="pr-new" data-slot-extra="" aria-label={`Show ${held.length} new in PRs in progress`} onClick={showHeld}>
+    <button ref={newsRef} type="button" className="pr-new" aria-label={`Show ${held.length} new in PRs in progress`} onClick={showHeld}>
       {held.length} new
     </button>
   ) : null;
