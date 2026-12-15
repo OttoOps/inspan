@@ -33,6 +33,8 @@ pub(crate) struct OpenPr {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RepoPrs {
+    pub(crate) requested: String,
+    pub(crate) repo_id: String,
     pub(crate) default_branch: Option<String>,
     pub(crate) prs: Vec<OpenPr>,
 }

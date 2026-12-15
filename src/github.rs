@@ -161,7 +161,7 @@ pub const FLOW_OPEN_PRS: &str = concat!(
 pub const FLOW_OPEN_PRS_TAIL: &str = concat!(
     "query FlowOpenPrs($repoId: ID!, $after: String!, $withPrFiles: Boolean!) {
   repository: node(id: $repoId) {
-    ... on Repository { ",
+    ... on Repository { nameWithOwner ",
     flow_open_prs!(),
     " }
   }
@@ -171,6 +171,7 @@ pub const FLOW_OPEN_PRS_TAIL: &str = concat!(
 pub const FLOW_PR_FILES: &str = "query FlowPrFiles($id: ID!, $after: String!) {
   node(id: $id) {
     ... on PullRequest {
+      repository { nameWithOwner }
       headRefOid baseRefOid
       files(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }

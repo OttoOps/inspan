@@ -104,9 +104,9 @@ macro_rules! issue_tail {
         concat!(
             "query FlowIssues($repoId: ID!, ",
             $label,
-            "$after: String!) {
+            "$after: String) {
   repository: node(id: $repoId) {
-    ... on Repository { ",
+    ... on Repository { id nameWithOwner ",
             $issues,
             " }
   }
@@ -1804,7 +1804,7 @@ fn picked(i: &FlowIssue) -> Value {
 }
 
 enum RepoReadError {
-    Transport(anyhow::Error),
+    Fatal(anyhow::Error),
     Graphql(anyhow::Error),
 }
 
@@ -1847,6 +1847,13 @@ fn flow_repo_id<'a>(repo: &str, first: &'a Value) -> std::result::Result<&'a str
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or_else(|| RepoReadError::Graphql(anyhow!("wf.flow: no repository node ID for {repo}")))
+}
+
+fn check_repo_name(expected: &str, node: &Value) -> std::result::Result<(), RepoReadError> {
+    if node["nameWithOwner"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(expected)) {
+        return Ok(());
+    }
+    Err(RepoReadError::Fatal(anyhow!("wf.flow: repository {expected} moved during pagination")))
 }
 
 enum FlowMetaOp {
@@ -2511,12 +2518,12 @@ impl Wf {
         }
         let mut failed_open_repos: HashSet<String> = HashSet::new();
         for repo in need_open_repos {
-            match self.read_repo(&repo, None, false, false).await {
-                Ok((full, rs, _)) => {
+            match self.read_siblings(&repo, reads, IssueFilter::Open(None)).await {
+                Ok((full, rs)) => {
                     self.record_github_repo_alias(&repo, &full);
                     symbolic_pool.extend(rs);
                 }
-                Err(RepoReadError::Transport(e)) => return Err(e),
+                Err(RepoReadError::Fatal(e)) => return Err(e),
                 Err(RepoReadError::Graphql(e)) => {
                     tracing::warn!("flow: could not read open siblings in {repo} for body resolution: {e:#}");
                     failed_open_repos.insert(repo.to_ascii_lowercase());
@@ -2524,12 +2531,12 @@ impl Wf {
             }
         }
         for repo in need_symbolic_repos {
-            match self.read_closed_repo(&repo).await {
+            match self.read_siblings(&repo, reads, IssueFilter::Closed).await {
                 Ok((full, rs)) => {
                     self.record_github_repo_alias(&repo, &full);
                     symbolic_pool.extend(rs);
                 }
-                Err(RepoReadError::Transport(e)) => return Err(e),
+                Err(RepoReadError::Fatal(e)) => return Err(e),
                 Err(RepoReadError::Graphql(e)) => {
                     tracing::warn!("flow: could not read closed siblings in {repo} for body resolution: {e:#}");
                 }
@@ -3713,7 +3720,7 @@ impl Wf {
         query: &str,
         variables: Value,
     ) -> std::result::Result<Value, RepoReadError> {
-        let mut resp = self.github.graphql(query, variables).await.map_err(RepoReadError::Transport)?;
+        let mut resp = self.github.graphql(query, variables).await.map_err(RepoReadError::Fatal)?;
         if let Some(e) = errors(&resp) {
             return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s {connection} failed: {e}")));
         }
@@ -3723,10 +3730,39 @@ impl Wf {
             .ok_or_else(|| RepoReadError::Graphql(anyhow!("wf.flow: GitHub returned no repository {repo}")))
     }
 
-    async fn read_closed_repo(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
-        crate::github::paged_repo(repo, async {
-            let first = self.flow_repo_page(repo, "closed issues", FLOW_CLOSED_ISSUES, repo_vars(repo)?).await?;
-            let out = self.issue_pages(repo, &first, IssueFilter::Closed).await?;
+    async fn read_siblings(
+        &self,
+        repo: &str,
+        reads: &Reads,
+        filter: IssueFilter<'_>,
+    ) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
+        let canonical = if reads.open_prs.contains_key(&repo.to_ascii_lowercase()) {
+            repo.to_string()
+        } else {
+            canonicalize_repo(&reads.aliases, repo)
+        };
+        let source = reads.open_prs.get(&canonical.to_ascii_lowercase());
+        let requested = source.map_or(repo, |r| r.requested.as_str());
+        crate::github::paged_repo(requested, async {
+            let (query, vars) = if let Some(source) = source {
+                (filter.tail(), json!({"repoId": source.repo_id, "after": null}))
+            } else {
+                let mut vars = repo_vars(repo)?;
+                let query = match filter {
+                    IssueFilter::Closed => FLOW_CLOSED_ISSUES,
+                    IssueFilter::Open(_) => {
+                        vars["withPrs"] = json!(false);
+                        vars["withPrFiles"] = json!(false);
+                        FLOW_OPEN_ISSUES
+                    }
+                };
+                (query, vars)
+            };
+            let first = self.flow_repo_page(repo, filter.connection(), query, vars).await?;
+            if source.is_some() {
+                check_repo_name(&canonical, &first)?;
+            }
+            let out = self.issue_pages(repo, &first, filter).await?;
             Ok((first["nameWithOwner"].as_str().unwrap_or(repo).to_string(), out))
         })
         .await
@@ -3760,6 +3796,7 @@ impl Wf {
             let mut vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after});
             filter.add_label(&mut vars);
             next = self.flow_repo_page(repo, filter.connection(), filter.tail(), vars).await?;
+            check_repo_name(full, &next)?;
             r = &next;
         }
     }
@@ -3794,12 +3831,18 @@ impl Wf {
             }
             let vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after, "withPrFiles": with_pr_files});
             next = self.flow_repo_page(repo, "pull requests", FLOW_OPEN_PRS_TAIL, vars).await?;
+            check_repo_name(full, &next)?;
             r = &next;
         }
         if with_pr_files {
             self.read_pr_files(full, &mut prs, cached).await?;
         }
-        Ok(RepoPrs { default_branch, prs })
+        Ok(RepoPrs {
+            requested: repo.to_string(),
+            repo_id: flow_repo_id(repo, first)?.to_string(),
+            default_branch,
+            prs,
+        })
     }
 
     async fn read_pr_files(
@@ -3839,7 +3882,7 @@ impl Wf {
                 .github
                 .graphql(FLOW_PR_FILES, json!({"id": pr.id, "after": after}))
                 .await
-                .map_err(RepoReadError::Transport)?;
+                .map_err(RepoReadError::Fatal)?;
             if let Some(e) = errors(&resp) {
                 return Err(RepoReadError::Graphql(anyhow!(
                     "wf.flow: reading {repo}#{}'s pull request files failed: {e}",
@@ -3853,6 +3896,7 @@ impl Wf {
                     pr.number
                 )));
             }
+            check_repo_name(repo, &node["repository"])?;
             let files = &node["files"];
             whole &= node["headRefOid"] == pr.head_ref_oid.as_str()
                 && node["baseRefOid"] == pr.base_ref_oid.as_str()
@@ -3890,7 +3934,7 @@ impl Wf {
         })
         .await
         .map_err(|e| match e {
-            RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
+            RepoReadError::Fatal(err) | RepoReadError::Graphql(err) => err,
         })
     }
 
@@ -3898,19 +3942,18 @@ impl Wf {
         &self,
         repo: &str,
         label: Option<&str>,
-        with_prs: bool,
         with_pr_files: bool,
     ) -> std::result::Result<(String, Vec<Read>, RepoPrs), RepoReadError> {
         crate::github::paged_repo(repo, async {
             let mut vars = repo_vars(repo)?;
-            vars["withPrs"] = json!(with_prs);
-            vars["withPrFiles"] = json!(with_prs && with_pr_files);
+            vars["withPrs"] = json!(true);
+            vars["withPrFiles"] = json!(with_pr_files);
             let filter = IssueFilter::Open(label);
             filter.add_label(&mut vars);
             let query = if label.is_some() { FLOW_ISSUES } else { FLOW_OPEN_ISSUES };
             let first = self.flow_repo_page(repo, "issues", query, vars).await?;
             let out = self.issue_pages(repo, &first, filter).await?;
-            let prs = self.open_pr_pages(repo, &first, with_prs && with_pr_files, true).await?;
+            let prs = self.open_pr_pages(repo, &first, with_pr_files, true).await?;
             Ok((first["nameWithOwner"].as_str().unwrap_or(repo).to_string(), out, prs))
         })
         .await
@@ -4008,9 +4051,7 @@ impl Wf {
                     async move {
                         let read = match cached {
                             Some(hit) => Ok((hit, false)),
-                            None => {
-                                self.read_repo(&r.repo, label, true, with_pr_files).await.map(|fresh| (fresh, true))
-                            }
+                            None => self.read_repo(&r.repo, label, with_pr_files).await.map(|fresh| (fresh, true)),
                         };
                         (r, read)
                     }
@@ -4040,7 +4081,7 @@ impl Wf {
                             }
                         }
                     }
-                    Err(RepoReadError::Transport(e)) => return Err(e),
+                    Err(RepoReadError::Fatal(e)) => return Err(e),
                     Err(RepoReadError::Graphql(e)) if explicit => return Err(e),
                     Err(RepoReadError::Graphql(e)) => {
                         tracing::warn!("flow: skipping discovered repo {repo}: {e:#}");

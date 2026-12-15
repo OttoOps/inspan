@@ -275,6 +275,95 @@ async fn reclaiming_a_slug_during_pr_or_file_pagination_keeps_the_original_confl
 }
 
 #[tokio::test]
+async fn symbolic_siblings_stay_on_the_original_repository_after_a_slug_change() {
+    let moved = "other/widgets";
+    for graph in [false, true] {
+        let h = flowing(2);
+        h.github.alias_repo(REPO, moved);
+        issue(&h, moved, 1, &[FLOW], 1);
+        issue(&h, moved, 2, &[FLOW], 2);
+        h.github.set_body(moved, 2, "Depends on \"Setup auth\"\n");
+        h.github.set_issue(moved, github_issue(3, "Setup auth", &[], "2026-10-03T00:00:00Z"));
+        h.github.set_issue(REPO, github_issue(4, "Setup auth", &[], "2026-10-04T00:00:00Z"));
+        h.github.close_issue(REPO, 4);
+        h.github.set_issue_page(1);
+        h.github.set_identities(vec![Ok(None)]);
+        let gate = Gate::new();
+        h.github.fault(Rule::on("flowIssues").target(REPO).call(1).gate_after_effect(&gate));
+        let (view, ()) = within("sibling reads", async {
+            tokio::join!(h.app.wf.flow(graph), async {
+                gate.arrived().await;
+                h.github.unalias_repo(REPO);
+                h.github.alias_repo(moved, REPO);
+                gate.release();
+            })
+        })
+        .await;
+        let view = view.unwrap();
+        assert_eq!(labels(&view["blocked"]), ["widgets#2"], "{view}");
+        assert_eq!(labels(&view["blocked"][0]["blockers"]), ["widgets#3"], "{view}");
+        let siblings: Vec<_> = h
+            .github
+            .calls()
+            .into_iter()
+            .filter(|c| {
+                c["operation"] == "flowIssues"
+                    && c["variables"]["after"].is_null()
+                    && c["variables"]["repoId"].is_string()
+            })
+            .collect();
+        assert_eq!(siblings.len(), if graph { 1 } else { 2 });
+        for call in siblings {
+            assert_eq!(call["scope"], json!({"owner":"acme", "names":["widgets"]}));
+            assert_eq!(call["variables"]["repoId"], "R_other/widgets");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_repository_cannot_supply_a_pr_file_tail() {
+    let h = flowing(2);
+    h.github.set_pr(REPO, 101, open_pr(101, "main", "feat/1-test", "", &[], &["a.rs", "b.rs"]));
+    h.github.set_pr_file_page(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowPrFiles").pr(REPO, 101).gate(&gate));
+    let (view, ()) = within("file page after repository deletion", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            h.github.remove_repo(REPO);
+            gate.release();
+        })
+    })
+    .await;
+    let err = view.unwrap_err();
+    assert!(err.to_string().contains("no files for acme/widgets#101"), "{err}");
+}
+
+#[tokio::test]
+async fn a_rename_during_issue_pagination_does_not_publish_stale_issue_references() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    h.github.set_issue_page(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target(REPO).call(1).gate_after_effect(&gate));
+    let (view, ()) = within("a repository rename", async {
+        tokio::join!(h.app.wf.flow(true), async {
+            gate.arrived().await;
+            issue(&h, "other/replacement", 2, &[FLOW], 2);
+            h.github.alias_repo(REPO, "other/replacement");
+            for n in [1, 2] {
+                h.github.update_issue(REPO, n, json!({"nameWithOwner":"other/widgets"}));
+            }
+            gate.release();
+        })
+    })
+    .await;
+    let err = view.unwrap_err();
+    assert!(err.to_string().contains("moved during pagination"), "{err}");
+}
+
+#[tokio::test]
 async fn every_page_of_a_repo_runs_as_the_identity_of_its_first_page() {
     let h = flowing(2);
     for n in 1..=5 {
