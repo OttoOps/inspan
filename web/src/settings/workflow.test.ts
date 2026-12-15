@@ -5,6 +5,11 @@ import {
   WF_NONE,
   applySnapshot,
   asWorkflow,
+  bindingDraftFrom,
+  bindingPayload,
+  bindingProblem,
+  bindingRowErrors,
+  bindingSummary,
   busyFor,
   currentLine,
   draftProblem,
@@ -17,8 +22,14 @@ import {
   overrideProblem,
   overrideRows,
   repoOptions,
+  roleFallbackLabel,
+  roleTargetExists,
   sourceLabel,
+  switchBindingMode,
+  tierChoice,
+  tierNameProblem,
   userEntry,
+  valueHoldsSecret,
   valueSummary,
   payload,
   reviewerModelChoice,
@@ -411,5 +422,225 @@ describe("workflow drafts across sign-in", () => {
     expect(back.draft).toEqual({ review: "sol-loop" });
     expect(back.dirty).toEqual({ review: true });
     expect(back.msg.delivery).toEqual({ text: "Your edit from before you signed in was not kept: it may hold a secret.", tone: "bad" });
+  });
+});
+
+describe("tiers and roles helpers", () => {
+  const MODELS = {
+    providers: [
+      { id: "codex-a", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"], defaultEffort: "high" }] },
+      { id: "claude-a", models: [{ id: "claude-opus-5-5", efforts: ["high"], defaultEffort: "high" }] },
+    ],
+    pools: [{ name: "opus", driver: "claudeAgent", model: "claude-opus-5-5", effort: "high", strategy: "round-robin", members: [{ instanceId: "claude-a" }] }],
+  };
+
+  it("parses tiers, tiersProblems and repo role groups from workflow view", () => {
+    const d = data(
+      {},
+      {
+        tiers: [
+          {
+            name: "senior",
+            builtin: true,
+            set: false,
+            editable: true,
+            value: null,
+            default: { model: "claude-opus-5-5", effort: "high" },
+            defaultLine: "claude-opus-5-5 effort high",
+            source: "built-in tier",
+            target: "claude-opus-5-5 effort high",
+            line: "claude-opus-5-5 effort high",
+            problems: [],
+          },
+          {
+            name: "deep",
+            builtin: false,
+            set: true,
+            editable: true,
+            value: { pool: "opus" },
+            default: null,
+            defaultLine: null,
+            source: "user tier",
+            target: "pool opus",
+            line: "pool opus",
+            problems: ["tier deep: pool opus is down"],
+          },
+        ],
+        tiersProblems: ["workflow.json.tiers: duplicate key"],
+        roles: [
+          {
+            projectId: "p1",
+            title: "Widgets",
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: ".inspan.json",
+            roles: [
+              {
+                role: "design",
+                description: "System design",
+                side: "worker",
+                needs: ["long-context", "reasoning"],
+                tier: "senior",
+                seats: 2,
+                minFamilies: 2,
+                binding: null,
+                source: "default",
+                via: "models.worker",
+                target: "claude-opus-5-5 effort high",
+                line: "role design: worker side, tier senior; models.worker: claude-opus-5-5 effort high [default]",
+                info: ["role design: built-in tier senior cannot run, so it resolves through models.worker"],
+                problems: ["role design: needs 2 families"],
+                warnings: ["role design: review not independent"],
+              },
+            ],
+            unusedBindings: [
+              {
+                role: "legacy",
+                binding: { tier: "fast" },
+                editable: true,
+                unused: true,
+                warning: "binding is unused",
+                problems: [],
+              },
+            ],
+            problems: [".inspan.json: minor catalog note"],
+          },
+        ],
+      },
+    );
+    expect(d.tiers).toHaveLength(2);
+    expect(d.tiers[0]).toMatchObject({ name: "senior", builtin: true, set: false, defaultLine: "claude-opus-5-5 effort high" });
+    expect(d.tiers[1]).toMatchObject({ name: "deep", builtin: false, set: true, problems: ["tier deep: pool opus is down"] });
+    expect(d.tiersProblems).toEqual(["workflow.json.tiers: duplicate key"]);
+    expect(d.roles[0]?.roles[0]).toMatchObject({
+      role: "design",
+      needs: ["long-context", "reasoning"],
+      seats: 2,
+      minFamilies: 2,
+      via: "models.worker",
+      problems: ["role design: needs 2 families"],
+      warnings: ["role design: review not independent"],
+    });
+    expect(d.roles[0]?.unusedBindings[0]).toMatchObject({ role: "legacy", unused: true, warning: "binding is unused" });
+    expect(roleTargetExists(d, "acme/widgets", "design")).toBe(true);
+    expect(roleTargetExists(d, "acme/widgets", "legacy")).toBe(true);
+    expect(roleTargetExists(d, "acme/widgets", "other")).toBe(false);
+    expect(roleTargetExists(d, "acme/other", "design")).toBe(false);
+  });
+
+  it("labels sources, fallback badges and binding summaries", () => {
+    expect(sourceLabel("built-in tier")).toBe("built-in default");
+    expect(sourceLabel("user tier")).toBe("user tier");
+    expect(sourceLabel("role binding")).toBe("role binding");
+    expect(bindingSummary({ tier: "senior" })).toBe("tier senior");
+    expect(bindingSummary({ pool: "opus" })).toBe("pool opus");
+    expect(bindingSummary([{ provider: "codex-a", model: "gpt-6.2-sol", effort: "high" }, { pool: "opus" }])).toBe("codex-a/gpt-6.2-sol high, pool opus");
+    expect(bindingSummary(null)).toBe("");
+
+    const baseRole = {
+      role: "design",
+      description: "",
+      side: "worker",
+      needs: [],
+      tier: "senior",
+      seats: 1,
+      minFamilies: 1,
+      binding: null,
+      source: "default",
+      via: "models.worker",
+      target: "",
+      line: "",
+      info: [],
+      problems: [],
+      warnings: [],
+    };
+    expect(roleFallbackLabel(baseRole)).toBe("Fallback to models.worker");
+    expect(roleFallbackLabel({ ...baseRole, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
+    expect(roleFallbackLabel({ ...baseRole, binding: { tier: "senior" }, via: "tiers.senior", source: "built-in tier" })).toBe("");
+    expect(roleFallbackLabel({ ...baseRole, binding: { pool: "opus" }, via: "roles.design", source: "role binding" })).toBe("");
+  });
+
+  it("validates custom tier names and checks case-insensitive collisions", () => {
+    const existing = [
+      { name: "senior", builtin: true, set: false, editable: true, value: null, defaultValue: null, defaultLine: "", source: "", target: "", line: "", problems: [] },
+      { name: "Deep-Review", builtin: false, set: true, editable: true, value: null, defaultValue: null, defaultLine: "", source: "", target: "", line: "", problems: [] },
+    ];
+    expect(tierNameProblem("", existing)).toBe("Give the tier a name.");
+    expect(tierNameProblem("bad name", existing)).toMatch(/letters, digits/);
+    expect(tierNameProblem("-leading", existing)).toMatch(/starting with a letter or digit/);
+    expect(tierNameProblem("a".repeat(65), existing)).toMatch(/at most 64/);
+    expect(tierNameProblem("SENIOR", existing)).toBe("Tier senior already exists; edit it in the list.");
+    expect(tierNameProblem("deep-review", existing)).toBe("Tier Deep-Review already exists; edit it in the list.");
+    expect(tierNameProblem("fast-2.0_beta", existing)).toBe("");
+  });
+
+  it("builds tier choices and keeps an undefined saved tier visible", () => {
+    const tiers = [
+      { name: "senior", builtin: true, set: false, editable: true, value: null, defaultValue: null, defaultLine: "", source: "built-in tier", target: "claude-opus-5-5", line: "", problems: [] },
+      { name: "bad tier", builtin: false, set: true, editable: false, value: null, defaultValue: null, defaultLine: "", source: "inactive", target: "", line: "", problems: [] },
+      { name: "deep", builtin: false, set: true, editable: true, value: null, defaultValue: null, defaultLine: "", source: "user tier", target: "pool opus", line: "", problems: [] },
+    ];
+    expect(tierChoice(tiers, "deep").options).toEqual([
+      { value: "senior", label: "senior (claude-opus-5-5)" },
+      { value: "deep", label: "deep (pool opus)" },
+    ]);
+    expect(tierChoice(tiers, "ghost").options).toEqual([
+      { value: "senior", label: "senior (claude-opus-5-5)" },
+      { value: "deep", label: "deep (pool opus)" },
+      { value: "ghost", label: "ghost (not defined)" },
+    ]);
+  });
+
+  it("seeds, switches, validates and serializes binding drafts for models, pools, tiers and lists", () => {
+    const tiers = [
+      { name: "senior", builtin: true, set: false, editable: true, value: null, defaultValue: { model: "claude-opus-5-5", effort: "high" }, defaultLine: "", source: "built-in tier", target: "claude-opus-5-5", line: "", problems: [] },
+      { name: "deep", builtin: false, set: true, editable: true, value: { pool: "opus" }, defaultValue: null, defaultLine: "", source: "user tier", target: "pool opus", line: "", problems: [] },
+    ];
+
+    // Offered built-in default seeds directly; unoffered falls back to settled provider/model.
+    const offeredDefault = bindingDraftFrom(undefined, MODELS, { allowTier: false, fallbackValue: { model: "claude-opus-5-5", effort: "high" } });
+    expect(offeredDefault.mode).toBe("model");
+    expect(offeredDefault.single).toMatchObject({ provider: "", model: "claude-opus-5-5", effort: "high" });
+    expect(bindingPayload(offeredDefault)).toEqual({ mode: "model", model: "claude-opus-5-5", effort: "high" });
+
+    const unofferedDefault = bindingDraftFrom(undefined, MODELS, { allowTier: false, fallbackValue: { model: "missing-model" } });
+    expect(unofferedDefault.single).toMatchObject({ provider: "codex-a", model: "gpt-6.2-sol", effort: "" });
+
+    // Tier binding normalizes case against known tiers.
+    const tierDraft = bindingDraftFrom({ tier: "DEEP" }, MODELS, { allowTier: true, tiers });
+    expect(tierDraft.mode).toBe("tier");
+    expect(tierDraft.tier).toBe("deep");
+    expect(bindingPayload(tierDraft)).toEqual({ tier: "deep" });
+
+    // Pool binding -> switch to list preserves the pool entry.
+    const poolDraft = bindingDraftFrom({ pool: "opus" }, MODELS, { allowTier: false });
+    expect(poolDraft.mode).toBe("pool");
+    expect(bindingPayload(poolDraft)).toEqual({ mode: "pool", pool: "opus" });
+    const listDraft = switchBindingMode(poolDraft, "list", MODELS, tiers);
+    expect(listDraft.mode).toBe("list");
+    expect(listDraft.list).toEqual([{ mode: "pool", provider: "", model: "", effort: "", pool: "opus" }]);
+    expect(bindingPayload(listDraft)).toEqual([{ mode: "pool", pool: "opus" }]);
+
+    // Validation & row errors.
+    expect(bindingProblem({ mode: "tier", single: offeredDefault.single, tier: "", list: [] })).toBe("Choose a tier.");
+    expect(bindingProblem({ mode: "model", single: { mode: "model", provider: "", model: "", effort: "", pool: "" }, tier: "", list: [] })).toBe("Choose a model.");
+    expect(bindingProblem({ mode: "pool", single: { mode: "pool", provider: "", model: "", effort: "", pool: "" }, tier: "", list: [] })).toBe("Choose a pool.");
+    expect(bindingProblem({ mode: "list", single: offeredDefault.single, tier: "", list: [] })).toBe("Add at least one model or pool.");
+    expect(
+      bindingProblem({
+        mode: "list",
+        single: offeredDefault.single,
+        tier: "",
+        list: [
+          { mode: "pool", provider: "", model: "", effort: "", pool: "opus" },
+          { mode: "model", provider: "", model: "", effort: "", pool: "" },
+        ],
+      }),
+    ).toBe("Give entry 2 a model.");
+    expect(bindingRowErrors("tier deep", "tier deep 2: pool missing is not in inspan's config")).toEqual({ 1: "pool missing is not in inspan's config" });
+    expect(bindingRowErrors("role design", "role design: bad")).toEqual({});
+    expect(valueHoldsSecret(["ghp_abcdefghijklmnop"])).toBe(true);
+    expect(valueHoldsSecret(["deep-review"])).toBe(false);
   });
 });

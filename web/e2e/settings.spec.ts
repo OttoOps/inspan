@@ -189,6 +189,197 @@ test("adds a per-repo override from Settings > Workflow", async ({ page, isMobil
   await expect(passes.getByText("Saved the passes override for acme/gadgets.")).toBeVisible();
 });
 
+test("edits tiers and repo role bindings from Settings > Workflow", async ({ page, isMobile }) => {
+  const sent = await serve(page);
+  const modelsWithPool = {
+    ...MODELS,
+    pools: [{ name: "opus", driver: "claudeAgent", model: "claude-opus-5-5", effort: "high", strategy: "round-robin", members: [{ instanceId: "claude-a" }] }],
+  };
+  let rev = 4;
+  let tiers: Record<string, unknown>[] = [
+    {
+      name: "senior",
+      builtin: true,
+      set: false,
+      editable: true,
+      value: null,
+      default: { model: "claude-opus-5-5", effort: "high" },
+      defaultLine: "claude-opus-5-5 effort high",
+      source: "built-in tier",
+      target: "claude-opus-5-5 effort high",
+      line: "claude-opus-5-5 effort high",
+      problems: [],
+    },
+    {
+      name: "mid",
+      builtin: true,
+      set: false,
+      editable: true,
+      value: null,
+      default: { model: "claude-sonnet-5-5" },
+      defaultLine: "claude-sonnet-5-5",
+      source: "built-in tier",
+      target: "claude-sonnet-5-5",
+      line: "claude-sonnet-5-5",
+      problems: [],
+    },
+    {
+      name: "fast",
+      builtin: true,
+      set: false,
+      editable: true,
+      value: null,
+      default: { model: "claude-haiku-5-5" },
+      defaultLine: "claude-haiku-5-5",
+      source: "built-in tier",
+      target: "claude-haiku-5-5",
+      line: "claude-haiku-5-5",
+      problems: [],
+    },
+  ];
+  let roles: Record<string, unknown>[] = [
+    {
+      projectId: "p-widgets",
+      title: "Widgets",
+      repo: "acme/widgets",
+      key: "acme/widgets",
+      editable: true,
+      catalog: ".inspan.json",
+      roles: [
+        {
+          role: "design",
+          description: "System architect",
+          side: "worker",
+          needs: ["long-context"],
+          tier: "senior",
+          seats: 1,
+          minFamilies: 1,
+          binding: null,
+          source: "default",
+          via: "models.worker",
+          target: "gpt-5 effort high on codex-a",
+          line: "role design: worker side, tier senior; models.worker: gpt-5 effort high on codex-a [default]",
+          info: ["role design: the built-in default for tier senior cannot run, so it resolves through models.worker"],
+          problems: ["role design: needs long-context"],
+          warnings: [],
+        },
+      ],
+      unusedBindings: [
+        {
+          role: "legacy",
+          binding: { tier: "fast" },
+          editable: true,
+          unused: true,
+          warning: 'workflow.json.repos["acme/widgets"].roles.legacy: .inspan.json declares no role \'legacy\', so this binding is unused',
+          problems: [],
+        },
+      ],
+      problems: [],
+    },
+  ];
+  const currentView = () => ({ ...WORKFLOW, modelsRev: rev, modelsSession: "s1", tiers, tiersProblems: [], roles });
+
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: modelsWithPool }));
+  await page.route(/\/api\/settings\/workflow$/, (route) => route.fulfill({ status: 200, json: currentView() }));
+  await page.route(/\/api\/settings\/workflow\/tiers$/, (route) => {
+    record(sent, route.request());
+    const body = route.request().postDataJSON() as { tier: string; value?: unknown };
+    rev += 1;
+    if (route.request().method() === "PUT" && body.tier === "deep") {
+      tiers = [
+        ...tiers,
+        {
+          name: "deep",
+          builtin: false,
+          set: true,
+          editable: true,
+          value: { pool: "opus" },
+          default: null,
+          defaultLine: null,
+          source: "user tier",
+          target: "pool opus",
+          line: "pool opus",
+          problems: [],
+        },
+      ];
+    }
+    return route.fulfill({ status: 200, json: currentView() });
+  });
+  await page.route(/\/api\/settings\/workflow\/repos\/roles$/, (route) => {
+    record(sent, route.request());
+    const body = route.request().postDataJSON() as { repo: string; role: string; value?: unknown };
+    rev += 1;
+    if (route.request().method() === "PUT" && body.role === "design") {
+      roles = [
+        {
+          ...roles[0],
+          roles: [
+            {
+              ...(roles[0]!.roles as Record<string, unknown>[])[0],
+              binding: { tier: "deep" },
+              source: "user tier",
+              via: "tiers.deep",
+              target: "pool opus",
+              info: [],
+              problems: [],
+            },
+          ],
+        },
+      ];
+    } else if (route.request().method() === "DELETE" && body.role === "legacy") {
+      roles = [{ ...roles[0], unusedBindings: [] }];
+    }
+    return route.fulfill({ status: 200, json: currentView() });
+  });
+
+  await page.goto("./");
+  await fromMenu(page, "Settings");
+  const dlg = page.getByRole("dialog", { name: "Settings" });
+  await section(page, isMobile, "Workflow", "workflow");
+
+  // Add a custom tier pointing at pool "opus".
+  const tiersSec = dlg.getByRole("region", { name: "Tiers" });
+  await expect(tiersSec.getByText("claude-opus-5-5 effort high")).toBeVisible();
+  await tiersSec.getByRole("button", { name: "Add tier" }).click();
+  const tierEd = tiersSec.getByRole("group", { name: "Add a custom tier" });
+  await tierEd.getByRole("textbox", { name: "Tier name" }).fill("deep");
+  await tierEd.getByRole("button", { name: "Pool" }).click();
+  await tierEd.getByRole("button", { name: "Save tier" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/tiers")).toEqual({
+    method: "PUT",
+    path: "/api/settings/workflow/tiers",
+    body: { tier: "deep", value: { mode: "pool", pool: "opus" }, rev: 4, session: "s1" },
+  });
+  await expect(tiersSec.getByText("Saved tier deep.")).toBeVisible();
+
+  // Inspect declared role metadata, fallback info, doctor problem, and bind it to the new "deep" tier.
+  const rolesSec = dlg.getByRole("region", { name: "Roles" });
+  await expect(rolesSec.getByText("System architect")).toBeVisible();
+  await expect(rolesSec.getByText("Fallback to models.worker")).toBeVisible();
+  await expect(rolesSec.getByText("role design: needs long-context")).toBeVisible();
+  await rolesSec.getByRole("button", { name: "Bind role design for acme/widgets" }).click();
+  const roleEd = rolesSec.getByRole("group", { name: "Edit role design for acme/widgets" });
+  await roleEd.getByRole("button", { name: "Tier" }).click();
+  await roleEd.getByRole("combobox", { name: "Tier" }).selectOption("deep");
+  await roleEd.getByRole("button", { name: "Save role binding" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/repos/roles" && s.method === "PUT")).toEqual({
+    method: "PUT",
+    path: "/api/settings/workflow/repos/roles",
+    body: { repo: "acme/widgets", role: "design", value: { tier: "deep" }, rev: 5, session: "s1" },
+  });
+  await expect(rolesSec.getByText("Saved role design for acme/widgets.")).toBeVisible();
+  await expect(rolesSec.getByText("user tier · via tiers.deep")).toBeVisible();
+
+  // Clear the unused legacy binding.
+  await rolesSec.getByRole("button", { name: "Clear binding legacy for acme/widgets" }).click();
+  await expect.poll(() => sent.find((s) => s.path === "/api/settings/workflow/repos/roles" && s.method === "DELETE")).toEqual({
+    method: "DELETE",
+    path: "/api/settings/workflow/repos/roles",
+    body: { repo: "acme/widgets", role: "legacy", rev: 6, session: "s1" },
+  });
+  await expect(rolesSec.getByText("Cleared role legacy for acme/widgets.")).toBeVisible();
+});
+
 test("asks before discarding unsaved settings", async ({ page, isMobile }) => {
   await serve(page);
   await page.goto("./");

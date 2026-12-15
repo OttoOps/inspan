@@ -31,10 +31,11 @@
 .wf-box textarea.wf-args { resize: vertical; font-family: var(--mono); font-size: 12px; line-height: 18px; }
 .wf-box [aria-invalid="true"] { border-color: var(--fail); }
 
-.wf-modes { display: inline-flex; gap: 0; justify-self: start; }
+.wf-modes { display: inline-flex; flex-wrap: wrap; gap: 0; justify-self: start; }
 .wf-modes .pbtn { border-radius: 0; color: var(--fg-2); height: 28px; }
+.wf-modes .pbtn + .pbtn { margin-left: -1px; }
 .wf-modes .pbtn:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }
-.wf-modes .pbtn:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; border-left: 0; }
+.wf-modes .pbtn:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; }
 .wf-modes .pbtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); position: relative; z-index: 1; }
 
 .wf-list { display: grid; gap: var(--sp-sm); margin: 0; padding: 0; list-style: none; min-width: 0; }
@@ -45,6 +46,9 @@
 .wf-row select { flex: 1 1 160px; }
 .wf-err { color: var(--fail); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
 .wf-err:empty { display: none; }
+.wf-warn { color: var(--need); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.wf-warn:empty { display: none; }
+.wf-probs { display: grid; gap: 2px; min-width: 0; }
 
 .wf-rov {
   display: grid; gap: var(--sp-sm); padding: 8px 10px; border-radius: var(--r-md);
@@ -75,3 +79,18 @@
 .wf-box .pbtn.wf-go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
 .wf-box .pbtn.wf-go:hover:not(:disabled) { background: var(--go-hover); border-color: var(--go-hover); }
 .wf-box .pbtn.wf-go:disabled:hover { background: var(--go); }
+
+.wf-cards { gap: var(--sp-xs); }
+.wf-item-card { padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.wf-item-card:first-child { padding-top: 8px; border-top: 1px solid var(--border); }
+
+.wf-role-groups { display: grid; gap: var(--sp-sm); min-width: 0; }
+.wf-role-repo { display: grid; gap: var(--sp-sm); padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); min-width: 0; }
+.wf-role-repo-h h4 { margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.wf-role-row { gap: 4px; padding-top: var(--sp-sm); }
+.wf-role-row:first-child { padding-top: 0; }
+.wf-role-res { display: flex; align-items: baseline; gap: var(--sp-sm); flex-wrap: wrap; min-width: 0; }
+.wf-role-info { color: var(--fg-2); }
+.wf-tag-warn { color: var(--need); border-color: var(--ochre-bd); background: var(--ochre-bg); }
+.wf-unused-box { display: grid; gap: var(--sp-xs); padding-top: var(--sp-sm); border-top: 1px dashed var(--border); min-width: 0; }
+.wf-unused-h { font-weight: 600; }

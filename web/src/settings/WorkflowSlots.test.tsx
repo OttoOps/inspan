@@ -701,4 +701,442 @@ describe("WorkflowSlots", () => {
       expect(within(screen.getByRole("group", { name: "Review arguments per repository" })).getByText(/The loop may add up to 2 more/)).toBeInTheDocument();
     });
   });
+
+  describe("tiers editor", () => {
+    const MODELS = {
+      instanceLabels: {},
+      providers: [
+        { id: "codex-a", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"], defaultEffort: "high" }] },
+        { id: "claude-a", driver: "claudeAgent", models: [{ id: "claude-opus-5-5", efforts: ["high"], defaultEffort: "high" }] },
+      ],
+      pools: [{ name: "opus", driver: "claudeAgent", model: "claude-opus-5-5", effort: "high", strategy: "round-robin", members: [{ instanceId: "claude-a" }] }],
+    };
+
+    const TIERS: JsonValue[] = [
+      {
+        name: "senior",
+        builtin: true,
+        set: false,
+        editable: true,
+        value: null,
+        default: { model: "claude-opus-5-5", effort: "high" },
+        defaultLine: "claude-opus-5-5 effort high",
+        source: "built-in tier",
+        target: "claude-opus-5-5 effort high",
+        line: "claude-opus-5-5 effort high",
+        problems: [],
+      },
+      {
+        name: "mid",
+        builtin: true,
+        set: true,
+        editable: true,
+        value: { pool: "opus" },
+        default: { model: "claude-sonnet-5-5" },
+        defaultLine: "claude-sonnet-5-5",
+        source: "user tier",
+        target: "pool opus",
+        line: "pool opus",
+        problems: [],
+      },
+      {
+        name: "fast",
+        builtin: true,
+        set: false,
+        editable: true,
+        value: null,
+        default: { model: "claude-haiku-5-5" },
+        defaultLine: "claude-haiku-5-5",
+        source: "built-in tier",
+        target: "claude-haiku-5-5",
+        line: "claude-haiku-5-5",
+        problems: [],
+      },
+      {
+        name: "deep",
+        builtin: false,
+        set: true,
+        editable: true,
+        value: [{ pool: "opus" }, { provider: "codex-a", model: "gpt-6.2-sol", effort: "high" }],
+        default: null,
+        defaultLine: null,
+        source: "user tier",
+        target: "pool opus, gpt-6.2-sol effort high on codex-a",
+        line: "pool opus, gpt-6.2-sol effort high on codex-a",
+        problems: ["tier deep: pool opus is down"],
+      },
+    ];
+
+    const tierView = (tiers: JsonValue[] = TIERS, over: Json = {}) => view({ tiers, tiersProblems: [], ...over });
+
+    it("renders built-in and custom tiers with defaults, sources, and problems", async () => {
+      await setup({
+        workflow: vi.fn(async () =>
+          tierView(
+            [
+              ...TIERS,
+              {
+                name: "bad tier",
+                builtin: false,
+                set: true,
+                editable: false,
+                value: { pool: "opus" },
+                default: null,
+                defaultLine: null,
+                source: "inactive",
+                target: "",
+                line: "",
+                problems: ['workflow.json.tiers["bad tier"]: invalid name'],
+              },
+            ],
+            { tiersProblems: ["workflow.json.tiers: duplicate tier key"] },
+          ),
+        ),
+        models: vi.fn(async () => MODELS),
+      });
+      const sec = section("Tiers");
+      expect(within(sec).getByText("workflow.json.tiers: duplicate tier key")).toHaveClass("wf-err");
+      const senior = sec.querySelector('[data-tier="senior"]') as HTMLElement;
+      expect(senior).toHaveTextContent("built-in");
+      expect(senior).toHaveTextContent("claude-opus-5-5 effort high");
+      expect(within(senior).getByRole("button", { name: "Override tier senior" })).toBeInTheDocument();
+      expect(within(senior).queryByRole("button", { name: /Reset|Clear/ })).toBeNull();
+
+      const mid = sec.querySelector('[data-tier="mid"]') as HTMLElement;
+      expect(mid).toHaveTextContent("built-in · overridden");
+      expect(mid).toHaveTextContent("Built-in default: claude-sonnet-5-5");
+      expect(within(mid).getByRole("button", { name: "Edit tier mid" })).toBeInTheDocument();
+      expect(within(mid).getByRole("button", { name: "Reset tier mid" })).toBeInTheDocument();
+
+      const deep = sec.querySelector('[data-tier="deep"]') as HTMLElement;
+      expect(deep).toHaveTextContent("custom");
+      expect(within(deep).getByText("tier deep: pool opus is down")).toHaveClass("wf-err");
+      expect(within(deep).getByRole("button", { name: "Clear tier deep" })).toBeInTheDocument();
+
+      const bad = sec.querySelector('[data-tier="bad tier"]') as HTMLElement;
+      expect(bad).toHaveTextContent("(fix its name in the file)");
+      expect(within(bad).queryByRole("button")).toBeNull();
+    });
+
+    it("overrides a built-in tier with a model and resets it", async () => {
+      const put = vi.fn(async () => tierView(TIERS, { modelsRev: 2 }));
+      const clear = vi.fn(async () => tierView(TIERS, { modelsRev: 3 }));
+      const { user } = await setup({ workflow: vi.fn(async () => tierView()), models: vi.fn(async () => MODELS), putWorkflowTier: put, clearWorkflowTier: clear });
+      const sec = section("Tiers");
+      await user.click(within(sec).getByRole("button", { name: "Override tier senior" }));
+      const ed = within(sec).getByRole("group", { name: "Override tier senior" });
+      await user.selectOptions(within(ed).getByRole("combobox", { name: "Instance" }), "codex-a");
+      await user.selectOptions(within(ed).getByRole("combobox", { name: "Effort" }), "low");
+      await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+      expect(put).toHaveBeenCalledWith("senior", { mode: "model", provider: "codex-a", model: "gpt-6.2-sol", effort: "low" }, 1, "s1");
+      expect(await within(sec).findByText("Saved tier senior.")).toBeInTheDocument();
+
+      await user.click(within(sec).getByRole("button", { name: "Reset tier mid" }));
+      expect(clear).toHaveBeenCalledWith("mid", 2, "s1");
+      expect(await within(sec).findByText("Reset tier mid to its built-in default.")).toBeInTheDocument();
+    });
+
+    it("adds a custom tier with a fallback list, validates its name, and surfaces per-row errors", async () => {
+      let calls = 0;
+      const put = vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) throw new ApiError("http", "tier audit 2: pool missing is not in inspan's config", 400);
+        return tierView(TIERS, { modelsRev: 2 });
+      });
+      const { user } = await setup({ workflow: vi.fn(async () => tierView()), models: vi.fn(async () => MODELS), putWorkflowTier: put });
+      const sec = section("Tiers");
+      await user.click(within(sec).getByRole("button", { name: "Add tier" }));
+      const ed = within(sec).getByRole("group", { name: "Add a custom tier" });
+      const nameBox = within(ed).getByRole("textbox", { name: "Tier name" });
+      await user.type(nameBox, "senior");
+      expect(nameBox).toHaveAttribute("aria-invalid", "true");
+      expect(within(ed).getByText("Tier senior already exists; edit it in the list.")).toBeInTheDocument();
+      await user.clear(nameBox);
+      await user.type(nameBox, "audit");
+      expect(nameBox).not.toHaveAttribute("aria-invalid");
+
+      await user.click(within(ed).getByRole("button", { name: "Fallback list" }));
+      await user.click(within(ed).getByRole("button", { name: "Add entry" }));
+      const entry2 = within(ed).getByRole("group", { name: "Entry 2" });
+      await user.click(within(entry2).getByRole("button", { name: "Pool" }));
+      await user.click(within(entry2).getByRole("button", { name: "Move entry 2 up" }));
+      await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+      expect(put).toHaveBeenCalledWith(
+        "audit",
+        [
+          { mode: "pool", pool: "opus" },
+          { mode: "model", provider: "codex-a", model: "gpt-6.2-sol" },
+        ],
+        1,
+        "s1",
+      );
+      expect(await within(ed).findByText("pool missing is not in inspan's config")).toHaveClass("wf-err");
+      await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+      expect(await within(sec).findByText("Saved tier audit.")).toBeInTheDocument();
+    });
+
+    it("reloads on 409 conflict and retries with the reloaded revision, and shows delete refusal", async () => {
+      let puts = 0;
+      const put = vi.fn(async () => {
+        puts += 1;
+        if (puts === 1) throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+        return tierView(TIERS, { modelsRev: 4 });
+      });
+      const clear = vi.fn(async () => {
+        throw new ApiError("http", 'tier "deep" is still used by acme/widgets role design; change or clear that role binding first', 400);
+      });
+      let reads = 0;
+      const read = vi.fn(async () => tierView(TIERS, { modelsRev: (reads += 1) > 1 ? 3 : 1 }));
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putWorkflowTier: put, clearWorkflowTier: clear });
+      const sec = section("Tiers");
+      await user.click(within(sec).getByRole("button", { name: "Edit tier mid" }));
+      const ed = within(sec).getByRole("group", { name: "Override tier mid" });
+      await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+      expect(await within(ed).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
+      await user.click(within(ed).getByRole("button", { name: "Save tier" }));
+      expect(put).toHaveBeenLastCalledWith("mid", { mode: "pool", pool: "opus" }, 3, "s1");
+
+      await user.click(within(sec).getByRole("button", { name: "Clear tier deep" }));
+      expect(await within(sec).findByText(/still used by acme\/widgets role design/)).toHaveAttribute("data-tone", "bad");
+    });
+  });
+
+  describe("roles section", () => {
+    const MODELS = {
+      instanceLabels: {},
+      providers: [
+        { id: "codex-a", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"], defaultEffort: "high" }] },
+        { id: "claude-a", driver: "claudeAgent", models: [{ id: "claude-opus-5-5", efforts: ["high"], defaultEffort: "high" }] },
+      ],
+      pools: [{ name: "opus", driver: "claudeAgent", model: "claude-opus-5-5", effort: "high", strategy: "round-robin", members: [{ instanceId: "claude-a" }] }],
+    };
+
+    const TIERS: JsonValue[] = [
+      {
+        name: "senior",
+        builtin: true,
+        set: false,
+        editable: true,
+        value: null,
+        default: { model: "claude-opus-5-5", effort: "high" },
+        defaultLine: "claude-opus-5-5 effort high",
+        source: "built-in tier",
+        target: "claude-opus-5-5 effort high",
+        line: "claude-opus-5-5 effort high",
+        problems: [],
+      },
+      {
+        name: "deep",
+        builtin: false,
+        set: true,
+        editable: true,
+        value: { pool: "opus" },
+        default: null,
+        defaultLine: null,
+        source: "user tier",
+        target: "pool opus",
+        line: "pool opus",
+        problems: [],
+      },
+    ];
+
+    const ROLES: JsonValue[] = [
+      {
+        projectId: "p-widgets",
+        title: "Widgets",
+        repo: "acme/widgets",
+        key: "acme/widgets",
+        editable: true,
+        catalog: ".inspan.json",
+        roles: [
+          {
+            role: "design",
+            description: "System architect",
+            side: "worker",
+            needs: ["long-context", "reasoning"],
+            tier: "senior",
+            seats: 2,
+            minFamilies: 2,
+            binding: null,
+            source: "default",
+            via: "models.worker",
+            target: "claude-opus-5-5 effort high",
+            line: "role design: worker side, tier senior; models.worker: claude-opus-5-5 effort high [default]",
+            info: ["role design: the built-in default for tier senior cannot run, so it resolves through models.worker"],
+            problems: ["role design: needs 2 families"],
+            warnings: ["role design: single family only"],
+          },
+          {
+            role: "security",
+            description: "Security reviewer",
+            side: "reviewer",
+            needs: [],
+            tier: null,
+            seats: 1,
+            minFamilies: 1,
+            binding: { pool: "opus" },
+            source: "role binding",
+            via: "roles.security",
+            target: "pool opus",
+            line: "role security: reviewer side; roles.security: pool opus [role binding]",
+            info: [],
+            problems: [],
+            warnings: [],
+          },
+        ],
+        unusedBindings: [
+          {
+            role: "legacy",
+            binding: { tier: "senior" },
+            editable: true,
+            unused: true,
+            warning: 'workflow.json.repos["acme/widgets"].roles.legacy: .inspan.json declares no role \'legacy\', so this binding is unused',
+            problems: [],
+          },
+          {
+            role: "bad role",
+            binding: { tier: "ghost" },
+            editable: false,
+            unused: true,
+            warning: null,
+            problems: ['workflow.json.repos["acme/widgets"].roles["bad role"]: invalid role name'],
+          },
+        ],
+        problems: [],
+      },
+      {
+        projectId: "p-bad",
+        title: "Broken",
+        repo: null,
+        key: null,
+        editable: false,
+        catalog: ".inspan.json",
+        roles: [],
+        unusedBindings: [],
+        problems: [".inspan.json: expected value at line 1"],
+      },
+      {
+        projectId: null,
+        title: null,
+        repo: "Acme/Widgets",
+        key: "Acme/Widgets",
+        editable: true,
+        catalog: null,
+        roles: [],
+        unusedBindings: [
+          {
+            role: "design",
+            binding: { provider: "codex-a", model: "gpt-6.2-sol" },
+            editable: true,
+            unused: false,
+            warning: null,
+            problems: [],
+          },
+        ],
+        problems: [],
+      },
+    ];
+
+    const roleView = (roles: JsonValue[] = ROLES, over: Json = {}) => view({ tiers: TIERS, tiersProblems: [], roles, ...over });
+
+    it("displays declared roles with metadata, fallback info, doctor problems, catalog problems and unused bindings", async () => {
+      await setup({ workflow: vi.fn(async () => roleView()), models: vi.fn(async () => MODELS) });
+      const sec = section("Roles");
+      const widgets = within(sec).getByRole("group", { name: /Widgets acme\/widgets/ });
+      const design = widgets.querySelector('[data-role="design"]') as HTMLElement;
+      expect(design).toHaveTextContent("System architect");
+      expect(design).toHaveTextContent("worker side");
+      expect(design).toHaveTextContent("tier senior");
+      expect(design).toHaveTextContent("Needs: long-context, reasoning");
+      expect(design).toHaveTextContent("2 seats · 2 families");
+      expect(design).toHaveTextContent("Fallback to models.worker");
+      expect(design).toHaveTextContent("default · via models.worker");
+      expect(design).toHaveTextContent("the built-in default for tier senior cannot run");
+      expect(within(design).getByText("role design: needs 2 families")).toHaveClass("wf-err");
+      expect(within(design).getByText("role design: single family only")).toHaveClass("wf-warn");
+      expect(within(design).getByRole("button", { name: "Bind role design for acme/widgets" })).toBeInTheDocument();
+      expect(within(design).queryByRole("button", { name: /Clear role design/ })).toBeNull();
+
+      const security = widgets.querySelector('[data-role="security"]') as HTMLElement;
+      expect(security).toHaveTextContent("pool opus");
+      expect(security).toHaveTextContent("role binding · via roles.security");
+      expect(within(security).getByRole("button", { name: "Edit role security for acme/widgets" })).toBeInTheDocument();
+      expect(within(security).getByRole("button", { name: "Clear role security for acme/widgets" })).toBeInTheDocument();
+
+      const legacy = widgets.querySelector('[data-unused-role="legacy"]') as HTMLElement;
+      expect(legacy).toHaveTextContent("unused binding");
+      expect(legacy).toHaveTextContent("declares no role 'legacy'");
+      expect(within(legacy).getByRole("button", { name: "Clear binding legacy for acme/widgets" })).toBeInTheDocument();
+
+      const badRole = widgets.querySelector('[data-unused-role="bad role"]') as HTMLElement;
+      expect(badRole).toHaveTextContent("(fix its name in the file)");
+      expect(within(badRole).queryByRole("button")).toBeNull();
+
+      const broken = within(sec).getByRole("group", { name: "Broken" });
+      expect(within(broken).getByText(".inspan.json: expected value at line 1")).toHaveClass("wf-err");
+      expect(broken).toHaveTextContent("No git origin remote");
+
+      const dup = within(sec).getByRole("group", { name: "Acme/Widgets" });
+      expect(dup).toHaveTextContent("saved only");
+      expect(within(dup).getByRole("button", { name: "Clear binding design for Acme/Widgets" })).toBeInTheDocument();
+    });
+
+    it("binds a role to a tier, edits via fallback list, and clears bindings", async () => {
+      const put = vi.fn(async () => roleView(ROLES, { modelsRev: 2 }));
+      const clear = vi.fn(async () => roleView(ROLES, { modelsRev: 3 }));
+      const { user } = await setup({ workflow: vi.fn(async () => roleView()), models: vi.fn(async () => MODELS), putRepoRole: put, clearRepoRole: clear });
+      const sec = section("Roles");
+
+      // Bind unbound role to custom tier "deep"
+      await user.click(within(sec).getByRole("button", { name: "Bind role design for acme/widgets" }));
+      const ed = within(sec).getByRole("group", { name: "Edit role design for acme/widgets" });
+      await user.click(within(ed).getByRole("button", { name: "Tier" }));
+      await user.selectOptions(within(ed).getByRole("combobox", { name: "Tier" }), "deep");
+      expect(ed).toHaveTextContent("Resolves to pool opus (user tier).");
+      await user.click(within(ed).getByRole("button", { name: "Save role binding" }));
+      expect(put).toHaveBeenCalledWith("acme/widgets", "design", { tier: "deep" }, 1, "s1");
+      expect(await within(sec).findByText("Saved role design for acme/widgets.")).toBeInTheDocument();
+
+      // Edit bound pool role into a 2-entry fallback list
+      await user.click(within(sec).getByRole("button", { name: "Edit role security for acme/widgets" }));
+      const secEd = within(sec).getByRole("group", { name: "Edit role security for acme/widgets" });
+      await user.click(within(secEd).getByRole("button", { name: "Fallback list" }));
+      await user.click(within(secEd).getByRole("button", { name: "Add entry" }));
+      await user.click(within(secEd).getByRole("button", { name: "Save role binding" }));
+      expect(put).toHaveBeenLastCalledWith(
+        "acme/widgets",
+        "security",
+        [
+          { mode: "pool", pool: "opus" },
+          { mode: "model", provider: "codex-a", model: "gpt-6.2-sol" },
+        ],
+        2,
+        "s1",
+      );
+
+      // Clear unused binding on duplicate saved-only repo
+      await user.click(within(sec).getByRole("button", { name: "Clear binding design for Acme/Widgets" }));
+      expect(clear).toHaveBeenCalledWith("Acme/Widgets", "design", 2, "s1");
+      expect(await within(sec).findByText("Cleared role design for Acme/Widgets.")).toBeInTheDocument();
+    });
+
+    it("reloads on 409 conflict and retries with the reloaded revision", async () => {
+      let puts = 0;
+      const put = vi.fn(async () => {
+        puts += 1;
+        if (puts === 1) throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+        return roleView(ROLES, { modelsRev: 4 });
+      });
+      let reads = 0;
+      const read = vi.fn(async () => roleView(ROLES, { modelsRev: (reads += 1) > 1 ? 3 : 1 }));
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: put });
+      const sec = section("Roles");
+      await user.click(within(sec).getByRole("button", { name: "Edit role security for acme/widgets" }));
+      const ed = within(sec).getByRole("group", { name: "Edit role security for acme/widgets" });
+      await user.click(within(ed).getByRole("button", { name: "Save role binding" }));
+      expect(await within(ed).findByText(/changed since Settings loaded it/)).toHaveAttribute("data-tone", "bad");
+      await user.click(within(ed).getByRole("button", { name: "Save role binding" }));
+      expect(put).toHaveBeenLastCalledWith("acme/widgets", "security", { mode: "pool", pool: "opus" }, 3, "s1");
+    });
+  });
 });

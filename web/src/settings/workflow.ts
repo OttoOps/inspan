@@ -1,6 +1,6 @@
 import { WORKFLOW_SLOTS, type WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, type Choice, type ModelsData, type PickerForm, type ProviderModel } from "./models";
+import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, settle, type Choice, type ModelsData, type PickerForm, type ProviderModel } from "./models";
 import { secretText } from "./stashKey";
 
 export const WF_SLOTS = WORKFLOW_SLOTS;
@@ -64,11 +64,76 @@ export interface WfRepoChoice {
   kind: "project" | "ticket";
 }
 
+export interface WfTier {
+  name: string;
+  builtin: boolean;
+  set: boolean;
+  editable: boolean;
+  value: JsonValue;
+  defaultValue: JsonValue;
+  defaultLine: string;
+  source: string;
+  target: string;
+  line: string;
+  problems: string[];
+}
+
+export interface WfRole {
+  role: string;
+  description: string;
+  side: string;
+  needs: string[];
+  tier: string;
+  seats: number;
+  minFamilies: number;
+  binding: JsonValue;
+  source: string;
+  via: string;
+  target: string;
+  line: string;
+  info: string[];
+  problems: string[];
+  warnings: string[];
+}
+
+export interface WfUnusedRoleBinding {
+  role: string;
+  binding: JsonValue;
+  editable: boolean;
+  unused: boolean;
+  warning: string;
+  problems: string[];
+}
+
+export interface WfRepoRoles {
+  projectId: string | null;
+  title: string;
+  repo: string | null;
+  key: string | null;
+  editable: boolean;
+  catalog: string;
+  roles: WfRole[];
+  unusedBindings: WfUnusedRoleBinding[];
+  problems: string[];
+}
+
+export type BindingMode = "model" | "pool" | "tier" | "list";
+
+export interface BindingDraft {
+  mode: BindingMode;
+  single: PickerForm;
+  tier: string;
+  list: PickerForm[];
+}
+
 export interface WfData {
   configPath: string;
   configError: string;
   configProblems: string[];
   slots: Partial<Record<WorkflowSlot, WfEntry>>;
+  tiers: WfTier[];
+  tiersProblems: string[];
+  roles: WfRepoRoles[];
   skills: string[];
   repoOverrides: WfOverride[];
   shadowedOverrides: WfOverride[];
@@ -178,6 +243,75 @@ function repoChoiceOf(v: JsonValue): WfRepoChoice | null {
   return { key: v.key, title: text(v.title), kind: v.kind === "project" ? "project" : "ticket" };
 }
 
+function stringList(v: JsonValue | undefined): string[] {
+  return Array.isArray(v) ? v.map(text).filter(Boolean) : [];
+}
+
+function tierOf(v: JsonValue): WfTier | null {
+  if (!isObject(v) || typeof v.name !== "string" || !v.name) return null;
+  return {
+    name: v.name,
+    builtin: v.builtin === true,
+    set: v.set === true,
+    editable: v.editable !== false,
+    value: v.value ?? null,
+    defaultValue: v.default ?? null,
+    defaultLine: text(v.defaultLine),
+    source: text(v.source),
+    target: text(v.target),
+    line: text(v.line),
+    problems: stringList(v.problems),
+  };
+}
+
+function roleOf(v: JsonValue): WfRole | null {
+  if (!isObject(v) || typeof v.role !== "string" || !v.role) return null;
+  return {
+    role: v.role,
+    description: text(v.description),
+    side: text(v.side),
+    needs: stringList(v.needs),
+    tier: text(v.tier),
+    seats: typeof v.seats === "number" ? v.seats : 1,
+    minFamilies: typeof v.minFamilies === "number" ? v.minFamilies : 1,
+    binding: v.binding ?? null,
+    source: text(v.source),
+    via: text(v.via),
+    target: text(v.target),
+    line: text(v.line),
+    info: stringList(v.info),
+    problems: stringList(v.problems),
+    warnings: stringList(v.warnings),
+  };
+}
+
+function unusedBindingOf(v: JsonValue): WfUnusedRoleBinding | null {
+  if (!isObject(v) || typeof v.role !== "string" || !v.role) return null;
+  return {
+    role: v.role,
+    binding: v.binding ?? null,
+    editable: v.editable !== false,
+    unused: v.unused === true,
+    warning: text(v.warning),
+    problems: stringList(v.problems),
+  };
+}
+
+function repoRolesOf(v: JsonValue): WfRepoRoles | null {
+  if (!isObject(v)) return null;
+  return {
+    projectId: typeof v.projectId === "string" ? v.projectId : null,
+    title: text(v.title),
+    repo: typeof v.repo === "string" ? v.repo : null,
+    key: typeof v.key === "string" ? v.key : null,
+    editable: v.editable === true,
+    catalog: text(v.catalog),
+    roles: (Array.isArray(v.roles) ? v.roles : []).flatMap((r) => roleOf(r) ?? []),
+    unusedBindings: (Array.isArray(v.unusedBindings) ? v.unusedBindings : []).flatMap((u) => unusedBindingOf(u) ?? []),
+    problems: stringList(v.problems),
+  };
+}
+
 export function asWorkflow(v: JsonValue | undefined): WfData | null {
   if (!isObject(v)) return null;
   const slots: WfData["slots"] = {};
@@ -192,6 +326,9 @@ export function asWorkflow(v: JsonValue | undefined): WfData | null {
     configError: text(v.configError),
     configProblems: list(v.configProblems).map(text).filter(Boolean),
     slots,
+    tiers: list(v.tiers).flatMap((t) => tierOf(t) ?? []),
+    tiersProblems: stringList(v.tiersProblems),
+    roles: list(v.roles).flatMap((r) => repoRolesOf(r) ?? []),
     skills: list(v.skills).map((s) => (isObject(s) ? text(s.name) : "")).filter(Boolean),
     repoOverrides: list(v.repoOverrides).flatMap((o) => overrideOf(o) ?? []),
     shadowedOverrides: list(v.shadowedOverrides).flatMap((o) => overrideOf(o) ?? []),
@@ -271,14 +408,15 @@ export function fitArgs(d: ReviewArgsDraft, skill: string): ReviewArgsDraft {
   return { ...d, skill };
 }
 
+function modelRow(x: JsonValue): PickerForm {
+  if (!isObject(x)) return { ...BLANK_FORM };
+  if ("pool" in x) return { ...BLANK_FORM, mode: "pool", pool: text(x.pool) };
+  return { ...BLANK_FORM, provider: text(x.provider), model: text(x.model), effort: text(x.effort) };
+}
+
 function reviewerRows(v: JsonValue | undefined): PickerForm[] {
-  const row = (x: JsonValue): PickerForm => {
-    if (!isObject(x)) return { ...BLANK_FORM };
-    if ("pool" in x) return { ...BLANK_FORM, mode: "pool", pool: text(x.pool) };
-    return { ...BLANK_FORM, provider: text(x.provider), model: text(x.model), effort: text(x.effort) };
-  };
-  if (Array.isArray(v)) return v.map(row);
-  return isObject(v) ? [row(v)] : [];
+  if (Array.isArray(v)) return v.map(modelRow);
+  return isObject(v) ? [modelRow(v)] : [];
 }
 
 function anyModels(d: ModelsData | null): ProviderModel[] {
@@ -341,17 +479,19 @@ export function jsonProblem(source: string): string {
   return "";
 }
 
+function modelEntryPayload(r: PickerForm): JsonObject {
+  if (r.mode === "pool") return { mode: "pool", pool: r.pool };
+  const body: JsonObject = r.provider ? { mode: "model", provider: r.provider, model: r.model } : { mode: "model", model: r.model };
+  if (r.effort) body.effort = r.effort;
+  return body;
+}
+
 export function payload(slot: WorkflowSlot, draft: SlotDrafts): JsonValue {
   switch (slot) {
     case "review":
       return draft.review === WF_NONE ? null : (draft.review ?? "");
     case "reviewer":
-      return (draft.reviewer ?? []).map((r): JsonObject => {
-        if (r.mode === "pool") return { mode: "pool", pool: r.pool };
-        const body: JsonObject = r.provider ? { mode: "model", provider: r.provider, model: r.model } : { mode: "model", model: r.model };
-        if (r.effort) body.effort = r.effort;
-        return body;
-      });
+      return (draft.reviewer ?? []).map(modelEntryPayload);
     case "reviewArgs": {
       const a = draft.reviewArgs;
       if (!a) return null;
@@ -420,6 +560,9 @@ export function sourceLabel(src: string): string {
   if (src === USER_REPO_SOURCE) return "your repo override";
   if (src === "board") return "board setting";
   if (src === "default") return "default";
+  if (src === "built-in tier") return "built-in default";
+  if (src === "user tier") return "user tier";
+  if (src === "role binding") return "role binding";
   return src;
 }
 
@@ -574,6 +717,9 @@ export function overrideDraft<S extends WorkflowSlot>(slot: S, value: JsonValue 
     configError: "",
     configProblems: [],
     slots: { [slot]: entry(value), reviewArgs: entry(slot === "reviewArgs" ? value : undefined, reviewSkill) },
+    tiers: [],
+    tiersProblems: [],
+    roles: [],
     skills: [],
     repoOverrides: [],
     shadowedOverrides: [],
@@ -631,7 +777,8 @@ export interface WfStash {
 const texts = (v: unknown): string[] =>
   typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(texts) : v && typeof v === "object" ? Object.values(v).flatMap(texts) : [];
 
-export const draftHoldsSecret = (d: SlotDrafts): boolean => texts(d).some(secretText);
+export const valueHoldsSecret = (v: unknown): boolean => texts(v).some(secretText);
+export const draftHoldsSecret = (d: SlotDrafts): boolean => valueHoldsSecret(d);
 
 export function wfStash(s: WfState): WfStash | null {
   let draft: SlotDrafts = {};
@@ -706,4 +853,131 @@ export function move<T>(list: T[], from: number, to: number): T[] {
   const [item] = next.splice(from, 1);
   if (item !== undefined) next.splice(to, 0, item);
   return next;
+}
+
+export const ROLE_WORD_CAP = 64;
+const BUILTIN_TIER_NAMES = ["senior", "mid", "fast"] as const;
+
+export function tierNameProblem(name: string, existing: readonly WfTier[] = []): string {
+  const t = name.trim();
+  if (!t) return "Give the tier a name.";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(t)) return "Use letters, digits, -, _ or ., starting with a letter or digit.";
+  if (t.length > ROLE_WORD_CAP) return `A tier name has at most ${ROLE_WORD_CAP} characters.`;
+  const dup = existing.find((x) => sameKey(x.name, t));
+  if (dup) return `Tier ${dup.name} already exists; edit it in the list.`;
+  return "";
+}
+
+export function bindingSummary(v: JsonValue | undefined): string {
+  if (v === undefined || v === null) return "";
+  if (Array.isArray(v)) return v.map(modelLabel).join(", ");
+  if (isObject(v) && typeof v.tier === "string") return `tier ${v.tier}`;
+  return modelLabel(v);
+}
+
+export function roleFallbackLabel(r: WfRole): string {
+  if (r.via.startsWith("models.")) return `Fallback to ${r.via}`;
+  if (r.binding === null && r.source === "built-in tier") return "Built-in default";
+  return "";
+}
+
+export function tierChoice(tiers: readonly WfTier[], current: string): Choice {
+  const editable = tiers.filter((t) => t.editable);
+  const opts = editable.length
+    ? editable.map((t) => ({ value: t.name, label: t.target ? `${t.name} (${t.target})` : t.name }))
+    : BUILTIN_TIER_NAMES.map((name) => ({ value: name, label: name }));
+  if (current && !opts.some((o) => o.value === current)) opts.push({ value: current, label: `${current} (not defined)` });
+  return { options: opts, disabled: false };
+}
+
+function defaultSeedTier(tiers: readonly WfTier[] | undefined, want?: string): string {
+  const editable = (tiers ?? []).filter((t) => t.editable);
+  if (want) {
+    const match = editable.find((t) => sameKey(t.name, want));
+    if (match) return match.name;
+    if ((BUILTIN_TIER_NAMES as readonly string[]).includes(want)) return want;
+  }
+  return editable[0]?.name ?? BUILTIN_TIER_NAMES[0];
+}
+
+function seededSingle(models: ModelsData | null, fallbackValue?: JsonValue): PickerForm {
+  if (fallbackValue && isObject(fallbackValue) && ("model" in fallbackValue || "provider" in fallbackValue || "effort" in fallbackValue)) {
+    const row = modelRow(fallbackValue);
+    if (!models) return row;
+    const offered = reviewerModelChoice(models, row.provider).options.some((o) => o.value === row.model);
+    if (offered) return row;
+  }
+  return models ? settle(models, BLANK_FORM) : { ...BLANK_FORM };
+}
+
+export function bindingDraftFrom(
+  value: JsonValue | undefined,
+  models: ModelsData | null,
+  opts: { allowTier: boolean; fallbackValue?: JsonValue; defaultTier?: string; tiers?: readonly WfTier[] },
+): BindingDraft {
+  const seedTier = defaultSeedTier(opts.tiers, opts.defaultTier);
+  const baseSingle = seededSingle(models, opts.fallbackValue);
+  if (Array.isArray(value)) {
+    const list = value.map(modelRow);
+    return { mode: "list", single: list[0] ?? baseSingle, tier: seedTier, list };
+  }
+  if (isObject(value)) {
+    if (opts.allowTier && typeof value.tier === "string") {
+      const rawT = value.tier.trim();
+      const canonical = (opts.tiers ?? []).find((t) => t.editable && sameKey(t.name, rawT))?.name ?? rawT;
+      return { mode: "tier", single: baseSingle, tier: canonical, list: [] };
+    }
+    if ("pool" in value) {
+      return { mode: "pool", single: modelRow(value), tier: seedTier, list: [] };
+    }
+    if ("model" in value || "provider" in value || "effort" in value) {
+      return { mode: "model", single: modelRow(value), tier: seedTier, list: [] };
+    }
+  }
+  return { mode: "model", single: baseSingle, tier: seedTier, list: [] };
+}
+
+export function switchBindingMode(d: BindingDraft, mode: BindingMode, models: ModelsData | null, tiers: readonly WfTier[] = []): BindingDraft {
+  if (mode === d.mode) return d;
+  if (mode === "list") {
+    if (d.list.length) return { ...d, mode: "list" };
+    const first = d.mode === "model" || d.mode === "pool" ? { ...d.single, mode: d.mode } : models ? settle(models, BLANK_FORM) : { ...BLANK_FORM };
+    return { ...d, mode: "list", list: [first] };
+  }
+  if (mode === "tier") {
+    return { ...d, mode: "tier", tier: d.tier || defaultSeedTier(tiers) };
+  }
+  const base: PickerForm = d.mode === "list" && d.list[0] ? { ...d.list[0], mode } : { ...d.single, mode };
+  const single = models ? (mode === "model" && !base.model && !base.provider ? settle(models, BLANK_FORM) : settleReviewer(models, base)) : base;
+  return { ...d, mode, single };
+}
+
+export function bindingPayload(d: BindingDraft): JsonValue {
+  if (d.mode === "tier") return { tier: d.tier.trim() };
+  if (d.mode === "list") return d.list.map(modelEntryPayload);
+  return modelEntryPayload({ ...d.single, mode: d.mode });
+}
+
+export function bindingProblem(d: BindingDraft): string {
+  if (d.mode === "tier") return d.tier.trim() ? "" : "Choose a tier.";
+  if (d.mode === "model") return d.single.model ? "" : "Choose a model.";
+  if (d.mode === "pool") return d.single.pool ? "" : "Choose a pool.";
+  if (!d.list.length) return "Add at least one model or pool.";
+  const i = d.list.findIndex((r) => (r.mode === "pool" ? !r.pool : !r.model));
+  return i < 0 ? "" : `Give entry ${i + 1} a ${d.list[i]?.mode === "pool" ? "pool" : "model"}.`;
+}
+
+export function bindingRowErrors(prefix: string, message: string): RowErrors {
+  const out: RowErrors = {};
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = new RegExp(`^${escaped} (\\d+): (.*)$`, "s").exec(message);
+  if (m) out[Number(m[1]) - 1] = m[2] ?? "";
+  return out;
+}
+
+export function roleTargetExists(data: WfData | null, repo: string, role: string): boolean {
+  if (!data) return false;
+  const g = data.roles.find((r) => r.key === repo);
+  if (!g) return false;
+  return g.roles.some((r) => r.role === role) || g.unusedBindings.some((u) => u.role === role);
 }

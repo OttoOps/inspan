@@ -82,6 +82,8 @@ export function SettingsDialog() {
     if (settings.access !== "models") return;
     stashPut("conf", null);
     stashPut("workflow", null);
+    stashPut("workflow-tiers", null);
+    stashPut("workflow-roles", null);
   }, [settings.access]);
   m.models = models.data as SettingsModels | null;
   m.modelsError = models.error ? "Could not refresh models: " + models.error.message : "";

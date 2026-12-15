@@ -286,6 +286,10 @@ export interface SettingsApi {
   startUpdate(): Promise<UpdateStarted>;
   putRepoOverride(slot: WorkflowSlot, repo: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
   clearRepoOverride(slot: WorkflowSlot, repo: string, rev: number, session: string | null): Promise<JsonValue>;
+  putWorkflowTier(tier: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
+  clearWorkflowTier(tier: string, rev: number, session: string | null): Promise<JsonValue>;
+  putRepoRole(repo: string, role: string, value: JsonValue, rev: number, session: string | null): Promise<JsonValue>;
+  clearRepoRole(repo: string, role: string, rev: number, session: string | null): Promise<JsonValue>;
 }
 
 export interface VoiceApi {
@@ -1097,6 +1101,10 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
       startUpdate: () => owner(() => options.api.startUpdate()),
       putRepoOverride: (slot, repo, value, rev, session) => owner(() => options.api.putRepoOverride(slot, repo, value, rev, session)),
       clearRepoOverride: (slot, repo, rev, session) => owner(() => options.api.clearRepoOverride(slot, repo, rev, session)),
+      putWorkflowTier: (tier, value, rev, session) => owner(() => options.api.putWorkflowTier(tier, value, rev, session)),
+      clearWorkflowTier: (tier, rev, session) => owner(() => options.api.clearWorkflowTier(tier, rev, session)),
+      putRepoRole: (repo, role, value, rev, session) => owner(() => options.api.putRepoRole(repo, role, value, rev, session)),
+      clearRepoRole: (repo, role, rev, session) => owner(() => options.api.clearRepoRole(repo, role, rev, session)),
     },
     layoutClient: options.layouts,
   };

@@ -13,7 +13,24 @@ export function composerFakes(): Pick<BoardApi, "launch" | "launchStatus" | "ask
   };
 }
 
-export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "settings" | "saveSettings" | "settingsPools" | "workflow" | "putWorkflowSlot" | "clearWorkflowSlot" | "putRepoOverride" | "clearRepoOverride" | "startUpdate"> {
+export function settingsFakes(): Pick<
+  BoardApi,
+  | "putModel"
+  | "clearModel"
+  | "settings"
+  | "saveSettings"
+  | "settingsPools"
+  | "workflow"
+  | "putWorkflowSlot"
+  | "clearWorkflowSlot"
+  | "putRepoOverride"
+  | "clearRepoOverride"
+  | "putWorkflowTier"
+  | "clearWorkflowTier"
+  | "putRepoRole"
+  | "clearRepoRole"
+  | "startUpdate"
+> {
   return {
     putModel: vi.fn(async () => ({})),
     clearModel: vi.fn(async () => ({})),
@@ -26,5 +43,9 @@ export function settingsFakes(): Pick<BoardApi, "putModel" | "clearModel" | "set
     startUpdate: vi.fn(() => new Promise<never>(() => {})),
     putRepoOverride: vi.fn(async () => ({})),
     clearRepoOverride: vi.fn(async () => ({})),
+    putWorkflowTier: vi.fn(async () => ({})),
+    clearWorkflowTier: vi.fn(async () => ({})),
+    putRepoRole: vi.fn(async () => ({})),
+    clearRepoRole: vi.fn(async () => ({})),
   };
 }
