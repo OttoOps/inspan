@@ -817,6 +817,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         closed: false,
         closed_at: None,
         closed_how: None,
+        closed_repo: None,
         unread: Vec::new(),
         bad_run: None,
         failed_runs: 0,

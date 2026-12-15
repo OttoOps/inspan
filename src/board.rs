@@ -2531,6 +2531,26 @@ impl Wf {
         }
     }
 
+    pub(crate) fn known_project_github_repo(&self, pid: &str) -> Option<String> {
+        let repo = self.known_project(pid).and_then(|k| k["repo"].as_str().map(String::from))?;
+        parse_github_issue_only(&format!("{repo}#1")).map(|p| p.scope)
+    }
+
+    pub(crate) async fn project_github_repo_by_id(&self, pid: &str) -> Option<String> {
+        let cached = self.known_project_github_repo(pid);
+        if let Ok(projects) = self.project_list().await
+            && let Some(p) = projects.into_iter().find(|p| p.id == pid)
+        {
+            let raw = to_json(&p);
+            return match self.project_github_repo(&raw).await {
+                DiscoveredProject::Repo(r) => cached.or(Some(r)),
+                DiscoveredProject::None => None,
+                DiscoveredProject::Unavailable => cached,
+            };
+        }
+        cached
+    }
+
     pub(crate) fn record_github_repo_alias(&self, requested: &str, canonical: &str) {
         let mut revisions = self.repo_revisions.lock().unwrap_or_else(|e| e.into_inner());
         self.write_github_repo_alias(&mut revisions, requested, canonical);
@@ -7091,14 +7111,15 @@ impl Wf {
     }
 
     pub async fn close_ticket(&self, thread: &str, notify: bool) -> Result<Value> {
-        let label = {
+        let ln_before = {
             let _g = self.lock.lock().await;
             let ln = self.board_ticket(thread)?;
             if ln.closed {
                 bail!("{} is already done; only open tickets can be closed", ln.label);
             }
-            ln.label
+            ln
         };
+        let label = ln_before.label.clone();
         let refreshed = match self.read_thread(thread).await {
             Ok(th) => chip(Some(&th)),
             Err(e) if e.is_not_found() => "gone",
@@ -7110,6 +7131,8 @@ impl Wf {
                 .into());
             }
         };
+        let closing_repo =
+            if ln_before.identity.issue.is_none() { self.closing_repo_for_link(&ln_before).await } else { None };
         let label = {
             let _g = self.lock.lock().await;
             let mut ln = self.board_ticket(thread)?;
@@ -7132,6 +7155,9 @@ impl Wf {
             ln.closed = true;
             ln.closed_at = Some(now);
             ln.closed_how = Some("closed-by-board".into());
+            if ln.identity.issue.is_none() && ln.closed_repo.is_none() {
+                ln.closed_repo = closing_repo;
+            }
             ln.gate = None;
             ln.gate_since = None;
             ln.gate_pr = None;

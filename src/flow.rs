@@ -859,6 +859,117 @@ fn skip_key(repo: &str, number: u64) -> String {
     format!("{SKIPPED}{}#{number}", repo.to_ascii_lowercase())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EndedTicket {
+    repo: String,
+    number: u64,
+    node: Option<String>,
+}
+
+pub(crate) fn short_label_issue(label: &str) -> Option<(&str, u64)> {
+    let (name, n) = label.trim().rsplit_once('#')?;
+    if name.contains('/') || !crate::board::gh_name(name) {
+        return None;
+    }
+    let number: u64 = n.parse().ok().filter(|n| *n > 0)?;
+    Some((name, number))
+}
+
+pub(crate) fn matching_github_repo(raw: &str, short: &str) -> Option<String> {
+    let parsed = crate::board::parse_github_issue_only(&format!("{}#1", raw.trim()))?;
+    let (owner, repo, _) = parsed.github_parts()?;
+    repo.eq_ignore_ascii_case(short).then(|| format!("{owner}/{repo}"))
+}
+
+pub(crate) fn worker_closed_issue(
+    l: &crate::store::Link,
+    workers: &[&crate::store::Link],
+    aliases: &HashMap<String, String>,
+) -> Option<(String, u64, Option<String>)> {
+    let short_num = short_label_issue(&l.label);
+    let mut found: Option<(String, u64, Option<String>)> = None;
+    for w in workers.iter().filter(|w| w.parent == l.child && w.role == "worker" && w.opened >= l.opened) {
+        let (raw, from_parent) = match (&w.identity.parent_issue, &w.identity.issue) {
+            (Some(p), _) => (p.as_str(), true),
+            (None, Some(i)) => (i.as_str(), false),
+            (None, None) => continue,
+        };
+        let Some(parsed) = crate::board::parse_github_issue_only(raw) else { continue };
+        let Some((owner, repo, number)) = parsed.github_parts() else { continue };
+        let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
+        if let Some((want_short, want_num)) = short_num {
+            let short_ok = repo.eq_ignore_ascii_case(want_short)
+                || canon.rsplit_once('/').is_some_and(|(_, s)| s.eq_ignore_ascii_case(want_short));
+            if number != want_num || !short_ok {
+                continue;
+            }
+        }
+        let node = (!from_parent).then(|| w.identity.issue_node.clone()).flatten();
+        match &mut found {
+            None => found = Some((canon, number, node)),
+            Some((r, n, existing_node)) if r.eq_ignore_ascii_case(&canon) && *n == number => {
+                if existing_node.is_none() {
+                    *existing_node = node;
+                } else if node.is_some() && *existing_node != node {
+                    *existing_node = None;
+                }
+            }
+            Some(_) => return None,
+        }
+    }
+    found
+}
+
+pub(crate) fn worker_closed_pr_repo(
+    l: &crate::store::Link,
+    workers: &[&crate::store::Link],
+    short: &str,
+    aliases: &HashMap<String, String>,
+) -> Option<String> {
+    let mut found: Option<String> = None;
+    for w in workers.iter().filter(|w| w.parent == l.child && w.role == "worker" && w.opened >= l.opened) {
+        let Some(pr) = w.pr.as_ref() else { continue };
+        let Some(repo) = matching_github_repo(&pr.repo, short) else { continue };
+        let canon = canonicalize_repo(aliases, &repo);
+        match &found {
+            None => found = Some(canon),
+            Some(existing) if existing.eq_ignore_ascii_case(&canon) => {}
+            Some(_) => return None,
+        }
+    }
+    found
+}
+
+fn closed_ticket_placement(
+    l: &crate::store::Link,
+    workers: &[&crate::store::Link],
+    aliases: &HashMap<String, String>,
+) -> Option<EndedTicket> {
+    if let Some(issue) = l.identity.issue.as_deref() {
+        let parsed = crate::board::parse_github_issue_only(issue)?;
+        let (owner, repo, number) = parsed.github_parts()?;
+        let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
+        return Some(EndedTicket { repo: canon, number, node: l.identity.issue_node.clone() });
+    }
+    if let Some(parsed) = crate::board::parse_github_issue_only(&l.label) {
+        let (owner, repo, number) = parsed.github_parts()?;
+        let canon = canonicalize_repo(aliases, &format!("{owner}/{repo}"));
+        return Some(EndedTicket { repo: canon, number, node: None });
+    }
+    if let Some((repo, number, node)) = worker_closed_issue(l, workers, aliases) {
+        return Some(EndedTicket { repo, number, node });
+    }
+    let (short, number) = short_label_issue(&l.label)?;
+    let repo = l
+        .closed_repo
+        .as_deref()
+        .and_then(|r| matching_github_repo(r, short))
+        .or_else(|| l.pr.as_ref().and_then(|p| matching_github_repo(&p.repo, short)))
+        .or_else(|| worker_closed_pr_repo(l, workers, short, aliases))?;
+    let canon = canonicalize_repo(aliases, &repo);
+    Some(EndedTicket { repo: canon, number, node: None })
+}
+
 fn ticket_issue(covered: &CoveredRepos, label: &str) -> Option<(String, u64)> {
     let (name, n) = label.rsplit_once('#')?;
     let number: u64 = n.parse().ok()?;
@@ -1799,7 +1910,7 @@ struct PlanInputs<'a> {
     tickets: Vec<Ticket>,
     closed: &'a HashSet<String>,
     done: &'a BTreeMap<String, Vec<String>>,
-    ended: &'a [Ticket],
+    ended: &'a [EndedTicket],
     sc: &'a SourceControlEdges,
     write: bool,
     cap: usize,
@@ -1836,9 +1947,8 @@ fn plan_flow(
     };
     let mut ended_at: HashMap<String, Vec<Option<&str>>> = HashMap::new();
     for t in ended {
-        if let Some((repo, n)) = ticket_repo_canonical(&capacity_repos, aliases, t) {
-            ended_at.entry(node_key(&repo, n)).or_default().push(t.node.as_deref());
-        }
+        let repo = canonicalize_repo(aliases, &t.repo);
+        ended_at.entry(node_key(&repo, t.number)).or_default().push(t.node.as_deref());
     }
     let ended_nodes: HashSet<&str> = ended.iter().filter_map(|t| t.node.as_deref()).collect();
     let mut stalled = HashMap::new();
@@ -4510,45 +4620,44 @@ impl Wf {
         if let Build::Forced { keys, epic: true } = build {
             unheld.extend(keys.iter().cloned());
         }
+        let all_links = self.store.links_all()?;
+        let mut workers_by_parent: HashMap<&str, Vec<&crate::store::Link>> = HashMap::new();
+        for w in all_links.iter().filter(|l| l.role == "worker") {
+            workers_by_parent.entry(w.parent.as_str()).or_default().push(w);
+        }
         let mut done: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut latest: HashMap<String, crate::store::Link> = HashMap::new();
-        for l in self.store.children(BOARD, false)?.into_iter().filter(|l| l.closed) {
-            let key = match l.identity.issue.as_deref() {
-                Some(issue) => {
-                    let Some(gh) = crate::board::parse_github_issue_only(issue) else { continue };
-                    let canon = canonicalize_repo(&r.aliases, &gh.scope);
-                    format!("{}#{}", canon.to_ascii_lowercase(), gh.key)
-                }
+        let mut latest: HashMap<String, (&crate::store::Link, EndedTicket)> = HashMap::new();
+        let mut latest_by_node: HashMap<String, (Option<&str>, bool)> = HashMap::new();
+        for l in all_links.iter().filter(|l| l.parent == BOARD && l.closed) {
+            let workers = workers_by_parent.get(l.child.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+            let placed = closed_ticket_placement(l, workers, &r.aliases);
+            if l.identity.issue.is_some() && placed.is_none() {
+                continue;
+            }
+            let done_key = match &placed {
+                Some(p) => node_key(&p.repo, p.number),
                 None => l.label.to_ascii_lowercase(),
             };
-            done.entry(key.clone()).or_default().push(l.child.clone());
-            if latest.get(&key).is_none_or(|o| o.closed_at <= l.closed_at) {
-                latest.insert(key, l);
+            done.entry(done_key).or_default().push(l.child.clone());
+            let Some(placed) = placed else { continue };
+            let key = node_key(&placed.repo, placed.number);
+            let closing = l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how));
+            if let Some(node) = placed.node.as_deref()
+                && latest_by_node.get(node).is_none_or(|(at, _)| *at <= l.closed_at.as_deref())
+            {
+                latest_by_node.insert(node.to_string(), (l.closed_at.as_deref(), closing));
+            }
+            if latest.get(&key).is_none_or(|(o, _)| o.closed_at <= l.closed_at) {
+                latest.insert(key, (l, placed));
             }
         }
-        let ended: Vec<Ticket> = latest
+        let ended: Vec<EndedTicket> = latest
             .into_values()
-            .filter(|l| l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how)))
-            .map(|l| {
-                let repo = match l.identity.issue {
-                    Some(_) => None,
-                    None => {
-                        let live = self.live_of(&l.child).unwrap_or(Value::Null);
-                        self.place(l.project.as_deref(), &live).0.as_str().map(String::from)
-                    }
-                };
-                Ticket {
-                    label: l.label,
-                    thread: None,
-                    link: None,
-                    repo,
-                    project: None,
-                    issue: l.identity.issue,
-                    node: l.identity.issue_node,
-                    status: String::new(),
-                    paused: false,
-                }
+            .filter(|(l, p)| {
+                l.closed_how.as_deref().is_some_and(|how| crate::config::CLOSING.contains(&how))
+                    && p.node.as_deref().is_none_or(|n| latest_by_node.get(n).is_none_or(|(_, closing)| *closing))
             })
+            .map(|(_, p)| p)
             .collect();
         let cap = top.max_tickets_total;
         let cap_free = self.flow_room_in(top)?;
