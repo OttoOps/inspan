@@ -269,8 +269,25 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(merged).toBeFocused();
   });
 
+  test("the PR filters return to the title bar when a gate clears outside a hold", async ({ page }) => {
+    await page.setViewportSize({ width: 975, height: 900 });
+    const gate = { ...gateCards(1)[0], ticket: "th-10", text: "Merge https://github.com/acme/widgets/pull/90 at d4db97c?" };
+    const first = { ...boardState([gate]), tree: [withPr(10), withPr(11)] };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    const box = pane(page, "prs");
+    await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
+    await expect(box.locator(".pr-pane .pr-seg")).toBeVisible();
+    await emit({ ...boardState(), rev: 2, tree: first.tree });
+    await expect(box.locator(".pane-slot .pr-seg")).toBeVisible();
+    await box.locator(".pr-row").first().hover();
+    await emit({ ...boardState(), rev: 3, tree: [...first.tree, withPr(12)] });
+    await expect(box.locator(".pane-slot .pr-new")).toHaveText("1 new");
+  });
+
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
-    await page.setViewportSize({ width: 961, height: 900 });
+    await page.setViewportSize({ width: 961, height: 480 });
     const first = { ...boardState(), tree: [withPr(10), withPr(11)] };
     const emit = await liveStream(page, first);
     await serveBoard(page, first);
@@ -284,6 +301,7 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await update(3, 10);
     await expect(box.locator(".pr-pane > .pr-new")).toHaveText("10 new");
     await expect(box.locator(".pr-new")).toBeFocused();
+    await expect(box.locator(".pr-new")).toBeInViewport({ ratio: 1 });
     await update(4, 1);
     await expect(top).toHaveText("1 new");
     await expect(top).toBeFocused();

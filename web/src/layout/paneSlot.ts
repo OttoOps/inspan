@@ -45,10 +45,10 @@ export interface SlotRoom {
 }
 
 export function usePaneSlot(anchor: RefObject<HTMLElement | null>, reserve = 0, measure = true, watchBar = false): HTMLElement | null {
-  return useSlotRoom(anchor, reserve, measure, watchBar).slot;
+  return useSlotRoom(anchor, false, reserve, measure, watchBar).slot;
 }
 
-export function useSlotRoom(anchor: RefObject<HTMLElement | null>, reserve = 0, measure = true, watchBar = false): SlotRoom {
+export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean, reserve = 0, measure = true, watchBar = false): SlotRoom {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [room, setRoom] = useState(true);
   const [spare, setSpare] = useState(true);
@@ -67,7 +67,8 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, reserve = 0, 
       if (slot.offsetParent === null || (news && !news.isConnected)) return;
       const content = slot.firstElementChild;
       const bar = slot.parentElement?.clientWidth ?? 0;
-      const fixed = measure && need.current > 0 && bar === barWidth.current;
+      const inUse = held || slot.closest(".pane")?.matches(":focus-within, :hover");
+      const fixed = measure && inUse && need.current > 0 && bar === barWidth.current;
       barWidth.current = bar;
       let extra = 0;
       if (measure && content instanceof HTMLElement) {
@@ -86,7 +87,7 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, reserve = 0, 
     if (slot.parentElement) observer.observe(slot.parentElement);
     if (watchBar || measure) for (const el of slot.parentElement?.children ?? []) if (el !== slot) observer.observe(el);
     return () => observer.disconnect();
-  }, [slot, reserve, measure, watchBar, news]);
+  }, [slot, held, reserve, measure, watchBar, news]);
 
   const shown = room ? slot : null;
   return { slot: shown, extra: !!shown && spare, newsRef };

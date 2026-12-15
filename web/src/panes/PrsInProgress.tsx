@@ -223,7 +223,6 @@ export function PrsInProgress() {
   const [folds, setFolds] = usePaneMemory<Folds>("prs:folds", NO_FOLDS);
   const [said, setSaid] = useState("");
   const pane = useRef<HTMLDivElement>(null);
-  const { slot, extra, newsRef } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const v = useMemo(() => (view ? shownPrs(view, mode) : null), [view, mode]);
@@ -232,6 +231,7 @@ export function PrsInProgress() {
   const [menuOn, menu] = useRowMenu(".pr-row", prMenu);
   const jump = useAskJump(setSaid);
   const hold = usePaneHold<HTMLDivElement, HTMLDivElement, HTMLElement>(false);
+  const { slot, extra, newsRef } = useSlotRoom(pane, hold.held);
   const holdRef = hold.body.ref;
   const chromeRef = hold.also.ref;
   const paneRef = useCallback(
@@ -296,13 +296,14 @@ export function PrsInProgress() {
     };
     const row = was.key ? [...root.querySelectorAll<HTMLElement>(".pr-row")].find((r) => r.dataset.key === was.key && shownEl(r)) : undefined;
     const group = was.group ? [...root.querySelectorAll<HTMLElement>("[data-group]")].find((g) => g.dataset.group === was.group) : undefined;
+    const news = was.news ? pick(".pr-new") : null;
     const next =
-      (was.news ? pick(".pr-new") : null) ??
+      news ??
       row?.querySelector<HTMLElement>(".pr-t, a") ??
       group?.querySelector<HTMLElement>(".pr-hd") ??
       pick(".pr-hd") ??
       pick(".pr-seg-btn[aria-pressed='true']");
-    if (next && next !== a) next.focus({ preventScroll: hold.held });
+    if (next && next !== a) next.focus({ preventScroll: hold.held && next !== news });
   });
 
   if (!v || !view) return <p className="pane-note">Loading the board.</p>;

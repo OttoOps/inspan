@@ -613,11 +613,11 @@ export function IssuesInProgress() {
   const [busy, setBusy] = usePaneMemory("issues:busy", NO_WORKERS);
   const [short, setShort] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
-  const { slot, extra, newsRef } = useSlotRoom(pane);
   const spot = useRef<Spot | null>(null);
   const toward = useRef<Element | null>(null);
   const fresh = useLayoutView(view, by);
   const edge = useLiveEdge<HTMLDivElement>();
+  const { slot, extra, newsRef } = useSlotRoom(pane, !edge.live);
   const prior = useRef<Seen[] | null>(null);
   const wasOpen = useRef(new Map<string, boolean>());
   const shownL = useRef<IssueLayout | null>(null);
