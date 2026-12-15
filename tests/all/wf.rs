@@ -463,6 +463,20 @@ async fn a_launched_worker_that_fails_inside_the_grace_is_still_tracked() {
 }
 
 #[tokio::test]
+async fn a_malformed_closed_pr_does_not_hide_a_stopped_pending_worker() {
+    for (status, action) in [("idle", "nudge pending w1"), ("failed", "dropped pending w1: ended failed")] {
+        let h = H::new();
+        h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
+        launch_worker(&h, TICKET, "w1").await;
+        h.fake.update("launch:1", json!({"status": status}));
+        h.fake.set_prs("launch:1", vec![json!({"state": "closed", "number": "invalid"})]);
+
+        assert_eq!(h.tick(5).await.first().map(String::as_str), Some(action), "{status}");
+        assert_eq!(h.app.store.pending_all().unwrap().is_empty(), status == "failed");
+    }
+}
+
+#[tokio::test]
 async fn a_launched_worker_that_goes_idle_is_nudged_once_with_its_own_join_call() {
     let h = H::new();
     h.wf(TICKET, "init", json!({"role": "ticket", "root": true})).await;
