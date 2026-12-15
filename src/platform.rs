@@ -397,10 +397,35 @@ pub fn process_exe(_pid: u32) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "linux")]
+fn process_identity(pid: u32) -> Option<(u64, PathBuf)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit_once(") ")?.1;
+    let mut fields = rest.split_whitespace();
+    if matches!(fields.next()?, "Z" | "X" | "x") {
+        return None;
+    }
+    let start = fields.nth(18)?.parse().ok()?;
+    Some((start, process_exe(pid)?))
+}
+
+#[cfg(target_os = "linux")]
 pub fn process_env(pid: u32, name: &str) -> anyhow::Result<Option<String>> {
+    process_env_from(pid, name, |p| std::fs::read(p))
+}
+
+#[cfg(target_os = "linux")]
+fn process_env_from<R: FnOnce(&Path) -> std::io::Result<Vec<u8>>>(
+    pid: u32,
+    name: &str,
+    read: R,
+) -> anyhow::Result<Option<String>> {
     use anyhow::Context;
-    let path = format!("/proc/{pid}/environ");
-    let raw = std::fs::read(&path).with_context(|| format!("could not read {path}"))?;
+    let before = process_identity(pid).ok_or_else(|| anyhow::anyhow!("process {pid} is not running"))?;
+    let path = PathBuf::from(format!("/proc/{pid}/environ"));
+    let raw = read(&path).with_context(|| format!("could not read {}", path.display()))?;
+    if process_identity(pid).as_ref() != Some(&before) {
+        anyhow::bail!("process {pid} exited while reading {}", path.display());
+    }
     let prefix = format!("{name}=");
     Ok(raw
         .split(|b| *b == 0)
@@ -631,5 +656,57 @@ mod tests {
             .map(str::to_string)
             .collect();
         assert!(missing.is_empty(), "add to GIT_REPO_ENV: {missing:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn process_env_reads_live_process_and_rejects_exited_process() {
+        use std::io::{BufRead, Read};
+        struct Guard(std::process::Child);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut child = Guard(
+            std::process::Command::new("/bin/bash")
+                .args(["-c", "printf 'ready\\n'; read -r _"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .env_clear()
+                .env("INSPAN_TEST_ENV", "from-child")
+                .spawn()
+                .unwrap(),
+        );
+        let mut ready = String::new();
+        std::io::BufReader::new(child.0.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        assert_eq!(ready, "ready\n");
+        let pid = child.0.id();
+        assert_eq!(super::process_env(pid, "INSPAN_TEST_ENV").unwrap().as_deref(), Some("from-child"));
+        assert_eq!(super::process_env(pid, "INSPAN_TEST_UNSET").unwrap(), None);
+
+        // Open /proc/<pid>/environ while live, let the child exit before reading:
+        // Linux yields an empty read on the open fd, which must error rather than
+        // look like an unset variable.
+        let mut stdin = child.0.stdin.take();
+        let err = super::process_env_from(pid, "INSPAN_TEST_ENV", |path| {
+            let mut file = std::fs::File::open(path)?;
+            drop(stdin.take());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while super::process_exe(pid).is_some() {
+                assert!(std::time::Instant::now() < deadline, "child {pid} did not exit");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf)?;
+            assert!(buf.is_empty());
+            Ok(buf)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("exited while reading"), "{err:#}");
+
+        let err = super::process_env(pid, "INSPAN_TEST_ENV").unwrap_err();
+        assert!(err.to_string().contains("not running"), "{err:#}");
     }
 }
