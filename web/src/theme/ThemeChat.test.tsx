@@ -393,7 +393,7 @@ describe("ThemeChat", () => {
       return read();
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warmer is not the draft shown here.");
     expect(board.removes).toEqual([]);
   });
 
@@ -471,7 +471,7 @@ describe("ThemeChat", () => {
       return read();
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warm, because it is not the draft shown here.");
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm is not the draft shown here.");
     expect(board.removes).toEqual([]);
   });
 
@@ -490,7 +490,7 @@ describe("ThemeChat", () => {
       return read();
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warmer is not the draft shown here.");
     expect(board.removes).toEqual([]);
   });
 
@@ -554,7 +554,7 @@ describe("ThemeChat", () => {
       return ending(id);
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    await screen.findByText("Ended the theme session without deleting a draft, because its newest draft, Quay Warm, was no longer an unapplied draft of this session. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
     expect(board.removes).toEqual([]);
   });
 
@@ -608,7 +608,7 @@ describe("ThemeChat", () => {
     });
     vi.mocked(library.client.remove).mockRejectedValueOnce(new ApiError("http", 'the theme "quay-warm" changed since it was read', 412, null));
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warm, because it changed after Discard read it. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
   });
 
   it("never reports an older draft of the session as one proposed while it was ending", async () => {
@@ -622,7 +622,7 @@ describe("ThemeChat", () => {
     await screen.findByText("Discarded the draft Quay Warm and ended the theme session.");
   });
 
-  it("does not claim Your themes are unchanged when it could not check them after ending", async () => {
+  it("says only what it knows when it could not check Your themes after ending", async () => {
     const { user, board, library } = await setup();
     await start(user, "warmer");
     act(() => board.propose("ts1", WARM));
@@ -632,7 +632,24 @@ describe("ThemeChat", () => {
     const read = list.getMockImplementation()!;
     list.mockImplementationOnce(read).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session. It had no unapplied draft of its own when Discard read Your themes.");
+    await screen.findByText("Ended the theme session without deleting a draft, because its newest draft, Quay Warm, was no longer an unapplied draft of this session.");
+  });
+
+  it("names the session's own draft when the agent replaced it in place while the session was ending", async () => {
+    const { user, board, client, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const end = vi.mocked(client.end);
+    const ending = end.getMockImplementation()!;
+    end.mockImplementationOnce(async (id) => {
+      board.propose("ts1", WARMER);
+      return ending(id);
+    });
+    vi.mocked(library.client.remove).mockRejectedValueOnce(new ApiError("http", 'the theme "quay-warm" changed since it was read', 412, null));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
   });
 
   it("keeps a draft that changed while the session was ending, and says so", async () => {
@@ -643,7 +660,7 @@ describe("ThemeChat", () => {
     await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
     vi.mocked(library.client.remove).mockRejectedValueOnce(new ApiError("http", 'the theme "quay-warm" changed since it was read', 412, null));
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session and kept Quay Warm, because it changed after Discard read it.");
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it.");
   });
 
   it("drops the load error once the drafts' colors arrive another way", async () => {
@@ -731,7 +748,7 @@ describe("ThemeChat", () => {
     act(() => board.status("ts1", "answered", "Warmed it."));
     board.themes = board.themes.map((t) => (t.id === "quay-warm" ? { ...t, version: "other", proposal: { thread: "th-other", basedOn: null, at: AT } } : t));
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.");
+    await screen.findByText("Ended the theme session without deleting a draft, because its newest draft, Quay Warm, was no longer an unapplied draft of this session.");
     expect(client.end).toHaveBeenCalledWith("ts1");
     expect(board.removes).toEqual([]);
   });

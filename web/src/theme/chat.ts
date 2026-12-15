@@ -73,8 +73,6 @@ export function sameFile(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-const CHANNEL_EPSILON = 1e-9;
-
 function samePalette(a: Record<string, string>, b: Record<string, string>): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
@@ -85,7 +83,7 @@ function samePalette(a: Record<string, string>, b: Record<string, string>): bool
     if (x === y) return true;
     const p = parseColor(x);
     const q = parseColor(y);
-    return !!p && !!q && Math.abs(p.r - q.r) < CHANNEL_EPSILON && Math.abs(p.g - q.g) < CHANNEL_EPSILON && Math.abs(p.b - q.b) < CHANNEL_EPSILON && Math.abs(p.a - q.a) < CHANNEL_EPSILON;
+    return !!p && !!q && p.r === q.r && p.g === q.g && p.b === q.b && p.a === q.a;
   });
 }
 

@@ -350,37 +350,37 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         }
       }
       const seenBefore = (e: ThemeEntry) => before.some((t) => t.id === e.id && t.version === e.version);
-      const lateDraft = async (gone: string | null): Promise<{ entry: ThemeEntry | null; failed: boolean }> => {
+      const lateDrafts = async (gone: string | null): Promise<string[]> => {
         try {
           const after = await readThemes(library);
-          return { entry: themeEntries("dispatch", after).find((e) => e.group === "library" && owns(e) && e.id !== gone && !seenBefore(e)) ?? null, failed: false };
+          return themeEntries("dispatch", after)
+            .filter((e) => e.group === "library" && owns(e) && e.id !== gone && !seenBefore(e))
+            .map((e) => e.name);
         } catch {
-          return { entry: null, failed: true };
+          return [];
         }
       };
-      const arrived = (late: { entry: ThemeEntry | null }) => (late.entry ? ` The agent proposed ${late.entry.name} while the session was ending, so it stays in Your themes.` : "");
+      const arrived = (names: string[]) => (names.length === 0 ? "" : ` The agent proposed ${names.join(", ")} while the session was ending, so ${names.length === 1 ? "it stays" : "they stay"} in Your themes.`);
       let done: Notice = { text: "Ended the theme session. Its drafts stay in Your themes.", undo: null, fail: false };
-      if (draft?.id) {
-        try {
-          await library.discard(draft.id, draft.version ? { version: draft.version } : undefined);
-          const late = await lateDraft(draft.id);
-          done = { text: `Discarded the draft ${draft.name} and ended the theme session.${arrived(late)}`, undo: null, fail: false };
-        } catch (e) {
-          const late = await lateDraft(draft.id);
-          done = guarded(e)
-            ? { text: `Ended the theme session and kept ${draft.name}, because it changed after Discard read it.${arrived(late)}`, undo: null, fail: false }
-            : { text: `Ended the theme session, but could not discard ${draft.name}: ${errorText(e)}.${arrived(late)}`, undo: null, fail: true };
+      if (discard) {
+        let why = latest ? `its newest draft, ${latest.name}, was no longer an unapplied draft of this session` : "the session had proposed no draft yet";
+        let fail = false;
+        let deleted: ThemeEntry | null = null;
+        if (draft?.id) {
+          try {
+            await library.discard(draft.id, draft.version ? { version: draft.version } : undefined);
+            deleted = draft;
+          } catch (e) {
+            fail = !guarded(e);
+            why = fail ? `${draft.name} could not be deleted: ${errorText(e)}` : `${draft.name} changed after Discard read it`;
+          }
+        } else if (kept) {
+          why = `${kept} is not the draft shown here`;
         }
-      } else if (kept) {
-        library.refresh();
-        done = { text: `Ended the theme session and kept ${kept}, because it is not the draft shown here.`, undo: null, fail: false };
-      } else if (discard) {
-        const late = await lateDraft(null);
-        done = late.entry
-          ? { text: `Ended the theme session and kept ${late.entry.name}, because it is not the draft shown here.`, undo: null, fail: false }
-          : late.failed
-            ? { text: "Ended the theme session. It had no unapplied draft of its own when Discard read Your themes.", undo: null, fail: false }
-            : { text: "Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.", undo: null, fail: false };
+        const late = await lateDrafts(deleted?.id ?? null);
+        done = deleted
+          ? { text: `Discarded the draft ${deleted.name} and ended the theme session.${arrived(late)}`, undo: null, fail: false }
+          : { text: `Ended the theme session without deleting a draft, because ${why}.${arrived(late)}`, undo: null, fail };
       }
       if (!alive.current) return;
       leave();
