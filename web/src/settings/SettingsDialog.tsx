@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { ModelSlot } from "../api/board";
 import { useBoard, useBoardStore } from "../store/react";
@@ -52,6 +52,15 @@ export function SettingsDialog() {
   const refocus = useRef<string | null>(null);
   const themesAfter = useRef(false);
   const wfDirty = useRef(false);
+  const wfBusyRef = useRef(false);
+  const [wfBusy, setWfBusy] = useState(false);
+  const onWfDirty = useCallback((dirty: boolean) => {
+    wfDirty.current = dirty;
+  }, []);
+  const onWfBusy = useCallback((busy: boolean) => {
+    wfBusyRef.current = busy;
+    setWfBusy(busy);
+  }, []);
   const [m] = useState(
     () =>
       new ConfModel({
@@ -193,7 +202,7 @@ export function SettingsDialog() {
   useEffect(() => {
     if (!full) return;
     const onUnload = (e: BeforeUnloadEvent) => {
-      if (!m.dirty() && !(open && wfDirty.current)) return;
+      if (!m.dirty() && !(open && (wfDirty.current || wfBusyRef.current))) return;
       e.preventDefault();
       e.returnValue = "";
     };
@@ -239,7 +248,7 @@ export function SettingsDialog() {
     );
   const toThemes = openThemes
     ? () => {
-        if (m.busy) return;
+        if (m.busy || wfBusyRef.current) return;
         if (full && (m.dirty() || wfDirty.current)) {
           ask(true);
           themesAfter.current = true;
@@ -257,7 +266,7 @@ export function SettingsDialog() {
   };
 
   const closeReq = () => {
-    if (m.busy) return;
+    if (m.busy || wfBusyRef.current) return;
     if (m.confirming) return ask(false);
     if (full && (m.dirty() || wfDirty.current)) return ask(true);
     settings.close();
@@ -462,7 +471,9 @@ export function SettingsDialog() {
               className="pbtn"
               type="button"
               id="settings-drop"
+              disabled={m.busy || wfBusy}
               onClick={() => {
+                if (m.busy || wfBusyRef.current) return;
                 confirmFrom.current = null;
                 const then = themesAfter.current && openThemes;
                 themesAfter.current = false;
@@ -533,9 +544,8 @@ export function SettingsDialog() {
               opened={opens}
               reset={wfReset}
               keep={open}
-              onDirtyChange={(dirty) => {
-                wfDirty.current = dirty;
-              }}
+              onDirtyChange={onWfDirty}
+              onBusyChange={onWfBusy}
             />,
             flowHome,
           )

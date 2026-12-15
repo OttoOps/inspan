@@ -568,6 +568,12 @@ describe("tiers and roles helpers", () => {
     expect(roleFallbackLabel({ ...baseRole, set: true, binding: { pool: "opus" }, via: "roles.design", source: "role binding" })).toBe("");
     expect(roleFallbackLabel({ ...baseRole, set: true, binding: null, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
     expect(roleFallbackLabel({ ...baseRole, set: true, binding: "bad", via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
+    // S12: malformed binding mixing tier + pool falls back to declared built-in tier (both via effective.binding and fallback check).
+    const mixed = { tier: "senior", pool: "opus" };
+    expect(bindingSummary(mixed)).toBe('{"tier":"senior","pool":"opus"}');
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: mixed, effectiveBinding: null, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: mixed, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: { tier: "senior" }, effectiveBinding: { tier: "senior" }, via: "tiers.senior", source: "built-in tier" })).toBe("");
   });
 
   it("validates custom tier names and checks case-insensitive collisions", () => {
@@ -784,11 +790,54 @@ describe("tiers and roles helpers", () => {
     expect(roleTargetExists(multi, "acme/widgets", "sec")).toBe(true);
     expect(roleTargetExists(multi, "acme/widgets", "sec", "p2")).toBe(true);
     expect(roleTargetExists(multi, "acme/widgets", "sec", "p1")).toBe(false);
-    expect(resolveRoleAnchor(multi, { projectId: "p2", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
-    expect(resolveRoleAnchor(multi, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false });
+    expect(resolveRoleAnchor(multi, { projectId: "p2", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p2", isUnused: false, role: "design" });
+    expect(resolveRoleAnchor(multi, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false, role: "design" });
     // Surviving checkout re-anchors when original checkout disappears (S2).
-    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false });
-    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "sec", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
+    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false, role: "design" });
+    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "sec", isUnused: false })).toEqual({ projectId: "p2", isUnused: false, role: "sec" });
+
+    // S2: Prefer surviving declaration over checkout A's unused row, and match declared roles case-insensitively.
+    const movedCase = data(
+      {},
+      {
+        roles: [
+          {
+            projectId: "p1",
+            title: "Widgets A",
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: ".inspan.json",
+            roles: [],
+            unusedBindings: [{ role: "design", editable: true, unused: true, binding: { tier: "senior" }, warning: null, problems: [] }],
+            problems: [],
+          },
+          {
+            projectId: "p2",
+            title: "Widgets B",
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: ".inspan.json",
+            roles: [
+              { role: "Design", description: "", side: "worker", needs: [], tier: null, seats: 1, minFamilies: 1, set: false, binding: null, source: "default", via: "models.worker", target: "", line: "", info: [], problems: [], warnings: [] },
+            ],
+            unusedBindings: [],
+            problems: [],
+          },
+        ],
+      },
+    );
+    expect(resolveRoleAnchor(movedCase, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({
+      projectId: "p2",
+      isUnused: false,
+      role: "Design",
+    });
+    expect(resolveRoleAnchor(movedCase, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({
+      projectId: "p2",
+      isUnused: false,
+      role: "Design",
+    });
 
     // Declared-role draft never re-anchors onto a saved-only row when projectsError is set (S4).
     const withProjErr = data(
@@ -815,6 +864,7 @@ describe("tiers and roles helpers", () => {
     expect(resolveRoleAnchor(withProjErr, { projectId: null, repo: "acme/widgets", role: "design", isUnused: true })).toEqual({
       projectId: null,
       isUnused: true,
+      role: "design",
     });
   });
 });
