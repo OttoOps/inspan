@@ -58,6 +58,17 @@ impl std::fmt::Debug for VoiceSession {
 pub trait T3Client: Send + Sync {
     fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>>;
 
+    fn call_with_session<'a>(
+        &'a self,
+        tool: &'a str,
+        args: Value,
+    ) -> BoxFut<'a, Result<(Value, Option<String>), T3Error>> {
+        Box::pin(async move {
+            let v = self.call(tool, args).await?;
+            Ok((v, None))
+        })
+    }
+
     fn list_tools(&self) -> BoxFut<'_, Result<Vec<Value>, T3Error>>;
 
     fn status(&self) -> T3Status {
@@ -66,6 +77,10 @@ pub trait T3Client: Send + Sync {
 
     fn redact(&self, text: String) -> String {
         text
+    }
+
+    fn session_id(&self) -> Option<String> {
+        None
     }
 
     #[doc(hidden)]
@@ -83,6 +98,14 @@ pub trait T3Client: Send + Sync {
 }
 
 pub fn unwrap_tool_result(tool: &str, result: &Value) -> Result<Value, T3Error> {
+    unwrap_tool_result_redacted(tool, result, |s| s)
+}
+
+pub fn unwrap_tool_result_redacted(
+    tool: &str,
+    result: &Value,
+    redact: impl FnOnce(String) -> String,
+) -> Result<Value, T3Error> {
     let text = || -> String {
         result["content"]
             .as_array()
@@ -98,7 +121,7 @@ pub fn unwrap_tool_result(tool: &str, result: &Value) -> Result<Value, T3Error> 
     };
     if result["isError"] == true {
         let msg = text();
-        let msg = if msg.is_empty() { "the tool reported an error".into() } else { msg };
+        let msg = if msg.is_empty() { "the tool reported an error".into() } else { redact(msg) };
         return Err(T3Error::Tool(format!("{tool}: {}", truncate_chars(&msg, 1000))));
     }
     if let Some(sc) = result.get("structuredContent")

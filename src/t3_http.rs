@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::clock::{Clock, iso, minutes_since, parse_ts, plus_minutes};
 use crate::platform::{exe_name, home, process_exe};
 use crate::store::{Store, StoredToken, StoredVoiceToken};
-use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_chars, unwrap_tool_result};
+use crate::t3::{BoxFut, T3Client, T3Error, T3Status, VoiceSession, truncate_chars, unwrap_tool_result_redacted};
 use crate::upstream::is_loopback_host;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -176,6 +176,7 @@ pub struct HttpT3 {
     clock: Arc<dyn Clock>,
     acquiring: tokio::sync::Mutex<()>,
     token: RwLock<Option<StoredToken>>,
+    recent_tokens: Mutex<Vec<String>>,
     session: tokio::sync::Mutex<Option<Session>>,
     next_id: AtomicU64,
     status: Mutex<T3Status>,
@@ -221,6 +222,7 @@ impl HttpT3 {
             clock,
             acquiring: tokio::sync::Mutex::new(()),
             token: RwLock::new(token),
+            recent_tokens: Mutex::new(Vec::new()),
             session: tokio::sync::Mutex::new(None),
             next_id: AtomicU64::new(1),
             status: Mutex::new(T3Status::default()),
@@ -339,7 +341,7 @@ impl HttpT3 {
             obtained_at: iso(now),
         };
         self.store.token_set(&token).map_err(|e| T3Error::Unavailable(format!("store: {e}")))?;
-        *self.token.write().unwrap() = Some(token.clone());
+        self.replace_token(Some(token.clone()));
         *self.session.lock().await = None;
         match revoke_sessions(&bin, &self.label, &self.legacy_labels, None).await {
             Ok(ids) if !ids.is_empty() => tracing::info!(revoked = ?ids, "revoked older inspan sessions"),
@@ -362,7 +364,10 @@ impl HttpT3 {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         if !status.is_success() {
-            return Err(T3Error::Unavailable(format!("{url}: HTTP {status}: {}", truncate_chars(&text, 300))));
+            return Err(T3Error::Unavailable(format!(
+                "{url}: HTTP {status}: {}",
+                truncate_chars(&self.redact(text), 300)
+            )));
         }
         serde_json::from_str(&text).map_err(|e| T3Error::Unavailable(format!("{url}: {e}")))
     }
@@ -392,7 +397,7 @@ impl HttpT3 {
         let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let raw = resp.text().await.map_err(|e| PostError::Transport(e.to_string()))?;
         if !status.is_success() {
-            return Err(PostError::Status(status.as_u16(), truncate_chars(&raw, 300)));
+            return Err(PostError::Status(status.as_u16(), truncate_chars(&self.redact_with(raw, Some(token)), 300)));
         }
         let v = parse_body(&ct, &raw).map_err(PostError::Transport)?;
         Ok((new_sid, v))
@@ -411,10 +416,8 @@ impl HttpT3 {
                        "clientInfo": {"name": LABEL, "version": env!("CARGO_PKG_VERSION")}}});
         let (sid, res) = self.post_mcp(&origin, &token.access_token, None, &init, left()).await?;
         if res.get("result").is_none() {
-            return Err(PostError::Transport(format!(
-                "MCP initialize failed: {}",
-                truncate_chars(&res.to_string(), 300)
-            )));
+            let redacted = self.redact_with(res.to_string(), Some(&token.access_token));
+            return Err(PostError::Transport(format!("MCP initialize failed: {}", truncate_chars(&redacted, 300))));
         }
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         self.post_mcp(&origin, &token.access_token, sid.as_deref(), &note, left()).await?;
@@ -431,7 +434,47 @@ impl HttpT3 {
         st.last_error = err.map(|e| self.redact(e.to_string()));
     }
 
+    fn remember_rotated_token(&self, old: Option<StoredToken>) {
+        let Some(old) = old.map(|t| t.access_token).filter(|s| !s.is_empty()) else { return };
+        let mut recent = self.recent_tokens.lock().unwrap();
+        recent.retain(|s| s != &old);
+        recent.push(old);
+        if recent.len() > 8 {
+            let excess = recent.len() - 8;
+            recent.drain(0..excess);
+        }
+    }
+
+    fn replace_token(&self, next: Option<StoredToken>) {
+        let prev = std::mem::replace(&mut *self.token.write().unwrap(), next);
+        self.remember_rotated_token(prev);
+    }
+
+    fn redact_with(&self, text: String, extra: Option<&str>) -> String {
+        let mcp = self.token.read().unwrap().as_ref().map(|t| t.access_token.clone());
+        let voice = self.voice.read().unwrap().as_ref().map(|t| t.access_token.clone());
+        let recent = self.recent_tokens.lock().unwrap().clone();
+        let mut secrets: Vec<String> = [mcp, voice, extra.map(String::from)]
+            .into_iter()
+            .flatten()
+            .chain(recent)
+            .filter(|s| !s.is_empty())
+            .collect();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        secrets.dedup();
+        secrets.into_iter().fold(
+            text,
+            |text, secret| {
+                if text.contains(&secret) { text.replace(&secret, "[redacted]") } else { text }
+            },
+        )
+    }
+
     async fn rpc(&self, method: &str, params: Value) -> Result<Value, T3Error> {
+        self.rpc_with_token(method, params).await.map(|(v, _)| v)
+    }
+
+    async fn rpc_with_token(&self, method: &str, params: Value) -> Result<(Value, StoredToken), T3Error> {
         let mut reauthed = false;
         let mut reinit = false;
         let timeout = if method == "tools/call" { CALL_TIMEOUT } else { QUICK_TIMEOUT };
@@ -453,19 +496,24 @@ impl HttpT3 {
                     self.note_status(None);
                     if let Some(e) = v.get("error") {
                         let msg = e["message"].as_str().map(String::from).unwrap_or_else(|| e.to_string());
-                        return Err(T3Error::Tool(msg));
+                        return Err(T3Error::Tool(self.redact_with(msg, Some(&token.access_token))));
                     }
-                    return Ok(v["result"].clone());
+                    return Ok((v["result"].clone(), token));
                 }
                 Err(PostError::Status(401, _)) if !reauthed => {
                     reauthed = true;
                     *self.session.lock().await = None;
-                    let stored = self.store.token_get().ok().flatten();
-                    if stored.as_ref().is_some_and(|t| t.access_token != token.access_token) {
-                        *self.token.write().unwrap() = stored;
-                    } else {
-                        let _ = self.store.token_clear();
-                        *self.token.write().unwrap() = None;
+                    let mut guard = self.token.write().unwrap();
+                    if guard.as_ref().is_some_and(|t| t.access_token == token.access_token) {
+                        let stored = self.store.token_get().ok().flatten();
+                        let prev = if stored.as_ref().is_some_and(|t| t.access_token != token.access_token) {
+                            std::mem::replace(&mut *guard, stored)
+                        } else {
+                            let _ = self.store.token_clear();
+                            guard.take()
+                        };
+                        drop(guard);
+                        self.remember_rotated_token(prev);
                     }
                 }
                 Err(PostError::Status(400 | 404, _)) if !reinit => {
@@ -478,7 +526,7 @@ impl HttpT3 {
                         PostError::Transport(m) => format!("T3 is unreachable: {m}"),
                         PostError::Runtime(m) => m,
                     };
-                    let msg = self.redact(msg);
+                    let msg = self.redact_with(msg, Some(&token.access_token));
                     self.note_status(Some(&msg));
                     *self.session.lock().await = None;
                     return Err(T3Error::Unavailable(msg));
@@ -655,17 +703,35 @@ async fn revoke_sessions(
     Ok(revoked)
 }
 
+fn token_namespace(t: &StoredToken) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(t.client_id.as_bytes());
+    hasher.update([0]);
+    hasher.update(t.access_token.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 impl T3Client for HttpT3 {
     fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>> {
+        Box::pin(async move { self.call_with_session(tool, args).await.map(|(v, _)| v) })
+    }
+
+    fn call_with_session<'a>(
+        &'a self,
+        tool: &'a str,
+        args: Value,
+    ) -> BoxFut<'a, Result<(Value, Option<String>), T3Error>> {
         Box::pin(async move {
-            let res = self.rpc("tools/call", json!({"name": tool, "arguments": args})).await.map_err(|e| match e {
-                T3Error::Tool(m) => T3Error::Tool(format!("{tool}: {m}")),
+            let (res, used_token) = self
+                .rpc_with_token("tools/call", json!({"name": tool, "arguments": args}))
+                .await
+                .map_err(|e| match e {
+                T3Error::Tool(m) => T3Error::Tool(self.redact(format!("{tool}: {m}"))),
                 other => other,
             })?;
-            unwrap_tool_result(tool, &res).map_err(|e| match e {
-                T3Error::Tool(m) => T3Error::Tool(self.redact(m)),
-                other => other,
-            })
+            let val = unwrap_tool_result_redacted(tool, &res, |m| self.redact_with(m, Some(&used_token.access_token)))?;
+            Ok((val, Some(token_namespace(&used_token))))
         })
     }
 
@@ -703,22 +769,18 @@ impl T3Client for HttpT3 {
     }
 
     fn redact(&self, text: String) -> String {
-        let mcp = self.token.read().unwrap().as_ref().map(|t| t.access_token.clone());
-        let voice = self.voice.read().unwrap().as_ref().map(|t| t.access_token.clone());
-        let mut secrets: Vec<String> = [mcp, voice].into_iter().flatten().filter(|s| !s.is_empty()).collect();
-        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        secrets.into_iter().fold(
-            text,
-            |text, secret| {
-                if text.contains(&secret) { text.replace(&secret, "[redacted]") } else { text }
-            },
-        )
+        self.redact_with(text, None)
+    }
+
+    fn session_id(&self) -> Option<String> {
+        self.token.read().unwrap().as_ref().map(token_namespace)
     }
 
     fn secret_values(&self) -> Vec<String> {
         let mcp = self.token.read().unwrap().as_ref().map(|t| t.access_token.clone());
         let voice = self.voice.read().unwrap().as_ref().map(|t| t.access_token.clone());
-        [mcp, voice].into_iter().flatten().filter(|s| !s.is_empty()).collect()
+        let recent = self.recent_tokens.lock().unwrap().clone();
+        [mcp, voice].into_iter().flatten().chain(recent).filter(|s| !s.is_empty()).collect()
     }
 
     fn voice_session(&self) -> BoxFut<'_, Result<VoiceSession, T3Error>> {

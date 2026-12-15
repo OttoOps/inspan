@@ -57,7 +57,10 @@ struct State {
     pr_page: usize,
     short_list: usize,
     launch_without_thread: bool,
-    launch_requests: BTreeMap<String, Value>,
+    launch_requests: BTreeMap<(String, String), Value>,
+    launch_status_overrides: BTreeMap<String, Value>,
+    launch_status_unsupported: bool,
+    session_seq: u64,
     delay: Duration,
     clock: Option<Arc<dyn Clock>>,
     run_on_send: BTreeMap<String, i64>,
@@ -68,6 +71,10 @@ struct State {
 impl State {
     fn now(&self) -> Option<Timestamp> {
         self.clock.as_ref().map(|c| c.now())
+    }
+
+    fn session_id(&self) -> String {
+        format!("fake-session-{}", self.session_seq + 1)
     }
 
     fn settle(&mut self) {
@@ -518,6 +525,40 @@ impl FakeT3 {
         self.st().launch_without_thread = on;
     }
 
+    pub fn set_launch_status_unsupported(&self, on: bool) {
+        self.st().launch_status_unsupported = on;
+    }
+
+    pub fn set_launch_status(&self, client_request_id: &str, payload: Value) {
+        self.st().launch_status_overrides.insert(client_request_id.into(), payload);
+    }
+
+    pub fn clear_launch_status(&self, client_request_id: &str) {
+        self.st().launch_status_overrides.remove(client_request_id);
+    }
+
+    pub fn set_launch_in_flight(&self, client_request_id: &str) {
+        self.set_launch_status(client_request_id, json!({"status": "in_flight"}));
+    }
+
+    pub fn set_launch_rejected(&self, client_request_id: &str, reason: Option<&str>) {
+        let mut payload = json!({"status": "rejected"});
+        if let Some(reason) = reason {
+            payload["error"] = json!(reason);
+        }
+        self.set_launch_status(client_request_id, payload);
+    }
+
+    pub fn set_launch_not_found(&self, client_request_id: &str) {
+        self.set_launch_status(client_request_id, json!({"status": "not_found"}));
+    }
+
+    pub fn renew_session(&self) -> String {
+        let mut st = self.st();
+        st.session_seq += 1;
+        st.session_id()
+    }
+
     pub fn fault(&self, rule: Rule) {
         self.st().faults.add(rule);
     }
@@ -616,10 +657,11 @@ impl FakeT3 {
         self.st().calls.clone()
     }
 
-    fn handle(&self, tool: &str, args: &Value) -> Result<Value, T3Error> {
+    fn handle(&self, tool: &str, args: &Value) -> Result<(Value, String), T3Error> {
         let mut st = self.st();
+        let session = st.session_id();
         st.settle();
-        match tool {
+        let out = match tool {
             "t3_thread_read" => {
                 let id = args["threadId"].as_str().unwrap_or_default();
                 let mut items = st.items.get(id).cloned().unwrap_or_default();
@@ -698,6 +740,7 @@ impl FakeT3 {
                 let matching: Vec<&Value> = st
                     .threads
                     .values()
+                    .filter(|t| t["archived"] != true)
                     .filter(|t| wanted.as_ref().is_none_or(|w| w.contains(&t["status"].as_str().unwrap_or(""))))
                     .filter(|t| subagents || t["relationshipToParent"] != "subagent")
                     .collect();
@@ -754,9 +797,37 @@ impl FakeT3 {
                     .collect();
                 Ok(json!({"parentThreadId": null, "runtimeMode": "full-access", "providers": providers}))
             }
+            "t3_thread_launch_status" if st.launch_status_unsupported => {
+                Err(T3Error::Tool("fake T3 has no tool t3_thread_launch_status".into()))
+            }
+            "t3_thread_launch_status" => {
+                let req = args["clientRequestId"].as_str().unwrap_or_default();
+                if let Some(payload) = st.launch_status_overrides.get(req) {
+                    Ok(payload.clone())
+                } else if let Some(seen) = st.launch_requests.get(&(session.clone(), req.to_string())) {
+                    let id = seen["threadId"].as_str().unwrap_or_default();
+                    let th = st.threads.get(id);
+                    let thread_status = th.and_then(|t| t["status"].as_str()).or_else(|| seen["status"].as_str());
+                    let link = th.and_then(|t| t["link"].as_str()).or_else(|| seen["link"].as_str());
+                    let run_id = th.and_then(|t| t["latestRunId"].as_str()).or_else(|| seen["runId"].as_str());
+                    let archived = th.and_then(|t| t["archived"].as_bool()).unwrap_or(false);
+                    Ok(json!({
+                        "status": "found",
+                        "threadId": id,
+                        "link": link,
+                        "threadStatus": thread_status,
+                        "runId": run_id,
+                        "archived": archived,
+                    }))
+                } else {
+                    Ok(json!({"status": "not_found"}))
+                }
+            }
             "t3_thread_launch" if st.launch_without_thread => Ok(json!({"status": "queued"})),
             "t3_thread_launch"
-                if let Some(seen) = args["clientRequestId"].as_str().and_then(|id| st.launch_requests.get(id)) =>
+                if let Some(seen) = args["clientRequestId"]
+                    .as_str()
+                    .and_then(|id| st.launch_requests.get(&(st.session_id(), id.into()))) =>
             {
                 Ok(seen.clone())
             }
@@ -794,7 +865,8 @@ impl FakeT3 {
                 let out = json!({"threadId": id, "link": format!("https://t3/{id}"), "projectId": args["projectId"],
                                  "modelSelection": args["modelSelection"], "runId": run_id, "status": init_status});
                 if let Some(request) = args["clientRequestId"].as_str() {
-                    st.launch_requests.insert(request.to_string(), out.clone());
+                    let session = st.session_id();
+                    st.launch_requests.insert((session, request.to_string()), out.clone());
                 }
                 Ok(out)
             }
@@ -872,7 +944,8 @@ impl FakeT3 {
                 Err(T3Error::Tool(format!("fail: {}", args["message"].as_str().unwrap_or("the fake tool failed"))))
             }
             other => Err(T3Error::Tool(format!("fake T3 has no tool {other}"))),
-        }
+        };
+        out.map(|v| (v, session))
     }
 }
 
@@ -887,6 +960,14 @@ fn t3_error(f: &Failure) -> T3Error {
 
 impl T3Client for FakeT3 {
     fn call<'a>(&'a self, tool: &'a str, args: Value) -> BoxFut<'a, Result<Value, T3Error>> {
+        Box::pin(async move { self.call_with_session(tool, args).await.map(|(v, _)| v) })
+    }
+
+    fn call_with_session<'a>(
+        &'a self,
+        tool: &'a str,
+        args: Value,
+    ) -> BoxFut<'a, Result<(Value, Option<String>), T3Error>> {
         Box::pin(async move {
             let delay = self.st().delay;
             let delay = match tool {
@@ -900,8 +981,13 @@ impl T3Client for FakeT3 {
             let (yields, hit) = {
                 let mut st = self.st();
                 st.calls.push(tool.to_string());
-                let target: Vec<String> =
-                    args["threadId"].as_str().or(args["search"].as_str()).map(String::from).into_iter().collect();
+                let target: Vec<String> = args["threadId"]
+                    .as_str()
+                    .or(args["search"].as_str())
+                    .or(args["clientRequestId"].as_str())
+                    .map(String::from)
+                    .into_iter()
+                    .collect();
                 (st.faults.yields(), st.faults.hit(&[tool], &target))
             };
             fault::jitter(yields).await;
@@ -909,11 +995,11 @@ impl T3Client for FakeT3 {
             if let Some(f) = hit.before() {
                 return Err(t3_error(f));
             }
-            let out = if tool == "sleep" { Ok(args) } else { self.handle(tool, &args) };
+            let out = if tool == "sleep" { Ok((args, self.st().session_id())) } else { self.handle(tool, &args) };
             hit.pass_after_gates().await;
             match hit.after() {
                 Some(f) => Err(t3_error(f)),
-                None => out,
+                None => out.map(|(v, s)| (v, Some(s))),
             }
         })
     }
@@ -925,6 +1011,10 @@ impl T3Client for FakeT3 {
     fn redact(&self, text: String) -> String {
         let st = self.st();
         st.voice_tokens.iter().chain(&st.voice_rejected).fold(text, |t, s| t.replace(s.as_str(), "[redacted]"))
+    }
+
+    fn session_id(&self) -> Option<String> {
+        Some(self.st().session_id())
     }
 
     fn secret_values(&self) -> Vec<String> {

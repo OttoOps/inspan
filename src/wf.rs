@@ -1368,6 +1368,7 @@ impl Wf {
                     .map(String::from)
                     .or_else(|| launch.and_then(|p| p.launch_id.clone()))
                     .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
+                auto_init: Some(auto),
             })
         })?;
         self.store.pending_mark_linked(me)?;

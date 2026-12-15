@@ -4,8 +4,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{
-    Capabilities, Delivery, Features, Harness, HarnessError, Interrupt, Launch, Launched, ListThreads, Message,
-    ModelSelection, Organize, Page, Project, ReadThread, Repository, Result, Thread, ThreadRead, View,
+    Capabilities, Delivery, Features, Harness, HarnessError, Interrupt, Launch, LaunchStatus, Launched, ListThreads,
+    Message, ModelSelection, Organize, Page, Project, ReadThread, Repository, Result, Thread, ThreadRead, View,
 };
 use crate::t3::{BoxFut, T3Client};
 
@@ -28,6 +28,7 @@ fn parse<T: DeserializeOwned>(tool: &str, what: &str, v: Value) -> Result<T> {
 }
 
 const LAUNCH: &str = "t3_thread_launch";
+const LAUNCH_STATUS: &str = "t3_thread_launch_status";
 
 fn launched(r: &Value) -> Result<Launched> {
     let Some(thread_id) = r["threadId"].as_str() else {
@@ -36,6 +37,112 @@ fn launched(r: &Value) -> Result<Launched> {
     };
     let text = |k: &str| r[k].as_str().map(String::from);
     Ok(Launched { thread_id: thread_id.into(), link: text("link"), status: text("status"), run_id: text("runId") })
+}
+
+fn is_missing_tool_error(msg: &str, tool: &str) -> bool {
+    let lower = msg.to_lowercase();
+    let tool = tool.to_lowercase();
+    let mut body = lower.trim();
+    if let Some(rest) = body.strip_prefix(&format!("{tool}:")) {
+        body = rest.trim();
+    }
+    for prefix in ["mcp error -32601:", "mcp error -32602:", "invalid params:"] {
+        if let Some(rest) = body.strip_prefix(prefix) {
+            body = rest.trim();
+        }
+    }
+    let body = body.trim_end_matches('.');
+    if matches!(body, "unknown tool" | "tool not found" | "method not found" | "no such tool" | "unsupported tool") {
+        return true;
+    }
+    [tool.clone(), format!("'{tool}'"), format!("\"{tool}\""), format!("`{tool}`")].iter().any(|name| {
+        body == format!("tool {name} not found")
+            || body == format!("tool {name} was not found")
+            || body == format!("tool {name} is not registered")
+            || body == format!("tool {name} is not supported")
+            || body == format!("unknown tool {name}")
+            || body == format!("unknown tool: {name}")
+            || body == format!("tool not found: {name}")
+            || body == format!("no such tool {name}")
+            || body == format!("no such tool: {name}")
+            || body == format!("unsupported tool {name}")
+            || body == format!("unsupported tool: {name}")
+            || body == format!("fake t3 has no tool {name}")
+    })
+}
+
+fn non_empty_thread_id(v: Option<&Value>, label: &str) -> Result<Option<String>> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(Some(s.clone())),
+        Some(_) => Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned an invalid {label}"))),
+    }
+}
+
+const THREAD_METADATA_KEYS: &[&str] =
+    &["thread", "threadId", "link", "runId", "latestRunId", "threadStatus", "archived"];
+
+fn parse_launch_status(r: &Value) -> Result<LaunchStatus> {
+    let Some(obj) = r.as_object() else {
+        return Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned a non-object payload")));
+    };
+    let Some(status) = obj.get("status").and_then(Value::as_str) else {
+        return Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned missing or non-string status")));
+    };
+    let has_thread_metadata = THREAD_METADATA_KEYS.iter().any(|k| obj.get(*k).is_some_and(|v| !v.is_null()));
+    match status {
+        "found" => {
+            let nested = match obj.get("thread") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(map)) => Some(map),
+                Some(_) => {
+                    return Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned a non-object thread field")));
+                }
+            };
+            let flat_id = non_empty_thread_id(obj.get("threadId"), "threadId")?;
+            let nested_id = non_empty_thread_id(nested.and_then(|t| t.get("threadId")), "thread.threadId")?;
+            let thread_id = match (flat_id, nested_id) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(HarnessError::Malformed(format!(
+                        "{LAUNCH_STATUS} returned conflicting threadId values"
+                    )));
+                }
+                (Some(a), _) | (None, Some(a)) => a,
+                (None, None) => {
+                    return Err(HarnessError::Malformed(format!(
+                        "{LAUNCH_STATUS} returned found without a non-empty threadId"
+                    )));
+                }
+            };
+            let text_in = |key: &str| {
+                obj.get(key)
+                    .and_then(Value::as_str)
+                    .or_else(|| nested.and_then(|t| t.get(key)).and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            };
+            let thread_status = obj
+                .get("threadStatus")
+                .and_then(Value::as_str)
+                .or_else(|| nested.and_then(|t| t.get("status")).and_then(Value::as_str))
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let run_id = text_in("runId").or_else(|| text_in("latestRunId"));
+            Ok(LaunchStatus::Found(Launched { thread_id, link: text_in("link"), status: thread_status, run_id }))
+        }
+        "in_flight" | "pending" | "rejected" | "not_found" if has_thread_metadata => {
+            Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned a non-found status with thread metadata")))
+        }
+        "in_flight" | "pending" => Ok(LaunchStatus::InFlight),
+        "rejected" => {
+            let reason = ["error", "reason", "message"]
+                .iter()
+                .find_map(|k| obj.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from));
+            Ok(LaunchStatus::Rejected(reason))
+        }
+        "not_found" => Ok(LaunchStatus::NotFound),
+        _ => Err(HarnessError::Malformed(format!("{LAUNCH_STATUS} returned an unrecognized status"))),
+    }
 }
 
 fn cursor_out(v: &Value) -> Option<String> {
@@ -247,6 +354,40 @@ impl Harness for T3CodeHarness {
                 .map(String::from)
                 .ok_or_else(|| HarnessError::Malformed(format!("{TOOL} returned no fork thread for {thread_id}")))
         })
+    }
+
+    fn launch_status<'a>(&'a self, client_request_id: &'a str) -> BoxFut<'a, Result<LaunchStatus>> {
+        Box::pin(async move { self.launch_status_with_namespace(client_request_id).await.map(|(s, _)| s) })
+    }
+
+    fn launch_status_with_namespace<'a>(
+        &'a self,
+        client_request_id: &'a str,
+    ) -> BoxFut<'a, Result<(LaunchStatus, Option<String>)>> {
+        Box::pin(async move {
+            match self.t3.call_with_session(LAUNCH_STATUS, json!({"clientRequestId": client_request_id})).await {
+                Ok((v, ns)) => match parse_launch_status(&v)? {
+                    LaunchStatus::Rejected(Some(reason)) => {
+                        let redacted = crate::t3::truncate_chars(&self.t3.redact(reason), 200);
+                        Ok((LaunchStatus::Rejected(Some(redacted)), ns))
+                    }
+                    other => Ok((other, ns)),
+                },
+                Err(crate::t3::T3Error::Tool(m)) if is_missing_tool_error(&m, LAUNCH_STATUS) => {
+                    Err(HarnessError::Unsupported("checking thread launch status"))
+                }
+                Err(crate::t3::T3Error::Tool(_)) => {
+                    Err(HarnessError::Tool(format!("{LAUNCH_STATUS} returned a tool error")))
+                }
+                Err(crate::t3::T3Error::Unavailable(_)) => {
+                    Err(HarnessError::Unavailable(format!("{LAUNCH_STATUS} is unavailable")))
+                }
+            }
+        })
+    }
+
+    fn launch_namespace(&self) -> Option<String> {
+        self.t3.session_id()
     }
 }
 
@@ -606,5 +747,208 @@ mod tests {
         assert_eq!(cursor_in("40"), json!(40));
         assert_eq!(cursor_out(&json!("")), None);
         assert_eq!(cursor_out(&Value::Null), None);
+    }
+
+    struct ErrClient(T3Error);
+
+    impl T3Client for ErrClient {
+        fn call<'a>(&'a self, _tool: &'a str, _args: Value) -> BoxFut<'a, std::result::Result<Value, T3Error>> {
+            let e = self.0.clone();
+            Box::pin(async move { Err(e) })
+        }
+
+        fn list_tools(&self) -> BoxFut<'_, std::result::Result<Vec<Value>, T3Error>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn launch_status_maps_all_contract_variants_and_malformed_payloads() {
+        let found_flat = T3CodeHarness::new(Arc::new(Canned(json!({
+            "status": "found",
+            "threadId": "launch:1",
+            "link": "https://t3/launch:1",
+            "threadStatus": "running",
+            "runId": "run:launch:1:1",
+            "archived": true,
+        }))));
+        assert_eq!(
+            found_flat.launch_status("req-1").await.unwrap(),
+            LaunchStatus::Found(Launched {
+                thread_id: "launch:1".into(),
+                link: Some("https://t3/launch:1".into()),
+                status: Some("running".into()),
+                run_id: Some("run:launch:1:1".into()),
+            })
+        );
+
+        let found_nested = T3CodeHarness::new(Arc::new(Canned(json!({
+            "status": "found",
+            "thread": {
+                "threadId": "launch:2",
+                "link": "https://t3/launch:2",
+                "status": "idle",
+                "latestRunId": "run:launch:2:1",
+            }
+        }))));
+        assert_eq!(
+            found_nested.launch_status("req-2").await.unwrap(),
+            LaunchStatus::Found(Launched {
+                thread_id: "launch:2".into(),
+                link: Some("https://t3/launch:2".into()),
+                status: Some("idle".into()),
+                run_id: Some("run:launch:2:1".into()),
+            })
+        );
+
+        let found_minimal = T3CodeHarness::new(Arc::new(Canned(json!({
+            "status": "found",
+            "threadId": "launch:3",
+        }))));
+        assert_eq!(
+            found_minimal.launch_status("req-3").await.unwrap(),
+            LaunchStatus::Found(Launched { thread_id: "launch:3".into(), link: None, status: None, run_id: None })
+        );
+
+        for raw in [json!({"status": "in_flight"}), json!({"status": "pending"})] {
+            let h = T3CodeHarness::new(Arc::new(Canned(raw)));
+            assert_eq!(h.launch_status("req-4").await.unwrap(), LaunchStatus::InFlight);
+        }
+
+        let rej_err = T3CodeHarness::new(Arc::new(Canned(json!({"status": "rejected", "error": "bad model"}))));
+        assert_eq!(rej_err.launch_status("req-5").await.unwrap(), LaunchStatus::Rejected(Some("bad model".into())));
+
+        let rej_reason = T3CodeHarness::new(Arc::new(Canned(json!({"status": "rejected", "reason": "denied"}))));
+        assert_eq!(rej_reason.launch_status("req-6").await.unwrap(), LaunchStatus::Rejected(Some("denied".into())));
+
+        let rej_plain = T3CodeHarness::new(Arc::new(Canned(json!({"status": "rejected"}))));
+        assert_eq!(rej_plain.launch_status("req-7").await.unwrap(), LaunchStatus::Rejected(None));
+
+        let nf = T3CodeHarness::new(Arc::new(Canned(json!({"status": "not_found"}))));
+        assert_eq!(nf.launch_status("req-8").await.unwrap(), LaunchStatus::NotFound);
+
+        for bad in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!({"status": 1}),
+            json!({"status": "bogus", "secret": "t3_secret_value"}),
+            json!({"status": "found"}),
+            json!({"status": "found", "threadId": ""}),
+            json!({"status": "found", "threadId": "   "}),
+            json!({"status": "found", "threadId": 42}),
+            json!({"status": "found", "thread": "not-an-object", "threadId": "launch:1"}),
+            json!({"status": "found", "threadId": "launch:1", "thread": {"threadId": "launch:2"}}),
+            json!({"status": "found", "threadId": "launch:1", "thread": {"threadId": ""}}),
+            json!({"status": "not_found", "threadId": "launch:1"}),
+            json!({"status": "not_found", "thread": {"threadId": "launch:1"}}),
+            json!({"status": "not_found", "link": "https://t3/launch:1"}),
+            json!({"status": "not_found", "runId": "run:launch:1:1"}),
+            json!({"status": "rejected", "threadId": "launch:1"}),
+            json!({"status": "rejected", "latestRunId": "run:launch:1:1"}),
+            json!({"status": "rejected", "threadStatus": "running"}),
+            json!({"status": "rejected", "archived": true}),
+            json!({"status": "in_flight", "thread": {"threadId": "launch:1"}}),
+        ] {
+            let h = T3CodeHarness::new(Arc::new(Canned(bad.clone())));
+            let err = h.launch_status("req-bad").await.unwrap_err();
+            assert!(matches!(&err, HarnessError::Malformed(_)), "{bad}: {err:?}");
+            assert!(!err.to_string().contains("t3_secret_value"), "malformed error leaked payload: {err}");
+        }
+
+        // Identical flat and nested threadIds agree and succeed.
+        let matching = T3CodeHarness::new(Arc::new(Canned(json!({
+            "status": "found",
+            "threadId": "launch:1",
+            "thread": {"threadId": "launch:1", "status": "idle"},
+        }))));
+        assert_eq!(
+            matching.launch_status("req-match").await.unwrap(),
+            LaunchStatus::Found(Launched {
+                thread_id: "launch:1".into(),
+                link: None,
+                status: Some("idle".into()),
+                run_id: None,
+            })
+        );
+
+        // Rejection reasons pass through T3Client::redact before returning.
+        struct RedactingCanned(Value, String);
+        impl T3Client for RedactingCanned {
+            fn call<'a>(&'a self, _tool: &'a str, _args: Value) -> BoxFut<'a, std::result::Result<Value, T3Error>> {
+                let v = self.0.clone();
+                Box::pin(async move { Ok(v) })
+            }
+            fn list_tools(&self) -> BoxFut<'_, std::result::Result<Vec<Value>, T3Error>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn redact(&self, text: String) -> String {
+                text.replace(&self.1, "[redacted]")
+            }
+        }
+        let secret_rej = T3CodeHarness::new(Arc::new(RedactingCanned(
+            json!({"status": "rejected", "error": "bearer tok-xyz rejected"}),
+            "tok-xyz".into(),
+        )));
+        assert_eq!(
+            secret_rej.launch_status("req-sec").await.unwrap(),
+            LaunchStatus::Rejected(Some("bearer [redacted] rejected".into()))
+        );
+
+        // Default T3Client::call_with_session returns None instead of post-reply session_id().
+        struct SessionOnlyCanned(Value);
+        impl T3Client for SessionOnlyCanned {
+            fn call<'a>(&'a self, _tool: &'a str, _args: Value) -> BoxFut<'a, std::result::Result<Value, T3Error>> {
+                let v = self.0.clone();
+                Box::pin(async move { Ok(v) })
+            }
+            fn list_tools(&self) -> BoxFut<'_, std::result::Result<Vec<Value>, T3Error>> {
+                Box::pin(async { Ok(Vec::new()) })
+            }
+            fn session_id(&self) -> Option<String> {
+                Some("unattributed-session".into())
+            }
+        }
+        let default_ns = T3CodeHarness::new(Arc::new(SessionOnlyCanned(json!({"status": "not_found"}))));
+        assert_eq!(default_ns.launch_status_with_namespace("req-ns").await.unwrap(), (LaunchStatus::NotFound, None));
+    }
+
+    #[tokio::test]
+    async fn launch_status_maps_missing_tool_errors_to_unsupported_and_preserves_other_errors() {
+        for msg in [
+            "fake T3 has no tool t3_thread_launch_status",
+            "Tool 't3_thread_launch_status' not found",
+            "t3_thread_launch_status: Tool 't3_thread_launch_status' not found",
+            "Tool t3_thread_launch_status not found",
+            "MCP error -32602: Tool t3_thread_launch_status not found",
+            "Unknown tool: t3_thread_launch_status",
+            "t3_thread_launch_status: unknown tool",
+            "Method not found",
+            "t3_thread_launch_status: tool not found",
+        ] {
+            let h = T3CodeHarness::new(Arc::new(ErrClient(T3Error::Tool(msg.into()))));
+            assert!(
+                matches!(h.launch_status("req-1").await, Err(HarnessError::Unsupported(_))),
+                "expected Unsupported for {msg:?}"
+            );
+        }
+
+        for msg in [
+            "t3_thread_launch_status: clientRequestId req-1 not found (secret-payload)",
+            "t3_thread_launch_status lookup failed: launch cache not found",
+            "t3_thread_launch_status: unknown tool in audit log",
+            "t3_thread_launch_status: tool foo not found",
+            "t3_thread_launch_status: clientRequestId is unknown",
+        ] {
+            let tool_err = T3CodeHarness::new(Arc::new(ErrClient(T3Error::Tool(msg.into()))));
+            let err = tool_err.launch_status("req-1").await.unwrap_err();
+            assert!(matches!(&err, HarnessError::Tool(_)), "expected Tool error to stay Tool for {msg:?}: {err:?}");
+            assert!(!err.to_string().contains("secret-payload"), "tool error leaked upstream text: {err}");
+        }
+
+        let down = T3CodeHarness::new(Arc::new(ErrClient(T3Error::Unavailable("T3 is down: secret-token".into()))));
+        let err = down.launch_status("req-1").await.unwrap_err();
+        assert!(matches!(&err, HarnessError::Unavailable(_)), "{err:?}");
+        assert!(!err.to_string().contains("secret-token"), "unavailable error leaked upstream text: {err}");
     }
 }

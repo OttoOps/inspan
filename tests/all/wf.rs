@@ -832,6 +832,7 @@ pub(crate) fn bare_link(child: &str, parent: &str, label: &str) -> Link {
         pr: None,
         profile: None,
         launch_id: None,
+        auto_init: None,
     }
 }
 
