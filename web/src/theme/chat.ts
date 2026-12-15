@@ -73,22 +73,28 @@ export function sameFile(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
 
-function colorsOf(file: ThemeFile): string | null {
-  let theme;
-  try {
-    theme = resolveTheme(file);
-  } catch {
-    return null;
-  }
-  const value = (v: string) => {
-    const c = parseColor(v);
-    return c ? [Math.round(c.r), Math.round(c.g), Math.round(c.b), Math.round(c.a * 1000)].join(",") : v;
-  };
-  const mode = (p: Record<string, string>) => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, value(v)]));
-  return JSON.stringify(canonical({ light: mode(theme.light), dark: mode(theme.dark) }));
+const CHANNEL_EPSILON = 1e-6;
+
+function samePalette(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => {
+    const x = a[k];
+    const y = b[k];
+    if (x === undefined || y === undefined) return false;
+    if (x === y) return true;
+    const p = parseColor(x);
+    const q = parseColor(y);
+    return !!p && !!q && Math.abs(p.r - q.r) < CHANNEL_EPSILON && Math.abs(p.g - q.g) < CHANNEL_EPSILON && Math.abs(p.b - q.b) < CHANNEL_EPSILON && Math.abs(p.a - q.a) < CHANNEL_EPSILON;
+  });
 }
 
 export function sameColors(a: ThemeFile, b: ThemeFile): boolean {
-  const left = colorsOf(a);
-  return left !== null && left === colorsOf(b);
+  try {
+    const x = resolveTheme(a);
+    const y = resolveTheme(b);
+    return samePalette(x.light, y.light) && samePalette(x.dark, y.dark);
+  } catch {
+    return false;
+  }
 }

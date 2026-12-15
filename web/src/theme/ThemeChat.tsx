@@ -98,6 +98,16 @@ async function readThemes(library: ThemeLibrary): Promise<readonly StoredTheme[]
   }
 }
 
+async function inTime<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(new Error("the board did not answer in time")), READ_GIVE_UP_MS);
+  try {
+    return await run(ctl.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const guarded = (e: unknown) => isApiError(e) && (e.status === 412 || e.status === 400);
 
 function threadLink(session: ThemeSession, text: string): ReactNode {
@@ -315,7 +325,7 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         if (!alive.current) return;
         let now: ThemeSession;
         try {
-          now = await client.get(live.id);
+          now = await inTime((signal) => client.get(live.id, { signal }));
         } catch (e) {
           if (alive.current) setError(`Could not read the session, so nothing was discarded: ${errorText(e)}`);
           return;
@@ -337,11 +347,21 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
           return;
         }
       }
+      const lateDraft = async (gone: string | null): Promise<ThemeEntry | null> => {
+        try {
+          const after = await readThemes(library);
+          return themeEntries("dispatch", after).find((e) => e.group === "library" && owns(e) && e.id !== gone) ?? null;
+        } catch {
+          return null;
+        }
+      };
       let done: Notice = { text: "Ended the theme session. Its drafts stay in Your themes.", undo: null, fail: false };
       if (draft?.id) {
         try {
           await library.discard(draft.id, draft.version ? { version: draft.version } : undefined);
-          done = { text: `Discarded the draft ${draft.name} and ended the theme session.`, undo: null, fail: false };
+          const late = await lateDraft(draft.id);
+          const also = late ? ` The agent proposed ${late.name} while the session was ending, so it stays in Your themes.` : "";
+          done = { text: `Discarded the draft ${draft.name} and ended the theme session.${also}`, undo: null, fail: false };
         } catch (e) {
           library.refresh();
           done = guarded(e)
@@ -352,7 +372,10 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         library.refresh();
         done = { text: `Ended the theme session and kept ${kept}, because it is not the draft shown here.`, undo: null, fail: false };
       } else if (discard) {
-        done = { text: "Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.", undo: null, fail: false };
+        const late = await lateDraft(null);
+        done = late
+          ? { text: `Ended the theme session and kept ${late.name}, because it is not the draft shown here.`, undo: null, fail: false }
+          : { text: "Ended the theme session. It had no unapplied draft of its own, so Your themes are unchanged.", undo: null, fail: false };
       }
       if (!alive.current) return;
       leave();
