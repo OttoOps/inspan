@@ -63,11 +63,12 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
 
   useLayoutEffect(() => {
     if (!slot) return;
+    const pane = measure ? slot.closest(".pane") : null;
     const check = () => {
       if (slot.offsetParent === null || (news && !news.isConnected)) return;
       const content = slot.firstElementChild;
       const bar = slot.parentElement?.clientWidth ?? 0;
-      const inUse = held || slot.closest(".pane")?.matches(":focus-within, :hover");
+      const inUse = held || pane?.matches(":focus-within, :hover");
       const fixed = measure && inUse && need.current > 0 && bar === barWidth.current;
       barWidth.current = bar;
       let extra = 0;
@@ -86,7 +87,19 @@ export function useSlotRoom(anchor: RefObject<HTMLElement | null>, held: boolean
     if (news) observer.observe(news);
     if (slot.parentElement) observer.observe(slot.parentElement);
     if (watchBar || measure) for (const el of slot.parentElement?.children ?? []) if (el !== slot) observer.observe(el);
-    return () => observer.disconnect();
+    let frame = 0;
+    const recheck = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(check);
+    };
+    pane?.addEventListener("pointerleave", recheck);
+    pane?.addEventListener("focusout", recheck);
+    return () => {
+      observer.disconnect();
+      pane?.removeEventListener("pointerleave", recheck);
+      pane?.removeEventListener("focusout", recheck);
+      cancelAnimationFrame(frame);
+    };
   }, [slot, held, reserve, measure, watchBar, news]);
 
   const shown = room ? slot : null;
