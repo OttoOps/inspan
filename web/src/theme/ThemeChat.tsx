@@ -379,13 +379,13 @@ export function ThemeChat({ client, library, sessions, sessionId, onSession, bas
         const after = await reread();
         const late = after ? themeEntries("dispatch", after).filter((e) => e.group === "library" && owns(e) && !seenBefore(e)).map((e) => e.name) : [];
         if (draft && unsure !== null) {
-          const still = after ? after.some((t) => t.id === draft.id && t.version === draft.version) : null;
-          if (still === false) deleted = draft;
-          else if (still === null) unknown = `Ended the theme session, but Discard could not confirm whether ${draft.name} was deleted: ${errorText(unsure)}.`;
-          else {
+          const row = after ? (after.find((t) => t.id === draft.id) ?? null) : undefined;
+          if (row === undefined) unknown = `Ended the theme session, but Discard could not confirm whether ${draft.name} was deleted: ${errorText(unsure)}.`;
+          else if (row === null) unknown = `Ended the theme session. ${draft.name} is no longer in Your themes, though Discard got no answer to its delete: ${errorText(unsure)}.`;
+          else if (row.version === draft.version) {
             fail = true;
             why = `${draft.name} could not be deleted: ${errorText(unsure)}`;
-          }
+          } else why = `${draft.name} changed after Discard read it`;
         }
         done = deleted
           ? { text: `Discarded the draft ${deleted.name} and ended the theme session.${arrived(late)}`, undo: null, fail: false }
