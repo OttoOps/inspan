@@ -233,6 +233,19 @@ async fn ready_opens_the_merge_card_with_the_delivery_chain() {
 }
 
 #[tokio::test]
+async fn a_merge_card_keeps_its_sending_worker_after_a_pool_move() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    assert_eq!(pr_event(&h, ready(HEAD)).await["status"], "gated");
+    let id = &h.app.wf.cards().unwrap()[0].id;
+    assert_eq!(h.app.wf.card_context(id).await.unwrap()["thread"], WORKER);
+
+    crate::relay::rebind(&h, WORKER, "mcp:fork", None);
+    assert_eq!(h.app.wf.card_context(id).await.unwrap()["thread"], WORKER);
+}
+
+#[tokio::test]
 async fn the_last_pr_chains_into_ticket_stages_and_stops_at_a_manual_one() {
     let h = setup(json!({"delivery": {"steps": [
         {"id": "merge", "kind": "builtin", "gate": "always", "scope": "pr"},

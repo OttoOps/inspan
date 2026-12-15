@@ -1227,8 +1227,8 @@ async fn a_cards_context_is_the_asking_threads_last_message_read_only() {
     let s = start(H::new()).await;
     join_board(&s.h, TICKET, "widgets#41").await;
     join_board(&s.h, "mcp:quiet", "widgets#42").await;
-    s.h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
-    s.h.wf("mcp:quiet", "send", json!({"kind": "blocker", "ask": "stuck"})).await;
+    let gate = s.h.wf(TICKET, "send", json!({"kind": "gate", "body": GATE})).await;
+    let blocker = s.h.wf("mcp:quiet", "send", json!({"kind": "blocker", "ask": "stuck"})).await;
     let checklist = "Windows signing checklist:\n- [ ] pick Azure Artifact Signing, an OV cert or SignPath\n- [ ] store the identity";
     s.h.fake.set_items(
         TICKET,
@@ -1244,9 +1244,13 @@ async fn a_cards_context_is_the_asking_threads_last_message_read_only() {
     let r = get("a1").await.unwrap();
     assert_eq!(r.status(), 200);
     let v: Value = r.json().await.unwrap();
-    assert_eq!(v, json!({"id": "a1", "thread": TICKET, "message": checklist}));
+    assert_eq!(v, json!({"id": "a1", "handle": gate["handle"], "thread": TICKET, "message": checklist}));
     let v: Value = get("a2").await.unwrap().json().await.unwrap();
-    assert_eq!(v, json!({"id": "a2", "thread": "mcp:quiet", "message": null}), "a thread with no message says so");
+    assert_eq!(
+        v,
+        json!({"id": "a2", "handle": blocker["handle"], "thread": "mcp:quiet", "message": null}),
+        "a thread with no message says so"
+    );
     assert_eq!(get("zz").await.unwrap().status(), 404);
     let r = s.post("/api/cards/a1/context", json!({}), Some(&s.csrf()), Some(&s.base)).await;
     assert_eq!(r.status(), 405, "the context route only reads");

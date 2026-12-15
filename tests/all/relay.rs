@@ -538,7 +538,7 @@ async fn a_worker_handoff_resolves_its_open_relayed_cards() {
     assert_eq!(to(&h, TICKET).len(), 1);
 }
 
-fn rebind(h: &H, old: &str, new: &str, link: Option<&str>) {
+pub(crate) fn rebind(h: &H, old: &str, new: &str, link: Option<&str>) {
     h.app
         .store
         .rebind(&inspan::store::Rebind { old, new, link, board: BOARD, card: None, pick: 0, summary: "moved", at: T0 })

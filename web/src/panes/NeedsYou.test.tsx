@@ -1873,6 +1873,29 @@ describe("Needs you pane", () => {
     expect(api.dismissCard).toHaveBeenCalledWith(expect.objectContaining({ token: "tok-2" }));
   });
 
+  it.each([
+    ["m1", "thread-1", false, true],
+    ["m2", "thread-1", false, false],
+    ["m1", "thread-9", false, false],
+    ["m1", "thread-1", true, true],
+    ["m2", "thread-1", true, false],
+    [undefined, "thread-1", true, false],
+  ] as const)("checks the watcher report's handle %s and ticket %s when expired=%s", async (handle, thread, expired, show) => {
+    const { user } = await mount(boardState({ cards: [card({ kind: "report", handle: "m1", ticket: "thread-1" })] }), {
+      api: {
+        message: vi.fn(async () => {
+          if (expired) throw new ApiError("http", "no message", 404);
+          return { body: "The ticket is still busy.", from: "inspan" };
+        }),
+        cardContext: vi.fn(async () => ({ handle, thread, message: "Running the board tests." })),
+      },
+    });
+    await pick(user, "c1 widgets#12", "Full message for c1 widgets#12");
+    await tick(0);
+    expect(!!screen.queryByText("Running the board tests.")).toBe(show);
+    if (show) expect(screen.queryByText(/last message is not shown/)).not.toBeInTheDocument();
+  });
+
   it("refuses to show another thread's message after the card id was reused", async () => {
     const { user } = await mount(boardState({ cards: [card({ ticket: "thread-1" })] }), {
       api: {
