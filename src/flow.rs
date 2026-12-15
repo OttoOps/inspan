@@ -484,7 +484,14 @@ struct ResolvedRepos {
     workspaces: BTreeMap<String, Vec<PathBuf>>,
 }
 
+struct TicketReads {
+    closed: HashSet<String>,
+    missing: HashSet<String>,
+    extra: Vec<Read>,
+}
+
 struct LiveChecks {
+    missing: HashSet<String>,
     covered: CoveredRepos,
     aliases: std::collections::HashMap<String, String>,
     closed: HashSet<String>,
@@ -1761,6 +1768,18 @@ fn branch_merged_query(asks: &[(String, String)]) -> (String, Value) {
         vars.insert(format!("b{i}"), json!(branch));
     }
     (format!("{FLOW_BRANCH_MERGED}{}) {{ {} }}", params.join(", "), fields.join(" ")), Value::Object(vars))
+}
+
+fn missing_ticket(resp: &Value, err: &Value, asks: &[(String, u64)]) -> Option<String> {
+    let [alias, field] = err["path"].as_array()?.as_slice() else { return None };
+    let alias = alias.as_str()?;
+    let (repo, number) = asks.get(alias.strip_prefix('t')?.parse::<usize>().ok()?)?;
+    let entry = &resp["data"][alias];
+    (err["type"] == "NOT_FOUND"
+        && field == "issue"
+        && entry["nameWithOwner"].as_str()?.eq_ignore_ascii_case(repo)
+        && entry.get("issue")?.is_null())
+    .then(|| node_key(repo, *number))
 }
 
 fn tickets_query(asks: &[(String, u64)], full: bool) -> (String, Value) {
@@ -4130,7 +4149,7 @@ impl Wf {
         })
     }
 
-    async fn ticket_reads(&self, r: &Reads, tickets: &[Ticket], full: bool) -> Result<(HashSet<String>, Vec<Read>)> {
+    async fn ticket_reads(&self, r: &Reads, tickets: &[Ticket], full: bool) -> Result<TicketReads> {
         let aliases = self.repo_aliases_snapshot();
         let open: HashSet<String> = r.reads.iter().map(|x| node_key(&x.issue.repo, x.issue.number)).collect();
         let mut asks: Vec<(String, (String, u64))> = Vec::new();
@@ -4156,6 +4175,7 @@ impl Wf {
             }
         }
         let mut closed = HashSet::new();
+        let mut missing = HashSet::new();
         let mut reads = Vec::new();
         for chunk in asks.chunks(50) {
             let issues: Vec<(String, u64)> = chunk.iter().map(|(_, i)| i.clone()).collect();
@@ -4166,6 +4186,9 @@ impl Wf {
                     "wf.flow: reading the running tickets' issues failed: {}",
                     errors(&resp).unwrap_or_else(|| "no data".into())
                 );
+            }
+            if let Some(errs) = resp["errors"].as_array() {
+                missing.extend(errs.iter().filter_map(|e| missing_ticket(&resp, e, &issues)));
             }
             for (i, (raw_repo, (query_repo, number))) in chunk.iter().enumerate() {
                 let t = &resp["data"][format!("t{i}")];
@@ -4193,7 +4216,7 @@ impl Wf {
                 }
             }
         }
-        Ok((closed, reads))
+        Ok(TicketReads { closed, missing, extra: reads })
     }
 
     pub async fn flow(&self, with_graph: bool) -> Result<Value> {
@@ -4412,7 +4435,7 @@ impl Wf {
         open: &[Ticket],
         live: &mut LiveChecks,
     ) -> Result<Option<String>> {
-        let LiveChecks { covered, aliases, closed, sc, .. } = live;
+        let LiveChecks { covered, aliases, closed, missing, sc, .. } = live;
         let cand_repo = canonicalize_repo(aliases, &candidate.repo);
         let rkey = cand_repo.to_ascii_lowercase();
         let mut running_nums: Vec<u64> = Vec::new();
@@ -4443,8 +4466,16 @@ impl Wf {
         for chunk in asks.chunks(50) {
             let (query, vars) = tickets_query(chunk, false);
             let resp = self.github.graphql(&query, vars).await?;
-            if let Some(e) = errors(&resp) {
-                bail!("wf.flow: revalidating issue paths failed: {e}");
+            if let Some(errs) = resp["errors"].as_array() {
+                let candidate_key = node_key(&cand_repo, candidate.number);
+                let confirmed_missing = |err: &Value| {
+                    missing_ticket(&resp, err, chunk).is_some_and(|key| key != candidate_key && missing.contains(&key))
+                };
+                if !errs.iter().all(confirmed_missing)
+                    && let Some(e) = errors(&resp)
+                {
+                    bail!("wf.flow: revalidating issue paths failed: {e}");
+                }
             }
             if !resp["data"].is_object() {
                 bail!("wf.flow: revalidating issue paths failed: no data");
@@ -4454,11 +4485,12 @@ impl Wf {
                 let final_repo = t["nameWithOwner"].as_str().filter(|s| s.contains('/')).unwrap_or(query_repo);
                 let issue = &t["issue"];
                 let tk = node_key(&cand_repo, *number);
-                if issue["state"] == "CLOSED" {
-                    closed.insert(tk);
-                    continue;
+                if issue.is_object() {
+                    missing.remove(&tk);
                 }
-                if issue["state"] == "OPEN" {
+                if issue["state"] == "CLOSED" {
+                    closed.insert(tk.clone());
+                } else if issue["state"] == "OPEN" {
                     closed.remove(&tk);
                 }
                 if !issue["body"].is_string() {
@@ -4829,7 +4861,8 @@ impl Wf {
         }
         self.recheck_watcher_slugs().await;
         let mut reads = self.flow_reads(Some(&cfg), false, None).await?;
-        let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+        let TicketReads { closed, missing, mut extra } =
+            self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
         reads.aliases = self.repo_aliases_snapshot();
         let dismissed_rows = self.store.flow_dismissed_edges()?;
         self.resolve_body_dependencies(&mut reads, &mut extra, false, &dismissed_rows).await?;
@@ -4886,7 +4919,10 @@ impl Wf {
             } else {
                 let others = self.open_tickets_but(&[id])?;
                 let ready = self.flow_build(&self.config(), &cfg, reads.clone(), others, &closed, &sc, Build::Read)?;
-                if !held.contains(&node_key(&pick.repo, pick.number)) && ready.queue.iter().any(|i| same(&pick, i)) {
+                if ready.active < ready.max_tickets
+                    && !held.contains(&node_key(&pick.repo, pick.number))
+                    && ready.queue.iter().any(|i| same(&pick, i))
+                {
                     previewing.push((pick, card.id));
                     continue;
                 }
@@ -4969,7 +5005,7 @@ impl Wf {
             launches.extend(picks.into_iter().map(|i| (i, None)));
         }
         drop(g);
-        let mut live = LiveChecks { covered, aliases, closed, sc, serialize: cfg.serialize_file_conflicts };
+        let mut live = LiveChecks { covered, aliases, closed, missing, sc, serialize: cfg.serialize_file_conflicts };
         let mut claims = Vec::with_capacity(launches.len());
         for (i, _) in &launches {
             claims.push(self.claim_launch(&i.url, i.node.as_deref()).await?);
@@ -5098,7 +5134,8 @@ impl Wf {
             Some(c) => {
                 self.recheck_watcher_slugs().await;
                 let mut reads = self.flow_reads(Some(c), false, None).await?;
-                let (closed, mut extra) = self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
+                let TicketReads { closed, missing, mut extra } =
+                    self.ticket_reads(&reads, &self.open_tickets()?, false).await?;
                 reads.aliases = self.repo_aliases_snapshot();
                 let dismissed_rows = self.store.flow_dismissed_edges()?;
                 self.resolve_body_dependencies(&mut reads, &mut extra, false, &dismissed_rows).await?;
@@ -5111,11 +5148,11 @@ impl Wf {
                         &dismissed_rows,
                     )
                     .await?;
-                Some((reads, closed, sc))
+                Some((reads, closed, missing, sc))
             }
             None => None,
         };
-        let seen = fresh.as_ref().and_then(|(r, _, _)| {
+        let seen = fresh.as_ref().and_then(|(r, _, _, _)| {
             r.reads
                 .iter()
                 .find(|x| x.issue.repo.eq_ignore_ascii_case(&pick.repo) && x.issue.number == pick.number)
@@ -5125,13 +5162,20 @@ impl Wf {
         let conflict_adj = cfg
             .as_ref()
             .zip(fresh.as_ref())
-            .and_then(|(c, (_, _, sc))| c.serialize_file_conflicts.then(|| sc.conflict_adj()));
+            .and_then(|(c, (_, _, _, sc))| c.serialize_file_conflicts.then(|| sc.conflict_adj()));
+        let mut capacity_reads = None;
         let (view, mut live) = match (&cfg, fresh) {
-            (Some(c), Some((reads, closed, sc))) => {
+            (Some(c), Some((reads, closed, missing, sc))) => {
+                if c.serialize_file_conflicts && word == LAUNCH {
+                    capacity_reads = Some(reads.clone());
+                }
                 let (covered, aliases) = (reads.capacity_repos(), reads.aliases.clone());
                 let view =
                     self.flow_build(&self.config(), c, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
-                (Some(view), Some(LiveChecks { covered, aliases, closed, sc, serialize: c.serialize_file_conflicts }))
+                (
+                    Some(view),
+                    Some(LiveChecks { covered, aliases, closed, missing, sc, serialize: c.serialize_file_conflicts }),
+                )
             }
             _ => (None, None),
         };
@@ -5239,13 +5283,23 @@ impl Wf {
                 Ok(())
             };
             check_mode()?;
-            let blocked = match &mut live {
+            let mut blocked = match &mut live {
                 Some(live) => Box::pin(self.launch_blocked(&i, None, live, &own)).await?,
                 None => None,
             };
             if recheck {
                 let _g = self.lock.lock().await;
                 check_mode()?;
+                let top = self.config();
+                if blocked.is_none()
+                    && let (Some(cfg), Some(reads), Some(live)) = (&top.flow, capacity_reads, &live)
+                {
+                    let others = self.open_tickets_but(&own)?;
+                    let ready = self.flow_build(&top, cfg, reads, others, &live.closed, &live.sc, Build::Read)?;
+                    if ready.active >= ready.max_tickets {
+                        blocked = Some("no ticket slot is free".to_string());
+                    }
+                }
                 resolve()?;
             }
             if let Some(block) = blocked {
