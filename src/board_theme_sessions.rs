@@ -165,7 +165,17 @@ pub struct ThemeSession {
     pub revisions: Vec<ThemeRevision>,
 }
 
-fn view(id: &str, updated_at: &str, s: &SessionRow, files: bool) -> ThemeSession {
+fn redact_theme_file(mut file: ThemeFile, redact: &dyn Fn(String) -> String) -> ThemeFile {
+    file.name = redact(file.name);
+    if let Some(src) = file.source.as_mut()
+        && let Some(label) = src.label.take()
+    {
+        src.label = Some(redact(label));
+    }
+    file
+}
+
+fn view(id: &str, updated_at: &str, s: &SessionRow, files: bool, redact: &dyn Fn(String) -> String) -> ThemeSession {
     ThemeSession {
         id: id.to_string(),
         based_on: s.based_on.clone(),
@@ -179,10 +189,10 @@ fn view(id: &str, updated_at: &str, s: &SessionRow, files: bool) -> ThemeSession
             .iter()
             .map(|t| ThemeTurn {
                 n: t.n,
-                text: t.text.clone(),
+                text: redact(t.text.clone()),
                 at: t.at.clone(),
                 status: t.status,
-                reply: t.reply.clone(),
+                reply: t.reply.as_ref().map(|r| truncate_chars(&redact(r.clone()), REPLY_CAP)),
                 replied_at: t.replied_at.clone(),
             })
             .collect(),
@@ -193,9 +203,9 @@ fn view(id: &str, updated_at: &str, s: &SessionRow, files: bool) -> ThemeSession
                 n: r.n,
                 turn: r.turn,
                 theme: r.theme.clone(),
-                name: r.name.clone(),
+                name: redact(r.name.clone()),
                 at: r.at.clone(),
-                file: files.then(|| r.file.clone()),
+                file: files.then(|| redact_theme_file(r.file.clone(), redact)),
             })
             .collect(),
     }
@@ -337,7 +347,8 @@ impl Wf {
     }
 
     pub fn theme_sessions(&self) -> Result<Vec<ThemeSession>> {
-        Ok(self.session_rows()?.iter().map(|(id, up, s)| view(id, up, s, false)).collect())
+        let redact = self.redactor();
+        Ok(self.session_rows()?.iter().map(|(id, up, s)| view(id, up, s, false, &redact)).collect())
     }
 
     pub fn theme_session(&self, id: &str) -> Result<ThemeSession> {
@@ -347,7 +358,8 @@ impl Wf {
         let rows = self.store.board_themes_all()?;
         let row = rows.iter().find(|r| r.kind == SESSION && r.id == id).ok_or_else(|| missing(id))?;
         let s = read_session(row).ok_or_else(|| missing(id))?;
-        Ok(view(id, &row.updated_at, &s, true))
+        let redact = self.redactor();
+        Ok(view(id, &row.updated_at, &s, true, &redact))
     }
 
     pub(crate) fn theme_session_thread(&self, thread: &str) -> bool {
@@ -371,7 +383,8 @@ impl Wf {
             Ok::<_, anyhow::Error>(vec![(SESSION.to_string(), id.to_string(), Some(data))])
         })??;
         let s = fresh.expect("a written session");
-        Ok((out.expect("a changed session"), view(id, &at, &s, true)))
+        let redact = self.redactor();
+        Ok((out.expect("a changed session"), view(id, &at, &s, true, &redact)))
     }
 
     pub(crate) fn create_theme_session(&self, id: &str, row: &SessionRow) -> Result<()> {
@@ -712,7 +725,7 @@ impl Wf {
                     if let Some(t) = s.turns.iter_mut().find(|t| t.n == n && t.status.open()) {
                         t.status = status;
                         if let Some(text) = &reply {
-                            t.reply = Some(truncate_chars(&self.redact(text.clone()), REPLY_CAP));
+                            t.reply = Some(self.redact(text.clone()));
                             t.replied_at = Some(now.clone());
                         }
                     }

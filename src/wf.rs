@@ -522,6 +522,72 @@ pub struct Wf {
     pub(crate) me: std::sync::Weak<Wf>,
 }
 
+const BOARD_STRUCTURAL_KEYS: &[&str] = &[
+    "id",
+    "seq",
+    "rev",
+    "status",
+    "kind",
+    "state",
+    "role",
+    "thread",
+    "parent",
+    "handle",
+    "ticket",
+    "token",
+    "at",
+    "atLocal",
+    "iso",
+    "answeredAt",
+    "finishedAt",
+    "finishedAtLocal",
+    "repliedAt",
+    "updatedAt",
+    "settledAt",
+    "createdAt",
+    "upAt",
+    "lastProgressAt",
+    "reviewDecision",
+    "mergeStateStatus",
+    "checks",
+    "verdict",
+    "resolution",
+    "phase",
+    "mode",
+    "provider",
+    "driver",
+    "driverKind",
+    "instanceId",
+    "pool",
+    "theme",
+    "basedOn",
+    "appearance",
+    "defaultTheme",
+    "project",
+    "issue",
+    "repo",
+    "target",
+];
+
+pub(crate) fn redact_board_json(value: Value, redact: &dyn Fn(String) -> String) -> Value {
+    match value {
+        Value::String(s) => Value::String(redact(s)),
+        Value::Array(a) => Value::Array(a.into_iter().map(|v| redact_board_json(v, redact)).collect()),
+        Value::Object(o) => Value::Object(
+            o.into_iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        Value::String(s) if BOARD_STRUCTURAL_KEYS.contains(&k.as_str()) => Value::String(s),
+                        other => redact_board_json(other, redact),
+                    };
+                    (k, v)
+                })
+                .collect(),
+        ),
+        v => v,
+    }
+}
+
 const MAX_PR_PAGES: usize = 20;
 const PR_LIST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -649,9 +715,17 @@ impl Wf {
         self.upstreams.redact(self.t3.redact(text))
     }
 
-    pub(crate) fn redact_value(&self, value: Value) -> Value {
+    pub(crate) fn redactor(&self) -> impl Fn(String) -> String + '_ {
         let r = self.upstreams.redactor();
-        crate::upstream::redact_json(value, &|s| r.apply(self.t3.redact(s)))
+        move |s| r.apply(self.t3.redact(s))
+    }
+
+    pub(crate) fn redact_value(&self, value: Value) -> Value {
+        crate::upstream::redact_json(value, &self.redactor())
+    }
+
+    pub(crate) fn redact_board_value(&self, value: Value) -> Value {
+        redact_board_json(value, &self.redactor())
     }
 
     #[cfg(feature = "test-sentinels")]

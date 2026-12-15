@@ -439,6 +439,10 @@ impl App {
         self.wf.redact_value(value)
     }
 
+    pub(crate) fn redact_board_value(&self, value: Value) -> Value {
+        self.wf.redact_board_value(value)
+    }
+
     fn limits(&self, timeout_ms: Option<u64>) -> Limits {
         let config = self.config();
         let ms = timeout_ms.unwrap_or(config.default_timeout_ms).clamp(MIN_TIMEOUT_MS, config.max_timeout_ms);
