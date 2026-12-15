@@ -1219,6 +1219,7 @@ pub(crate) struct ResendScan {
     pub prev_last_id: Option<String>,
     pub first_total: Option<u64>,
     pub multi_page: bool,
+    pub inconclusive: Option<String>,
     pub seen_cursors: HashSet<String>,
     pub seen_threads: HashSet<String>,
     pub checked_threads: HashSet<String>,
@@ -1238,6 +1239,7 @@ enum ExistingLaunch {
 
 const RESEND_LIST_PAGES: usize = 20;
 const RESEND_READ_CANDIDATES: usize = 50;
+const RESEND_TEXT_CHUNKS: usize = 8;
 
 pub(crate) struct LaunchSteps<'a> {
     thread: String,
@@ -5341,6 +5343,7 @@ impl Wf {
                 }
                 (Err(e), _) | (_, Err(e)) => return ExistingLaunch::Unknown(format!("reading store failed: {e:#}")),
             };
+        let mut inconclusive: Option<String> = None;
         for id in exact_links {
             match self.thread_has_launch_id(&id, &needle).await {
                 Ok(Some(found)) => {
@@ -5349,13 +5352,19 @@ impl Wf {
                 }
                 Ok(None) => {}
                 Err(e) if e.is_not_found() => {}
-                Err(e) => return ExistingLaunch::Unknown(e.to_string()),
+                Err(e) => {
+                    inconclusive.get_or_insert_with(|| e.to_string());
+                }
             }
         }
         let launched_since = parse_ts(&p.at).map(|t| plus_minutes(t, -1.0));
         let mut scan =
             self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).get(&scan_key).cloned().unwrap_or_default();
+        if let Some(err) = inconclusive {
+            scan.inconclusive.get_or_insert(err);
+        }
         let mut reads_this_pass = 0usize;
+        let mut pass_skipped: HashSet<String> = HashSet::new();
         for _ in 0..RESEND_LIST_PAGES {
             let numeric_overlap = scan
                 .cursor
@@ -5418,7 +5427,10 @@ impl Wf {
                 let matches_title = th.title.as_deref() == Some(launch.title.as_str());
                 let recent_unbound = !known_other.contains(&th.id)
                     && launched_since.zip(th.created_at.as_deref().and_then(parse_ts)).is_some_and(|(at, c)| c >= at);
-                if !(matches_title || recent_unbound) || scan.checked_threads.contains(&th.id) {
+                if !(matches_title || recent_unbound)
+                    || scan.checked_threads.contains(&th.id)
+                    || pass_skipped.contains(&th.id)
+                {
                     continue;
                 }
                 if reads_this_pass >= RESEND_READ_CANDIDATES {
@@ -5440,8 +5452,8 @@ impl Wf {
                         scan.checked_threads.insert(th.id.clone());
                     }
                     Err(e) => {
-                        self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).insert(scan_key, scan);
-                        return ExistingLaunch::Unknown(e.to_string());
+                        scan.inconclusive.get_or_insert_with(|| e.to_string());
+                        pass_skipped.insert(th.id.clone());
                     }
                 }
             }
@@ -5468,6 +5480,9 @@ impl Wf {
                 }
                 None => {
                     self.resend_scans.lock().unwrap_or_else(|e| e.into_inner()).remove(&scan_key);
+                    if let Some(err) = scan.inconclusive {
+                        return ExistingLaunch::Unknown(err);
+                    }
                     if scan.seen_threads.len() as u64 != page_total {
                         return ExistingLaunch::Unknown(format!(
                             "T3 thread list ended after {} of {page_total} threads",
@@ -5517,13 +5532,21 @@ impl Wf {
                 view: Some(View::Messages),
                 limit: Some(20),
                 max_chars_per_item: Some(20_000),
+                item_id: None,
+                text_offset: None,
                 after_position: Some(-1),
                 before_position: None,
                 run_limit: Some(1),
             })
             .await?;
+        if !read.items_present {
+            return Err(HarnessError::Malformed(format!("reading {thread_id}: missing items array")));
+        }
         let mut opening: Option<(u64, crate::harness::Item)> = None;
         for item in read.items {
+            if item.kind.is_empty() {
+                return Err(HarnessError::Malformed(format!("reading {thread_id}: item missing type")));
+            }
             if item.kind != "user_message" {
                 continue;
             }
@@ -5546,19 +5569,80 @@ impl Wf {
         if visibility != "local" || source != thread_id {
             return Ok(None);
         }
-        if item.text.as_deref().is_some_and(|t| t.contains(needle)) {
-            let th = read.thread;
-            return Ok(Some(Launched {
-                thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
-                link: th.link,
-                status: (!th.status.is_empty()).then_some(th.status),
-                run_id: th.latest_run_id,
-            }));
+        let mut text = item.text.unwrap_or_default();
+        let make_launched = |th: Thread| Launched {
+            thread_id: if th.id.is_empty() { thread_id.to_string() } else { th.id },
+            link: th.link,
+            status: (!th.status.is_empty()).then_some(th.status),
+            run_id: th.latest_run_id,
+        };
+        if text.contains(needle) {
+            return Ok(Some(make_launched(read.thread)));
         }
-        if item.text_truncated == Some(true) {
-            return Err(HarnessError::Unavailable(format!("reading {thread_id}: opening user_message was truncated")));
+        let mut truncated = item
+            .text_truncated
+            .ok_or_else(|| HarnessError::Malformed(format!("reading {thread_id}: item missing textTruncated")))?;
+        if !truncated {
+            return Ok(None);
         }
-        Ok(None)
+        let Some(item_id) = item.item_id.filter(|s| !s.is_empty()) else {
+            return Err(HarnessError::Unavailable(format!(
+                "reading {thread_id}: truncated opening user_message missing itemId"
+            )));
+        };
+        let mut next_offset = item.next_text_offset;
+        let mut last_offset = 0u64;
+        let overlap_chars = needle.chars().count();
+        for _ in 0..RESEND_TEXT_CHUNKS {
+            let Some(offset) = next_offset.filter(|&off| off > last_offset) else {
+                return Err(HarnessError::Unavailable(format!(
+                    "reading {thread_id}: truncated opening user_message did not advance nextTextOffset"
+                )));
+            };
+            last_offset = offset;
+            let cont = self
+                .harness()
+                .read_thread(&ReadThread {
+                    thread_id: thread_id.into(),
+                    view: Some(View::Messages),
+                    limit: Some(1),
+                    max_chars_per_item: Some(20_000),
+                    item_id: Some(item_id.clone()),
+                    text_offset: Some(offset),
+                    after_position: None,
+                    before_position: None,
+                    run_limit: Some(1),
+                })
+                .await?;
+            if !cont.items_present {
+                return Err(HarnessError::Malformed(format!("reading {thread_id}: continuation missing items array")));
+            }
+            let Some(chunk) = cont.items.into_iter().find(|i| i.item_id.as_deref() == Some(item_id.as_str())) else {
+                return Err(HarnessError::Unavailable(format!(
+                    "reading {thread_id}: continuation omitted item {item_id}"
+                )));
+            };
+            let tail: String = {
+                let chars: Vec<char> = text.chars().collect();
+                chars[chars.len().saturating_sub(overlap_chars)..].iter().collect()
+            };
+            let next_text = chunk.text.unwrap_or_default();
+            let combined = format!("{tail}{next_text}");
+            if combined.contains(needle) {
+                return Ok(Some(make_launched(read.thread)));
+            }
+            truncated = chunk.text_truncated.ok_or_else(|| {
+                HarnessError::Malformed(format!("reading {thread_id}: continuation missing textTruncated"))
+            })?;
+            if !truncated {
+                return Ok(None);
+            }
+            text = next_text;
+            next_offset = chunk.next_text_offset;
+        }
+        Err(HarnessError::Unavailable(format!(
+            "reading {thread_id}: opening user_message remained truncated after {RESEND_TEXT_CHUNKS} chunks"
+        )))
     }
 
     async fn rollback_resend(&self, label: &str, request_id: Option<&str>, why: &str) {

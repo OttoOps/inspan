@@ -272,6 +272,8 @@ pub struct ThreadRead {
     pub thread: Thread,
     #[serde(default, deserialize_with = "null_as_default")]
     pub items: Vec<Item>,
+    #[serde(skip)]
+    pub items_present: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub recent_runs: Vec<Run>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +299,8 @@ pub struct Item {
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_truncated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_text_offset: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visibility: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
