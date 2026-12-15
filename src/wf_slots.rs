@@ -569,16 +569,27 @@ impl Wf {
     }
 
     pub(crate) async fn pool_bases(&self, names: &BTreeSet<String>) -> PoolBases {
+        self.pool_bases_sides(names).await.0
+    }
+
+    async fn pool_bases_sides(&self, names: &BTreeSet<String>) -> (PoolBases, BTreeMap<String, Vec<Side>>) {
         let mut base = PoolBases::new();
+        let mut sides = BTreeMap::new();
         for name in names {
             if !self.config().pools.contains_key(name) {
                 base.insert(name.clone(), None);
                 continue;
             }
-            let can = self.could_pick(name, &[], &[]).await.map_err(|e| (format!("{e:#}"), pools::refused(&e)));
+            let can = match self.plan_sides(name, &[], &[], &[]).await {
+                Ok(s) => {
+                    sides.insert(name.clone(), s);
+                    Ok(())
+                }
+                Err(e) => Err((format!("{e:#}"), pools::refused(&e))),
+            };
             base.insert(name.clone(), Some(can));
         }
-        base
+        (base, sides)
     }
 
     pub(crate) async fn settle_slot(&self, slot: &ModelSlot) -> std::result::Result<ModelSlot, String> {
@@ -682,7 +693,7 @@ impl Wf {
         caps: &Caps,
         launch: &[&str],
         needs: &[String],
-    ) {
+    ) -> ReviewerProbes {
         let chained = |models: &Value, role: &str| models[role]["chain"].is_array();
         let has_chain = |models: &Value| chained(models, slots::REVIEWER_ROLE) || thread.known() || thread.explicit;
         let pools_of = |entry: &Value| -> Vec<String> {
@@ -702,7 +713,7 @@ impl Wf {
                 }
             }
         }
-        let base = self.pool_bases(&names).await;
+        let (base, unhinted) = self.pool_bases_sides(&names).await;
         let settle = |models: &mut Value| {
             for role in launch.iter().copied().filter(|r| *r != slots::REVIEWER_ROLE) {
                 if chained(models, role) {
@@ -721,7 +732,7 @@ impl Wf {
         sets.extend(eff["profiles"].as_array().into_iter().flatten().map(|p| &p["models"]));
         sets.retain(|m| has_chain(m));
         if sets.is_empty() {
-            return;
+            return ReviewerProbes { unhinted, looks: BTreeMap::new() };
         }
         let mut callers: Vec<Caller> = Vec::new();
         let mut reviewer_pools = BTreeSet::new();
@@ -735,32 +746,39 @@ impl Wf {
             callers.push(Caller::worker(models, caps, worker_pool.as_deref()));
             reviewer_pools.extend(pools_of(&models[slots::REVIEWER_ROLE]));
         }
-        let mut unlike: BTreeMap<LookKey, (bool, bool)> = BTreeMap::new();
+        let mut looks: BTreeMap<LookKey, PoolLook> = BTreeMap::new();
         for name in &reviewer_pools {
             if !matches!(base.get(name), Some(Some(Ok(()) | Err((_, false))))) {
                 continue;
             }
-            let sides = self.pool_sides(name, caps, &mut searched).await.unwrap_or_default();
             for c in callers.iter().chain([thread]).filter(|c| c.known()) {
-                let key = (name.clone(), c.families.clone(), c.drivers.clone());
-                if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                    let probe = self.could_pick_with(name, &c.drivers, &c.families, needs).await;
-                    let refused = probe.as_ref().is_err_and(pools::refused);
-                    let known = sides.iter().filter(|s| s.unready.is_none()).any(|s| slots::is_unlike(s, c));
-                    slot.insert((!refused, probe.is_ok() && known));
+                let key = look_key(name, c);
+                if let std::collections::btree_map::Entry::Vacant(slot) = looks.entry(key) {
+                    let probe = match self.plan_sides(name, &c.drivers, &c.families, needs).await {
+                        Ok(sides) => {
+                            let verified = sides.iter().any(|s| slots::is_unlike(s, c));
+                            PoolLook::Ready { unlike: true, verified }
+                        }
+                        Err(e) if pools::refused(&e) => PoolLook::Ready { unlike: false, verified: false },
+                        Err(_) => PoolLook::Inconclusive,
+                    };
+                    slot.insert(probe);
                 }
             }
         }
-        let look = |pool: &str, c: &Caller| match base.get(pool) {
+        let lone_look = |pool: &str, c: &Caller| match base.get(pool) {
             None | Some(None) => PoolLook::Missing,
             Some(Some(Err((why, true)))) => PoolLook::Unrunnable(why.clone()),
+            Some(Some(Ok(()) | Err((_, false)))) if !c.known() => PoolLook::Ready { unlike: true, verified: true },
             Some(Some(Ok(()) | Err((_, false)))) => {
-                let (unlike, verified) = unlike
-                    .get(&(pool.to_string(), c.families.clone(), c.drivers.clone()))
-                    .copied()
-                    .unwrap_or((true, false));
-                PoolLook::Ready { unlike, verified }
+                looks.get(&look_key(pool, c)).cloned().unwrap_or(PoolLook::Inconclusive)
             }
+        };
+        let chain_look = |pool: &str, c: &Caller| match base.get(pool) {
+            None | Some(None) => PoolLook::Missing,
+            Some(Some(Err((why, _)))) => PoolLook::Unrunnable(why.clone()),
+            Some(Some(Ok(()))) if !c.known() => PoolLook::Ready { unlike: true, verified: true },
+            Some(Some(Ok(()))) => looks.get(&look_key(pool, c)).cloned().unwrap_or(PoolLook::Inconclusive),
         };
         let mut workers = callers.into_iter();
         let mut choose = |models: &mut Value| {
@@ -770,19 +788,20 @@ impl Wf {
             let worker = workers.next().unwrap_or_default();
             let entry = &mut models[slots::REVIEWER_ROLE];
             if !entry["chain"].is_array() {
-                slots::judge_reviewer(entry, thread, caps, &look);
+                slots::judge_reviewer(entry, thread, caps, &lone_look);
                 return;
             }
             let who = if thread.known() || thread.explicit { thread } else { &worker };
             let mut against_worker = entry.clone();
-            slots::choose_reviewer(&mut against_worker, &worker, caps, &look);
-            slots::choose_reviewer(entry, who, caps, &look);
+            slots::choose_reviewer(&mut against_worker, &worker, caps, &chain_look);
+            slots::choose_reviewer(entry, who, caps, &chain_look);
             entry["workerWarning"] = against_worker.get("warning").cloned().unwrap_or(Value::Null);
         };
         choose(&mut eff["models"]);
         for p in eff["profiles"].as_array_mut().into_iter().flatten() {
             choose(&mut p["models"]);
         }
+        ReviewerProbes { unhinted, looks }
     }
 
     pub(crate) async fn role_needs(
@@ -869,14 +888,14 @@ impl Wf {
         slots::RoleLooks { pools, failures }
     }
 
-    async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
-        let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
-        for m in &pool.members {
-            if self.driver_of(&m.instance_id).await.is_some_and(|d| d != driver) {
-                return true;
-            }
+    async fn pool_has_runnable_other_driver(&self, pool: &str, driver: &str) -> bool {
+        let mixed = self.config().pools.get(pool).is_some_and(|p| p.mixed);
+        if !mixed {
+            return false;
         }
-        false
+        self.plan_sides(pool, &[driver.to_string()], &[], &[])
+            .await
+            .is_ok_and(|sides| sides.iter().any(|s| s.drivers.iter().any(|d| !d.is_empty() && d != driver)))
     }
 
     async fn linked_profile(&self, caller: Option<&str>) -> Option<(String, &'static str)> {
@@ -1009,6 +1028,7 @@ impl Wf {
                     (_, true) => REVIEW_LAUNCH_ROLES,
                     _ => &[],
                 };
+                let mut probes = ReviewerProbes::default();
                 if matches!(a.name.as_str(), "review" | "models" | ROLE_SLOT) {
                     let reviewing = role
                         .as_ref()
@@ -1016,7 +1036,7 @@ impl Wf {
                         .filter(|(side, _)| side == slots::REVIEWER_ROLE)
                         .map(|(_, needs)| needs)
                         .unwrap_or_default();
-                    self.choose_reviewers_needing(&caller, &mut eff, &caps, launch, &reviewing).await;
+                    probes = self.choose_reviewers_needing(&caller, &mut eff, &caps, launch, &reviewing).await;
                     let reviewer = &mut eff["models"][slots::REVIEWER_ROLE];
                     if a.instance.is_some()
                         && !caller.explicit
@@ -1025,6 +1045,33 @@ impl Wf {
                     {
                         for k in ["avoidFamily", "avoidFamilies", "avoidDriver", "avoidDrivers"] {
                             o.remove(k);
+                        }
+                        if caller.known()
+                            && o.get("warning").is_none_or(Value::is_null)
+                            && let Some(pool) = o.get("spec").and_then(|s| s["pool"].as_str()).map(String::from)
+                            && self.config().pools.contains_key(&pool)
+                        {
+                            let unhinted = if reviewing.is_empty() {
+                                probes.unhinted.get(&pool).cloned()
+                            } else {
+                                self.plan_sides(&pool, &[], &[], &reviewing).await.ok()
+                            };
+                            match unhinted {
+                                Some(sides) => {
+                                    if let Some(w) = unhinted_pool_warning(&pool, &sides, &caller, true) {
+                                        o.insert("warning".into(), json!(w));
+                                    }
+                                }
+                                None => {
+                                    o.insert(
+                                        "warning".into(),
+                                        json!(format!(
+                                            "could not verify what pool {pool} will pick without avoid hints, \
+                                             so the review may not be independent"
+                                        )),
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -1043,12 +1090,32 @@ impl Wf {
                         };
                         capabilities::needs_selection(&mut out, &needs);
                     } else if !needs.is_empty()
-                        && let Some(pool) = out["modelSelection"]["pool"].as_str()
+                        && let Some(pool) = out["modelSelection"]["pool"].as_str().map(String::from)
                     {
                         let (families, drivers) = slots::avoid_hints(&out["modelSelection"]);
-                        if let Err(e) = self.could_pick_with(pool, &drivers, &families, &needs).await {
-                            out["modelSelection"] = Value::Null;
-                            out["problem"] = json!(format!("{e:#}"));
+                        match self.plan_sides(&pool, &drivers, &families, &needs).await {
+                            Ok(sides) => {
+                                if out["side"].as_str() == Some(slots::REVIEWER_ROLE)
+                                    && out["chain"].is_null()
+                                    && caller.known()
+                                    && families.is_empty()
+                                    && drivers.is_empty()
+                                    && let Some(o) = out.as_object_mut()
+                                {
+                                    match unhinted_pool_warning(&pool, &sides, &caller, a.instance.is_some()) {
+                                        Some(w) => {
+                                            o.insert("warning".into(), json!(w));
+                                        }
+                                        None => {
+                                            o.remove("warning");
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                out["modelSelection"] = Value::Null;
+                                out["problem"] = json!(format!("{e:#}"));
+                            }
                         }
                     }
                     warnings.extend(r.role_warnings.iter().cloned());
@@ -1063,27 +1130,58 @@ impl Wf {
                         m
                     };
                     let lone = out["model"]["chain"].is_null();
+                    let mut validated_fallback = false;
                     if a.instance.is_none()
                         && !caller.explicit
                         && lone
                         && slots::avoid_hints(&out["model"]["modelSelection"]) == (Vec::new(), Vec::new())
                         && let (Some(driver), Some(pool)) =
                             (ctx.driver.as_deref(), out["model"]["spec"]["pool"].as_str())
-                        && self.pool_has_other_driver(pool, driver).await
+                        && matches!(
+                            probes.looks.get(&look_key(pool, &caller)),
+                            Some(PoolLook::Ready { unlike: false, .. })
+                        )
+                        && self.pool_has_runnable_other_driver(pool, driver).await
                     {
                         out["model"]["modelSelection"] = json!({
                             "pool": pool,
                             "avoidDriver": driver,
                             "pick": format!("wf.pick({{ pool: {pool:?}, avoidDriver: {driver:?} }}) gives the modelSelection"),
                         });
+                        validated_fallback = true;
                     }
                     let sel = out["model"]["modelSelection"].clone();
                     let (families, drivers) = slots::avoid_hints(&sel);
-                    if let Some(pool) = sel["pool"].as_str()
-                        && let Err(e) = self.could_pick(pool, &drivers, &families).await
-                    {
-                        out["model"]["modelSelection"] = Value::Null;
-                        out["model"]["problem"] = json!(format!("{e:#}"));
+                    if !validated_fallback && let Some(pool) = sel["pool"].as_str() {
+                        match self.plan_sides(pool, &drivers, &families, &[]).await {
+                            Ok(sides) => {
+                                if lone && caller.known() && families.is_empty() && drivers.is_empty() {
+                                    let warning = unhinted_pool_warning(pool, &sides, &caller, a.instance.is_some());
+                                    for target in [&mut out["model"], &mut eff["models"][slots::REVIEWER_ROLE]] {
+                                        if let Some(o) = target.as_object_mut() {
+                                            match &warning {
+                                                Some(w) => {
+                                                    o.insert("warning".into(), json!(w));
+                                                }
+                                                None => {
+                                                    o.remove("warning");
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let keep_inconclusive = lone
+                                    && out["model"]["warning"].is_string()
+                                    && self.config().pools.contains_key(pool)
+                                    && !pools::refused(&e);
+                                if !keep_inconclusive {
+                                    out["model"]["modelSelection"] = Value::Null;
+                                    out["model"]["problem"] = json!(format!("{e:#}"));
+                                }
+                            }
+                        }
                     }
                 }
                 if profiled {
@@ -1285,7 +1383,42 @@ fn reviewer_warnings(v: &Value) -> Vec<String> {
     warning(&v["models"]).into_iter().chain(profiles).collect()
 }
 
-type LookKey = (String, Vec<String>, Vec<String>);
+type LookKey = (String, Vec<String>, Vec<String>, bool);
+
+fn look_key(pool: &str, c: &Caller) -> LookKey {
+    (pool.to_string(), c.families.clone(), c.drivers.clone(), c.implicit_drivers)
+}
+
+fn unhinted_pool_warning(pool: &str, sides: &[Side], caller: &Caller, named_instance: bool) -> Option<String> {
+    let known_unlike = |s: &Side| {
+        if !caller.families.is_empty() {
+            s.family.as_ref().is_some_and(|f| !caller.families.contains(f))
+        } else {
+            slots::is_unlike(s, caller)
+        }
+    };
+    if sides.iter().all(known_unlike) {
+        return None;
+    }
+    if !named_instance && sides.iter().all(|s| slots::is_like(s, caller)) {
+        return Some(format!(
+            "every member of pool {pool} that can run is like {}, so the review is not independent",
+            caller.from
+        ));
+    }
+    let why = if named_instance { " when instance is named" } else { "" };
+    Some(format!(
+        "pool {pool} has no avoid hint{why} and can pick a member \
+         not known to be unlike {}, so the review may not be independent",
+        caller.from
+    ))
+}
+
+#[derive(Default)]
+struct ReviewerProbes {
+    unhinted: BTreeMap<String, Vec<Side>>,
+    looks: BTreeMap<LookKey, PoolLook>,
+}
 
 type Searches = BTreeMap<String, std::result::Result<Value, String>>;
 

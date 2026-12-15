@@ -15,7 +15,7 @@ use crate::config::{Config, Instances};
 use crate::family::model_family;
 use crate::field::{self, invalid, within};
 use crate::harness::{ListThreads, ReadThread, Thread, View, to_json};
-use crate::slots::{avoid_set, phrase};
+use crate::slots::{Side, avoid_set, phrase};
 use crate::store::{Limit, LimitStop, PickHold, PickRecord, Store};
 use crate::usage::{Readings, Usage, UsageSource, next_read};
 use crate::wf::{ACTIVE, Wf};
@@ -26,6 +26,8 @@ const THREAD_PAGE: u32 = 200;
 const SUBAGENT: &str = "subagent";
 pub const SAME_DRIVER: &str = "same driver as caller";
 pub const SAME_FAMILY: &str = "same family as caller";
+pub const UNCLASSIFIED_FAMILY: &str = "model family is unknown";
+pub const UNCLASSIFIED_DRIVER: &str = "driver is unknown";
 
 #[derive(Debug)]
 pub struct NoMember(pub String);
@@ -443,6 +445,7 @@ pub struct Choice {
     pub skipped: Vec<Skipped>,
     pub credits: BTreeMap<String, i64>,
     pub last_resort: bool,
+    pub warning: Option<String>,
 }
 
 pub struct Inputs<'a> {
@@ -490,7 +493,28 @@ fn by_weight(
     (best, total)
 }
 
+fn unlike_rank(
+    pool: &PoolConfig,
+    m: &PoolMember,
+    caps: &Value,
+    avoid_families: &[String],
+    avoid_drivers: &[String],
+) -> u8 {
+    if !avoid_families.is_empty() && model_family(pool.model_of(m)).is_some() {
+        return 2;
+    }
+    let driver = provider(caps, &m.instance_id).and_then(|p| p["driverKind"].as_str()).filter(|d| !d.is_empty());
+    if !avoid_drivers.is_empty() && driver.is_some() {
+        return 1;
+    }
+    0
+}
+
 pub fn choose(inp: &Inputs) -> Result<Choice> {
+    choose_with(inp, &[], &[]).map(|(c, _)| c)
+}
+
+fn choose_with(inp: &Inputs, avoid_families: &[String], avoid_drivers: &[String]) -> Result<(Choice, Vec<Side>)> {
     let Inputs { name, pool, caps, instances, running, limits, usage, credits, now } = *inp;
     let reserve = |m: &PoolMember| m.reserve_in(instances).percent;
     check_members(name, pool, caps)?;
@@ -517,7 +541,7 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
         }
     }
     let last_resort = open.is_empty() && !held.is_empty();
-    let candidates = if open.is_empty() { held.clone() } else { open };
+    let mut candidates = if open.is_empty() { held.clone() } else { open };
     if candidates.is_empty() {
         let list: Vec<String> = skipped.iter().map(|s| format!("{} {}", s.instance_id, s.reason)).collect();
         return Err(NoMember(format!("pool {name} has no member that can run: {}", list.join("; "))).into());
@@ -531,15 +555,36 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
             });
         }
     }
+    if !avoid_families.is_empty() || !avoid_drivers.is_empty() {
+        let rank = |i: usize| unlike_rank(pool, &pool.members[i], caps, avoid_families, avoid_drivers);
+        let best_rank = candidates.iter().map(|&i| rank(i)).max().unwrap_or(0);
+        if best_rank > 0 {
+            let mut kept = Vec::with_capacity(candidates.len());
+            for i in candidates {
+                if rank(i) == best_rank {
+                    kept.push(i);
+                } else {
+                    let m = &pool.members[i];
+                    let why = if !avoid_families.is_empty() && model_family(pool.model_of(m)).is_none() {
+                        UNCLASSIFIED_FAMILY
+                    } else {
+                        UNCLASSIFIED_DRIVER
+                    };
+                    skipped.push(Skipped { instance_id: m.instance_id.clone(), reason: why.into() });
+                }
+            }
+            candidates = kept;
+        }
+    }
     let mut credits = credits.clone();
-    let (chosen, base) = match pool.strategy.as_str() {
-        "priority" => (candidates[0], "priority: the first member that can run".to_string()),
+    let (selectable, chosen, base) = match pool.strategy.as_str() {
+        "priority" => (vec![candidates[0]], candidates[0], "priority: the first member that can run".to_string()),
         "cheapest" => {
             let cost = |i: usize| pool.members[i].cost;
             let low = candidates.iter().map(|&i| cost(i)).reduce(f64::min).expect("candidates is not empty");
             let group: Vec<usize> = candidates.iter().copied().filter(|&i| cost(i) == low).collect();
             let (best, total) = by_weight(pool, &group, &mut credits, running);
-            (best, format!("cheapest: cost {low}, weighted: weight {} of {total}", pool.members[best].weight))
+            (group, best, format!("cheapest: cost {low}, weighted: weight {} of {total}", pool.members[best].weight))
         }
         "headroom" => {
             let left = |i: usize| usage.get(&pool.members[i].instance_id).map(|u| u.left);
@@ -547,20 +592,36 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
                 Some(most) => {
                     let top: Vec<usize> = candidates.iter().copied().filter(|&i| left(i) == Some(most)).collect();
                     let (best, _) = by_weight(pool, &top, &mut credits, running);
-                    (best, format!("headroom: most left, {}", pct(most)))
+                    (top, best, format!("headroom: most left, {}", pct(most)))
                 }
                 None => {
                     let (best, total) = by_weight(pool, &candidates, &mut credits, running);
                     let w = pool.members[best].weight;
-                    (best, format!("headroom: no member reports usage, so weighted: weight {w} of {total}"))
+                    (candidates, best, format!("headroom: no member reports usage, so weighted: weight {w} of {total}"))
                 }
             }
         }
         _ => {
             let (best, total) = by_weight(pool, &candidates, &mut credits, running);
-            (best, format!("weighted: weight {} of {total}", pool.members[best].weight))
+            (candidates, best, format!("weighted: weight {} of {total}", pool.members[best].weight))
         }
     };
+    let sides: Vec<Side> = selectable
+        .iter()
+        .map(|&i| {
+            let m = &pool.members[i];
+            let driver = provider(caps, &m.instance_id)
+                .and_then(|p| p["driverKind"].as_str())
+                .filter(|d| !d.is_empty())
+                .or(pool.driver.as_deref().filter(|_| !pool.mixed))
+                .map(String::from);
+            Side {
+                family: model_family(pool.model_of(m)).map(String::from),
+                drivers: driver.into_iter().collect(),
+                unready: None,
+            }
+        })
+        .collect();
     let m = &pool.members[chosen];
     let base = if last_resort {
         format!("last resort: {} holds a {}% reserve and every other member is out; {base}", m.instance_id, reserve(m))
@@ -570,18 +631,29 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
     let p = provider(caps, &m.instance_id).expect("checked members");
     let driver = p["driverKind"].as_str().unwrap_or_default().to_string();
     let (model, effort) = (pool.model_of(m), pool.effort_of(m));
+    let warning = if !avoid_families.is_empty() && model_family(model).is_none() {
+        Some(format!("picked {} whose model family is unknown, so the review may not be independent", m.instance_id))
+    } else if avoid_families.is_empty() && !avoid_drivers.is_empty() && driver.is_empty() {
+        Some(format!("picked {} whose driver is unknown, so the review may not be independent", m.instance_id))
+    } else {
+        None
+    };
     let ran = format!("{driver} {model}, effort {}", effort.unwrap_or("default"));
-    Ok(Choice {
-        instance_id: m.instance_id.clone(),
-        driver,
-        model: model.to_string(),
-        effort: effort.map(String::from),
-        options: effort_options(model, effort, p).expect("a ready member offers the effort"),
-        reason: with_skips(format!("{ran}; {base}"), &skipped),
-        skipped,
-        credits,
-        last_resort,
-    })
+    Ok((
+        Choice {
+            instance_id: m.instance_id.clone(),
+            driver,
+            model: model.to_string(),
+            effort: effort.map(String::from),
+            options: effort_options(model, effort, p).expect("a ready member offers the effort"),
+            reason: with_skips(format!("{ran}; {base}"), &skipped),
+            skipped,
+            credits,
+            last_resort,
+            warning,
+        },
+        sides,
+    ))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -613,6 +685,7 @@ pub(crate) struct Avoid<'a> {
 
 struct Planned<'a> {
     choice: Choice,
+    candidates: Vec<Side>,
     credits: BTreeMap<String, i64>,
     pool: PoolConfig,
     tags: Vec<String>,
@@ -630,6 +703,8 @@ pub struct Picked {
     pub options: Value,
     pub reason: String,
     pub skipped: Vec<Skipped>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     pub model_selection: Value,
     #[serde(rename = "pick")]
     pub seq: i64,
@@ -679,6 +754,7 @@ impl Picked {
             options: c.options,
             reason: c.reason,
             skipped: c.skipped,
+            warning: c.warning,
             seq,
             debit,
         }
@@ -985,15 +1061,6 @@ impl Wf {
         self.pick_from(name, Ask { avoid, drivers: &[], families: &[], needs: &[] }).await
     }
 
-    pub(crate) async fn could_pick(
-        &self,
-        name: &str,
-        avoid_drivers: &[String],
-        avoid_families: &[String],
-    ) -> Result<()> {
-        self.could_pick_with(name, avoid_drivers, avoid_families, &[]).await
-    }
-
     pub(crate) async fn could_pick_with(
         &self,
         name: &str,
@@ -1001,12 +1068,22 @@ impl Wf {
         avoid_families: &[String],
         needs: &[String],
     ) -> Result<()> {
+        self.plan_sides(name, avoid_drivers, avoid_families, needs).await.map(|_| ())
+    }
+
+    pub(crate) async fn plan_sides(
+        &self,
+        name: &str,
+        avoid_drivers: &[String],
+        avoid_families: &[String],
+        needs: &[String],
+    ) -> Result<Vec<Side>> {
         let ask = Ask { avoid: None, drivers: avoid_drivers, families: avoid_families, needs };
-        self.plan(name, ask, false).await.map(|_| ())
+        self.plan(name, ask, false).await.map(|p| p.candidates)
     }
 
     async fn pick_from(&self, name: &str, ask: Ask<'_>) -> Result<Picked> {
-        let Planned { choice: c, credits, pool, tags, _guard } = self.plan(name, ask, true).await?;
+        let Planned { choice: c, credits, pool, tags, _guard, .. } = self.plan(name, ask, true).await?;
         let debit = debit_of(&c, &credits);
         let seq = self.store.pick_add(&pick_record(name, &pool, &c, tags, self.now())?, &debit)?;
         Ok(Picked::new(name, c, seq, debit))
@@ -1130,17 +1207,21 @@ impl Wf {
         self.note_unread(&ids, &readings, now);
         let usage = current(readings.usage, now);
         let config = &snapshot;
-        let mut c = choose(&Inputs {
-            name,
-            pool: &pool,
-            caps: &caps,
-            instances: &config.instances,
-            running: &running,
-            limits: &limits,
-            usage: &usage,
-            credits: &credits,
-            now,
-        })?;
+        let (mut c, candidates) = choose_with(
+            &Inputs {
+                name,
+                pool: &pool,
+                caps: &caps,
+                instances: &config.instances,
+                running: &running,
+                limits: &limits,
+                usage: &usage,
+                credits: &credits,
+                now,
+            },
+            avoid_families,
+            avoid_drivers,
+        )?;
         for s in avoided {
             let join = if c.skipped.is_empty() { "; skipped" } else { "," };
             c.reason = format!("{}{join} {} {}", c.reason, s.instance_id, s.reason);
@@ -1152,7 +1233,7 @@ impl Wf {
             .find(|m| m.instance_id == c.instance_id)
             .map(|m| tagger.of_member(&pool, m).tags)
             .unwrap_or_default();
-        Ok(Planned { choice: c, credits, pool, tags, _guard: guard })
+        Ok(Planned { choice: c, candidates, credits, pool, tags, _guard: guard })
     }
 
     pub(crate) fn hold(&self, picked: Picked) -> HeldPick {

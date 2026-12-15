@@ -1,8 +1,10 @@
 use crate::common::*;
 use inspan::config::Config;
-use inspan::fake::{Failure, Rule, provider};
+use inspan::fake::{Failure, FakeUsage, Rule, provider};
 use inspan::slots;
+use inspan::store::Limit;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 const CLAUDE: &str = "claude-opus-5-5";
 const GEMINI: &str = "gemini-4-neon";
@@ -1001,4 +1003,424 @@ async fn a_named_instance_gets_no_lone_pool_hint_from_either_slot_unless_it_pass
         .await;
         assert_eq!(sel(&r)["avoidFamily"], "claude", "{name}: an explicit set still applies: {r}");
     }
+}
+
+#[tokio::test]
+async fn a_pool_whose_unlike_member_cannot_run_warns_instead_of_counting_as_unlike() {
+    let h = harness(json!({"frontier": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "house-a", "model": "house-model"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("gemini-a", "gemini", &[GEMINI]),
+        provider("house-a", "codex", &["house-model"]),
+        provider("deep-a", "deepseek", &["deepseek-r1"]),
+    ]);
+    h.app
+        .store
+        .limit_set(
+            "gemini-a",
+            &Limit {
+                until: "2026-11-17T21:00:00Z".into(),
+                reason: Some("usage limit".into()),
+                at: T0.into(),
+                thread: None,
+            },
+        )
+        .unwrap();
+
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "frontier"}, {"model": "deepseek-r1"}]}}));
+    let call = slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']");
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert_eq!(r["model"]["chosen"], 1, "rate-limited unlike member cannot verify the pool: {r}");
+    assert_eq!(r["model"]["skipped"][0]["reason"], "model family and driver cannot be told apart from the avoid set");
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert_eq!(
+        r["model"]["warning"],
+        "no member of pool frontier that can run is known to be unlike the avoid set, so the review may not be independent",
+        "{r}"
+    );
+    assert_eq!(reviewer_warnings(&r).len(), 1, "{r}");
+    let v = result(&h.exec(&format!("async () => {call}")).await);
+    assert_eq!(
+        v["model"]["warning"],
+        "no member of pool frontier that can run is known to be unlike the avoid set, so the review may not be independent",
+        "{v}"
+    );
+    let picked = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'] })").await);
+    assert_eq!(picked["instanceId"], "house-a", "only the unclassified member can run: {picked}");
+
+    // Clear the rate limit and exhaust live usage instead: live usage must count the same way.
+    h.app.store.limit_clear("gemini-a").unwrap();
+    let usage = Arc::new(FakeUsage::default());
+    usage.set("gemini-a", 0.0, Some("2026-11-17T21:00:00Z"));
+    h.app.wf.set_usage_source(Some(usage.clone()));
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert!(
+        r["model"]["warning"].as_str().is_some_and(|w| w.contains("may not be independent")),
+        "usage-exhausted unlike member must warn too: {r}"
+    );
+
+    // Once gemini-a has usage again, the pool verifies with no warning and wf.pick binds gemini-a.
+    usage.set("gemini-a", 80.0, None);
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert!(r["model"].get("warning").is_none(), "{r}");
+    let picked = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'] })").await);
+    assert_eq!(picked["instanceId"], "gemini-a", "{picked}");
+}
+
+#[tokio::test]
+async fn a_failed_probe_on_a_lone_mixed_pool_skips_the_driver_fallback_and_stays_runnable() {
+    let h = harness(json!({"frontier": {"mixed": true, "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "codex-off", "model": SOL, "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        inspan::fake::disabled_provider("codex-off", "codex"),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+
+    // Inconclusive probe: T3 errors while checking the pool. Must not run the legacy driver-only fallback.
+    h.fake.fault(Rule::on("orchestrator_capabilities").target(SOL).call(1).fail(Failure::down("T3 is busy")));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "frontier", "pick": "wf.pick({ pool: \"frontier\" }) gives the modelSelection"}),
+        "inconclusive probe must leave the pool runnable without avoidDriver: {r}"
+    );
+    assert!(r["model"]["problem"].is_null(), "{r}");
+    assert_eq!(
+        r["model"]["warning"],
+        "could not verify whether pool frontier has a member unlike the caller, so the review may not be independent",
+        "{r}"
+    );
+    assert_eq!(reviewer_warnings(&r).len(), 1, "{r}");
+    let picked = result(&h.exec_as(WORKER, "async () => wf.pick({ pool: 'frontier' })").await);
+    assert_eq!(picked["instanceId"], "claude-a", "{picked}");
+
+    // Without the T3 fault, codex-off is still disabled: driver-only fallback must not null out modelSelection.
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "frontier", "pick": "wf.pick({ pool: \"frontier\" }) gives the modelSelection"}),
+        "disabled other-driver member must not trigger avoidDriver fallback: {r}"
+    );
+    assert!(r["model"]["problem"].is_null(), "{r}");
+    assert_eq!(
+        r["model"]["warning"],
+        "every member of pool frontier that can run is like the caller, so the review is not independent",
+        "{r}"
+    );
+
+    // When another driver IS runnable (same family on another driver), the driver-only fallback still applies.
+    let h_other = harness(json!({"claudes": {"mixed": true, "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "router-a", "model": "claude-sonnet-5-5"}]}}));
+    h_other.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("router-a", "openrouter", &["claude-sonnet-5-5"]),
+    ]);
+    let repo = configure(&h_other, json!({"models": {"reviewer": {"pool": "claudes"}}}));
+    let r = slot_as(&h_other, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(r["model"]["modelSelection"]["avoidDriver"], "claudeAgent", "{r}");
+    assert!(r["model"]["problem"].is_null(), "{r}");
+    assert!(r["model"]["warning"].as_str().is_some_and(|w| w.contains("not independent")), "{r}");
+
+    // A member with an omitted/empty driverKind must not trigger the driver-only fallback.
+    let h_unknown_driver = harness(json!({"claudes": {"mixed": true, "members": [
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+        {"instanceId": "unknown-drv", "model": "claude-sonnet-5-5"}]}}));
+    h_unknown_driver.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("unknown-drv", "", &["claude-sonnet-5-5"]),
+    ]);
+    let repo = configure(&h_unknown_driver, json!({"models": {"reviewer": {"pool": "claudes"}}}));
+    let r = slot_as(&h_unknown_driver, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "claudes", "pick": "wf.pick({ pool: \"claudes\" }) gives the modelSelection"}),
+        "empty driverKind is not proof of another driver: {r}"
+    );
+    assert!(r["model"]["problem"].is_null(), "{r}");
+}
+
+#[tokio::test]
+async fn a_named_instance_warns_when_an_unhinted_lone_pool_can_pick_the_callers_family() {
+    let h = harness(json!({
+        "frontier": {"mixed": true, "strategy": "priority", "members": [
+            {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"},
+            {"instanceId": "codex-a", "model": SOL, "effort": "high"}]},
+        "unlike-first": {"mixed": true, "strategy": "priority", "members": [
+            {"instanceId": "codex-a", "model": SOL, "effort": "high"},
+            {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"}]},
+        "codex-only": {"driver": "codex", "model": SOL, "effort": "high",
+                       "members": [{"instanceId": "codex-a"}]}
+    }));
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    for name in ["review", "models"] {
+        let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding(name, &repo, "instance: 'codex-a'")).await;
+        let m = if name == "review" { &r["model"] } else { &r["reviewer"] };
+        assert_eq!(
+            m["modelSelection"],
+            json!({"pool": "frontier", "pick": "wf.pick({ pool: \"frontier\" }) gives the modelSelection"}),
+            "{name}: {r}"
+        );
+        let warning = m["warning"].as_str().expect("unhinted pool that can pick caller's family must warn");
+        assert!(warning.contains("may not be independent"), "{name}: {warning}");
+        assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")], "{name}: {r}");
+    }
+    let picked = result(&h.exec_as(WORKER, "async () => wf.pick({ pool: 'frontier' })").await);
+    assert_eq!(picked["instanceId"], "claude-a", "unhinted priority pool picks the caller's family: {picked}");
+
+    // Reversed priority order: unhinted wf.pick selects codex-a, so no false warning.
+    configure(&h, json!({"models": {"reviewer": {"pool": "unlike-first"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "instance: 'codex-a'")).await;
+    assert!(r["model"].get("warning").is_none(), "priority strategy selects codex-a first: {r}");
+    assert!(reviewer_warnings(&r).is_empty(), "{r}");
+
+    // A pool whose runnable members are all unlike the caller needs no warning even when unhinted.
+    configure(&h, json!({"models": {"reviewer": {"pool": "codex-only"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "instance: 'codex-a'")).await;
+    assert!(r["model"].get("warning").is_none(), "{r}");
+    assert!(reviewer_warnings(&r).is_empty(), "{r}");
+
+    // An unclassified alias on another driver ahead of Gemini in a priority pool must still warn when unhinted.
+    let h_alias = harness(json!({"alias-first": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "router-a", "model": "house-model"},
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"}]}}));
+    h_alias.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("router-a", "openrouter", &["house-model"]),
+        provider("gemini-a", "gemini", &[GEMINI]),
+        provider("codex-a", "codex", &[SOL]),
+    ]);
+    let repo = configure(&h_alias, json!({"models": {"reviewer": {"pool": "alias-first"}}}));
+    for name in ["review", "models"] {
+        let r = slot_as(&h_alias, "claude-a", CLAUDE, &slot_avoiding(name, &repo, "instance: 'codex-a'")).await;
+        let m = if name == "review" { &r["model"] } else { &r["reviewer"] };
+        assert_eq!(
+            m["modelSelection"],
+            json!({"pool": "alias-first", "pick": "wf.pick({ pool: \"alias-first\" }) gives the modelSelection"}),
+            "{name}: {r}"
+        );
+        let warning = m["warning"].as_str().expect("unclassified first priority member must warn when unhinted");
+        assert!(warning.contains("may not be independent"), "{name}: {warning}");
+        assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")], "{name}: {r}");
+    }
+}
+
+#[tokio::test]
+async fn wf_pick_prefers_a_known_unlike_member_over_an_unclassified_member() {
+    let h = harness(json!({"frontier": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "house-a", "model": "house-model"},
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"}]}}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("house-a", "codex", &["house-model"]),
+        provider("gemini-a", "gemini", &[GEMINI]),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+
+    // Avoid set without caller: wf.slot verifies gemini-a and wf.pick must bind gemini-a, not house-a.
+    let call = slot_avoiding("review", &repo, "avoidFamilies: ['claude', 'gpt']");
+    let v = result(&h.exec(&format!("async () => {call}")).await);
+    assert!(v["model"].get("warning").is_none(), "{v}");
+    let picked = result(&h.exec("async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'] })").await);
+    assert_eq!(picked["instanceId"], "gemini-a", "must prefer known-unlike over unclassified: {picked}");
+    assert_eq!(picked["skipped"], json!([{"instanceId": "house-a", "reason": "model family is unknown"}]));
+
+    // With a Claude caller too (both avoidFamilies and avoidDriver passed): still binds gemini-a.
+    let r = slot_as(&h, "claude-a", CLAUDE, &call).await;
+    assert!(r["model"].get("warning").is_none(), "{r}");
+    let picked = result(
+        &h.exec_as(
+            WORKER,
+            "async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'], avoidDriver: 'claudeAgent' })",
+        )
+        .await,
+    );
+    assert_eq!(picked["instanceId"], "gemini-a", "{picked}");
+    assert_eq!(picked["skipped"], json!([{"instanceId": "house-a", "reason": "model family is unknown"}]));
+
+    // Regular caller (avoidFamily + avoidDriver): still prefers known-unlike gemini-a over unclassified house-a.
+    let picked = result(
+        &h.exec_as(
+            WORKER,
+            "async () => wf.pick({ pool: 'frontier', avoidFamily: 'claude', avoidDriver: 'claudeAgent' })",
+        )
+        .await,
+    );
+    assert_eq!(picked["instanceId"], "gemini-a", "{picked}");
+    assert!(picked.get("warning").is_none(), "{picked}");
+
+    // If gemini-a hits a rate limit between wf.slot and wf.pick, wf.pick falls back to house-a with a warning.
+    h.app
+        .store
+        .limit_set(
+            "gemini-a",
+            &Limit {
+                until: "2026-11-17T21:00:00Z".into(),
+                reason: Some("usage limit".into()),
+                at: T0.into(),
+                thread: None,
+            },
+        )
+        .unwrap();
+    let picked = result(
+        &h.exec_as(
+            WORKER,
+            "async () => wf.pick({ pool: 'frontier', avoidFamilies: ['claude', 'gpt'], avoidDriver: 'claudeAgent' })",
+        )
+        .await,
+    );
+    assert_eq!(picked["instanceId"], "house-a", "{picked}");
+    assert!(
+        picked["warning"].as_str().is_some_and(|w| w.contains("may not be independent")),
+        "unclassified fallback pick must warn: {picked}"
+    );
+}
+
+#[tokio::test]
+async fn empty_avoid_families_keeps_driver_verification() {
+    let h = harness(json!({}));
+    h.fake.set_providers(vec![
+        provider("claude-a", "claudeAgent", &[CLAUDE]),
+        provider("house-a", "codex", &["house-model"]),
+    ]);
+    let repo = configure(&h, json!({"models": {"reviewer": {"model": "house-model"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "avoidFamilies: []")).await;
+    assert!(
+        r["model"].get("warning").is_none(),
+        "empty avoidFamilies keeps only caller's driver, which differs from codex: {r}"
+    );
+    assert_eq!(r["model"]["modelSelection"]["instanceId"], "house-a");
+}
+
+#[tokio::test]
+async fn failed_pool_probe_advances_chain_and_surfaces_callerless_lone_pool_error() {
+    let h = harness(json!({"neon": {"driver": "gemini", "model": GEMINI, "effort": "high",
+                                    "members": [{"instanceId": "gemini-a"}]}}));
+    let repo = configure(&h, json!({"models": {"reviewer": [{"pool": "neon"}, {"model": SOL, "effort": "high"}]}}));
+    h.fake.fault(Rule::on("orchestrator_capabilities").target(GEMINI).call(1).fail(Failure::down("T3 is busy")));
+    let v = result(&h.exec(&format!("async () => {}", slot("review", &repo))).await);
+    assert_eq!(v["model"]["chosen"], 1, "chain must skip a pool whose base probe failed: {v}");
+    assert_eq!(v["model"]["modelSelection"], selection("codex-a", SOL));
+
+    configure(&h, json!({"models": {"reviewer": {"pool": "neon"}}}));
+    h.fake.fault(Rule::on("orchestrator_capabilities").target(GEMINI).call(1).fail(Failure::down("T3 is busy")));
+    let v = result(&h.exec(&format!("async () => {}", slot("review", &repo))).await);
+    assert_eq!(v["model"]["modelSelection"], json!(null), "callerless lone pool must surface T3 failure: {v}");
+    assert!(v["model"]["problem"].as_str().is_some_and(|p| p.contains("T3 is busy")), "{v}");
+}
+
+#[tokio::test]
+async fn named_instance_review_warns_when_same_family_member_recovers_before_final_probe() {
+    struct RecoveringUsage(std::sync::atomic::AtomicUsize);
+    impl inspan::usage::UsageSource for RecoveringUsage {
+        fn usage<'a>(
+            &'a self,
+            _instances: &'a [String],
+        ) -> inspan::t3::BoxFut<'a, anyhow::Result<inspan::usage::Readings>> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                let mut usage = std::collections::BTreeMap::new();
+                let left = if n == 0 { 0.0 } else { 80.0 };
+                usage.insert("claude-a".into(), inspan::usage::Usage { left, resets_at: None });
+                Ok(inspan::usage::Readings { usage, ..Default::default() })
+            })
+        }
+    }
+
+    let h = harness(json!({"claudes": {"driver": "claudeAgent", "model": CLAUDE, "effort": "high",
+                                       "members": [{"instanceId": "claude-a"}]}}));
+    h.app.wf.set_usage_source(Some(Arc::new(RecoveringUsage(std::sync::atomic::AtomicUsize::new(0)))));
+    let repo = configure(&h, json!({"models": {"reviewer": {"pool": "claudes"}}}));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("review", &repo, "instance: 'codex-a'")).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "claudes", "pick": "wf.pick({ pool: \"claudes\" }) gives the modelSelection"}),
+        "{r}"
+    );
+    let warning = r["model"]["warning"].as_str().expect("final probe finding same-family member must warn");
+    assert!(warning.contains("may not be independent"), "{warning}");
+    assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")], "{r}");
+
+    // S13: omitting instance when the lone pool recovers between base and final probe must also warn.
+    h.app.wf.set_usage_source(Some(Arc::new(RecoveringUsage(std::sync::atomic::AtomicUsize::new(0)))));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot("review", &repo)).await;
+    assert_eq!(
+        r["model"]["modelSelection"],
+        json!({"pool": "claudes", "pick": "wf.pick({ pool: \"claudes\" }) gives the modelSelection"}),
+        "{r}"
+    );
+    let warning = r["model"]["warning"].as_str().expect("recovering same-family lone pool without instance must warn");
+    assert!(warning.contains("not independent"), "{warning}");
+    assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")], "{r}");
+    let picked = result(&h.exec_as(WORKER, "async () => wf.pick({ pool: 'claudes' })").await);
+    assert_eq!(picked["instanceId"], "claude-a", "{picked}");
+
+    // S9: the same recovery scenario through wf.slot("models") must also warn when base probe could not verify.
+    h.app.wf.set_usage_source(Some(Arc::new(RecoveringUsage(std::sync::atomic::AtomicUsize::new(0)))));
+    let r = slot_as(&h, "claude-a", CLAUDE, &slot_avoiding("models", &repo, "instance: 'codex-a'")).await;
+    let warning = r["reviewer"]["warning"].as_str().expect("models slot must warn when unhinted base probe failed");
+    assert!(warning.contains("may not be independent"), "{warning}");
+    assert_eq!(reviewer_warnings(&r), [format!("model reviewer: {warning}")], "{r}");
+
+    // S12: when an unlike member recovers first in priority before the final unhinted probe, stale same-family warning clears.
+    struct UnlikeRecoveringUsage(std::sync::atomic::AtomicUsize);
+    impl inspan::usage::UsageSource for UnlikeRecoveringUsage {
+        fn usage<'a>(
+            &'a self,
+            _instances: &'a [String],
+        ) -> inspan::t3::BoxFut<'a, anyhow::Result<inspan::usage::Readings>> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                let mut usage = std::collections::BTreeMap::new();
+                usage.insert("claude-a".into(), inspan::usage::Usage { left: 80.0, resets_at: None });
+                let gemini_left = if n < 2 { 0.0 } else { 80.0 };
+                usage.insert("gemini-a".into(), inspan::usage::Usage { left: gemini_left, resets_at: None });
+                Ok(inspan::usage::Readings { usage, ..Default::default() })
+            })
+        }
+    }
+    let h_rec = harness(json!({"frontier": {"mixed": true, "strategy": "priority", "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"}]}}));
+    h_rec.app.wf.set_usage_source(Some(Arc::new(UnlikeRecoveringUsage(std::sync::atomic::AtomicUsize::new(0)))));
+    let repo_rec = configure(&h_rec, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h_rec, "claude-a", CLAUDE, &slot_avoiding("review", &repo_rec, "instance: 'codex-a'")).await;
+    assert!(r["model"].get("warning").is_none(), "recovered unlike priority member clears stale warning: {r}");
+    assert!(reviewer_warnings(&r).is_empty(), "{r}");
+
+    // S14: when an unlike member recovers in a weighted pool alongside a same-family member, stale categorical warning is replaced.
+    let h_weighted = harness(json!({"frontier": {"mixed": true, "strategy": "weighted", "members": [
+        {"instanceId": "gemini-a", "model": GEMINI, "effort": "high"},
+        {"instanceId": "claude-a", "model": CLAUDE, "effort": "high"}]}}));
+    h_weighted.app.wf.set_usage_source(Some(Arc::new(UnlikeRecoveringUsage(std::sync::atomic::AtomicUsize::new(0)))));
+    let repo_w = configure(&h_weighted, json!({"models": {"reviewer": {"pool": "frontier"}}}));
+    let r = slot_as(&h_weighted, "claude-a", CLAUDE, &slot_avoiding("review", &repo_w, "instance: 'codex-a'")).await;
+    let warning = r["model"]["warning"].as_str().expect("weighted pool with same-family member must warn");
+    assert!(warning.contains("may not be independent"), "stale categorical warning must be replaced: {warning}");
+    assert!(!warning.contains("every member"), "stale categorical warning must be replaced: {warning}");
+
+    // S11: a worker role with capability needs resolved via named instance must not get a review-independence warning.
+    let h_role = harness(json!({"claudes": {"driver": "claudeAgent", "model": CLAUDE, "effort": "high",
+                                            "members": [{"instanceId": "claude-a", "capabilities": ["vision"]}]}}));
+    let repo_role = configure(&h_role, json!({"models": {"worker": {"pool": "claudes"}}}));
+    std::fs::write(
+        std::path::Path::new(&repo_role).join(".inspan.json"),
+        json!({"version": 1, "roles": {"designer": {"description": "UI worker", "side": "worker", "needs": ["vision"]}}})
+            .to_string(),
+    )
+    .unwrap();
+    let r = slot_as(
+        &h_role,
+        "claude-a",
+        CLAUDE,
+        &format!("wf.slot(\"role\", {{ role: \"designer\", repo: {repo_role:?}, instance: \"codex-a\" }})"),
+    )
+    .await;
+    assert!(r.get("warning").is_none(), "worker role must not receive review-independence warning: {r}");
 }

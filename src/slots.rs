@@ -1638,7 +1638,7 @@ fn bound_view(
         match pool_look(pool) {
             PoolLook::Missing => out["problem"] = json!(format!("pool {pool} is not in inspan's config")),
             PoolLook::Unrunnable(why) => out["problem"] = json!(why),
-            PoolLook::Ready { .. } | PoolLook::Unchecked => {}
+            PoolLook::Ready { .. } | PoolLook::Unchecked | PoolLook::Inconclusive => {}
         }
     }
     capabilities::settle_needs(&mut out, &needs);
@@ -4021,6 +4021,7 @@ pub struct Caller {
     pub drivers: Vec<String>,
     pub from: String,
     pub explicit: bool,
+    pub implicit_drivers: bool,
 }
 
 impl Caller {
@@ -4030,6 +4031,7 @@ impl Caller {
             drivers: driver.filter(|d| !d.is_empty()).map(String::from).into_iter().collect(),
             from: "the caller".into(),
             explicit: false,
+            implicit_drivers: false,
         }
     }
 
@@ -4056,6 +4058,7 @@ impl Caller {
             drivers: if drivers.len() == 1 { drivers } else { Vec::new() },
             from: "models.worker".into(),
             explicit: false,
+            implicit_drivers: false,
         }
     }
 
@@ -4063,11 +4066,14 @@ impl Caller {
         if families.is_none() && drivers.is_none() {
             return self;
         }
+        let next_families = families.map_or(self.families, |f| avoid_set(f, true));
+        let implicit_drivers = !next_families.is_empty() && drivers.is_none() && !self.drivers.is_empty();
         Caller {
-            families: families.map_or(self.families, |f| avoid_set(f, true)),
+            families: next_families,
             drivers: drivers.map_or(self.drivers, |d| avoid_set(d, false)),
             from: "the avoid set".into(),
             explicit: true,
+            implicit_drivers,
         }
     }
 
@@ -4149,6 +4155,7 @@ pub enum PoolLook {
     Unchecked,
     Missing,
     Unrunnable(String),
+    Inconclusive,
     Ready { unlike: bool, verified: bool },
 }
 
@@ -4206,6 +4213,8 @@ fn likeness(side: &Side, caller: &Caller) -> Likeness {
     if side.drivers.iter().all(|x| caller.drivers.contains(x)) {
         let d = phrase(&side.drivers);
         Likeness::Same(format!("same driver as {} ({d}), and no model family to tell them apart", caller.from))
+    } else if caller.implicit_drivers {
+        Likeness::Unknown
     } else {
         Likeness::Other
     }
@@ -4284,13 +4293,13 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
                     skipped.push((i, format!("pool {pool} is not in inspan's config")));
                     continue;
                 }
-                PoolLook::Unchecked | PoolLook::Unrunnable(_) => Likeness::Unknown,
+                PoolLook::Unchecked | PoolLook::Unrunnable(_) | PoolLook::Inconclusive => Likeness::Unknown,
                 PoolLook::Ready { unlike: false, .. } => {
                     Likeness::Same(format!("every member that can run is like {}", caller.from))
                 }
                 PoolLook::Ready { unlike: true, verified } => {
                     avoid = caller.hints();
-                    if caller.explicit && caller.known() && !verified { Likeness::Unknown } else { Likeness::Other }
+                    if caller.known() && !verified { Likeness::Unknown } else { Likeness::Other }
                 }
             },
             _ => {
@@ -4311,9 +4320,11 @@ pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &
         if first_usable.is_none() {
             first_usable = Some((i, avoid.clone()));
         }
+        let unverified_pool =
+            matches!(&looks[i], Some(PoolLook::Ready { unlike: true, verified: false } | PoolLook::Inconclusive));
         match like {
             Likeness::Same(why) => skipped.push((i, why)),
-            Likeness::Unknown if caller.explicit && caller.known() => {
+            Likeness::Unknown if caller.known() && (caller.explicit || unverified_pool) => {
                 skipped.push((i, format!("model family and driver cannot be told apart from {}", caller.from)));
                 if first_unknown.is_none() {
                     first_unknown = Some((i, avoid));
@@ -4427,7 +4438,7 @@ pub fn judge_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &d
                 avoid = caller.hints();
                 None
             }
-            PoolLook::Ready { unlike: true, verified: false } if caller.explicit => {
+            PoolLook::Ready { unlike: true, verified: false } => {
                 avoid = caller.hints();
                 Some(format!(
                     "no member of pool {pool} that can run is known to be unlike {}, so the review may not be \
@@ -4435,7 +4446,11 @@ pub fn judge_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &d
                     caller.from
                 ))
             }
-            _ => None,
+            PoolLook::Inconclusive => Some(format!(
+                "could not verify whether pool {pool} has a member unlike {}, so the review may not be independent",
+                caller.from
+            )),
+            PoolLook::Unchecked | PoolLook::Missing | PoolLook::Unrunnable(_) => None,
         },
         None => {
             let side = Side {

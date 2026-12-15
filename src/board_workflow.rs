@@ -650,7 +650,7 @@ fn eval_tier_entry(
             match crate::wf_slots::launch_look(pool_base, pool) {
                 PoolLook::Missing => eff["problem"] = json!(format!("pool {pool} is not in inspan's config")),
                 PoolLook::Unrunnable(why) => eff["problem"] = json!(why),
-                PoolLook::Ready { .. } | PoolLook::Unchecked => {}
+                PoolLook::Ready { .. } | PoolLook::Unchecked | PoolLook::Inconclusive => {}
             }
         }
         if report_problems && let Some(p) = eff["problem"].as_str() {
