@@ -683,7 +683,7 @@ describe("ThemeChat", () => {
     await screen.findByText("Ended the theme session. Quay Warm is no longer in Your themes, though Discard got no answer to its delete: the connection dropped.");
   });
 
-  it("never claims a delete with no answer when another tab saved the draft meanwhile", async () => {
+  it("never claims a delete either way with no answer when another version holds the id", async () => {
     const { user, board, library } = await setup();
     await start(user, "warmer");
     act(() => board.propose("ts1", WARM));
@@ -694,7 +694,27 @@ describe("ThemeChat", () => {
       throw new ApiError("network", "the connection dropped", 0, null);
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it.");
+    await screen.findByText("Ended the theme session. Discard got no answer to its delete, and Your themes now hold another version of Quay Warm: the connection dropped.");
+  });
+
+  it("names a late draft when the delete got no answer and the shown draft is gone", async () => {
+    const { user, board, library, client } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const end = vi.mocked(client.end);
+    const ending = end.getMockImplementation()!;
+    end.mockImplementationOnce(async (id) => {
+      board.themes = [...board.themes, { id: "quay-warmer", name: "Quay Warmer", updatedAt: AT, version: "q1", file: WARMER, proposal: { thread: "th-1", basedOn: null, at: AT } }];
+      return ending(id);
+    });
+    vi.mocked(library.client.remove).mockImplementationOnce(async () => {
+      board.themes = board.themes.filter((t) => t.id !== "quay-warm");
+      throw new ApiError("network", "the connection dropped", 0, null);
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session. Quay Warm is no longer in Your themes, though Discard got no answer to its delete: the connection dropped. The agent proposed Quay Warmer while the session was ending, so it stays in Your themes.");
   });
 
   it("says it could not confirm a delete when neither the answer nor a later read came back", async () => {
