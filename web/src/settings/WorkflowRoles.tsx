@@ -16,6 +16,7 @@ import {
   move,
   resolveRoleAnchor,
   roleFallbackLabel,
+  sameKey,
   settleBindingRow,
   sourceLabel,
   switchBindingMode,
@@ -335,6 +336,7 @@ export function TiersSection({
   const busyOp = useRef(0);
   const [ed, setEdState] = useState<TierEdit | null>(first.ed);
   const [busyRow, setBusyRow] = useState("");
+  const busyRowRef = useRef("");
   const [said, setSaid] = useState<WfMsg | null>(first.said);
   const edRef = useRef<TierEdit | null>(first.ed);
   useAuthStash("workflow-tiers", () => (keep ? tierStash(edRef.current) : null));
@@ -410,7 +412,7 @@ export function TiersSection({
 
   const save = async () => {
     const cur = edRef.current;
-    if (!cur || cur.busy || (!cur.add && cur.target !== null && busyRow === cur.target)) return;
+    if (!cur || cur.busy || (!cur.add && cur.target !== null && busyRowRef.current && sameKey(busyRowRef.current, cur.target))) return;
     const tierName = cur.tier.trim();
     const problem = (cur.add ? tierNameProblem(tierName, tiers) : "") || bindingProblem(cur.draft);
     if (problem) {
@@ -452,14 +454,18 @@ export function TiersSection({
   };
 
   const remove = async (t: WfTier) => {
-    if (!t.editable || !t.set || busyRow || ed?.busy) return;
+    if (!t.editable || !t.set || busyRowRef.current || edRef.current?.busy) return;
     const op = ++busyOp.current;
     const activeEdId = edRef.current?.id ?? null;
     const draftAtStart = edRef.current?.draft;
+    busyRowRef.current = t.name;
     setBusyRow(t.name);
     setSaid({ text: t.builtin ? `Resetting tier ${t.name}...` : `Clearing tier ${t.name}...` });
     const { fail, data } = await write("DELETE", t.name, null);
-    if (busyOp.current === op) setBusyRow("");
+    if (busyOp.current === op) {
+      busyRowRef.current = "";
+      setBusyRow("");
+    }
     if (fail) {
       if (busyOp.current === op) setSaid({ text: fail.text, tone: "bad" });
       return;
@@ -490,7 +496,7 @@ export function TiersSection({
   const setCount = tiers.filter((t) => t.set).length;
   const curSummary = setCount ? `${setCount} saved${customCount ? ` · ${customCount} custom` : ""}` : "All built-in defaults";
   const nameErr = ed?.add && ed.touched ? tierNameProblem(ed.tier, tiers) : "";
-  const clearingEd = !!ed && !ed.add && ed.target !== null && busyRow === ed.target;
+  const clearingEd = !!ed && !ed.add && ed.target !== null && !!busyRow && sameKey(busyRow, ed.target);
   const edFrozen = !!ed && (ed.busy || clearingEd);
   const idp = "wf-tiers-ed";
 
@@ -608,7 +614,9 @@ export function TiersSection({
               models={models}
               rowErr={ed.rowErr}
               idp={idp}
-              onChange={(draft) => setEd((x) => (x && !x.busy && (x.add || x.target !== busyRow) ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))}
+              onChange={(draft) =>
+                setEd((x) => (x && !x.busy && (x.add || !x.target || !busyRowRef.current || !sameKey(busyRowRef.current, x.target)) ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))
+              }
             />
           </div>
           <div className="wf-acts">
@@ -884,7 +892,8 @@ export function RolesSection({
   const nextId = useRef(first.ed ? 1 : 0);
   const busyOp = useRef(0);
   const [ed, setEdState] = useState<RoleEdit | null>(first.ed);
-  const [busyKey, setBusyKey] = useState("");
+  const [busyTarget, setBusyTarget] = useState<{ repo: string; role: string } | null>(null);
+  const busyTargetRef = useRef<{ repo: string; role: string } | null>(null);
   const [said, setSaid] = useState<WfMsg | null>(first.said);
   const edRef = useRef<RoleEdit | null>(first.ed);
   useAuthStash("workflow-roles", () => (keep ? roleStash(edRef.current) : null));
@@ -938,24 +947,29 @@ export function RolesSection({
     }));
   };
 
+  const sameRoleTarget = (a: { repo: string; role: string }, b: { repo: string; role: string }) =>
+    sameKey(a.repo, b.repo) && sameKey(a.role, b.role);
+
+  const roleHasExactBinding = (data: WfData | null, repo: string, role: string) =>
+    !!data?.roles.some(
+      (g) =>
+        g.key !== null &&
+        sameKey(g.key, repo) &&
+        (g.roles.some((r) => r.role === role && r.set) || g.unusedBindings.some((u) => u.role === role)),
+    );
+
   const save = async () => {
     const cur = edRef.current;
-    if (!cur || cur.busy || busyKey === `${cur.repo}:${cur.role}`) return;
+    if (!cur || cur.busy || (busyTargetRef.current && sameRoleTarget(cur, busyTargetRef.current))) return;
     const problem = bindingProblem(cur.draft);
     if (problem) {
       setEd((e) => (e && e.id === cur.id ? { ...e, msg: { text: problem, tone: "bad" } } : e));
       return;
     }
-    const targetRole = resolveRoleAnchor(s.data, cur)?.role ?? cur.role;
     setEd((e) => (e && e.id === cur.id ? { ...e, busy: true, msg: { text: "Saving..." }, rowErr: {} } : e));
-    const { fail } = await write("PUT", cur.repo, targetRole, bindingPayload(cur.draft), { rev: cur.rev, session: cur.session ?? null });
+    const { fail } = await write("PUT", cur.repo, cur.role, bindingPayload(cur.draft), { rev: cur.rev, session: cur.session ?? null });
     if (edRef.current?.id !== cur.id) return;
     if (fail) {
-      if (fail.reloaded !== null && !fail.data?.projectsError && !resolveRoleAnchor(fail.data, cur)) {
-        setEd((e) => (e?.id === cur.id ? null : e));
-        setSaid({ text: `Role ${targetRole} for ${cur.repo} changed while you edited it. Check the reloaded roles and try again.`, tone: "bad" });
-        return;
-      }
       setEd((e) =>
         e && e.id === cur.id
           ? {
@@ -963,36 +977,41 @@ export function RolesSection({
               busy: false,
               ...(fail.reloaded !== null ? { rev: fail.reloaded, session: fail.session } : {}),
               msg: { text: fail.text, tone: "bad" },
-              rowErr: bindingRowErrors(`role ${targetRole}`, fail.text),
+              rowErr: bindingRowErrors(`role ${cur.role}`, fail.text),
             }
           : e,
       );
       return;
     }
     setEd((e) => (e?.id === cur.id ? null : e));
-    setSaid({ text: `Saved role ${targetRole} for ${cur.repo}.`, tone: "good" });
+    setSaid({ text: `Saved role ${cur.role} for ${cur.repo}.`, tone: "good" });
   };
 
   const clear = async (repo: string, role: string) => {
-    if (busyKey || ed?.busy) return;
+    if (busyTargetRef.current || edRef.current?.busy) return;
     const op = ++busyOp.current;
     const activeEdId = edRef.current?.id ?? null;
     const draftAtStart = edRef.current?.draft;
-    const key = `${repo}:${role}`;
-    setBusyKey(key);
+    const target = { repo, role };
+    busyTargetRef.current = target;
+    setBusyTarget(target);
     setSaid({ text: `Clearing role ${role} for ${repo}...` });
-    const { fail } = await write("DELETE", repo, role, null);
-    if (busyOp.current === op) setBusyKey("");
+    const { fail, data } = await write("DELETE", repo, role, null);
+    if (busyOp.current === op) {
+      busyTargetRef.current = null;
+      setBusyTarget(null);
+    }
     if (fail) {
       if (busyOp.current === op) setSaid({ text: fail.text, tone: "bad" });
       return;
     }
+    const cur = edRef.current;
     if (
       activeEdId !== null &&
-      edRef.current?.id === activeEdId &&
-      edRef.current.draft === draftAtStart &&
-      edRef.current.repo === repo &&
-      edRef.current.role === role
+      cur?.id === activeEdId &&
+      cur.draft === draftAtStart &&
+      sameRoleTarget(cur, target) &&
+      (cur.role === role || !roleHasExactBinding(data, cur.repo, cur.role))
     ) {
       setEd((e) => (e?.id === activeEdId && e.draft === draftAtStart ? null : e));
     }
@@ -1001,11 +1020,11 @@ export function RolesSection({
 
   const anchor = ed ? resolveRoleAnchor(s.data, ed) : null;
   const editingHere = (projectId: string | null, repo: string | null, role: string, isUnused: boolean) =>
-    !!ed && !!anchor && repo !== null && ed.repo === repo && anchor.role === role && anchor.projectId === projectId && anchor.isUnused === isUnused;
+    !!ed && !!anchor && repo !== null && anchor.repo === repo && anchor.role === role && anchor.projectId === projectId && anchor.isUnused === isUnused;
   const roleCount = groups.reduce((n, g) => n + g.roles.length, 0);
   const curSummary = groups.length ? `${groups.length} ${groups.length === 1 ? "repository" : "repositories"}${roleCount ? ` · ${roleCount} ${roleCount === 1 ? "role" : "roles"}` : ""}` : "None";
   const orphanEditor = !!ed && !anchor;
-  const clearingEd = !!ed && `${ed.repo}:${ed.role}` === busyKey;
+  const clearingEd = !!ed && !!busyTarget && sameRoleTarget(ed, busyTarget);
   const edFrozen = !!ed && (ed.busy || clearingEd);
   const detachedNotice = orphanEditor
     ? s.data?.projectsError
@@ -1022,7 +1041,9 @@ export function RolesSection({
         idp="wf-roles-ed"
         frozen={edFrozen}
         detachedNotice={notice}
-        onChange={(draft) => setEd((x) => (x && !x.busy && busyKey !== `${x.repo}:${x.role}` ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))}
+        onChange={(draft) =>
+          setEd((x) => (x && !x.busy && (!busyTargetRef.current || !sameRoleTarget(x, busyTargetRef.current)) ? { ...x, draft, touched: true, rowErr: {}, msg: null } : x))
+        }
         onSave={() => void save()}
         onCancel={() => setEd(() => null)}
       />
@@ -1053,8 +1074,8 @@ export function RolesSection({
             const heading = g.title || g.key || g.repo || "Repository";
             const sub = g.title && (g.key || g.repo) ? g.key || g.repo : "";
             const gid = `wf-role-repo-${gi}`;
-            const editDisabled = !!busyKey || !!ed;
-            const clearDisabled = !!busyKey || !!ed?.busy;
+            const editDisabled = !!busyTarget || !!ed;
+            const clearDisabled = !!busyTarget || !!ed?.busy;
             return (
               <div key={`${g.projectId ?? "saved"}:${g.key ?? g.repo ?? gi}`} className="wf-role-repo" role="group" aria-labelledby={`${gid}-h`}>
                 <div className="wf-row wf-role-repo-h">

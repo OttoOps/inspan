@@ -694,7 +694,7 @@ export function valueSummary(slot: WorkflowSlot, v: JsonValue | undefined): stri
 }
 
 const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
-const sameKey = (a: string, b: string) => asciiLower(a) === asciiLower(b);
+export const sameKey = (a: string, b: string) => asciiLower(a) === asciiLower(b);
 
 export function overrideRows(data: WfData | null, slot: WorkflowSlot): OverrideRow[] {
   if (!data) return [];
@@ -1074,46 +1074,80 @@ export function roleTargetExists(data: WfData | null, repo: string, role: string
 export function resolveRoleAnchor(
   data: WfData | null,
   ed: { projectId: string | null; repo: string; role: string; isUnused: boolean },
-): { projectId: string | null; isUnused: boolean; role: string } | null {
+): { projectId: string | null; repo: string; isUnused: boolean; role: string } | null {
   if (!data) return null;
   if (data.projectsError && (ed.projectId !== null || !ed.isUnused)) return null;
-  const groups = data.roles.filter((g) => g.editable && g.key === ed.repo);
-  const exact = groups.find((g) => g.projectId === ed.projectId);
+  const hasSavedCaseDup = data.roles.some(
+    (g) => g.projectId === null && g.key !== null && sameKey(g.key, ed.repo) && g.key !== ed.repo,
+  );
+  const groups = data.roles.filter(
+    (g) =>
+      g.editable &&
+      g.key !== null &&
+      (g.key === ed.repo || (!hasSavedCaseDup && g.projectId !== null && sameKey(g.key, ed.repo))),
+  );
+  const exact = groups.find((g) => g.projectId === ed.projectId && g.key === ed.repo) ?? groups.find((g) => g.projectId === ed.projectId);
   const findDeclared = (g: WfRepoRoles | undefined): string | null => {
     if (!g) return null;
     const hit = g.roles.find((r) => r.role === ed.role) ?? g.roles.find((r) => sameKey(r.role, ed.role));
     return hit ? hit.role : null;
   };
-  const findDeclaredAcross = (): { projectId: string | null; isUnused: boolean; role: string } | null => {
+  const findDeclaredExact = (): { projectId: string | null; repo: string; isUnused: boolean; role: string } | null => {
     for (const g of groups) {
-      if (g.projectId === null) continue;
-      if (g.roles.some((r) => r.role === ed.role)) return { projectId: g.projectId, isUnused: false, role: ed.role };
+      if (g.projectId === null || g.key === null) continue;
+      if (g.roles.some((r) => r.role === ed.role)) return { projectId: g.projectId, repo: g.key, isUnused: false, role: ed.role };
+    }
+    return null;
+  };
+  const findDeclaredFold = (): { projectId: string | null; repo: string; isUnused: boolean; role: string } | null => {
+    for (const g of groups) {
+      if (g.projectId === null || g.key === null) continue;
+      const hit = g.roles.find((r) => sameKey(r.role, ed.role));
+      if (hit) return { projectId: g.projectId, repo: g.key, isUnused: false, role: hit.role };
+    }
+    return null;
+  };
+  const findExactUnused = (): { projectId: string | null; repo: string; isUnused: boolean; role: string } | null => {
+    if (exact && exact.key !== null && exact.projectId !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+      return { projectId: exact.projectId, repo: exact.key, isUnused: true, role: ed.role };
     }
     for (const g of groups) {
-      if (g.projectId === null) continue;
-      const hit = g.roles.find((r) => sameKey(r.role, ed.role));
-      if (hit) return { projectId: g.projectId, isUnused: false, role: hit.role };
+      if (g.key === null) continue;
+      if (g.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+        return { projectId: g.projectId, repo: g.key, isUnused: true, role: ed.role };
+      }
     }
     return null;
   };
 
   if (!ed.isUnused) {
     const exactDecl = findDeclared(exact);
-    if (exact && exactDecl !== null) return { projectId: exact.projectId, isUnused: false, role: exactDecl };
-    const survivingDecl = findDeclaredAcross();
-    if (survivingDecl) return survivingDecl;
-    if (exact && exact.projectId !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
-      return { projectId: exact.projectId, isUnused: true, role: ed.role };
+    if (exact && exact.key !== null && exactDecl !== null) {
+      return { projectId: exact.projectId, repo: exact.key, isUnused: false, role: exactDecl };
     }
+    const exactSurviving = findDeclaredExact();
+    if (exactSurviving) return exactSurviving;
+    const foldSurviving = findDeclaredFold();
+    if (foldSurviving) {
+      const foldGroup = groups.find((g) => g.projectId === foldSurviving.projectId && g.key === foldSurviving.repo);
+      if (foldGroup?.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+        return { projectId: foldSurviving.projectId, repo: foldSurviving.repo, isUnused: true, role: ed.role };
+      }
+      return foldSurviving;
+    }
+    const exactUnused = findExactUnused();
+    if (exactUnused && exactUnused.projectId !== null) return exactUnused;
     return null;
   }
 
-  if (exact?.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
-    return { projectId: exact.projectId, isUnused: true, role: ed.role };
+  if (exact && exact.key !== null && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) {
+    return { projectId: exact.projectId, repo: exact.key, isUnused: true, role: ed.role };
   }
   const exactDecl = findDeclared(exact);
-  if (exact && exactDecl !== null) return { projectId: exact.projectId, isUnused: false, role: exactDecl };
-  const unused = groups.find((g) => g.unusedBindings.some((u) => u.editable && u.role === ed.role));
-  if (unused) return { projectId: unused.projectId, isUnused: true, role: ed.role };
-  return findDeclaredAcross();
+  if (exact && exact.key !== null && exactDecl !== null) {
+    return { projectId: exact.projectId, repo: exact.key, isUnused: false, role: exactDecl };
+  }
+  const unused = findExactUnused();
+  if (unused) return unused;
+  return findDeclaredExact() ?? findDeclaredFold();
 }

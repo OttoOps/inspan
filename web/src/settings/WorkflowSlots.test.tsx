@@ -1631,5 +1631,107 @@ describe("WorkflowSlots", () => {
       await user.click(within(rolesSec).getByRole("button", { name: "Cancel" }));
       expect(within(rolesSec).getByRole("button", { name: "Edit role fast-check for acme/widgets" })).not.toBeDisabled();
     });
+
+    it("freezes case-matching role editor during Clear (S15) and keeps draft detached on 409 removal (S16)", async () => {
+      const pendingClear = deferred<Json>();
+      const clearRole = vi.fn(() => pendingClear.promise);
+      const putRole = vi.fn(async () => {
+        throw new ApiError("http", "the workflow config changed since Settings loaded it", 409);
+      });
+      const twoCaseCheckouts: JsonValue[] = [
+        {
+          projectId: "p-a",
+          title: "Widgets A",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "design",
+              description: "Checkout A",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: { tier: "senior" },
+              effective: { binding: { tier: "senior" } },
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "claude-opus-5-5 effort high",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+        {
+          projectId: "p-b",
+          title: "Widgets B",
+          repo: "acme/widgets",
+          key: "acme/widgets",
+          editable: true,
+          catalog: ".inspan.json",
+          roles: [
+            {
+              role: "Design",
+              description: "Checkout B",
+              side: "worker",
+              needs: [],
+              tier: "senior",
+              seats: 1,
+              minFamilies: 1,
+              set: true,
+              binding: { tier: "senior" },
+              effective: { binding: { tier: "senior" } },
+              source: "built-in tier",
+              via: "tiers.senior",
+              target: "claude-opus-5-5 effort high",
+              line: "",
+              info: [],
+              problems: [],
+              warnings: [],
+            },
+          ],
+          unusedBindings: [],
+          problems: [],
+        },
+      ];
+      let reads = 0;
+      const read = vi.fn(async () => ((reads += 1) === 1 ? roleView(twoCaseCheckouts, { modelsRev: 1 }) : roleView([], { modelsRev: 3 })));
+      const { user } = await setup({ workflow: read, models: vi.fn(async () => MODELS), putRepoRole: putRole, clearRepoRole: clearRole });
+      const rolesSec = section("Roles");
+
+      // S15: clearing Design while editing design freezes the design editor so Save cannot race.
+      const groupA = within(rolesSec).getByRole("group", { name: "Widgets A acme/widgets" });
+      const groupB = within(rolesSec).getByRole("group", { name: "Widgets B acme/widgets" });
+      await user.click(within(groupA).getByRole("button", { name: "Edit role design for acme/widgets" }));
+      const ed = within(groupA).getByRole("group", { name: "Edit role design for acme/widgets" });
+      await user.click(within(groupB).getByRole("button", { name: "Clear role Design for acme/widgets" }));
+      expect(ed.querySelector(".wf-fields")).toHaveAttribute("inert");
+      expect(within(ed).getByRole("button", { name: "Save role binding" })).toBeDisabled();
+
+      // Resolving Clear where design is now unset closes the untouched editor.
+      const unsetA = { ...(twoCaseCheckouts[0] as object), roles: [{ ...((twoCaseCheckouts[0] as Json).roles as Json[])[0], set: false, binding: null, effective: { binding: null } }] };
+      await act(async () => {
+        pendingClear.resolve(roleView([unsetA as JsonValue], { modelsRev: 2 }));
+      });
+      await waitFor(() => expect(within(rolesSec).queryByRole("group", { name: "Edit role design for acme/widgets" })).toBeNull());
+
+      // S16: a 409 reload where the role disappeared from all projects keeps the draft in the detached recovery editor with Save disabled.
+      await user.click(within(rolesSec).getByRole("button", { name: "Bind role design for acme/widgets" }));
+      const ed2 = within(rolesSec).getByRole("group", { name: "Edit role design for acme/widgets" });
+      await user.click(within(ed2).getByRole("button", { name: "Tier" }));
+      await user.click(within(ed2).getByRole("button", { name: "Save role binding" }));
+      const detached = await within(rolesSec).findByRole("group", { name: "Edit role design for acme/widgets" });
+      expect(detached).toHaveTextContent(/no longer listed in the current projects/);
+      expect(within(detached).getByRole("button", { name: "Save role binding" })).toBeDisabled();
+      expect(within(detached).getByRole("button", { name: "Tier" })).toHaveAttribute("aria-pressed", "true");
+    });
   });
 });
