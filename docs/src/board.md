@@ -3731,8 +3731,8 @@ whole message with its Ready lines.
 The board is loopback-only by default. To open it from another device over
 HTTPS, expose it with Tailscale Serve or put your own HTTPS reverse proxy in
 front of `127.0.0.1:47731`, configure [`board.remote`](config.md#remote-board)
-in `config.json`, and restart `inspan`. `/mcp`, `/healthz` and `/reload` stay
-loopback-only.
+in `config.json`, and restart `inspan`. `/mcp`, `/healthz`, `/reload`,
+`/capabilities` and `/slots` stay loopback-only.
 
 The `inspan-setup` skill offers remote access as its last slot. It runs
 the commands below, restarts the service and checks the result.
@@ -4004,7 +4004,7 @@ without changing direct loopback behavior:
 
 Any proxy fronting the board must follow the rules in
 [Security model](security.md#network): terminate TLS, refuse `/mcp`,
-`/healthz` and `/reload`, strip client-supplied forwarding and identity headers, always inject
+`/healthz`, `/reload`, `/capabilities` and `/slots`, strip client-supplied forwarding and identity headers, always inject
 a trusted forwarding header, and reject or overwrite any `Host` that does not
 match `board.remote.origin`. Do not configure the proxy to log `POST /api/pair`
 request bodies, which carry the raw pairing token during redemption. Never front
@@ -4017,11 +4017,11 @@ Caddy terminates TLS automatically, rejects requests whose `Host` does not match
 the site address, preserves `Host`, and injects `X-Forwarded-For`,
 `X-Forwarded-Proto`, and `X-Forwarded-Host` (replacing untrusted client values
 by default). Strip `Tailscale-User-Login`, `Forwarded`, and `X-Forwarded-Port`,
-block `/mcp`, `/healthz` and `/reload`, and set `flush_interval -1` for SSE:
+block `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots`, and set `flush_interval -1` for SSE:
 
 ```caddyfile
 board.example.com {
-    @blocked path /mcp /mcp/* /healthz /healthz/* /reload /reload/*
+    @blocked path /mcp /mcp/* /healthz /healthz/* /reload /reload/* /capabilities /capabilities/* /slots /slots/*
     respond @blocked 403
 
     reverse_proxy 127.0.0.1:47731 {
@@ -4035,13 +4035,13 @@ board.example.com {
 
 #### Cloudflare Tunnel (`cloudflared`)
 
-Place the `/mcp`, `/healthz` and `/reload` deny rule ahead of the board rule in your
+Place the `/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` deny rule ahead of the board rule in your
 tunnel's `config.yml`:
 
 ```yaml
 ingress:
   - hostname: board.example.com
-    path: ^/(mcp|healthz|reload)(/.*)?$
+    path: ^/(mcp|healthz|reload|capabilities|slots)(/.*)?$
     service: http_status:403
   - hostname: board.example.com
     service: http://127.0.0.1:47731
@@ -4086,6 +4086,10 @@ server {
     location ^~ /healthz/ { return 403; }
     location = /reload { return 403; }
     location ^~ /reload/ { return 403; }
+    location = /capabilities { return 403; }
+    location ^~ /capabilities/ { return 403; }
+    location = /slots { return 403; }
+    location ^~ /slots/ { return 403; }
 
     location / {
         proxy_pass http://127.0.0.1:47731;

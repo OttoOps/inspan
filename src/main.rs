@@ -1094,6 +1094,23 @@ fn read_source(file: &str) -> Result<String> {
     }
 }
 
+fn with_caller_headers(
+    mut req: reqwest::RequestBuilder,
+    thread: Option<&str>,
+    include_reported: bool,
+) -> Result<reqwest::RequestBuilder> {
+    if let Some(t) = thread {
+        req = req.header(server::THREAD_HEADER, t);
+    }
+    let own = std::env::var("T3CODE_THREAD_ID").ok().filter(|t| !t.is_empty());
+    if include_reported && (thread.is_none() || thread == own.as_deref()) {
+        for (name, value) in Reported::from_env().headers() {
+            req = req.header(name, reqwest::header::HeaderValue::from_bytes(value.as_bytes())?);
+        }
+    }
+    Ok(req)
+}
+
 async fn call_service(
     port: u16,
     tool: &str,
@@ -1107,15 +1124,7 @@ async fn call_service(
     if let Some(d) = deadline {
         req = req.timeout(d);
     }
-    if let Some(t) = thread {
-        req = req.header(server::THREAD_HEADER, t);
-    }
-    let own = std::env::var("T3CODE_THREAD_ID").ok().filter(|t| !t.is_empty());
-    if tool == "execute" && (thread.is_none() || thread == own.as_deref()) {
-        for (name, value) in Reported::from_env().headers() {
-            req = req.header(name, reqwest::header::HeaderValue::from_bytes(value.as_bytes())?);
-        }
-    }
+    req = with_caller_headers(req, thread, tool == "execute")?;
     let v: Value = req.send().await.with_context(|| not_serving(port))?.json().await?;
     if let Some(e) = v.get("error") {
         bail!("{}", e["message"]);
@@ -1124,6 +1133,17 @@ async fn call_service(
     let text = r["content"][0]["text"].as_str().unwrap_or_default().to_string();
     Ok((r["isError"] == true, text))
 }
+
+#[derive(Debug)]
+struct TruncatedReply(String);
+
+impl std::fmt::Display for TruncatedReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the service cut its answer, so it is incomplete ({}); pass --no-t3 to resolve here in full", self.0)
+    }
+}
+
+impl std::error::Error for TruncatedReply {}
 
 async fn exec_value(port: u16, code: String, thread: Option<&str>) -> Result<Value> {
     let (is_error, text) = call_service(
@@ -1139,7 +1159,7 @@ async fn exec_value(port: u16, code: String, thread: Option<&str>) -> Result<Val
     }
     let v: Value = serde_json::from_str(&text).with_context(|| format!("the service answered {text}"))?;
     if let Some(note) = v["truncated"].as_str() {
-        bail!("the service cut its answer, so it is incomplete ({note}); pass --no-t3 to resolve here in full");
+        return Err(anyhow::Error::new(TruncatedReply(note.to_string())));
     }
     let Some(result) = v.as_object().and_then(|o| o.get("result")) else {
         bail!("the service answered without a result: {text}");
@@ -1185,17 +1205,56 @@ async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &Prof
     if let Some(f) = &pick.files {
         input["files"] = json!(f);
     }
+    let mut route_body = input.clone();
+    route_body["timeout_ms"] = json!(EXEC_BUDGET_MS);
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_millis(EXEC_BUDGET_MS + 10_000))
+        .build()?;
+    let req =
+        with_caller_headers(client.post(format!("http://127.0.0.1:{port}/slots")), thread, true)?.json(&route_body);
+    let r = req.send().await.with_context(|| not_serving(port))?;
+    let status = r.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return service_slots_via_execute(port, &input, thread).await;
+    }
+    let body = r.text().await.with_context(|| format!("the service answered {status} without a readable body"))?;
+    if !status.is_success() {
+        if let Ok(v) = serde_json::from_str::<Value>(&body)
+            && let Some(err) = v["error"].as_str()
+        {
+            bail!("{err}");
+        }
+        bail!("the service could not resolve slots ({status})");
+    }
+    let v: Value =
+        serde_json::from_str(&body).with_context(|| format!("the service answered {status} without JSON"))?;
+    if !v.is_object() {
+        bail!("the inspan service on 127.0.0.1:{port} returned unexpected slots data: {v}");
+    }
+    Ok(v)
+}
+
+async fn service_slots_via_execute(port: u16, input: &Value, thread: Option<&str>) -> Result<Value> {
     let code =
         format!("async () => {{ const v = await wf.slots({input}); v.roles = (v.roles || []).length; return v; }}");
-    let mut v = exec_value(port, code, thread).await.map_err(|e| {
-        if format!("{e}").contains("not a function") {
+    let map_old = |e: anyhow::Error| {
+        if e.is::<TruncatedReply>() {
             anyhow::anyhow!(
-                "the inspan service on 127.0.0.1:{port} is older than this inspan and has no wf.slots; restart it on this binary, or pass --no-t3"
+                "the inspan service on 127.0.0.1:{port} is older than this inspan and cut its slots answer; restart it on this binary, or pass --no-t3"
             )
         } else {
-            e
+            let msg = format!("{e}");
+            if msg.contains("not a function") && !msg.contains("wf.slots: ") {
+                anyhow::anyhow!(
+                    "the inspan service on 127.0.0.1:{port} is older than this inspan and has no wf.slots; restart it on this binary, or pass --no-t3"
+                )
+            } else {
+                e
+            }
         }
-    })?;
+    };
+    let mut v = exec_value(port, code, thread).await.map_err(&map_old)?;
     if !v.is_object() {
         bail!("the inspan service on 127.0.0.1:{port} returned unexpected slots data: {v}");
     }
@@ -1208,7 +1267,7 @@ async fn service_slots(port: u16, root: &Path, thread: Option<&str>, pick: &Prof
              if (out.length && n + s > {ROLE_PAGE_BYTES}) break; out.push(r[i]); n += s; }} return out; }}",
             roles.len()
         );
-        let page = exec_value(port, code, thread).await?;
+        let page = exec_value(port, code, thread).await.map_err(&map_old)?;
         let page = page.as_array().filter(|p| !p.is_empty()).cloned().ok_or_else(|| {
             anyhow::anyhow!("the inspan service on 127.0.0.1:{port} listed fewer roles than it counted")
         })?;

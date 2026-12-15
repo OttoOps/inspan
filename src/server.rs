@@ -202,6 +202,72 @@ async fn get_capabilities(
     }
 }
 
+async fn post_slots(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(call) = app.drain.admit() else {
+        return json_response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": mcp::STOPPING_ERROR}));
+    };
+    let caller = mcp::caller_from_header(headers.get(THREAD_HEADER).and_then(|v| v.to_str().ok()));
+    if let Some(c) = caller.as_deref() {
+        match app.store.read_only_thread(c) {
+            Ok(true) => {
+                return json_response(
+                    StatusCode::FORBIDDEN,
+                    json!({"error": "triage and launch resolver scratch threads are read-only; no inspan tool or wf operations are allowed"}),
+                );
+            }
+            Ok(false) => {}
+            Err(e) => {
+                return json_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": app.redact(format!("store: {e}"))}),
+                );
+            }
+        }
+    }
+    let reported = Reported::from_header_map(&headers);
+    let mut args = if body.is_empty() {
+        serde_json::Map::new()
+    } else {
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(Value::Object(m)) => m,
+            Ok(_) => return json_response(StatusCode::BAD_REQUEST, json!({"error": "expected a JSON object"})),
+            Err(e) => return json_response(StatusCode::BAD_REQUEST, json!({"error": format!("parse error: {e}")})),
+        }
+    };
+    let timeout_ms = match args.remove("timeout_ms") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64() {
+            Some(ms) => Some(ms),
+            None => {
+                return json_response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error": "timeout_ms must be a non-negative integer"}),
+                );
+            }
+        },
+    };
+    let slot = match app.acquire_slots_permit().await {
+        Ok(p) => p,
+        Err(e) => return json_response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": app.redact(e)})),
+    };
+    let wall = app.wall_limit(timeout_ms);
+    let hold: Arc<dyn std::any::Any + Send + Sync> = Arc::new((call, slot));
+    let fut = crate::wf_slots::with_blocking_hold(
+        Arc::clone(&hold),
+        app.wf.slot_call("slots", caller.as_deref(), &reported, Value::Object(args)),
+    );
+    let resp = match tokio::time::timeout(wall, fut).await {
+        Ok(Ok(v)) => json_response(StatusCode::OK, app.redact_value(v)),
+        Ok(Err(e)) => json_response(StatusCode::BAD_REQUEST, json!({"error": app.redact(format!("{e:#}"))})),
+        Err(_) => json_response(
+            StatusCode::GATEWAY_TIMEOUT,
+            json!({"error": format!("slot resolution timed out after {} ms", wall.as_millis())}),
+        ),
+    };
+    drop(hold);
+    resp
+}
+
 #[derive(serde::Deserialize)]
 struct ReloadRequest {
     path: String,
@@ -240,6 +306,7 @@ pub fn router(app: Arc<App>, port: u16) -> Router {
         .route("/healthz", get(healthz))
         .route("/reload", post(post_reload))
         .route("/capabilities", get(get_capabilities))
+        .route("/slots", post(post_slots))
         .route_layer(axum::middleware::from_fn(check_loopback))
         .with_state(app.clone());
     loopback.merge(web::routes(app, port))

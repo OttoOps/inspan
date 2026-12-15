@@ -233,6 +233,281 @@ async fn the_capabilities_route_passes_a_search_to_the_catalog() {
 }
 
 #[tokio::test]
+async fn the_slots_route_resolves_slots_and_enforces_guards() {
+    let h = H::new();
+    let home = h.dir.path().join("home");
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    h.app.wf.set_slot_folders(inspan::slots::Folders::under(&home, None));
+    h.fake.set_projects(vec![inspan::fake::project("proj:widgets", &repo.to_string_lossy())]);
+    let mut th = inspan::fake::thread("mcp:caller", "running", T0);
+    th["providerInstanceId"] = json!("claudeAgent");
+    th["projectId"] = json!("proj:widgets");
+    h.fake.put(th);
+    h.app.store.ask_insert("triage:1", &json!({"kind": "triageDag"})).unwrap();
+    let s = start(h).await;
+
+    let r =
+        s.http.post(format!("{}/slots", s.base)).json(&json!({"repo": repo.to_string_lossy()})).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["repo"], repo.to_string_lossy().as_ref());
+    assert!(v["roles"].is_array(), "{v}");
+
+    let r = s.http.post(format!("{}/slots", s.base)).header("X-T3-Thread", "mcp:caller").send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(v["repo"], repo.to_string_lossy().as_ref());
+    assert_eq!(v["context"]["instance"], "claudeAgent");
+
+    let r = s.http.post(format!("{}/slots", s.base)).body("{").send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    assert!(r.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("parse error"));
+
+    let r = s.http.post(format!("{}/slots", s.base)).json(&json!([])).send().await.unwrap();
+    assert_eq!(r.status(), 400);
+    assert_eq!(r.json::<Value>().await.unwrap()["error"], "expected a JSON object");
+
+    let r = s
+        .http
+        .post(format!("{}/slots", s.base))
+        .json(&json!({"repo": repo.to_string_lossy(), "profile": "missing"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+    assert!(r.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("no profile"));
+
+    let r = s
+        .http
+        .post(format!("{}/slots", s.base))
+        .header("X-T3-Thread", "triage:1")
+        .json(&json!({"repo": repo.to_string_lossy()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 403);
+    assert!(r.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("read-only"));
+
+    let r = s.http.get(format!("{}/slots", s.base)).send().await.unwrap();
+    assert_eq!(r.status(), 405);
+}
+
+#[tokio::test]
+async fn the_slots_route_enforces_concurrency_and_wall_limits() {
+    // /slots bounds concurrent slot lookups on its own semaphore without wedging execute.
+    let busy_cfg = inspan::config::Config::from_value(json!({
+        "maxConcurrentRuns": 1,
+        "runQueueMs": 50
+    }))
+    .unwrap();
+    let busy_h = H::build(Vec::new(), busy_cfg);
+    let busy_home = busy_h.dir.path().join("home");
+    let busy_repo = busy_h.dir.path().join("repo");
+    std::fs::create_dir_all(&busy_repo).unwrap();
+    busy_h.app.wf.set_slot_folders(inspan::slots::Folders::under(&busy_home, None));
+    busy_h.fake.set_delay(std::time::Duration::from_millis(350));
+    let busy_s = start(busy_h).await;
+    let first_slots =
+        busy_s.http.post(format!("{}/slots", busy_s.base)).json(&json!({"repo": busy_repo.to_string_lossy()})).send();
+    let second_slots_and_exec = async {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let h: Value =
+                busy_s.http.get(format!("{}/healthz", busy_s.base)).send().await.unwrap().json().await.unwrap();
+            if h["runs"]["calls"] == 1 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "first /slots did not start: {h}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let second = busy_s
+            .http
+            .post(format!("{}/slots", busy_s.base))
+            .json(&json!({"repo": busy_repo.to_string_lossy()}))
+            .send()
+            .await
+            .unwrap();
+        let exec = busy_s.call("execute", json!({"code": "async () => 42"}), None).await;
+        (second, exec)
+    };
+    let (first_resp, (second_resp, exec_resp)) = tokio::join!(first_slots, second_slots_and_exec);
+    assert_eq!(first_resp.unwrap().status(), 200);
+    assert_eq!(second_resp.status(), 503);
+    assert!(second_resp.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("inspan is busy"));
+    assert_eq!(exec_resp["isError"], Value::Null, "{exec_resp}");
+    assert!(exec_resp["content"][0]["text"].as_str().unwrap().contains("42"), "{exec_resp}");
+
+    // Cancelling a queued run decrements runs.queued while the first run stays gated.
+    let cancel_cfg = inspan::config::Config::from_value(json!({
+        "maxConcurrentRuns": 1,
+        "runQueueMs": 5000
+    }))
+    .unwrap();
+    let cancel_h = H::build(Vec::new(), cancel_cfg);
+    let gate = inspan::fake::Gate::new();
+    cancel_h.fake.fault(inspan::fake::Rule::on("sleep").gate(&gate));
+    let cancel_s = start(cancel_h).await;
+    let hold = cancel_s.call("execute", json!({"code": "async () => (await t3.call('sleep', { ms: 0 })).ms"}), None);
+    let queued_cancel = async {
+        struct Release<'a>(&'a inspan::fake::Gate);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) {
+                self.0.release();
+            }
+        }
+        let _release = Release(&gate);
+        gate.arrived().await;
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let h: Value =
+                cancel_s.http.get(format!("{}/healthz", cancel_s.base)).send().await.unwrap().json().await.unwrap();
+            if h["runs"]["running"] == 1 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "first run never acquired permit: {h}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let client = cancel_s.http.clone();
+        let url = format!("{}/mcp", cancel_s.base);
+        let queued_req = tokio::spawn(async move {
+            let _ = client
+                .post(url)
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 9,
+                    "method": "tools/call",
+                    "params": {"name": "execute", "arguments": {"code": "async () => 1"}}
+                }))
+                .send()
+                .await;
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let h: Value =
+                cancel_s.http.get(format!("{}/healthz", cancel_s.base)).send().await.unwrap().json().await.unwrap();
+            if h["runs"]["queued"] == 1 && h["runs"]["running"] == 1 {
+                break;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "second run never entered queue: {h}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        queued_req.abort();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let health = loop {
+            let h: Value =
+                cancel_s.http.get(format!("{}/healthz", cancel_s.base)).send().await.unwrap().json().await.unwrap();
+            if h["runs"]["queued"] == 0 {
+                break h;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "queued counter leaked: {h}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        };
+        assert_eq!(health["runs"]["running"], 1, "first run must still be gated when queued clears: {health}");
+        health
+    };
+    let (_held, health) = tokio::join!(hold, queued_cancel);
+    assert_eq!(health["runs"]["queued"], 0, "{health}");
+
+    // Caller timeout_ms can exceed defaultTimeoutMs up to maxTimeoutMs, and invalid values return 400.
+    let flex_cfg = inspan::config::Config::from_value(json!({
+        "defaultTimeoutMs": 100,
+        "maxTimeoutMs": 2000
+    }))
+    .unwrap();
+    let flex_h = H::build(Vec::new(), flex_cfg);
+    let flex_home = flex_h.dir.path().join("home");
+    let flex_repo = flex_h.dir.path().join("repo");
+    std::fs::create_dir_all(&flex_repo).unwrap();
+    flex_h.app.wf.set_slot_folders(inspan::slots::Folders::under(&flex_home, None));
+    flex_h.fake.set_delay(std::time::Duration::from_millis(250));
+    let flex_s = start(flex_h).await;
+    let bad = flex_s
+        .http
+        .post(format!("{}/slots", flex_s.base))
+        .json(&json!({"repo": flex_repo.to_string_lossy(), "timeout_ms": "fast"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 400);
+    let default_timeout = flex_s
+        .http
+        .post(format!("{}/slots", flex_s.base))
+        .json(&json!({"repo": flex_repo.to_string_lossy()}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(default_timeout.status(), 504);
+    let raised = flex_s
+        .http
+        .post(format!("{}/slots", flex_s.base))
+        .json(&json!({"repo": flex_repo.to_string_lossy(), "timeout_ms": 1500}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(raised.status(), 200);
+
+    // Caller timeout_ms is still clamped by maxTimeoutMs.
+    let capped_cfg = inspan::config::Config::from_value(json!({
+        "defaultTimeoutMs": 100,
+        "maxTimeoutMs": 100
+    }))
+    .unwrap();
+    let capped_h = H::build(Vec::new(), capped_cfg);
+    let capped_home = capped_h.dir.path().join("home");
+    let capped_repo = capped_h.dir.path().join("repo");
+    std::fs::create_dir_all(&capped_repo).unwrap();
+    capped_h.app.wf.set_slot_folders(inspan::slots::Folders::under(&capped_home, None));
+    capped_h.fake.set_delay(std::time::Duration::from_millis(400));
+    let capped_s = start(capped_h).await;
+    let resp = capped_s
+        .http
+        .post(format!("{}/slots", capped_s.base))
+        .json(&json!({"repo": capped_repo.to_string_lossy(), "timeout_ms": 60_000}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 504);
+    assert!(resp.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("timed out"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn slots_rejects_a_non_regular_config_file_without_blocking() {
+    struct UnblockFifo(std::path::PathBuf);
+    impl Drop for UnblockFifo {
+        fn drop(&mut self) {
+            let _ = std::fs::OpenOptions::new().read(true).write(true).open(&self.0);
+        }
+    }
+
+    let h = H::new();
+    let home = h.dir.path().join("home");
+    let repo = h.dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    h.app.wf.set_slot_folders(inspan::slots::Folders::under(&home, None));
+    let fifo = repo.join(".inspan.json");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success(), "mkfifo failed");
+    let s = start(h).await;
+    let _unblock = UnblockFifo(fifo);
+
+    let resp = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        s.http.post(format!("{}/slots", s.base)).json(&json!({"repo": repo.to_string_lossy()})).send(),
+    )
+    .await
+    .expect("FIFO config must not block /slots")
+    .unwrap();
+    assert_eq!(resp.status(), 200);
+    let v: Value = resp.json().await.unwrap();
+    assert!(
+        v["problems"].as_array().unwrap().iter().any(|p| p.as_str().is_some_and(|s| s.contains("not a regular file"))),
+        "{v}"
+    );
+}
+
+#[tokio::test]
 async fn a_stopping_server_serves_the_board_until_its_tool_calls_finish() {
     let h = H::new();
     let (listener, addr) = server::bind(0).await.unwrap();
@@ -254,10 +529,11 @@ async fn a_stopping_server_serves_the_board_until_its_tool_calls_finish() {
         let health: Value = s.http.get(format!("{}/healthz", s.base)).send().await.unwrap().json().await.unwrap();
         let board = s.http.get(format!("{}/api/state", s.base)).send().await.unwrap().status();
         let refused = s.call("execute", json!({"code": "async () => 1"}), None).await;
+        let slots_refused = s.http.post(format!("{}/slots", s.base)).json(&json!({})).send().await.unwrap();
         let listed = s.rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}), None).await.status();
-        (health, board, refused, listed)
+        (health, board, refused, slots_refused, listed)
     };
-    let (done, (health, board, refused, listed)) = tokio::join!(slow, stopping);
+    let (done, (health, board, refused, slots_refused, listed)) = tokio::join!(slow, stopping);
     assert_eq!(
         (health["runs"]["draining"].clone(), health["runs"]["calls"].clone()),
         (json!(true), json!(1)),
@@ -266,6 +542,8 @@ async fn a_stopping_server_serves_the_board_until_its_tool_calls_finish() {
     assert_eq!(board, 200);
     assert_eq!(refused["isError"], true, "{refused}");
     assert!(refused["content"][0]["text"].as_str().unwrap().contains("inspan is stopping"), "{refused}");
+    assert_eq!(slots_refused.status(), 503);
+    assert!(slots_refused.json::<Value>().await.unwrap()["error"].as_str().unwrap().contains("inspan is stopping"));
     assert_eq!(listed, 200);
     assert_eq!(done["isError"], Value::Null, "{done}");
     assert!(done["content"][0]["text"].as_str().unwrap().contains("1500"), "{done}");
@@ -311,9 +589,13 @@ async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
         assert_eq!(r.status(), 403, "GET /healthz Host={host}");
         let r = s.http.post(format!("{}/healthz", s.base)).header("Host", host).send().await.unwrap();
         assert_eq!(r.status(), 403, "POST /healthz Host={host}");
+        let r = s.http.post(format!("{}/slots", s.base)).header("Host", host).json(&json!({})).send().await.unwrap();
+        assert_eq!(r.status(), 403, "POST /slots Host={host}");
+        let r = s.http.get(format!("{}/slots", s.base)).header("Host", host).send().await.unwrap();
+        assert_eq!(r.status(), 403, "GET /slots Host={host}");
     }
 
-    // Non-loopback origins (including the configured remote board origin) are refused on /mcp and /healthz.
+    // Non-loopback origins (including the configured remote board origin) are refused on /mcp, /healthz and /slots.
     for origin in [
         "https://evil.example",
         "https://board.acme.example:47732",
@@ -325,9 +607,12 @@ async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
         assert_eq!(r.status(), 403, "POST /mcp Origin={origin}");
         let r = s.http.get(format!("{}/healthz", s.base)).header("Origin", origin).send().await.unwrap();
         assert_eq!(r.status(), 403, "GET /healthz Origin={origin}");
+        let r =
+            s.http.post(format!("{}/slots", s.base)).header("Origin", origin).json(&json!({})).send().await.unwrap();
+        assert_eq!(r.status(), 403, "POST /slots Origin={origin}");
     }
 
-    // Any proxy header is refused on /mcp and /healthz even when Host is loopback.
+    // Any proxy header is refused on /mcp, /healthz and /slots even when Host is loopback.
     for (name, value) in [
         ("Tailscale-User-Login", "alice@acme.example"),
         ("Tailscale-User-Login", ""),
@@ -343,6 +628,10 @@ async fn mcp_and_healthz_refuse_remote_hosts_origins_and_proxy_headers() {
         assert_eq!(r.status(), 403, "GET /mcp {name}={value:?}");
         let r = s.http.get(format!("{}/healthz", s.base)).header(name, value).send().await.unwrap();
         assert_eq!(r.status(), 403, "GET /healthz {name}={value:?}");
+        let r = s.http.post(format!("{}/slots", s.base)).header(name, value).json(&json!({})).send().await.unwrap();
+        assert_eq!(r.status(), 403, "POST /slots {name}={value:?}");
+        let r = s.http.get(format!("{}/slots", s.base)).header(name, value).send().await.unwrap();
+        assert_eq!(r.status(), 403, "GET /slots {name}={value:?}");
     }
 }
 

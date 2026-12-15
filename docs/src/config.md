@@ -675,7 +675,7 @@ HTTPS origin:
 | `requirePairing` | `false` | When `true` in `"tailscale"` mode, requires both an allowed `Tailscale-User-Login` and a valid `__Host-inspan_session` pairing cookie minted with `inspan board pair`. Pairing is always required in `"pairing"` mode. |
 | `settingsUsers` | `[]` | Tailscale logins that may open the full [Settings](board.md#settings) dialog from a remote board in `"tailscale"` mode (matched case-insensitively). When omitted or empty, only the host's own login may. When non-empty, it replaces that default. Each entry must also be in `allowUsers` when `allowUsers` is set. Ignored outside `"tailscale"` mode, where a remote board gets only the model pickers, This browser and Themes in Settings. |
 
-`/mcp`, `/healthz` and `/reload` remain strictly loopback-only regardless of `board.remote`.
+`/mcp`, `/healthz`, `/reload`, `/capabilities` and `/slots` remain strictly loopback-only regardless of `board.remote`.
 See [Remote access](board.md#remote-access) for Tailscale Serve, pairing
 commands, and reverse-proxy examples, and [Security model](security.md#network)
 for the proxy trust rules.

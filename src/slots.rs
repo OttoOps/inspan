@@ -4904,10 +4904,38 @@ pub fn read_optional_bytes(p: &Path) -> std::result::Result<Option<Vec<u8>>, Str
     read_optional(p)
 }
 
+fn open_regular(p: &Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    {
+        if !std::fs::metadata(p)?.is_file() {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+        }
+    }
+    let file = opts.open(p)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok((file, meta))
+}
+
 fn read_optional(p: &Path) -> std::result::Result<Option<Vec<u8>>, String> {
-    match std::fs::read(p) {
-        Ok(raw) => Ok(Some(raw)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+    use std::io::Read;
+    let (mut file, _) = match open_regular(p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", p.display())),
+    };
+    let mut raw = Vec::new();
+    match file.read_to_end(&mut raw) {
+        Ok(_) => Ok(Some(raw)),
         Err(e) => Err(format!("{}: {e}", p.display())),
     }
 }
@@ -4934,11 +4962,7 @@ fn stamp(h: &mut Sha256, p: &Path) {
 
 fn read_skill_file(p: &Path) -> Option<(std::fs::Metadata, Vec<u8>)> {
     use std::io::Read;
-    let mut file = std::fs::File::open(p).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() {
-        return None;
-    }
+    let (mut file, meta) = open_regular(p).ok()?;
     let mut raw = Vec::new();
     file.read_to_end(&mut raw).ok()?;
     Some((meta, raw))

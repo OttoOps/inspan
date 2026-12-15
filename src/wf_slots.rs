@@ -1,5 +1,29 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+tokio::task_local! {
+    static BLOCKING_HOLD: Arc<dyn std::any::Any + Send + Sync>;
+}
+
+pub(crate) async fn with_blocking_hold<T, F: std::future::Future<Output = T>>(
+    hold: Arc<dyn std::any::Any + Send + Sync>,
+    fut: F,
+) -> T {
+    BLOCKING_HOLD.scope(hold, fut).await
+}
+
+fn spawn_blocking_held<F, R>(f: F) -> tokio::task::JoinHandle<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let hold = BLOCKING_HOLD.try_with(Arc::clone).ok();
+    tokio::task::spawn_blocking(move || {
+        let _hold = hold;
+        f()
+    })
+}
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
@@ -316,7 +340,7 @@ impl Wf {
         let (root, key) = match repo {
             Some(r) => {
                 let start = expand(&home, r);
-                let root = tokio::task::spawn_blocking(move || slots::git_root(&start)).await?;
+                let root = spawn_blocking_held(move || slots::git_root(&start)).await?;
                 let key = format!("repo:{}", root.display());
                 (root, key)
             }
@@ -342,7 +366,7 @@ impl Wf {
         let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
         let store = self.store.clone();
         let at = self.now();
-        let r = tokio::task::spawn_blocking(move || -> Result<Resolved> {
+        let r = spawn_blocking_held(move || -> Result<Resolved> {
             let snap = slots::Snapshot::capture(&folders, &root, &listed);
             if !listed.is_empty() {
                 return Ok(snap.build());
@@ -374,7 +398,7 @@ impl Wf {
         let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
         let store = self.store.clone();
         let at = self.now();
-        let (r, origin) = tokio::task::spawn_blocking(move || -> Result<(Resolved, Option<String>)> {
+        let (r, origin) = spawn_blocking_held(move || -> Result<(Resolved, Option<String>)> {
             let origin = slots::origin_repo(&root);
             let snap = slots::Snapshot::capture_with_user_config(
                 &folders,
@@ -407,7 +431,7 @@ impl Wf {
             }
             None => {
                 let folders = self.base_folders()?;
-                Ok(tokio::task::spawn_blocking(move || Resolved::build_user_only(&folders)).await?)
+                Ok(spawn_blocking_held(move || Resolved::build_user_only(&folders)).await?)
             }
         }
     }
@@ -1118,10 +1142,9 @@ impl Wf {
                 let ctx = self.slot_ctx_from(folders, caller, thread, Vec::new(), rep, a.repo.as_deref(), None).await?;
                 let skill_tool = slots::has_skill_tool(driver.as_deref());
                 let (folders, root, listed) = (ctx.folders.clone(), ctx.root.clone(), a.skills.unwrap_or_default());
-                let mut e = tokio::task::spawn_blocking(move || {
-                    slots::lookup_skill(&folders, &root, &listed, &name, skill_tool)
-                })
-                .await?;
+                let mut e =
+                    spawn_blocking_held(move || slots::lookup_skill(&folders, &root, &listed, &name, skill_tool))
+                        .await?;
                 e["how"] = json!(skill_lookup_how(&e, skill_tool));
                 e["warnings"] = json!(ctx.warnings);
                 Ok(e)
@@ -1283,4 +1306,46 @@ pub(crate) fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
 
 fn provider_in<'a>(caps: &'a Value, id: &str) -> Option<&'a Value> {
     caps["providers"].as_array()?.iter().find(|p| p["providerInstanceId"].as_str() == Some(id))
+}
+
+#[cfg(test)]
+mod blocking_hold_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn timed_out_blocking_work_holds_its_guard_until_the_closure_exits() {
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let hold: Arc<dyn std::any::Any + Send + Sync> = Arc::new(DropFlag(Arc::clone(&dropped)));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+
+        let fut = with_blocking_hold(Arc::clone(&hold), async move {
+            spawn_blocking_held(move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+            })
+            .await
+        });
+        let timed_out = tokio::time::timeout(Duration::from_millis(50), fut).await;
+        assert!(timed_out.is_err());
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        drop(hold);
+        assert!(!dropped.load(Ordering::SeqCst), "guard must stay held while blocking closure runs");
+
+        release_tx.send(()).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while !dropped.load(Ordering::SeqCst) {
+            assert!(tokio::time::Instant::now() < deadline, "guard was not dropped after blocking closure exited");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
