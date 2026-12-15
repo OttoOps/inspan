@@ -115,7 +115,7 @@ pub(crate) enum Job<'a> {
     Forward(MergeLease<'a>),
 }
 
-const ANSWERED: &str = "merge_answer:";
+pub(crate) const ANSWERED: &str = "merge_answer:";
 
 pub(crate) fn key(repo: &str, pr: u64) -> String {
     format!("{ANSWERED}{repo}#{pr}")
@@ -143,8 +143,7 @@ impl Wf {
     }
 
     pub(crate) fn answered_all(&self) -> Result<Vec<Answered>> {
-        let rows = self.store.meta_prefixed(ANSWERED)?;
-        Ok(rows.into_iter().filter_map(|(_, v)| serde_json::from_str(&v).ok()).collect())
+        self.store.merge_answers()
     }
 
     pub(crate) fn answered_put(&self, a: &Answered) -> Result<()> {
@@ -402,15 +401,20 @@ impl Wf {
                 let what = match status.as_str() {
                     "queued" => format!("it is in the merge queue at position {}", out["position"]),
                     _ if out["unconfirmed"] == true => {
-                        "the enqueue result is unknown and inspan will check the queue".into()
+                        format!("the merge result is unconfirmed. Check {forge} before retrying")
                     }
                     _ => format!(
                         "{forge} does not let it merge yet (merge state {})",
                         out["mergeState"].as_str().unwrap_or("UNKNOWN")
                     ),
                 };
+                let follow = if out["unconfirmed"] == true {
+                    format!("inspan will watch {forge} for completion without resubmitting")
+                } else {
+                    format!("It merges once {forge} allows, and an admin merge on {forge} counts too")
+                };
                 let note = format!(
-                    "inspan holds the approval for {} at head {}: {what}. It merges once {forge} allows, and an admin merge on {forge} counts too",
+                    "inspan holds the approval for {} at head {}: {what}. {follow}",
                     rec.url(&*self.host),
                     short(&rec.head)
                 );

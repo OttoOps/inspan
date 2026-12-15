@@ -783,9 +783,9 @@ checks. A check that ended `FAILURE`, `ERROR`, `TIMED_OUT`, `ACTION_REQUIRED`,
 the pull request not mergeable yet, so `wf.merge` records it as waiting.
 [ADR 0016](https://github.com/OttoOps/inspan/blob/main/docs/adr/0016-merge-on-the-boards-answer.md)
 moved that case from `refused` to `waiting` on a repo with no merge queue. [ADR 0003](https://github.com/OttoOps/inspan/blob/main/docs/adr/0003-unstable-merge-state.md)
-has the reasoning. `wf.merge` never turns on
-auto-merge: on a merge-queue repo, auto-merge set on an already mergeable pull
-request never joins the queue. Every result carries `status`, `repo`, `pr` and
+has the reasoning. On GitHub repos with a merge queue, `wf.merge` submits
+the pull request to the queue because turning on auto-merge for a mergeable
+pull request would leave it out of the queue. Every result carries `status`, `repo`, `pr` and
 `head`; `refused` adds a `reason`. When `gh` cannot reach GitHub at all, the
 call throws.
 
@@ -799,7 +799,8 @@ with no merge queue, and opens a new merge gate if the head moves first. It
 never merges over a review that requests changes: GitHub reports such a pull
 request `BLOCKED`, and the record waits until the block clears or an admin
 merges the pull request on GitHub. A merge, here or on GitHub, drops the record. A
-repeat call replaces the record, and the board acts only on the latest one.
+repeat call replaces a previous `wf.merge` request. While the board holds
+a merge answer, it refuses a separate `wf.merge` request for that pull request.
 
 The service runs `gh api graphql` with the `gh` login of the user it runs as,
 so `gh` must be on the service's `PATH` and signed in. `execute` code never
@@ -842,15 +843,15 @@ GitLab's HTTP answers map onto the same results:
 
 GitLab can also take the merge over. It sets its own auto-merge when its
 pipeline state lags the service's read, and it answers 202 when it schedules
-the merge request to join the train once its pipeline passes. In both cases
-the service cancels that with `POST .../cancel_auto_merge`, or
-`.../cancel_merge_when_pipeline_succeeds` on a GitLab without it, and returns
-`waiting`, so the approval stays with the service, as it does on GitHub. When
-the cancel fails, the `reason` says GitLab will merge it on its own. A
-waiting approval stays waiting while GitLab keeps answering 405 to the
-reconcile's merge, with the answer kept as its last error. GitLab
-records no reason when a car leaves a train, so the board reports a dropped
-car as one that left with no reason recorded.
+the merge request to join the train once its pipeline passes. When
+the service cannot confirm a train entry or a completed merge, it returns
+`waiting` with `unconfirmed: true` and a reason. It watches for completion
+without resubmitting or cancelling the schedule. Cancellation by merge
+request number could undo a newer decision at a different head. Check
+GitLab for a scheduled merge before approving another attempt.
+
+When GitLab keeps answering 405, the service keeps the approval and
+records the last error. GitLab gives no reason when a car leaves a train.
 
 ### The board's merge answer
 
@@ -873,6 +874,13 @@ runs the merge itself, with no ticket turn:
    or on the ticket's last PR a `ticket`-scoped one. The wake names the
    remaining stages and the ones the answer approved. Otherwise the ticket
    reads the merge in its digest.
+
+The board saves the answer, closes the card and clears the ticket's
+`gate_pr` in one SQLite transaction. If the service stops before it records
+the merge wait, reconcile checks the pull request ID and approved head
+before resuming. A new head requires a new decision, including approval
+for later stages. If the board cannot verify the original pull request,
+it asks the ticket for a fresh approval.
 
 A pull request merged on GitHub while its merge card is still open counts as
 `merge` alone. On a card GitHub reconcile opened after the approval, `requeue`

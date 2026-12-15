@@ -573,6 +573,9 @@ impl CodeHost for GithubHost {
             };
             let resp = self.0.graphql(query, vars).await?;
             if let Some(e) = errors(&resp) {
+                if e.contains("Head branch was modified") || e.contains("expectedHeadOid") {
+                    return Ok(Landed::Changed(e));
+                }
                 return Ok(Landed::Refused(e));
             }
             Ok(match how {

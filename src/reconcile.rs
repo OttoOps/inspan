@@ -717,11 +717,8 @@ impl Wf {
         let asked =
             o.state == State::Open && o.review_decision.as_deref() == Some(CHANGES_REQUESTED) && !t.loose_only();
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
-        let _lease = if t.answer.is_some() || t.approval.is_some() || t.ready_card {
-            let Some(lease) = self.try_claim_merge(&t.repo, t.number, t.answer.is_none())? else { return Ok(()) };
-            Some(lease)
-        } else {
-            None
+        let Some(_lease) = self.try_claim_merge(&t.repo, t.number, t.answer.is_none())? else {
+            return Ok(());
         };
         let (advance, merged, newly_merged) = {
             let _g = self.lock.lock().await;
@@ -1128,7 +1125,9 @@ impl Wf {
                 continue;
             }
             let Some(base) = c.pr.as_ref().and_then(|p| p.head.clone()) else {
-                self.set_card_pr(c, t.pr(&o.head))?;
+                let mut pr = c.pr.clone().unwrap_or_else(|| t.pr(&o.head));
+                pr.head = Some(o.head.clone());
+                self.set_card_pr(c, pr)?;
                 continue;
             };
             if crate::wf_pr::same_head(&o.head, &base) {
@@ -1184,7 +1183,7 @@ impl Wf {
             (WaitStatus::Waiting, false) if !o.draft => {
                 if !w.pull_request_id.is_empty() && o.id.as_deref() == Some(w.pull_request_id.as_str()) {
                     let mut marked = MergeWait { advancing: Some(self.now()), ..w.clone() };
-                    if o.queue && t.answer.is_some() {
+                    if (o.queue || matches!(t.change().forge, Forge::Gitlab { .. })) && t.answer.is_some() {
                         marked.status = WaitStatus::Sent;
                     }
                     self.store.merge_wait_swap(&marked)?.then_some(w)
@@ -1213,7 +1212,11 @@ impl Wf {
             }
             (WaitStatus::Sent, false) => {
                 let event = left.map(|l| format!("left:{l}"));
-                let why = format!("it left the merge queue and {} recorded no reason", t.forge());
+                let why = if matches!(t.change().forge, Forge::Gitlab { .. }) {
+                    "GitLab has no visible train entry. Verify the auto-merge schedule before retrying".into()
+                } else {
+                    format!("it left the merge queue and {} recorded no reason", t.forge())
+                };
                 self.failed(t, w, &why, event.as_deref(), pass)?;
                 None
             }
@@ -1413,11 +1416,22 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
         let method = w.method.clone().or_else(|| o.method.clone()).unwrap_or_else(|| "MERGE".into());
         let how = if o.queue { Landing::Queue { method: &method } } else { Landing::Merge { method: &method } };
         let resp = self.host.merge(&t.change(), o.id.as_deref().unwrap_or_default(), &w.head, how).await;
+        let changed_head = if t.answer.is_none()
+            && matches!(&resp, Ok(Landed::Changed(_)))
+            && let Ok(Viewed::Found(d)) = self.host.view(&t.change()).await
+            && d.change.state == State::Open
+            && d.change.id.as_deref() == Some(&w.pull_request_id)
+            && d.change.head != w.head
+        {
+            Some(d.change)
+        } else {
+            None
+        };
         let _g = self.lock.lock().await;
         let queued = match &resp {
             Err(e) => {
                 let mut attempted = w;
-                if o.queue && t.answer.is_some() {
+                if (o.queue || matches!(t.change().forge, Forge::Gitlab { .. })) && t.answer.is_some() {
                     attempted.status = WaitStatus::Sent;
                 }
                 return self.failed(t, attempted, &format!("{e:#}"), None, pass);
@@ -1426,12 +1440,26 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 if let Some(rec) = &t.answer {
                     return self.revoke_answer(t, rec, e, pass);
                 }
+                if self.wait(t)?.is_none() {
+                    return self.failed(t, w, e, None, pass);
+                }
+                if let Some(now) = changed_head {
+                    self.moved(t, &now, w.thread.as_deref(), &w.head, &[], Some(&w.approval), pass)?;
+                    self.retire_merge_wait(&w)?;
+                    return Ok(());
+                }
                 let context = format!(
                     "Check the forge before approving {} again. Its approval was for head {}.",
                     t.label(),
                     w.head
                 );
                 return self.report_failure(t, &w, e, None, context, pass);
+            }
+            Ok(Landed::Unconfirmed(e)) => {
+                let sent = MergeWait { status: WaitStatus::Sent, last_error: Some(e.clone()), ..w };
+                self.store.merge_wait_swap(&sent)?;
+                self.feed_note(t, sent.thread.as_deref(), e)?;
+                return Ok(());
             }
             Ok(Landed::Refused(e)) => return self.failed(t, w, e, None, pass),
             Ok(Landed::Waiting(e)) => {

@@ -2160,12 +2160,8 @@ impl Wf {
             }
             Ok(())
         };
-        for w in &children {
-            if let Some(p) = &w.pr
-                && w.brief.as_ref().is_some_and(|b| b.method.is_some())
-            {
-                claim(&p.repo, p.number)?;
-            }
+        for (repo, number) in &prs {
+            claim(repo, *number)?;
         }
         let answers: Vec<_> = self.answered_all()?.into_iter().filter(|a| workers.contains(&a.worker)).collect();
         for a in &answers {
@@ -2214,6 +2210,9 @@ impl Wf {
             if !seen_prs.iter().any(|(repo, pr)| repo == &a.repo && *pr == a.pr) {
                 seen_prs.push((a.repo.clone(), a.pr));
             }
+        }
+        for (repo, number) in &seen_prs {
+            claim(repo, *number)?;
         }
         self.store.adopt_links(children, &moved, &answers, &seen_prs, me, heir.as_ref())?;
         let open_cards = self.cards()?;

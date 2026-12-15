@@ -282,32 +282,7 @@ impl GitlabHost {
         }
     }
 
-    async fn cancel(&self, to: Target<'_>, project: u64, iid: u64, why: &str) -> Landed {
-        let base = format!("projects/{project}/merge_requests/{iid}");
-        let mut sent = self.lab.send(to, "POST", &format!("{base}/cancel_auto_merge"), json!({})).await;
-        if matches!(&sent, Ok(rest) if rest.status == 404) {
-            sent = self.lab.send(to, "POST", &format!("{base}/cancel_merge_when_pipeline_succeeds"), json!({})).await;
-        }
-        match sent {
-            Ok(rest)
-                if matches!(rest.status, 406 | 409)
-                    || rest.body["http_status"] == 406
-                    || ((200..300).contains(&rest.status) && rest.body["status"] != "error") =>
-            {
-                Landed::Waiting(format!("{why}; inspan took back GitLab's auto-merge and holds the approval itself"))
-            }
-            Ok(rest) => Landed::Waiting(format!(
-                "{why}, and GitLab will merge it on its own: inspan could not cancel the auto-merge (HTTP {}: {})",
-                rest.status,
-                message(&rest.body)
-            )),
-            Err(e) => Landed::Waiting(format!(
-                "{why}, and GitLab will merge it on its own: inspan could not cancel the auto-merge ({e:#})"
-            )),
-        }
-    }
-
-    async fn landed(&self, to: Target<'_>, r: &ChangeRef, project: u64, id: &str, head: &str, rest: Rest) -> Landed {
+    async fn landed(&self, to: Target<'_>, r: &ChangeRef, id: &str, head: &str, rest: Rest) -> Landed {
         let msg = message(&rest.body);
         let short = head.get(..7).unwrap_or(head);
         match rest.status {
@@ -321,14 +296,14 @@ impl GitlabHost {
                 Ok(TrainCar::Changed) => Landed::Changed("GitLab may have scheduled the merge, but the merge request identity or head changed. Verify it before retrying".into()),
                 Ok(TrainCar::Queued(position)) => Landed::Queued { position },
                 _ if rest.status == 201 => Landed::Queued { position: None },
-                Err(e) => Landed::Changed(format!("GitLab may have scheduled the merge: {e}. Verify it before retrying")),
+                Err(e) => Landed::Unconfirmed(format!("GitLab may have scheduled the merge: {e}. Verify it before retrying")),
                 Ok(TrainCar::Absent) => {
                     let why = if rest.status == 202 {
                         "GitLab scheduled it to join the merge train once its pipeline passes"
                     } else {
                         "GitLab set the merge request to merge once its pipeline passes"
                     };
-                    self.cancel(to, project, r.number, why).await
+                    Landed::Unconfirmed(format!("{why}. Verify the schedule on GitLab before retrying"))
                 }
             },
             405 => Landed::Waiting(format!("GitLab cannot merge it yet ({msg})")),
@@ -534,7 +509,7 @@ impl CodeHost for GitlabHost {
             if matches!(how, Landing::Queue { .. }) && (500..600).contains(&rest.status) {
                 return Err(anyhow!("GitLab answered HTTP {} after a merge train request", rest.status));
             }
-            Ok(self.landed(to, r, project, id, head, rest).await)
+            Ok(self.landed(to, r, id, head, rest).await)
         })
     }
 
