@@ -45,7 +45,7 @@ fn same_issue(card: &Card, key: &str, node: Option<&str>) -> bool {
 }
 
 impl Wf {
-    fn same_ticket_close(&self, ln: &Link) -> Result<bool> {
+    pub(crate) fn same_ticket_close(&self, ln: &Link) -> Result<bool> {
         Ok(self.store.link_get(&ln.child)?.is_some_and(|cur| cur.closed && cur.binding == ln.binding))
     }
 
@@ -126,7 +126,7 @@ impl Wf {
     pub(crate) async fn answer_open_issue(&self, card: &Card, open: &OpenIssue, text: &str) -> Result<Value> {
         let issue = open.issue.as_str();
         if text.eq_ignore_ascii_case(CLOSED_IT) {
-            let (status, at) = self.settle_closed_status(issue, open.node.as_deref()).await;
+            let (status, at) = self.settle_closed_status(issue, open.node.as_deref(), None).await;
             match at {
                 IssueAt::Open => {
                     bail!("{issue} is still open on GitHub; close it there, then answer \"{CLOSED_IT}\" again")

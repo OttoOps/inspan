@@ -241,8 +241,14 @@ pub struct Link {
     pub closed_how: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_repo: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub issue_missing: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub close_order: i64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub binding: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_binding: Option<i64>,
     pub unread: Vec<String>,
     pub bad_run: Option<String>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -1506,8 +1512,9 @@ impl Store {
     pub(crate) fn save_ticket_close<T>(
         &self,
         ln: &mut Link,
+        purge: bool,
         apply: impl FnOnce(&mut Link, &Link, Vec<Link>) -> T,
-    ) -> Result<T> {
+    ) -> Result<(T, usize)> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let current = Self::decode_links(Self::link_rows(&tx, "WHERE child = ?1", [&ln.child])?)?
@@ -1520,10 +1527,18 @@ impl Store {
             Vec::new()
         };
         let result = apply(ln, &current, children);
+        ln.close_order = tx.query_row(
+            "INSERT INTO meta (key, value) VALUES ('ticket_close_order', 1)
+             ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
+             RETURNING CAST(value AS INTEGER)",
+            [],
+            |r| r.get(0),
+        )?;
         let saved = Self::save_link(&tx, ln)?.expect("ticket exists in this transaction");
+        let dropped = if purge { tx.execute("DELETE FROM outbox WHERE to_id = ?1", [&ln.child])? } else { 0 };
         self.commit(tx)?;
         self.saved(ln, saved);
-        Ok(result)
+        Ok((result, dropped))
     }
 
     /// Save a closing link, drop its own held wakes when `purge`, and queue `last` (to, text, handle)
@@ -1640,8 +1655,15 @@ impl Store {
             }
             None => None,
         };
-        let bind = build(current, launch.as_ref());
-        if let Bind::Saved(ln) = &bind {
+        let mut bind = build(current, launch.as_ref());
+        if let Bind::Saved(ln) = &mut bind {
+            if ln.role == "worker" {
+                ln.parent_binding = tx.query_row(
+                    "SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = ?1 AND closed = 0",
+                    [&ln.parent],
+                    |r| r.get(0),
+                ).optional()?;
+            }
             tx.execute(
                 "INSERT INTO links (child, parent, closed, data) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (child) DO UPDATE SET parent = excluded.parent, closed = excluded.closed, data = excluded.data",
@@ -4260,7 +4282,10 @@ mod tests {
             closed_at: None,
             closed_how: None,
             closed_repo: None,
+            issue_missing: false,
+            close_order: 0,
             binding: 0,
+            parent_binding: None,
             unread: Vec::new(),
             bad_run: None,
             failed_runs: 0,

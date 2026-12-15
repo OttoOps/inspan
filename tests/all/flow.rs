@@ -7843,6 +7843,93 @@ async fn conflicting_worker_issues_leave_closing_placement_unresolved() {
 }
 
 #[tokio::test]
+async fn a_failed_thread_refresh_cannot_verify_a_workspace_only_close() {
+    let h = widgets_project(&[REPO, "fork/widgets"], REPO);
+    issue(&h, REPO, 1, &[], 1);
+    let id = "mcp:offline";
+    h.fake.put(inspan::fake::thread(id, "running", T0));
+    h.fake.update(
+        id,
+        json!({"projectId":"p-widgets","pullRequests":[inspan::fake::pull_request("fork/widgets", 7, "open")]}),
+    );
+    h.wf(id, "join", json!({"parent":BOARD, "label":"widgets#1", "role":"ticket"})).await;
+    h.fake.fault(Rule::on("t3_thread_read").target(id).call(1).fail(Failure::down("offline")));
+    let out = h.wf(id, "send", json!({"kind":"handoff","body":"done"})).await;
+    let link = h.app.store.link_get(id).unwrap().unwrap();
+    assert!(link.closed);
+    assert_eq!(link.identity.issue, None);
+    assert_eq!(link.closed_repo, None);
+    assert!(out.get("openIssue").is_none(), "{out}");
+}
+
+#[tokio::test]
+async fn a_rejoined_ticket_does_not_inherit_an_issue_from_an_old_worker() {
+    let h = widgets_project(&[REPO, "fork/widgets"], REPO);
+    issue(&h, REPO, 1, &[], 1);
+    issue(&h, "fork/widgets", 1, &[], 1);
+    let id = "mcp:reused";
+    ticket(&h, id, "widgets#1").await;
+    let worker = "mcp:old-worker";
+    h.fake.put(inspan::fake::thread(worker, "running", T0));
+    h.wf(worker, "join", json!({"parent":id,"role":"worker","label":"worker","issue":"fork/widgets#1"})).await;
+    h.wf(worker, "send", json!({"kind":"handoff","body":"done"})).await;
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("offline")));
+    h.wf(id, "send", json!({"kind":"closed","body":"first"})).await;
+    assert_eq!(h.app.store.link_get(id).unwrap().unwrap().identity.issue, None);
+    h.fake.update(id, json!({"projectId":"p-widgets"}));
+    h.wf(id, "join", json!({"parent":BOARD,"role":"ticket","label":"widgets#1"})).await;
+    let out = h.wf(id, "send", json!({"kind":"handoff","body":"second"})).await;
+    assert_eq!(out["openIssue"]["issue"], "acme/widgets#1");
+    assert_eq!(h.app.store.link_get(id).unwrap().unwrap().identity.issue.as_deref(), Some("acme/widgets#1"));
+}
+
+#[tokio::test]
+async fn conflicting_parent_issues_are_not_filtered_by_the_short_label() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    let id = "mcp:parent-conflict";
+    ticket(&h, id, "widgets#1").await;
+    for n in [1, 2] {
+        let worker = format!("mcp:worker-{n}");
+        h.fake.put(inspan::fake::thread(&worker, "running", T0));
+        h.wf(
+            &worker,
+            "join",
+            json!({"parent":id,"role":"worker","label":worker,
+            "issue":format!("acme/widgets#{}",n+2),"parentIssue":format!("acme/widgets#{n}")}),
+        )
+        .await;
+    }
+    let out = h.wf(id, "send", json!({"kind":"handoff","body":"done"})).await;
+    assert_eq!(h.app.store.link_get(id).unwrap().unwrap().identity.issue, None);
+    assert!(out.get("openIssue").is_none(), "{out}");
+    assert!(!h.github.operations().iter().any(|op| op == "issueStatus"));
+}
+
+#[tokio::test]
+async fn unarchiving_without_a_rejoin_keeps_the_ticket_open() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[], 1);
+    let id = "mcp:unarchived";
+    ticket(&h, id, "acme/widgets#1").await;
+    h.app.store.outbox_push(id, "waiting for you", "m1", T0).unwrap();
+    h.fake.archive(id);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("issueNode").call(1).gate(&gate));
+    let (tick, ()) = within("unarchive during verification", async {
+        tokio::join!(h.app.wf.tick(), async {
+            gate.arrived().await;
+            h.fake.update(id, json!({"archived":false,"status":"running"}));
+            gate.release();
+        })
+    })
+    .await;
+    assert!(tick.unwrap().is_empty());
+    assert!(!h.app.store.link_get(id).unwrap().unwrap().closed);
+    assert_eq!(h.app.store.outbox_all().unwrap()[0].handle, "m1");
+}
+
+#[tokio::test]
 async fn a_same_second_rejoin_invalidates_an_archived_read() {
     let h = flowing(2);
     issue(&h, REPO, 1, &[], 1);
@@ -8193,6 +8280,67 @@ async fn a_moved_pinned_close_does_not_suppress_an_unpinned_stall_at_its_old_slu
         .find(|m| m["node"] == "I_new_B")
         .unwrap_or_else(|| panic!("missing I_new_B in {run}"));
     assert_eq!(b_member["status"], "stalled", "moved A's close must not suppress B's unpinned stall: {run}");
+}
+
+#[tokio::test]
+async fn a_missing_qualified_issue_does_not_stall_a_later_issue_at_that_address() {
+    let mut h = flowing(2);
+    ticket(&h, "mcp:missing", "acme/widgets#1").await;
+    h.wf("mcp:missing", "send", json!({"kind":"handoff","body":"missing"})).await;
+    h.reopen();
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[LANE, "priority: high"], 1);
+    result(&h.exec("async () => wf.flow.start({lane:'alpha',slots:1})").await);
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["progress"]["stalled"], 0, "{runs}");
+    assert_eq!(member_by_number(&runs[0], 1)["status"], "ready", "{runs}");
+}
+
+#[tokio::test]
+async fn a_later_board_close_wins_a_same_second_tie_in_reverse_join_order() {
+    let mut h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[LANE, "priority: high"], 1);
+    result(&h.exec("async () => wf.flow.start({lane:'alpha',slots:1})").await);
+    let older = "mcp:older";
+    h.fake.put(inspan::fake::thread(older, "idle", T0));
+    h.wf(older, "join", json!({"parent":BOARD,"label":"widgets#1","role":"ticket","issue":"acme/widgets#1"})).await;
+    ticket(&h, "mcp:newer", "acme/widgets#1").await;
+    h.wf("mcp:newer", "send", json!({"kind":"handoff","body":"done"})).await;
+    h.app.wf.close_ticket(older, false).await.unwrap();
+    let last = h.app.store.link_get(older).unwrap().unwrap();
+    let first = h.app.store.link_get("mcp:newer").unwrap().unwrap();
+    assert_eq!(last.closed_at, first.closed_at);
+    assert_eq!(last.identity.issue_node, first.identity.issue_node);
+    assert!(last.identity.issue_node.is_some());
+    h.reopen();
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["progress"]["stalled"], 0, "{runs}");
+}
+
+#[tokio::test]
+async fn a_later_board_close_at_the_same_address_clears_a_stall_when_node_lookup_fails() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[LANE], 1);
+    result(&h.exec("async () => wf.flow.start({ lane: 'alpha' })").await);
+    h.wf("launch:1", "join", json!({"parent": BOARD, "label": "widgets#1", "role": "ticket"})).await;
+    h.wf("launch:1", "send", json!({"kind": "handoff", "body": "merged, issue left open"})).await;
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["progress"]["stalled"], 1, "{runs}");
+
+    h.clock.advance_minutes(1);
+    let id = "mcp:replacement";
+    h.fake.put(inspan::fake::thread(id, "idle", T0));
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("offline")));
+    h.wf(id, "join", json!({"parent":BOARD,"label":"widgets#1","role":"ticket","issue":"acme/widgets#1"})).await;
+    h.github.fault(Rule::on("issueNode").call(1).fail(Failure::down("offline")));
+    h.app.wf.close_ticket(id, false).await.unwrap();
+    assert_eq!(h.app.store.link_get(id).unwrap().unwrap().identity.issue_node, None);
+    reconcile(&h).await;
+    let runs = result(&h.exec("async () => wf.flow.runs()").await);
+    assert_eq!(runs[0]["progress"]["stalled"], 0, "{runs}");
 }
 
 #[tokio::test]
