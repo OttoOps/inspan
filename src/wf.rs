@@ -1566,7 +1566,9 @@ impl Wf {
         ln.last_up = now.clone();
         ln.nudges = 0;
         ln.escalated = false;
-        self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
+        if !closing || ln.parent == BOARD {
+            self.retire_escalation(&mut ln, REPORTED_AGAIN)?;
+        }
         let policy = self.config().link_policy(ln.parent_role.as_deref(), &ln.role);
         if closing {
             ln.closed = true;
@@ -1577,6 +1579,8 @@ impl Wf {
             ln.gate_pr = None;
         }
         if closing && ln.parent != BOARD {
+            let routing = self.store.lock_routing().await?;
+            let escalation = ln.escalation.take().and_then(|e| e.handle);
             self.drop_relayed(&ln.child, &ln.parent, "the worker finished")?;
             let worker_issue = if ln.role == "ticket" && ln.identity.issue.is_none() {
                 let children = self.store.children(&ln.child, false)?;
@@ -1588,12 +1592,13 @@ impl Wf {
                 None
             };
             let purge = !self.sentinel(Sentinel::OutboxNoPurge);
-            let result = self.store.link_close(&ln, purge, &body, &now, |handle| {
+            let result = self.store.link_close(&ln, purge, escalation.as_deref(), &body, &now, |handle| {
                 format!("{}\n{}", header(&a.kind, &ln.label, handle, None), capped(&body, handle, policy.body_cap))
             })?;
             match result {
                 LinkClose::Moved => bail!("this thread's link moved while it closed; send it again"),
                 LinkClose::Board => {
+                    drop(routing);
                     ln.parent = BOARD.into();
                     drop(_g);
                     resolved_close = Some(self.resolve_closing_board_issue(&ln, refreshed).await?);
@@ -1607,6 +1612,7 @@ impl Wf {
                     if parent != ln.parent {
                         self.sync_relay_gate(&parent)?;
                     }
+                    drop(routing);
                     let mut out = self.deliver_queued(&parent, &handle).await?;
                     out["closed"] = json!(true);
                     return Ok((out, TicketClose::new(&ln, worker_issue)));
@@ -2161,6 +2167,7 @@ impl Wf {
 
     async fn adopt(&self, me: &str, from: &str) -> Result<Value> {
         let _g = self.lock.lock().await;
+        let routing = self.store.lock_routing().await?;
         let children = self.store.children(from, true)?;
         let workers: Vec<String> = children.iter().map(|l| l.child.clone()).collect();
         let adopted: Vec<String> = children.iter().map(|l| l.label.clone()).collect();
@@ -2230,7 +2237,9 @@ impl Wf {
         for (repo, number) in &seen_prs {
             claim(repo, *number)?;
         }
-        self.store.adopt_links(children, &moved, &answers, &seen_prs, me, heir.as_ref())?;
+        let state =
+            crate::store::AdoptionState { cards: &moved, answers: &answers, seen_prs: &seen_prs, heir: heir.as_ref() };
+        let closing = self.store.adopt_links(from, me, children, &self.now(), state)?;
         let open_cards = self.cards()?;
         for (repo, number) in &seen_prs {
             if me != BOARD && me != from {
@@ -2289,7 +2298,14 @@ impl Wf {
         }
         let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
         let pending = self.store.pending_retarget(from, me, unlinked)?;
-        self.store.outbox_retarget(from, me)?;
+        drop(routing);
+        if closing > 0 && from != me {
+            if me == BOARD {
+                self.changed();
+            } else if !self.watcher_alive() {
+                self.flush_outbox(Some(me), true).await?;
+            }
+        }
         Ok(json!({"adopted": adopted, "pending": pending}))
     }
 
@@ -2343,6 +2359,9 @@ impl Wf {
         }
         if f.sent.iter().any(|(_, hs)| hs.iter().any(|h| h == handle)) {
             return Ok(json!({"handle": handle, "delivery": "sent"}));
+        }
+        if self.store.msg_get(handle)?.is_some_and(|m| m.to == BOARD && CLOSING.contains(&m.kind.as_str())) {
+            return Ok(json!({"handle": handle, "delivery": "board", "detail": "on the board's activity feed"}));
         }
         let detail = match f.errors.first() {
             Some(e) => format!("delivery failed ({e}); the watcher retries"),
@@ -2431,11 +2450,11 @@ impl Wf {
             if !self.sentinel(Sentinel::OutboxNoPurge) && self.store.link_get(&to)?.is_some_and(|l| l.closed) {
                 let (keep, drop): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.allow_closed);
                 if !drop.is_empty() {
-                    self.reach.hit(ReachPoint::OutboxHeldThenClosed);
-                    let drop_ids: Vec<i64> = drop.iter().map(|i| i.id).collect();
-                    let drop_handles: Vec<String> = drop.into_iter().map(|i| i.handle).collect();
-                    self.store.outbox_delete(&drop_ids)?;
-                    f.dropped.push((to.clone(), drop_handles));
+                    let removed = self.store.outbox_ack(&to, &drop)?;
+                    if !removed.is_empty() {
+                        self.reach.hit(ReachPoint::OutboxHeldThenClosed);
+                        f.dropped.push((to.clone(), removed));
+                    }
                 }
                 if keep.is_empty() {
                     continue;
@@ -2468,6 +2487,7 @@ impl Wf {
             if all_held(&mut items)? {
                 continue;
             }
+            let _routing = self.store.lock_routing().await?;
             let pending = self.store.outbox_ids_to(&to)?;
             items.retain(|item| pending.contains(&item.id));
             if items.is_empty() {
@@ -2491,8 +2511,8 @@ impl Wf {
                             self.store.link_save(&l)?;
                         }
                     }
-                    self.store.outbox_delete(&items.iter().map(|i| i.id).collect::<Vec<_>>())?;
-                    f.sent.push((to, handles));
+                    let sent = self.store.outbox_ack(&to, &items)?;
+                    f.sent.push((to, sent));
                 }
             }
         }
