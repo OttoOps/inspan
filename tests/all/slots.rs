@@ -30,7 +30,11 @@ fn skill(base: &Path, name: &str, inline: bool) -> PathBuf {
 
 impl S {
     fn new(instance: &str) -> S {
-        let h = H::new();
+        S::on(instance, inspan::config::Config::default())
+    }
+
+    fn on(instance: &str, config: inspan::config::Config) -> S {
+        let h = H::build(Vec::new(), config);
         let home = h.dir.path().join("home");
         let repo = h.dir.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -2222,9 +2226,7 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
     repo_config(&s.repo, json!({"roles": role_catalog()}));
 
     let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
-    for (name, side) in
-        [("design", "worker"), ("build-grade", "reviewer"), ("image-gen", "worker"), ("blind-judge", "reviewer")]
-    {
+    for (name, side) in [("design", "worker"), ("build-grade", "reviewer"), ("blind-judge", "reviewer")] {
         let code = format!("async () => wf.slot(\"role\", {{ role: {name:?} }})");
         let one = s.call(&code, own(&mine)).await;
         for k in ["source", "spec", "problem", "note", "chain", "chosen", "modelSelection"] {
@@ -2266,7 +2268,11 @@ async fn wf_slot_role_resolves_each_declared_role_through_its_side() {
     assert_eq!(judge["chain"].as_array().map(Vec::len), Some(2), "{judge}");
     assert_eq!((&judge["seats"], &judge["minFamilies"]), (&json!(3), &json!(2)));
 
-    let art = s.call("async () => wf.slot(\"role\", { role: \"image-gen\", profile: \"art\" })", own(&mine)).await;
+    let image = s.call("async () => wf.slot(\"role\", { role: \"image-gen\" })", own(&mine)).await;
+    assert_eq!((&image["spec"], &image["modelSelection"]), (&models["worker"]["spec"], &json!(null)), "{image}");
+    assert!(image["problem"].as_str().unwrap().starts_with("needs imagegen: claude-opus-5-5 lacks imagegen"));
+
+    let art = s.call("async () => wf.slot(\"role\", { role: \"design\", profile: \"art\" })", own(&mine)).await;
     let art_models = s.call("async () => wf.slot(\"models\", { profile: \"art\" })", own(&mine)).await;
     assert_eq!(art["source"], "profile art");
     assert_eq!(art["spec"]["provider"], "claudeAgent", "{art}");
@@ -2359,6 +2365,7 @@ async fn the_cli_lists_a_full_role_catalog_through_the_service() {
         })
         .collect();
     repo_config(&s.repo, json!({ "roles": roles }));
+    s.config(json!({"profiles": {"docs": {"models": {"reviewer": {"model": "claude-haiku-5-5"}}}}}));
     let (home, repo) = (s.home.clone(), s.repo.clone());
     let out = tokio::task::spawn_blocking(move || {
         inspan(&home).args(["slots", "--json", "--port", &port.to_string(), "--repo"]).arg(&repo).output().unwrap()
@@ -2373,6 +2380,11 @@ async fn the_cli_lists_a_full_role_catalog_through_the_service() {
     assert_eq!(listed, want);
     assert!(serde_json::to_string(&v["roles"]).unwrap().len() > 24_000);
     assert_eq!(v["roles"][63]["description"], "é".repeat(200));
+    let unmet = &v["roles"][63]["profileProblems"][0];
+    assert_eq!(unmet["profile"], "docs", "{}", v["roles"][63]);
+    let problem = unmet["problem"].as_str().unwrap();
+    assert!(problem.starts_with("needs tag-0, tag-1"), "{problem}");
+    assert!(problem.ends_with("... (in full from wf.slot(\"role\", { profile: \"docs\" }))"), "{problem}");
 }
 
 #[tokio::test]
@@ -2391,5 +2403,248 @@ async fn a_role_lookup_in_a_set_aside_catalog_names_the_problem() {
         ),
         "{}",
         out.text
+    );
+}
+
+fn art_config() -> inspan::config::Config {
+    inspan::config::Config::from_value(json!({"pools": {
+        "art": {"mixed": true, "members": [
+            {"instanceId": "claude-2", "model": "claude-opus-5-5"},
+            {"instanceId": "codex", "model": "gpt-6.2-sol", "capabilities": ["imagegen", "vision"]}
+        ]},
+        "plain": {"driver": "claudeAgent", "model": "claude-opus-5-5", "members": [{"instanceId": "claude-2"}]}
+    }}))
+    .unwrap()
+}
+
+fn art_providers(s: &S) {
+    s.h.fake.set_providers(vec![
+        provider("claudeAgent", "claudeAgent", &["claude-opus-5-5"]),
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        provider("codex", "codex", &["gpt-6.2-sol"]),
+        provider("art", "codex", &["gpt-image-2"]),
+    ]);
+}
+
+#[tokio::test]
+async fn a_role_that_needs_imagegen_binds_only_to_a_generator() {
+    let s = S::on("claude-2", art_config());
+    art_providers(&s);
+    let mine = s.home.join(".claude-2");
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    let role = |name: &str| format!("async () => wf.slot(\"role\", {{ role: {name:?} }})");
+
+    s.config(json!({"models": {"worker": [
+        {"provider": "claude-2", "model": "claude-opus-5-5"},
+        {"provider": "art", "model": "gpt-image-2"}
+    ]}}));
+    let design = s.call(&role("design"), own(&mine)).await;
+    assert_eq!((&design["chosen"], &design["modelSelection"]["instanceId"]), (&json!(0), &json!("claude-2")));
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    assert_eq!(image["chosen"], 1, "{image}");
+    assert_eq!(image["modelSelection"], json!({"instanceId": "art", "model": "gpt-image-2"}));
+    assert_eq!(image["chain"][0]["lacks"], json!(["imagegen"]));
+    assert!(
+        image["reason"]
+            .as_str()
+            .unwrap()
+            .contains("skipped [0] claude-opus-5-5 on claude-2: claude-opus-5-5 lacks imagegen"),
+        "{image}"
+    );
+    assert_eq!((&image["problem"], &image["needsProblem"]), (&json!(null), &json!(null)));
+    let models = s.call("async () => wf.slot(\"models\")", own(&mine)).await;
+    assert_eq!(models["worker"]["chosen"], 0, "the plain worker slot is not filtered");
+
+    s.config(json!({"models": {"worker": {"provider": "claude-2", "model": "claude-opus-5-5"}}}));
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    let want = "needs imagegen: claude-opus-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)";
+    assert_eq!((&image["problem"], &image["needsProblem"]), (&json!(want), &json!(want)));
+    assert_eq!((&image["modelSelection"], &image["lacks"]), (&json!(null), &json!(["imagegen"])));
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!((&listed["problem"], &listed["needsProblem"]), (&json!(want), &json!(want)));
+    let design = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "design").unwrap();
+    assert_eq!((&design["problem"], &design["needsProblem"]), (&json!(null), &json!(null)), "{design}");
+
+    s.config(json!({"models": {"worker": [{"provider": "claude-2", "model": "claude-opus-5-5"}]}}));
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    assert_eq!((&image["chosen"], &image["modelSelection"]), (&json!(null), &json!(null)), "{image}");
+    assert!(
+        image["needsProblem"].as_str().unwrap().starts_with("needs imagegen: no worker candidate can run"),
+        "{image}"
+    );
+
+    s.config(json!({"models": {"worker": {"pool": "plain"}}}));
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    assert_eq!(image["problem"], "needs imagegen: no member of pool plain has imagegen", "{image}");
+    assert_eq!(image["modelSelection"], json!(null));
+
+    s.config(json!({"models": {"worker": {"pool": "art"}}}));
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    assert_eq!(image["problem"], json!(null), "{image}");
+    assert_eq!(
+        image["modelSelection"],
+        json!({"pool": "art", "needs": ["imagegen"],
+               "pick": "wf.pick({ pool: \"art\", needs: [\"imagegen\"] }) gives the modelSelection"})
+    );
+    let picked = s.call("async () => wf.pick({ pool: \"art\", needs: [\"imagegen\"] })", own(&mine)).await;
+    assert_eq!(picked["instanceId"], "codex", "{picked}");
+    assert_eq!(picked["skipped"], json!([{"instanceId": "claude-2", "reason": "lacks imagegen"}]));
+    let out = s.run(Some(ME), "async () => wf.pick({ pool: \"art\", needs: [\"video\"] })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("pool art has no member with video"), "{}", out.text);
+    let out = s.run(Some(ME), "async () => wf.pick({ pool: \"art\", needs: [\"no way\"] })", own(&mine)).await;
+    assert!(out.is_error && out.text.contains("is not a capability tag"), "{}", out.text);
+
+    s.config(json!({"models": {"worker": [{"pool": "art"}, {"provider": "art", "model": "gpt-image-2"}]}}));
+    s.h.fake.set_providers(vec![
+        provider("claude-2", "claudeAgent", &["claude-opus-5-5"]),
+        inspan::fake::disabled_provider("codex", "codex"),
+        provider("art", "codex", &["gpt-image-2"]),
+    ]);
+    let image = s.call(&role("image-gen"), own(&mine)).await;
+    assert_eq!(image["chosen"], 1, "a pool whose only generator cannot run falls through: {image}");
+    assert_eq!(image["modelSelection"]["instanceId"], "art");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "image-gen").unwrap();
+    assert_eq!(
+        (&listed["spec"], &listed["problem"]),
+        (&json!({"provider": "art", "model": "gpt-image-2"}), &json!(null))
+    );
+    art_providers(&s);
+
+    s.config(json!({"models": {"worker": {"pool": "art"}, "reviewer": {"provider": "codex", "model": "gpt-6.2-sol"}}}));
+    let grade = s.call(&role("build-grade"), own(&mine)).await;
+    assert_eq!((&grade["problem"], &grade["modelSelection"]["instanceId"]), (&json!(null), &json!("codex")), "{grade}");
+}
+
+#[tokio::test]
+async fn a_reviewer_role_skips_a_pool_whose_only_generator_is_the_callers_family() {
+    let config = inspan::config::Config::from_value(json!({"pools": {
+        "draw": {"mixed": true, "members": [
+            {"instanceId": "claude-2", "model": "claude-opus-5-5", "capabilities": ["imagegen"]},
+            {"instanceId": "codex", "model": "gpt-6.2-sol"}
+        ]}
+    }}))
+    .unwrap();
+    let s = S::on("claude-2", config);
+    art_providers(&s);
+    let mine = s.home.join(".claude-2");
+    let catalog =
+        json!({"art-check": {"description": "Redraws to compare", "side": "reviewer", "needs": ["imagegen"]}});
+    repo_config(&s.repo, json!({"roles": catalog}));
+    s.config(json!({
+        "models": {"reviewer": [{"pool": "draw"}, {"provider": "art", "model": "gpt-image-2"}]},
+        "profiles": {"docs": {"models": {"reviewer": {"model": "claude-haiku-5-5"}}}}
+    }));
+    let check = s.call("async () => wf.slot(\"role\", { role: \"art-check\" })", own(&mine)).await;
+    assert_eq!((&check["chosen"], &check["problem"]), (&json!(1), &json!(null)), "{check}");
+    assert_eq!(check["modelSelection"], json!({"instanceId": "art", "model": "gpt-image-2"}));
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "art-check").unwrap();
+    assert_eq!(
+        (&listed["spec"], &listed["problem"]),
+        (&json!({"provider": "art", "model": "gpt-image-2"}), &json!(null)),
+        "{listed}"
+    );
+    assert_eq!(
+        listed["profileProblems"],
+        json!([{"profile": "docs", "problem": "needs imagegen: claude-haiku-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)"}])
+    );
+
+    s.config(json!({"models": {"reviewer": {"pool": "draw"}}}));
+    let check = s.call("async () => wf.slot(\"role\", { role: \"art-check\" })", own(&mine)).await;
+    let warning = check["warning"].as_str().unwrap_or_default().to_string();
+    assert!(!warning.is_empty(), "the only generator is the caller's family: {check}");
+    let all = s.call("async () => wf.slots()", own(&mine)).await;
+    let listed = all["roles"].as_array().unwrap().iter().find(|r| r["role"] == "art-check").unwrap();
+    assert!(listed["warning"].as_str().is_some_and(|w| !w.is_empty()), "wf.slots agrees with wf.slot: {listed}");
+}
+
+#[test]
+fn an_offline_reviewer_role_still_avoids_the_workers_family() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    repo_config(&repo, json!({"roles": role_catalog()}));
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    let models = json!({"models": {
+        "worker": {"model": "gpt-6.2-sol"},
+        "reviewer": [{"model": "gpt-6.2-sol"}, {"model": "claude-opus-5-5"}]
+    }});
+    std::fs::write(&cfg, models.to_string()).unwrap();
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--json", "--repo"]).arg(&repo).output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["models"]["reviewer"]["spec"]["model"], "claude-opus-5-5", "{v}");
+    let judge = v["roles"].as_array().unwrap().iter().find(|r| r["role"] == "build-grade").unwrap();
+    assert_eq!(judge["spec"]["model"], "claude-opus-5-5", "{judge}");
+}
+
+#[tokio::test]
+async fn an_unset_reviewer_cannot_promise_a_role_its_needs() {
+    let s = S::new("claude-2");
+    let mine = s.home.join(".claude-2");
+    repo_config(&s.repo, json!({"roles": role_catalog()}));
+    let judge = s.call("async () => wf.slot(\"role\", { role: \"blind-judge\" })", own(&mine)).await;
+    assert_eq!(judge["spec"], json!(null));
+    assert!(judge["needsProblem"].as_str().unwrap().starts_with("needs vision: models.reviewer is unset"), "{judge}");
+}
+
+#[test]
+fn doctor_flags_a_configured_side_that_cannot_meet_a_roles_needs() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    repo_config(&repo, json!({"roles": role_catalog()}));
+
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!((code, &v["problems"]), (Some(0), &json!([])), "a bare machine still passes: {v}");
+    let warnings: Vec<&str> = v["warnings"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(
+        warnings.contains(
+            &"role image-gen: needs imagegen: claude-opus-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)"
+        ),
+        "{warnings:?}"
+    );
+    assert!(warnings.iter().any(|w| w.starts_with("role build-grade: needs vision: models.reviewer is unset")));
+    assert!(!warnings.iter().any(|w| w.starts_with("role design:")), "{warnings:?}");
+
+    let cfg = home.path().join(".config/t3-workflow/config.json");
+    std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    std::fs::write(&cfg, json!({"models": {"worker": {"model": "claude-sonnet-5-5"}}}).to_string()).unwrap();
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!(code, Some(1), "{v}");
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(
+        problems,
+        [
+            "role image-gen: needs imagegen: claude-sonnet-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)"
+        ]
+    );
+    let out = inspan(home.path()).args(["slots", "--no-t3", "--repo"]).arg(&repo).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(
+            "role image-gen: worker side, needs imagegen; models.worker: claude-sonnet-5-5 - PROBLEM: needs imagegen"
+        ),
+        "{text}"
+    );
+
+    let tags = json!({"capabilities": {"models": {"claude-sonnet-5-5": ["vision", "imagegen"]}}});
+    std::fs::write(home.path().join("none.json"), tags.to_string()).unwrap();
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!((code, &v["problems"]), (Some(0), &json!([])), "{v}");
+
+    let docs = json!({"models": {"worker": {"model": "claude-sonnet-5-5"}},
+                      "profiles": {"docs": {"models": {"worker": {"model": "claude-haiku-5-5"}}}}});
+    std::fs::write(&cfg, docs.to_string()).unwrap();
+    let (code, v) = doctor_json(home.path(), &repo);
+    assert_eq!(code, Some(1), "{v}");
+    let problems: Vec<&str> = v["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(
+        problems,
+        [
+            "role image-gen under profile docs: needs imagegen: claude-haiku-5-5 lacks imagegen (it has tags vision, local-files, built in for the claude family)"
+        ]
     );
 }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::capabilities::Tagger;
 use crate::clock::{iso, local_clock, local_datetime, parse_ts, plus_minutes};
 use crate::config::{Config, Instances};
 use crate::family::model_family;
@@ -104,6 +106,8 @@ pub struct PoolMember {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,6 +205,9 @@ impl PoolConfig {
             }
             if !m.cost.is_finite() || m.cost < 0.0 {
                 return fail("cost", format!("member {id}: cost must be a finite number of 0 or more, got {}", m.cost));
+            }
+            if let Some(why) = m.capabilities.as_deref().and_then(crate::capabilities::tags_problem) {
+                return fail("capabilities", format!("member {id}: capabilities {why}"));
             }
             if !self.mixed {
                 for (key, set) in [("model", &m.model), ("effort", &m.effort)] {
@@ -578,10 +585,38 @@ pub fn choose(inp: &Inputs) -> Result<Choice> {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct Ask<'a> {
+    avoid: Option<Avoid<'a>>,
+    drivers: &'a [String],
+    families: &'a [String],
+    needs: &'a [String],
+}
+
+tokio::task_local! {
+    static CAPS_MEMO: RefCell<BTreeMap<Option<String>, Value>>;
+}
+
+pub(crate) async fn with_caps_memo<F: Future>(read: F) -> F::Output {
+    if CAPS_MEMO.try_with(|_| ()).is_ok() {
+        return read.await;
+    }
+    CAPS_MEMO.scope(RefCell::new(BTreeMap::new()), read).await
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Avoid<'a> {
     pub instance: &'a str,
     pub why: &'a str,
     pub model: Option<&'a str>,
+    pub tags: Option<&'a [String]>,
+}
+
+struct Planned<'a> {
+    choice: Choice,
+    credits: BTreeMap<String, i64>,
+    pool: PoolConfig,
+    tags: Vec<String>,
+    _guard: Option<tokio::sync::MutexGuard<'a, ()>>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -610,7 +645,13 @@ pub(crate) fn debit_of(c: &Choice, before: &BTreeMap<String, i64>) -> BTreeMap<S
         .collect()
 }
 
-pub(crate) fn pick_record(name: &str, pool: &PoolConfig, c: &Choice, at: String) -> Result<PickRecord> {
+pub(crate) fn pick_record(
+    name: &str,
+    pool: &PoolConfig,
+    c: &Choice,
+    tags: Vec<String>,
+    at: String,
+) -> Result<PickRecord> {
     Ok(PickRecord {
         pool: name.into(),
         instance_id: c.instance_id.clone(),
@@ -622,6 +663,7 @@ pub(crate) fn pick_record(name: &str, pool: &PoolConfig, c: &Choice, at: String)
         handle: None,
         thread: None,
         moved_from: None,
+        tags: Some(tags),
     })
 }
 
@@ -711,16 +753,19 @@ fn later(a: &str, b: &str) -> bool {
     matches!((parse_ts(a), parse_ts(b)), (Some(a), Some(b)) if a > b)
 }
 
+fn pool_in(config: &Config, name: &str) -> Result<PoolConfig> {
+    config.pools.get(name).cloned().ok_or_else(|| {
+        let known: Vec<&str> = config.pools.keys().map(String::as_str).collect();
+        anyhow!(
+            "no pool {name:?}; configured pools: {}",
+            if known.is_empty() { "none".into() } else { known.join(", ") }
+        )
+    })
+}
+
 impl Wf {
     pub(crate) fn pool(&self, name: &str) -> Result<PoolConfig> {
-        let config = self.config();
-        config.pools.get(name).cloned().ok_or_else(|| {
-            let known: Vec<&str> = config.pools.keys().map(String::as_str).collect();
-            anyhow!(
-                "no pool {name:?}; configured pools: {}",
-                if known.is_empty() { "none".into() } else { known.join(", ") }
-            )
-        })
+        pool_in(&self.config(), name)
     }
 
     pub fn set_usage_source(&self, source: Option<Arc<dyn UsageSource>>) {
@@ -814,8 +859,14 @@ impl Wf {
         source.map_or(Value::Null, |s| s.instance_settings())
     }
 
-    async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
-        Ok(to_json(&self.harness().capabilities(model).await?))
+    pub(crate) async fn capabilities(&self, model: Option<&str>) -> Result<Value> {
+        let key = model.map(String::from);
+        if let Ok(Some(hit)) = CAPS_MEMO.try_with(|m| m.borrow().get(&key).cloned()) {
+            return Ok(hit);
+        }
+        let caps = to_json(&self.harness().capabilities(model).await?);
+        let _ = CAPS_MEMO.try_with(|m| m.borrow_mut().insert(key, caps.clone()));
+        Ok(caps)
     }
 
     async fn pool_capabilities(&self, pool: &PoolConfig) -> Result<Value> {
@@ -908,13 +959,24 @@ impl Wf {
     }
 
     pub async fn pick_unlike(&self, name: &str, avoid_drivers: &[String], avoid_families: &[String]) -> Result<Picked> {
+        self.pick_with(name, avoid_drivers, avoid_families, &[]).await
+    }
+
+    pub async fn pick_with(
+        &self,
+        name: &str,
+        avoid_drivers: &[String],
+        avoid_families: &[String],
+        needs: &[String],
+    ) -> Result<Picked> {
         let drivers = avoid_set(avoid_drivers.iter().cloned(), false);
         let families = avoid_set(avoid_families.iter().cloned(), true);
-        self.pick_from(name, None, &drivers, &families).await
+        let ask = Ask { avoid: None, drivers: &drivers, families: &families, needs };
+        self.pick_from(name, ask).await
     }
 
     pub(crate) async fn pick_avoiding(&self, name: &str, avoid: Option<Avoid<'_>>) -> Result<Picked> {
-        self.pick_from(name, avoid, &[], &[]).await
+        self.pick_from(name, Ask { avoid, drivers: &[], families: &[], needs: &[] }).await
     }
 
     pub(crate) async fn could_pick(
@@ -923,39 +985,60 @@ impl Wf {
         avoid_drivers: &[String],
         avoid_families: &[String],
     ) -> Result<()> {
-        self.plan(name, None, avoid_drivers, avoid_families, false).await.map(|_| ())
+        self.could_pick_with(name, avoid_drivers, avoid_families, &[]).await
     }
 
-    async fn pick_from(
+    pub(crate) async fn could_pick_with(
         &self,
         name: &str,
-        avoid: Option<Avoid<'_>>,
         avoid_drivers: &[String],
         avoid_families: &[String],
-    ) -> Result<Picked> {
-        let (c, credits, pool, _g) = self.plan(name, avoid, avoid_drivers, avoid_families, true).await?;
+        needs: &[String],
+    ) -> Result<()> {
+        let ask = Ask { avoid: None, drivers: avoid_drivers, families: avoid_families, needs };
+        self.plan(name, ask, false).await.map(|_| ())
+    }
+
+    async fn pick_from(&self, name: &str, ask: Ask<'_>) -> Result<Picked> {
+        let Planned { choice: c, credits, pool, tags, _guard } = self.plan(name, ask, true).await?;
         let debit = debit_of(&c, &credits);
-        let seq = self.store.pick_add(&pick_record(name, &pool, &c, self.now())?, &debit)?;
+        let seq = self.store.pick_add(&pick_record(name, &pool, &c, tags, self.now())?, &debit)?;
         Ok(Picked::new(name, c, seq, debit))
     }
 
     pub(crate) async fn pool_with_caps(&self, name: &str) -> Result<(PoolConfig, Value)> {
-        let pool = self.pool(name)?;
+        self.pool_with_caps_in(&self.config(), name).await
+    }
+
+    async fn pool_with_caps_in(&self, config: &Config, name: &str) -> Result<(PoolConfig, Value)> {
+        let pool = pool_in(config, name)?;
         let caps = self.pool_capabilities(&pool).await?;
         check_members(name, &pool, &caps)?;
         Ok((pool, caps))
     }
 
-    async fn plan(
-        &self,
-        name: &str,
-        avoid: Option<Avoid<'_>>,
-        avoid_drivers: &[String],
-        avoid_families: &[String],
-        lock: bool,
-    ) -> Result<(Choice, BTreeMap<String, i64>, PoolConfig, Option<tokio::sync::MutexGuard<'_, ()>>)> {
-        let (mut pool, caps) = self.pool_with_caps(name).await?;
+    async fn plan(&self, name: &str, ask: Ask<'_>, lock: bool) -> Result<Planned<'_>> {
+        let Ask { avoid, drivers: avoid_drivers, families: avoid_families, needs } = ask;
+        let snapshot = self.config();
+        let tagger = Tagger::new(&snapshot);
+        let (mut pool, caps) = self.pool_with_caps_in(&snapshot, name).await?;
         let mut avoided = Vec::new();
+        if !needs.is_empty() {
+            let config = pool.clone();
+            pool.members.retain(|m| {
+                let miss = tagger.of_member(&config, m).missing(needs);
+                if !miss.is_empty() {
+                    avoided.push(Skipped {
+                        instance_id: m.instance_id.clone(),
+                        reason: format!("lacks {}", miss.join(", ")),
+                    });
+                }
+                miss.is_empty()
+            });
+            if pool.members.is_empty() {
+                return Err(NoMember(format!("pool {name} has no member with {}", needs.join(", "))).into());
+            }
+        }
         if !avoid_families.is_empty() || !avoid_drivers.is_empty() {
             let config = pool.clone();
             pool.members.retain(|m| {
@@ -988,16 +1071,22 @@ impl Wf {
                 return Err(NoMember(why).into());
             }
         }
-        if let Some(Avoid { instance: id, why, model }) = avoid {
+        if let Some(Avoid { instance: id, why, model, tags: kept }) = avoid {
             let driver_of = |i: &str| provider(&caps, i).and_then(|p| p["driverKind"].as_str()).map(String::from);
             let driver = driver_of(id);
             let family = model.and_then(model_family).or_else(|| {
                 pool.members.iter().find(|m| m.instance_id == id).and_then(|m| model_family(pool.model_of(m)))
             });
             let config = pool.clone();
+            let held = kept.map(<[String]>::to_vec).or_else(|| {
+                config.members.iter().find(|m| m.instance_id == id).map(|m| tagger.of_member(&config, m).tags)
+            });
             pool.members.retain(|m| {
+                let lost = held.as_deref().map(|h| tagger.of_member(&config, m).missing(h)).unwrap_or_default();
                 let reason = if m.instance_id == id {
                     Some(why.to_string())
+                } else if !lost.is_empty() {
+                    Some(format!("lacks {}, which {id} has", lost.join(", ")))
                 } else {
                     let d = driver_of(&m.instance_id);
                     let f = model_family(config.model_of(m));
@@ -1034,7 +1123,7 @@ impl Wf {
         let now = self.clock.now();
         self.note_unread(&ids, &readings, now);
         let usage = current(readings.usage, now);
-        let config = self.config();
+        let config = &snapshot;
         let mut c = choose(&Inputs {
             name,
             pool: &pool,
@@ -1051,7 +1140,13 @@ impl Wf {
             c.reason = format!("{}{join} {} {}", c.reason, s.instance_id, s.reason);
             c.skipped.push(s);
         }
-        Ok((c, credits, pool, guard))
+        let tags = pool
+            .members
+            .iter()
+            .find(|m| m.instance_id == c.instance_id)
+            .map(|m| tagger.of_member(&pool, m).tags)
+            .unwrap_or_default();
+        Ok(Planned { choice: c, credits, pool, tags, _guard: guard })
     }
 
     pub(crate) fn hold(&self, picked: Picked) -> HeldPick {
@@ -1516,7 +1611,15 @@ mod prop_tests {
                     Some(reserve)
                 }
             };
-            members.push(PoolMember { instance_id: id, weight, reserve, cost, model: m_model, effort: m_effort });
+            members.push(PoolMember {
+                instance_id: id,
+                weight,
+                reserve,
+                cost,
+                model: m_model,
+                effort: m_effort,
+                capabilities: None,
+            });
         }
 
         let pool = PoolConfig {

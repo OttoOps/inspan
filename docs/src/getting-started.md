@@ -376,7 +376,11 @@ instance and rebuilt when one of their input files changes.
   search order.
 - `inspan doctor` prints each declared [role](config.md#role-catalog) that
   has no binding or no tier default as an `info:` line, never as a problem,
-  and `--json` returns those lines in `info`.
+  and `--json` returns those lines in `info`. A role whose
+  [needs](config.md#role-needs) its side's model cannot meet is a problem
+  when that slot is configured, and a warning while it is the built-in
+  default. A work profile whose model cannot meet a role's needs is a
+  problem that names the profile.
 - `inspan doctor` also reads Inspan's store for launches that never joined. It
   reports a launch past its `down` minutes, and a worker launch whose parent
   link is closed or whose parent is on no Inspan link. A board launch that T3

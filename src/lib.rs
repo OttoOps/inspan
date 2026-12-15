@@ -10,6 +10,7 @@ pub mod board_theme_sessions;
 pub mod board_themes;
 pub mod board_update;
 pub mod board_workflow;
+pub mod capabilities;
 pub mod catalog;
 pub mod claude_usage;
 pub mod clock;

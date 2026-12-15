@@ -202,7 +202,13 @@ impl Wf {
             bail!("{} ran again after its usage limit, so nothing was moved", o.title);
         }
         let why = "is the member the thread stopped on";
-        let avoid = Avoid { instance: &o.instance_id, why, model: ran.as_deref().or(th.model.as_deref()) };
+        let held = self.store.pick_by_thread(old)?.and_then(|p| p.tags);
+        let avoid = Avoid {
+            instance: &o.instance_id,
+            why,
+            model: ran.as_deref().or(th.model.as_deref()),
+            tags: held.as_deref(),
+        };
         let picked = self.pick_avoiding(&o.pool, Some(avoid)).await?;
         let key = fork_key(old, &o.run);
         let new = match self.store.meta_get(&key)? {

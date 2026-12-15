@@ -5,6 +5,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::capabilities::{self, Tagger};
 use crate::family::model_family;
 use crate::harness::to_json;
 use crate::pools::{self, PoolConfig, PoolMember};
@@ -487,11 +488,11 @@ impl Wf {
         };
         let model = pool.model_of(m).to_string();
         if !searched.contains_key(&model) {
-            let mut found = self.harness().capabilities(Some(&model)).await;
+            let mut found = self.capabilities(Some(&model)).await;
             if found.is_err() {
-                found = self.harness().capabilities(Some(&model)).await;
+                found = self.capabilities(Some(&model)).await;
             }
-            searched.insert(model.clone(), found.map(|c| to_json(&c)).map_err(|e| e.to_string()));
+            searched.insert(model.clone(), found.map_err(|e| format!("{e:#}")));
         }
         match &searched[&model] {
             Ok(found) => match provider_in(found, id) {
@@ -606,6 +607,17 @@ impl Wf {
     }
 
     pub(crate) async fn choose_reviewers(&self, thread: &Caller, eff: &mut Value, caps: &Caps, launch: &[&str]) {
+        self.choose_reviewers_needing(thread, eff, caps, launch, &[]).await;
+    }
+
+    async fn choose_reviewers_needing(
+        &self,
+        thread: &Caller,
+        eff: &mut Value,
+        caps: &Caps,
+        launch: &[&str],
+        needs: &[String],
+    ) {
         let chained = |models: &Value, role: &str| models[role]["chain"].is_array();
         let has_chain = |models: &Value| chained(models, slots::REVIEWER_ROLE) || thread.known() || thread.explicit;
         let pools_of = |entry: &Value| -> Vec<String> {
@@ -667,7 +679,7 @@ impl Wf {
             for c in callers.iter().chain([thread]).filter(|c| c.known()) {
                 let key = (name.clone(), c.families.clone(), c.drivers.clone());
                 if let std::collections::btree_map::Entry::Vacant(slot) = unlike.entry(key) {
-                    let probe = self.could_pick(name, &c.drivers, &c.families).await;
+                    let probe = self.could_pick_with(name, &c.drivers, &c.families, needs).await;
                     let refused = probe.as_ref().is_err_and(pools::refused);
                     let known = sides.iter().filter(|s| s.unready.is_none()).any(|s| slots::is_unlike(s, c));
                     slot.insert((!refused, probe.is_ok() && known));
@@ -708,6 +720,61 @@ impl Wf {
         }
     }
 
+    async fn role_needs(&self, caller: &Caller, v: &Value, unchosen: &Value, caps: &Caps) -> BTreeMap<String, Value> {
+        let tagger = Tagger::new(&self.config());
+        let mut settled: BTreeMap<(String, Vec<String>), Value> = BTreeMap::new();
+        let mut ready = BTreeMap::new();
+        let mut out = BTreeMap::new();
+        for role in v["roles"].as_array().into_iter().flatten() {
+            let (Some(name), Some(key)) = (role["role"].as_str(), slots::role_needs_key(role)) else { continue };
+            if !settled.contains_key(&key) {
+                let (side, needs) = &key;
+                let mut one = json!({"models": unchosen.clone()});
+                capabilities::mark_needs(&mut one["models"][side], side, needs, &tagger);
+                self.mark_ready_needs(&mut one["models"][side], needs, &mut ready).await;
+                let reviewing = if side == slots::REVIEWER_ROLE { needs.as_slice() } else { &[] };
+                self.choose_reviewers_needing(caller, &mut one, caps, LAUNCH_ROLES, reviewing).await;
+                let mut entry = one["models"][side].take();
+                capabilities::settle_needs(&mut entry, needs);
+                settled.insert(key.clone(), entry);
+            }
+            out.insert(name.to_string(), settled[&key].clone());
+        }
+        out
+    }
+
+    async fn mark_ready_needs(
+        &self,
+        entry: &mut Value,
+        needs: &[String],
+        seen: &mut BTreeMap<(String, Vec<String>), Option<String>>,
+    ) {
+        let single = !entry["chain"].is_array();
+        let targets: Vec<&mut Value> = match entry["chain"].as_array_mut() {
+            Some(chain) => chain.iter_mut().collect(),
+            None => vec![entry],
+        };
+        for t in targets {
+            let Some(pool) = t["spec"]["pool"].as_str().filter(|_| t["problem"].is_null()).map(String::from) else {
+                continue;
+            };
+            let key = (pool.clone(), needs.to_vec());
+            if !seen.contains_key(&key) {
+                let why = match self.could_pick_with(&pool, &[], &[], needs).await {
+                    Err(e) if pools::refused(&e) => Some(format!("{e:#}")),
+                    _ => None,
+                };
+                seen.insert(key.clone(), why);
+            }
+            let Some(why) = seen[&key].clone() else { continue };
+            t["lacks"] = json!(needs);
+            t["problem"] = json!(why);
+            if single {
+                t["needsProblem"] = json!(format!("needs {}: {why}", needs.join(", ")));
+            }
+        }
+    }
+
     async fn pool_has_other_driver(&self, pool: &str, driver: &str) -> bool {
         let Some(pool) = self.config().pools.get(pool).cloned().filter(|p| p.mixed) else { return false };
         for m in &pool.members {
@@ -742,6 +809,10 @@ impl Wf {
     }
 
     pub async fn slot_call(&self, method: &str, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
+        Box::pin(pools::with_caps_memo(self.slot_call_in(method, caller, rep, args))).await
+    }
+
+    async fn slot_call_in(&self, method: &str, caller: Option<&str>, rep: &Reported, args: Value) -> Result<Value> {
         match method {
             "slots" => {
                 let a: Where = parse(method, args)?;
@@ -753,8 +824,11 @@ impl Wf {
                     .await?;
                 let caps = self.caps_for(&r).await;
                 let mut v = r.all_with(&caps, active.as_ref());
+                let unchosen = v["models"].clone();
                 self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
-                slots::refresh_roles(&mut v);
+                let entries = self.role_needs(&ctx.caller(), &v, &unchosen, &caps).await;
+                slots::refresh_roles_with(&mut v, &entries);
+                slots::profile_needs(&mut v, &Tagger::new(&self.config()));
                 warnings.extend(reviewer_warnings(&v));
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
@@ -806,6 +880,30 @@ impl Wf {
                     _ => Caps::Unchecked,
                 };
                 let mut eff = view.base_json(&caps);
+                let role = if is_role {
+                    let want = a.role.as_deref().unwrap_or_default().trim();
+                    let catalog = json!({"roles": view.roles});
+                    let Some(role) = slots::find_role(&catalog, want).cloned() else {
+                        let names = slots::role_names(&catalog);
+                        let problems = r.problems();
+                        let known = if !names.is_empty() {
+                            format!("roles are {}", names.join(", "))
+                        } else if problems.is_empty() {
+                            format!("{} declares no roles", slots::REPO_CONFIG_FILE)
+                        } else {
+                            format!("no catalog loaded; config problems: {}", problems.join("; "))
+                        };
+                        bail!("wf.slot: no role {want:?}; {known}");
+                    };
+                    if let Some((side, needs)) = slots::role_needs_key(&role) {
+                        let tagger = Tagger::new(&self.config());
+                        capabilities::mark_needs(&mut eff["models"][&side], &side, &needs, &tagger);
+                        self.mark_ready_needs(&mut eff["models"][&side], &needs, &mut BTreeMap::new()).await;
+                    }
+                    Some(role)
+                } else {
+                    None
+                };
                 let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
                 let reviewer_chained = view.models.iter().any(|m| m.role == slots::REVIEWER_ROLE && m.chain.is_some());
                 let launch = match (a.name.as_str(), reviewer_chained) {
@@ -814,7 +912,13 @@ impl Wf {
                     _ => &[],
                 };
                 if matches!(a.name.as_str(), "review" | "models" | ROLE_SLOT) {
-                    self.choose_reviewers(&caller, &mut eff, &caps, launch).await;
+                    let reviewing = role
+                        .as_ref()
+                        .and_then(slots::role_needs_key)
+                        .filter(|(side, _)| side == slots::REVIEWER_ROLE)
+                        .map(|(_, needs)| needs)
+                        .unwrap_or_default();
+                    self.choose_reviewers_needing(&caller, &mut eff, &caps, launch, &reviewing).await;
                     let reviewer = &mut eff["models"][slots::REVIEWER_ROLE];
                     if a.instance.is_some()
                         && !caller.explicit
@@ -828,22 +932,18 @@ impl Wf {
                 }
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
-                if is_role {
-                    let want = a.role.as_deref().unwrap_or_default().trim();
-                    let catalog = json!({"roles": view.roles});
-                    let Some(role) = slots::find_role(&catalog, want) else {
-                        let names = slots::role_names(&catalog);
-                        let problems = r.problems();
-                        let known = if !names.is_empty() {
-                            format!("roles are {}", names.join(", "))
-                        } else if problems.is_empty() {
-                            format!("{} declares no roles", slots::REPO_CONFIG_FILE)
-                        } else {
-                            format!("no catalog loaded; config problems: {}", problems.join("; "))
-                        };
-                        bail!("wf.slot: no role {want:?}; {known}");
-                    };
+                if let Some(role) = &role {
                     out = slots::role_view(role, &out);
+                    let needs = capabilities::needs_of(role);
+                    let sel = out["modelSelection"].clone();
+                    let (families, drivers) = slots::avoid_hints(&sel);
+                    if !needs.is_empty()
+                        && let Some(pool) = sel["pool"].as_str()
+                        && let Err(e) = self.could_pick_with(pool, &drivers, &families, &needs).await
+                    {
+                        out["modelSelection"] = Value::Null;
+                        out["problem"] = json!(format!("{e:#}"));
+                    }
                 }
                 if a.name == "review" {
                     let reviewer = &eff["models"][slots::REVIEWER_ROLE];

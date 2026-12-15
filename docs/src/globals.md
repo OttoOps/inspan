@@ -239,7 +239,7 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.fileIssues({ repo?, parent?, track?, priority?, labels?, queue?, report?, sync?, issues })`
   creates a batch of GitHub issues forming a dependency DAG in one call. See
   [wf.fileIssues](#wffileissues).
-- `wf.pick({ pool, avoidDriver?, avoidFamily?, avoidDrivers?, avoidFamilies? })` picks a member of a configured [pool](config.md#pools)
+- `wf.pick({ pool, avoidDriver?, avoidFamily?, avoidDrivers?, avoidFamilies?, needs? })` picks a member of a configured [pool](config.md#pools)
   for one launch and returns `{ pool, pick, instanceId, driver, model, effort,
   options, reason, skipped, modelSelection }`. Pass `modelSelection` to
   `t3_thread_launch`. `reason` names the driver, model and effort chosen and
@@ -259,7 +259,12 @@ parent and a child, and the service keeps every link and message in its store.
   `avoidDriver` then skips only members of that driver whose family is
   unknown. `avoidFamilies` and `avoidDrivers` take a set, such as every
   family the work under review was built on, and skip a member like any
-  of them; each adds to its singular form.
+  of them; each adds to its singular form. `needs` lists
+  [capability tags](config.md#capability-tags), such as `imagegen`, that
+  the member must have, and skips the others with the reason
+  `lacks <tag>`; a pool with no such member throws. A role's
+  `modelSelection` from `wf.slot("role")` carries its `needs` for this
+  call.
 - `wf.pickPanel({ role | spec, seats, minFamilies, avoidFamilies?, repo?, profile? })`
   picks a panel, such as a blind panel of judges: `seats` seats on distinct
   models across at least `minFamilies` model families, all or nothing.
@@ -465,7 +470,12 @@ parent and a child, and the service keeps every link and message in its store.
   With no binding yet, a role resolves as its side's model, `via` is
   `models.worker` or `models.reviewer`, `binding` is `null`, and `info`
   says so. `profile` and `files` pick the work profile as they do for
-  `models`.
+  `models`. A role with `needs` skips each list entry that lacks one, with
+  `lacks` on the entry, and a pool's `modelSelection` carries `needs` for
+  `wf.pick`. When nothing it resolves to has them, the role has a
+  `problem`, a `needsProblem` that names what is missing, `lacks` when a
+  single model or pool lacks them, and a `null` `modelSelection`; see
+  [Role needs](config.md#role-needs).
 - `wf.renewal({ output, repo? })` matches a failed command's output against
   the `credentials` patterns and returns `{ match, skill, how, skipped }`, or
   `null` when none matches.
@@ -498,7 +508,11 @@ parent and a child, and the service keeps every link and message in its store.
   `roles` lists every declared role in the catalog's order, in a compact
   form: the declared fields, `via`, `source` and `spec`, a `problem` that
   points to the side's model slot when that slot cannot run, and any
-  `note` or `warning`, cut to 200 characters. `wf.slot("role")` returns
+  `note` or `warning`, cut to 200 characters. A role whose needs nothing
+  meets lists its `needsProblem` as both `problem` and `needsProblem`,
+  filtered as `wf.slot("role")` filters it, and `profileProblems`, one
+  `{ profile, problem }` for each work profile whose models cannot meet the
+  role's needs, each `problem` cut to 200 characters. `wf.slot("role")` returns
   one role in full, with `chain` and `modelSelection`.
 - `wf.waiting.add`, `wf.waiting.resolve` and `wf.waiting.list` keep an overseer
   thread's waiting list.
