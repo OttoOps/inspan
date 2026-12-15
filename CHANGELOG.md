@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.88.0](https://github.com/OttoOps/inspan/compare/v0.87.0...v0.88.0) - 2026-12-15
+
+### Added
+
+- add role catalog and wf.slot("role")
+- *(web)* add a theme chat to Settings
+- add wf.pickPanel for multi-seat panel picks
+- *(web)* add the theme session client
+- *(themes)* continue a theme ask across turns
+- accept fallback lists on every model role
+
+### Fixed
+
+- *(web)* flush the Up next pin only on change
+- *(web)* hold Initiatives during live updates
+- *(web)* stop holding cards out of empty Needs you
+- *(web)* release pane holds when the window blurs
+- *(web)* keep the theme picker footer on one row
+- *(web)* show held PRs in display order
+- *(web)* hold PRs while the pane header has focus
+- *(web)* key held PR rows by identity
+- *(web)* keep PR stand-ins until the hold ends
+- *(web)* hold PRs across controls and departures
+- *(web)* keep the PRs hold through review cases
+- *(web)* hold PRs in progress during live updates
+- *(web)* show only whole rows in Initiatives
+- restore three dropped catalog qualifiers
+- trim catalog decls 4500 below raw JSON
+- trim catalog decls below raw tool JSON
+- trim wf.slot catalog text to fit the budget
+
+### Other
+
+- *(web)* retry the wheel once the dock refits
+- add ADR 0063 for the repo role catalog
+- describe the theme chat in Settings
+- *(web)* cover the theme chat end to end
+- say what does not hold Needs you
+- *(web)* cover PRs in progress after a blur
+- say pane holds end when the window blurs
+- update the PRs in progress hold
+- *(web)* prove PRs in progress keeps group order
+- describe the PRs in progress live hold
+- *(web)* cover the PRs in progress live hold
+- *(web)* ignore sash hits in the row hit-test
+- *(web)* step the window into the short band
+- *(web)* size the short-window test from layout
+- drop the Initiatives partial-row caveat
+
 ## [0.87.0](https://github.com/OttoOps/inspan/compare/v0.86.2...v0.87.0) - 2026-12-14
 
 ### Added
