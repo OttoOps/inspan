@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::common::*;
 use inspan::board::{BOARD, LaunchArgs};
 use inspan::config::Config;
-use inspan::fake::{Failure, Gate, Rule, project, provider};
+use inspan::fake::{Failure, Gate, Rule, github_issue, project, provider};
 use inspan::store::{LaunchStage, Pending, PendingLaunch};
 use serde_json::json;
 
@@ -482,4 +482,86 @@ async fn a_resent_board_ask_times_its_answer_from_when_t3_confirms_it() {
     assert_eq!(asks.len(), 1, "{asks:?}");
     assert_eq!(asks[0]["status"], "running", "{}", asks[0]);
     assert_eq!(asks[0]["at"], "2026-11-18T12:00:00Z");
+}
+
+#[tokio::test]
+async fn a_resend_refuses_to_dispatch_and_rolls_back_when_the_issue_node_moved() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+    assert_eq!(unbound_picks(&h), 1);
+    let held = reservation(&h);
+    assert_eq!(held.identity.issue_node.as_deref(), Some("I_orig_1"));
+    assert_eq!(held.launch.after.as_ref().and_then(|a| a.status_node.as_deref()), Some("I_orig_1"));
+
+    let mut other = github_issue(1, "Another repository's issue", &[], T0);
+    other["id"] = json!("I_other_1");
+    h.github.set_issue("acme/widgets", other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "resend must not call T3 once the slug moved");
+    assert!(h.fake.launched().is_empty());
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.picks("opus", 100).unwrap().is_empty());
+    let errors = error_cards(&h);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("now points at another issue"), "{errors:?}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+
+    h.app.wf.resume_launches().await.unwrap();
+    assert_eq!(sends(&h), 1);
+    assert_eq!(error_cards(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_resend_rolls_back_when_github_cannot_confirm_the_issue_node() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    h.github.fault(Rule::on("issueNode").fail(Failure::down("GitHub is down")));
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 1, "resend must not dispatch without confirming the node");
+    assert!(h.fake.launched().is_empty());
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    let errors = error_cards(&h);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("GitHub is down"), "{errors:?}");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()));
+}
+
+#[tokio::test]
+async fn a_resend_dispatches_and_moves_status_when_the_issue_node_still_matches() {
+    let h = pooled();
+    h.github.set_planning_statuses("acme/widgets", &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(1, "Original issue", &[], T0);
+    first["id"] = json!("I_orig_1");
+    h.github.set_issue("acme/widgets", first);
+    fail_to_reach(&h, 1);
+
+    let out = h.app.wf.launch_ticket(LaunchArgs { node: Some("I_orig_1".into()), ..args(1) }).await.unwrap();
+    assert_eq!(out["pending"], true, "{out}");
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert_eq!(sends(&h), 2);
+    assert_eq!(h.fake.launched().len(), 1);
+    assert_eq!(reservation(&h).thread.as_deref(), Some("launch:1"));
+    assert_eq!(h.github.issue_status("acme/widgets", 1).as_deref(), Some("In progress"));
 }

@@ -11022,3 +11022,29 @@ async fn a_retry_holds_its_slot_from_a_dispatch_while_it_launches_with_the_flow_
     assert_eq!(retried.unwrap()["launch"]["ok"], true);
     assert_eq!(titles(&h).len(), 2, "{:?}", titles(&h));
 }
+
+#[tokio::test]
+async fn a_flow_launch_resend_refuses_when_the_issue_node_moved() {
+    let h = flowing_with(2, "auto");
+    h.github.set_planning_statuses(REPO, &["Backlog", "In progress", "Done"]);
+    let mut first = github_issue(11, "Original flow issue", &[FLOW], "2026-10-01T09:00:00Z");
+    first["id"] = json!("I_flow_orig_11");
+    h.github.set_issue(REPO, first);
+    h.fake.fault(Rule::on("t3_thread_launch").call(1).fail(Failure::down("T3 is restarting")));
+
+    let _ = next(&h).await;
+    let pending = h.app.store.pending_all().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].identity.issue_node.as_deref(), Some("I_flow_orig_11"));
+    assert_eq!(pending[0].launch.after.as_ref().and_then(|a| a.status_node.as_deref()), Some("I_flow_orig_11"));
+
+    let mut other = github_issue(11, "Another repository's issue", &[FLOW], "2026-10-01T09:00:00Z");
+    other["id"] = json!("I_flow_other_11");
+    h.github.set_issue(REPO, other);
+
+    h.app.wf.resume_launches().await.unwrap();
+
+    assert!(h.fake.launched().is_empty(), "flow resend must not launch for another issue");
+    assert!(h.app.store.pending_all().unwrap().is_empty(), "pending launch must roll back");
+    assert!(!h.github.operations().contains(&"setIssueStatus".to_string()), "no Status write");
+}
