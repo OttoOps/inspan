@@ -2323,6 +2323,7 @@ impl Wf {
         }
         let unlinked = self.store.link_get(me)?.is_none_or(|l| l.closed);
         let pending = self.store.pending_retarget(from, me, unlinked)?;
+        drop(leases);
         drop(routing);
         drop(dispatch);
         if !closing.is_empty() && from != me {
