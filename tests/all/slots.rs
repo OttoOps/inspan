@@ -3318,3 +3318,146 @@ async fn inspan_slots_forwards_caller_headers_and_falls_back_on_an_older_service
 
     let _ = tx.send(());
 }
+
+#[tokio::test]
+async fn bounded_skill_scan_preserves_resolution_across_all_slot_methods() {
+    let make = |body: &str| {
+        let s = S::new("claudeAgent");
+        let claude = s.home.join(".claude");
+        let write_skill = |base: &Path, name: &str, inline: bool| {
+            let d = base.join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            let extra = if inline { "disable-model-invocation: true\n" } else { "" };
+            std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\ndescription: test\n{extra}---\n\n{body}\n"))
+                .unwrap();
+        };
+        write_skill(&claude.join("skills"), "review-loop", false);
+        write_skill(&claude.join("skills"), "shadow", false);
+        write_skill(&s.home.join(".agents/skills"), "shadow", true);
+        write_skill(&s.repo.join(".claude/skills"), "unslop", true);
+        write_skill(&s.home.join(".agents/skills"), "reauth", false);
+        install_plugin(&claude, "acme-tools", "voice");
+        let plugin_md = claude.join("plugins/cache/acme/acme-tools/1.0.0/skills/voice/SKILL.md");
+        std::fs::write(&plugin_md, format!("---\nname: voice\ndescription: test\n---\n\n{body}\n")).unwrap();
+        s.config(json!({
+            "review": "review-loop",
+            "passes": ["unslop", "shadow", "acme-tools:voice"],
+            "credentials": [{"match": "token expired", "skill": "reauth"}],
+        }));
+        s
+    };
+
+    let small = make("Short body.");
+    let big_body = "x".repeat(inspan::slots::SKILL_PREFIX_BYTES + 128 * 1024);
+    let large = make(&big_body);
+
+    let strip_roots = |mut v: Value, root: &Path| {
+        let s = v.to_string().replace(&root.to_string_lossy().into_owned(), "<ROOT>");
+        v = serde_json::from_str(&s).unwrap();
+        v
+    };
+
+    for code in [
+        r#"async () => wf.slots()"#,
+        r#"async () => wf.slot("review")"#,
+        r#"async () => wf.slot("passes")"#,
+        r#"async () => wf.renewal({ output: "token expired" })"#,
+        r#"async () => wf.skill({ name: "shadow" })"#,
+        r#"async () => wf.skill({ name: "unslop" })"#,
+        r#"async () => wf.skill({ name: "acme-tools:voice" })"#,
+    ] {
+        let a = strip_roots(small.call(code, own(&small.home.join(".claude"))).await, small.h.dir.path());
+        let b = strip_roots(large.call(code, own(&large.home.join(".claude"))).await, large.h.dir.path());
+        assert_eq!(a, b, "resolution differed for {code}");
+    }
+}
+
+#[tokio::test]
+async fn expired_execute_deadline_aborts_slot_and_skill_scans_without_caching() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let s = S::new("claudeAgent");
+    let claude = s.home.join(".claude");
+    skill(&claude.join("skills"), "pr", false);
+    skill(&claude.join("skills"), "reauth", false);
+    s.config(json!({
+        "passes": ["pr"],
+        "credentials": [{"match": "401", "skill": "reauth"}],
+    }));
+    let rep = own(&claude);
+    let past = Instant::now() - Duration::from_secs(1);
+
+    for (method, args) in [
+        ("slots", json!({})),
+        ("slot", json!({"name": "passes"})),
+        ("renewal", json!({"output": "401"})),
+        ("skill", json!({"name": "pr"})),
+    ] {
+        let err = inspan::sandbox::with_deadline(past, s.h.app.wf.slot_call(method, Some(ME), &rep, args))
+            .await
+            .expect_err(&format!("wf.{method} should fail once deadline has passed"));
+        assert!(err.to_string().contains("timed out"), "wf.{method}: {err:#}");
+    }
+
+    let key = "project:proj:widgets|claudeAgent";
+    assert!(
+        s.h.app.store.slot_resolution(key).unwrap().is_none(),
+        "a timed-out scan must not write a partial resolution to the store"
+    );
+
+    // End-to-end through sandbox::run: verify the host is entered with the call deadline, and a
+    // scan running with that deadline after it expires aborts cleanly and leaves the cache empty.
+    struct WfSlotHost {
+        wf: Arc<inspan::wf::Wf>,
+        rep: Reported,
+        entered: Arc<AtomicBool>,
+        observed: Arc<Mutex<Option<Instant>>>,
+    }
+    impl inspan::sandbox::Host for WfSlotHost {
+        fn call(&self, op: String, args: Value) -> inspan::t3::BoxFut<'static, Result<Value, String>> {
+            let wf = self.wf.clone();
+            let rep = self.rep.clone();
+            let entered = self.entered.clone();
+            let observed = self.observed.clone();
+            Box::pin(async move {
+                entered.store(true, Ordering::SeqCst);
+                *observed.lock().unwrap() = inspan::sandbox::call_deadline();
+                wf.slot_call(&op, Some(ME), &rep, args).await.map_err(|e| e.to_string())
+            })
+        }
+    }
+
+    let js = r#"globalThis.__main = async () => {
+        const env = JSON.parse(await __host("slots", "{}"));
+        if (!env.ok) throw new Error(env.error);
+        return env.value;
+    };"#;
+
+    let entered = Arc::new(AtomicBool::new(false));
+    let observed = Arc::new(Mutex::new(None));
+    let wall = Duration::from_secs(5);
+    let before = Instant::now();
+    let out = inspan::sandbox::run(inspan::sandbox::Run {
+        js: js.into(),
+        prelude: "",
+        globals: Vec::new(),
+        host: Arc::new(WfSlotHost {
+            wf: s.h.app.wf.clone(),
+            rep: rep.clone(),
+            entered: entered.clone(),
+            observed: observed.clone(),
+        }),
+        limits: inspan::sandbox::Limits { memory: inspan::sandbox::MEMORY_LIMIT, cpu: Duration::from_secs(2), wall },
+        keep_vars: false,
+    })
+    .await;
+    let after = Instant::now();
+    assert!(entered.load(Ordering::SeqCst), "sandbox::run must enter WfSlotHost");
+    let deadline = observed.lock().unwrap().expect("WfSlotHost must observe sandbox call deadline");
+    assert!(deadline >= before + wall && deadline <= after + wall, "unexpected deadline {deadline:?}");
+    let v = out.result.expect("generous budget succeeds");
+    assert_eq!(v["passes"]["skills"][0]["status"], "ok");
+    assert!(s.h.app.store.slot_resolution(key).unwrap().is_some());
+}

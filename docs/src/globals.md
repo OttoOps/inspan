@@ -492,8 +492,8 @@ parent and a child, and the service keeps every link and message in its store.
   session-listed `skills` you pass, then `~/.claude/skills`,
   `~/.agents/skills`, the project's `.claude/skills`, `~/.codex/skills`, the
   Gemini config skills, the Claude plugins its settings enable and the Codex
-  plugin cache, leaving out any
-  `SKILL.md` it cannot read. It returns
+  plugin cache, reading a bounded prefix of each `SKILL.md` and leaving out
+  any whose prefix cannot be read. It returns
   `{ ref, status, name, path, where, invoke, how, others?, warnings }`, the
   shape of a slot's skill entry. `status` is `ok`, `ambiguous` (the first
   match, with `others`) or `missing` (with `others` naming same-named skills

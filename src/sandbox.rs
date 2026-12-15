@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +19,18 @@ const RUN_GAP: Duration = Duration::from_millis(50);
 
 pub trait Host: Send + Sync + 'static {
     fn call(&self, op: String, args: Value) -> BoxFut<'static, Result<Value, String>>;
+}
+
+tokio::task_local! {
+    static CALL_DEADLINE: Instant;
+}
+
+pub fn call_deadline() -> Option<Instant> {
+    CALL_DEADLINE.try_with(|d| *d).ok()
+}
+
+pub async fn with_deadline<F: Future>(deadline: Instant, fut: F) -> F::Output {
+    CALL_DEADLINE.scope(deadline, fut).await
 }
 
 pub struct NoHost;
@@ -244,6 +257,7 @@ pub async fn run(job: Run) -> Outcome {
     let l2 = logs.clone();
     let host = job.host.clone();
     let m2 = meter.clone();
+    let deadline = meter.epoch.checked_add(job.limits.wall);
     let keep_vars = job.keep_vars;
     let with = ctx.async_with(async move |ctx| -> Result<(String, Option<String>), String> {
         let g = ctx.globals();
@@ -255,7 +269,10 @@ pub async fn run(job: Run) -> Outcome {
                 let m = m3.clone();
                 async move {
                     let args: Value = serde_json::from_str(&args).unwrap_or(Value::Null);
-                    let r = host.call(op, args).await;
+                    let r = match deadline {
+                        Some(d) => CALL_DEADLINE.scope(d, host.call(op, args)).await,
+                        None => host.call(op, args).await,
+                    };
                     m.reset_gap();
                     let env = match r {
                         Ok(v) => json!({"ok": true, "value": v}),
@@ -325,4 +342,43 @@ pub async fn run(job: Run) -> Outcome {
 fn failed(msg: String, logs: Arc<Mutex<Logs>>, meter: &Meter) -> Outcome {
     let logs = std::mem::take(&mut *logs.lock().unwrap()).finish();
     Outcome { result: Err(msg), logs, vars: None, cpu: meter.cpu() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DeadlineHost(Arc<Mutex<Option<Option<Instant>>>>);
+
+    impl Host for DeadlineHost {
+        fn call(&self, _op: String, _args: Value) -> BoxFut<'static, Result<Value, String>> {
+            let slot = self.0.clone();
+            Box::pin(async move {
+                *slot.lock().unwrap() = Some(call_deadline());
+                Ok(json!("ok"))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn run_propagates_call_deadline_to_host_calls() {
+        assert!(call_deadline().is_none(), "no deadline outside sandbox::run");
+        let observed = Arc::new(Mutex::new(None));
+        let wall = Duration::from_secs(5);
+        let before = Instant::now();
+        let out = run(Run {
+            js: "globalThis.__main = async () => JSON.parse(await __host('ping', 'null'));".into(),
+            prelude: "",
+            globals: Vec::new(),
+            host: Arc::new(DeadlineHost(observed.clone())),
+            limits: Limits { memory: MEMORY_LIMIT, cpu: Duration::from_secs(2), wall },
+            keep_vars: false,
+        })
+        .await;
+        let after = Instant::now();
+        assert_eq!(out.result, Ok(json!({"ok": true, "value": "ok"})));
+        let deadline = observed.lock().unwrap().flatten().expect("host call should receive a deadline");
+        assert!(deadline >= before + wall, "deadline {deadline:?} was before earliest expected {:?}", before + wall);
+        assert!(deadline <= after + wall, "deadline {deadline:?} was after latest expected {:?}", after + wall);
+    }
 }

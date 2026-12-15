@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use fancy_regex::Regex;
@@ -2264,9 +2265,33 @@ pub fn repo_override(root: &Path) -> (Map<String, Value>, Vec<String>) {
     }
 }
 
+const FRONTMATTER_MAX_CHARS: usize = 8192;
+pub const SKILL_PREFIX_BYTES: usize = FRONTMATTER_MAX_CHARS * 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanTimedOut;
+
+impl std::fmt::Display for ScanTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("slot skill scan timed out after execute deadline")
+    }
+}
+
+impl std::error::Error for ScanTimedOut {}
+
+fn check_deadline(
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<(), ScanTimedOut> {
+    if deadline.is_some_and(|d| now() >= d) {
+        return Err(ScanTimedOut);
+    }
+    Ok(())
+}
+
 fn frontmatter_from_bytes(raw: &[u8]) -> HashMap<String, String> {
     let all = String::from_utf8_lossy(raw);
-    let head: String = all.chars().take(8192).collect();
+    let head: String = all.chars().take(FRONTMATTER_MAX_CHARS).collect();
     let Some(m) = captures(&FRONTMATTER, &head) else { return HashMap::new() };
     let mut meta = HashMap::new();
     for line in split_lines(group(&m, 1)) {
@@ -2278,8 +2303,7 @@ fn frontmatter_from_bytes(raw: &[u8]) -> HashMap<String, String> {
 }
 
 fn frontmatter(path: &Path) -> HashMap<String, String> {
-    let Ok(raw) = std::fs::read(path) else { return HashMap::new() };
-    frontmatter_from_bytes(&raw)
+    read_skill_file(path).map(|(_, raw)| frontmatter_from_bytes(&raw)).unwrap_or_default()
 }
 
 fn is_inline(meta: &HashMap<String, String>) -> bool {
@@ -2287,11 +2311,26 @@ fn is_inline(meta: &HashMap<String, String>) -> bool {
 }
 
 fn sorted_names(dir: &Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut names: Vec<String> =
-        rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    sorted_names_before(dir, None, &mut Instant::now).expect("scan without deadline cannot time out")
+}
+
+fn sorted_names_before(
+    dir: &Path,
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<Vec<String>, ScanTimedOut> {
+    check_deadline(deadline, now)?;
+    let Ok(mut rd) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
+    let mut names = Vec::new();
+    loop {
+        check_deadline(deadline, now)?;
+        let Some(entry) = rd.next() else { break };
+        if let Ok(e) = entry {
+            names.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
     names.sort();
-    names
+    Ok(names)
 }
 
 fn skill_files(base: &Path) -> Vec<PathBuf> {
@@ -2308,22 +2347,38 @@ fn version_key(v: &str) -> Vec<i128> {
         .collect()
 }
 
-fn newest_cached(cache: &Path) -> Vec<(String, String, PathBuf)> {
+type PluginRoot = (String, String, PathBuf);
+
+fn newest_cached(cache: &Path) -> Vec<PluginRoot> {
+    newest_cached_before(cache, None, &mut Instant::now).expect("scan without deadline cannot time out")
+}
+
+fn newest_cached_before(
+    cache: &Path,
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<Vec<PluginRoot>, ScanTimedOut> {
     let mut roots = Vec::new();
+    check_deadline(deadline, now)?;
     if !cache.is_dir() {
-        return roots;
+        return Ok(roots);
     }
-    for market in sorted_names(cache) {
+    for market in sorted_names_before(cache, deadline, now)? {
+        check_deadline(deadline, now)?;
         let mdir = cache.join(&market);
         if !mdir.is_dir() {
             continue;
         }
-        for plugin in sorted_names(&mdir) {
+        for plugin in sorted_names_before(&mdir, deadline, now)? {
+            check_deadline(deadline, now)?;
             let pdir = mdir.join(&plugin);
-            let versions: Vec<String> = sorted_names(&pdir).into_iter().filter(|v| pdir.join(v).is_dir()).collect();
-            let mut best: Option<&String> = None;
-            for v in &versions {
-                if best.is_none_or(|b| version_key(v) > version_key(b)) {
+            let mut best: Option<String> = None;
+            for v in sorted_names_before(&pdir, deadline, now)? {
+                check_deadline(deadline, now)?;
+                if !pdir.join(&v).is_dir() {
+                    continue;
+                }
+                if best.as_deref().is_none_or(|b| version_key(&v) > version_key(b)) {
                     best = Some(v);
                 }
             }
@@ -2332,7 +2387,7 @@ fn newest_cached(cache: &Path) -> Vec<(String, String, PathBuf)> {
             }
         }
     }
-    roots
+    Ok(roots)
 }
 
 pub fn realpath(p: &Path) -> PathBuf {
@@ -2389,20 +2444,34 @@ impl Enabled {
     }
 }
 
-fn installed_plugin_roots_from_bytes(raw: &[u8], root: &Path) -> Option<Vec<(String, String, PathBuf)>> {
-    let v: Value = serde_json::from_slice(raw).ok()?;
-    let top = v.as_object()?;
-    let Some(installed) = top.get("plugins") else { return Some(Vec::new()) };
-    let installed = installed.as_object()?;
+fn installed_plugin_roots_from_bytes(raw: &[u8], root: &Path) -> Option<Vec<PluginRoot>> {
+    installed_plugin_roots_from_bytes_before(raw, root, None, &mut Instant::now)
+        .expect("scan without deadline cannot time out")
+}
+
+fn installed_plugin_roots_from_bytes_before(
+    raw: &[u8],
+    root: &Path,
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<Option<Vec<PluginRoot>>, ScanTimedOut> {
+    check_deadline(deadline, now)?;
+    let Ok(v) = serde_json::from_slice::<Value>(raw) else { return Ok(None) };
+    let Some(top) = v.as_object() else { return Ok(None) };
+    let Some(installed) = top.get("plugins") else { return Ok(Some(Vec::new())) };
+    let Some(installed) = installed.as_object() else { return Ok(None) };
+    check_deadline(deadline, now)?;
     let want = realpath(root);
     let mut roots = Vec::new();
     for (key, entries) in installed {
+        check_deadline(deadline, now)?;
         let name = key.split('@').next().unwrap_or_default().to_string();
-        let list = match entries {
-            Value::Array(a) => a.clone(),
-            other => vec![other.clone()],
+        let list: &[Value] = match entries {
+            Value::Array(a) => a.as_slice(),
+            other => std::slice::from_ref(other),
         };
         for e in list {
+            check_deadline(deadline, now)?;
             let Some(e) = e.as_object() else {
                 tracing::warn!("skipping malformed plugin record for {key} in installed_plugins.json");
                 continue;
@@ -2439,7 +2508,7 @@ fn installed_plugin_roots_from_bytes(raw: &[u8], root: &Path) -> Option<Vec<(Str
             }
         }
     }
-    Some(roots)
+    Ok(Some(roots))
 }
 
 fn installed_plugin_roots(claude: &Path, root: &Path) -> Option<Vec<(String, String, PathBuf)>> {
@@ -2462,10 +2531,15 @@ fn claude_plugin_roots_with(
     claude: &Path,
     root: &Path,
     installed_raw: Option<&[u8]>,
-) -> Vec<(String, String, PathBuf)> {
-    installed_raw
-        .and_then(|raw| installed_plugin_roots_from_bytes(raw, root))
-        .unwrap_or_else(|| newest_cached(&claude.join("plugins").join("cache")))
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<Vec<PluginRoot>, ScanTimedOut> {
+    if let Some(raw) = installed_raw
+        && let Some(roots) = installed_plugin_roots_from_bytes_before(raw, root, deadline, now)?
+    {
+        return Ok(roots);
+    }
+    newest_cached_before(&claude.join("plugins").join("cache"), deadline, now)
 }
 
 fn claude_plugin_roots(claude: &Path, root: &Path) -> Vec<(String, String, PathBuf)> {
@@ -2480,7 +2554,15 @@ pub struct SearchRoot {
     pub inline: bool,
 }
 
-fn search_roots_with(f: &Folders, root: &Path, enabled: &Enabled, installed_raw: Option<&[u8]>) -> Vec<SearchRoot> {
+fn search_roots_with(
+    f: &Folders,
+    root: &Path,
+    enabled: &Enabled,
+    installed_raw: Option<&[u8]>,
+    deadline: Option<Instant>,
+    now: &mut impl FnMut() -> Instant,
+) -> std::result::Result<Vec<SearchRoot>, ScanTimedOut> {
+    check_deadline(deadline, now)?;
     let plain = |label: &str, dir: PathBuf| SearchRoot { label: label.into(), namespace: None, dir, inline: false };
     let mut roots = vec![
         plain("~/.claude/skills", f.claude.join("skills")),
@@ -2494,13 +2576,14 @@ fn search_roots_with(f: &Folders, root: &Path, enabled: &Enabled, installed_raw:
             inline: true,
         },
     ];
-    let claude =
-        claude_plugin_roots_with(&f.claude, root, installed_raw).into_iter().filter(|(_, key, _)| enabled.allows(key));
-    let codex = newest_cached(&f.codex.join("plugins").join("cache"));
+    let claude = claude_plugin_roots_with(&f.claude, root, installed_raw, deadline, now)?
+        .into_iter()
+        .filter(|(_, key, _)| enabled.allows(key));
+    let codex = newest_cached_before(&f.codex.join("plugins").join("cache"), deadline, now)?;
     for (plugin, _, dir) in claude.chain(codex) {
         roots.push(SearchRoot { label: "plugin cache".into(), namespace: Some(plugin), dir, inline: false });
     }
-    roots
+    Ok(roots)
 }
 
 pub fn search_roots(f: &Folders, root: &Path, enabled: &Enabled) -> Vec<SearchRoot> {
@@ -3048,12 +3131,24 @@ pub fn in_skill_tool_harness() -> bool {
 }
 
 pub fn lookup_skill(folders: &Folders, root: &Path, listed: &[String], reference: &str, skill_tool: bool) -> Value {
-    let snap = Snapshot::capture(folders, root, listed);
+    lookup_skill_before(folders, root, listed, reference, skill_tool, None)
+        .expect("scan without deadline cannot time out")
+}
+
+pub fn lookup_skill_before(
+    folders: &Folders,
+    root: &Path,
+    listed: &[String],
+    reference: &str,
+    skill_tool: bool,
+    deadline: Option<Instant>,
+) -> std::result::Result<Value, ScanTimedOut> {
+    let snap = Snapshot::capture_before(folders, root, listed, deadline)?;
     let mut e = Resolver::from_disk(snap.skills, &snap.listed).resolve(reference);
     if !skill_tool {
         inline_paths(&mut e);
     }
-    e
+    Ok(e)
 }
 
 fn inline_paths(v: &mut Value) {
@@ -4960,13 +5055,38 @@ fn stamp(h: &mut Sha256, p: &Path) {
     }
 }
 
-fn read_skill_file(p: &Path) -> Option<(std::fs::Metadata, Vec<u8>)> {
+fn open_skill_file(p: &Path) -> Option<(std::fs::File, std::fs::Metadata)> {
+    open_regular(p).ok()
+}
+
+fn read_skill_prefix(file: std::fs::File, meta: &std::fs::Metadata) -> Option<Vec<u8>> {
     use std::io::Read;
-    let (mut file, meta) = open_regular(p).ok()?;
-    let mut raw = Vec::new();
-    file.read_to_end(&mut raw).ok()?;
+    let cap = meta.len().min(SKILL_PREFIX_BYTES as u64) as usize;
+    let mut raw = Vec::with_capacity(cap);
+    file.take(SKILL_PREFIX_BYTES as u64).read_to_end(&mut raw).ok()?;
+    Some(raw)
+}
+
+fn read_skill_file(p: &Path) -> Option<(std::fs::Metadata, Vec<u8>)> {
+    let (file, meta) = open_skill_file(p)?;
+    let raw = read_skill_prefix(file, &meta)?;
     Some((meta, raw))
 }
+
+fn descriptor_matches_path(meta: &std::fs::Metadata, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).is_ok_and(|other| other.dev() == meta.dev() && other.ino() == meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, path);
+        true
+    }
+}
+
+const MAX_SKILL_OPEN_RETRIES: usize = 3;
 
 pub struct Snapshot {
     pub fingerprint: String,
@@ -4988,15 +5108,80 @@ impl Snapshot {
         Snapshot::capture_with(folders, root, listed, None)
     }
 
+    pub fn capture_before(
+        folders: &Folders,
+        root: &Path,
+        listed: &[String],
+        deadline: Option<Instant>,
+    ) -> std::result::Result<Snapshot, ScanTimedOut> {
+        Snapshot::capture_with_before(folders, root, listed, None, deadline)
+    }
+
     pub fn capture_with(
         folders: &Folders,
         root: &Path,
         listed: &[String],
         enabled_override: Option<&Enabled>,
     ) -> Snapshot {
+        Snapshot::capture_with_before(folders, root, listed, enabled_override, None)
+            .expect("scan without deadline cannot time out")
+    }
+
+    pub fn capture_with_before(
+        folders: &Folders,
+        root: &Path,
+        listed: &[String],
+        enabled_override: Option<&Enabled>,
+        deadline: Option<Instant>,
+    ) -> std::result::Result<Snapshot, ScanTimedOut> {
+        check_deadline(deadline, &mut Instant::now)?;
         let config_path = folders.user_config();
         let config_raw = read_optional(&config_path);
-        Snapshot::capture_inner(folders, root, listed, enabled_override, config_path, config_raw, None)
+        Snapshot::capture_inner(
+            folders,
+            root,
+            listed,
+            enabled_override,
+            config_path,
+            config_raw,
+            None,
+            deadline,
+            Instant::now,
+            open_skill_file,
+            |_p, file, meta| read_skill_prefix(file, meta),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_before_with_hooks<C, R>(
+        folders: &Folders,
+        root: &Path,
+        listed: &[String],
+        deadline: Option<Instant>,
+        now: C,
+        read_prefix: R,
+    ) -> std::result::Result<Snapshot, ScanTimedOut>
+    where
+        C: FnMut() -> Instant,
+        R: FnMut(&Path, std::fs::File, &std::fs::Metadata) -> Option<Vec<u8>>,
+    {
+        let mut now = now;
+        check_deadline(deadline, &mut now)?;
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
+        Snapshot::capture_inner(
+            folders,
+            root,
+            listed,
+            None,
+            config_path,
+            config_raw,
+            None,
+            deadline,
+            now,
+            open_skill_file,
+            read_prefix,
+        )
     }
 
     pub fn capture_with_user_config(
@@ -5007,10 +5192,24 @@ impl Snapshot {
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
         origin: Option<String>,
     ) -> Snapshot {
-        Snapshot::capture_inner(folders, root, listed, None, config_path, config_raw, Some(origin))
+        Snapshot::capture_inner(
+            folders,
+            root,
+            listed,
+            None,
+            config_path,
+            config_raw,
+            Some(origin),
+            None,
+            Instant::now,
+            open_skill_file,
+            |_p, file, meta| read_skill_prefix(file, meta),
+        )
+        .expect("scan without deadline cannot time out")
     }
 
-    fn capture_inner(
+    #[allow(clippy::too_many_arguments)]
+    fn capture_inner<C, O, R>(
         folders: &Folders,
         root: &Path,
         listed: &[String],
@@ -5018,10 +5217,20 @@ impl Snapshot {
         config_path: PathBuf,
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
         precomputed_origin: Option<Option<String>>,
-    ) -> Snapshot {
+        deadline: Option<Instant>,
+        mut now: C,
+        mut open_skill: O,
+        mut read_prefix: R,
+    ) -> std::result::Result<Snapshot, ScanTimedOut>
+    where
+        C: FnMut() -> Instant,
+        O: FnMut(&Path) -> Option<(std::fs::File, std::fs::Metadata)>,
+        R: FnMut(&Path, std::fs::File, &std::fs::Metadata) -> Option<Vec<u8>>,
+    {
+        check_deadline(deadline, &mut now)?;
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:7\n");
+        h.update(b"|slots-schema:8\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");
@@ -5039,15 +5248,18 @@ impl Snapshot {
         };
         h.update(format!("user-repo:{}\n", repo_key.as_deref().unwrap_or("-")).as_bytes());
 
+        check_deadline(deadline, &mut now)?;
         let agents_path = root.join("AGENTS.md");
         let agents_md_raw = read_optional(&agents_path);
         stamp_bytes(&mut h, &agents_path, &agents_md_raw);
 
+        check_deadline(deadline, &mut now)?;
         let repo_config_path = repo_config_path(root);
         let repo_config_raw = read_optional(&repo_config_path);
         let repo_config_exists = !matches!(repo_config_raw, Ok(None));
         stamp_bytes(&mut h, &repo_config_path, &repo_config_raw);
 
+        check_deadline(deadline, &mut now)?;
         let installed_path = folders.claude.join("plugins").join("installed_plugins.json");
         let installed_raw = read_optional(&installed_path);
         stamp_bytes(&mut h, &installed_path, &installed_raw);
@@ -5059,10 +5271,12 @@ impl Snapshot {
         ];
         let mut settings_bufs = Vec::with_capacity(settings_paths.len());
         for p in &settings_paths {
+            check_deadline(deadline, &mut now)?;
             let r = read_optional(p);
             stamp_bytes(&mut h, p, &r);
             settings_bufs.push(r.ok().flatten());
         }
+        check_deadline(deadline, &mut now)?;
         let manifest_path = folders.manifest();
         let manifest_raw = read_optional(&manifest_path);
         stamp_bytes(&mut h, &manifest_path, &manifest_raw);
@@ -5077,46 +5291,67 @@ impl Snapshot {
             }
         };
         let installed_bytes = installed_raw.as_ref().ok().and_then(|o| o.as_deref());
-        let roots = search_roots_with(folders, root, enabled, installed_bytes);
+        let roots = search_roots_with(folders, root, enabled, installed_bytes, deadline, &mut now)?;
 
         let mut seen = HashSet::new();
         let mut skills = Vec::new();
         for r in &roots {
+            check_deadline(deadline, &mut now)?;
             stamp_root(&mut h, r);
-            for n in sorted_names(&r.dir) {
+            for n in sorted_names_before(&r.dir, deadline, &mut now)? {
+                check_deadline(deadline, &mut now)?;
                 let path = r.dir.join(&n).join("SKILL.md");
-                let real = realpath(&path);
+                let mut opened = None;
+                for _ in 0..MAX_SKILL_OPEN_RETRIES {
+                    check_deadline(deadline, &mut now)?;
+                    let Some((file, m)) = open_skill(&path) else {
+                        opened = None;
+                        break;
+                    };
+                    let real = realpath(&path);
+                    if descriptor_matches_path(&m, &real) {
+                        opened = Some((file, m, real));
+                        break;
+                    }
+                }
+                let Some((file, m, real)) = opened else {
+                    let real = realpath(&path);
+                    h.update(text(&path).as_bytes());
+                    h.update(text(&real).as_bytes());
+                    h.update(b"|missing\n");
+                    continue;
+                };
                 h.update(text(&path).as_bytes());
                 h.update(text(&real).as_bytes());
-                match read_skill_file(&path) {
-                    Some((m, raw)) => {
-                        let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-                        h.update(format!("|{}|{}|{:?}|", m.is_dir(), m.len(), mtime).as_bytes());
-                        h.update(Sha256::digest(&raw));
-                        h.update(b"\n");
-                        let meta = frontmatter_from_bytes(&raw);
-                        let bare = meta.get("name").filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| n.clone());
-                        let name = match &r.namespace {
-                            Some(ns) => format!("{ns}:{bare}"),
-                            None => bare.clone(),
-                        };
-                        if seen.insert((real, name.clone())) {
-                            skills.push(Skill {
-                                name,
-                                bare,
-                                dir: Some(n),
-                                path: Some(text(&path)),
-                                inline: r.inline || is_inline(&meta),
-                                at: r.label.clone(),
-                            });
-                        }
-                    }
-                    None => h.update(b"|missing\n"),
+                let Some(raw) = read_prefix(&path, file, &m) else {
+                    h.update(b"|missing\n");
+                    continue;
+                };
+                let mtime = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                h.update(format!("|{}|{}|{:?}|", m.is_dir(), m.len(), mtime).as_bytes());
+                h.update(Sha256::digest(&raw));
+                h.update(b"\n");
+                let meta = frontmatter_from_bytes(&raw);
+                let bare = meta.get("name").filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| n.clone());
+                let name = match &r.namespace {
+                    Some(ns) => format!("{ns}:{bare}"),
+                    None => bare.clone(),
+                };
+                if seen.insert((real, name.clone())) {
+                    skills.push(Skill {
+                        name,
+                        bare,
+                        dir: Some(n),
+                        path: Some(text(&path)),
+                        inline: r.inline || is_inline(&meta),
+                        at: r.label.clone(),
+                    });
                 }
             }
         }
+        check_deadline(deadline, &mut now)?;
         let fingerprint = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        Snapshot {
+        Ok(Snapshot {
             fingerprint,
             root: root.to_path_buf(),
             listed: listed.to_vec(),
@@ -5129,7 +5364,7 @@ impl Snapshot {
             repo_config_raw,
             repo_key,
             skills,
-        }
+        })
     }
 
     pub fn build(&self) -> Resolved {
@@ -5273,6 +5508,353 @@ mod tests {
         let next = Snapshot::capture(&folders, &repo, &[]);
         assert_ne!(snap.fingerprint, next.fingerprint);
         assert_eq!(next.build().passes["skills"][0]["invoke"], "inline");
+    }
+
+    #[test]
+    fn read_skill_file_caps_reads_at_skill_prefix_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let md = dir.path().join("SKILL.md");
+        let header = "---\nname: giant\ndisable-model-invocation: true\n---\n\n";
+        let mut content = header.as_bytes().to_vec();
+        content.resize(SKILL_PREFIX_BYTES + 64 * 1024, b'x');
+        std::fs::write(&md, &content).unwrap();
+
+        let (meta, raw) = read_skill_file(&md).expect("readable regular file");
+        assert_eq!(meta.len(), content.len() as u64);
+        assert_eq!(raw.len(), SKILL_PREFIX_BYTES);
+        assert_eq!(&raw[..header.len()], header.as_bytes());
+        let parsed = frontmatter_from_bytes(&raw);
+        assert_eq!(parsed.get("name").map(String::as_str), Some("giant"));
+        assert!(is_inline(&parsed));
+    }
+
+    #[test]
+    fn frontmatter_prefix_cap_handles_multibyte_utf8_up_to_char_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let md = dir.path().join("SKILL.md");
+        // 3000 3-byte UTF-8 chars = 9000 bytes (> 8192 bytes) but well within FRONTMATTER_MAX_CHARS (8192 chars).
+        let desc = "中".repeat(3000);
+        let front = format!("---\nname: unicode-skill\ndescription: {desc}\ndisable-model-invocation: true\n---\n\n");
+        assert!(front.len() > FRONTMATTER_MAX_CHARS);
+        assert!(front.chars().count() < FRONTMATTER_MAX_CHARS);
+        let mut content = front.into_bytes();
+        content.resize(SKILL_PREFIX_BYTES + 32 * 1024, b'y');
+        std::fs::write(&md, &content).unwrap();
+
+        let (_, raw) = read_skill_file(&md).expect("readable skill");
+        assert_eq!(raw.len(), SKILL_PREFIX_BYTES);
+        let parsed = frontmatter_from_bytes(&raw);
+        assert_eq!(parsed.get("name").map(String::as_str), Some("unicode-skill"));
+        assert!(is_inline(&parsed));
+    }
+
+    #[test]
+    fn snapshot_fingerprint_uses_metadata_and_capped_prefix_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let skill_dir = home.join(".claude/skills/big");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        let md = skill_dir.join("SKILL.md");
+        let prefix = "---\nname: big\ndescription: test\n---\n\n";
+        let mut body_a = prefix.as_bytes().to_vec();
+        body_a.resize(SKILL_PREFIX_BYTES + 32 * 1024, b'a');
+        std::fs::write(&md, &body_a).unwrap();
+        let mtime = std::fs::metadata(&md).unwrap().modified().unwrap();
+        let folders = Folders::under(&home, None);
+        std::fs::create_dir_all(folders.config.parent().unwrap()).unwrap();
+        std::fs::write(&folders.config, json!({"passes": ["big"]}).to_string()).unwrap();
+
+        let snap1 = Snapshot::capture(&folders, &repo, &[]);
+
+        // Change bytes strictly past SKILL_PREFIX_BYTES while preserving length and mtime.
+        let mut body_b = body_a.clone();
+        for b in &mut body_b[SKILL_PREFIX_BYTES..] {
+            *b = b'b';
+        }
+        std::fs::write(&md, &body_b).unwrap();
+        std::fs::File::options().write(true).open(&md).unwrap().set_modified(mtime).unwrap();
+        let snap2 = Snapshot::capture(&folders, &repo, &[]);
+        assert_eq!(snap1.fingerprint, snap2.fingerprint, "bytes past prefix with unchanged metadata are not read");
+
+        // Change a byte inside SKILL_PREFIX_BYTES while preserving length and mtime.
+        let mut body_c = body_a.clone();
+        body_c[SKILL_PREFIX_BYTES - 1] = b'z';
+        std::fs::write(&md, &body_c).unwrap();
+        std::fs::File::options().write(true).open(&md).unwrap().set_modified(mtime).unwrap();
+        let snap3 = Snapshot::capture(&folders, &repo, &[]);
+        assert_ne!(snap1.fingerprint, snap3.fingerprint, "prefix byte change must invalidate fingerprint");
+
+        // Growing the file past SKILL_PREFIX_BYTES changes metadata length and invalidates fingerprint.
+        let mut body_d = body_a;
+        body_d.extend_from_slice(b"more");
+        std::fs::write(&md, &body_d).unwrap();
+        let snap4 = Snapshot::capture(&folders, &repo, &[]);
+        assert_ne!(snap1.fingerprint, snap4.fingerprint, "file size change must invalidate fingerprint");
+    }
+
+    #[test]
+    fn snapshot_capture_stops_between_files_once_deadline_passes() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for name in ["a", "b", "c", "d", "e"] {
+            let d = home.join(".claude/skills").join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("SKILL.md"), format!("---\nname: {name}\n---\n\nBody.\n")).unwrap();
+        }
+        let folders = Folders::under(&home, None);
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
+        let t0 = Instant::now();
+        let deadline = t0 + Duration::from_secs(10);
+
+        // Already-expired deadline stops before reading any skill file.
+        let clock = Rc::new(Cell::new(deadline));
+        let mut visited = Vec::new();
+        let err = Snapshot::capture_inner(
+            &folders,
+            &repo,
+            &[],
+            None,
+            config_path.clone(),
+            config_raw.clone(),
+            None,
+            Some(deadline),
+            || clock.get(),
+            open_skill_file,
+            |p, file, meta| {
+                visited.push(p.to_path_buf());
+                read_skill_prefix(file, meta)
+            },
+        );
+        assert_eq!(err.err(), Some(ScanTimedOut));
+        assert!(visited.is_empty(), "expired deadline should read zero files, got {visited:?}");
+
+        // Advancing the injected clock on the second visit stops deterministically before the third file.
+        let clock = Rc::new(Cell::new(t0));
+        let clock_for_read = clock.clone();
+        let mut visited = Vec::new();
+        let err = Snapshot::capture_inner(
+            &folders,
+            &repo,
+            &[],
+            None,
+            config_path.clone(),
+            config_raw.clone(),
+            None,
+            Some(deadline),
+            || clock.get(),
+            open_skill_file,
+            |p, file, meta| {
+                visited.push(p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned());
+                if visited.len() == 2 {
+                    clock_for_read.set(deadline);
+                }
+                read_skill_prefix(file, meta)
+            },
+        );
+        assert_eq!(err.err(), Some(ScanTimedOut));
+        assert_eq!(visited, vec!["a", "b"], "scan should stop between files once deadline passes");
+
+        // Unexpired deadline scans every skill in order.
+        let clock = Rc::new(Cell::new(t0));
+        let mut visited = Vec::new();
+        let snap = Snapshot::capture_inner(
+            &folders,
+            &repo,
+            &[],
+            None,
+            config_path,
+            config_raw,
+            None,
+            Some(deadline),
+            || clock.get(),
+            open_skill_file,
+            |p, file, meta| {
+                visited.push(p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned());
+                read_skill_prefix(file, meta)
+            },
+        )
+        .expect("unexpired deadline succeeds");
+        assert_eq!(visited, vec!["a", "b", "c", "d", "e"]);
+        assert_eq!(snap.skills.len(), 5);
+    }
+
+    #[test]
+    fn discovery_checks_deadline_during_directory_and_plugin_walks() {
+        use std::cell::Cell;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("skills");
+        for name in ["a", "b", "c", "d"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let t0 = Instant::now();
+        let deadline = t0 + Duration::from_secs(1);
+
+        // Expires after 2 directory entries in sorted_names_before.
+        let ticks = Cell::new(0usize);
+        let mut now = || {
+            let n = ticks.get();
+            ticks.set(n + 1);
+            if n >= 2 { deadline } else { t0 }
+        };
+        assert_eq!(sorted_names_before(&root, Some(deadline), &mut now), Err(ScanTimedOut));
+
+        // Expires during installed_plugin_roots_from_bytes_before record iteration.
+        let installed = json!({
+            "version": 2,
+            "plugins": {
+                "p1@acme": [{"scope": "user", "installPath": dir.path().join("p1")}],
+                "p2@acme": [{"scope": "user", "installPath": dir.path().join("p2")}]
+            }
+        })
+        .to_string();
+        let ticks = Cell::new(0usize);
+        let mut now = || {
+            let n = ticks.get();
+            ticks.set(n + 1);
+            if n >= 3 { deadline } else { t0 }
+        };
+        assert_eq!(
+            installed_plugin_roots_from_bytes_before(installed.as_bytes(), dir.path(), Some(deadline), &mut now),
+            Err(ScanTimedOut)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn post_open_symlink_swap_retries_and_preserves_matching_descriptor_and_unchanged_alias() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let target_a = dir.path().join("target-a");
+        let target_b = dir.path().join("target-b");
+        std::fs::create_dir_all(&target_a).unwrap();
+        std::fs::create_dir_all(&target_b).unwrap();
+        std::fs::write(target_a.join("SKILL.md"), "---\nname: shared\n---\n\nA.\n").unwrap();
+        std::fs::write(target_b.join("SKILL.md"), "---\nname: shared\ndisable-model-invocation: true\n---\n\nB.\n")
+            .unwrap();
+
+        let alpha_dir = home.join(".claude/skills/alpha");
+        let beta_dir = home.join(".agents/skills/beta");
+        std::fs::create_dir_all(&alpha_dir).unwrap();
+        std::fs::create_dir_all(&beta_dir).unwrap();
+        let alpha_link = alpha_dir.join("SKILL.md");
+        let beta_link = beta_dir.join("SKILL.md");
+        symlink(target_a.join("SKILL.md"), &alpha_link).unwrap();
+        symlink(target_a.join("SKILL.md"), &beta_link).unwrap();
+
+        let folders = Folders::under(&home, None);
+        let config_path = folders.user_config();
+        let config_raw = read_optional(&config_path);
+        let mut swapped = false;
+        let mut alpha_opens = 0usize;
+        let snap = Snapshot::capture_inner(
+            &folders,
+            &repo,
+            &[],
+            None,
+            config_path,
+            config_raw,
+            None,
+            None,
+            Instant::now,
+            |p| {
+                // Open target_a first, then swap alpha_link to target_b BEFORE realpath runs.
+                let opened = open_skill_file(p);
+                if p == alpha_link {
+                    alpha_opens += 1;
+                    if !swapped {
+                        swapped = true;
+                        let tmp = alpha_dir.join("SKILL.md.next");
+                        symlink(target_b.join("SKILL.md"), &tmp).unwrap();
+                        std::fs::rename(&tmp, &alpha_link).unwrap();
+                    }
+                }
+                opened
+            },
+            |_p, file, meta| read_skill_prefix(file, meta),
+        )
+        .expect("capture succeeds");
+
+        assert_eq!(alpha_opens, 2, "mismatched descriptor vs realpath must trigger a retry");
+        assert_eq!(snap.skills.len(), 2, "both swapped alpha and unchanged beta must remain distinct");
+        let resolver = Resolver::from_disk(snap.skills.clone(), &[]);
+        assert_eq!(resolver.resolve("alpha")["status"], "ok");
+        assert_eq!(resolver.resolve("beta")["status"], "ok");
+        for s in &snap.skills {
+            let meta = frontmatter(Path::new(s.path.as_deref().unwrap()));
+            assert_eq!(meta.get("name").map(String::as_str), Some(s.name.as_str()));
+            assert_eq!(is_inline(&meta), s.inline);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_skill_directories_stay_distinct_and_read_fresh_prefixes() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+
+        let alpha = home.join(".claude/skills/alpha");
+        let beta = home.join(".claude/skills/beta");
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::create_dir_all(&beta).unwrap();
+        let alpha_md = alpha.join("SKILL.md");
+        let beta_md = beta.join("SKILL.md");
+        std::fs::write(&alpha_md, "---\nname: shared\n---\n\nBody.\n").unwrap();
+        std::fs::hard_link(&alpha_md, &beta_md).unwrap();
+
+        let folders = Folders::under(&home, None);
+        let snap = Snapshot::capture(&folders, &repo, &[]);
+        assert_eq!(snap.skills.len(), 2, "distinct canonical directory aliases must both remain resolvable");
+        let resolver = Resolver::from_disk(snap.skills, &[]);
+        assert_eq!(resolver.resolve("alpha")["status"], "ok");
+        assert_eq!(resolver.resolve("beta")["status"], "ok");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_skill_file_reads_symlink_aliases_directly() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("real-skill.md");
+        let link = dir.path().join("SKILL.md");
+        std::fs::write(&target, "---\nname: linked\n---\n\nBody.\n").unwrap();
+        symlink(&target, &link).unwrap();
+        let (file, meta) = open_skill_file(&link).expect("symlink alias must open without ELOOP");
+        let raw = read_skill_prefix(file, &meta).expect("prefix readable");
+        assert_eq!(frontmatter_from_bytes(&raw).get("name").map(String::as_str), Some("linked"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_skill_file_skips_directories_and_fifos_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let as_dir = dir.path().join("dir-skill");
+        std::fs::create_dir_all(&as_dir).unwrap();
+        assert!(read_skill_file(&as_dir).is_none());
+
+        let fifo = dir.path().join("SKILL.md");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|s| s.success());
+        if made {
+            assert!(read_skill_file(&fifo).is_none(), "FIFO must be skipped without blocking on open");
+        }
     }
 
     #[cfg(unix)]
