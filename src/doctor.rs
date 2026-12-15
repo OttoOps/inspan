@@ -288,6 +288,9 @@ pub fn pools(eff: &Value, cfg: Option<&Config>) -> Findings {
             check(format!("profile {name} model {role}"), m);
         }
     }
+    for r in eff["roles"].as_array().into_iter().flatten().filter(|r| !slots::through_side(r)) {
+        check(format!("role {}", r["role"].as_str().unwrap_or_default()), r);
+    }
     f
 }
 
@@ -336,6 +339,7 @@ pub fn models_named(eff: &Value) -> Vec<String> {
     for p in eff["profiles"].as_array().into_iter().flatten() {
         entries.extend(p["models"].as_object().into_iter().flatten().map(|(_, m)| m));
     }
+    entries.extend(eff["roles"].as_array().into_iter().flatten());
     let mut out: Vec<String> = Vec::new();
     for m in entries {
         let specs: Vec<&Value> = match m["chain"].as_array() {
@@ -900,7 +904,7 @@ pub fn roles(eff: &Value) -> Findings {
     let mut f = Findings::default();
     for r in eff["roles"].as_array().into_iter().flatten() {
         f.info.extend(strings_of(&r["info"]));
-        let Some(unmet) = r["needsProblem"].as_str() else { continue };
+        let Some(unmet) = r["needsProblem"].as_str().filter(|_| slots::through_side(r)) else { continue };
         let line = format!("role {}: {unmet}", r["role"].as_str().unwrap_or_default());
         if r["source"] == "default" { f.warnings.push(line) } else { f.problems.push(line) }
     }

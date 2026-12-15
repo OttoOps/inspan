@@ -727,6 +727,9 @@ impl Wf {
         let mut out = BTreeMap::new();
         for role in v["roles"].as_array().into_iter().flatten() {
             let (Some(name), Some(key)) = (role["role"].as_str(), slots::role_needs_key(role)) else { continue };
+            if !slots::through_side(role) {
+                continue;
+            }
             if !settled.contains_key(&key) {
                 let (side, needs) = &key;
                 let mut one = json!({"models": unchosen.clone()});
@@ -822,14 +825,18 @@ impl Wf {
                 let active = self
                     .active_profile(method, caller, &r, a.profile.as_deref(), a.files.as_deref(), &mut warnings)
                     .await?;
-                let caps = self.caps_for(&r).await;
+                let caps = self.caps_for_specs(&r.role_specs(None)).await;
                 let mut v = r.all_with(&caps, active.as_ref());
+                let tagger = Tagger::new(&self.config());
+                let base = self.pool_bases(&r.role_pools(None)).await;
+                v["roles"] = json!(r.role_list(&caps, Some(&|pool, _| launch_look(&base, pool)), &tagger));
                 let unchosen = v["models"].clone();
                 self.choose_reviewers(&ctx.caller(), &mut v, &caps, LAUNCH_ROLES).await;
                 let entries = self.role_needs(&ctx.caller(), &v, &unchosen, &caps).await;
                 slots::refresh_roles_with(&mut v, &entries);
-                slots::profile_needs(&mut v, &Tagger::new(&self.config()));
+                slots::profile_needs(&mut v, &tagger);
                 warnings.extend(reviewer_warnings(&v));
+                warnings.extend(r.role_warnings.iter().cloned());
                 v["problems"] = json!(r.problems());
                 v["context"] = ctx.view();
                 v["warnings"] = json!(warnings);
@@ -868,22 +875,10 @@ impl Wf {
                     None
                 };
                 let view = active.as_ref().and_then(|p| r.with_profile(&p.name)).unwrap_or_else(|| r.clone());
-                let caps = match a.name.as_str() {
-                    "models" | ROLE_SLOT => self.caps_for(&view).await,
-                    "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
-                        Some(m) if m.chain.is_some() => self.caps_for(&view).await,
-                        Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
-                            self.caps_for_spec(m.spec.as_ref(), false).await
-                        }
-                        _ => Caps::Unchecked,
-                    },
-                    _ => Caps::Unchecked,
-                };
-                let mut eff = view.base_json(&caps);
                 let role = if is_role {
                     let want = a.role.as_deref().unwrap_or_default().trim();
                     let catalog = json!({"roles": view.roles});
-                    let Some(role) = slots::find_role(&catalog, want).cloned() else {
+                    let Some(role) = slots::find_role(&catalog, want) else {
                         let names = slots::role_names(&catalog);
                         let problems = r.problems();
                         let known = if !names.is_empty() {
@@ -895,15 +890,28 @@ impl Wf {
                         };
                         bail!("wf.slot: no role {want:?}; {known}");
                     };
-                    if let Some((side, needs)) = slots::role_needs_key(&role) {
-                        let tagger = Tagger::new(&self.config());
-                        capabilities::mark_needs(&mut eff["models"][&side], &side, &needs, &tagger);
-                        self.mark_ready_needs(&mut eff["models"][&side], &needs, &mut BTreeMap::new()).await;
-                    }
-                    Some(role)
+                    Some(role.clone())
                 } else {
                     None
                 };
+                let caps = match a.name.as_str() {
+                    "models" => self.caps_for(&view).await,
+                    ROLE_SLOT => self.caps_for_specs(&view.role_specs(role.as_ref())).await,
+                    "review" => match view.models.iter().find(|m| m.role == slots::REVIEWER_ROLE) {
+                        Some(m) if m.chain.is_some() => self.caps_for(&view).await,
+                        Some(m) if m.spec.as_ref().is_some_and(|s| s.contains_key("model")) => {
+                            self.caps_for_spec(m.spec.as_ref(), false).await
+                        }
+                        _ => Caps::Unchecked,
+                    },
+                    _ => Caps::Unchecked,
+                };
+                let mut eff = view.base_json(&caps);
+                if let Some((side, needs)) = role.as_ref().and_then(slots::role_needs_key) {
+                    let tagger = Tagger::new(&self.config());
+                    capabilities::mark_needs(&mut eff["models"][&side], &side, &needs, &tagger);
+                    self.mark_ready_needs(&mut eff["models"][&side], &needs, &mut BTreeMap::new()).await;
+                }
                 let caller = ctx.caller().avoiding(a.avoid_families, a.avoid_drivers);
                 let reviewer_chained = view.models.iter().any(|m| m.role == slots::REVIEWER_ROLE && m.chain.is_some());
                 let launch = match (a.name.as_str(), reviewer_chained) {
@@ -933,8 +941,18 @@ impl Wf {
                 let files = if a.name == "delivery" { a.files.as_deref() } else { None };
                 let mut out = slot_view(&a.name, &eff, ctx.instance.as_deref(), &caps, files);
                 if let Some(role) = &role {
-                    out = slots::role_view(role, &out);
                     let needs = capabilities::needs_of(role);
+                    let tagger = Tagger::new(&self.config());
+                    let base = self.pool_bases(&view.role_pools(Some(role))).await;
+                    out = view.role_entry(role, &out, &caps, Some(&|pool, _| launch_look(&base, pool)), &tagger);
+                    if !slots::through_side(&out) {
+                        out["modelSelection"] = if out["problem"].is_string() {
+                            Value::Null
+                        } else {
+                            model_selection(&out, ctx.instance.as_deref(), &caps)
+                        };
+                        capabilities::needs_selection(&mut out, &needs);
+                    }
                     let sel = out["modelSelection"].clone();
                     let (families, drivers) = slots::avoid_hints(&sel);
                     if !needs.is_empty()
@@ -944,6 +962,7 @@ impl Wf {
                         out["modelSelection"] = Value::Null;
                         out["problem"] = json!(format!("{e:#}"));
                     }
+                    warnings.extend(r.role_warnings.iter().cloned());
                 }
                 if a.name == "review" {
                     let reviewer = &eff["models"][slots::REVIEWER_ROLE];
@@ -1187,16 +1206,7 @@ type PoolBases = BTreeMap<String, Option<std::result::Result<(), (String, bool)>
 pub(crate) const LAUNCH_ROLES: &[&str] = &["ticket", "worker"];
 pub(crate) const REVIEW_LAUNCH_ROLES: &[&str] = &["worker"];
 
-fn require_caps(entry: &mut Value, caps: &Caps) {
-    if caps.get().is_some() {
-        return;
-    }
-    for c in entry["chain"].as_array_mut().into_iter().flatten() {
-        if c["problem"].is_null() && c["spec"]["model"].is_string() {
-            c["problem"] = json!(format!("unverified: {}", caps.why()));
-        }
-    }
-}
+use slots::require_caps;
 
 fn launch_look(base: &PoolBases, pool: &str) -> PoolLook {
     match base.get(pool) {

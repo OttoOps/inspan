@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -38,10 +38,12 @@ const TOP_KEYS: &[&str] = &[
     "steps",
     USER_REPOS_KEY,
     ROLES_KEY,
+    TIERS_KEY,
 ];
 pub const USER_REPOS_KEY: &str = "repos";
 pub const USER_REPO_SOURCE: &str = "user repo override";
-pub const USER_REPO_KEYS: &[&str] = &["review", "passes", "credentials", "delivery", "models", "profiles", "routes"];
+pub const USER_REPO_KEYS: &[&str] =
+    &["review", "passes", "credentials", "delivery", "models", "profiles", "routes", ROLES_KEY];
 pub const DELIVERY_MODES: &[&str] = &["merge", "tag-deploy"];
 pub const DELIVERY_KINDS: &[&str] = &["builtin", "skill", "manual"];
 pub const DELIVERY_GATES: &[&str] = &["always", "chain", "never"];
@@ -52,6 +54,16 @@ const DELIVERY_STEP_KEYS: &[&str] = &["id", "kind", "skill", "prompt", "gate", "
 pub const MODEL_ROLES: &[&str] = &["ticket", "worker", "reviewer"];
 pub const REVIEWER_ROLE: &str = "reviewer";
 pub const ROLES_KEY: &str = "roles";
+pub const TIERS_KEY: &str = "tiers";
+const TIER_KEY: &str = "tier";
+pub const ROLE_BINDING_SOURCE: &str = "role binding";
+pub const USER_TIER_SOURCE: &str = "user tier";
+pub const BUILTIN_TIER_SOURCE: &str = "built-in tier";
+pub const BUILTIN_TIERS: &[(&str, &str, Option<&str>)] = &[
+    ("senior", DEFAULT_MODEL, Some(DEFAULT_EFFORT)),
+    ("mid", "claude-sonnet-5-5", None),
+    ("fast", "claude-haiku-5-5", None),
+];
 pub const ROLE_SIDES: &[&str] = &["worker", "reviewer"];
 const ROLE_KEYS: &[&str] = &["description", "side", "tier", "needs", "seats", "minFamilies"];
 pub const MAX_SEATS: u64 = 64;
@@ -1131,23 +1143,123 @@ fn models_problems(w: &str, m: &Value, overlay: bool, problems: &mut Vec<Option<
             problems.push(Some(format!("{w}: unknown role; roles are {}", MODEL_ROLES.join(", "))));
             continue;
         }
-        match spec {
-            Value::Null if overlay || reviewer => {}
-            Value::Array(chain) if chain.is_empty() => {
-                let none = if overlay || reviewer { ", or use null for none" } else { "" };
-                problems.push(Some(format!("{w}: list at least one model or pool{none}")))
-            }
-            Value::Array(chain) => {
-                for (i, entry) in chain.iter().enumerate() {
-                    let at = format!("{w}[{i}]");
-                    if entry.as_object().is_some_and(|o| !o.contains_key("model") && !o.contains_key("pool")) {
-                        problems.push(Some(format!("{at}: a list entry needs model or pool")));
-                    } else {
-                        model_spec_problems(&at, entry, problems);
-                    }
+        model_value_problems(&w, spec, overlay || reviewer, problems);
+    }
+}
+
+fn model_value_problems(w: &str, spec: &Value, nullable: bool, problems: &mut Vec<Option<String>>) {
+    match spec {
+        Value::Null if nullable => {}
+        Value::Array(chain) if chain.is_empty() => {
+            let none = if nullable { ", or use null for none" } else { "" };
+            problems.push(Some(format!("{w}: list at least one model or pool{none}")))
+        }
+        Value::Array(chain) => {
+            for (i, entry) in chain.iter().enumerate() {
+                let at = format!("{w}[{i}]");
+                if entry.as_object().is_some_and(|o| !o.contains_key("model") && !o.contains_key("pool")) {
+                    problems.push(Some(format!("{at}: a list entry needs model or pool")));
+                } else {
+                    model_spec_problems(&at, entry, problems);
                 }
             }
-            _ => model_spec_problems(&w, spec, problems),
+        }
+        _ => model_spec_problems(w, spec, problems),
+    }
+}
+
+fn standalone_problems(w: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    if v.as_object().is_some_and(|o| !o.contains_key("model") && !o.contains_key("pool")) {
+        problems.push(Some(format!("{w}: needs model or pool")));
+    } else {
+        model_value_problems(w, v, false, problems);
+    }
+}
+
+pub fn builtin_tier(name: &str) -> Option<Value> {
+    BUILTIN_TIERS.iter().find(|(t, _, _)| t.eq_ignore_ascii_case(name)).map(|(_, model, effort)| {
+        let mut spec = json!({"provider": DEFAULT_PROVIDER, "model": model});
+        if let Some(e) = effort {
+            spec["effort"] = json!(e);
+        }
+        spec
+    })
+}
+
+fn word_problem(w: &str, what: &str, name: &str) -> Option<String> {
+    if !step_id_ok(name) {
+        Some(format!("{w}: {} is not a {what} (letters, digits, `-`, `_`, `.`)", py_str(name)))
+    } else if name.len() > ROLE_WORD_CAP {
+        Some(format!("{w}: a {what} has at most {ROLE_WORD_CAP} characters"))
+    } else {
+        None
+    }
+}
+
+fn tier_names(cfg: &Map<String, Value>) -> Vec<String> {
+    let user = cfg.get(TIERS_KEY).and_then(Value::as_object).into_iter().flat_map(|t| t.keys().cloned());
+    let builtin = BUILTIN_TIERS.iter().map(|(t, _, _)| t.to_string());
+    let mut names: Vec<String> = Vec::new();
+    for n in user.chain(builtin) {
+        if !names.iter().any(|x| x.eq_ignore_ascii_case(&n)) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+fn tiers_problems(at: &str, v: &Value, problems: &mut Vec<Option<String>>) {
+    let Some(tiers) = v.as_object() else {
+        problems.push(Some(format!("{at}.{TIERS_KEY}: must be an object keyed by tier name")));
+        return;
+    };
+    let mut seen = HashSet::new();
+    for (name, spec) in tiers {
+        let w = format!("{at}.{TIERS_KEY}.{name}");
+        match word_problem(&w, "tier name", name) {
+            Some(p) => problems.push(Some(p)),
+            None if !seen.insert(name.to_ascii_lowercase()) => {
+                problems.push(Some(format!("{w}: duplicate tier {} (names ignore case)", py_str(name))))
+            }
+            None => {}
+        }
+        standalone_problems(&w, spec, problems);
+    }
+}
+
+fn bindings_problems(at: &str, v: &Value, tiers: &[String], problems: &mut Vec<Option<String>>) {
+    let Some(roles) = v.as_object() else {
+        problems.push(Some(format!("{at}.{ROLES_KEY}: must be an object keyed by role name")));
+        return;
+    };
+    let mut seen = HashSet::new();
+    for (name, binding) in roles {
+        let w = format!("{at}.{ROLES_KEY}.{name}");
+        match word_problem(&w, "role name", name) {
+            Some(p) => problems.push(Some(p)),
+            None if MODEL_ROLES.iter().any(|r| r.eq_ignore_ascii_case(name)) => {
+                problems.push(Some(format!("{w}: {} is a built-in model role; set it under models", py_str(name))))
+            }
+            None if !seen.insert(name.to_ascii_lowercase()) => {
+                problems.push(Some(format!("{w}: duplicate role name {} (names ignore case)", py_str(name))))
+            }
+            None => {}
+        }
+        let Some(tier) = binding.as_object().and_then(|o| o.get(TIER_KEY)) else {
+            standalone_problems(&w, binding, problems);
+            continue;
+        };
+        if binding.as_object().is_some_and(|o| o.len() != 1) {
+            problems.push(Some(format!("{w}: a tier binding names the tier alone")));
+        }
+        match tier.as_str() {
+            None => problems.push(Some(format!("{w}.{TIER_KEY}: must be a tier name"))),
+            Some(t) if !tiers.iter().any(|n| n.eq_ignore_ascii_case(t)) => problems.push(Some(format!(
+                "{w}.{TIER_KEY}: {} names no tier; tiers are {}",
+                py_str(t),
+                tiers.join(", ")
+            ))),
+            Some(_) => {}
         }
     }
 }
@@ -1361,6 +1473,14 @@ pub fn role_info(role: &Value) -> Vec<String> {
     vec![line]
 }
 
+#[derive(Clone, Debug)]
+pub struct RolePlan {
+    pub binding: Value,
+    pub value: Value,
+    pub source: &'static str,
+    pub via: String,
+}
+
 pub fn role_view(role: &Value, models: &Value) -> Value {
     let side = role["side"].as_str().unwrap_or("worker");
     let mut out = match &models[side] {
@@ -1370,7 +1490,7 @@ pub fn role_view(role: &Value, models: &Value) -> Value {
     let needs = capabilities::needs_of(role);
     capabilities::settle_needs(&mut out, &needs);
     capabilities::needs_selection(&mut out, &needs);
-    role_meta(&mut out, role, side);
+    role_meta(&mut out, role, side, None);
     out
 }
 
@@ -1391,6 +1511,9 @@ pub fn role_needs_local(eff: &mut Value, tagger: &capabilities::Tagger) {
     let mut entries = BTreeMap::new();
     for role in eff["roles"].as_array().cloned().unwrap_or_default() {
         let (Some(name), Some((side, needs))) = (role["role"].as_str(), role_needs_key(&role)) else { continue };
+        if !through_side(&role) {
+            continue;
+        }
         let mut entry = eff["models"][&side].clone();
         capabilities::mark_needs(&mut entry, &side, &needs, tagger);
         let caller = if side == REVIEWER_ROLE {
@@ -1410,7 +1533,7 @@ pub fn profile_needs(eff: &mut Value, tagger: &capabilities::Tagger) {
     let profiles = eff["profiles"].as_array().cloned().unwrap_or_default();
     for r in eff["roles"].as_array_mut().into_iter().flatten() {
         let needs = capabilities::needs_of(r);
-        if needs.is_empty() {
+        if needs.is_empty() || !through_side(r) {
             continue;
         }
         let mut found = Vec::new();
@@ -1428,6 +1551,51 @@ pub fn profile_needs(eff: &mut Value, tagger: &capabilities::Tagger) {
     }
 }
 
+pub type PoolLooker<'a> = &'a dyn Fn(&str, &Caller) -> PoolLook;
+
+fn bound_view(
+    role: &Value,
+    plan: &RolePlan,
+    caps: &Caps,
+    look: Option<PoolLooker>,
+    tagger: &capabilities::Tagger,
+) -> Value {
+    let name = role["role"].as_str().unwrap_or_default();
+    let side = role_side(role);
+    let slot = ModelSlot::from_value(format!("role.{name}"), &plan.value, plan.source.to_string());
+    let mut out = model_entry(&slot, caps);
+    let needs = capabilities::needs_of(role);
+    capabilities::mark_needs(&mut out, side, &needs, tagger);
+    if let Some(look) = look {
+        if out["chain"].is_array() {
+            require_caps(&mut out, caps);
+            choose_reviewer(&mut out, &Caller::default(), caps, look);
+        } else if out["problem"].is_null()
+            && let Some(pool) = out["spec"]["pool"].as_str()
+        {
+            match look(pool, &Caller::default()) {
+                PoolLook::Missing => out["problem"] = json!(format!("pool {pool} is not in inspan's config")),
+                PoolLook::Unrunnable(why) => out["problem"] = json!(why),
+                PoolLook::Ready { .. } | PoolLook::Unchecked => {}
+            }
+        }
+    }
+    capabilities::settle_needs(&mut out, &needs);
+    role_meta(&mut out, role, side, Some(plan));
+    out
+}
+
+pub fn require_caps(entry: &mut Value, caps: &Caps) {
+    if caps.get().is_some() {
+        return;
+    }
+    for c in entry["chain"].as_array_mut().into_iter().flatten() {
+        if c["problem"].is_null() && c["spec"]["model"].is_string() {
+            c["problem"] = json!(format!("unverified: {}", caps.why()));
+        }
+    }
+}
+
 fn profile_capped(text: &str, profile: &str) -> String {
     match text.char_indices().nth(ROLE_TEXT_CAP) {
         None => text.to_string(),
@@ -1435,14 +1603,20 @@ fn profile_capped(text: &str, profile: &str) -> String {
     }
 }
 
-fn role_list_entry(role: &Value, entry: &Value) -> Value {
+fn role_list_entry(role: &Value, entry: &Value, plan: Option<&RolePlan>) -> Value {
     let side = role_side(role);
+    let whole = match plan {
+        Some(_) => "from wf.slot(\"role\")".to_string(),
+        None => format!("under models.{side}"),
+    };
     let mut out = json!({"source": "default", "spec": null});
     for k in ROLE_LIST_KEYS {
         if let Some(v) = entry.get(*k) {
             out[*k] = match (*k, v.as_str()) {
-                ("problem", Some(_)) => json!(format!("models.{side} cannot run; its problem says why")),
-                ("note" | "warning", Some(text)) => json!(capped(text, side)),
+                ("problem", Some(_)) if plan.is_none() => {
+                    json!(format!("models.{side} cannot run; its problem says why"))
+                }
+                ("problem" | "note" | "warning", Some(text)) => json!(capped(text, &whole)),
                 _ => v.clone(),
             };
         }
@@ -1452,7 +1626,17 @@ fn role_list_entry(role: &Value, entry: &Value) -> Value {
         out["problem"] = json!(text);
         out["needsProblem"] = json!(text);
     }
-    role_meta(&mut out, role, side);
+    if plan.is_some()
+        && let Some(chain) = entry["chain"].as_array()
+    {
+        let short = |c: &Value| match c["problem"].as_str() {
+            Some(p) => json!({"spec": c["spec"], "problem": capped(p, &whole)}),
+            None => json!({"spec": c["spec"]}),
+        };
+        out["chain"] = json!(chain.iter().map(short).collect::<Vec<_>>());
+        out["chosen"] = entry["chosen"].clone();
+    }
+    role_meta(&mut out, role, side, plan);
     out
 }
 
@@ -1465,21 +1649,52 @@ fn needs_capped(text: &str) -> String {
 
 const ROLE_TEXT_CAP: usize = 200;
 
-fn capped(text: &str, side: &str) -> String {
+fn capped(text: &str, whole: &str) -> String {
     match text.char_indices().nth(ROLE_TEXT_CAP) {
         None => text.to_string(),
-        Some((end, _)) => format!("{}... (in full under models.{side})", &text[..end]),
+        Some((end, _)) => format!("{}... (in full {whole})", &text[..end]),
     }
 }
 
-fn role_meta(out: &mut Value, role: &Value, side: &str) {
+fn role_meta(out: &mut Value, role: &Value, side: &str, plan: Option<&RolePlan>) {
     out["slot"] = json!(format!("role.{}", role["role"].as_str().unwrap_or_default()));
     for k in ROLE_META {
         out[*k] = role[*k].clone();
     }
-    out["binding"] = Value::Null;
-    out["via"] = json!(format!("models.{side}"));
-    out["info"] = json!(role_info(role));
+    match plan {
+        Some(p) => {
+            out["source"] = json!(p.source);
+            out["binding"] = p.binding.clone();
+            out["via"] = json!(p.via);
+            out["info"] = json!([]);
+        }
+        None => {
+            out["binding"] = Value::Null;
+            out["via"] = json!(format!("models.{side}"));
+            out["info"] = json!(role_info(role));
+        }
+    }
+}
+
+fn default_cannot_run(role: &Value, plan: &RolePlan, bound: &Value, caps: &Caps) -> Option<String> {
+    if plan.source != BUILTIN_TIER_SOURCE || !plan.binding.is_null() {
+        return None;
+    }
+    let why = match (bound["problem"].as_str(), caps) {
+        (Some(problem), _) => format!("cannot run ({problem})"),
+        (None, Caps::Failed(_)) => format!("cannot be checked ({})", caps.why()),
+        (None, _) => return None,
+    };
+    Some(format!(
+        "role {}: the built-in default for tier {} {why}, so it resolves through models.{}",
+        role["role"].as_str().unwrap_or_default(),
+        role["tier"].as_str().unwrap_or_default(),
+        role["side"].as_str().unwrap_or_default()
+    ))
+}
+
+pub fn through_side(role: &Value) -> bool {
+    role["via"].as_str().is_none_or(|v| v.starts_with("models."))
 }
 
 pub fn refresh_roles(eff: &mut Value) {
@@ -1491,8 +1706,15 @@ pub fn refresh_roles_with(eff: &mut Value, entries: &BTreeMap<String, Value>) {
     let fresh: Vec<Value> = roles
         .iter()
         .map(|r| {
+            if !through_side(r) {
+                return r.clone();
+            }
             let own = r["role"].as_str().and_then(|n| entries.get(n));
-            role_list_entry(r, own.unwrap_or(&eff["models"][role_side(r)]))
+            let mut out = role_list_entry(r, own.unwrap_or(&eff["models"][role_side(r)]), None);
+            if let Some(info) = r.get("info") {
+                out["info"] = info.clone();
+            }
+            out
         })
         .collect();
     eff["roles"] = json!(fresh);
@@ -1640,12 +1862,17 @@ pub fn validate_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
         problems.push(format!("{at}.steps: must be a list of step ids"));
     }
     problems.extend(layer_problems(cfg, at));
+    if let Some(t) = cfg.get(TIERS_KEY) {
+        let mut found = Vec::new();
+        tiers_problems(at, t, &mut found);
+        problems.extend(found.into_iter().flatten());
+    }
     if let Some(r) = cfg.get(USER_REPOS_KEY) {
-        problems.extend(repos_problems(at, r));
+        problems.extend(repos_problems(at, r, &tier_names(cfg)));
     }
     if cfg.contains_key(ROLES_KEY) {
         problems.push(format!(
-            "{at}.{ROLES_KEY}: a role catalog belongs in a repository's {REPO_CONFIG_FILE}; {USER_CONFIG_FILE} binds no roles yet"
+            "{at}.{ROLES_KEY}: a role catalog belongs in a repository's {REPO_CONFIG_FILE}; bind roles under {USER_REPOS_KEY}[\"owner/name\"].{ROLES_KEY}"
         ));
     }
     problems
@@ -1658,8 +1885,14 @@ pub fn validate_repo_config(cfg: &Map<String, Value>, at: &str) -> Vec<String> {
             "{at}.{USER_REPOS_KEY}: per-repository overrides belong in the user config ({USER_CONFIG_FILE}), not in a repository's own config"
         ));
     }
+    if cfg.contains_key(TIERS_KEY) {
+        problems.push(format!(
+            "{at}.{TIERS_KEY}: tiers name models, so they belong in the user config ({USER_CONFIG_FILE}); a repository names a role's tier in its catalog"
+        ));
+    }
     let mut rest = cfg.clone();
     rest.shift_remove(USER_REPOS_KEY);
+    rest.shift_remove(TIERS_KEY);
     let roles = rest.shift_remove(ROLES_KEY);
     problems.extend(validate_config(&rest, at));
     if let Some(r) = roles {
@@ -1702,7 +1935,7 @@ pub fn repo_entry_label(at: &str, key: &str) -> String {
     format!("{at}.{USER_REPOS_KEY}[{}]", Value::String(key.to_string()))
 }
 
-fn repos_problems(at: &str, v: &Value) -> Vec<String> {
+fn repos_problems(at: &str, v: &Value, tiers: &[String]) -> Vec<String> {
     let Some(repos) = v.as_object() else {
         return vec![format!("{at}.{USER_REPOS_KEY}: must be an object keyed by repository, such as \"acme/widgets\"")];
     };
@@ -1728,6 +1961,11 @@ fn repos_problems(at: &str, v: &Value) -> Vec<String> {
             problems.push(format!("{w}: unknown keys {}; keys are {}", py_list(&extra), USER_REPO_KEYS.join(", ")));
         }
         problems.extend(layer_problems(o, &w));
+        if let Some(b) = o.get(ROLES_KEY) {
+            let mut found = Vec::new();
+            bindings_problems(&w, b, tiers, &mut found);
+            problems.extend(found.into_iter().flatten());
+        }
     }
     problems
 }
@@ -2435,6 +2673,12 @@ pub struct Resolved {
     pub routes: Vec<Value>,
     #[serde(default)]
     pub roles: Vec<Value>,
+    #[serde(default)]
+    pub tiers: Map<String, Value>,
+    #[serde(default)]
+    pub role_bindings: Map<String, Value>,
+    #[serde(default)]
+    pub role_warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3016,6 +3260,7 @@ impl Resolved {
         if !repo_json_problems.is_empty() {
             repo_json = Map::new();
         }
+        let catalog_read = repo_json_problems.is_empty();
         repo_problems.extend(repo_json_problems);
         let roles = role_catalog(&repo_json, &repo_label);
         let user_label = file_label(config_file);
@@ -3023,6 +3268,19 @@ impl Resolved {
         let user_repo = own.map(|(_, entry)| entry.clone()).unwrap_or_default();
         let user_repo_key = own.map(|(key, _)| key.to_string());
         let user_repo_label = repo_entry_label(&user_label, user_repo_key.as_deref().unwrap_or_default());
+        let tiers = user.get(TIERS_KEY).and_then(Value::as_object).cloned().unwrap_or_default();
+        let role_bindings = user_repo.get(ROLES_KEY).and_then(Value::as_object).cloned().unwrap_or_default();
+        let role_warnings = if catalog_read {
+            role_bindings
+                .keys()
+                .filter(|k| !roles.iter().any(|r| r["role"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(k))))
+                .map(|k| {
+                    format!("{user_repo_label}.{ROLES_KEY}.{k}: {repo_label} declares no role {}, so this binding is unused", py_str(k))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let eff = merged(&Layers {
             user: &user,
             user_label: &user_label,
@@ -3094,6 +3352,9 @@ impl Resolved {
             profiles,
             routes,
             roles,
+            tiers,
+            role_bindings,
+            role_warnings,
         }
     }
 
@@ -3125,6 +3386,103 @@ impl Resolved {
             }
         }
         out
+    }
+
+    fn role_values(&self, only: Option<&Value>) -> Vec<Value> {
+        let roles: Vec<&Value> = match only {
+            Some(r) => vec![r],
+            None => self.roles.iter().collect(),
+        };
+        roles.into_iter().filter_map(|r| self.role_plan(r)).map(|p| p.value).collect()
+    }
+
+    pub fn role_specs(&self, only: Option<&Value>) -> Vec<Option<Map<String, Value>>> {
+        let mut out = self.checked_specs();
+        for value in self.role_values(only) {
+            let specs = match &value {
+                Value::Array(chain) => chain.iter().collect(),
+                other => vec![other],
+            };
+            out.extend(
+                specs.into_iter().filter_map(Value::as_object).filter(|s| s.contains_key("model")).cloned().map(Some),
+            );
+        }
+        out
+    }
+
+    pub fn role_pools(&self, only: Option<&Value>) -> BTreeSet<String> {
+        let values = self.role_values(only);
+        let specs = values.iter().flat_map(|v| match v {
+            Value::Array(chain) => chain.iter().collect(),
+            other => vec![other],
+        });
+        specs.filter_map(|s| s["pool"].as_str()).map(String::from).collect()
+    }
+
+    fn tier_value(&self, tier: &str) -> Option<(Value, &'static str)> {
+        match self.tiers.iter().find(|(k, _)| k.eq_ignore_ascii_case(tier)) {
+            Some((_, v)) => Some((v.clone(), USER_TIER_SOURCE)),
+            None => builtin_tier(tier).map(|v| (v, BUILTIN_TIER_SOURCE)),
+        }
+    }
+
+    pub fn role_plan(&self, role: &Value) -> Option<RolePlan> {
+        let name = role["role"].as_str()?;
+        let bound = self.role_bindings.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v);
+        let (binding, tier) = match bound {
+            Some(b) => match b.get(TIER_KEY).and_then(Value::as_str) {
+                Some(t) => (b.clone(), t),
+                None => {
+                    return Some(RolePlan {
+                        binding: b.clone(),
+                        value: b.clone(),
+                        source: ROLE_BINDING_SOURCE,
+                        via: format!("{ROLES_KEY}.{name}"),
+                    });
+                }
+            },
+            None => (Value::Null, role["tier"].as_str()?),
+        };
+        let (value, source) = self.tier_value(tier)?;
+        Some(RolePlan { binding, value, source, via: format!("{TIERS_KEY}.{tier}") })
+    }
+
+    pub fn role_entry(
+        &self,
+        role: &Value,
+        models: &Value,
+        caps: &Caps,
+        look: Option<PoolLooker>,
+        tagger: &capabilities::Tagger,
+    ) -> Value {
+        let Some(plan) = self.role_plan(role) else { return role_view(role, models) };
+        let bound = bound_view(role, &plan, caps, look, tagger);
+        match default_cannot_run(role, &plan, &bound, caps) {
+            Some(info) => {
+                let mut out = role_view(role, models);
+                out["info"] = json!([info]);
+                out
+            }
+            None => bound,
+        }
+    }
+
+    pub fn role_list(&self, caps: &Caps, look: Option<PoolLooker>, tagger: &capabilities::Tagger) -> Vec<Value> {
+        self.roles
+            .iter()
+            .map(|r| {
+                let Some(plan) = self.role_plan(r) else { return r.clone() };
+                let bound = bound_view(r, &plan, caps, look, tagger);
+                match default_cannot_run(r, &plan, &bound, caps) {
+                    Some(info) => {
+                        let mut out = r.clone();
+                        out["info"] = json!([info]);
+                        out
+                    }
+                    None => role_list_entry(r, &bound, Some(&plan)),
+                }
+            })
+            .collect()
     }
 
     pub fn model_searches(&self) -> Vec<String> {
@@ -3233,7 +3591,7 @@ impl Resolved {
         out["profiles"] = json!(self.profile_views(caps));
         out["routes"] = json!(self.routes);
         out["profile"] = active.map_or(Value::Null, ActiveProfile::to_json);
-        out["roles"] = json!(self.roles);
+        out["roles"] = json!(self.role_list(caps, None, &capabilities::Tagger::default()));
         refresh_roles(&mut out);
         out
     }
@@ -3796,7 +4154,11 @@ const CHOICE_KEYS: &[&str] = &[
 
 pub fn choose_reviewer(entry: &mut Value, caller: &Caller, caps: &Caps, pools: &dyn Fn(&str, &Caller) -> PoolLook) {
     let Some(mut chain) = entry["chain"].as_array().cloned() else { return };
-    let role = entry["slot"].as_str().and_then(|s| s.strip_prefix("model.")).unwrap_or(REVIEWER_ROLE).to_string();
+    let slot = entry["slot"].as_str();
+    let role = slot
+        .and_then(|s| s.strip_prefix("model.").or_else(|| s.starts_with("role.").then_some(s)))
+        .unwrap_or(REVIEWER_ROLE)
+        .to_string();
     if let Some(o) = entry.as_object_mut() {
         o.retain(|k, _| !CHOICE_KEYS.contains(&k.as_str()));
     }
@@ -4381,6 +4743,19 @@ pub fn doctor_eff(mut problems: Vec<String>, eff: &Value) -> (Vec<String>, Vec<S
             }
         }
     }
+    for r in eff["roles"].as_array().into_iter().flatten().filter(|r| !through_side(r)) {
+        if let Some(chain) = r["chain"].as_array() {
+            problems.extend(chain_problems(&format!("role {}", r["role"].as_str().unwrap_or_default()), chain));
+        }
+        if let Some(p) = r["problem"].as_str().filter(|_| r["chain"].is_null() || r["chosen"].is_null()) {
+            let line = format!(
+                "role {} ({}): {p}",
+                r["role"].as_str().unwrap_or_default(),
+                r["via"].as_str().unwrap_or_default()
+            );
+            problems.push(line);
+        }
+    }
     if eff["review"]["skill"].is_null() && eff["review"]["source"] == "default" {
         warnings.push(format!("review: {}", eff["review"]["note"].as_str().unwrap_or_default()));
     }
@@ -4496,7 +4871,7 @@ impl Snapshot {
     ) -> Snapshot {
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:6\n");
+        h.update(b"|slots-schema:7\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");

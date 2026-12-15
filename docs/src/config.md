@@ -64,7 +64,8 @@ a file that repository commits, add an entry under `repos` in
 on GitHub and `host/path` on any other host, matched ignoring case, and it
 takes the slot keys
 `review`, `passes`, `credentials`, `delivery`, `models`, `profiles` and
-`routes`. Such an entry beats every other layer for that repository:
+`routes`, and the [role bindings](#role-bindings-and-tiers) under `roles`.
+Such an entry beats every other layer for that repository:
 
 ```json
 {
@@ -273,18 +274,18 @@ model ids or skill names:
   `wf.slots` returns.
 
 The catalog belongs only in `.inspan.json`, or its legacy
-`.t3-workflow.json`. `workflow.json` refuses a `roles` key for now. Until
-user bindings and tier defaults exist, each role resolves through the
-model slot of its side, `models.worker` or `models.reviewer`, as
-`wf.slot("models")` resolves it for the same call and
-[work profile](#work-profiles). An unset `models.reviewer` leaves a
-reviewer-side role with no model, as it leaves the review skill to pick
-its own.
-`wf.slot("role", { role })` returns that resolution with the declared
+`.t3-workflow.json`. A top-level `roles` key in `workflow.json` is refused:
+your bindings go under `repos`, as the next section shows. A role with no
+binding and no tier default resolves through the model slot of its side,
+`models.worker` or `models.reviewer`, as `wf.slot("models")` resolves it
+for the same call and [work profile](#work-profiles). An unset
+`models.reviewer` leaves such a reviewer-side role with no model, as it
+leaves the review skill to pick its own.
+`wf.slot("role", { role })` returns the resolution with the declared
 fields, as [wf](globals.md#wf) describes, and `inspan slots` and `wf.slots` list every
 role. `inspan doctor` checks the catalog with the rest of `.inspan.json`,
 so one bad entry sets the file aside, as any other problem there does. It
-reports each role with no binding or no tier default as `info`, never as a
+reports each role that falls through to its side as `info`, never as a
 problem, so a repository with roles passes on a machine with nothing
 configured.
 [ADR 0063](https://github.com/OttoOps/inspan/blob/main/docs/adr/0063-declare-repository-roles-in-the-repo-config.md)
@@ -321,6 +322,69 @@ that names the profile. Each role in `wf.slots()` lists these as
 `profileProblems`, worked out with the inspan service's own config, so doctor
 and the service agree.
 [ADR 0064](https://github.com/OttoOps/inspan/blob/main/docs/adr/0064-match-role-needs-by-capability-tags.md)
+records the design.
+
+### Role bindings and tiers
+
+A catalog names a role's `tier`. You choose the model behind each tier,
+and behind any role, in `workflow.json`, so a model upgrade is a one-line
+change on your machine and none in the repository:
+
+```json
+{
+  "version": 1,
+  "tiers": {
+    "senior": { "pool": "claude" },
+    "mid": { "model": "claude-sonnet-5-5" },
+    "fast": [{ "model": "claude-haiku-5-5" }, { "pool": "codex" }]
+  },
+  "repos": {
+    "acme/widgets": {
+      "roles": {
+        "image-gen": { "provider": "codex", "model": "gpt-6.2-sol" },
+        "build-grade": { "tier": "senior" }
+      }
+    }
+  }
+}
+```
+
+- `tiers` sits at the top level of `workflow.json` only. It maps a tier
+  name to a model, a pool or a fallback list, in the shapes `models.worker`
+  takes. Tier names follow the catalog's rules for names and are matched
+  ignoring case. `.inspan.json` refuses `tiers`, because a tier names a
+  model.
+- `repos["owner/name"].roles` binds a role from that repository's catalog
+  to a model, a pool, a fallback list, or `{ "tier": "<name>" }` alone. A
+  tier binding must name one of your `tiers` or a built-in tier. A binding
+  for a role the catalog does not declare is a `warn:` line in
+  `inspan doctor` and `inspan slots`, and is otherwise ignored.
+
+Inspan resolves a role in this order, and the first step that has an
+answer wins:
+
+1. Your binding in `repos["owner/name"].roles`. A model, pool or list
+   gives `source` `role binding` and `via` `roles.<role>`. A tier binding
+   resolves through step 2 or 3 for that tier and keeps the binding in
+   `binding`.
+2. The role's declared `tier` through your `tiers`: `source` `user tier`,
+   `via` `tiers.<tier>`.
+3. The built-in tier defaults that ship with Inspan and change with its
+   releases: `source` `built-in tier`, `via` `tiers.<tier>`. They are
+   `senior`, `claude-opus-5-5` at `high` effort; `mid`,
+   `claude-sonnet-5-5`; and `fast`, `claude-haiku-5-5`, each on the
+   `claudeAgent` provider kind.
+4. The side's model slot, as above, with `via` `models.<side>`.
+
+When T3 does not offer a built-in default's model, or that model lacks a
+tag the role [needs](#role-needs), a role that reached it through its
+declared tier falls through to its side, and its `info` line says why. A
+model you chose, through a binding or your `tiers`, is never skipped: when
+it cannot run or lacks a needed tag, its `problem` says why, and
+`inspan doctor` reports it as a problem. A role's needs filter a bound list
+or pool the same way they filter a side's list. Bindings and tiers apply whatever the work
+profile, which changes only the side fallback.
+[ADR 0065](https://github.com/OttoOps/inspan/blob/main/docs/adr/0065-bind-roles-and-tiers-in-the-user-config.md)
 records the design.
 
 ## Change the config

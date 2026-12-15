@@ -1242,8 +1242,10 @@ fn local_view(r: &Resolved, caps: &Caps, pick: &ProfilePick) -> Result<Value> {
         .map_err(|e| anyhow::anyhow!(e))?;
     let mut v = r.all_with(caps, active.as_ref());
     let tagger = config::Config::load(&config::default_path()).map(|c| Tagger::new(&c)).unwrap_or_default();
+    v["roles"] = json!(r.role_list(caps, None, &tagger));
     slots::role_needs_local(&mut v, &tagger);
     v["problems"] = json!(r.problems());
+    warnings.extend(r.role_warnings.iter().cloned());
     v["warnings"] = json!(warnings);
     Ok(v)
 }
