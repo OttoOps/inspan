@@ -627,3 +627,27 @@ async fn an_ask_with_ready_at_to_a_thread_parent_makes_no_card_and_says_when() {
     assert_eq!(h.wf(TICKET, "send", gate).await["delivery"], "sent");
     assert!(to(&h, BOSS).iter().any(|m| m.ends_with(&format!("\n\nReady at: {}", at(120)))), "{:?}", to(&h, BOSS));
 }
+
+#[tokio::test]
+async fn a_peer_retry_finishes_relay_cleanup_without_purging_new_wakes() {
+    for resolved in [false, true] {
+        let h = H::new();
+        board_ticket_with_worker(&h).await;
+        review_gate(&h).await;
+        let mut worker = h.app.store.link_get(WORKER).unwrap().unwrap();
+        worker.closed = true;
+        worker.closed_how = Some("closed-by-parent".into());
+        worker.gate = None;
+        h.app.store.link_save(&worker).unwrap();
+        if resolved {
+            let seq = h.app.wf.cards().unwrap()[0].seq;
+            h.app.store.waiting_resolve_seq(BOARD, seq, Some("closed"), T0).unwrap();
+        }
+        assert_eq!(gate_of(&h, TICKET).as_deref(), Some("relay:review"));
+        h.app.store.outbox_push(WORKER, "later wake", "later", T0).unwrap();
+        h.peer().wf.dispatch("close", Some(TICKET), json!({"child": WORKER})).await.unwrap();
+        assert!(open_cards(&h).is_empty());
+        assert_eq!(gate_of(&h, TICKET), None);
+        assert_eq!(h.app.store.outbox_all().unwrap()[0].handle, "later");
+    }
+}

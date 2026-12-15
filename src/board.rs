@@ -2851,7 +2851,7 @@ impl Wf {
         data: Option<&Value>,
         replaces: Option<(&str, u64)>,
     ) -> Result<String> {
-        let (idx, id) = self.next_waiting_id(owner)?;
+        let (idx, id) = self.store.next_waiting_id(owner)?;
         let item = crate::store::WaitingItem { id, text: text.into(), from, link, at: self.now() };
         match replaces {
             Some(pr) => self.store.waiting_insert_replacing(owner, &item, data, pr, &self.revive_since()).map(drop)?,
@@ -2859,19 +2859,6 @@ impl Wf {
         }
         self.store.meta_set(&format!("waiting_cursor:{owner}"), &idx.to_string())?;
         Ok(item.id)
-    }
-
-    fn next_waiting_id(&self, owner: &str) -> Result<(usize, String)> {
-        let ids = crate::wf::waiting_ids();
-        let open: Vec<String> = self.store.waiting_open(owner)?.into_iter().map(|w| w.id).collect();
-        let cursor: Option<usize> =
-            self.store.meta_get(&format!("waiting_cursor:{owner}"))?.and_then(|s| s.parse().ok());
-        let start = cursor.map(|c| c + 1).unwrap_or(0);
-        let idx = (0..ids.len())
-            .map(|step| (start + step) % ids.len())
-            .find(|i| !open.contains(&ids[*i]))
-            .ok_or_else(|| anyhow!("the waiting list is full ({} open items); resolve some first", ids.len()))?;
-        Ok((idx, ids[idx].clone()))
     }
 
     pub fn cards(&self) -> Result<Vec<Card>> {
@@ -3009,6 +2996,21 @@ impl Wf {
         replaces: Option<(&str, u64)>,
         open_issue: Option<&crate::open_issue::OpenIssue>,
     ) -> Result<String> {
+        let (body, label, link) = (c.body, c.label, c.link);
+        let data = self.card_data(c, open_issue);
+        let id = self.alloc_waiting_replacing(
+            BOARD,
+            &card_text(&self.redact(body.to_string())),
+            label.map(String::from),
+            link.map(String::from),
+            Some(&data),
+            replaces,
+        )?;
+        self.changed();
+        Ok(id)
+    }
+
+    pub(crate) fn card_data(&self, c: NewCard, open_issue: Option<&crate::open_issue::OpenIssue>) -> Value {
         let options = c.options.unwrap_or_else(|| reply_options(c.body));
         let pr = c.pr.or_else(|| open_issue.is_none().then(|| card_pr(c.body, &self.config().forges)).flatten());
         let mut data = json!({"kind": c.kind, "ticket": c.ticket, "handle": c.handle, "options": options, "pr": pr});
@@ -3042,16 +3044,7 @@ impl Wf {
         if let Some(i) = open_issue {
             data["openIssue"] = json!(i);
         }
-        let id = self.alloc_waiting_replacing(
-            BOARD,
-            &card_text(&self.redact(c.body.to_string())),
-            c.label.map(String::from),
-            c.link.map(String::from),
-            Some(&data),
-            replaces,
-        )?;
-        self.changed();
-        Ok(id)
+        data
     }
 
     pub(crate) fn resolve_cards(&self, mut pred: impl FnMut(&Card) -> bool, note: &str) -> Result<Vec<String>> {
@@ -3505,7 +3498,7 @@ impl Wf {
         data["asked"] = Value::Array(asked);
         let open: Vec<String> = self.store.waiting_open(BOARD)?.into_iter().map(|w| w.id).collect();
         let (cursor, id) = if open.iter().any(|o| o == card) {
-            let (idx, id) = self.next_waiting_id(BOARD)?;
+            let (idx, id) = self.store.next_waiting_id(BOARD)?;
             (Some(idx), id)
         } else {
             (None, card.to_string())
