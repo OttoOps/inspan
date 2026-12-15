@@ -234,6 +234,7 @@ export interface Pin {
 export interface HeldHeights {
   pin: (key: string) => Pin | undefined;
   free: (e: ReactMouseEvent<HTMLElement>) => void;
+  reveal: (e: FocusEvent<HTMLElement>) => void;
 }
 
 const same = (key: string) => key;
@@ -253,7 +254,7 @@ function measure(r: HTMLElement, title: string): Pin | null {
 
 export function useHeldHeights(held: boolean, list: () => HTMLElement | null, row: string, title: string, id: (key: string) => string = same): HeldHeights {
   const pins = useRef(new Map<string, Pin>());
-  const loose = useRef(new Set<string>());
+  const loose = useRef(new Map<string, Pin>());
   const settle = useRef(0);
   const width = useRef(0);
   const watched = useRef<HTMLElement | null>(null);
@@ -274,15 +275,6 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
     [],
   );
 
-  const pinAll = (el: HTMLElement, only?: ReadonlySet<string>) => {
-    for (const r of el.querySelectorAll<HTMLElement>(row)) {
-      const k = id(r.dataset.key ?? "");
-      if (!k || pins.current.has(k) || (only ? !only.has(k) : loose.current.has(k))) continue;
-      const p = measure(r, title);
-      if (p) pins.current.set(k, p);
-    }
-  };
-
   useLayoutEffect(() => {
     const el = list();
     if (el !== watched.current) {
@@ -301,24 +293,46 @@ export function useHeldHeights(held: boolean, list: () => HTMLElement | null, ro
         ro.current.observe(el);
       }
     }
-    if (held && el) pinAll(el);
+    if (!held || !el) return;
+    for (const r of el.querySelectorAll<HTMLElement>(row)) {
+      const k = id(r.dataset.key ?? "");
+      if (!k || (pins.current.has(k) && !loose.current.has(k))) continue;
+      const p = measure(r, title);
+      if (p) pins.current.set(k, p);
+      loose.current.delete(k);
+    }
   });
 
+  const keyOf = (t: EventTarget | null) => {
+    const r = t instanceof Element ? t.closest<HTMLElement>(row) : null;
+    const k = r?.dataset.key;
+    return r && k ? { r, k: id(k) } : null;
+  };
+
   const free = (e: ReactMouseEvent<HTMLElement>) => {
-    const k = e.target instanceof Element ? e.target.closest<HTMLElement>(row)?.dataset.key : undefined;
-    if (!k || !pins.current.delete(id(k))) return;
-    loose.current.add(id(k));
-    bump();
+    const at = keyOf(e.target);
+    const p = at && pins.current.get(at.k);
+    if (!at || !p) return;
+    pins.current.delete(at.k);
+    loose.current.set(at.k, p);
     window.clearTimeout(settle.current);
     settle.current = window.setTimeout(() => {
-      const keys = new Set(loose.current);
+      if (on.current) for (const [k, was] of loose.current) pins.current.set(k, was);
       loose.current.clear();
-      const el = watched.current;
-      if (on.current && el && keys.size) pinAll(el, keys);
     }, 0);
   };
 
-  return { pin: (key) => (held ? pins.current.get(id(key)) : undefined), free };
+  const reveal = (e: FocusEvent<HTMLElement>) => {
+    const at = keyOf(e.target);
+    if (!at || !pins.current.has(at.k) || !(e.target instanceof Element)) return;
+    const box = at.r.getBoundingClientRect();
+    const t = e.target.getBoundingClientRect();
+    if (t.bottom <= box.bottom + 0.5 && t.top >= box.top - 0.5) return;
+    pins.current.delete(at.k);
+    bump();
+  };
+
+  return { pin: (key) => (held ? pins.current.get(id(key)) : undefined), free, reveal };
 }
 
 interface HoldArea<E extends HTMLElement> {

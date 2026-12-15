@@ -423,6 +423,7 @@ export function PrsInProgress() {
             pins.free(e);
             menuOn.onClickCapture(e);
           }}
+          onFocusCapture={pins.reveal}
         >
           {groups.map((g) => (
             <Group key={g.id} g={g} open={isOpen(g)} onToggle={() => toggle(g)} now={now} jump={jump} pin={pins.pin} />

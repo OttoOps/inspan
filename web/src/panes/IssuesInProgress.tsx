@@ -927,6 +927,7 @@ export function IssuesInProgress() {
             pins.free(e);
             menuOn.onClickCapture(e);
           }}
+          onFocusCapture={pins.reveal}
         >
           {L.groups.map((g) => (
             <Group
