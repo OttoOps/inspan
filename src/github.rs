@@ -124,25 +124,53 @@ pub const SET_ISSUE_STATUS: &str = "mutation SetIssueStatus($issueId: ID!, $stat
   }
 }";
 
-pub const FLOW_OPEN_PRS: &str =
+macro_rules! flow_pr_fields {
+    () => {
+        "id number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
+        closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
+        files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }"
+    };
+}
+pub(crate) use flow_pr_fields;
+
+macro_rules! flow_open_prs {
+    () => {
+        concat!(
+            "pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ",
+            flow_pr_fields!(),
+            " }
+    }"
+        )
+    };
+}
+
+pub const FLOW_OPEN_PRS: &str = concat!(
     "query FlowOpenPrs($owner: String!, $name: String!, $after: String, $withPrFiles: Boolean!) {
   repository(owner: $owner, name: $name) {
-    nameWithOwner
+    id nameWithOwner
     defaultBranchRef { name }
-    pullRequests(states: OPEN, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
-        closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
-        files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }
-      }
-    }
+    ",
+    flow_open_prs!(),
+    "
   }
-}";
+}"
+);
 
-pub const FLOW_PR_FILES: &str = "query FlowPrFiles($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
+pub const FLOW_OPEN_PRS_TAIL: &str = concat!(
+    "query FlowOpenPrs($repoId: ID!, $after: String!, $withPrFiles: Boolean!) {
+  repository: node(id: $repoId) {
+    ... on Repository { ",
+    flow_open_prs!(),
+    " }
+  }
+}"
+);
+
+pub const FLOW_PR_FILES: &str = "query FlowPrFiles($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on PullRequest {
       headRefOid baseRefOid
       files(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
@@ -312,6 +340,10 @@ pub async fn paged<F: Future>(read: F) -> F::Output {
         return read.await;
     }
     PIN.scope(Arc::default(), read).await
+}
+
+pub(crate) async fn paged_repo<F: Future>(repo: &str, read: F) -> F::Output {
+    as_repos(&[repo], paged(read)).await
 }
 
 /// The token a call in `scope` runs with, `None` for the user's own login. Inside [`paged`], the

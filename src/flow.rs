@@ -15,7 +15,7 @@ use crate::flow_git::{
     LocalRepoInfo, OpenPr, PrStackEdge, RepoPrs, SourceControlInput, TargetPath,
 };
 use crate::flow_run::{FlowRun, NoticeReads, RunState, RunTarget, RunViews, plan_active_runs};
-use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_PR_FILES, errors};
+use crate::github::{FLOW_BRANCH_MERGED, FLOW_OPEN_PRS, FLOW_OPEN_PRS_TAIL, FLOW_PR_FILES, errors, flow_pr_fields};
 use crate::wf::Wf;
 
 mod cache;
@@ -48,76 +48,88 @@ macro_rules! issue_fields {
     };
 }
 
-macro_rules! pr_fields {
-    () => {
-        "number title url body baseRefName baseRefOid headRefName headRefOid isCrossRepository
-        closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } } }
-        files(first: 100) @include(if: $withPrFiles) { pageInfo { hasNextPage endCursor } nodes { path } }"
+macro_rules! open_issues {
+    ($filter:literal) => {
+        concat!(
+            "issues(states: OPEN, ",
+            $filter,
+            "first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ",
+            issue_fields!(),
+            " }
+    }"
+        )
     };
 }
 
-pub const FLOW_ISSUES: &str = concat!(
-    "query FlowIssues($owner: String!, $name: String!, $label: String!, $after: String, $withPrs: Boolean!, $withPrFiles: Boolean!) {
+macro_rules! first_open_issues {
+    ($label:literal, $filter:literal) => {
+        concat!(
+            "query FlowIssues($owner: String!, $name: String!, ",
+            $label,
+            "$after: String, $withPrs: Boolean!, $withPrFiles: Boolean!) {
   repository(owner: $owner, name: $name) {
-    nameWithOwner
+    id nameWithOwner
     defaultBranchRef { name }
-    issues(states: OPEN, labels: [$label], first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        ",
-    issue_fields!(),
-    "
-      }
-    }
+    ",
+            open_issues!($filter),
+            "
     pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) @include(if: $withPrs) {
       pageInfo { hasNextPage endCursor }
-      nodes {
-        ",
-    pr_fields!(),
-    "
-      }
+      nodes { ",
+            flow_pr_fields!(),
+            " }
     }
   }
 }"
-);
+        )
+    };
+}
 
-pub const FLOW_OPEN_ISSUES: &str = concat!(
-    "query FlowIssues($owner: String!, $name: String!, $after: String, $withPrs: Boolean!, $withPrFiles: Boolean!) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    defaultBranchRef { name }
-    issues(states: OPEN, first: 100, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        ",
-    issue_fields!(),
-    "
-      }
-    }
-    pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) @include(if: $withPrs) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        ",
-    pr_fields!(),
-    "
-      }
-    }
-  }
-}"
-);
-
-pub const FLOW_CLOSED_ISSUES: &str = "query FlowIssues($owner: String!, $name: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    nameWithOwner
-    issues(states: CLOSED, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+macro_rules! closed_issues {
+    () => {
+        "issues(states: CLOSED, first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url body state
         parent { number title url state repository { nameWithOwner } }
       }
-    }
+    }"
+    };
+}
+
+macro_rules! issue_tail {
+    ($label:literal, $issues:expr) => {
+        concat!(
+            "query FlowIssues($repoId: ID!, ",
+            $label,
+            "$after: String!) {
+  repository: node(id: $repoId) {
+    ... on Repository { ",
+            $issues,
+            " }
   }
-}";
+}"
+        )
+    };
+}
+
+pub const FLOW_ISSUES: &str = first_open_issues!("$label: String!, ", "labels: [$label], ");
+pub const FLOW_OPEN_ISSUES: &str = first_open_issues!("", "");
+pub const FLOW_CLOSED_ISSUES: &str = concat!(
+    "query FlowIssues($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    id nameWithOwner
+    ",
+    closed_issues!(),
+    "
+  }
+}"
+);
+const FLOW_ISSUES_TAIL: &str = issue_tail!("$label: String!, ", open_issues!("labels: [$label], "));
+const FLOW_OPEN_ISSUES_TAIL: &str = issue_tail!("", open_issues!(""));
+const FLOW_CLOSED_ISSUES_TAIL: &str = issue_tail!("", closed_issues!());
 
 const TRACK: &str = "track:";
 const TRACK_SUFFIX: &str = "-track";
@@ -1794,6 +1806,47 @@ fn picked(i: &FlowIssue) -> Value {
 enum RepoReadError {
     Transport(anyhow::Error),
     Graphql(anyhow::Error),
+}
+
+enum IssueFilter<'a> {
+    Open(Option<&'a str>),
+    Closed,
+}
+
+impl IssueFilter<'_> {
+    fn connection(&self) -> &'static str {
+        match self {
+            Self::Open(_) => "issues",
+            Self::Closed => "closed issues",
+        }
+    }
+
+    fn add_label(&self, vars: &mut Value) {
+        if let Self::Open(Some(label)) = self {
+            vars["label"] = json!(label);
+        }
+    }
+
+    fn tail(&self) -> &'static str {
+        match self {
+            Self::Open(Some(_)) => FLOW_ISSUES_TAIL,
+            Self::Open(None) => FLOW_OPEN_ISSUES_TAIL,
+            Self::Closed => FLOW_CLOSED_ISSUES_TAIL,
+        }
+    }
+}
+
+fn repo_vars(repo: &str) -> std::result::Result<Value, RepoReadError> {
+    let (owner, name) =
+        repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
+    Ok(json!({"owner": owner, "name": name, "after": null}))
+}
+
+fn flow_repo_id<'a>(repo: &str, first: &'a Value) -> std::result::Result<&'a str, RepoReadError> {
+    first["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| RepoReadError::Graphql(anyhow!("wf.flow: no repository node ID for {repo}")))
 }
 
 enum FlowMetaOp {
@@ -3653,98 +3706,100 @@ impl Wf {
         Ok(out)
     }
 
-    async fn read_closed_repo(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
-        crate::github::paged(self.closed_repo_pages(repo)).await
+    async fn flow_repo_page(
+        &self,
+        repo: &str,
+        connection: &str,
+        query: &str,
+        variables: Value,
+    ) -> std::result::Result<Value, RepoReadError> {
+        let mut resp = self.github.graphql(query, variables).await.map_err(RepoReadError::Transport)?;
+        if let Some(e) = errors(&resp) {
+            return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s {connection} failed: {e}")));
+        }
+        resp.pointer_mut("/data/repository")
+            .filter(|r| r.is_object())
+            .map(Value::take)
+            .ok_or_else(|| RepoReadError::Graphql(anyhow!("wf.flow: GitHub returned no repository {repo}")))
     }
 
-    async fn closed_repo_pages(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
-        let (owner, name) =
-            repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
-        let mut after: Option<String> = None;
-        let mut seen_cursors: HashSet<String> = HashSet::new();
+    async fn read_closed_repo(&self, repo: &str) -> std::result::Result<(String, Vec<Read>), RepoReadError> {
+        crate::github::paged_repo(repo, async {
+            let first = self.flow_repo_page(repo, "closed issues", FLOW_CLOSED_ISSUES, repo_vars(repo)?).await?;
+            let out = self.issue_pages(repo, &first, IssueFilter::Closed).await?;
+            Ok((first["nameWithOwner"].as_str().unwrap_or(repo).to_string(), out))
+        })
+        .await
+    }
+
+    async fn issue_pages(
+        &self,
+        repo: &str,
+        first: &Value,
+        filter: IssueFilter<'_>,
+    ) -> std::result::Result<Vec<Read>, RepoReadError> {
+        let full = first["nameWithOwner"].as_str().unwrap_or(repo);
+        let mut seen_cursors = HashSet::new();
         let mut out = Vec::new();
-        let mut full = repo.to_string();
+        let mut r = first;
+        let mut next;
         loop {
-            let resp = self
-                .github
-                .graphql(FLOW_CLOSED_ISSUES, json!({"owner": owner, "name": name, "after": after}))
-                .await
-                .map_err(RepoReadError::Transport)?;
-            if let Some(e) = errors(&resp) {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s closed issues failed: {e}")));
-            }
-            let r = &resp["data"]["repository"];
-            if r.is_null() {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: GitHub returned no repository {repo}")));
-            }
-            if let Some(n) = r["nameWithOwner"].as_str() {
-                full = n.to_string();
-            }
             for n in r["issues"]["nodes"].as_array().into_iter().flatten() {
-                out.push(parse_node(&full, n).map_err(RepoReadError::Graphql)?);
+                out.push(parse_node(full, n).map_err(RepoReadError::Graphql)?);
             }
             let page = &r["issues"]["pageInfo"];
-            match page["endCursor"].as_str() {
-                Some(c) if page["hasNextPage"] == true => {
-                    if !seen_cursors.insert(c.to_string()) {
-                        return Err(RepoReadError::Graphql(anyhow!(
-                            "wf.flow: GitHub repeated page cursor {c:?} while reading {repo}'s closed issues"
-                        )));
-                    }
-                    after = Some(c.to_string());
-                }
-                _ => return Ok((full, out)),
+            let Some(after) = page["endCursor"].as_str().filter(|_| page["hasNextPage"] == true) else {
+                return Ok(out);
+            };
+            if !seen_cursors.insert(after.to_string()) {
+                return Err(RepoReadError::Graphql(anyhow!(
+                    "wf.flow: GitHub repeated page cursor {after:?} while reading {repo}'s {}",
+                    filter.connection()
+                )));
             }
+            let mut vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after});
+            filter.add_label(&mut vars);
+            next = self.flow_repo_page(repo, filter.connection(), filter.tail(), vars).await?;
+            r = &next;
         }
     }
 
-    async fn read_open_prs_tail(
+    async fn open_pr_pages(
         &self,
         repo: &str,
-        full: &str,
-        mut after: String,
+        first: &Value,
         with_pr_files: bool,
-        out: &mut Vec<OpenPr>,
-    ) -> std::result::Result<(), RepoReadError> {
-        let (owner, name) =
-            repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
-        let mut seen_cursors: HashSet<String> = HashSet::new();
-        seen_cursors.insert(after.clone());
+        cached: bool,
+    ) -> std::result::Result<RepoPrs, RepoReadError> {
+        let full = first["nameWithOwner"].as_str().unwrap_or(repo);
+        let default_branch = first["defaultBranchRef"]["name"].as_str().map(String::from);
+        let mut seen_cursors = HashSet::new();
+        let mut prs = Vec::new();
+        let mut r = first;
+        let mut next;
         loop {
-            let resp = self
-                .github
-                .graphql(
-                    FLOW_OPEN_PRS,
-                    json!({"owner": owner, "name": name, "after": after, "withPrFiles": with_pr_files}),
-                )
-                .await
-                .map_err(RepoReadError::Transport)?;
-            if let Some(e) = errors(&resp) {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s pull requests failed: {e}")));
-            }
-            let r = &resp["data"]["repository"];
-            if r.is_null() {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: GitHub returned no repository {repo}")));
-            }
-            let repo_name = r["nameWithOwner"].as_str().unwrap_or(full);
             for p in r["pullRequests"]["nodes"].as_array().into_iter().flatten() {
-                if let Some(pr) = flow_git::parse_open_pr(repo_name, p) {
-                    out.push(pr);
+                if let Some(pr) = flow_git::parse_open_pr(full, p) {
+                    prs.push(pr);
                 }
             }
             let page = &r["pullRequests"]["pageInfo"];
-            match page["endCursor"].as_str() {
-                Some(c) if page["hasNextPage"] == true => {
-                    if !seen_cursors.insert(c.to_string()) {
-                        return Err(RepoReadError::Graphql(anyhow!(
-                            "wf.flow: GitHub repeated PR page cursor {c:?} while reading {repo}"
-                        )));
-                    }
-                    after = c.to_string();
-                }
-                _ => return Ok(()),
+            let Some(after) = page["endCursor"].as_str().filter(|_| page["hasNextPage"] == true) else {
+                break;
+            };
+            if !seen_cursors.insert(after.to_string()) {
+                return Err(RepoReadError::Graphql(anyhow!(
+                    "wf.flow: GitHub repeated PR page cursor {after:?} while reading {repo}"
+                )));
             }
+            let vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after, "withPrFiles": with_pr_files});
+            next = self.flow_repo_page(repo, "pull requests", FLOW_OPEN_PRS_TAIL, vars).await?;
+            r = &next;
         }
+        if with_pr_files {
+            self.read_pr_files(full, &mut prs, cached).await?;
+        }
+        Ok(RepoPrs { default_branch, prs })
     }
 
     async fn read_pr_files(
@@ -3773,15 +3828,16 @@ impl Wf {
         let Some(mut after) = pr.files_next_cursor.take() else {
             return Ok(false);
         };
-        let (owner, name) =
-            repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
+        if pr.id.is_empty() {
+            return Err(RepoReadError::Graphql(anyhow!("wf.flow: no node ID for {repo}#{}", pr.number)));
+        }
         let mut seen_cursors: HashSet<String> = HashSet::new();
         seen_cursors.insert(after.clone());
         let mut whole = true;
         loop {
             let resp = self
                 .github
-                .graphql(FLOW_PR_FILES, json!({"owner": owner, "name": name, "number": pr.number, "after": after}))
+                .graphql(FLOW_PR_FILES, json!({"id": pr.id, "after": after}))
                 .await
                 .map_err(RepoReadError::Transport)?;
             if let Some(e) = errors(&resp) {
@@ -3790,7 +3846,13 @@ impl Wf {
                     pr.number
                 )));
             }
-            let node = &resp["data"]["repository"]["pullRequest"];
+            let node = &resp["data"]["node"];
+            if node["files"].is_null() {
+                return Err(RepoReadError::Graphql(anyhow!(
+                    "wf.flow: GitHub returned no files for {repo}#{}",
+                    pr.number
+                )));
+            }
             let files = &node["files"];
             whole &= node["headRefOid"] == pr.head_ref_oid.as_str()
                 && node["baseRefOid"] == pr.base_ref_oid.as_str()
@@ -3820,47 +3882,16 @@ impl Wf {
     }
 
     async fn read_repo_open_prs(&self, repo: &str, with_pr_files: bool) -> Result<RepoPrs> {
-        crate::github::paged(self.repo_open_pr_pages(repo, with_pr_files)).await
-    }
-
-    async fn repo_open_pr_pages(&self, repo: &str, with_pr_files: bool) -> Result<RepoPrs> {
-        let (owner, name) = repo.split_once('/').ok_or_else(|| anyhow!("flow: {repo:?} is not owner/name"))?;
-        let resp = self
-            .github
-            .graphql(
-                FLOW_OPEN_PRS,
-                json!({"owner": owner, "name": name, "after": Value::Null, "withPrFiles": with_pr_files}),
-            )
-            .await?;
-        if let Some(e) = errors(&resp) {
-            bail!("wf.flow: reading {repo}'s pull requests failed: {e}");
-        }
-        let r = &resp["data"]["repository"];
-        if r.is_null() {
-            bail!("wf.flow: GitHub returned no repository {repo}");
-        }
-        let full = r["nameWithOwner"].as_str().unwrap_or(repo);
-        let default_branch = r["defaultBranchRef"]["name"].as_str().map(String::from);
-        let mut prs = Vec::new();
-        for p in r["pullRequests"]["nodes"].as_array().into_iter().flatten() {
-            if let Some(pr) = flow_git::parse_open_pr(full, p) {
-                prs.push(pr);
-            }
-        }
-        let pr_page = &r["pullRequests"]["pageInfo"];
-        if pr_page["hasNextPage"] == true
-            && let Some(c) = pr_page["endCursor"].as_str()
-        {
-            self.read_open_prs_tail(repo, full, c.to_string(), with_pr_files, &mut prs).await.map_err(|e| match e {
-                RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
-            })?;
-        }
-        if with_pr_files {
-            self.read_pr_files(full, &mut prs, false).await.map_err(|e| match e {
-                RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
-            })?;
-        }
-        Ok(RepoPrs { default_branch, prs })
+        crate::github::paged_repo(repo, async {
+            let mut vars = repo_vars(repo)?;
+            vars["withPrFiles"] = json!(with_pr_files);
+            let first = self.flow_repo_page(repo, "pull requests", FLOW_OPEN_PRS, vars).await?;
+            self.open_pr_pages(repo, &first, with_pr_files, false).await
+        })
+        .await
+        .map_err(|e| match e {
+            RepoReadError::Transport(err) | RepoReadError::Graphql(err) => err,
+        })
     }
 
     async fn read_repo(
@@ -3870,88 +3901,19 @@ impl Wf {
         with_prs: bool,
         with_pr_files: bool,
     ) -> std::result::Result<(String, Vec<Read>, RepoPrs), RepoReadError> {
-        crate::github::paged(self.repo_pages(repo, label, with_prs, with_pr_files)).await
-    }
-
-    async fn repo_pages(
-        &self,
-        repo: &str,
-        label: Option<&str>,
-        with_prs: bool,
-        with_pr_files: bool,
-    ) -> std::result::Result<(String, Vec<Read>, RepoPrs), RepoReadError> {
-        let (owner, name) =
-            repo.split_once('/').ok_or_else(|| RepoReadError::Graphql(anyhow!("flow: {repo:?} is not owner/name")))?;
-        let mut after: Option<String> = None;
-        let mut seen_cursors: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
-        let mut full = repo.to_string();
-        let mut default_branch: Option<String> = None;
-        let mut prs: Vec<OpenPr> = Vec::new();
-        let mut pr_next_cursor: Option<String> = None;
-        let query = if label.is_some() { FLOW_ISSUES } else { FLOW_OPEN_ISSUES };
-        loop {
-            let fetch_prs = with_prs && after.is_none();
-            let fetch_pr_files = fetch_prs && with_pr_files;
-            let vars = match label {
-                Some(label) => {
-                    json!({"owner": owner, "name": name, "label": label, "after": after, "withPrs": fetch_prs, "withPrFiles": fetch_pr_files})
-                }
-                None => {
-                    json!({"owner": owner, "name": name, "after": after, "withPrs": fetch_prs, "withPrFiles": fetch_pr_files})
-                }
-            };
-            let resp = self.github.graphql(query, vars).await.map_err(RepoReadError::Transport)?;
-            if let Some(e) = errors(&resp) {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s issues failed: {e}")));
-            }
-            let r = &resp["data"]["repository"];
-            if r.is_null() {
-                return Err(RepoReadError::Graphql(anyhow!("wf.flow: GitHub returned no repository {repo}")));
-            }
-            if let Some(n) = r["nameWithOwner"].as_str() {
-                full = n.to_string();
-            }
-            if default_branch.is_none() {
-                default_branch = r["defaultBranchRef"]["name"].as_str().map(String::from);
-            }
-            if fetch_prs {
-                for p in r["pullRequests"]["nodes"].as_array().into_iter().flatten() {
-                    if let Some(pr) = flow_git::parse_open_pr(&full, p) {
-                        prs.push(pr);
-                    }
-                }
-                let pr_page = &r["pullRequests"]["pageInfo"];
-                if pr_page["hasNextPage"] == true
-                    && let Some(c) = pr_page["endCursor"].as_str()
-                {
-                    pr_next_cursor = Some(c.to_string());
-                }
-            }
-            for n in r["issues"]["nodes"].as_array().into_iter().flatten() {
-                out.push(parse_node(&full, n).map_err(RepoReadError::Graphql)?);
-            }
-            let page = &r["issues"]["pageInfo"];
-            match page["endCursor"].as_str() {
-                Some(c) if page["hasNextPage"] == true => {
-                    if !seen_cursors.insert(c.to_string()) {
-                        return Err(RepoReadError::Graphql(anyhow!(
-                            "wf.flow: GitHub repeated page cursor {c:?} while reading {repo}"
-                        )));
-                    }
-                    after = Some(c.to_string());
-                }
-                _ => {
-                    if let Some(pr_cursor) = pr_next_cursor {
-                        self.read_open_prs_tail(repo, &full, pr_cursor, with_pr_files, &mut prs).await?;
-                    }
-                    if with_pr_files {
-                        self.read_pr_files(&full, &mut prs, true).await?;
-                    }
-                    return Ok((full, out, RepoPrs { default_branch, prs }));
-                }
-            }
-        }
+        crate::github::paged_repo(repo, async {
+            let mut vars = repo_vars(repo)?;
+            vars["withPrs"] = json!(with_prs);
+            vars["withPrFiles"] = json!(with_prs && with_pr_files);
+            let filter = IssueFilter::Open(label);
+            filter.add_label(&mut vars);
+            let query = if label.is_some() { FLOW_ISSUES } else { FLOW_OPEN_ISSUES };
+            let first = self.flow_repo_page(repo, "issues", query, vars).await?;
+            let out = self.issue_pages(repo, &first, filter).await?;
+            let prs = self.open_pr_pages(repo, &first, with_prs && with_pr_files, true).await?;
+            Ok((first["nameWithOwner"].as_str().unwrap_or(repo).to_string(), out, prs))
+        })
+        .await
     }
 
     /// The repositories the board watches: flow's `repos`, else those of T3's projects, with

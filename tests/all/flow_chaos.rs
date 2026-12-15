@@ -5,7 +5,7 @@ use crate::common::*;
 use inspan::board::{BOARD, Card, CardRef, LaunchArgs};
 use inspan::clock::{Clock, iso};
 use inspan::config::{Config, Launch};
-use inspan::fake::{check_run, github_issue, github_pr, pending_check, project, thread};
+use inspan::fake::{Failure, Gate, Rule, check_run, github_issue, github_pr, pending_check, project, thread};
 use serde_json::{Value, json};
 
 const REPO: &str = "acme/widgets";
@@ -652,6 +652,38 @@ async fn run_deterministic_isolation_phase(counters: &mut ScenarioCounters) {
     );
     counters.auto_launches_ok += 1;
     assert_flow_view_consistent(&h, "det:end").await;
+}
+
+#[tokio::test]
+async fn continuation_faults_follow_the_node_when_the_slug_changes() {
+    for op in ["flowIssues", "flowOpenPrs", "flowPrFiles"] {
+        let (h, _) = setup_flow_chaos(2, false);
+        let replacement = "other/widgets";
+        h.github.set_pr(replacement, 8, github_pr(HEADS[0], "CLEAN", false));
+        h.github.update_pr(REPO, 8, json!({"files": {"nodes": [{"path":"a.rs"}, {"path":"b.rs"}]}}));
+        h.github.set_issue_page(3);
+        h.github.set_pr_page(1);
+        h.github.set_pr_file_page(1);
+        let gate = Gate::new();
+        h.github.fault(Rule::on("flowIssues").target(REPO).call(1).gate_after_effect(&gate));
+        let fault = |repo: &str| match op {
+            "flowPrFiles" => Rule::on(op).pr(repo, 8),
+            _ => Rule::on(op).target(repo),
+        };
+        let (read, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(h.app.wf.flow(true), async {
+                gate.arrived().await;
+                h.github.alias_repo(REPO, replacement);
+                h.github.fault(fault(replacement).fail(Failure::refused("replacement repository")));
+                h.github.fault(fault(REPO).fail(Failure::refused("original repository")));
+                gate.release();
+            })
+        })
+        .await
+        .unwrap();
+        let error = read.unwrap_err();
+        assert!(error.to_string().contains("original repository"), "{op}: {error}");
+    }
 }
 
 fn flow_chaos_seeds(default: usize) -> usize {

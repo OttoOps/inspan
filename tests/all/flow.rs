@@ -190,6 +190,91 @@ async fn the_queue_reads_every_page_of_a_repo() {
 }
 
 #[tokio::test]
+async fn reclaiming_a_slug_during_open_issue_pagination_keeps_the_original_issues() {
+    for all_open in [false, true] {
+        let h = flowing(2);
+        let moved = "other/widgets";
+        issue(&h, moved, 1, &[FLOW], 1);
+        issue(&h, moved, 2, &[FLOW], 2);
+        issue(&h, REPO, 3, &[FLOW], 1);
+        issue(&h, REPO, 4, &[FLOW], 2);
+        h.github.alias_repo(REPO, moved);
+        h.github.set_issue_page(1);
+        let gate = Gate::new();
+        h.github.fault(Rule::on("flowIssues").target(REPO).call(1).gate_after_effect(&gate));
+        let (view, ()) = within("open issue pagination", async {
+            tokio::join!(h.app.wf.flow(all_open), async {
+                gate.arrived().await;
+                h.github.unalias_repo(REPO);
+                gate.release();
+            })
+        })
+        .await;
+        let view = view.unwrap();
+        assert_eq!(labels(&view["queue"]), ["widgets#1", "widgets#2"], "{view}");
+        assert!(view["queue"].as_array().unwrap().iter().all(|i| i["repo"] == moved));
+    }
+}
+
+#[tokio::test]
+async fn reclaiming_a_slug_during_closed_issue_pagination_keeps_the_symbolic_blocker() {
+    let h = flowing(2);
+    for n in 1..=3 {
+        issue(&h, REPO, n, &[FLOW], n as u32);
+    }
+    h.github.close_issue(REPO, 1);
+    h.github.close_issue(REPO, 2);
+    h.github.set_body(REPO, 3, "Depends on \"Issue 1\"\n");
+    h.github.set_issue_page(1);
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowIssues").target(REPO).call(2).gate_after_effect(&gate));
+    let (view, ()) = within("closed issue pagination", async {
+        tokio::join!(graph(&h), async {
+            gate.arrived().await;
+            h.github.alias_repo(REPO, TOOLS);
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(labels(&view["queue"]), ["widgets#3"], "{view}");
+    assert_eq!(labels(&view["queue"][0]["unblockedBy"]), ["widgets#1"], "{view}");
+}
+
+#[tokio::test]
+async fn reclaiming_a_slug_during_pr_or_file_pagination_keeps_the_original_conflict() {
+    for (op, target) in [("flowOpenPrs", REPO), ("flowPrFiles", "acme/widgets#102")] {
+        let h = flowing(2);
+        issue(&h, REPO, 1, &[FLOW], 1);
+        issue(&h, REPO, 2, &[FLOW], 2);
+        h.github.set_body(REPO, 1, "## Flow\n- Touches: `src/ours.rs`, `src/theirs.rs`\n");
+        for (repo, path) in [(REPO, "src/ours.rs"), ("other/widgets", "src/theirs.rs")] {
+            h.github.set_pr(repo, 101, open_pr(101, "main", "chore/other", "", &[], &[]));
+            h.github.set_pr(repo, 102, open_pr(102, "main", "feat/2-test", "Refs #2", &[], &["src/a.rs", path]));
+        }
+        h.github.set_pr_page(1);
+        h.github.set_pr_file_page(1);
+        let gate = Gate::new();
+        h.github.fault(Rule::on(op).target(target).gate(&gate));
+        let (view, ()) = within(op, async {
+            tokio::join!(graph(&h), async {
+                gate.arrived().await;
+                h.github.alias_repo(REPO, "other/widgets");
+                gate.release();
+            })
+        })
+        .await;
+        let conflicts: Vec<_> = view["graph"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["kind"] == "fileConflict")
+            .map(|e| &e["files"])
+            .collect();
+        assert_eq!(conflicts, [&json!(["src/ours.rs"])], "{op}: {view}");
+    }
+}
+
+#[tokio::test]
 async fn every_page_of_a_repo_runs_as_the_identity_of_its_first_page() {
     let h = flowing(2);
     for n in 1..=5 {
@@ -203,7 +288,7 @@ async fn every_page_of_a_repo_runs_as_the_identity_of_its_first_page() {
     assert_eq!(labels(&f["queue"]), ["widgets#1", "widgets#2", "widgets#3", "widgets#4", "widgets#5"]);
     let ran = |repo: &str| -> Vec<Value> {
         let reads = h.github.calls().into_iter().filter(|c| c["operation"] == "flowIssues");
-        reads.filter(|c| c["variables"]["name"] == repo).map(|c| c["as"].clone()).collect()
+        reads.filter(|c| c["scope"]["names"] == json!([repo])).map(|c| c["as"].clone()).collect()
     };
     let widgets = ran("widgets");
     assert_eq!(widgets.len(), 3, "{widgets:?}");
@@ -228,18 +313,11 @@ async fn a_transferred_repositorys_pr_file_pages_run_as_the_identity_of_its_firs
     graph(&h).await;
 
     let calls = h.github.calls();
-    let tails: Vec<usize> = (0..calls.len()).filter(|i| calls[*i]["operation"] == "flowPrFiles").collect();
-    assert!(!tails.is_empty(), "{:?}", h.github.operations());
-    for t in tails {
-        let first = calls[..t].iter().rev().find(|c| c["variables"]["withPrFiles"] == true).unwrap();
-        assert_eq!(
-            calls[t]["as"],
-            first["as"],
-            "{:?}",
-            calls.iter().map(|c| (&c["operation"], &c["as"])).collect::<Vec<_>>()
-        );
-        assert_eq!(calls[t]["variables"]["owner"], "other", "the tail reads the repository GitHub answered with");
-    }
+    let first = calls.iter().find(|c| c["operation"] == "flowIssues" && c["variables"]["name"] == "widgets").unwrap();
+    let tail = calls.iter().find(|c| c["operation"] == "flowPrFiles").unwrap();
+    assert_eq!(tail["as"], first["as"]);
+    assert_eq!(tail["scope"], json!({"owner": "acme", "names": ["widgets"]}));
+    assert_eq!(tail["variables"], json!({"id": h.github.pr(moved, 300)["id"], "after": "2"}));
 }
 
 fn node<'a>(f: &'a Value, id: &str) -> &'a Value {
@@ -1474,7 +1552,10 @@ async fn graph_paginates_past_ten_pages_while_queue_reads_keep_label_filter() {
     let f = flow(&h).await;
     let queue_reads: Vec<Value> = h.github.calls()[before_queue..]
         .iter()
-        .filter(|c| c["operation"] == "flowIssues" && c["variables"]["name"] == "widgets")
+        .filter(|c| {
+            c["operation"] == "flowIssues"
+                && (c["variables"]["name"] == "widgets" || c["variables"]["repoId"] == "R_acme/widgets")
+        })
         .cloned()
         .collect();
     assert_eq!(labels(&f["queue"]), ["widgets#12"]);
@@ -1485,7 +1566,10 @@ async fn graph_paginates_past_ten_pages_while_queue_reads_keep_label_filter() {
     let g = graph(&h).await;
     let graph_reads: Vec<Value> = h.github.calls()[before_graph..]
         .iter()
-        .filter(|c| c["operation"] == "flowIssues" && c["variables"]["name"] == "widgets")
+        .filter(|c| {
+            c["operation"] == "flowIssues"
+                && (c["variables"]["name"] == "widgets" || c["variables"]["repoId"] == "R_acme/widgets")
+        })
         .cloned()
         .collect();
     assert_eq!(graph_reads.len(), 12, "graph read paginates through all 12 pages: {graph_reads:?}");
