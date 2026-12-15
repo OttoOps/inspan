@@ -184,15 +184,14 @@ pub async fn handle(app: &Arc<App>, msg: Value, caller: Option<&str>) -> Option<
 }
 
 pub async fn handle_with(app: &Arc<App>, msg: Value, caller: Option<&str>, reported: &Reported) -> Option<Value> {
-    handle_connection(app, msg, caller, reported, false).await
+    handle_connection(Some(app), msg, caller, reported).await
 }
 
 pub(crate) async fn handle_connection(
-    app: &Arc<App>,
+    app: Option<&Arc<App>>,
     msg: Value,
     caller: Option<&str>,
     reported: &Reported,
-    shell_only: bool,
 ) -> Option<Value> {
     const FALLBACK: &str = "T3 did not supply a thread id. Pipe the async function to inspan exec - or inspan search - in this thread's shell.";
     let Some(method) = msg.get("method").and_then(Value::as_str) else {
@@ -210,15 +209,16 @@ pub(crate) async fn handle_connection(
                     "protocolVersion": version,
                     "capabilities": {"tools": {"listChanged": false}},
                     "serverInfo": {"name": "inspan", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": if shell_only { FALLBACK.to_owned() } else { instructions(&app.upstreams.descriptions()) }
+                    "instructions": app.map_or_else(|| FALLBACK.to_owned(), |app| instructions(&app.upstreams.descriptions()))
                 }),
             )
         }
         "ping" => ok(id, json!({})),
-        "tools/list" if shell_only => ok(id, json!({"tools": []})),
-        "tools/call" if shell_only => err(id, -32601, FALLBACK),
-        "tools/list" => ok(id, json!({"tools": tools_with(&app.upstreams.descriptions())})),
+        "tools/list" => {
+            ok(id, json!({"tools": app.map_or_else(|| json!([]), |app| tools_with(&app.upstreams.descriptions()))}))
+        }
         "tools/call" => {
+            let Some(app) = app else { return Some(err(id, -32601, FALLBACK)) };
             let name = params["name"].as_str().unwrap_or("");
             let args = &params["arguments"];
             let Some(code) = args["code"].as_str().map(String::from) else {

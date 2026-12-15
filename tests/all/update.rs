@@ -342,7 +342,7 @@ async fn an_up_to_date_update_still_repairs_the_skills() {
 #[tokio::test(flavor = "multi_thread")]
 async fn update_migrates_codex_even_when_the_binary_is_current() {
     for managed in [false, true] {
-        let env = serve_release(&reports(NEW), None, false, ".local/bin").await;
+        let env = serve_release(&reports(NEW), None, false, "custom install").await;
         tokio::task::spawn_blocking(move || {
             let cfg = env.dir.path().join(".codex/config.toml");
             std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
@@ -355,7 +355,7 @@ async fn update_migrates_codex_even_when_the_binary_is_current() {
             assert!(out.status.success(), "{}", text(&out));
             let doc = std::fs::read_to_string(cfg).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
             let entry = &doc["mcp_servers"]["inspan"];
-            assert_eq!(entry["command"].as_str(), env.bin.to_str(), "{}", text(&out));
+            assert_eq!(entry["command"].as_str(), env.bin.canonicalize().unwrap().to_str(), "{}", text(&out));
             assert_eq!(entry["args"][0].as_str(), Some("stdio"));
             assert!(entry.get("url").is_none());
         })

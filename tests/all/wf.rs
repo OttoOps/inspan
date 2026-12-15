@@ -1485,3 +1485,14 @@ async fn a_thread_launched_with_a_legacy_link_block_still_joins_and_gets_wakes_a
         assert!(gate.starts_with("[inspan gate from=w1 msg="), "{heading}: {gate}");
     }
 }
+
+#[tokio::test]
+async fn two_wal_connections_deliver_a_queued_wake_once() {
+    let h = H::new();
+    let peer = h.peer();
+    h.fake.set_delay(std::time::Duration::from_millis(25));
+    h.app.store.outbox_push(WORKER, "wake", "m1", T0).unwrap();
+    tokio::try_join!(h.app.wf.tick(), peer.wf.tick()).unwrap();
+    assert_eq!(h.sent().len(), 1);
+    assert!(peer.store.outbox_all().unwrap().is_empty());
+}
