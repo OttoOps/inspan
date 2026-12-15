@@ -9,6 +9,7 @@ use crate::clock::{local_clock, parse_ts};
 use crate::codehost::{Change, ChangeRef, CodeHost, Forge, Landed, Landing, Read, State};
 use crate::config::{ForgeKind, Forges};
 use crate::merge::{Ready, checks, ready};
+use crate::merge_answer::Answered;
 use crate::reach::ReachPoint;
 use crate::sentinels::Sentinel;
 use crate::store::{MergeWait, PrSeen, WaitStatus, Wake};
@@ -214,6 +215,7 @@ struct Tracked {
     tickets: Vec<(String, String)>,
     cards: Vec<i64>,
     approval: Option<String>,
+    answer: Option<Answered>,
     unnamed: Vec<String>,
     loose: bool,
     owned: bool,
@@ -558,6 +560,7 @@ impl Wf {
         for rec in self.answered_all()? {
             let t = add(&mut map, &rec.repo, rec.pr);
             t.add(Some(&rec.ticket), rec.at.as_deref().unwrap_or(floor));
+            t.answer = Some(rec);
             t.owned = true;
         }
         for w in self.store.merge_waits()? {
@@ -684,13 +687,20 @@ impl Wf {
         let fetched = if asked { Some(self.host.requested_changes(&t.change()).await) } else { None };
         let (advance, merged, newly_merged) = {
             let _g = self.lock.lock().await;
-            if !self.tracked(floor)?.contains_key(&(t.repo.clone(), t.number)) {
+            let key = (t.repo.clone(), t.number);
+            if self.merging(&key) {
+                return Ok(());
+            }
+            let Some(current) = self.tracked(floor)?.remove(&key) else {
                 self.reach.hit(ReachPoint::ReconcileDroppedUntracked);
                 self.store.pr_seen_remove(&t.repo, t.number)?;
                 return Ok(());
+            };
+            if t.answer != current.answer {
+                return Ok(());
             }
             let cards: Vec<Card> = self.cards()?.into_iter().filter(|c| t.cards.contains(&c.seq)).collect();
-            let wait = self.wait(t)?;
+            let wait = self.answer_or_wait(t, &current, &o, pass)?;
             let sent = wait.as_ref().filter(|w| w.status == WaitStatus::Sent).map(|w| w.at.clone());
             let prev = self.store.pr_seen_get(&t.repo, t.number)?;
             let live_tickets = self.live_tickets(t, &cards, wait.as_ref(), prev.as_ref(), floor)?;
@@ -843,6 +853,31 @@ impl Wf {
         Ok(w.filter(|w| t.approval.as_ref() == Some(&w.approval)))
     }
 
+    fn answer_or_wait(&self, t: &Tracked, current: &Tracked, o: &Change, pass: &mut Pass) -> Result<Option<MergeWait>> {
+        let wait = self.wait(t)?;
+        let Some(rec) = t.answer.as_ref().filter(|r| o.state == State::Open && r.approval.is_none()) else {
+            return Ok(wait);
+        };
+        if let Some(w) = &wait {
+            if w.thread.as_ref() == Some(&rec.ticket) && w.head == rec.head {
+                self.bind_answer(rec, &w.approval)?;
+            }
+            return Ok(wait);
+        }
+        if current.approval.is_some() || !current.cards.is_empty() {
+            return Ok(None);
+        }
+        if rec.head != o.head {
+            let approval = self.new_id();
+            self.moved(t, o, Some(&rec.ticket), &rec.head, &[], Some(&approval), pass)?;
+            self.bind_answer(rec, &approval)?;
+            return Ok(None);
+        }
+        let wait = self.resume_answer(rec, o)?;
+        self.bind_answer(rec, &wait.approval)?;
+        Ok(Some(wait))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finished(
         &self,
@@ -853,7 +888,7 @@ impl Wf {
         live_tickets: &[(String, String)],
         since: &str,
         pass: &mut Pass,
-    ) -> Result<Option<crate::merge_answer::Answered>> {
+    ) -> Result<Option<Answered>> {
         let merged = o.state == State::Merged;
         let end = o.ended.clone().unwrap_or_else(|| self.now());
         let when = local_clock(&end);
@@ -865,14 +900,8 @@ impl Wf {
         };
         let stale: Vec<&Card> =
             cards.iter().filter(|c| parse_ts(&c.at).zip(parse_ts(&end)).is_none_or(|(a, e)| a <= e)).collect();
-        let code = match merged {
-            true if later(&end, since) => self.code_merged(&t.repo, t.number, &o.head, cards)?,
-            true => None,
-            false => {
-                self.answered_drop(&t.repo, t.number)?;
-                None
-            }
-        };
+        let code =
+            if merged && later(&end, since) { self.code_merged(&t.repo, t.number, &o.head, cards)? } else { None };
         let event = match (merged, o.commit()) {
             (true, "") => format!("merged:{end}"),
             (true, commit) => format!("merged:{commit}"),
@@ -911,8 +940,15 @@ impl Wf {
             && (wait.is_some() || !stale.is_empty())
             && self.store.pr_event_mark(&t.repo, t.number, &event, BOARD, &self.now())?;
         let seqs: Vec<i64> = stale.iter().map(|c| c.seq).collect();
-        let gated: Vec<&str> = stale.iter().filter(|c| c.kind == "gate").filter_map(|c| c.ticket.as_deref()).collect();
+        let mut gated: Vec<&str> =
+            stale.iter().filter(|c| c.kind == "gate").filter_map(|c| c.ticket.as_deref()).collect();
+        if let Some(rec) = &t.answer {
+            gated.push(&rec.ticket);
+        }
         let resolved = self.resolve_releasing(&seqs, &gated, &note)?;
+        if !merged {
+            self.answered_drop(&t.repo, t.number)?;
+        }
         if let Some(w) = wait {
             self.retire_merge_wait(w)?;
         }
@@ -1330,7 +1366,9 @@ head has passed or ended cancelled, skipped or neutral. A push drops the approva
                 format!("{} merged at its approved head {} once it was {}", t.label(), short(&w.head), o.merge_state)
             }
         };
-        self.feed_note(t, w.thread.as_deref(), &text)?;
+        if t.approval.is_some() {
+            self.feed_note(t, w.thread.as_deref(), &text)?;
+        }
         pass.actions.push(text);
         Ok(())
     }

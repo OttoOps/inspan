@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::codehost::RequestedChanges;
 use crate::config::LinkParams;
+use crate::merge_answer::Answered;
 use crate::tokens::RunTokens;
 
 const SCHEMA: &str = r#"
@@ -1827,16 +1828,47 @@ impl Store {
         raws.iter().map(|s| Ok(serde_json::from_str(s)?)).collect()
     }
 
+    fn put_merge_wait(c: &Connection, w: &MergeWait, data: &str) -> rusqlite::Result<usize> {
+        c.execute(
+            "INSERT INTO merge_waits (repo, pr, data) VALUES (?1, ?2, ?3)
+             ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data",
+            params![w.repo, w.pr as i64, data],
+        )
+    }
+
     pub fn merge_wait_put(&self, w: &MergeWait) -> Result<()> {
         let data = serde_json::to_string(w)?;
-        self.with(|c| {
-            c.execute(
-                "INSERT INTO merge_waits (repo, pr, data) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (repo, pr) DO UPDATE SET data = excluded.data",
-                params![w.repo, w.pr as i64, data],
-            )
-        })?;
+        self.with(|c| Self::put_merge_wait(c, w, &data))?;
         Ok(())
+    }
+
+    pub(crate) fn resolve_merge_answer(
+        &self,
+        seq: i64,
+        note: &str,
+        at: &str,
+        rec: &Answered,
+        wait: Option<&MergeWait>,
+    ) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::resolve_seq(&tx, crate::board::BOARD, seq, Some(note), at)? == 0 {
+            bail!("merge card {} was already resolved", rec.card);
+        }
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![rec.key(), serde_json::to_string(rec)?],
+        )?;
+        if let Some(w) = wait {
+            Self::put_merge_wait(&tx, w, &serde_json::to_string(w)?)?;
+        }
+        tx.execute(
+            "UPDATE links SET data = json_remove(data, '$.gatePr')
+             WHERE child = ?1 AND closed = 0 AND json_extract(data, '$.gate') = 'merge'
+             AND json_extract(data, '$.gatePr[0]') = ?2 AND json_extract(data, '$.gatePr[1]') = ?3",
+            params![rec.ticket, rec.repo, rec.pr as i64],
+        )?;
+        self.commit(tx)
     }
 
     pub fn merge_wait_remove(&self, repo: &str, pr: u64) -> Result<bool> {
