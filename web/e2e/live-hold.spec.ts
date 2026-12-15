@@ -269,22 +269,34 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(merged).toBeFocused();
   });
 
-  test("the PR filters return to the title bar when a gate clears outside a hold", async ({ page }) => {
-    await page.setViewportSize({ width: 975, height: 900 });
-    const gate = { ...gateCards(1)[0], ticket: "th-10", text: "Merge https://github.com/acme/widgets/pull/90 at d4db97c?" };
-    const first = { ...boardState([gate]), tree: [withPr(10), withPr(11)] };
-    const emit = await liveStream(page, first);
-    await serveBoard(page, first);
-    await page.goto("./");
-    const box = pane(page, "prs");
-    await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
-    await expect(box.locator(".pr-pane .pr-seg")).toBeVisible();
-    await emit({ ...boardState(), rev: 2, tree: first.tree });
-    await expect(box.locator(".pane-slot .pr-seg")).toBeVisible();
-    await box.locator(".pr-row").first().hover();
-    await emit({ ...boardState(), rev: 3, tree: [...first.tree, withPr(12)] });
-    await expect(box.locator(".pane-slot .pr-new")).toHaveText("1 new");
-  });
+  for (const state of ["the pane idle", "the title hovered", "Maximize focused"]) {
+    test(`the PR filters return to the title bar after a gate clears with ${state}`, async ({ page }) => {
+      await page.setViewportSize({ width: 975, height: 900 });
+      const gate = { ...gateCards(1)[0], ticket: "th-10", text: "Merge https://github.com/acme/widgets/pull/90 at d4db97c?" };
+      const first = { ...boardState([gate]), tree: [withPr(10), withPr(11)] };
+      const emit = await liveStream(page, first);
+      await serveBoard(page, first);
+      await page.goto("./");
+      const box = pane(page, "prs");
+      await expect(box.locator(".pane-signal")).toContainText("1 merge gate");
+      await expect(box.locator(".pr-pane .pr-seg")).toBeVisible();
+      const max = box.getByRole("button", { name: "Maximize PRs in progress" });
+      if (state === "the title hovered") await box.locator(".pane-title-text").hover();
+      if (state === "Maximize focused") await max.focus();
+      await emit({ ...boardState(), rev: 2, tree: first.tree });
+      await expect(box.locator(".pane-signal.is-gate")).toHaveCount(0);
+      if (state !== "the pane idle") {
+        await frames(page);
+        await expect(box.locator(".pr-pane .pr-seg")).toBeVisible();
+        if (state === "Maximize focused") await max.blur();
+        else await page.mouse.move(0, 0);
+      }
+      await expect(box.locator(".pane-slot .pr-seg")).toBeVisible();
+      await box.locator(".pr-row").first().hover();
+      await emit({ ...boardState(), rev: 3, tree: [...first.tree, withPr(12)] });
+      await expect(box.locator(".pane-slot .pr-new")).toHaveText("1 new");
+    });
+  }
 
   test("Show N new keeps focus as the pending count grows and shrinks", async ({ page }) => {
     await page.setViewportSize({ width: 961, height: 480 });
