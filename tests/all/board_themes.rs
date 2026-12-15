@@ -1748,3 +1748,128 @@ async fn board_redaction_preserves_wire_schema_and_parses_structured_replies_fir
     assert_eq!(res["options"][0]["project"], "p1");
     assert_eq!(res["options"][0]["issue"], "acme/cards#12");
 }
+
+#[tokio::test]
+async fn board_redaction_covers_round2_edge_cases() {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
+
+    let dir = tempfile::tempdir().unwrap();
+    let multi_ws_path = dir.path().join("ws.token");
+    let present_path = dir.path().join("present.token");
+    let missing_path = dir.path().join("missing.token");
+    let hex_path = dir.path().join("hex.token");
+    let prefix_path = dir.path().join("prefix.token");
+    std::fs::write(&multi_ws_path, "secret  with\nbreaks-123\n").unwrap();
+    std::fs::write(&present_path, "paired-cred-55555\n").unwrap();
+    std::fs::write(&hex_path, "0e14\n").unwrap();
+    std::fs::write(&prefix_path, "pending\n").unwrap();
+
+    // S2: one header mixes a readable file and a missing file; the readable one must still preload.
+    let config = Config::from_value(json!({
+        "upstreams": [{
+            "name": "docs",
+            "transport": "http",
+            "http": {
+                "url": "http://127.0.0.1:9/mcp",
+                "headers": {
+                    "X-Pair": format!("${{file:{}}}:${{file:{}}}", present_path.display(), missing_path.display()),
+                    "X-Ws": format!("${{file:{}}}", multi_ws_path.display()),
+                    "X-Hex": format!("${{file:{}}}", hex_path.display()),
+                    "X-Err": format!("${{file:{}}}", prefix_path.display()),
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    let s = start(H::with_upstreams(config, manager)).await;
+    let csrf = s.csrf();
+
+    // S4: theme hex colors stay valid CSS while theme name metadata is redacted.
+    let mut themed = harbor_night();
+    themed["name"] = json!("Harbor paired-cred-55555");
+    let (code, saved) = theme(&s, Method::PUT, "harbor-sec", Some(themed), Some(&csrf)).await;
+    assert_eq!(code, 201, "{saved}");
+    let listed = s.get("/api/board/themes").await;
+    let row = listed["themes"].as_array().unwrap().iter().find(|t| t["id"] == "harbor-sec").unwrap();
+    assert_eq!(row["name"], "Harbor [redacted]");
+    assert_eq!(row["file"]["canvas"], "#0e141b", "theme hex color must stay valid CSS: {row}");
+
+    // S1 + S2: multi-line / double-space credential in feed & tree.last is redacted before flattening.
+    crate::board::join_board(&s.h, TICKET, "ticket paired-cred-55555").await;
+    s.h.wf(TICKET, "send", json!({"kind": "note", "body": "Saw secret  with\nbreaks-123 and paired-cred-55555"})).await;
+
+    // S6 + S7: relayed worker card with credential in gate name, answer.by, and option text.
+    let opened = s.h.wf(TICKET, "openChild", json!({"role": "worker", "label": "worker#1"})).await;
+    assert!(opened.get("brief").is_some(), "{opened}");
+    s.h.wf(WORKER, "join", json!({"parent": TICKET, "label": "worker#1", "role": "worker"})).await;
+    s.h.wf(
+        WORKER,
+        "send",
+        json!({
+            "kind": "gate",
+            "gate": "gate-paired-cred-55555",
+            "options": ["use paired-cred-55555"],
+            "body": "**ACTION NEEDED:** reply \"use paired-cred-55555\""
+        }),
+    )
+    .await;
+    let st = s.get("/api/state").await;
+    let card_id = st["cards"][0]["id"].as_str().unwrap().to_string();
+    let card_token = st["cards"][0]["token"].as_str().unwrap().to_string();
+    assert_eq!(st["cards"][0]["worker"]["gate"], "gate-[redacted]");
+    assert_eq!(st["cards"][0]["options"], json!(["use [redacted]"]));
+    assert!(!st.to_string().contains("paired-cred-55555"), "{st}");
+    assert!(!st.to_string().contains("breaks-123"), "{st}");
+
+    // Question + cardReply from ticket populates asked[].answer.by from ticket's label (S6).
+    let (code, disc) = call(
+        &s,
+        Method::POST,
+        &format!("/api/cards/{card_id}/discuss"),
+        Some(json!({"text": "Why?", "token": card_token})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 200, "{disc}");
+    let ask_q = s.get("/api/state").await["cards"][0]["asked"][0]["id"].as_str().unwrap().to_string();
+    s.h.wf(TICKET, "cardReply", json!({"card": card_id, "ask": ask_q, "body": "Because."})).await;
+    let st_asked = s.get("/api/state").await;
+    assert_eq!(st_asked["cards"][0]["asked"][0]["answer"]["by"], "ticket [redacted]");
+    assert!(!st_asked.to_string().contains("paired-cred-55555"), "{st_asked}");
+
+    // Clicking the redacted option button routes straight to the worker, not the parent ticket (S7).
+    let fresh_token = st_asked["cards"][0]["token"].as_str().unwrap().to_string();
+    let (code, ans) = call(
+        &s,
+        Method::POST,
+        &format!("/api/cards/{card_id}/answer"),
+        Some(json!({"text": "use [redacted]", "token": fresh_token})),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(code, 200, "{ans}");
+    assert_eq!(s.h.fake.sent().last().unwrap()["threadId"], WORKER, "redacted option must route to worker");
+
+    // S3: legacy pre-clipped 1503-char ask answer ending with a secret prefix before "...".
+    let legacy = format!("{}paired-cred...", "z".repeat(1489));
+    let seq = s
+        .h
+        .app
+        .store
+        .ask_insert("mcp:legacy-ask", &json!({"question": "Old?", "status": "answered", "answer": legacy, "at": T0}))
+        .unwrap();
+    let st_legacy = s.get("/api/state").await;
+    let old_row = ask_by_id(&st_legacy["asks"], &format!("q{seq}"));
+    assert!(!old_row["answer"].as_str().unwrap().contains("paired-cred"), "{old_row}");
+    assert!(old_row["answer"].as_str().unwrap().ends_with("[redacted]..."), "{old_row}");
+
+    // S9: 404 classification uses raw error text before redacting "pending".
+    let (code, err) =
+        call(&s, Method::POST, "/api/pending/ghost/drop", Some(json!({"launchId": "nope"})), Some(&csrf)).await;
+    assert_eq!(code, 404, "stale pending drop must stay 404 even when 'pending' is redacted: {err}");
+    assert!(err["error"].as_str().unwrap().contains("[redacted]"), "{err}");
+}

@@ -39,6 +39,29 @@ impl Redactor {
         }
         out
     }
+
+    /// For legacy values already clipped with `...`, redact any trailing prefix
+    /// of a configured secret (at least `MIN_SECRET_LEN` bytes) immediately before `...`.
+    pub fn apply_clipped_tail(&self, text: String) -> String {
+        let Some(head) = text.strip_suffix("...") else {
+            return text;
+        };
+        for s in &self.secrets {
+            let raw = s.expose();
+            if raw.len() < super::MIN_SECRET_LEN {
+                continue;
+            }
+            for (idx, _) in raw.char_indices().rev() {
+                if idx < super::MIN_SECRET_LEN {
+                    break;
+                }
+                if let Some(before) = head.strip_suffix(&raw[..idx]) {
+                    return format!("{before}{}...", super::REDACTED);
+                }
+            }
+        }
+        text
+    }
 }
 
 pub struct UpstreamManager {
@@ -269,6 +292,7 @@ impl Inner {
         let deadline = Instant::now() + budget;
         let timed_out =
             || UpstreamError::Unavailable(format!("{}: connect timed out after {} s", config.name, budget.as_secs()));
+        self.remember_secrets(idx, &configured_secrets(config));
         let spec = resolve(config)?;
         self.remember_secrets(idx, &spec.secrets);
         let conn =

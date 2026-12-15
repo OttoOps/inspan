@@ -554,7 +554,13 @@ impl Wf {
     }
 
     pub fn board_themes(&self) -> anyhow::Result<BoardThemes> {
-        Ok(library(&self.store.board_themes_all()?))
+        let mut out = library(&self.store.board_themes_all()?);
+        let redact = self.redactor();
+        for t in &mut out.themes {
+            t.name = redact(std::mem::take(&mut t.name));
+            t.file = crate::board_theme_sessions::redact_theme_file(t.file.clone(), &redact);
+        }
+        Ok(out)
     }
 
     pub fn put_board_theme(

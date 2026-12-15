@@ -295,32 +295,62 @@ pub fn resolve_value(raw: &str) -> Result<Secret, UpstreamError> {
 }
 
 /// Best-effort resolution of configured credential values for redaction before any transport connects.
+/// Resolves each `${env:...}` and `${file:...}` reference independently so one missing reference does
+/// not hide another readable credential in the same value.
 pub fn configured_secrets(cfg: &UpstreamConfig) -> Vec<Secret> {
     let mut secrets = Vec::new();
+    let collect_value = |raw: &str, secrets: &mut Vec<Secret>, include_composite: bool| -> Option<String> {
+        let refs = parse_references(raw).ok()?;
+        let mut composite = String::new();
+        let mut all_resolved = true;
+        let mut had_ref = false;
+        for r in refs {
+            match r {
+                Reference::Literal(s) => composite.push_str(&s),
+                Reference::Env(name) => {
+                    had_ref = true;
+                    match std::env::var(&name) {
+                        Ok(v) if !v.is_empty() => {
+                            composite.push_str(&v);
+                            push_secret(secrets, v);
+                        }
+                        _ => all_resolved = false,
+                    }
+                }
+                Reference::File(path) => {
+                    had_ref = true;
+                    let shown = path.display().to_string();
+                    let full = expand_tilde(&shown);
+                    match std::fs::read_to_string(&full) {
+                        Ok(text) => {
+                            let v = text.trim_end_matches(['\r', '\n']).to_string();
+                            composite.push_str(&v);
+                            push_secret(secrets, v);
+                        }
+                        Err(_) => all_resolved = false,
+                    }
+                }
+            }
+        }
+        if all_resolved && had_ref && include_composite {
+            push_secret(secrets, composite.clone());
+        }
+        all_resolved.then_some(composite)
+    };
     let mut collect_map = |map: &BTreeMap<String, String>| {
         for v in map.values() {
-            if let Ok(r) = resolve_parts(v)
-                && !r.parts.is_empty()
-            {
-                for p in r.parts {
-                    push_secret(&mut secrets, p);
-                }
-                push_secret(&mut secrets, r.value);
-            }
+            let _ = collect_value(v, &mut secrets, true);
         }
     };
     match (cfg.transport, &cfg.stdio, &cfg.http) {
         (Transport::Stdio, Some(s), _) => collect_map(&s.env),
         (Transport::Http, _, Some(h)) => {
             collect_map(&h.headers);
-            if let Ok(url) = resolve_parts(&h.url) {
-                for p in url.parts {
-                    push_secret(&mut secrets, p);
-                }
-                if let Ok(parsed) = reqwest::Url::parse(&url.value) {
-                    for s in url_credentials(&parsed) {
-                        push_secret(&mut secrets, s);
-                    }
+            if let Some(url) = collect_value(&h.url, &mut secrets, false)
+                && let Ok(parsed) = reqwest::Url::parse(&url)
+            {
+                for s in url_credentials(&parsed) {
+                    push_secret(&mut secrets, s);
                 }
             }
         }

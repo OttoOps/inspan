@@ -373,10 +373,10 @@ fn line_outcome(
                 Some(LaunchOption { title: titles[&project].clone(), project, issue: issue.to_string() })
             })
             .collect();
-        return Err(clarify(&truncate_chars(&redact(question.to_string()), MAX_QUESTION_CHARS), &options));
+        return Err(clarify(&redact(question.to_string()), &options));
     }
     match entry["error"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
-        Some(e) => Err(failed(&truncate_chars(&redact(e.to_string()), MAX_ERROR_CHARS))),
+        Some(e) => Err(failed(&redact(e.to_string()))),
         None => Err(failed("the board model could not resolve this line")),
     }
 }
@@ -450,9 +450,28 @@ fn finish_line(line: &mut Value) -> bool {
     true
 }
 
-fn line_view(handle: &str, slot: usize, line: &Value) -> Value {
+fn line_view(
+    handle: &str,
+    slot: usize,
+    line: &Value,
+    redact: &dyn Fn(String) -> String,
+    redact_clipped: &dyn Fn(String) -> String,
+) -> Value {
+    let clip = |s: &str, max: usize| {
+        if s.ends_with("...") && s.chars().count() == max + 3 {
+            redact_clipped(s.to_string())
+        } else {
+            truncate_chars(&redact(s.to_string()), max)
+        }
+    };
     if line["state"] == "done" {
         let mut r = line["result"].clone();
+        if let Some(q) = r["question"].as_str().map(str::to_string) {
+            r["question"] = json!(clip(&q, MAX_QUESTION_CHARS));
+        }
+        if let Some(e) = r["error"].as_str().map(str::to_string) {
+            r["error"] = json!(clip(&e, MAX_ERROR_CHARS));
+        }
         r["issue"] = line["line"].clone();
         return r;
     }
@@ -460,8 +479,19 @@ fn line_view(handle: &str, slot: usize, line: &Value) -> Value {
            "resolve": handle, "slot": slot})
 }
 
-fn views(handle: &str, data: &Value) -> Vec<Value> {
-    data["lines"].as_array().into_iter().flatten().enumerate().map(|(slot, l)| line_view(handle, slot, l)).collect()
+fn views(
+    handle: &str,
+    data: &Value,
+    redact: &dyn Fn(String) -> String,
+    redact_clipped: &dyn Fn(String) -> String,
+) -> Vec<Value> {
+    data["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(slot, l)| line_view(handle, slot, l, redact, redact_clipped))
+        .collect()
 }
 
 fn same_lines(data: &Value, lines: &[(String, Option<String>)]) -> bool {
@@ -529,7 +559,7 @@ impl Wf {
         }
         let Some((now, data)) = self.launch_resolve_of(handle)? else { return Ok(None) };
         let seq = now.strip_prefix('l').and_then(|n| n.parse().ok()).filter(|_| resent);
-        Ok(Some((seq, views(&now, &data))))
+        Ok(Some((seq, views(&now, &data, &self.redactor(), &self.clipped_tail_redactor()))))
     }
 
     pub async fn start_launch_resolve(
@@ -592,7 +622,7 @@ impl Wf {
             Ok(launched) => launched,
             Err(_) => {
                 *one.held = Some(request_id.clone());
-                return Ok((None, views(&request_id, &scratch.data)));
+                return Ok((None, views(&request_id, &scratch.data, &self.redactor(), &self.clipped_tail_redactor())));
             }
         };
         *one.held = Some(request_id);
@@ -600,7 +630,7 @@ impl Wf {
             self.note_pool_launch(&mut json!({}), p, "Launch resolver", &thread);
         }
         self.changed();
-        Ok((Some(seq), views(&format!("l{seq}"), &data)))
+        Ok((Some(seq), views(&format!("l{seq}"), &data, &self.redactor(), &self.clipped_tail_redactor())))
     }
 
     pub(crate) async fn brief_launch_resolve(
@@ -637,7 +667,9 @@ impl Wf {
 
     pub fn launch_resolve_view(&self, id: &str) -> Result<Value> {
         let (handle, data) = self.launch_resolve_of(id)?.ok_or_else(|| anyhow!("no launch {id:?}"))?;
-        let results = views(&handle, &data);
+        let redact = self.redactor();
+        let clipped = self.clipped_tail_redactor();
+        let results = views(&handle, &data, &redact, &clipped);
         let done = results.iter().all(|r| r["pending"] != true);
         let mut out = json!({"id": id, "done": done, "results": results});
         if let Some(why) = data.get("stopError") {

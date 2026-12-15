@@ -330,7 +330,7 @@ pub fn parse_triage_proposal(
     snapshot: &[TriageSnapshotNode],
     default_repo: Option<&str>,
 ) -> Result<(Option<String>, Vec<TriageChange>)> {
-    parse_triage_proposal_with(raw, snapshot, default_repo, &|s| s)
+    parse_triage_proposal_with(raw, snapshot, default_repo, &|s| s, true)
 }
 
 fn parse_triage_proposal_with(
@@ -338,14 +338,14 @@ fn parse_triage_proposal_with(
     snapshot: &[TriageSnapshotNode],
     default_repo: Option<&str>,
     redact: &dyn Fn(String) -> String,
+    clip: bool,
 ) -> Result<(Option<String>, Vec<TriageChange>)> {
     let obj =
         extract_json_object(raw).ok_or_else(|| anyhow!("triage reply did not contain a valid JSON proposal object"))?;
-    let summary = obj["summary"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| truncate_chars(&redact(s.to_string()), MAX_SUMMARY_CHARS));
+    let summary = obj["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| {
+        let clean = redact(s.to_string());
+        if clip { truncate_chars(&clean, MAX_SUMMARY_CHARS) } else { clean }
+    });
     let raw_changes = match obj.get("changes") {
         Some(Value::Array(arr)) => arr.as_slice(),
         None if summary.is_some() => &[],
@@ -399,7 +399,10 @@ fn parse_triage_proposal_with(
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| truncate_chars(&redact(s.to_string()), MAX_REASON_CHARS))
+            .map(|s| {
+                let clean = redact(s.to_string());
+                if clip { truncate_chars(&clean, MAX_REASON_CHARS) } else { clean }
+            })
             .unwrap_or_default();
 
         match kind {
@@ -555,7 +558,7 @@ fn parse_triage_proposal_with(
 pub(crate) fn finalize_triage_answer(data: &mut Value, raw_text: &str, now: &str, redact: &dyn Fn(String) -> String) {
     let snapshot: Vec<TriageSnapshotNode> = serde_json::from_value(data["snapshot"].clone()).unwrap_or_default();
     let default_repo = data["repos"].as_array().filter(|a| a.len() == 1).and_then(|a| a[0].as_str());
-    match parse_triage_proposal_with(raw_text, &snapshot, default_repo, redact) {
+    match parse_triage_proposal_with(raw_text, &snapshot, default_repo, redact, false) {
         Ok((summary, changes)) => {
             data["status"] = json!("ready");
             data["summary"] = json!(summary);
@@ -573,11 +576,40 @@ pub(crate) fn finalize_triage_answer(data: &mut Value, raw_text: &str, now: &str
 }
 
 pub fn triage_view(seq: i64, data: &Value) -> Value {
+    triage_view_with(seq, data, &|s| s, &|s| s)
+}
+
+fn triage_view_with(
+    seq: i64,
+    data: &Value,
+    redact: &dyn Fn(String) -> String,
+    redact_clipped: &dyn Fn(String) -> String,
+) -> Value {
+    let clip_field = |s: &str, max: usize| {
+        if s.ends_with("...") && s.chars().count() == max + 3 {
+            redact_clipped(s.to_string())
+        } else {
+            truncate_chars(&redact(s.to_string()), max)
+        }
+    };
     let mut v = data.clone();
     if let Some(obj) = v.as_object_mut() {
         obj.remove("snapshot");
     }
-    let changes: Vec<TriageChange> = serde_json::from_value(data["changes"].clone()).unwrap_or_default();
+    if let Some(summary) = v["summary"].as_str().map(str::to_string) {
+        v["summary"] = json!(clip_field(&summary, MAX_SUMMARY_CHARS));
+    }
+    if let Some(err) = v["error"].as_str().map(str::to_string) {
+        v["error"] = json!(redact(err));
+    }
+    let mut changes: Vec<TriageChange> = serde_json::from_value(data["changes"].clone()).unwrap_or_default();
+    for c in &mut changes {
+        c.reason = clip_field(&c.reason, MAX_REASON_CHARS);
+        if let Some(err) = c.error.take() {
+            c.error = Some(redact(err));
+        }
+    }
+    v["changes"] = serde_json::to_value(&changes).unwrap_or_else(|_| json!([]));
     let pending = changes.iter().filter(|c| c.status == "pending").count();
     let applied = changes.iter().filter(|c| matches!(c.status.as_str(), "applied" | "alreadySet")).count();
     let dismissed = changes.iter().filter(|c| c.status == "dismissed").count();
@@ -626,8 +658,10 @@ impl Wf {
     }
 
     pub fn flow_triage_view(&self) -> Result<Value> {
+        let redact = self.redactor();
+        let clipped = self.clipped_tail_redactor();
         match self.store.triage_latest_active()? {
-            Some((seq, _, data)) => Ok(triage_view(seq, &data)),
+            Some((seq, _, data)) => Ok(triage_view_with(seq, &data, &redact, &clipped)),
             None => Ok(Value::Null),
         }
     }
