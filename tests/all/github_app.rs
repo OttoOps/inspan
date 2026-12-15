@@ -2357,7 +2357,7 @@ fn closing_page(numbers: &[u64], next: Option<&str>) -> String {
         .iter()
         .map(|n| {
             json!({"number": n, "url": format!("https://github.com/acme/widgets/pull/{n}"), "state": "OPEN",
-                   "repository": {"nameWithOwner": "acme/widgets"}})
+                   "repository": {"id": "R_widgets", "nameWithOwner": "acme/widgets"}})
         })
         .collect();
     let info = json!({"hasNextPage": next.is_some(), "endCursor": next});

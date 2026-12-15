@@ -1,14 +1,14 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
 use crate::board::{BOARD, compact_pr, parse_github_issue_only, pr_list, pr_open, with_verdict};
-use crate::codehost::{Author, ChangeRef, Named, OpenChange, OpenRead};
+use crate::codehost::{Author, ChangeRef, ClosingPr, Named, OpenChange, OpenRead, Read, State};
 use crate::issues::issue_key;
 use crate::reconcile::change_refs;
-use crate::store::{LooseAdmit, LoosePr, LooseSource, NewIssue};
+use crate::store::{ClosingClaim, LooseAdmit, LoosePr, LooseSource, NewIssue};
 use crate::wf::Wf;
 use crate::wf_pr::same_head;
 
@@ -21,7 +21,7 @@ pub(crate) const REPORTED_HEAD_KEPT_MINS: f64 = 30.0;
 const CLOSING_ISSUES_PER_PASS: usize = 100;
 pub(crate) const LOOSE_STANDALONE: usize = 50;
 const STANDALONE_REPOS_PER_PASS: usize = 50;
-const STANDALONE_NAMES_PER_PASS: usize = 50;
+const REPO_NAMES_PER_BATCH: usize = 50;
 
 /// The logins whose pull requests count as the board's own: the user `gh` runs as, and the bot of
 /// the GitHub App inspan routes agent traffic through.
@@ -47,6 +47,43 @@ pub(crate) fn thread_cap(row: Option<&LoosePr>) -> usize {
     match row {
         Some(r) if r.source == LooseSource::Standalone => LOOSE_STANDALONE,
         _ => LOOSE_PER_THREAD,
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum ClaimState {
+    Shown(String, BTreeSet<String>),
+    Free(String),
+    Unknown,
+}
+
+fn closing_claim(id: &str, links: Option<&HashSet<String>>, names: &[(String, Named)]) -> ClaimState {
+    let Some(current) = names.iter().find_map(|(_, result)| match result {
+        Named::Is { name, id: other } if other == id => Some(name),
+        _ => None,
+    }) else {
+        return ClaimState::Unknown;
+    };
+    let mut aliases = BTreeSet::from([current.clone()]);
+    for (asked, result) in names {
+        if let Named::Is { id: other, name } = result
+            && other == id
+        {
+            if name != current {
+                return ClaimState::Unknown;
+            }
+            aliases.insert(asked.clone());
+        } else if asked == current || matches!(result, Named::Is { name, .. } if name == current) {
+            return ClaimState::Unknown;
+        }
+    }
+    let Some(links) = links else { return ClaimState::Free(current.clone()) };
+    if links.iter().any(|r| aliases.contains(r)) {
+        ClaimState::Shown(current.clone(), aliases)
+    } else if links.iter().all(|r| names.iter().any(|(asked, _)| asked == r)) {
+        ClaimState::Free(current.clone())
+    } else {
+        ClaimState::Unknown
     }
 }
 
@@ -135,6 +172,7 @@ impl Wf {
             head_at: None,
             at: self.now(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         }
@@ -286,13 +324,11 @@ impl Wf {
         Ok(out)
     }
 
-    /// Take onto the board the open pull requests that say they close an issue the board knows,
-    /// when the board does not already show them. Reads nothing when the board knows no issue, and
-    /// one owner's issues a pass, at most 100, in turn, so one query keeps that owner's credentials.
-    pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
+    /// Read one owner's issues a pass, at most 100, in turn, so one query keeps that owner's credentials.
+    async fn closing_found(&self) -> Result<Vec<ClosingPr>> {
         let known = self.known_issues()?;
         if known.is_empty() {
-            return Ok(false);
+            return Ok(Vec::new());
         }
         let mut owners: Vec<(String, Vec<ChangeRef>)> = Vec::new();
         for (r, ..) in &known {
@@ -304,34 +340,188 @@ impl Wf {
         }
         let slices: Vec<&[ChangeRef]> = owners.iter().flat_map(|(_, rs)| rs.chunks(CLOSING_ISSUES_PER_PASS)).collect();
         let refs = slices[self.closing_cursor.fetch_add(1, Ordering::Relaxed) % slices.len()];
-        let found = self.host.closing_prs(refs).await?;
+        self.host.closing_prs(refs).await
+    }
+
+    fn linked_github_prs(&self) -> Result<HashMap<u64, HashSet<String>>> {
+        let mut links = HashMap::<u64, HashSet<String>>::new();
+        for (repo, number) in self.linked_prs()? {
+            if repo.matches('/').count() == 1 {
+                links.entry(number).or_default().insert(repo);
+            }
+        }
+        Ok(links)
+    }
+
+    async fn closing_names(&self, found: &[ClosingPr], claims: &[ClosingClaim]) -> Result<Vec<(String, Named)>> {
+        let links = self.linked_github_prs()?;
+        let mut needed = HashSet::new();
+        for claim in claims {
+            needed.insert(claim.row.repo.clone());
+            needed.extend(claim.aliases.iter().cloned());
+            needed.extend(links.get(&claim.row.number).into_iter().flatten().cloned());
+        }
+        for row in
+            self.store.loose_prs()?.into_iter().filter(|r| r.source == LooseSource::Closes && r.ended_at.is_none())
+        {
+            if let Some(others) = links.get(&row.number) {
+                needed.insert(row.repo);
+                needed.extend(others.iter().cloned());
+            }
+        }
+        for c in found {
+            if let Some(others) = links.get(&c.pr.number).filter(|rs| !rs.contains(&c.pr.key())) {
+                needed.extend(others.iter().cloned());
+            }
+        }
+        let mut owners = BTreeMap::<String, Vec<String>>::new();
+        for repo in needed {
+            owners.entry(owner_of(&repo).to_owned()).or_default().push(repo);
+        }
+        let discovered: HashSet<_> = found.iter().map(|c| (c.pr.key(), c.repo_id.clone())).collect();
+        let mut names: Vec<_> =
+            discovered.into_iter().map(|(name, id)| (name.clone(), Named::Is { name, id })).collect();
+        for repos in owners.values() {
+            for chunk in repos.chunks(REPO_NAMES_PER_BATCH) {
+                let scope: Vec<_> = chunk.iter().map(String::as_str).collect();
+                let read = match crate::github::as_repos(&scope, self.host.open_changes(&[], chunk)).await {
+                    Ok(read) => read,
+                    Err(e) => {
+                        tracing::warn!("closing pull requests: repository names unavailable: {e:#}");
+                        continue;
+                    }
+                };
+                names.extend(read.names);
+            }
+        }
+        Ok(names)
+    }
+
+    async fn released_states(
+        &self,
+        claims: &[ClosingClaim],
+        found: &[ClosingPr],
+        names: &[(String, Named)],
+    ) -> Result<HashMap<i64, bool>> {
+        let links = self.linked_github_prs()?;
+        let mut states = HashMap::new();
+        let mut pending = Vec::new();
+        for claim in claims {
+            let row = &claim.row;
+            let Some(id) = row.repo_id.as_deref() else { continue };
+            let ClaimState::Free(repo) = closing_claim(id, links.get(&row.number), names) else { continue };
+            if found.iter().any(|c| c.repo_id == id && c.pr.number == row.number) {
+                states.insert(claim.seq, true);
+            } else {
+                pending.push((claim, ChangeRef::github(&repo, row.number)));
+            }
+        }
+        if !pending.is_empty() {
+            let refs: Vec<_> = pending.iter().map(|(_, r)| r.clone()).collect();
+            match self.host.read(&refs).await {
+                Ok(reads) if reads.len() == refs.len() => {
+                    for ((claim, _), read) in pending.into_iter().zip(reads) {
+                        if let Read::Found(pr) = read
+                            && pr.repo_id == claim.row.repo_id
+                        {
+                            states.insert(claim.seq, pr.state == State::Open);
+                        }
+                    }
+                }
+                Ok(_) => tracing::warn!("incomplete closing claim release read"),
+                Err(e) => tracing::warn!("closing claim release read failed: {e:#}"),
+            }
+        }
+        Ok(states)
+    }
+
+    pub(crate) async fn learn_closing_prs(&self) -> Result<bool> {
+        let claims = self.store.closing_claims()?;
+        let found = self.closing_found().await;
+        let discovered = found.as_deref().unwrap_or_default();
+        let names = self.closing_names(discovered, &claims).await?;
+        let states = self.released_states(&claims, discovered, &names).await?;
         let _g = self.lock.lock().await;
+        let linked = self.linked_github_prs()?;
+        let mut changed = false;
+        for row in
+            self.store.loose_prs()?.into_iter().filter(|r| r.source == LooseSource::Closes && r.ended_at.is_none())
+        {
+            let Some(links) = linked.get(&row.number) else { continue };
+            let id = row.repo_id.as_deref().or_else(|| {
+                discovered
+                    .iter()
+                    .find(|c| {
+                        c.pr.number == row.number
+                            && c.pr.key() == row.repo
+                            && row.issue_ref.eq_ignore_ascii_case(&format!("{}#{}", c.issue.repo, c.issue.number))
+                    })
+                    .map(|c| c.repo_id.as_str())
+            });
+            let Some(id) = id else { continue };
+            if let ClaimState::Shown(current, aliases) = closing_claim(id, Some(links), &names)
+                && self.store.loose_pr_retire_closing(&row, id, &current, &aliases)?
+            {
+                changed = true;
+                self.resolve_loose_cards(&row.repo, row.number, "a ticket or worker tracks it now")?;
+            }
+        }
+        for claim in &claims {
+            let row = &claim.row;
+            let Some(id) = row.repo_id.as_deref() else { continue };
+            changed |= match closing_claim(id, linked.get(&row.number), &names) {
+                ClaimState::Shown(repo, aliases) => self.store.closing_claim_refresh(claim, &repo, &aliases)?,
+                ClaimState::Free(repo) if states.contains_key(&claim.seq) => {
+                    let url = self.host.url(&ChangeRef::github(&repo, row.number));
+                    self.store.closing_claim_release(
+                        claim,
+                        &repo,
+                        &url,
+                        states[&claim.seq],
+                        LOOSE_PER_THREAD,
+                        LOOSE_TOTAL,
+                    )?
+                }
+                _ => self.store.closing_claim_refresh(claim, &row.repo, &BTreeSet::new())?,
+            };
+        }
+        if changed && found.is_err() {
+            self.changed();
+        }
+        let found = found?;
+        if found.is_empty() {
+            return Ok(changed);
+        }
         let known = self.known_issues()?;
-        let linked = self.linked_prs()?;
-        let mut added = false;
         for c in found {
             let (repo, number) = (c.pr.key(), c.pr.number);
-            if linked.contains(&(repo.clone(), number)) {
+            if claims.iter().any(|claim| claim.row.number == number && claim.row.repo_id.as_ref() == Some(&c.repo_id))
+                || !matches!(closing_claim(&c.repo_id, linked.get(&number), &names), ClaimState::Free(current) if current == repo)
+            {
                 continue;
             }
             let Some((_, thread, issue)) = known.iter().find(|(r, ..)| *r == c.issue) else { continue };
             let mut row = self.loose_row(thread, issue, &c.url, &repo, number);
             row.source = LooseSource::Closes;
+            row.repo_id = Some(c.repo_id);
             let owned = |o: &LoosePr| {
                 known.iter().any(|(_, t, i)| *t == o.thread && issue_ref(i).eq_ignore_ascii_case(&o.issue_ref))
             };
-            let moved = self
-                .store
-                .loose_pr_get(&repo, number)?
-                .filter(|o| o.source == LooseSource::Closes && o.thread != *thread && !owned(o));
+            let existing = self.store.loose_pr_get(&repo, number)?;
+            if existing.as_ref().is_some_and(|o| o.repo_id.is_some() && o.repo_id != row.repo_id) {
+                continue;
+            }
+            let moved = existing.filter(|o| {
+                o.source == LooseSource::Closes && (o.repo_id.is_none() || (o.thread != *thread && !owned(o)))
+            });
             if let Some(o) = &moved {
                 row.at = o.at.clone();
             }
             let admit = self.store.loose_pr_admit(&row, moved.is_some(), LOOSE_PER_THREAD, LOOSE_TOTAL)?;
-            added |= admit == LooseAdmit::Saved;
-            added |= self.store.loose_pr_reopen(&repo, number, LOOSE_PER_THREAD, LOOSE_TOTAL)?;
+            changed |= admit == LooseAdmit::Saved;
+            changed |= self.store.loose_pr_reopen(&repo, number, LOOSE_PER_THREAD, LOOSE_TOTAL)?;
         }
-        Ok(added)
+        Ok(changed)
     }
 
     /// The logins the board's own pull requests carry, read once and kept: the viewer of the
@@ -413,6 +603,7 @@ impl Wf {
             head_at: None,
             at: self.now(),
             ended_at: None,
+            repo_id: None,
             recheck: false,
             checked_at: None,
         }
@@ -434,7 +625,7 @@ impl Wf {
             }
             for (asked, named) in &read.names {
                 match named {
-                    Named::Is(full) => self.record_github_repo_alias(asked, full),
+                    Named::Is { name: full, .. } => self.record_github_repo_alias(asked, full),
                     Named::Gone => self.forget_github_repo_alias(asked),
                 }
             }
@@ -512,7 +703,7 @@ impl Wf {
         let mut out: Vec<String> = Vec::new();
         for repo in claims.chain(rows).map(|r| r.to_ascii_lowercase()) {
             let named = repo.split_once('/').is_some_and(|(o, n)| o == owner && !n.contains('/'));
-            if named && !out.contains(&repo) && out.len() < STANDALONE_NAMES_PER_PASS {
+            if named && !out.contains(&repo) && out.len() < REPO_NAMES_PER_BATCH {
                 out.push(repo);
             }
         }
@@ -606,6 +797,19 @@ mod tests {
 
     fn author(login: &str, bot: bool) -> Option<Author> {
         Some(Author { login: login.into(), bot })
+    }
+
+    #[test]
+    fn conflicting_repository_ids_defer_both_claim_and_release() {
+        let named = |id: &str| Named::Is { name: "new/widgets".into(), id: id.into() };
+        let names = [("old/widgets".into(), named("original")), ("new/widgets".into(), named("replacement"))];
+        let links = HashSet::from(["new/widgets".into()]);
+        for shown in [Some(&links), None] {
+            assert_eq!(closing_claim("original", shown, &names), ClaimState::Unknown);
+        }
+        assert_eq!(closing_claim("original", Some(&links), &[]), ClaimState::Unknown);
+        let partial = [("elsewhere/widgets".into(), named("replacement"))];
+        assert_eq!(closing_claim("original", Some(&links), &partial), ClaimState::Unknown);
     }
 
     #[test]

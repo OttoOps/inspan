@@ -258,6 +258,32 @@ async fn a_loose_card_resolves_once_another_ticket_links_its_pr() {
 }
 
 #[tokio::test]
+async fn a_ticket_claim_clears_closing_cards_and_stops_loose_reads_after_issue_dismissal() {
+    let h = H::new();
+    report_issue(&h, SOLO).await;
+    h.github.set_pr(REPO, 7, github_pr(HEAD, "DIRTY", false));
+    h.github.set_closing(REPO, 41, &[(REPO, 7)]);
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(pr_cards(&h).len(), 1);
+    let reads = reads_of(&h, "reconcile");
+
+    h.app.wf.dismiss_new_issue("n1").await.unwrap();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "side", "role": "ticket"})).await;
+    h.fake.set_prs(TICKET, vec![pull_request(REPO, 7, "open")]);
+    h.tick(2).await;
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(reads_of(&h, "reconcile"), reads);
+    assert!(pr_cards(&h).is_empty());
+    assert_eq!(resolved_pr_cards(&h).len(), 1);
+    assert_eq!(h.app.wf.snapshot().unwrap()["tree"][0]["pr"]["verdict"], "conflict");
+
+    h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.app.wf.reconcile().await.unwrap();
+    assert_eq!(h.app.wf.snapshot().unwrap()["loosePrs"][0]["url"], URL);
+}
+
+#[tokio::test]
 async fn a_reply_to_a_loose_card_another_ticket_took_over_before_reconcile_is_refused() {
     let h = H::new();
     let ticket = json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "acme/widgets#50"});

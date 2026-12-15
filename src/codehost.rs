@@ -86,6 +86,7 @@ pub struct Rollup {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
+    pub repo_id: Option<String>,
     pub id: Option<String>,
     pub state: State,
     pub draft: bool,
@@ -131,6 +132,7 @@ pub const REQUESTED_CHANGES_CAP: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosingPr {
+    pub repo_id: String,
     pub issue: ChangeRef,
     pub pr: ChangeRef,
     pub url: String,
@@ -153,7 +155,7 @@ pub struct OpenRead {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Named {
-    Is(String),
+    Is { name: String, id: String },
     Gone,
 }
 

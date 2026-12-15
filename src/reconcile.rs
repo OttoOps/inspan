@@ -304,7 +304,7 @@ impl Wf {
         let Some(r) = pr["url"].as_str().and_then(|u| change_refs(u, &self.config().forges).into_iter().next()) else {
             return pr;
         };
-        let seen = self.store.pr_seen_get(&r.key(), r.number).ok().flatten();
+        let seen = self.store.displayed_pr_seen(&r.key(), r.number).ok().flatten();
         if let Some(seen) = &seen {
             if pr["state"] == "open" && seen.state == "OPEN" {
                 if seen.queued {
@@ -419,8 +419,13 @@ impl Wf {
             }
             self.loose_rechecked(rechecks.iter(), &read_at)?;
         }
+        let claims = self.store.closing_claims()?;
         for row in self.store.pr_seen_all()? {
-            if !tracked.contains_key(&(row.repo.clone(), row.pr)) {
+            if !tracked.contains_key(&(row.repo.clone(), row.pr))
+                && !claims
+                    .iter()
+                    .any(|r| r.row.number == row.pr && r.row.repo_id == row.repo_id && r.aliases.contains(&row.repo))
+            {
                 self.store.pr_seen_remove(&row.repo, row.pr)?;
             }
         }
@@ -750,6 +755,8 @@ impl Wf {
                 None => None,
             };
             let seen = PrSeen {
+                repo_id: o.repo_id.clone(),
+                observed_rev: 0,
                 repo: t.repo.clone(),
                 pr: t.number,
                 state: o.state.as_str().into(),
@@ -778,9 +785,9 @@ impl Wf {
             let mut moved = prev.as_ref().map(shown) != Some(shown(&seen));
             self.store.pr_seen_put(&seen)?;
             let row = self.store.loose_pr_get(&t.repo, t.number)?;
-            let claimed = t.owned && row.as_ref().is_some_and(|r| r.source == crate::store::LooseSource::Standalone);
+            let claimed = t.owned && row.as_ref().is_some_and(|r| r.source.yields());
             if o.state != State::Open {
-                moved |= self.store.loose_pr_end(&t.repo, t.number, &self.now(), read_at)?;
+                moved |= self.store.loose_pr_end_read(&t.repo, t.number, &self.now(), read_at, o.repo_id.as_deref())?;
             } else if !claimed
                 && self.store.loose_pr_reopen(
                     &t.repo,

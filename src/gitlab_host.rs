@@ -215,6 +215,7 @@ impl GitlabHost {
             _ => None,
         };
         Ok(Change {
+            repo_id: None,
             id: mr["id"].as_str().map(String::from),
             state,
             draft: mr["draft"] == true,
