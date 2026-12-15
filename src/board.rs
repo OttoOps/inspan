@@ -477,6 +477,11 @@ pub fn parse_remote(url: &str) -> Option<Remote> {
 const ACTION_MARK: &str = "**ACTION NEEDED:**";
 const REPLY_VERBS: &[&str] = &["reply", "answer", "say"];
 
+fn flat_head(body: &str, max: usize) -> String {
+    let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate_chars(&flat, max)
+}
+
 pub fn card_text(body: &str) -> String {
     let line = body
         .lines()
@@ -3076,7 +3081,7 @@ impl Wf {
             .clone()
             .ok_or_else(|| anyhow!("card {id} has no ticket thread to answer; dismiss it instead"))?;
         self.refuse_stale_loose(&card)?;
-        if is_question(&card.options, text) {
+        if self.matched_option(&card.options, text).is_none() && is_question(&card.options, text) {
             return self.discuss_card(&card, &ticket, text, Asked::Typed).await;
         }
         if let Some(job) = self.merge_job(&card, &ticket, text)? {
@@ -3434,8 +3439,19 @@ impl Wf {
         Ok(true)
     }
 
+    fn matched_option(&self, options: &[String], text: &str) -> Option<String> {
+        if let Some(raw) = options.iter().find(|o| o.eq_ignore_ascii_case(text)) {
+            return Some(raw.clone());
+        }
+        let redact = self.redactor();
+        options.iter().find(|o| redact((*o).clone()).eq_ignore_ascii_case(text)).cloned()
+    }
+
     async fn answer_relayed(&self, card: &Card, w: &CardWorker, text: &str) -> Result<Option<Value>> {
-        let passes = !is_merge_word(text) && picks_option(&card.options, text);
+        let matched = self.matched_option(&card.options, text);
+        let passes = !is_merge_word(text)
+            && matched.as_deref().is_none_or(|o| !is_merge_word(o))
+            && (text.eq_ignore_ascii_case("hold") || matched.is_some());
         let Some(mut wl) = self.store.link_get(&w.thread)?.filter(|l| !l.closed && passes) else {
             return Ok(None);
         };
@@ -3575,7 +3591,7 @@ impl Wf {
                     (label_of(t), live.unwrap_or(Value::Null)["title"].clone(), status)
                 });
                 let mut v = json!({"handle": m.handle, "at": local_clock(&m.at), "iso": m.at, "label": label_of(&m.from),
-                       "kind": m.kind, "head": truncate_chars(&redact(m.head(usize::MAX)), 200), "ticket": ticket,
+                       "kind": m.kind, "head": flat_head(&redact(m.body), 200), "ticket": ticket,
                        "ticketLabel": parent.as_ref().map(|p| &p.0), "ticketTitle": parent.as_ref().map(|p| &p.1),
                        "ticketStatus": parent.as_ref().map(|p| p.2)});
                 if m.from == BOARD
@@ -6876,7 +6892,7 @@ impl Wf {
             v["last"] = match self.store.msg_last_from(&t.child)? {
                 Some(m) => {
                     let redact = self.redactor();
-                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&redact(m.head(usize::MAX)), 140), "at": local_clock(&m.at), "iso": m.at});
+                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": flat_head(&redact(m.body), 140), "at": local_clock(&m.at), "iso": m.at});
                     if m.kind == "gate" {
                         if dismissed.is_none() {
                             dismissed = Some(
@@ -6941,7 +6957,13 @@ impl Wf {
 
     pub fn asks(&self) -> Result<Vec<Value>> {
         let redact = self.redactor();
-        Ok(self.store.asks_unsettled(ASKS_SHOWN)?.iter().map(|(seq, d)| ask_view_with(*seq, d, &redact)).collect())
+        let clipped = self.clipped_tail_redactor();
+        Ok(self
+            .store
+            .asks_unsettled(ASKS_SHOWN)?
+            .iter()
+            .map(|(seq, d)| ask_view_with(*seq, d, &redact, &clipped))
+            .collect())
     }
 
     fn settled(&self) -> Result<(Settled, usize)> {
@@ -6949,8 +6971,13 @@ impl Wf {
         let total = tickets.len() + self.store.asks_settled_count()?;
         tickets.truncate(SETTLED_SHOWN);
         let redact = self.redactor();
-        let asks: Vec<Value> =
-            self.store.asks_settled(SETTLED_SHOWN)?.iter().map(|(seq, d)| ask_view_with(*seq, d, &redact)).collect();
+        let clipped = self.clipped_tail_redactor();
+        let asks: Vec<Value> = self
+            .store
+            .asks_settled(SETTLED_SHOWN)?
+            .iter()
+            .map(|(seq, d)| ask_view_with(*seq, d, &redact, &clipped))
+            .collect();
         Ok((Settled { tickets, asks }, total))
     }
 
@@ -8128,6 +8155,7 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
         a.text = redact(std::mem::take(&mut a.text));
         if let Some(ans) = a.answer.as_mut() {
             ans.text = redact(std::mem::take(&mut ans.text));
+            ans.by = redact(std::mem::take(&mut ans.by));
         }
     }
     if let Some(f) = card.flow.as_mut() {
@@ -8135,6 +8163,7 @@ fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
     }
     if let Some(w) = card.worker.as_mut() {
         w.label = redact(std::mem::take(&mut w.label));
+        w.gate = redact(std::mem::take(&mut w.gate));
     }
 }
 
@@ -8191,26 +8220,33 @@ fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String)
 }
 
 pub fn ask_view(seq: i64, d: &Value) -> Value {
-    ask_view_with(seq, d, &|s| s)
+    ask_view_with(seq, d, &|s| s, &|s| s)
 }
 
-pub(crate) fn ask_view_with(seq: i64, d: &Value, redact: &dyn Fn(String) -> String) -> Value {
+pub(crate) fn ask_view_with(
+    seq: i64,
+    d: &Value,
+    redact: &dyn Fn(String) -> String,
+    redact_clipped: &dyn Fn(String) -> String,
+) -> Value {
     let mut v = d.clone();
     v["id"] = json!(format!("q{seq}"));
     v["seq"] = json!(seq);
     v["atLocal"] = json!(d["at"].as_str().map(local_clock));
     if let Some(a) = d["answer"].as_str() {
-        let clean = redact(a.to_string());
+        let legacy_cut = a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3;
+        let clean = if legacy_cut { redact_clipped(a.to_string()) } else { redact(a.to_string()) };
         let changed = clean != a;
         let over = clean.chars().count() > ANSWER_CAP;
         if d.get("answerCut").is_none() {
-            v["answerCut"] = json!(a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3);
-            v["answer"] = json!(if changed && over { truncate_chars(&clean, ANSWER_CAP) } else { clean });
+            v["answerCut"] = json!(legacy_cut);
+            v["answer"] =
+                json!(if !legacy_cut && changed && over { truncate_chars(&clean, ANSWER_CAP) } else { clean });
         } else if d["answerCut"] == json!(false) && !changed {
             v["answer"] = json!(clean);
         } else {
-            v["answerCut"] = json!(over);
-            v["answer"] = json!(truncate_chars(&clean, ANSWER_CAP));
+            v["answerCut"] = json!(over || legacy_cut);
+            v["answer"] = json!(if legacy_cut { clean } else { truncate_chars(&clean, ANSWER_CAP) });
         }
     }
     v

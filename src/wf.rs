@@ -568,23 +568,28 @@ const BOARD_STRUCTURAL_KEYS: &[&str] = &[
     "issue",
     "repo",
     "target",
+    "launchId",
 ];
 
 pub(crate) fn redact_board_json(value: Value, redact: &dyn Fn(String) -> String) -> Value {
     match value {
         Value::String(s) => Value::String(redact(s)),
         Value::Array(a) => Value::Array(a.into_iter().map(|v| redact_board_json(v, redact)).collect()),
-        Value::Object(o) => Value::Object(
-            o.into_iter()
-                .map(|(k, v)| {
-                    let v = match v {
-                        Value::String(s) if BOARD_STRUCTURAL_KEYS.contains(&k.as_str()) => Value::String(s),
-                        other => redact_board_json(other, redact),
-                    };
-                    (k, v)
-                })
-                .collect(),
-        ),
+        Value::Object(o) => {
+            let is_pending = o.get("launchId").is_some_and(|v| v.is_string());
+            Value::Object(
+                o.into_iter()
+                    .map(|(k, v)| {
+                        let keep = BOARD_STRUCTURAL_KEYS.contains(&k.as_str()) || (is_pending && k == "label");
+                        let v = match v {
+                            Value::String(s) if keep => Value::String(s),
+                            other => redact_board_json(other, redact),
+                        };
+                        (k, v)
+                    })
+                    .collect(),
+            )
+        }
         v => v,
     }
 }
@@ -720,6 +725,11 @@ impl Wf {
     pub(crate) fn redactor(&self) -> impl Fn(String) -> String + '_ {
         let r = self.upstreams.redactor();
         move |s| r.apply(self.t3.redact(s))
+    }
+
+    pub(crate) fn clipped_tail_redactor(&self) -> impl Fn(String) -> String + '_ {
+        let r = self.upstreams.redactor();
+        move |s| r.apply_clipped_tail(r.apply(self.t3.redact(s)))
     }
 
     pub(crate) fn redact_value(&self, value: Value) -> Value {

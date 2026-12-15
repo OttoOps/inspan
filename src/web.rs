@@ -774,7 +774,7 @@ fn body<T: DeserializeOwned>(raw: &Bytes) -> Result<T, String> {
 }
 
 fn failed(app: &App, e: anyhow::Error) -> Response {
-    let msg = app.redact(format!("{e:#}"));
+    let raw = format!("{e:#}");
     let missing = [
         "no open board card",
         "no board ticket",
@@ -786,9 +786,9 @@ fn failed(app: &App, e: anyhow::Error) -> Response {
         "no pending launch",
     ]
     .iter()
-    .any(|p| msg.starts_with(p));
+    .any(|p| raw.starts_with(p));
     let status = if missing { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST };
-    error(status, msg)
+    error(status, app.redact(raw))
 }
 
 async fn state(State(web): State<Web>) -> Response {
@@ -1752,7 +1752,7 @@ fn theme_failed(app: &App, e: ThemeError) -> Response {
 
 async fn get_board_themes(State(web): State<Web>) -> Response {
     match web.app.wf.board_themes() {
-        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(v))),
+        Ok(v) => json_ok(StatusCode::OK, json!(v)),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, web.app.redact(format!("{e:#}"))),
     }
 }
@@ -1824,14 +1824,14 @@ async fn start_theme_session(State(web): State<Web>, raw: Bytes) -> Response {
         Err(e) => return theme_failed(&web.app, e),
     };
     match web.app.theme_session(&b.request, b.based_on.as_deref(), &file).await {
-        Ok(v) => json_ok(StatusCode::CREATED, web.app.redact_board_value(v)),
+        Ok(v) => json_ok(StatusCode::CREATED, v),
         Err(e) => session_failed(&web.app, e),
     }
 }
 
 async fn get_theme_session(State(web): State<Web>, Path(id): Path<String>) -> Response {
     match web.app.wf.theme_session(&id) {
-        Ok(s) => json_ok(StatusCode::OK, web.app.redact_board_value(json!(s))),
+        Ok(s) => json_ok(StatusCode::OK, json!(s)),
         Err(e) => session_failed(&web.app, e),
     }
 }
@@ -1849,7 +1849,7 @@ async fn theme_session_turn(State(web): State<Web>, Path(id): Path<String>, raw:
         Err(e) => return error(StatusCode::BAD_REQUEST, e),
     };
     match web.app.theme_session_turn(&id, b).await {
-        Ok(v) => json_ok(StatusCode::OK, web.app.redact_board_value(v)),
+        Ok(v) => json_ok(StatusCode::OK, v),
         Err(e) => session_failed(&web.app, e),
     }
 }
