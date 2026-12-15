@@ -6,8 +6,11 @@ import {
   applySnapshot,
   asWorkflow,
   bindingDraftFrom,
+  bindingModelChoice,
+  bindingModelOf,
   bindingPayload,
   bindingProblem,
+  bindingProviderChoice,
   bindingRowErrors,
   bindingSummary,
   busyFor,
@@ -22,8 +25,10 @@ import {
   overrideProblem,
   overrideRows,
   repoOptions,
+  resolveRoleAnchor,
   roleFallbackLabel,
   roleTargetExists,
+  settleBindingRow,
   sourceLabel,
   switchBindingMode,
   tierChoice,
@@ -546,6 +551,7 @@ describe("tiers and roles helpers", () => {
       tier: "senior",
       seats: 1,
       minFamilies: 1,
+      set: false,
       binding: null,
       source: "default",
       via: "models.worker",
@@ -557,8 +563,9 @@ describe("tiers and roles helpers", () => {
     };
     expect(roleFallbackLabel(baseRole)).toBe("Fallback to models.worker");
     expect(roleFallbackLabel({ ...baseRole, via: "tiers.senior", source: "built-in tier" })).toBe("Built-in default");
-    expect(roleFallbackLabel({ ...baseRole, binding: { tier: "senior" }, via: "tiers.senior", source: "built-in tier" })).toBe("");
-    expect(roleFallbackLabel({ ...baseRole, binding: { pool: "opus" }, via: "roles.design", source: "role binding" })).toBe("");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: { tier: "senior" }, via: "tiers.senior", source: "built-in tier" })).toBe("");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: { pool: "opus" }, via: "roles.design", source: "role binding" })).toBe("");
+    expect(roleFallbackLabel({ ...baseRole, set: true, binding: null, via: "tiers.senior", source: "built-in tier" })).toBe("");
   });
 
   it("validates custom tier names and checks case-insensitive collisions", () => {
@@ -642,5 +649,66 @@ describe("tiers and roles helpers", () => {
     expect(bindingRowErrors("role design", "role design: bad")).toEqual({});
     expect(valueHoldsSecret(["ghp_abcdefghijklmnop"])).toBe(true);
     expect(valueHoldsSecret(["deep-review"])).toBe(false);
+  });
+
+  it("preserves provider-kind selectors across choices and settling", () => {
+    const withDrivers = {
+      providers: [
+        { id: "codex-a", driver: "codex", models: [{ id: "gpt-6.2-sol", efforts: ["low", "high"], defaultEffort: "high" }] },
+        { id: "claude-1", driver: "claudeAgent", models: [{ id: "claude-opus-5-5", efforts: ["high"], defaultEffort: "high" }] },
+      ],
+      pools: [],
+    };
+    expect(bindingProviderChoice(withDrivers, "claudeAgent").options).toContainEqual({
+      value: "claudeAgent",
+      label: "claudeAgent (any claudeAgent instance)",
+    });
+    expect(bindingModelChoice(withDrivers, "claudeAgent").options).toEqual([{ value: "claude-opus-5-5", label: "claude-opus-5-5" }]);
+    expect(bindingModelOf(withDrivers, "claudeAgent", "claude-opus-5-5")?.id).toBe("claude-opus-5-5");
+    expect(
+      settleBindingRow(withDrivers, { mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "low", pool: "" }),
+    ).toEqual({ mode: "model", provider: "codex", model: "gpt-6.2-sol", effort: "low", pool: "" });
+  });
+
+  it("anchors and validates role targets across multiple checkouts sharing an origin", () => {
+    const multi = data(
+      {},
+      {
+        roles: [
+          {
+            projectId: "p1",
+            title: "Widgets A",
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: ".inspan.json",
+            roles: [{ role: "design", description: "", side: "worker", needs: [], tier: null, seats: 1, minFamilies: 1, set: false, binding: null, source: "default", via: "models.worker", target: "", line: "", info: [], problems: [], warnings: [] }],
+            unusedBindings: [],
+            problems: [],
+          },
+          {
+            projectId: "p2",
+            title: "Widgets B",
+            repo: "acme/widgets",
+            key: "acme/widgets",
+            editable: true,
+            catalog: ".inspan.json",
+            roles: [
+              { role: "design", description: "", side: "worker", needs: [], tier: null, seats: 1, minFamilies: 1, set: false, binding: null, source: "default", via: "models.worker", target: "", line: "", info: [], problems: [], warnings: [] },
+              { role: "sec", description: "", side: "reviewer", needs: [], tier: null, seats: 1, minFamilies: 1, set: false, binding: null, source: "default", via: "models.reviewer", target: "", line: "", info: [], problems: [], warnings: [] },
+            ],
+            unusedBindings: [],
+            problems: [],
+          },
+        ],
+      },
+    );
+    expect(roleTargetExists(multi, "acme/widgets", "sec")).toBe(true);
+    expect(roleTargetExists(multi, "acme/widgets", "sec", "p2")).toBe(true);
+    expect(roleTargetExists(multi, "acme/widgets", "sec", "p1")).toBe(false);
+    expect(resolveRoleAnchor(multi, { projectId: "p2", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
+    expect(resolveRoleAnchor(multi, { projectId: "p1", repo: "acme/widgets", role: "design", isUnused: false })).toEqual({ projectId: "p1", isUnused: false });
+    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "design", isUnused: false })).toBeNull();
+    expect(resolveRoleAnchor(multi, { projectId: "gone", repo: "acme/widgets", role: "sec", isUnused: false })).toEqual({ projectId: "p2", isUnused: false });
   });
 });

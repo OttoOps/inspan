@@ -930,7 +930,7 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
   const writeTier: TierWrite = async (method, tier, value, at) => {
     const rev = at ? at.rev : st.current.data?.modelsRev;
     const session = at ? at.session : sessionOf(st.current.data);
-    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null };
+    if (typeof rev !== "number") return { fail: { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null }, data: null };
     const seq = ++reqSeq.current;
     try {
       const reply = method === "PUT" ? await store.settings.putWorkflowTier(tier, value, rev, session) : await store.settings.clearWorkflowTier(tier, rev, session);
@@ -938,23 +938,23 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
       const next = d && applySnapshot(st.current, d, seq);
       if (next) commit(next);
       announce(`Tier ${tier} ${method === "PUT" ? "saved" : "cleared"}.`);
-      return null;
+      return { fail: null, data: next?.data ?? d ?? st.current.data };
     } catch (err) {
       const message = errText(err);
       announce(message, true);
       if (err instanceof ApiError && err.status === 409) {
         await refresh();
-        return { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data };
+        return { fail: { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data }, data: st.current.data };
       }
       void refresh();
-      return { text: message, reloaded: null, session: null, data: null };
+      return { fail: { text: message, reloaded: null, session: null, data: null }, data: null };
     }
   };
 
   const writeRole: RoleWrite = async (method, repo, role, value, at) => {
     const rev = at ? at.rev : st.current.data?.modelsRev;
     const session = at ? at.session : sessionOf(st.current.data);
-    if (typeof rev !== "number") return { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null };
+    if (typeof rev !== "number") return { fail: { text: "The workflow config has not loaded yet.", reloaded: null, session: null, data: null }, data: null };
     const seq = ++reqSeq.current;
     try {
       const reply = method === "PUT" ? await store.settings.putRepoRole(repo, role, value, rev, session) : await store.settings.clearRepoRole(repo, role, rev, session);
@@ -962,16 +962,16 @@ export function WorkflowSlots({ active, opened = 0, keep = false }: { active: bo
       const next = d && applySnapshot(st.current, d, seq);
       if (next) commit(next);
       announce(`Role ${role} for ${repo} ${method === "PUT" ? "saved" : "cleared"}.`);
-      return null;
+      return { fail: null, data: next?.data ?? d ?? st.current.data };
     } catch (err) {
       const message = errText(err);
       announce(message, true);
       if (err instanceof ApiError && err.status === 409) {
         await refresh();
-        return { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data };
+        return { fail: { text: message, reloaded: st.current.data?.modelsRev ?? null, session: sessionOf(st.current.data), data: st.current.data }, data: st.current.data };
       }
       void refresh();
-      return { text: message, reloaded: null, session: null, data: null };
+      return { fail: { text: message, reloaded: null, session: null, data: null }, data: null };
     }
   };
 

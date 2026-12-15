@@ -1,6 +1,6 @@
 import { WORKFLOW_SLOTS, type WorkflowSlot } from "../api/board";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
-import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, settle, type Choice, type ModelsData, type PickerForm, type ProviderModel } from "./models";
+import { BLANK_FORM, effortChoice, modelChoice, modelOf, pick, poolChoice, providerChoice, settle, type Choice, type ModelsData, type PickerForm, type Provider, type ProviderModel } from "./models";
 import { secretText } from "./stashKey";
 
 export const WF_SLOTS = WORKFLOW_SLOTS;
@@ -86,6 +86,7 @@ export interface WfRole {
   tier: string;
   seats: number;
   minFamilies: number;
+  set: boolean;
   binding: JsonValue;
   source: string;
   via: string;
@@ -266,6 +267,7 @@ function tierOf(v: JsonValue): WfTier | null {
 
 function roleOf(v: JsonValue): WfRole | null {
   if (!isObject(v) || typeof v.role !== "string" || !v.role) return null;
+  const binding = v.binding ?? null;
   return {
     role: v.role,
     description: text(v.description),
@@ -274,7 +276,8 @@ function roleOf(v: JsonValue): WfRole | null {
     tier: text(v.tier),
     seats: typeof v.seats === "number" ? v.seats : 1,
     minFamilies: typeof v.minFamilies === "number" ? v.minFamilies : 1,
-    binding: v.binding ?? null,
+    set: typeof v.set === "boolean" ? v.set : binding !== null,
+    binding,
     source: text(v.source),
     via: text(v.via),
     target: text(v.target),
@@ -419,9 +422,9 @@ function reviewerRows(v: JsonValue | undefined): PickerForm[] {
   return isObject(v) ? [modelRow(v)] : [];
 }
 
-function anyModels(d: ModelsData | null): ProviderModel[] {
+function modelsFromProviders(providers: readonly Provider[]): ProviderModel[] {
   const seen = new Map<string, { efforts: string[]; defaults: Set<string> }>();
-  for (const p of d?.providers ?? [])
+  for (const p of providers)
     for (const m of p.models ?? []) {
       const got = seen.get(m.id) ?? { efforts: [], defaults: new Set<string>() };
       for (const e of m.efforts ?? []) if (!got.efforts.includes(e)) got.efforts.push(e);
@@ -429,6 +432,55 @@ function anyModels(d: ModelsData | null): ProviderModel[] {
       seen.set(m.id, got);
     }
   return [...seen].map(([id, m]) => ({ id, efforts: m.efforts, defaultEffort: m.defaults.size === 1 ? [...m.defaults][0] || null : null }));
+}
+
+function anyModels(d: ModelsData | null): ProviderModel[] {
+  return modelsFromProviders(d?.providers ?? []);
+}
+
+function matchingProviders(d: ModelsData | null, provider: string): Provider[] {
+  const all = d?.providers ?? [];
+  if (!provider) return all;
+  const exact = all.filter((p) => p.id === provider);
+  if (exact.length) return exact;
+  return all.filter((p) => p.driver === provider);
+}
+
+export function isProviderDriver(d: ModelsData | null, provider: string): boolean {
+  if (!provider) return false;
+  const all = d?.providers ?? [];
+  return !all.some((p) => p.id === provider) && all.some((p) => p.driver === provider);
+}
+
+export function bindingProviderChoice(d: ModelsData | null, current: string): Choice {
+  const base = reviewerProviderChoice(d);
+  if (!current || base.options.some((o) => o.value === current)) return base;
+  const label = isProviderDriver(d, current) ? `${current} (any ${current} instance)` : `${current} (not offered)`;
+  return { options: [...base.options, { value: current, label }], disabled: false };
+}
+
+export function bindingModelChoice(d: ModelsData | null, provider: string): Choice {
+  if (!provider) return reviewerModelChoice(d, "");
+  if ((d?.providers ?? []).some((p) => p.id === provider)) return modelChoice(d, provider);
+  const models = modelsFromProviders(matchingProviders(d, provider));
+  if (!models.length) return { options: [{ value: "", label: "No models listed" }], disabled: true };
+  return { options: models.map((m) => ({ value: m.id, label: m.id })), disabled: false };
+}
+
+export function bindingModelOf(d: ModelsData | null, provider: string, model: string): ProviderModel | null {
+  if (!provider) return reviewerModelOf(d, "", model);
+  if ((d?.providers ?? []).some((p) => p.id === provider)) return modelOf(d, provider, model);
+  const models = modelsFromProviders(matchingProviders(d, provider));
+  return models.find((m) => m.id === model) ?? models[0] ?? null;
+}
+
+export function settleBindingRow(d: ModelsData | null, want: PickerForm): PickerForm {
+  const keepDriver = isProviderDriver(d, want.provider);
+  const provider = !want.provider ? "" : keepDriver ? want.provider : pick(providerChoice(d).options, want.provider);
+  const model = pick(bindingModelChoice(d, provider).options, want.model);
+  const effort = pick(effortChoice(bindingModelOf(d, provider, model)).options, want.effort);
+  const pool = pick(poolChoice(d).options, want.pool);
+  return { mode: want.mode, provider, model, effort, pool };
 }
 
 export function reviewerProviderChoice(d: ModelsData | null): Choice {
@@ -877,7 +929,7 @@ export function bindingSummary(v: JsonValue | undefined): string {
 
 export function roleFallbackLabel(r: WfRole): string {
   if (r.via.startsWith("models.")) return `Fallback to ${r.via}`;
-  if (r.binding === null && r.source === "built-in tier") return "Built-in default";
+  if (!r.set && r.source === "built-in tier") return "Built-in default";
   return "";
 }
 
@@ -904,7 +956,7 @@ function seededSingle(models: ModelsData | null, fallbackValue?: JsonValue): Pic
   if (fallbackValue && isObject(fallbackValue) && ("model" in fallbackValue || "provider" in fallbackValue || "effort" in fallbackValue)) {
     const row = modelRow(fallbackValue);
     if (!models) return row;
-    const offered = reviewerModelChoice(models, row.provider).options.some((o) => o.value === row.model);
+    const offered = bindingModelChoice(models, row.provider).options.some((o) => o.value === row.model);
     if (offered) return row;
   }
   return models ? settle(models, BLANK_FORM) : { ...BLANK_FORM };
@@ -948,7 +1000,7 @@ export function switchBindingMode(d: BindingDraft, mode: BindingMode, models: Mo
     return { ...d, mode: "tier", tier: d.tier || defaultSeedTier(tiers) };
   }
   const base: PickerForm = d.mode === "list" && d.list[0] ? { ...d.list[0], mode } : { ...d.single, mode };
-  const single = models ? (mode === "model" && !base.model && !base.provider ? settle(models, BLANK_FORM) : settleReviewer(models, base)) : base;
+  const single = models ? (mode === "model" && !base.model && !base.provider ? settle(models, BLANK_FORM) : settleBindingRow(models, base)) : base;
   return { ...d, mode, single };
 }
 
@@ -975,9 +1027,34 @@ export function bindingRowErrors(prefix: string, message: string): RowErrors {
   return out;
 }
 
-export function roleTargetExists(data: WfData | null, repo: string, role: string): boolean {
+export function roleTargetExists(data: WfData | null, repo: string, role: string, projectId?: string | null, isUnused?: boolean): boolean {
   if (!data) return false;
-  const g = data.roles.find((r) => r.key === repo);
-  if (!g) return false;
-  return g.roles.some((r) => r.role === role) || g.unusedBindings.some((u) => u.role === role);
+  const groups = data.roles.filter((r) => r.editable && r.key === repo && (projectId === undefined || r.projectId === projectId));
+  return groups.some((g) => {
+    const hasDeclared = g.roles.some((r) => r.role === role);
+    const hasUnused = g.unusedBindings.some((u) => u.editable && u.role === role);
+    if (isUnused === true) return hasUnused;
+    if (isUnused === false) return hasDeclared;
+    return hasDeclared || hasUnused;
+  });
+}
+
+export function resolveRoleAnchor(
+  data: WfData | null,
+  ed: { projectId: string | null; repo: string; role: string; isUnused: boolean },
+): { projectId: string | null; isUnused: boolean } | null {
+  if (!data) return null;
+  const groups = data.roles.filter((g) => g.editable && g.key === ed.repo);
+  const exact = groups.find((g) => g.projectId === ed.projectId);
+  if (exact) {
+    if (ed.isUnused && exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) return { projectId: exact.projectId, isUnused: true };
+    if (!ed.isUnused && exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
+    if (exact.roles.some((r) => r.role === ed.role)) return { projectId: exact.projectId, isUnused: false };
+    if (exact.unusedBindings.some((u) => u.editable && u.role === ed.role)) return { projectId: exact.projectId, isUnused: true };
+  }
+  const declared = groups.filter((g) => g.roles.some((r) => r.role === ed.role));
+  if (declared.length === 1) return { projectId: declared[0]!.projectId, isUnused: false };
+  const unused = groups.filter((g) => g.unusedBindings.some((u) => u.editable && u.role === ed.role));
+  if (unused.length === 1) return { projectId: unused[0]!.projectId, isUnused: true };
+  return null;
 }

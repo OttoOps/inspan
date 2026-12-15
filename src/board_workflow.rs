@@ -999,6 +999,7 @@ impl Wf {
                 "tier": rv["tier"],
                 "seats": rv["seats"],
                 "minFamilies": rv["minFamilies"],
+                "set": saved_k.is_some(),
                 "binding": binding,
                 "source": rv["source"],
                 "via": rv["via"],
@@ -1460,7 +1461,7 @@ impl Wf {
         let label = format!("tier {tier}");
         let checked: Result<Value> = async {
             let (single, bodies) = parse_tier_bodies(&label, body.value, false)?;
-            self.model_list_value(&label, single, bodies).await
+            self.model_list_value(&label, single, false, bodies).await
         }
         .await;
         let value = match checked {
@@ -1532,7 +1533,7 @@ impl Wf {
             match parse_role_binding(&label, body.value)? {
                 ParsedRoleBinding::Tier(t) => Ok(RoleBindingEdit::Tier(t)),
                 ParsedRoleBinding::Models(single, bodies) => {
-                    Ok(RoleBindingEdit::Models(self.model_list_value(&label, single, bodies).await?))
+                    Ok(RoleBindingEdit::Models(self.model_list_value(&label, single, false, bodies).await?))
                 }
             }
         }
