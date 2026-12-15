@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.93.0](https://github.com/OttoOps/inspan/compare/v0.92.3...v0.93.0) - 2026-12-15
+
+### Added
+
+- reconcile launches via request id status
+
+### Fixed
+
+- handle pickPanel named-instance edge cases
+- *(themes)* cancel launch on delete race
+
 ## [0.92.3](https://github.com/OttoOps/inspan/compare/v0.92.2...v0.92.3) - 2026-12-15
 
 ### Fixed
