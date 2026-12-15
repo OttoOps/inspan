@@ -4236,6 +4236,29 @@ async fn auto_launch_rechecks_a_running_ticket_reopened_after_planning() {
 }
 
 #[tokio::test]
+async fn live_conflict_check_keeps_paths_from_a_closed_issue_when_it_reopens_without_a_body() {
+    let h = serialized_flow_with_running_ticket(3, "auto").await;
+    h.github.set_body(REPO, 3, "## Flow\n- Touches: `src/shared.rs`");
+    let first = Gate::new();
+    let second = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&first));
+    h.github.fault(Rule::on("flowOpenPrs").call(2).gate(&second));
+    within("closing and reopening a running issue", async {
+        tokio::join!(reconcile(&h), async {
+            first.arrived().await;
+            h.github.set_body(REPO, 1, "## Flow\n- Touches: `src/shared.rs`");
+            h.github.close_issue(REPO, 1);
+            first.release();
+            second.arrived().await;
+            h.github.update_issue(REPO, 1, json!({"state": "OPEN", "body": null}));
+            second.release();
+        })
+    })
+    .await;
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
 async fn live_conflict_check_holds_a_candidate_closed_during_the_pr_read() {
     let h = serialized_flow_with_running_ticket(2, "auto").await;
     let gate = Gate::new();
@@ -4290,7 +4313,7 @@ async fn live_conflict_check_leaves_the_same_card_open_on_a_failed_issue_read() 
 }
 
 #[tokio::test]
-async fn live_conflict_check_keeps_the_card_on_a_partial_github_error() {
+async fn live_conflict_check_retries_a_missing_running_issue_on_the_same_card() {
     let h = serialized_flow_with_running_ticket(2, "ask").await;
     let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
     let before = flow_cards(&h);
@@ -4312,6 +4335,83 @@ async fn live_conflict_check_keeps_the_card_on_a_partial_github_error() {
     assert!(err.contains("no issue"), "{err}");
     assert!(titles(&h).is_empty());
     assert_eq!(flow_cards(&h), before);
+    h.app.wf.answer(&id, "launch").await.unwrap();
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
+async fn live_conflict_check_still_uses_pr_files_for_a_missing_running_issue() {
+    let h = serialized_flow_with_running_ticket(2, "auto").await;
+    h.github.remove_repo(REPO);
+    issue(&h, REPO, 2, &[FLOW], 2);
+    h.github.set_body(REPO, 2, "## Flow\n- Touches: `src/shared.rs`");
+    let gate = Gate::new();
+    h.github.fault(Rule::on("flowOpenPrs").call(1).gate(&gate));
+    let (pick, ()) = within("adding a PR for a missing issue", async {
+        tokio::join!(next(&h), async {
+            gate.arrived().await;
+            h.github.set_pr(REPO, 101, open_pr(101, "main", "feat/1-base", "Refs #1", &[], &["src/shared.rs"]));
+            gate.release();
+        })
+    })
+    .await;
+    assert_eq!(pick["picked"][0]["reason"], "conflicts with running ticket widgets#1 on src/shared.rs", "{pick}");
+    assert!(titles(&h).is_empty());
+}
+
+async fn set_ask_limit(h: &H, limit: usize) {
+    let cfg = json!({"maxTicketsTotal": 2, "flow": {"repos": [REPO], "optIn": {"label": FLOW},
+        "maxTickets": limit, "launch": "ask", "serializeFileConflicts": true}});
+    std::fs::write(h.dir.path().join("inspan-config.json"), cfg.to_string()).unwrap();
+    h.app.wf.reload_config().await.unwrap();
+}
+
+#[tokio::test]
+async fn live_conflict_check_respects_a_lower_flow_limit_during_preview() {
+    for concurrent_pick in [true, false] {
+        let h = serialized_flow_with_running_ticket(2, "ask").await;
+        set_ask_limit(&h, 2).await;
+        let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+        let preview = Gate::new();
+        h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+        let (answer, ()) = within("lowering the Flow limit", async {
+            tokio::join!(h.app.wf.answer(&id, "launch"), async {
+                preview.arrived().await;
+                assert_eq!(next(&h).await["offered"][0]["card"], id);
+                set_ask_limit(&h, 1).await;
+                if concurrent_pick {
+                    assert_eq!(next(&h).await["retired"], json!([id]));
+                }
+                preview.release();
+            })
+        })
+        .await;
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(flow_cards(&h).is_empty());
+        assert!(titles(&h).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn live_conflict_check_dismissal_releases_the_preview_slot_immediately() {
+    let h = serialized_flow_with_running_ticket(2, "ask").await;
+    set_ask_limit(&h, 2).await;
+    let id = next(&h).await["picked"][0]["card"].as_str().unwrap().to_string();
+    let preview = Gate::new();
+    h.github.fault(Rule::on("flowTickets").call(1).gate(&preview));
+    let (answer, pick) = within("dismissing a preview", async {
+        tokio::join!(h.app.wf.answer(&id, "launch"), async {
+            preview.arrived().await;
+            h.app.wf.dismiss(&id).await.unwrap();
+            let pick = next(&h).await;
+            preview.release();
+            pick
+        })
+    })
+    .await;
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(pick["picked"][0]["label"], "widgets#2", "{pick}");
+    assert!(titles(&h).is_empty());
 }
 
 #[tokio::test]

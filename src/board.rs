@@ -3592,6 +3592,9 @@ impl Wf {
         if !self.store.waiting_resolve_seq(BOARD, card.seq, Some("dismissed"), &self.now())? {
             bail!("no open board card {id:?}");
         }
+        if let Some(id) = self.flow_card_claim(card.seq) {
+            self.unclaim(id);
+        }
         if want.at.is_some() || want.token.is_some() {
             self.reach.hit(crate::reach::ReachPoint::DismissAtResolved);
         }
