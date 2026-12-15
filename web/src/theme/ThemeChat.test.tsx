@@ -380,6 +380,84 @@ describe("ThemeChat", () => {
     expect(vi.mocked(library.client.list).mock.calls.length).toBeGreaterThan(reads);
   });
 
+  it("keeps a newer draft the agent proposed while Discard read Your themes", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    const list = vi.mocked(library.client.list);
+    const read = list.getMockImplementation()!;
+    list.mockImplementationOnce(async () => {
+      board.propose("ts1", WARMER);
+      return read();
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session and kept Quay Warmer, because it is not the draft shown here.");
+    expect(board.removes).toEqual([]);
+  });
+
+  it("applies a renamed theme that holds the shown draft's colors instead of saving a copy", async () => {
+    const { user, board } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await follow(user, "warmer still");
+    act(() => board.propose("ts1", WARMER));
+    act(() => board.status("ts1", "answered", "Warmer."));
+    board.themes = [...board.themes, { id: "my-warm", name: "My Warm", updatedAt: AT, version: "m1", file: { ...WARM, name: "My Warm" } }];
+    await user.click(await screen.findByRole("button", { name: "Draft 1: Quay Warm" }));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Theme: My Warm.");
+    expect(board.saves).toEqual([]);
+    expect(board.picks).toEqual([{ theme: "my-warm" }]);
+  });
+
+  it("shows the draft on the board again after an Apply the board refused", async () => {
+    const { user, board, library, paint } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(paint.preview).toHaveBeenCalled());
+    vi.mocked(library.client.pick).mockRejectedValueOnce(new ApiError("http", "the board is busy", 503, null));
+    const before = paint.preview.mock.calls.length;
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText(/Could not switch the theme/);
+    await waitFor(() => expect(paint.preview.mock.calls.length).toBeGreaterThan(before));
+    expect(paint.preview.mock.invocationCallOrder.at(-1)!).toBeGreaterThan(paint.release.mock.invocationCallOrder.at(-1)!);
+    expect(lastPreview(paint)).toEqual(resolveTheme(WARM));
+  });
+
+  it("keeps Continue off while a new session starts", async () => {
+    const board = new FakeBoard();
+    board.sessions = [{ id: "tsx0", basedOn: null, thread: "th", link: null, at: AT, updatedAt: AT, status: "answered", turns: [{ n: 1, text: "ask 0", at: AT, status: "answered", reply: null, repliedAt: null }], revisions: [] }];
+    const { user, client } = await setup({}, board);
+    let launch: (s: ThemeSession) => void = () => {};
+    vi.mocked(client.start).mockImplementationOnce(() => new Promise((resolve) => (launch = resolve)));
+    await user.type(screen.getByRole("textbox", { name: "Describe a theme change" }), "warmer");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("button", { name: "Continue ask 0" })).toBeDisabled();
+    const s: ThemeSession = { ...board.sessions[0]!, id: "ts9", turns: [{ n: 1, text: "warmer", at: AT, status: "pending", reply: null, repliedAt: null }] };
+    board.sessions = [s, ...board.sessions];
+    await act(async () => launch(s));
+    expect(turns()[0]).toHaveTextContent("warmer");
+  });
+
+  it("sends a change up to the board's character limit, counted as the board counts it", async () => {
+    const { user, client } = await setup();
+    const box = screen.getByRole("textbox", { name: "Describe a theme change" });
+    await user.click(box);
+    await user.paste("a".repeat(2001));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("A change can be at most 2000 characters.");
+    expect(client.start).not.toHaveBeenCalled();
+    await user.clear(box);
+    await user.paste("\u{1F525}".repeat(1500));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(client.start).toHaveBeenCalledWith(expect.objectContaining({ request: "\u{1F525}".repeat(1500) })));
+  });
+
   it("keeps a draft that changed while the session was ending, and says so", async () => {
     const { user, board, library } = await setup();
     await start(user, "warmer");

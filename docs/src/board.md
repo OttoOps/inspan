@@ -1609,8 +1609,9 @@ copy. If this page picks another theme while Apply is still reading Your
 themes or saving, Apply stops and says so, though it cannot see a pick made
 in another tab. The session stays open after Apply, so you can keep
 adjusting. **Discard** reads Your themes, ends the session and deletes its
-draft, but only while that draft is unapplied and still belongs to this
-session; a draft that changed meanwhile stays, and the chat says so.
+draft, but only while that draft is unapplied, still belongs to this
+session and still holds the newest draft the chat shows; a draft that
+changed meanwhile stays, and the chat says so.
 **End session** ends the session and keeps its drafts in Your themes, and
 **New session** leaves the current one open for later and starts afresh.
 When the drafts' colors do not load, **Retry** asks the board again.
