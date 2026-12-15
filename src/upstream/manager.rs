@@ -9,7 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use tokio::time::Instant;
 
-use super::config::resolve;
+use super::config::{configured_secrets, resolve};
 use super::{
     BACKOFF_MAX, BACKOFF_MIN, BoxFut, CONNECT_TIMEOUT, Connector, McpConnector, Secret, T3_NAMESPACE, ToolDef,
     ToolFilter, Upstream, UpstreamConfig, UpstreamError, UpstreamState, UpstreamStatus, describe, qualified,
@@ -556,6 +556,7 @@ impl UpstreamManager {
             .map(|config| {
                 let state = SlotState {
                     state: if config.enabled { UpstreamState::Idle } else { UpstreamState::Disabled },
+                    secrets: if config.enabled { configured_secrets(&config) } else { Vec::new() },
                     ..SlotState::default()
                 };
                 Slot { filter: ToolFilter::new(&config.allow, &config.deny), config, state: Mutex::new(state) }

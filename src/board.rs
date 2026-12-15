@@ -2930,7 +2930,7 @@ impl Wf {
         }
         let id = self.alloc_waiting_replacing(
             BOARD,
-            &card_text(c.body),
+            &card_text(&self.redact(c.body.to_string())),
             c.label.map(String::from),
             c.link.map(String::from),
             Some(&data),
@@ -3562,6 +3562,7 @@ impl Wf {
             labels.iter().find(|(c, _, _)| c == id).map(|(_, l, _)| l.clone()).unwrap_or_else(|| id.to_string())
         };
         let ticket_of = |id: &str| labels.iter().find(|(c, _, _)| c == id).map(|(_, _, t)| t.clone());
+        let redact = self.redactor();
         Ok(self
             .store
             .msgs_recent(FEED_KINDS, &to, limit.clamp(1, FEED_MAX))?
@@ -3574,7 +3575,7 @@ impl Wf {
                     (label_of(t), live.unwrap_or(Value::Null)["title"].clone(), status)
                 });
                 let mut v = json!({"handle": m.handle, "at": local_clock(&m.at), "iso": m.at, "label": label_of(&m.from),
-                       "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 200), "ticket": ticket,
+                       "kind": m.kind, "head": truncate_chars(&redact(m.head(usize::MAX)), 200), "ticket": ticket,
                        "ticketLabel": parent.as_ref().map(|p| &p.0), "ticketTitle": parent.as_ref().map(|p| &p.1),
                        "ticketStatus": parent.as_ref().map(|p| p.2)});
                 if m.from == BOARD
@@ -6327,17 +6328,18 @@ impl Wf {
             let mut archive = false;
             let close = match (&answer, busy) {
                 (Some(text), false) => {
-                    let clean = self.redact(text.clone());
+                    let redact = self.redactor();
                     if is_triage {
-                        crate::flow_triage::finalize_triage_answer(&mut data, &clean, &self.now());
+                        crate::flow_triage::finalize_triage_answer(&mut data, text, &self.now(), &redact);
                         data["threadStopped"] = json!(true);
                     } else if is_launch {
-                        crate::launch_line::finish_launch_answer(&mut data, &clean, &self.now());
+                        crate::launch_line::finish_launch_answer(&mut data, text, &self.now(), &redact);
                         data["status"] = json!("answered");
                         data["answeredAt"] = json!(self.now());
                     } else {
+                        let clean = redact(text.clone());
                         data["status"] = json!("answered");
-                        data["answer"] = json!(truncate_chars(&clean, ANSWER_CAP));
+                        data["answer"] = json!(clean);
                         data["answerCut"] = json!(clean.chars().count() > ANSWER_CAP);
                         data["answeredAt"] = json!(self.now());
                     }
@@ -6873,7 +6875,8 @@ impl Wf {
             v["joined"] = json!(true);
             v["last"] = match self.store.msg_last_from(&t.child)? {
                 Some(m) => {
-                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&m.head(usize::MAX), 140), "at": local_clock(&m.at), "iso": m.at});
+                    let redact = self.redactor();
+                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": truncate_chars(&redact(m.head(usize::MAX)), 140), "at": local_clock(&m.at), "iso": m.at});
                     if m.kind == "gate" {
                         if dismissed.is_none() {
                             dismissed = Some(
@@ -6937,30 +6940,41 @@ impl Wf {
     }
 
     pub fn asks(&self) -> Result<Vec<Value>> {
-        Ok(self.store.asks_unsettled(ASKS_SHOWN)?.iter().map(|(seq, d)| ask_view(*seq, d)).collect())
+        let redact = self.redactor();
+        Ok(self.store.asks_unsettled(ASKS_SHOWN)?.iter().map(|(seq, d)| ask_view_with(*seq, d, &redact)).collect())
     }
 
     fn settled(&self) -> Result<(Settled, usize)> {
         let mut tickets = self.settled_tickets()?;
         let total = tickets.len() + self.store.asks_settled_count()?;
         tickets.truncate(SETTLED_SHOWN);
+        let redact = self.redactor();
         let asks: Vec<Value> =
-            self.store.asks_settled(SETTLED_SHOWN)?.iter().map(|(seq, d)| ask_view(*seq, d)).collect();
+            self.store.asks_settled(SETTLED_SHOWN)?.iter().map(|(seq, d)| ask_view_with(*seq, d, &redact)).collect();
         Ok((Settled { tickets, asks }, total))
     }
 
     pub fn snapshot(&self) -> Result<Value> {
-        Ok(self.redact_value(serde_json::to_value(self.board_state()?)?))
+        let redact = self.redactor();
+        let mut state = self.board_state(&redact)?;
+        redact_board_state(&mut state, &redact);
+        Ok(serde_json::to_value(state)?)
     }
 
-    fn board_state(&self) -> Result<BoardState> {
+    fn board_state(&self, redact: &dyn Fn(String) -> String) -> Result<BoardState> {
         let rev = self.revision();
         let raw_cards = self.cards()?;
         let cards: Vec<PlacedCard> = raw_cards
             .iter()
             .map(|c| {
                 let (repo, project) = c.home().map_or((Value::Null, Value::Null), |t| self.place_of(t));
-                PlacedCard { card: c.clone(), repo, project }
+                let mut card = c.clone();
+                if let Some(h) = card.handle.as_deref()
+                    && let Ok(Some(m)) = self.store.msg_get(h)
+                {
+                    card.text = card_text(&redact(m.body));
+                }
+                PlacedCard { card, repo, project }
             })
             .collect();
         let tree = self.tree()?;
@@ -8094,13 +8108,110 @@ fn local_clock_date(s: &str) -> String {
     crate::clock::parse_ts(s).map(crate::clock::local_datetime).unwrap_or_else(|| s.to_string())
 }
 
+fn redact_opt(opt: &mut Option<String>, redact: &dyn Fn(String) -> String) {
+    if let Some(s) = opt.take() {
+        *opt = Some(redact(s));
+    }
+}
+
+fn redact_card(card: &mut Card, redact: &dyn Fn(String) -> String) {
+    card.text = redact(std::mem::take(&mut card.text));
+    redact_opt(&mut card.label, redact);
+    redact_opt(&mut card.resolution, redact);
+    redact_opt(&mut card.ask, redact);
+    redact_opt(&mut card.cause, redact);
+    redact_opt(&mut card.ready_when, redact);
+    for o in &mut card.options {
+        *o = redact(std::mem::take(o));
+    }
+    for a in &mut card.asked {
+        a.text = redact(std::mem::take(&mut a.text));
+        if let Some(ans) = a.answer.as_mut() {
+            ans.text = redact(std::mem::take(&mut ans.text));
+        }
+    }
+    if let Some(f) = card.flow.as_mut() {
+        f.title = redact(std::mem::take(&mut f.title));
+    }
+    if let Some(w) = card.worker.as_mut() {
+        w.label = redact(std::mem::take(&mut w.label));
+    }
+}
+
+fn redact_board_state(state: &mut BoardState, redact: &dyn Fn(String) -> String) {
+    let rv = |v: &mut Value| *v = crate::wf::redact_board_json(std::mem::take(v), redact);
+    for placed in &mut state.cards {
+        redact_card(&mut placed.card, redact);
+        rv(&mut placed.repo);
+        rv(&mut placed.project);
+    }
+    for g in &mut state.causes {
+        g.cause = redact(std::mem::take(&mut g.cause));
+    }
+    for v in &mut state.tree {
+        rv(v);
+    }
+    for v in &mut state.feed {
+        rv(v);
+    }
+    for v in &mut state.asks {
+        rv(v);
+    }
+    for v in &mut state.settled.tickets {
+        rv(v);
+    }
+    for v in &mut state.settled.asks {
+        rv(v);
+    }
+    for ctx in &mut state.contexts {
+        ctx.name = redact(std::mem::take(&mut ctx.name));
+    }
+    for item in state.new_issues.iter_mut().chain(&mut state.dismissed_issues) {
+        redact_opt(&mut item.issue.title, redact);
+        redact_opt(&mut item.issue.note, redact);
+        redact_opt(&mut item.issue.thread_title, redact);
+    }
+    for v in &mut state.loose_prs {
+        rv(v);
+    }
+    rv(&mut state.flow_triage);
+    redact_opt(&mut state.service.t3.last_error, redact);
+    rv(&mut state.service.update);
+    rv(&mut state.service.skills);
+    rv(&mut state.routing);
+    for session in &mut state.theme_sessions {
+        for turn in &mut session.turns {
+            turn.text = redact(std::mem::take(&mut turn.text));
+            redact_opt(&mut turn.reply, redact);
+        }
+        for rev in &mut session.revisions {
+            rev.name = redact(std::mem::take(&mut rev.name));
+        }
+    }
+}
+
 pub fn ask_view(seq: i64, d: &Value) -> Value {
+    ask_view_with(seq, d, &|s| s)
+}
+
+pub(crate) fn ask_view_with(seq: i64, d: &Value, redact: &dyn Fn(String) -> String) -> Value {
     let mut v = d.clone();
     v["id"] = json!(format!("q{seq}"));
     v["seq"] = json!(seq);
     v["atLocal"] = json!(d["at"].as_str().map(local_clock));
-    if let (None, Some(a)) = (d.get("answerCut"), d["answer"].as_str()) {
-        v["answerCut"] = json!(a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3);
+    if let Some(a) = d["answer"].as_str() {
+        let clean = redact(a.to_string());
+        let changed = clean != a;
+        let over = clean.chars().count() > ANSWER_CAP;
+        if d.get("answerCut").is_none() {
+            v["answerCut"] = json!(a.ends_with("...") && a.chars().count() == ANSWER_CAP + 3);
+            v["answer"] = json!(if changed && over { truncate_chars(&clean, ANSWER_CAP) } else { clean });
+        } else if d["answerCut"] == json!(false) && !changed {
+            v["answer"] = json!(clean);
+        } else {
+            v["answerCut"] = json!(over);
+            v["answer"] = json!(truncate_chars(&clean, ANSWER_CAP));
+        }
     }
     v
 }

@@ -1514,13 +1514,15 @@ async fn a_follow_up_whose_send_receipt_was_lost_still_takes_its_reply_at_the_de
     assert_eq!((&turn["status"], &turn["reply"]), (&json!("answered"), &json!("Proposed a cooler one.")), "{turn}");
 }
 
-async fn server_with_upstream_secret(secret: &str) -> (Srv, tempfile::TempDir) {
+async fn server_with_upstream_secret_file(initial: Option<&str>) -> (Srv, tempfile::TempDir, std::path::PathBuf) {
     use inspan::upstream::UpstreamManager;
     use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
 
     let dir = tempfile::tempdir().unwrap();
     let secret_path = dir.path().join("docs.token");
-    std::fs::write(&secret_path, format!("{secret}\n")).unwrap();
+    if let Some(secret) = initial {
+        std::fs::write(&secret_path, format!("{secret}\n")).unwrap();
+    }
     let config = Config::from_value(json!({
         "upstreams": [{
             "name": "docs",
@@ -1535,7 +1537,7 @@ async fn server_with_upstream_secret(secret: &str) -> (Srv, tempfile::TempDir) {
     let conn = FakeConnector::new();
     conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
     let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
-    (start(H::with_upstreams(config, manager)).await, dir)
+    (start(H::with_upstreams(config, manager)).await, dir, secret_path)
 }
 
 fn ask_by_id<'a>(asks: &'a Value, id: &str) -> &'a Value {
@@ -1543,13 +1545,14 @@ fn ask_by_id<'a>(asks: &'a Value, id: &str) -> &'a Value {
 }
 
 #[tokio::test]
-async fn board_snapshot_and_events_redact_upstream_and_t3_credentials_across_agent_replies() {
+async fn board_snapshot_and_events_redact_upstream_and_t3_credentials_before_warmup() {
     const UP_CRED: &str = "up-cred-snapshot-98765";
     const T3_CRED: &str = "vtok-snapshot-43210";
 
-    let (s, _secret_dir) = server_with_upstream_secret(UP_CRED).await;
+    // Warm-up is intentionally held (upstreams.tools() is never called) so we verify
+    // configured upstream credentials are redacted even on the first snapshot / SSE frame.
+    let (s, _secret_dir, _) = server_with_upstream_secret_file(Some(UP_CRED)).await;
     let csrf = s.csrf();
-    s.h.app.upstreams.tools().await;
     s.h.fake.set_voice(&s.base, &[T3_CRED]);
 
     let mut events = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
@@ -1617,72 +1620,131 @@ async fn board_snapshot_and_events_redact_upstream_and_t3_credentials_across_age
 }
 
 #[tokio::test]
-async fn board_snapshot_and_events_redact_credentials_learned_after_replies_are_stored() {
-    const LATE_CRED: &str = "late-upstream-cred-24680";
+async fn board_snapshot_and_events_redact_delayed_credentials_across_truncation_cutoffs() {
+    const LATE_CRED: &str = "late-boundary-cred-24680";
 
-    // Do NOT connect the upstream yet so the answers land raw in SQLite.
-    let (s, _secret_dir) = server_with_upstream_secret(LATE_CRED).await;
+    // Start without the secret file on disk so every reply and excerpt lands raw in SQLite.
+    let (s, _secret_dir, secret_path) = server_with_upstream_secret_file(None).await;
     let csrf = s.csrf();
 
+    let long_1500 = format!("{}{LATE_CRED}-tail", "a".repeat(1490));
     let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Late?"})), Some(&csrf)).await;
     assert_eq!(code, 200, "{ask}");
     let ask_id = ask["id"].as_str().unwrap().to_string();
     let ask_thread = ask["thread"].as_str().unwrap().to_string();
-    agent_said(&s, &ask_thread, &[("Late?", &format!("Answer saw {LATE_CRED}."))]);
+    agent_said(&s, &ask_thread, &[("Late?", &long_1500)]);
     assert!(!s.h.app.wf.check_asks(None).await.unwrap());
 
     let (_, session) = start_session(&s, "cooler", Value::Null).await;
     let session_thread = session["thread"].as_str().unwrap().to_string();
-    agent_said(&s, &session_thread, &[("brief", &format!("Reply saw {LATE_CRED}."))]);
+    agent_said(&s, &session_thread, &[("brief", &long_1500)]);
     assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
 
-    // Now connect the upstream so its credential is learned after persistence.
+    // Gate card straddling the 400-char card_text cut and a note straddling the 140/200-char head cuts.
+    crate::board::join_board(&s.h, TICKET, "widgets#41").await;
+    let long_400 = format!("**ACTION NEEDED:** {}{LATE_CRED}-tail", "b".repeat(390));
+    s.h.wf(TICKET, "send", json!({"kind": "gate", "gate": "review", "body": long_400})).await;
+    let long_200 = format!("{}{LATE_CRED}-mid{}{LATE_CRED}-end", "c".repeat(130), "d".repeat(45));
+    s.h.wf(TICKET, "send", json!({"kind": "note", "body": long_200})).await;
+
+    // Now the secret file appears and upstream warm-up learns the credential after persistence.
+    std::fs::write(&secret_path, format!("{LATE_CRED}\n")).unwrap();
     s.h.app.upstreams.tools().await;
 
     let st = s.get("/api/state").await;
-    assert!(!st.to_string().contains(LATE_CRED), "{st}");
-    assert_eq!(ask_by_id(&st["asks"], &ask_id)["answer"], "Answer saw [redacted].");
-    assert_eq!(st["themeSessions"][0]["turns"][0]["reply"], "Reply saw [redacted].");
+    assert!(!st.to_string().contains("late-boundary"), "{st}");
+    assert!(ask_by_id(&st["asks"], &ask_id)["answer"].as_str().unwrap().contains("[redacted]"), "{st}");
+    assert!(st["themeSessions"][0]["turns"][0]["reply"].as_str().unwrap().contains("[redacted]"), "{st}");
+    assert!(st["cards"][0]["text"].as_str().unwrap().contains("[redacted]"), "{st}");
+    assert!(st["feed"].as_array().unwrap().iter().any(|f| f["head"].as_str().unwrap().contains("[redacted]")), "{st}");
+    assert!(st["tree"][0]["last"]["head"].as_str().unwrap().contains("[redacted]"), "{st}");
 
     let mut events = s.http.get(format!("{}/api/events", s.base)).send().await.unwrap();
     let mut buf = Vec::new();
     let frame = crate::board::next_state(&mut events, &mut buf).await;
-    assert!(!frame.to_string().contains(LATE_CRED), "{frame}");
-    assert_eq!(ask_by_id(&frame["asks"], &ask_id)["answer"], "Answer saw [redacted].");
-    assert_eq!(frame["themeSessions"][0]["turns"][0]["reply"], "Reply saw [redacted].");
+    assert!(!frame.to_string().contains("late-boundary"), "{frame}");
+    assert!(ask_by_id(&frame["asks"], &ask_id)["answer"].as_str().unwrap().contains("[redacted]"), "{frame}");
+    assert!(frame["themeSessions"][0]["turns"][0]["reply"].as_str().unwrap().contains("[redacted]"), "{frame}");
+    assert!(frame["cards"][0]["text"].as_str().unwrap().contains("[redacted]"), "{frame}");
 
-    // Settled asks must be redacted in the snapshot too.
+    // Settled asks must also redact without leaking a prefix.
     let (code, settled) = call(&s, Method::POST, &format!("/api/asks/{ask_id}/settle"), None, Some(&csrf)).await;
     assert_eq!(code, 200, "{settled}");
     let st_after = s.get("/api/state").await;
-    assert!(!st_after.to_string().contains(LATE_CRED), "{st_after}");
-    assert_eq!(ask_by_id(&st_after["settled"]["asks"], &ask_id)["answer"], "Answer saw [redacted].");
+    assert!(!st_after.to_string().contains("late-boundary"), "{st_after}");
+    assert!(ask_by_id(&st_after["settled"]["asks"], &ask_id)["answer"].as_str().unwrap().contains("[redacted]"));
 }
 
 #[tokio::test]
-async fn board_replies_redact_upstream_credentials_before_truncation() {
-    const EDGE_CRED: &str = "edge-boundary-secret-77777";
+async fn board_redaction_preserves_wire_schema_and_parses_structured_replies_first() {
+    use inspan::upstream::UpstreamManager;
+    use inspan::upstream::fake::{FakeConnector, FakeUpstream, tool};
 
-    let (s, _secret_dir) = server_with_upstream_secret(EDGE_CRED).await;
+    let dir = tempfile::tempdir().unwrap();
+    let key_path = dir.path().join("key.token");
+    let status_path = dir.path().join("status.token");
+    let digits_path = dir.path().join("digits.token");
+    std::fs::write(&key_path, "cards\n").unwrap();
+    std::fs::write(&status_path, "answered\n").unwrap();
+    std::fs::write(&digits_path, "1797\n").unwrap();
+    let config = Config::from_value(json!({
+        "upstreams": [{
+            "name": "docs",
+            "transport": "http",
+            "http": {
+                "url": "http://127.0.0.1:9/mcp",
+                "headers": {
+                    "X-Key": format!("${{file:{}}}", key_path.display()),
+                    "X-Status": format!("${{file:{}}}", status_path.display()),
+                    "X-Digits": format!("${{file:{}}}", digits_path.display()),
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let conn = FakeConnector::new();
+    conn.add(FakeUpstream::new("docs", vec![tool("ping", "", json!({}))]));
+    let manager = std::sync::Arc::new(UpstreamManager::with_connector(config.upstreams.clone(), conn));
+    let s = start(H::with_upstreams(config, manager)).await;
     let csrf = s.csrf();
-    s.h.app.upstreams.tools().await;
 
-    let long_reply = format!("{}{EDGE_CRED}-tail", "a".repeat(1490));
-
-    let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Long?"})), Some(&csrf)).await;
+    let (code, ask) = call(&s, Method::POST, "/api/ask", Some(json!({"question": "Check?"})), Some(&csrf)).await;
     assert_eq!(code, 200, "{ask}");
     let ask_id = ask["id"].as_str().unwrap().to_string();
     let ask_thread = ask["thread"].as_str().unwrap().to_string();
-    agent_said(&s, &ask_thread, &[("Long?", &long_reply)]);
+    agent_said(&s, &ask_thread, &[("Check?", "Mentions cards, answered, and 1797.")]);
     assert!(!s.h.app.wf.check_asks(None).await.unwrap());
 
-    let (_, session) = start_session(&s, "contrast", Value::Null).await;
-    let session_thread = session["thread"].as_str().unwrap().to_string();
-    agent_said(&s, &session_thread, &[("brief", &long_reply)]);
-    assert!(!s.h.app.wf.check_theme_sessions(None).await.unwrap());
-
     let st = s.get("/api/state").await;
-    assert!(!st.to_string().contains("edge-boundary"), "{st}");
-    assert!(ask_by_id(&st["asks"], &ask_id)["answer"].as_str().unwrap().contains("[redacted]"), "{st}");
-    assert!(st["themeSessions"][0]["turns"][0]["reply"].as_str().unwrap().contains("[redacted]"), "{st}");
+    // Wire schema keys, numeric fields, and status enums must survive intact.
+    assert!(st["cards"].is_array(), "cards key must remain an array: {st}");
+    assert!(st["rev"].is_u64(), "rev must remain a number: {st}");
+    let row = ask_by_id(&st["asks"], &ask_id);
+    assert_eq!(row["status"], "answered", "status enum must stay intact: {row}");
+    assert_eq!(row["answer"], "Mentions [redacted], [redacted], and [redacted].");
+
+    // Structured launch resolver still parses JSON whose keys/values overlap a tracked secret,
+    // while redacting display text like clarification questions.
+    s.h.fake.set_projects(vec![inspan::fake::project("p1", "/tmp/cards")]);
+    let (code, launch) =
+        call(&s, Method::POST, "/api/launch", Some(json!({"issues": ["open the cards bug"]})), Some(&csrf)).await;
+    assert_eq!(code, 200, "{launch}");
+    let launch_id = launch["results"][0]["resolve"].as_str().unwrap().to_string();
+    let launch_thread = s.h.app.store.asks_open().unwrap().last().unwrap().1["thread"].as_str().unwrap().to_string();
+    let structured = json!({
+        "lines": [{
+            "line": 1,
+            "question": "Did you mean cards issue 1797?",
+            "options": [{"issue": "acme/cards#12", "project": "p1"}]
+        }]
+    })
+    .to_string();
+    agent_said(&s, &launch_thread, &[("resolve", &structured)]);
+    assert!(!s.h.app.wf.check_asks(None).await.unwrap());
+    let status = s.get(&format!("/api/launch/{launch_id}")).await;
+    let res = &status["results"][0];
+    assert_eq!(res["resolution"], "clarify", "structured launch reply must parse: {status}");
+    assert_eq!(res["question"], "Did you mean [redacted] issue [redacted]?");
+    assert_eq!(res["options"][0]["project"], "p1");
+    assert_eq!(res["options"][0]["issue"], "acme/cards#12");
 }

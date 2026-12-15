@@ -294,6 +294,41 @@ pub fn resolve_value(raw: &str) -> Result<Secret, UpstreamError> {
     resolve_parts(raw).map(|r| Secret::new(r.value))
 }
 
+/// Best-effort resolution of configured credential values for redaction before any transport connects.
+pub fn configured_secrets(cfg: &UpstreamConfig) -> Vec<Secret> {
+    let mut secrets = Vec::new();
+    let mut collect_map = |map: &BTreeMap<String, String>| {
+        for v in map.values() {
+            if let Ok(r) = resolve_parts(v)
+                && !r.parts.is_empty()
+            {
+                for p in r.parts {
+                    push_secret(&mut secrets, p);
+                }
+                push_secret(&mut secrets, r.value);
+            }
+        }
+    };
+    match (cfg.transport, &cfg.stdio, &cfg.http) {
+        (Transport::Stdio, Some(s), _) => collect_map(&s.env),
+        (Transport::Http, _, Some(h)) => {
+            collect_map(&h.headers);
+            if let Ok(url) = resolve_parts(&h.url) {
+                for p in url.parts {
+                    push_secret(&mut secrets, p);
+                }
+                if let Ok(parsed) = reqwest::Url::parse(&url.value) {
+                    for s in url_credentials(&parsed) {
+                        push_secret(&mut secrets, s);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    secrets
+}
+
 pub fn resolve(cfg: &UpstreamConfig) -> Result<ResolvedUpstream, UpstreamError> {
     let ns = &cfg.name;
     let named = |e: UpstreamError| UpstreamError::Config(format!("{ns}: {}", e.message()));

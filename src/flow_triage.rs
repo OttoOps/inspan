@@ -330,10 +330,22 @@ pub fn parse_triage_proposal(
     snapshot: &[TriageSnapshotNode],
     default_repo: Option<&str>,
 ) -> Result<(Option<String>, Vec<TriageChange>)> {
+    parse_triage_proposal_with(raw, snapshot, default_repo, &|s| s)
+}
+
+fn parse_triage_proposal_with(
+    raw: &str,
+    snapshot: &[TriageSnapshotNode],
+    default_repo: Option<&str>,
+    redact: &dyn Fn(String) -> String,
+) -> Result<(Option<String>, Vec<TriageChange>)> {
     let obj =
         extract_json_object(raw).ok_or_else(|| anyhow!("triage reply did not contain a valid JSON proposal object"))?;
-    let summary =
-        obj["summary"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| truncate_chars(s, MAX_SUMMARY_CHARS));
+    let summary = obj["summary"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate_chars(&redact(s.to_string()), MAX_SUMMARY_CHARS));
     let raw_changes = match obj.get("changes") {
         Some(Value::Array(arr)) => arr.as_slice(),
         None if summary.is_some() => &[],
@@ -387,7 +399,7 @@ pub fn parse_triage_proposal(
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(|s| truncate_chars(s, MAX_REASON_CHARS))
+            .map(|s| truncate_chars(&redact(s.to_string()), MAX_REASON_CHARS))
             .unwrap_or_default();
 
         match kind {
@@ -540,10 +552,10 @@ pub fn parse_triage_proposal(
     Ok((summary, out))
 }
 
-pub(crate) fn finalize_triage_answer(data: &mut Value, raw_text: &str, now: &str) {
+pub(crate) fn finalize_triage_answer(data: &mut Value, raw_text: &str, now: &str, redact: &dyn Fn(String) -> String) {
     let snapshot: Vec<TriageSnapshotNode> = serde_json::from_value(data["snapshot"].clone()).unwrap_or_default();
     let default_repo = data["repos"].as_array().filter(|a| a.len() == 1).and_then(|a| a[0].as_str());
-    match parse_triage_proposal(raw_text, &snapshot, default_repo) {
+    match parse_triage_proposal_with(raw_text, &snapshot, default_repo, redact) {
         Ok((summary, changes)) => {
             data["status"] = json!("ready");
             data["summary"] = json!(summary);
@@ -553,7 +565,7 @@ pub(crate) fn finalize_triage_answer(data: &mut Value, raw_text: &str, now: &str
         }
         Err(e) => {
             data["status"] = json!("failed");
-            data["error"] = json!(e.to_string());
+            data["error"] = json!(redact(e.to_string()));
             data["changes"] = json!([]);
             data["finishedAt"] = json!(now);
         }

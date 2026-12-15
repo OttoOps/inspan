@@ -332,7 +332,11 @@ pub fn clarify(question: &str, options: &[LaunchOption]) -> Value {
     json!({"ok": false, "resolution": "clarify", "question": question, "options": options})
 }
 
-fn line_outcome(entry: Option<&Value>, titles: &BTreeMap<String, String>) -> std::result::Result<Vec<Value>, Value> {
+fn line_outcome(
+    entry: Option<&Value>,
+    titles: &BTreeMap<String, String>,
+    redact: &dyn Fn(String) -> String,
+) -> std::result::Result<Vec<Value>, Value> {
     let Some(entry) = entry else { return Err(failed("the board model gave no answer for this line")) };
     let known = |p: &Value| -> std::result::Result<Option<String>, String> {
         match p.as_str().map(str::trim).filter(|p| !p.is_empty()) {
@@ -347,10 +351,12 @@ fn line_outcome(entry: Option<&Value>, titles: &BTreeMap<String, String>) -> std
         for i in issues.iter().take(MAX_LINE_ISSUES) {
             let issue = i["issue"].as_str().map(str::trim).unwrap_or_default();
             if parse_issue(issue).is_none() {
-                return Err(failed(&format!("the board model gave {issue:?}, which is not an issue reference")));
+                return Err(failed(&redact(format!(
+                    "the board model gave {issue:?}, which is not an issue reference"
+                ))));
             }
-            let Some(project) = known(&i["project"]).map_err(|e| failed(&e))? else {
-                return Err(failed(&format!("the board model named no T3 project for {issue}")));
+            let Some(project) = known(&i["project"]).map_err(|e| failed(&redact(e)))? else {
+                return Err(failed(&redact(format!("the board model named no T3 project for {issue}"))));
             };
             refs.push(json!({"issue": issue, "project": project}));
         }
@@ -367,10 +373,10 @@ fn line_outcome(entry: Option<&Value>, titles: &BTreeMap<String, String>) -> std
                 Some(LaunchOption { title: titles[&project].clone(), project, issue: issue.to_string() })
             })
             .collect();
-        return Err(clarify(&truncate_chars(question, MAX_QUESTION_CHARS), &options));
+        return Err(clarify(&truncate_chars(&redact(question.to_string()), MAX_QUESTION_CHARS), &options));
     }
     match entry["error"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
-        Some(e) => Err(failed(&truncate_chars(e, MAX_ERROR_CHARS))),
+        Some(e) => Err(failed(&truncate_chars(&redact(e.to_string()), MAX_ERROR_CHARS))),
         None => Err(failed("the board model could not resolve this line")),
     }
 }
@@ -382,7 +388,7 @@ fn settle_if_done(data: &mut Value, now: &str) {
     }
 }
 
-pub(crate) fn finish_launch_answer(data: &mut Value, text: &str, now: &str) {
+pub(crate) fn finish_launch_answer(data: &mut Value, text: &str, now: &str, redact: &dyn Fn(String) -> String) {
     let titles: BTreeMap<String, String> = data["projects"]
         .as_array()
         .into_iter()
@@ -398,7 +404,7 @@ pub(crate) fn finish_launch_answer(data: &mut Value, text: &str, now: &str) {
         let outcome = if parsed.is_none() {
             Err(failed("the board model did not answer with the JSON it was asked for"))
         } else {
-            line_outcome(entries.iter().find(|e| e["line"].as_u64() == Some(i as u64 + 1)), &titles)
+            line_outcome(entries.iter().find(|e| e["line"].as_u64() == Some(i as u64 + 1)), &titles, redact)
         };
         match outcome {
             Ok(refs) => {
