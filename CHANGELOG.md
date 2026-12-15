@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.91.1](https://github.com/OttoOps/inspan/compare/v0.91.0...v0.91.1) - 2026-12-15
+
+### Fixed
+
+- tighten launch match and PR status node checks
+- require transcript fields and follow truncated openers
+- verify transcript provenance and scan stability
+- harden moved-launch thread lookup and pagination
+- reconcile moved launches and read context atomically
+- check issue node on launch resend
+
 ## [0.91.0](https://github.com/OttoOps/inspan/compare/v0.90.1...v0.91.0) - 2026-12-15
 
 ### Added
