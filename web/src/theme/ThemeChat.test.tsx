@@ -453,6 +453,10 @@ describe("ThemeChat", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("A change can be at most 2000 characters.");
     expect(client.start).not.toHaveBeenCalled();
     await user.clear(box);
+    await user.paste(`\uFEFF${"a".repeat(2000)}`);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(client.start).not.toHaveBeenCalled();
+    await user.clear(box);
     await user.paste("\u{1F525}".repeat(1500));
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(client.start).toHaveBeenCalledWith(expect.objectContaining({ request: "\u{1F525}".repeat(1500) })));

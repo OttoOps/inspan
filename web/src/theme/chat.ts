@@ -2,7 +2,7 @@ import type { ThemeRevision } from "../api/generated/ThemeRevision";
 import type { ThemeSession } from "../api/generated/ThemeSession";
 import type { TurnStatus } from "../api/generated/TurnStatus";
 import { parseColor } from "./color";
-import { resolveTheme } from "./resolve";
+import { resolveTheme, type ResolvedTheme } from "./resolve";
 import type { ThemeFile } from "./schema";
 
 export const MAX_SESSIONS = 8;
@@ -87,12 +87,18 @@ function samePalette(a: Record<string, string>, b: Record<string, string>): bool
   });
 }
 
+export function samePalettes(x: ResolvedTheme, y: ResolvedTheme): boolean {
+  return samePalette(x.light, y.light) && samePalette(x.dark, y.dark);
+}
+
 export function sameColors(a: ThemeFile, b: ThemeFile): boolean {
   try {
-    const x = resolveTheme(a);
-    const y = resolveTheme(b);
-    return samePalette(x.light, y.light) && samePalette(x.dark, y.dark);
+    return samePalettes(resolveTheme(a), resolveTheme(b));
   } catch {
     return false;
   }
+}
+
+export function boardTrim(text: string): string {
+  return text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 }
