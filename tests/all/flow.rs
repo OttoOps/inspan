@@ -3365,6 +3365,76 @@ async fn sequential_ticket_part_chains_emit_pr_stack_and_unblock_when_earlier_pa
     assert_eq!(labels(&f2["blocked"]), ["widgets#103"], "{f2}");
 }
 
+fn serializing_flow(launch: &str) -> H {
+    let cfg = Config::from_value(json!({"flow": {
+        "repos": [REPO, TOOLS], "maxTickets": 3, "launch": launch, "serializeFileConflicts": true
+    }}))
+    .unwrap();
+    let h = H::build(Vec::new(), cfg);
+    h.github.add_repo(REPO);
+    h.github.add_repo(TOOLS);
+    h.fake.set_projects(vec![project("p-widgets", "/src/widgets"), project("p-tools", "/src/tools")]);
+    h.remotes.set("/src/widgets", "git@github.com:acme/widgets.git");
+    h.remotes.set("/src/tools", "git@github.com:acme/tools.git");
+    h
+}
+
+#[tokio::test]
+async fn a_failed_live_conflict_check_defers_only_the_affected_pick() {
+    let h = serializing_flow("auto");
+    issue(&h, REPO, 1, &[LANE], 1);
+    issue(&h, REPO, 2, &[], 2);
+    issue(&h, TOOLS, 3, &[], 3);
+    h.github.fault(Rule::on("flowOpenPrs").target(REPO).call(1).fail(Failure::down("read timed out")));
+
+    let r = result(&h.exec("async () => wf.flow.start({ lane: 'alpha', slots: 1 })").await);
+    let picked = &r["pick"]["picked"];
+    assert_eq!(picked[0]["launched"]["ok"], true, "{r}");
+    assert_eq!(labels(picked), ["widgets#1", "widgets#2", "tools#3"]);
+    assert_eq!(picked[1]["retryable"], true, "{r}");
+    let reason = picked[1]["reason"].as_str().unwrap();
+    assert!(reason.contains("live file conflict") && reason.contains("read timed out"), "{reason}");
+    assert_eq!(picked[2]["launched"]["ok"], true, "{r}");
+    assert_eq!(titles(&h), ["widgets#1: Issue 1", "tools#3: Issue 3"]);
+    let feed = h.app.wf.feed(10).unwrap();
+    assert!(
+        feed.iter()
+            .any(|m| m["kind"] == "event" && m["head"] == format!("Flow deferred widgets#2 for retry: {reason}")),
+        "{feed:?}"
+    );
+
+    let view = flow(&h).await;
+    assert!(labels(&view["skipped"]).is_empty(), "{view}");
+    assert_eq!(labels(&view["queue"]), ["widgets#2"]);
+    assert_eq!(next(&h).await["picked"][0]["launched"]["ok"], true);
+    assert_eq!(titles(&h), ["widgets#1: Issue 1", "tools#3: Issue 3", "widgets#2: Issue 2"]);
+}
+
+#[tokio::test]
+async fn a_failed_live_conflict_check_on_a_card_allows_a_new_offer() {
+    let h = serializing_flow("ask");
+    issue(&h, REPO, 1, &[], 1);
+    ticket(&h, "mcp:t1", "widgets#1").await;
+    issue(&h, REPO, 2, &[], 2);
+    let pick = next(&h).await;
+    let card = pick["picked"][0]["card"].as_str().unwrap();
+    h.github.fault(Rule::on("flowOpenPrs").target(REPO).call(1).fail(Failure::refused("PRs unavailable")));
+
+    let error = h.app.wf.answer(card, "launch").await.unwrap_err().to_string();
+    assert!(error.contains("resolved and nothing launched") && error.contains("PRs unavailable"), "{error}");
+    assert!(h.fake.launched().is_empty());
+    assert!(flow_cards(&h).is_empty());
+    let feed = h.app.wf.feed(10).unwrap();
+    assert!(
+        feed.iter().any(|m| m["kind"] == "event" && m["head"].as_str().unwrap().contains("PRs unavailable")),
+        "{feed:?}"
+    );
+    let again = next(&h).await;
+    assert_eq!(again["picked"][0]["label"], "widgets#2", "{again}");
+    h.app.wf.answer(again["picked"][0]["card"].as_str().unwrap(), "launch").await.unwrap();
+    assert_eq!(titles(&h), ["widgets#2: Issue 2"]);
+}
+
 #[tokio::test]
 async fn file_conflicts_verify_paths_against_repo_tree_and_serialize_when_enabled() {
     let td = tempfile::tempdir().unwrap();
