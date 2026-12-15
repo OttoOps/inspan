@@ -680,7 +680,21 @@ describe("ThemeChat", () => {
       throw new ApiError("network", "the connection dropped", 0, null);
     });
     await user.click(screen.getByRole("button", { name: "Discard" }));
-    await screen.findByText("Discarded the draft Quay Warm and ended the theme session.");
+    await screen.findByText("Ended the theme session. Quay Warm is no longer in Your themes, though Discard got no answer to its delete: the connection dropped.");
+  });
+
+  it("never claims a delete with no answer when another tab saved the draft meanwhile", async () => {
+    const { user, board, library } = await setup();
+    await start(user, "warmer");
+    act(() => board.propose("ts1", WARM));
+    act(() => board.status("ts1", "answered", "Warmed it."));
+    await waitFor(() => expect(screen.getByRole("group", { name: "Shown draft" })).toHaveTextContent("Quay Warm"));
+    vi.mocked(library.client.remove).mockImplementationOnce(async () => {
+      board.themes = board.themes.map(({ proposal: _, ...t }) => (t.id === "quay-warm" ? { ...t, version: "w9" } : t));
+      throw new ApiError("network", "the connection dropped", 0, null);
+    });
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByText("Ended the theme session without deleting a draft, because Quay Warm changed after Discard read it.");
   });
 
   it("says it could not confirm a delete when neither the answer nor a later read came back", async () => {
