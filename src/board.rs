@@ -4360,12 +4360,12 @@ impl Wf {
         self.launch_claims.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn unclaim(&self, id: u64) {
+    pub(crate) fn unclaim(&self, id: u64) {
         self.claims().retain(|c| c.id != id);
     }
 
-    pub(crate) fn flow_card_claimed(&self, seq: i64) -> bool {
-        self.claims().iter().any(|c| c.flow_card == Some(seq))
+    pub(crate) fn flow_card_claim(&self, seq: i64) -> Option<u64> {
+        self.claims().iter().find(|c| c.flow_card == Some(seq)).map(|c| c.id)
     }
 
     pub(crate) fn claimed_launches(&self, except: &[u64]) -> Vec<Claimed> {

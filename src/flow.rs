@@ -4758,6 +4758,9 @@ impl Wf {
         let mut retired = Vec::new();
         for (c, _) in self.flow_cards()? {
             if self.retire_flow_card(&c, note)? {
+                if let Some(id) = self.flow_card_claim(c.seq) {
+                    self.unclaim(id);
+                }
                 retired.push(c.id);
             }
         }
@@ -4868,9 +4871,33 @@ impl Wf {
         let g = self.lock.lock().await;
         let covered = reads.capacity_repos();
         let read_ok = reads.covered.clone();
-        let view = self.flow_build(&self.config(), &cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let runs = self.flow_runs()?;
         let held: HashSet<String> = runs.iter().flat_map(FlowRun::held_keys).collect();
+        let mut retired = Vec::new();
+        let mut previewing = Vec::new();
+        let mut flow_cards = Vec::new();
+        for (card, pick) in self.flow_cards()? {
+            let Some(id) = self.flow_card_claim(card.seq) else {
+                flow_cards.push((card, pick));
+                continue;
+            };
+            let note = if cfg.launch == Launch::Auto {
+                "flow.launch is auto"
+            } else {
+                let others = self.open_tickets_but(&[id])?;
+                let ready = self.flow_build(&self.config(), &cfg, reads.clone(), others, &closed, &sc, Build::Read)?;
+                if !held.contains(&node_key(&pick.repo, pick.number)) && ready.queue.iter().any(|i| same(&pick, i)) {
+                    previewing.push((pick, card.id));
+                    continue;
+                }
+                "no longer ready"
+            };
+            if self.retire_flow_card(&card, note)? {
+                self.unclaim(id);
+                retired.push(card.id);
+            }
+        }
+        let view = self.flow_build(&self.config(), &cfg, reads, self.open_tickets()?, &closed, &sc, Build::Write)?;
         let cap_free = self.flow_room()?;
         let mut chosen: HashSet<String> = HashSet::new();
         let active =
@@ -4902,18 +4929,13 @@ impl Wf {
             .collect();
         let free = view.free.saturating_sub(run_picks.len()).min(active.cap_free).min(room - run_picks.len());
         let most_left = active.most;
-        let flow_cards = self.flow_cards()?;
         let card_refs: Vec<(String, FlowPick)> = flow_cards.iter().map(|(c, p)| (c.id.clone(), p.clone())).collect();
         let PickPlan { mut offered, retire, picks } =
             plan_picks(cfg.launch, &queue, &card_refs, free, most.map(|_| most_left), conflict_adj.as_ref());
         let has_room = free > offered.len();
-        let mut retired = Vec::new();
+        offered.extend(previewing);
         for (idx, note) in retire {
-            let (c, pick) = &flow_cards[idx];
-            if cfg.launch == Launch::Ask && self.flow_card_claimed(c.seq) {
-                offered.push((pick.clone(), c.id.clone()));
-                continue;
-            }
+            let (c, _) = &flow_cards[idx];
             if self.retire_flow_card(c, note)? {
                 retired.push(c.id.clone());
             }
@@ -5068,7 +5090,7 @@ impl Wf {
             bail!("card {} takes \"{LAUNCH}\" or \"{SKIP}\"", card.id);
         }
         let mut held = self.flow_lock.lock().await;
-        if self.flow_card_claimed(card.seq) {
+        if self.flow_card_claim(card.seq).is_some() {
             bail!("card {} is already being answered", card.id);
         }
         let cfg = self.config().flow.clone().filter(|c| c.queue_enabled() && c.launch != Launch::Off);
@@ -5200,6 +5222,12 @@ impl Wf {
                 }
                 None => None,
             };
+            if recheck
+                && let Some(c) = &claim
+                && self.flow_card_claim(card.seq) != Some(c.id())
+            {
+                bail!("no open board card {:?}; it was already resolved", card.id);
+            }
             let check_mode = || -> Result<()> {
                 if recheck && !self.config().flow.as_ref().is_some_and(|c| c.queue_enabled() && c.launch == Launch::Ask)
                 {
