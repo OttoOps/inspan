@@ -2589,6 +2589,16 @@ impl crate::github::GitHub for FakeGitHub {
             let hits: Vec<&Hit> = std::iter::once(&hit).chain(per_pr.iter().map(|(_, h)| h)).collect();
             fault::pass_all(&hits).await;
             if let Some(f) = hit.before() {
+                if op == "flowIssues"
+                    && let Failure::Field { field, message } = f
+                {
+                    let mut resp = flow_issues(&self.st(), query, &variables);
+                    if resp["data"]["repository"].is_object() {
+                        resp["data"]["repository"][field] = Value::Null;
+                        resp["errors"] = json!([{"path": ["repository", field], "message": message}]);
+                    }
+                    return Ok(resp);
+                }
                 return gh_failure(f);
             }
             let failed: BTreeMap<String, Failure> =

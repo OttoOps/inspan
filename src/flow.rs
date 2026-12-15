@@ -3720,7 +3720,16 @@ impl Wf {
         query: &str,
         variables: Value,
     ) -> std::result::Result<Value, RepoReadError> {
+        let bound = variables.get("repoId").is_some();
         let mut resp = self.github.graphql(query, variables).await.map_err(RepoReadError::Fatal)?;
+        if bound {
+            let node = &resp["data"]["repository"];
+            if !node.is_object() {
+                let cause = errors(&resp).unwrap_or_else(|| "no repository node".into());
+                return Err(RepoReadError::Fatal(anyhow!("wf.flow: cannot verify repository {repo}: {cause}")));
+            }
+            check_repo_name(repo, node)?;
+        }
         if let Some(e) = errors(&resp) {
             return Err(RepoReadError::Graphql(anyhow!("wf.flow: reading {repo}'s {connection} failed: {e}")));
         }
@@ -3758,10 +3767,8 @@ impl Wf {
                 };
                 (query, vars)
             };
-            let first = self.flow_repo_page(repo, filter.connection(), query, vars).await?;
-            if source.is_some() {
-                check_repo_name(&canonical, &first)?;
-            }
+            let expected = if source.is_some() { canonical.as_str() } else { repo };
+            let first = self.flow_repo_page(expected, filter.connection(), query, vars).await?;
             let out = self.issue_pages(repo, &first, filter).await?;
             Ok((first["nameWithOwner"].as_str().unwrap_or(repo).to_string(), out))
         })
@@ -3795,8 +3802,7 @@ impl Wf {
             }
             let mut vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after});
             filter.add_label(&mut vars);
-            next = self.flow_repo_page(repo, filter.connection(), filter.tail(), vars).await?;
-            check_repo_name(full, &next)?;
+            next = self.flow_repo_page(full, filter.connection(), filter.tail(), vars).await?;
             r = &next;
         }
     }
@@ -3830,8 +3836,7 @@ impl Wf {
                 )));
             }
             let vars = json!({"repoId": flow_repo_id(repo, first)?, "after": after, "withPrFiles": with_pr_files});
-            next = self.flow_repo_page(repo, "pull requests", FLOW_OPEN_PRS_TAIL, vars).await?;
-            check_repo_name(full, &next)?;
+            next = self.flow_repo_page(full, "pull requests", FLOW_OPEN_PRS_TAIL, vars).await?;
             r = &next;
         }
         if with_pr_files {
@@ -3883,20 +3888,22 @@ impl Wf {
                 .graphql(FLOW_PR_FILES, json!({"id": pr.id, "after": after}))
                 .await
                 .map_err(RepoReadError::Fatal)?;
+            let node = &resp["data"]["node"];
+            if node.is_object() {
+                check_repo_name(repo, &node["repository"])?;
+            }
             if let Some(e) = errors(&resp) {
                 return Err(RepoReadError::Graphql(anyhow!(
                     "wf.flow: reading {repo}#{}'s pull request files failed: {e}",
                     pr.number
                 )));
             }
-            let node = &resp["data"]["node"];
             if node["files"].is_null() {
                 return Err(RepoReadError::Graphql(anyhow!(
                     "wf.flow: GitHub returned no files for {repo}#{}",
                     pr.number
                 )));
             }
-            check_repo_name(repo, &node["repository"])?;
             let files = &node["files"];
             whole &= node["headRefOid"] == pr.head_ref_oid.as_str()
                 && node["baseRefOid"] == pr.base_ref_oid.as_str()
@@ -4059,20 +4066,21 @@ impl Wf {
                 .collect();
             let mut fetched = stream::iter(batch).buffered(REPO_READ_CONCURRENCY);
             while let Some((ResolvedRepo { repo, explicit, project_ids }, read)) = fetched.next().await {
-                let read = read.map(|((full, rs, prs), fresh)| {
-                    if all_open && fresh {
-                        self.repo_read_keep(&repo, &full, &rs, &prs);
-                    }
-                    (full, rs, prs)
-                });
                 match read {
-                    Ok((full, rs, repo_prs)) => {
+                    Ok(((full, rs, repo_prs), fresh)) => {
+                        let full_key = full.to_ascii_lowercase();
+                        let previous = open_prs.get(&full_key);
+                        if previous.is_some_and(|prev| prev.repo_id != repo_prs.repo_id) {
+                            bail!("wf.flow: GitHub returned conflicting repository IDs for {full}");
+                        }
                         self.record_github_repo_alias(&repo, &full);
-                        if is_excluded(&full) {
+                        if is_excluded(&full) || previous.is_some() {
                             continue;
                         }
+                        if all_open && fresh {
+                            self.repo_read_keep(&repo, &full, &rs, &repo_prs);
+                        }
                         succeeded += 1;
-                        let full_key = full.to_ascii_lowercase();
                         covered.insert(full);
                         open_prs.insert(full_key, repo_prs);
                         for r in rs {

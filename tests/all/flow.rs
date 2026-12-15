@@ -364,6 +364,61 @@ async fn a_rename_during_issue_pagination_does_not_publish_stale_issue_reference
 }
 
 #[tokio::test]
+async fn watched_names_cannot_merge_distinct_repositories_under_one_slug() {
+    let h = flowing(2);
+    issue(&h, REPO, 1, &[FLOW], 1);
+    issue(&h, TOOLS, 1, &[FLOW], 1);
+    h.github.update_issue(TOOLS, 1, json!({"nameWithOwner": REPO}));
+    let error = h.app.wf.flow(true).await.unwrap_err();
+    assert!(error.to_string().contains("conflicting repository IDs for acme/widgets"), "{error}");
+}
+
+#[tokio::test]
+async fn duplicate_watched_names_keep_the_first_reads_sibling_scope() {
+    let h = flowing(2);
+    h.github.alias_repo(REPO, TOOLS);
+    issue(&h, TOOLS, 1, &[FLOW], 1);
+    h.github.set_body(TOOLS, 1, "Depends on \"Setup auth\"\n");
+    h.github.set_identities(vec![Ok(None)]);
+    graph(&h).await;
+    let sibling = h.github.calls().into_iter().find(|c| c["variables"]["repoId"] == "R_acme/tools").unwrap();
+    assert_eq!(sibling["scope"], json!({"owner": "acme", "names": ["widgets"]}));
+}
+
+#[tokio::test]
+async fn losing_the_repository_during_a_closed_sibling_read_stops_the_scan() {
+    for partial in [false, true] {
+        let h = flowing(2);
+        for n in 1..=3 {
+            issue(&h, REPO, n, &[FLOW], n as u32);
+        }
+        h.github.close_issue(REPO, 1);
+        h.github.close_issue(REPO, 2);
+        h.github.set_body(REPO, 3, "Depends on \"Issue 1\"\n");
+        h.github.set_issue_page(1);
+        let gate = Gate::new();
+        h.github.fault(Rule::on("flowIssues").target(REPO).call(2).gate_after_effect(&gate));
+        let (view, ()) = within("lost sibling repository", async {
+            tokio::join!(h.app.wf.flow(true), async {
+                gate.arrived().await;
+                let failure = if partial {
+                    h.github.update_issue(REPO, 2, json!({"nameWithOwner": "other/widgets"}));
+                    Failure::field("issues", "connection unavailable")
+                } else {
+                    Failure::typed("NOT_FOUND", "no access to node")
+                };
+                h.github.fault(Rule::on("flowIssues").target(REPO).fail(failure));
+                gate.release();
+            })
+        })
+        .await;
+        let error = view.unwrap_err();
+        let reason = if partial { "moved during pagination" } else { "no access to node" };
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn every_page_of_a_repo_runs_as_the_identity_of_its_first_page() {
     let h = flowing(2);
     for n in 1..=5 {
@@ -2641,7 +2696,8 @@ async fn failed_sibling_read_and_out_of_range_issue_numbers_keep_dependents_safe
     h.github.set_body(REPO, 12, "After #1, \"Dup auth\"\n");
 
     h.github.fault(
-        Rule::on("flowIssues.unlabelledOpen").fail(Failure::refused("transient GraphQL error on open siblings")),
+        Rule::on("flowIssues.unlabelledOpen")
+            .fail(Failure::field("issues", "transient GraphQL error on open siblings")),
     );
 
     let q = flow(&h).await;
