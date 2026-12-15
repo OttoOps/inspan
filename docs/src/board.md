@@ -1067,7 +1067,9 @@ title cut short with an ellipsis, so the rows below it stay where they were
 until the hold ends. A row you click into, such as its workers button, takes
 its new height at once and then holds that one, and so does a row when
 keyboard focus reaches a control it has cut off, or an update pushes the
-focused control past its edge. A group whose card resolves folds only after
+focused control past its edge, and the list scrolls just enough to keep that
+control in view. A scrollbar that comes or goes as rows change leaves the held
+heights alone. A group whose card resolves folds only after
 you leave the list. New tickets wait behind "Show N new" beside the group-by
 buttons in the title bar. The pane shortens its title to make room. If the
 button still won't fit, it appears below the list so the group-by buttons

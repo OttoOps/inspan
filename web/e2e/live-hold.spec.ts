@@ -517,6 +517,39 @@ test.describe("Show N new leaves the pane's buttons where they were", () => {
     await expect(more).toBeFocused();
     await expect(box.locator('.ix-row[data-key="th-12"]')).toHaveCount(0);
   });
+
+  test("a held Issues in progress row that grows for its focused control keeps that control inside the list", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 720 });
+    const workers = Array.from({ length: 8 }, (_, i) => ({ thread: `w-${i}`, label: `widgets#15 PR ${i + 1}/8`, link: null, status: "running", done: false, upAt: ago(5) }));
+    const tree = Array.from({ length: 20 }, (_, i) => (i === 5 ? { ...ticket(i + 10), workers } : ticket(i + 10)));
+    const first = { ...boardState(), tree };
+    const emit = await liveStream(page, first);
+    await serveBoard(page, first);
+    await page.goto("./");
+    await page.getByRole("tab", { name: /^Issues/ }).click();
+    const box = pane(page, "issues");
+    await ready(page, box, ".ix-row");
+    const row = box.locator('.ix-row[data-key="th-15"]');
+    const more = row.getByRole("button", { name: "Show all 8 workers for widgets#15" });
+    await page.mouse.move(0, 0);
+    await more.focus();
+    const list = box.locator(".ix-list");
+    await more.evaluate((b) => {
+      const l = b.closest<HTMLElement>(".ix-list")!;
+      l.scrollTop += b.getBoundingClientRect().bottom - l.getBoundingClientRect().bottom + 3;
+    });
+    await emit({ ...first, rev: 2, tree: [...tree, ticket(50)] });
+    await expect(row).toHaveAttribute("data-pinned", "");
+    const failed = workers.map((w, i) => (i === 7 ? { ...w, status: "failed", label: "widgets#15 PR 8/8 with a much longer worker label" } : w));
+    await emit({ ...first, rev: 3, tree: [...tree.map((t, i) => (i === 5 ? { ...t, workers: failed } : t)), ticket(50)] });
+    await expect(row.locator(".ix-ws")).toContainText("much longer worker label");
+    await frames(page);
+    const ctl = (await more.boundingBox())!;
+    const edge = (await list.boundingBox())!;
+    expect(ctl.y + ctl.height).toBeLessThanOrEqual(edge.y + edge.height);
+    await expect(more).toBeFocused();
+    await expect(box.locator('.ix-row[data-key="th-50"]')).toHaveCount(0);
+  });
 });
 
 test("shows new cards in Needs you once the window loses focus with the pointer and focus left in it", async ({ page, isMobile }) => {
