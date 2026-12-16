@@ -184,6 +184,13 @@ impl Issue {
         }
     }
 
+    pub fn site(&self) -> Option<String> {
+        if self.tracker != Tracker::Jira {
+            return None;
+        }
+        site_of_url(self.url.as_deref()?, |p| (p.len() >= 2 && p[p.len() - 2] == "browse").then(|| p.len() - 2))
+    }
+
     pub fn github_parts(&self) -> Option<(&str, &str, u64)> {
         if self.tracker != Tracker::Github {
             return None;
@@ -254,6 +261,54 @@ pub(crate) fn is_tracker_host(s: &str) -> bool {
         return true;
     }
     host.split('.').all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+}
+
+pub fn jira_site(raw: &str) -> Option<String> {
+    let (http, host, port, path) = jira_site_parts(raw)?;
+    let (scheme, default) = if http { ("http://", 80) } else { ("", 443) };
+    let authority = if port == default { host } else { format!("{host}:{port}") };
+    Some(format!("{scheme}{authority}{path}"))
+}
+
+pub fn jira_origin(raw: &str) -> Option<String> {
+    let site = jira_site(raw)?;
+    Some(if site.starts_with("http://") { site } else { format!("https://{site}") })
+}
+
+fn jira_site_parts(raw: &str) -> Option<(bool, String, u16, String)> {
+    let s = raw.trim().trim_end_matches('/');
+    let (http, s) = match (strip_prefix_ci(s, "https://"), strip_prefix_ci(s, "http://")) {
+        (Some(rest), _) => (false, rest),
+        (_, Some(rest)) => (true, rest),
+        _ => (false, s),
+    };
+    let (authority, path) = s.split_once('/').unwrap_or((s, ""));
+    let (host, port) = parse_host_header(authority)?;
+    if !is_tracker_host(&host) {
+        return None;
+    }
+    let port = port.unwrap_or(if http { 80 } else { 443 });
+    let mut tail = String::new();
+    for segment in path.split('/').filter(|p| !p.is_empty()) {
+        if !path_segment(segment) {
+            return None;
+        }
+        tail.push('/');
+        tail.push_str(segment);
+    }
+    Some((http, host, port, tail))
+}
+
+pub(crate) fn site_of_url(url: &str, end: fn(&[&str]) -> Option<usize>) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
+    let end = end(&parts)?;
+    let host = url.host_str()?;
+    let authority = format!("{}://{host}:{}", url.scheme(), url.port_or_known_default()?);
+    jira_site(&std::iter::once(authority.as_str()).chain(parts[..end].iter().copied()).collect::<Vec<_>>().join("/"))
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -369,6 +424,16 @@ fn parse_ref(raw: &str, allow_pull: bool, case: KeyCase) -> Option<Issue> {
             None => host.clone(),
         };
         let parts: Vec<&str> = url.path_segments()?.filter(|p| !p.is_empty()).collect();
+        if parts.len() >= 2 && parts[parts.len() - 2] == "browse" {
+            let (scope, key) = parse_jira_key(parts[parts.len() - 1], KeyCase::Any)?;
+            let prefix = &parts[..parts.len() - 2];
+            let canonical = if prefix.is_empty() {
+                format!("{}://{authority}/browse/{key}", url.scheme())
+            } else {
+                format!("{}://{authority}/{}/browse/{key}", url.scheme(), prefix.join("/"))
+            };
+            return Some(Issue { tracker: Tracker::Jira, host: Some(host), scope, key, url: Some(canonical) });
+        }
         if let Some(dash) = parts.iter().position(|p| *p == "-")
             && dash >= 2
             && parts.get(dash + 1) == Some(&"issues")
@@ -384,18 +449,6 @@ fn parse_ref(raw: &str, allow_pull: bool, case: KeyCase) -> Option<Issue> {
                 scope,
                 key: number.to_string(),
             });
-        }
-        if parts.len() >= 2
-            && parts[parts.len() - 2] == "browse"
-            && let Some((scope, key)) = parse_jira_key(parts[parts.len() - 1], KeyCase::Any)
-        {
-            let prefix = &parts[..parts.len() - 2];
-            let canonical = if prefix.is_empty() {
-                format!("{}://{authority}/browse/{key}", url.scheme())
-            } else {
-                format!("{}://{authority}/{}/browse/{key}", url.scheme(), prefix.join("/"))
-            };
-            return Some(Issue { tracker: Tracker::Jira, host: Some(host), scope, key, url: Some(canonical) });
         }
         return None;
     }
@@ -1161,6 +1214,14 @@ fn effort_from_selection(selection: &Value) -> Option<String> {
             .and_then(|o| o["value"].as_str())
             .map(String::from)
     })
+}
+
+type ConfigSeen = tokio::sync::watch::Receiver<Arc<Config>>;
+
+const CONFIG_MOVED: &str = "the config changed while it launched; launch it again";
+
+fn config_moved(seen: &ConfigSeen) -> bool {
+    seen.has_changed().unwrap_or(true)
 }
 
 enum Dispatch {
@@ -2263,7 +2324,11 @@ pub(crate) fn project_identity_github_repo(project: &Value) -> ProjectGithubRepo
 fn same_issue_slug(a: &str, b: &str) -> bool {
     match (parse_issue_only(a), parse_issue_only(b)) {
         (Some(ia), Some(ib)) if ia.tracker == Tracker::Jira && ib.tracker == Tracker::Jira => {
-            if ia.host.is_none() || ib.host.is_none() { false } else { ia.slug() == ib.slug() }
+            match (ia.site(), ib.site()) {
+                _ if ia.host.is_none() || ib.host.is_none() => false,
+                (Some(sa), Some(sb)) => sa == sb && ia.key == ib.key,
+                _ => ia.slug() == ib.slug(),
+            }
         }
         _ => a.eq_ignore_ascii_case(b),
     }
@@ -3781,6 +3846,16 @@ impl Wf {
         Ok(())
     }
 
+    fn jira_on_its_site(&self, issue: &Issue) -> Issue {
+        if issue.tracker != Tracker::Jira || issue.host.is_some() {
+            return issue.clone();
+        }
+        let origin = self.config().trackers.jira_key(&issue.scope).and_then(|(_, entry)| entry.origin());
+        origin
+            .and_then(|origin| parse_issue(&crate::jira::browse_url(&origin, &issue.key)))
+            .unwrap_or_else(|| issue.clone())
+    }
+
     fn ensure_jira_not_in_project(&self, issue: &Issue, project_id: &str, own: Own<'_>) -> Result<()> {
         if issue.tracker != Tracker::Jira {
             return Ok(());
@@ -3970,7 +4045,7 @@ impl Wf {
         let mapped = match issue.tracker {
             Tracker::Jira => cfg
                 .trackers
-                .jira_project(&issue.scope)
+                .jira_project_on(&issue.scope, issue.host.as_ref().map(|_| issue.site().unwrap_or_default()).as_deref())
                 .map(|(k, target)| (format!("trackers.jira.{k}"), target.to_string()))
                 .or_else(|| {
                     issue.host.as_deref().and_then(|h| {
@@ -4532,6 +4607,13 @@ impl Wf {
                 a.issue
             )
         })?;
+        let routing = issue;
+        let seen = (routing.tracker == Tracker::Jira).then(|| {
+            let mut seen = self.config.subscribe();
+            seen.borrow_and_update();
+            seen
+        });
+        let issue = self.jira_on_its_site(&routing);
         let identity = Identity {
             issue: Some(issue.slug()),
             issue_node: a.node.clone(),
@@ -4548,7 +4630,11 @@ impl Wf {
         let effort_arg = nonempty(a.effort);
         let profile_arg = a.profile.map(|p| p.trim().to_string());
         let note = a.note;
-        let found = match self.find_project(&issue, wanted.as_deref()).await {
+        let found = match self.find_project(&routing, wanted.as_deref()).await {
+            Ok(_) if seen.as_ref().is_some_and(config_moved) => {
+                let text = format!("Cannot launch {err_label}: {CONFIG_MOVED}");
+                return self.launch_failed(&err_label, &text).map(|v| (v, None));
+            }
             Ok(found) => found,
             Err(e) => {
                 return self.launch_failed(&err_label, &format!("Cannot launch {err_label}: {e:#}")).map(|v| (v, None));
@@ -4557,7 +4643,7 @@ impl Wf {
         let project = match found {
             ProjectMatch::Found(p) => p,
             ProjectMatch::Missing => {
-                let text = unmapped_project_error(&err_label, &issue);
+                let text = unmapped_project_error(&err_label, &routing);
                 return self.launch_failed(&err_label, &text).map(|v| (v, None));
             }
             ProjectMatch::OriginUnavailable => {
@@ -4680,11 +4766,13 @@ impl Wf {
             status_node: status_node.clone(),
             ..Default::default()
         };
-        let (mut out, mut steps) =
-            match self.launch_reserved(&label, busy, &title, &project_id, message, &resolved, started, &after).await? {
-                Ok(done) => done,
-                Err(failed) => return Ok((failed, None)),
-            };
+        let (mut out, mut steps) = match self
+            .launch_reserved(&label, busy, &title, &project_id, message, &resolved, started, &after, seen.as_ref())
+            .await?
+        {
+            Ok(done) => done,
+            Err(failed) => return Ok((failed, None)),
+        };
         steps.status = moved;
         steps.status_node = status_node;
         let thread = out["thread"].as_str().unwrap_or_default().to_string();
@@ -4770,11 +4858,13 @@ impl Wf {
             project_name: caller.map(|_| name.clone()),
             ..Default::default()
         };
-        let (out, steps) =
-            match self.launch_reserved(&label, busy, &label, &project_id, message, &resolved, started, &after).await? {
-                Ok(done) => done,
-                Err(failed) => return Ok(failed),
-            };
+        let (out, steps) = match self
+            .launch_reserved(&label, busy, &label, &project_id, message, &resolved, started, &after, None)
+            .await?
+        {
+            Ok(done) => done,
+            Err(failed) => return Ok(failed),
+        };
         let noted = match caller {
             Some(me) => self.note_dispatch_on_ask(me, &label, &project_id, &name, &out["thread"], &out["link"]).await,
             None => true,
@@ -5066,6 +5156,7 @@ impl Wf {
         resolved: &ResolvedLaunch,
         started: std::time::Instant,
         after: &AfterLaunch,
+        seen: Option<&ConfigSeen>,
     ) -> Result<std::result::Result<(Value, LaunchSteps<'_>), Value>> {
         let model = ModelSelection::from_json(&resolved.selection);
         let mut launch = model.as_ref().ok().map(|model| Launch {
@@ -5077,8 +5168,8 @@ impl Wf {
             interaction_mode: None,
             client_request_id: None,
         });
-        let (request_id, dispatch_namespace) =
-            self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after).await?;
+        let (request_id, dispatch_namespace, held) =
+            self.mark_dispatching(label, launch.as_mut(), resolved.pick_hold(), after, seen).await?;
         tracing::info!(
             label,
             request = %request_id,
@@ -5087,6 +5178,7 @@ impl Wf {
         );
         let dispatched = std::time::Instant::now();
         let dispatch = match &launch {
+            _ if !held => Dispatch::Refused(CONFIG_MOVED.into()),
             Some(launch) => Dispatch::of(self.harness().launch_thread(launch).await),
             None => Dispatch::Refused(model.err().map(|e| e.to_string()).unwrap_or_default()),
         };
@@ -5195,7 +5287,8 @@ impl Wf {
         launch: Option<&mut Launch>,
         pick: Option<PickHold>,
         after: &AfterLaunch,
-    ) -> Result<(String, Option<String>)> {
+        seen: Option<&ConfigSeen>,
+    ) -> Result<(String, Option<String>, bool)> {
         let _g = self.lock.lock().await;
         let mut p = self
             .store
@@ -5204,6 +5297,13 @@ impl Wf {
             .find(|p| p.parent == BOARD && p.label == label)
             .ok_or_else(|| anyhow!("launch of {label}: its reservation is gone, so nothing was launched"))?;
         let request_id = p.launch.client_request_id.clone().unwrap_or_else(|| format!("inspan-board-{}", random_id()));
+        let _config = match seen {
+            Some(seen) => match self.config_lock.try_lock() {
+                Ok(held) if !config_moved(seen) => Some(held),
+                _ => return Ok((request_id, None, false)),
+            },
+            None => None,
+        };
         let launch_namespace = self.harness().launch_namespace();
         let request = match launch {
             Some(launch) => {
@@ -5221,7 +5321,7 @@ impl Wf {
             after: (!after.is_empty()).then(|| after.clone()),
         };
         self.store.pending_put(&p)?;
-        Ok((request_id, launch_namespace))
+        Ok((request_id, launch_namespace, true))
     }
 
     async fn clear_launch_namespace(&self, label: &str, request_id: Option<&str>) {
@@ -8543,7 +8643,7 @@ impl Wf {
                 "sharedInstanceNames": shared_names,
                 "pools": pools,
                 "projects": projects_out,
-                "trackers": config.trackers,
+                "trackers": config.trackers.launch_view(),
                 "repoOverrides": repo_overrides,
                 "workerRepoOverrides": worker_repo_overrides,
                 "capabilitiesError": caps_err,
@@ -9146,6 +9246,46 @@ fn workflow_digest(bytes: Option<&[u8]>) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jira_urls_for_one_site_and_key_are_one_issue() {
+        use super::same_issue_slug;
+        let same = |a: &str, b: &str| same_issue_slug(a, b);
+        assert!(same(
+            "https://jira.acme.example/jira/browse/PROJ-7",
+            "https://JIRA.acme.example:443/jira/browse/PROJ-7/"
+        ));
+        assert!(same("http://jira.acme.example/jira/browse/PROJ-7", "http://jira.acme.example:80/jira/browse/PROJ-7"));
+        assert!(!same("https://jira.acme.example/jira/browse/PROJ-7", "http://jira.acme.example/jira/browse/PROJ-7"));
+        assert!(!same(
+            "https://jira.acme.example/jira/browse/PROJ-7",
+            "https://jira.acme.example:80/jira/browse/PROJ-7"
+        ));
+        assert!(!same(
+            "https://jira.acme.example:8080/jira/browse/PROJ-7",
+            "http://jira.acme.example:8080/jira/browse/PROJ-7"
+        ));
+        let plain = super::parse_launch_issue("http://jira.acme.example:8080/jira/browse/PROJ-7").unwrap();
+        assert_eq!(plain.site().as_deref(), Some("http://jira.acme.example:8080/jira"));
+        assert!(same_issue_slug("jira.acme.example/PROJ-7", "https://jira.acme.example:443/browse/PROJ-7"));
+        assert!(!same_issue_slug(
+            "https://jira.acme.example/jira/browse/PROJ-7",
+            "https://jira.acme.example/browse/PROJ-7"
+        ));
+        assert!(!same_issue_slug("https://jira.acme.example/browse/PROJ-7", "https://jira.acme.example/browse/PROJ-8"));
+        assert!(!same_issue_slug("PROJ-7", "https://jira.acme.example/browse/PROJ-7"));
+        let odd = super::parse_launch_issue("https://jira.acme.example/team/-/issues/12/browse/PROJ-7").unwrap();
+        assert_eq!((odd.tracker, odd.key.as_str()), (super::Tracker::Jira, "PROJ-7"));
+        assert_eq!(odd.site().as_deref(), Some("jira.acme.example/team/-/issues/12"));
+        let widest =
+            super::parse_launch_issue("https://jira.acme.example/team/-/issues/12/browse/PROJ-18446744073709551615");
+        assert_eq!(widest.map(|i| i.tracker), Some(super::Tracker::Jira));
+        assert!(
+            super::parse_launch_issue("https://jira.acme.example/team/-/issues/12/browse/PROJ-18446744073709551616")
+                .is_none()
+        );
+        assert!(super::parse_launch_issue("https://gitlab.acme.example/team/-/issues/12/browse/readme").is_none());
+    }
+
     use super::ThreadRead;
 
     fn stale(r: &ThreadRead) -> Option<(&str, &str)> {

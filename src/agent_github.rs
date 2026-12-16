@@ -2305,14 +2305,14 @@ pub enum Yaml {
 }
 
 impl Yaml {
-    fn get(&self, key: &str) -> Option<&Yaml> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Yaml> {
         match self {
             Yaml::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
 
-    fn entries(&self) -> &[(String, Yaml)] {
+    pub(crate) fn entries(&self) -> &[(String, Yaml)] {
         match self {
             Yaml::Map(entries) => entries,
             _ => &[],

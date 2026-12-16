@@ -25,6 +25,7 @@ mod gitlab_merge;
 mod gitlab_pr;
 mod harness;
 mod issues;
+mod jira;
 mod launch_request;
 mod lifecycle;
 mod limit_watcher;

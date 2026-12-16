@@ -8,7 +8,9 @@ use inspan::app::{App, ExecuteRequest, ToolOutput};
 use inspan::clock::FakeClock;
 use inspan::config::Config;
 use inspan::drift::Home;
-use inspan::fake::{FakeDesktop, FakeGitHub, FakeGitLab, FakeRemotes, FakeT3, FakeTailscale, provider, thread};
+use inspan::fake::{
+    FakeDesktop, FakeGitHub, FakeGitLab, FakeJira, FakeRemotes, FakeT3, FakeTailscale, provider, thread,
+};
 use inspan::store::Store;
 use serde_json::Value;
 
@@ -35,6 +37,7 @@ pub struct H {
     pub remotes: Arc<FakeRemotes>,
     pub github: Arc<FakeGitHub>,
     pub gitlab: Arc<FakeGitLab>,
+    pub jira: Arc<FakeJira>,
     pub desktop: Arc<FakeDesktop>,
     pub tailscale: Arc<FakeTailscale>,
     pub config: Config,
@@ -96,6 +99,7 @@ impl H {
         let remotes = Arc::new(FakeRemotes::default());
         let github = Arc::new(FakeGitHub::default());
         let gitlab = Arc::new(FakeGitLab::default());
+        let jira = Arc::new(FakeJira::default());
         let desktop = Arc::new(FakeDesktop::default());
         let tailscale = Arc::new(FakeTailscale::default());
         let app = match upstreams {
@@ -115,7 +119,8 @@ impl H {
         app.wf.set_skills_home(Home::under(&dir.path().join("home")));
         app.wf.set_slot_folders(inspan::slots::Folders::under(&dir.path().join("home"), None));
         app.wf.set_config_path(dir.path().join("inspan-config.json"));
-        H { dir, fake, clock, app, remotes, github, gitlab, desktop, tailscale, config, in_memory }
+        app.wf.set_jira(jira.clone());
+        H { dir, fake, clock, app, remotes, github, gitlab, jira, desktop, tailscale, config, in_memory }
     }
 
     pub async fn load_catalog(&self) {
@@ -139,6 +144,7 @@ impl H {
         self.app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
         self.app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
         self.app.wf.set_config_path(self.dir.path().join("inspan-config.json"));
+        self.app.wf.set_jira(self.jira.clone());
     }
 
     pub fn peer(&self) -> Arc<App> {
@@ -157,6 +163,7 @@ impl H {
         app.wf.set_skills_home(Home::under(&self.dir.path().join("home")));
         app.wf.set_slot_folders(inspan::slots::Folders::under(&self.dir.path().join("home"), None));
         app.wf.set_config_path(self.dir.path().join("inspan-config.json"));
+        app.wf.set_jira(self.jira.clone());
         app
     }
 

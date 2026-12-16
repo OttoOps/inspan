@@ -9,6 +9,7 @@ export interface IssueRef {
   key: string;
   port: number | null;
   label: string;
+  site?: string | null;
 }
 
 export const LAUNCH_FORMS =
@@ -27,22 +28,28 @@ function positiveInt(s: string): string | null {
   return /^\d+$/.test(s) && /[1-9]/.test(s) ? s.replace(/^0+/, "") : null;
 }
 
+const U64_MAX = "18446744073709551615";
+
 function jiraKey(raw: string): { scope: string; key: string } | null {
   const i = raw.indexOf("-");
   if (i < 2) return null;
   const proj = raw.slice(0, i);
   const num = raw.slice(i + 1);
   if (!/^[A-Za-z][A-Za-z0-9_]+$/.test(proj) || !/^[1-9]\d*$/.test(num)) return null;
+  if (num.length > U64_MAX.length || (num.length === U64_MAX.length && num > U64_MAX)) return null;
   const scope = proj.toUpperCase();
   return { scope, key: `${scope}-${num}` };
 }
 
-function httpUrl(s: string): { host: string; webPort: number; parts: string[] } | null {
+function httpUrl(s: string): { host: string; webPort: number; authority: string; parts: string[] } | null {
   try {
     const u = new URL(s);
     if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || !u.hostname) return null;
     const webPort = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : 80;
-    return { host: u.hostname.toLowerCase(), webPort, parts: u.pathname.split("/").filter(Boolean) };
+    const host = u.hostname.toLowerCase();
+    const http = u.protocol === "http:";
+    const authority = (http ? "http://" : "") + (webPort === (http ? 80 : 443) ? host : `${host}:${webPort}`);
+    return { host, webPort, authority, parts: u.pathname.split("/").filter(Boolean) };
   } catch {
     return null;
   }
@@ -82,15 +89,15 @@ export function parseIssueRef(raw: string): IssueRef | null {
   if (/^https?:\/\//i.test(s)) {
     const u = httpUrl(s);
     if (!u || u.host === "github.com" || u.host === "www.github.com") return null;
-    const { host, webPort, parts } = u;
+    const { host, webPort, authority, parts } = u;
+    if (parts.length >= 2 && parts[parts.length - 2] === "browse") {
+      const j = jiraKey(parts[parts.length - 1]!);
+      return j && { tracker: "jira", host, scope: j.scope, key: j.key, port: webPort, label: j.key, site: [authority, ...parts.slice(0, -2)].join("/") };
+    }
     const dash = parts.indexOf("-");
     if (dash >= 2 && parts[dash + 1] === "issues" && parts[dash + 2] && parts.slice(0, dash).every(isPathSeg)) {
       const n = positiveInt(parts[dash + 2]!);
       if (n) return { tracker: "gitlab", host, scope: parts.slice(0, dash).join("/"), key: n, port: webPort, label: `${parts[dash - 1]}#${n}` };
-    }
-    if (parts.length >= 2 && parts[parts.length - 2] === "browse") {
-      const j = jiraKey(parts[parts.length - 1]!);
-      if (j) return { tracker: "jira", host, scope: j.scope, key: j.key, port: webPort, label: j.key };
     }
     return null;
   }
@@ -100,7 +107,7 @@ export function parseIssueRef(raw: string): IssueRef | null {
     const key = s.slice(i + 1);
     if (!key.includes("/") && isTrackerHost(host) && host.toLowerCase() !== "github.com") {
       const j = jiraKey(key);
-      if (j) return { tracker: "jira", host: host.toLowerCase(), scope: j.scope, key: j.key, port: 443, label: j.key };
+      if (j) return { tracker: "jira", host: host.toLowerCase(), scope: j.scope, key: j.key, port: 443, label: j.key, site: host.toLowerCase() };
     }
     return null;
   }
@@ -200,7 +207,11 @@ export function resolveIssueProject(issue: IssueRef, d: ModelsView | null): T3Pr
   }
   const trackers = d.trackers ?? {};
   let mapped: string | null = null;
-  if (issue.tracker === "jira") mapped = mapValueCI(trackers.jira, issue.scope) ?? (issue.host ? mapValueCI(trackers.hosts, issue.host) : null);
+  if (issue.tracker === "jira") {
+    const own = mapValueCI(trackers.jiraSites, issue.scope);
+    const keyed = issue.host && own && own !== issue.site ? null : mapValueCI(trackers.jira, issue.scope);
+    mapped = keyed ?? (issue.host ? mapValueCI(trackers.hosts, issue.host) : null);
+  }
   else if (issue.tracker === "gitlab" && issue.host) mapped = mapValueCI(trackers.hosts, issue.host);
   return mapped ? pickProject(projects, mapped) : null;
 }

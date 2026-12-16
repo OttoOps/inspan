@@ -178,8 +178,8 @@ impl Wf {
                 options.push(LaunchOption { project, title: project_name(p), issue: issue_ref(&remote, n) });
             }
         }
-        for (key, target) in &self.config().trackers.jira {
-            if let Some(p) = pick_project(projects.clone(), target.trim()) {
+        for (key, target) in self.config().trackers.jira_projects() {
+            if let Some(p) = pick_project(projects.clone(), target) {
                 let project = p["id"].as_str().unwrap_or_default().to_string();
                 let issue = format!("{}-{n}", key.to_ascii_uppercase());
                 options.push(LaunchOption { project, title: project_name(&p), issue });
@@ -262,7 +262,7 @@ impl Wf {
 }
 
 fn format_trackers(trackers: &TrackersConfig) -> String {
-    let jira = trackers.jira.iter().map(|(k, p)| format!("- Jira key {k}: T3 project {}", json!(p)));
+    let jira = trackers.jira_projects().map(|(k, p)| format!("- Jira key {k}: T3 project {}", json!(p)));
     let hosts = trackers.hosts.iter().map(|(h, p)| format!("- issues on {h}: T3 project {}", json!(p)));
     let listed: Vec<String> = jira.chain(hosts).collect();
     if listed.is_empty() { "- (none)".to_string() } else { listed.join("\n") }

@@ -99,6 +99,26 @@ describe("projects", () => {
     expect(resolveIssueProject(parseIssueRef("OTHER-9")!, models())).toBeNull();
   });
 
+  it("applies a site-bound Jira mapping only on its own site", () => {
+    const d = models({ trackers: { jira: { PROJ: "docs" }, jiraSites: { PROJ: "jira.acme.example/jira" }, hosts: { "jira.other.example": "gears" } } });
+    expect(parseIssueRef("https://jira.acme.example:8443/jira/browse/PROJ-5")?.site).toBe("jira.acme.example:8443/jira");
+    expect(parseIssueRef("http://jira.acme.example/jira/browse/PROJ-5")?.site).toBe("http://jira.acme.example/jira");
+    expect(parseIssueRef("http://jira.acme.example:8443/jira/browse/PROJ-5")?.site).toBe("http://jira.acme.example:8443/jira");
+    expect(parseIssueRef("https://jira.acme.example:80/jira/browse/PROJ-5")?.site).toBe("jira.acme.example:80/jira");
+    expect(parseIssueRef("https://jira.acme.example:443/jira/browse/PROJ-5")?.site).toBe("jira.acme.example/jira");
+    expect(parseIssueRef("https://jira.acme.example/team/-/issues/12/browse/PROJ-5")).toMatchObject({ tracker: "jira", key: "PROJ-5", site: "jira.acme.example/team/-/issues/12" });
+    expect(parseIssueRef("https://jira.acme.example/team/-/issues/12/browse/PROJ-18446744073709551615")).toMatchObject({ tracker: "jira" });
+    expect(parseIssueRef("https://jira.acme.example/team/-/issues/12/browse/PROJ-18446744073709551616")).toBeNull();
+    expect(parseIssueRef("https://gitlab.acme.example/team/-/issues/12/browse/readme")).toBeNull();
+    expect(resolveIssueProject(parseIssueRef("PROJ-5")!, d)?.id).toBe("p-docs");
+    expect(resolveIssueProject(parseIssueRef("https://jira.acme.example/jira/browse/PROJ-5")!, d)?.id).toBe("p-docs");
+    expect(resolveIssueProject(parseIssueRef("https://jira.acme.example/browse/PROJ-5")!, d)).toBeNull();
+    expect(resolveIssueProject(parseIssueRef("https://jira.acme.example:80/jira/browse/PROJ-5")!, d)).toBeNull();
+    expect(resolveIssueProject(parseIssueRef("http://jira.acme.example:443/jira/browse/PROJ-5")!, d)).toBeNull();
+    expect(resolveIssueProject(parseIssueRef("https://jira.other.example/browse/PROJ-5")!, d)?.id).toBe("p-gears");
+    expect(resolveIssueProject(parseIssueRef("jira.other.example/PROJ-5")!, d)?.id).toBe("p-gears");
+  });
+
   it("lists non-GitHub refs that need a pick, or were picked", () => {
     const refs = ["acme/widgets#1", "OTHER-9", "PROJ-2", "OTHER-9"];
     expect(unresolvedRefs(refs, new Map(), models()).map((x) => x.raw)).toEqual(["OTHER-9"]);

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::board::{gh_name, is_jira_project_key, is_tracker_host};
+use crate::board::{gh_name, is_jira_project_key, is_tracker_host, jira_origin, jira_site};
 use crate::capabilities::CapabilityConfig;
 use crate::field::{self, invalid, within};
 use crate::pools::PoolConfig;
@@ -543,13 +543,80 @@ fn validate_forges(forges: &Forges) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "a T3 project id or title, or an object with project and site")]
+pub enum JiraKey {
+    Project(String),
+    Mapped(JiraKeyMap),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JiraKeyMap {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+}
+
+impl JiraKey {
+    pub fn project(&self) -> Option<&str> {
+        match self {
+            JiraKey::Project(p) => Some(p.trim()),
+            JiraKey::Mapped(m) => m.project.as_deref().map(str::trim),
+        }
+    }
+
+    pub fn site(&self) -> Option<String> {
+        match self {
+            JiraKey::Project(_) => None,
+            JiraKey::Mapped(m) => m.site.as_deref().and_then(jira_site),
+        }
+    }
+
+    pub fn origin(&self) -> Option<String> {
+        match self {
+            JiraKey::Project(_) => None,
+            JiraKey::Mapped(m) => m.site.as_deref().and_then(jira_origin),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JiraSite {
+    #[serde(default = "jira_cli")]
+    pub cli: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config: Option<PathBuf>,
+}
+
+fn jira_cli() -> String {
+    "jira".into()
+}
+
+impl JiraSite {
+    pub fn config_path(&self) -> PathBuf {
+        match self.config.as_ref().map(|path| path.strip_prefix("~").map_err(|_| path)) {
+            Some(Ok(rest)) => crate::platform::home().join(rest),
+            Some(Err(path)) => path.clone(),
+            None => std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|home| !home.is_empty())
+                .map_or_else(|| crate::platform::home().join(".config"), PathBuf::from)
+                .join(".jira/.config.yml"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrackersConfig {
     #[serde(default)]
-    pub jira: BTreeMap<String, String>,
+    pub jira: BTreeMap<String, JiraKey>,
     #[serde(default)]
     pub hosts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sites: BTreeMap<String, JiraSite>,
 }
 
 impl TrackersConfig {
@@ -571,8 +638,32 @@ impl TrackersConfig {
                     format!("jira maps both {other:?} and {key:?}, which are the same Jira project key"),
                 ));
             }
-            if project.trim().is_empty() {
-                return Err(invalid(at, format!("jira.{key} must name a T3 project id or title")));
+            match project {
+                JiraKey::Project(p) if p.trim().is_empty() => {
+                    return Err(invalid(at, format!("jira.{key} must name a T3 project id or title")));
+                }
+                JiraKey::Project(_) => {}
+                JiraKey::Mapped(m) => {
+                    if m.project.is_none() && m.site.is_none() {
+                        return Err(invalid(at, format!("jira.{key} must set project, site or both")));
+                    }
+                    if m.project.as_deref().is_some_and(|p| p.trim().is_empty()) {
+                        return Err(invalid(
+                            field::display(&["jira", key, "project"]),
+                            format!("jira.{key}.project must name a T3 project id or title"),
+                        ));
+                    }
+                    if let Some(site) = &m.site
+                        && jira_site(site).is_none()
+                    {
+                        return Err(invalid(
+                            field::display(&["jira", key, "site"]),
+                            format!(
+                                "jira.{key}.site: {site:?} must be a Jira site as [http://]<host>[:port][/context path] (such as \"jira.acme.example/jira\")"
+                            ),
+                        ));
+                    }
+                }
             }
         }
         let mut seen_hosts: BTreeMap<String, &str> = BTreeMap::new();
@@ -599,11 +690,77 @@ impl TrackersConfig {
                 return Err(invalid(at, format!("hosts.{} must name a T3 project id or title", field::segment(host))));
             }
         }
+        let mut seen_sites: BTreeMap<String, &str> = BTreeMap::new();
+        for (site, access) in &self.sites {
+            let at = field::display(&["sites", site]);
+            let Some(id) = jira_site(site) else {
+                return Err(invalid(
+                    at,
+                    format!(
+                        "sites: {site:?} must be a Jira site as [http://]<host>[:port][/context path] (such as \"jira.acme.example/jira\")"
+                    ),
+                ));
+            };
+            if let Some(other) = seen_sites.insert(id, site) {
+                return Err(invalid(
+                    at,
+                    format!("sites lists both {other:?} and {site:?}, which are the same Jira site"),
+                ));
+            }
+            if access.cli.trim().is_empty() {
+                return Err(invalid(
+                    format!("{at}.cli"),
+                    format!("sites.{}.cli must name the CLI to run", field::segment(site)),
+                ));
+            }
+            if access.config.as_ref().is_some_and(|c| c.as_os_str().is_empty()) {
+                return Err(invalid(
+                    format!("{at}.config"),
+                    format!("sites.{}.config must name the CLI's config file, or be left out", field::segment(site)),
+                ));
+            }
+        }
         Ok(())
     }
 
+    pub fn jira_key(&self, project_key: &str) -> Option<(&str, &JiraKey)> {
+        self.jira.iter().find(|(k, _)| k.eq_ignore_ascii_case(project_key)).map(|(k, v)| (k.as_str(), v))
+    }
+
     pub fn jira_project(&self, project_key: &str) -> Option<(&str, &str)> {
-        self.jira.iter().find(|(k, _)| k.eq_ignore_ascii_case(project_key)).map(|(k, v)| (k.as_str(), v.trim()))
+        self.jira_key(project_key).and_then(|(k, v)| Some((k, v.project()?)))
+    }
+
+    pub fn jira_project_on(&self, project_key: &str, site: Option<&str>) -> Option<(&str, &str)> {
+        let (k, v) = self.jira_key(project_key)?;
+        let on_site = match (site, v.site()) {
+            (Some(site), Some(own)) => own == site,
+            _ => true,
+        };
+        on_site.then_some((k, v.project()?))
+    }
+
+    pub fn jira_projects(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.jira.iter().filter_map(|(k, v)| Some((k.as_str(), v.project()?)))
+    }
+
+    pub fn site_access(&self, site: &str) -> Option<&JiraSite> {
+        self.sites.iter().find(|(k, _)| jira_site(k).as_deref() == Some(site)).map(|(_, v)| v)
+    }
+
+    pub fn launch_view(&self) -> Value {
+        let jira: BTreeMap<&str, &str> = self.jira_projects().collect();
+        let sites: BTreeMap<&str, String> = self
+            .jira
+            .iter()
+            .filter_map(|(k, v)| Some((k.as_str(), v.site()?)))
+            .filter(|(k, _)| jira.contains_key(k))
+            .collect();
+        let mut view = json!({ "jira": jira, "hosts": self.hosts });
+        if !sites.is_empty() {
+            view["jiraSites"] = json!(sites);
+        }
+        view
     }
 
     pub fn host_project(&self, host: &str) -> Option<(&str, &str)> {
