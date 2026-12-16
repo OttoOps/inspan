@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.94.2](https://github.com/OttoOps/inspan/compare/v0.94.1...v0.94.2) - 2026-12-16
+
+### Fixed
+
+- *(board)* show latest attributed ticket activity
+- *(board)* list PRs when counts are missing
+- *(web)* sync undo bar to undoSecs window
+
 ## [0.94.1](https://github.com/OttoOps/inspan/compare/v0.94.0...v0.94.1) - 2026-12-15
 
 ### Fixed
