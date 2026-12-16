@@ -452,6 +452,63 @@ test("draws the card's Full message and reply as icons with a tooltip on hover a
   await expect(icon).toBeFocused();
 });
 
+const threadCards = (count: number) => gateCards(count).map((c, i) => ({ ...c, link: `https://app.t3.codes/threads/p/t${i}` }));
+
+test("draws the card's open-thread link as an icon beside Full message, with a tooltip on hover and keyboard focus", async ({ page, isMobile }) => {
+  test.skip(isMobile, "hovers with a mouse");
+  await serveCards(page, threadCards(1));
+  const c0 = card(page, "c0");
+  const open = c0.getByRole("link", { name: "Open thread widgets#10 for c0" });
+  const tip = c0.locator(".icon-btn-wrap:has(> .nc-thr) > .icon-btn-tip");
+  await expect(open).toHaveAttribute("href", "https://app.t3.codes/threads/p/t0");
+  await expect(open.locator(".icon-btn-text")).toBeHidden();
+  const [o, f] = await Promise.all([open.boundingBox(), c0.getByRole("button", { name: "Open full message" }).boundingBox()]);
+  expect(Math.round(o!.width)).toBe(32);
+  expect(Math.abs(o!.y - f!.y)).toBeLessThan(2);
+  expect(o!.x).toBeGreaterThan(f!.x);
+  await expect(tip).toBeHidden();
+  await open.hover();
+  await expect(tip).toHaveText("Open the thread");
+  await page.mouse.move(0, 0);
+  await expect(tip).toBeHidden();
+  await open.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(open).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await fromMenu(page, "Show text labels");
+  await expect(open.locator(".icon-btn-text")).toHaveText("Open the thread");
+  await open.hover();
+  await expect(open).toHaveCSS("text-decoration-line", "none");
+});
+
+test("keeps a long worker name on the open-thread icon inside a narrow card", async ({ page }) => {
+  const worker = { thread: "w-0", label: "storefront-checkout-service#1234 PR 12/14 follow-up", link: null, gate: "merge" };
+  await serveCards(page, threadCards(1).map((c) => ({ ...c, worker })));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await fromMenu(page, "Show text labels");
+  const c0 = card(page, "c0");
+  const open = c0.getByRole("link", { name: `Open thread ${worker.label} for c0` });
+  const text = open.locator(".icon-btn-text");
+  await expect(text).toBeVisible();
+  const [o, tile] = await Promise.all([open.boundingBox(), c0.boundingBox()]);
+  expect(o!.x + o!.width).toBeLessThanOrEqual(tile!.x + tile!.width);
+  expect(await text.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  const scroller = page.locator('[data-pane="needs"] .pane-body');
+  expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test("gives the card's open-thread icon a 44px target on the phone", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "phone");
+  await serveCards(page, threadCards(1));
+  const open = card(page, "c0").getByRole("link", { name: "Open thread widgets#10 for c0" });
+  await expect(open).toBeVisible();
+  const box = await open.boundingBox();
+  expect(box && box.width >= 44 && box.height >= 44).toBe(true);
+});
+
 test("Escape over a hovered tooltip hides it and still reaches the board, and a click on it opens nothing", async ({ page, isMobile }) => {
   test.skip(isMobile, "hovers with a mouse");
   await serveCards(page, gateCards(1));
@@ -1883,8 +1940,9 @@ test.describe("top bottleneck badge", () => {
   test("keeps the badge's tile as tall as its neighbours at every grid width", async ({ page, isMobile }) => {
     test.skip(isMobile, "resizes a desktop viewport");
     await page.setViewportSize({ width: 2000, height: 1250 });
-    const badge = await serveBottleneck(page, 8, 4, (cards) => cards.map((c, i) => (i === 3 ? { ...c, moveOffer: true } : c)));
+    const badge = await serveBottleneck(page, 8, 4, (cards) => cards.map((c, i) => (i === 3 ? { ...c, moveOffer: true } : i < 2 ? { ...c, link: `https://app.t3.codes/threads/p/t${i}` } : c)));
     await expect(badge).toBeVisible();
+    await expect(card(page, "c1").getByRole("link", { name: "Open thread widgets#11 for c1" })).toBeVisible();
     await expect(card(page, "c3").getByRole("button", { name: /^Discuss / })).toHaveCount(0);
     await expect(card(page, "c1").getByRole("button", { name: /^Inspect/ })).toHaveCount(0);
     const tiles = page.locator('[data-pane="needs"] article.nc');
