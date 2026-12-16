@@ -46,6 +46,7 @@ pub mod gitlab;
 pub mod gitlab_host;
 pub mod harness;
 pub mod issues;
+pub mod jira;
 pub mod js;
 mod json_patch;
 pub mod launch_line;

@@ -1166,15 +1166,35 @@ references fall back to `trackers.hosts` when no remote matches, while GitHub
 keeps origin-remote and explicit-project matching. Jira keys check
 `trackers.jira` by project key first, then `trackers.hosts` for browse URLs.
 
+`trackers` also says where the service reads Jira tickets. A Jira site is
+`http://` when it is served over plain HTTP, its host, its port when that
+isn't the scheme's default, and its context path, such as
+`jira.acme.example/jira` for tickets at
+`https://jira.acme.example/jira/browse/PROJ-123`. A URL with no port uses its
+scheme's default, so `https://jira.acme.example:80/jira` is the site
+`jira.acme.example:80/jira`, and HTTP and HTTPS on one host and port are two
+sites. The service reads a site's
+tickets only through the Jira CLI that `trackers.sites` names for it
+([ADR 0067](https://github.com/OttoOps/inspan/blob/main/docs/adr/0067-read-jira-through-the-users-jira-cli.md)).
+A browse URL names its own site. A bare key such as `PROJ-123` gets its site
+only from `trackers.jira`: a key with no `site` there doesn't read, and never
+falls back to `trackers.hosts` or to another site. A Jira launch that sees the
+config change before it dispatches its thread stops with "the config changed
+while it launched; launch it again".
+
 ```json
 {
   "trackers": {
     "jira": {
-      "PROJ": "my-service"
+      "PROJ": "my-service",
+      "OPS": { "project": "my-service", "site": "jira.acme.example/jira" }
     },
     "hosts": {
       "jira.acme.example": "my-service",
       "gitlab.acme.example": "my-service"
+    },
+    "sites": {
+      "jira.acme.example/jira": { "cli": "jira", "config": "~/.config/.jira/acme.yml" }
     }
   }
 }
@@ -1182,8 +1202,33 @@ keeps origin-remote and explicit-project matching. Jira keys check
 
 | Key | Default | Does |
 |---|---|---|
-| `jira` | `{}` | Maps a Jira project key such as `PROJ`, matched ignoring case, to a T3 project id or title. |
+| `jira` | `{}` | Maps a Jira project key such as `PROJ`, matched ignoring case, to a T3 project id or title, or to an object with `project`, `site` or both. `site` is the Jira site that holds the key's tickets, so a bare key can be read, and limits the `project` to bare keys and browse URLs on that site. A bare key with a `site` launches as that site's browse URL, so it and the URL are one ticket. A key with only a `site` launches through an explicit project. |
 | `hosts` | `{}` | Maps a tracker hostname without scheme, port or path, matched ignoring case, to a T3 project id or title. |
+| `sites` | `{}` | Names each Jira site the service reads, as `[http://]<host>[:port][/context path]`. With no scheme the site is HTTPS, on 443 unless it names a port. Start it with `http://` for a Jira served over plain HTTP, on 80 unless it names a port; the same goes for a `trackers.jira` entry's `site`, which also sets the scheme of a bare key's browse URL. HTTP and HTTPS on one host and port are two sites. Host case and trailing slashes are ignored. Context path case counts. |
+| `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`. Its sign-in decides what the service can read. Inspan holds no Jira token. |
+| `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another site in `trackers.sites` signs in with the same `login`: give each site its own. |
+
+A read comes back with one of four verdicts:
+
+- `complete`: Jira answered in full.
+- `partial`: the answer was cut short, a field was missing from it, or a field
+  ran past the read's bounds (64 KiB of description, 200 subtasks, 200 links).
+  `gaps` names each one.
+- `inaccessible`: the read can't be used. `reason` is `unmapped` (a bare key
+  with no `site` in `trackers.jira`), `noAccess` (no `trackers.sites` entry,
+  its config file can't be read, or it signs in with the same login as another
+  site's),
+  `denied` (HTTP 401 or 403), `missing` (HTTP 404, which Jira also answers for
+  a ticket the account can't see), `moved` (Jira answered with another key),
+  `wrongSite` (the site's config file names another server, so nothing was
+  sent, or the answer came from another site), or `unreachable` (the CLI
+  failed and there is no earlier read).
+- `stale`: the CLI failed, so the read is the last good answer, with
+  `fetchedAt` and `ageSecs`. The service keeps that answer in memory only, and
+  serves it only while the site's `cli`, `config` and config file contents are
+  the ones that took it. A config reload during the call drops it too.
+
+Only a `complete` read whose status category is `done` counts as done.
 
 ### Forges
 

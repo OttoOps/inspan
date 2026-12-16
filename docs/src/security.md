@@ -240,6 +240,30 @@ name and number as GraphQL variables, and the same two fixed mutations, only
 for a pull request someone approved through `wf.merge` and only at the head
 they approved.
 
+## Jira
+
+The service reads a Jira ticket only by running the
+[Jira CLI](config.md#trackers) named for its site in `trackers.sites`, as the
+user it runs under, with that CLI's own sign-in. It passes the issue key, the
+`--raw` flag and a private copy of the site's config file, and never sends,
+logs or keeps the Jira token. It reads the CLI's config file only for its
+`server`, its `login` and a fingerprint of the file. The copy holds the file
+it checked, in a new directory only the user can open, and the service
+removes it when the CLI exits, so a file replaced after the check can't send
+the request elsewhere.
+It refuses a site whose config file signs in with the same login as another
+site in `trackers.sites`, because jira-cli could send either site's token to
+the other.
+It clears every `JIRA_*` variable from the CLI's environment, so
+`JIRA_SERVER` or `JIRA_API_TOKEN` set for another tool can't send the request
+or a token to another site. It runs the CLI only when the config file's
+`server` is the site being read, and checks that the answer names the key it
+asked for and comes from that site. It keeps a ticket's last good answer in
+memory only, for the CLI, config path and file contents that took it, and
+drops it when they change or the config reloads during the call. The CLI's error text never
+reaches a read: a failure names a fixed cause or says to run the CLI by
+hand.
+
 ## Open VSX
 
 The board imports color themes from [Open VSX](https://open-vsx.org) through

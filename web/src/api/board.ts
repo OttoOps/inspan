@@ -220,6 +220,7 @@ export interface T3Project {
 
 export interface Trackers {
   jira?: Record<string, string> | null;
+  jiraSites?: Record<string, string> | null;
   hosts?: Record<string, string> | null;
 }
 

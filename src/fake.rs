@@ -3552,6 +3552,131 @@ impl crate::tailscale::TailscaleRunner for FakeTailscale {
 /// the parent closes its fd or renames the inode. Writing and `chmod`ing inside
 /// a short-lived child process guarantees the test process never holds a
 /// writable fd to the executable inode.
+#[derive(Default)]
+struct JiraState {
+    answers: BTreeMap<(String, String), crate::jira::Fetched>,
+    bound: BTreeMap<String, crate::jira::Bound>,
+    rebound: BTreeMap<String, crate::jira::Bound>,
+    hold_after_view: BTreeSet<String>,
+    armed: BTreeSet<String>,
+    held: bool,
+    release: Arc<tokio::sync::Notify>,
+    down: BTreeSet<String>,
+    calls: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct FakeJira(Mutex<JiraState>);
+
+pub fn jira_issue(base: &str, key: &str, summary: &str, status: &str, category: &str) -> Value {
+    json!({
+        "id": "10001",
+        "key": key,
+        "self": format!("{base}/rest/api/2/issue/10001"),
+        "fields": {
+            "summary": summary,
+            "description": null,
+            "status": {"name": status, "statusCategory": {"key": category, "name": status}},
+            "subtasks": [],
+            "issuelinks": []
+        }
+    })
+}
+
+impl FakeJira {
+    fn st(&self) -> std::sync::MutexGuard<'_, JiraState> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn put(&self, site: &str, issue: Value) {
+        let key = issue["key"].as_str().expect("issue key").to_string();
+        self.answer(site, &key, crate::jira::Fetched::Issue(issue));
+    }
+
+    pub fn answer(&self, site: &str, key: &str, fetched: crate::jira::Fetched) {
+        self.st().answers.insert((site.to_string(), key.to_string()), fetched);
+    }
+
+    pub fn set_bound(&self, site: &str, bound: crate::jira::Bound) {
+        self.st().bound.insert(site.to_string(), bound);
+    }
+
+    pub fn hold_bind_after_next_view(&self, site: &str) -> Arc<tokio::sync::Notify> {
+        let mut st = self.st();
+        st.hold_after_view.insert(site.to_string());
+        st.release.clone()
+    }
+
+    pub fn bind_held(&self) -> bool {
+        self.st().held
+    }
+
+    pub fn rebind_during_next_view(&self, site: &str, bound: crate::jira::Bound) {
+        self.st().rebound.insert(site.to_string(), bound);
+    }
+
+    pub fn set_down(&self, site: &str, down: bool) {
+        let mut st = self.st();
+        if down {
+            st.down.insert(site.to_string());
+        } else {
+            st.down.remove(site);
+        }
+    }
+
+    pub fn calls(&self) -> Vec<String> {
+        self.st().calls.clone()
+    }
+}
+
+impl crate::jira::Jira for FakeJira {
+    fn bind<'a>(&'a self, to: crate::jira::Access<'a>) -> BoxFut<'a, crate::jira::Bound> {
+        let hold = {
+            let mut st = self.st();
+            let armed = st.armed.remove(to.site);
+            st.held |= armed;
+            armed.then(|| st.release.clone())
+        };
+        Box::pin(async move {
+            if let Some(release) = hold {
+                release.notified().await;
+                self.st().held = false;
+            }
+            self.st().bound.get(to.site).cloned().unwrap_or_else(|| {
+                let text = to.config.display().to_string();
+                crate::jira::Bound::To(crate::jira::Snapshot::new(&text, Some(&format!("bot-{}", to.site))))
+            })
+        })
+    }
+
+    fn view<'a>(
+        &'a self,
+        to: crate::jira::Access<'a>,
+        key: &'a str,
+        _config: &'a crate::jira::Snapshot,
+    ) -> BoxFut<'a, crate::jira::Fetched> {
+        let fetched = {
+            let mut st = self.st();
+            st.calls.push(format!("{} {key} via {} --config {}", to.site, to.cli, to.config.display()));
+            if let Some(bound) = st.rebound.remove(to.site) {
+                st.bound.insert(to.site.to_string(), bound);
+            }
+            if st.hold_after_view.remove(to.site) {
+                st.armed.insert(to.site.to_string());
+            }
+            if st.down.contains(to.site) {
+                crate::jira::Fetched::Failed("it could not reach the Jira server")
+            } else {
+                st.answers
+                    .get(&(to.site.to_string(), key.to_string()))
+                    .cloned()
+                    .unwrap_or(crate::jira::Fetched::Status(404))
+            }
+        };
+        Box::pin(async move { fetched })
+    }
+}
+
 pub fn write_executable(path: &std::path::Path, body: &str) {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
