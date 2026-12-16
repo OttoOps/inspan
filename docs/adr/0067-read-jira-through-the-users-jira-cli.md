@@ -66,8 +66,9 @@ Chosen option 1.
     field ran past the read's bounds (64 KiB of description, 200 subtasks,
     200 links). Each gap is named.
   - `inaccessible`: the read can't be used. Its reason says why: `unmapped`,
-    `noAccess` (no CLI for the site, its config file can't be read, or it
-    signs in with the same login as another configured site's),
+    `noAccess` (no CLI for the site, its config file can't be read, it
+    signs in with the same login as another configured site's, or another
+    site's config file can't be read to compare logins),
     `denied` (HTTP 401 or 403), `missing` (HTTP 404), `moved` (Jira answered
     with another key), `wrongSite` (the config file names another server, so
     nothing was sent, or the answer's `self` URL is on another site), or
@@ -95,7 +96,8 @@ Chosen option 1.
   exits. jira-cli
   finds a `.netrc` token by host and login and a keychain token by login
   alone, so the service also refuses a site whose file signs in with the same
-  login as another site in `trackers.sites`, before anything is sent. It keeps
+  login as another site in `trackers.sites`, or whose login it can't compare
+  because another site's file can't be read, before anything is sent. It keeps
   the server, the login and a fingerprint of the file, and the copy only for
   the length of the call. The CLI's error text never reaches a read: a
   failure names one of a few fixed causes (no config file, server unreachable,
@@ -103,7 +105,9 @@ Chosen option 1.
   each ticket is kept in memory only, for the CLI, config path and config file
   contents that took it. After the call the service keeps the read, or
   answers from memory, only when the config wasn't reloaded during the call
-  and the config file still has the contents that took it.
+  and the config file still has the contents that took it. A read with other
+  access, a refused read or a reload during the call drops the kept read for
+  good, so changing the config back doesn't restore it.
 
 Option 2 reads Jira Cloud only, so it can't reach the Server and Data Center
 sites that context paths exist for. Option 3 has the same gap: Atlassian's
@@ -125,7 +129,9 @@ config file, where the issue rules it out.
   `Received unexpected response 'NNN ...'` error line.
 - Bad: jira-cli finds a token by host and login in `.netrc` and by login alone
   in the keychain, never by context path. Inspan refuses two sites in
-  `trackers.sites` that share a login, so each site needs its own. It can't
+  `trackers.sites` that share a login, so each site needs its own, and a site
+  whose config file it can't read stops reads on every other site until that
+  file is fixed or the site removed. It can't
   see a jira-cli config it doesn't name, so a login shared with one of those
   can still pick up that config's token.
 - Bad: each read writes a copy of the site's config file, which can hold an

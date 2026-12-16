@@ -1206,7 +1206,7 @@ while it launched; launch it again".
 | `hosts` | `{}` | Maps a tracker hostname without scheme, port or path, matched ignoring case, to a T3 project id or title. |
 | `sites` | `{}` | Names each Jira site the service reads, as `[http://]<host>[:port][/context path]`. With no scheme the site is HTTPS, on 443 unless it names a port. Start it with `http://` for a Jira served over plain HTTP, on 80 unless it names a port; the same goes for a `trackers.jira` entry's `site`, which also sets the scheme of a bare key's browse URL. HTTP and HTTPS on one host and port are two sites. Host case and trailing slashes are ignored. Context path case counts. |
 | `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`. Its sign-in decides what the service can read. Inspan holds no Jira token. |
-| `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another site in `trackers.sites` signs in with the same `login`: give each site its own. |
+| `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another site in `trackers.sites` signs in with the same `login`: give each site its own. It also stops when another site's config file can't be read for its `login`, because the service can't then rule out a shared one. |
 
 A read comes back with one of four verdicts:
 
@@ -1216,8 +1216,8 @@ A read comes back with one of four verdicts:
   `gaps` names each one.
 - `inaccessible`: the read can't be used. `reason` is `unmapped` (a bare key
   with no `site` in `trackers.jira`), `noAccess` (no `trackers.sites` entry,
-  its config file can't be read, or it signs in with the same login as another
-  site's),
+  its config file can't be read, it signs in with the same login as another
+  site's, or another site's config file can't be read to compare logins),
   `denied` (HTTP 401 or 403), `missing` (HTTP 404, which Jira also answers for
   a ticket the account can't see), `moved` (Jira answered with another key),
   `wrongSite` (the site's config file names another server, so nothing was
@@ -1226,7 +1226,9 @@ A read comes back with one of four verdicts:
 - `stale`: the CLI failed, so the read is the last good answer, with
   `fetchedAt` and `ageSecs`. The service keeps that answer in memory only, and
   serves it only while the site's `cli`, `config` and config file contents are
-  the ones that took it. A config reload during the call drops it too.
+  the ones that took it. A read with any of them changed, a read that ends
+  `inaccessible`, or a config reload during the call drops it, and changing
+  them back doesn't bring it back.
 
 Only a `complete` read whose status category is `done` counts as done.
 

@@ -5218,10 +5218,12 @@ impl Wf {
                     self.store.pending_refund(BOARD, label, Some(&request_id))
                 };
                 match retired {
-                    Ok(true) => resolved.keep_pick(),
-                    Ok(false) => {}
+                    Ok(true) if held => resolved.keep_pick(),
+                    Ok(_) => {}
                     Err(e) => {
-                        resolved.keep_pick();
+                        if held {
+                            resolved.keep_pick();
+                        }
                         tracing::warn!(label, "launch of {label}: rolling back its pending reservation failed: {e:#}");
                     }
                 }

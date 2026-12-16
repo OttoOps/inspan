@@ -2,6 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
@@ -25,6 +26,8 @@ const CONFIG_DEADLINE: Duration = Duration::from_secs(5);
 pub const MAX_DESCRIPTION: usize = 64 << 10;
 pub const MAX_RELATED: usize = 200;
 pub const MAX_CACHED: usize = 256;
+
+static READS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Access<'a> {
@@ -482,6 +485,7 @@ impl JiraRead {
 #[derive(Clone, Debug)]
 pub(crate) struct Cached {
     via: String,
+    seq: u64,
     ticket: Ticket,
     gaps: Vec<Gap>,
     at: Timestamp,
@@ -544,6 +548,7 @@ impl Wf {
     }
 
     pub async fn read_jira(&self, raw: &str) -> Result<JiraRead> {
+        let seq = READS.fetch_add(1, Ordering::Relaxed);
         let mut seen = self.config.subscribe();
         let config = seen.borrow_and_update().clone();
         let target = match resolve(raw, &config.trackers)? {
@@ -555,6 +560,7 @@ impl Wf {
                 "the service has no access to {}; add it under trackers.sites with a Jira CLI signed in to it",
                 target.id.site
             );
+            self.forget_jira(&target.id);
             return Ok(target.inaccessible(Reason::NoAccess, detail));
         };
         let jira = self.jira.lock().unwrap().clone();
@@ -568,6 +574,7 @@ impl Wf {
                 let detail = format!(
                     "cannot read the Jira CLI config file for {site}; point trackers.sites.{site}.config at the file `jira init` wrote for it"
                 );
+                self.forget_jira(&target.id);
                 return Ok(target.inaccessible(Reason::NoAccess, detail));
             }
             Bound::Elsewhere(other) => {
@@ -581,6 +588,7 @@ impl Wf {
                 let detail = format!(
                     "the Jira CLI config file for {site} names {other}, so nothing was sent; point trackers.sites.{site}.config at a config for {site}"
                 );
+                self.forget_jira(&target.id);
                 return Ok(target.inaccessible(Reason::WrongSite, detail));
             }
         };
@@ -588,28 +596,41 @@ impl Wf {
             let Some(other) = jira_site(other).filter(|other| other != site) else { continue };
             let path = access.config_path();
             let theirs = Access { site: &other, cli: access.cli.trim(), config: &path };
-            if let Bound::To(theirs) = jira.bind(theirs).await
-                && theirs.same_login(snapshot)
-            {
-                let detail = format!(
+            let detail = match jira.bind(theirs).await {
+                Bound::To(theirs) if !theirs.same_login(snapshot) => continue,
+                Bound::To(_) => format!(
                     "the Jira CLI configs for {site} and {other} sign in with the same login, so jira-cli could send one site's token to the other, and nothing was sent; give each site its own login"
-                );
-                return Ok(target.inaccessible(Reason::NoAccess, detail));
-            }
+                ),
+                Bound::Unread | Bound::Elsewhere(_) => format!(
+                    "the service can't read a login from the Jira CLI config for {other}, so it can't check that {site} signs in with a different one, and nothing was sent; fix trackers.sites.{other} or remove it"
+                ),
+            };
+            self.forget_jira(&target.id);
+            return Ok(target.inaccessible(Reason::NoAccess, detail));
         }
         let via = format!("{}\0{}\0{:x}", to.cli, config_path.display(), fingerprint(&snapshot.text));
+        self.forget_jira_unless(&target.id, &via);
         let fetched = jira.view(to, &target.id.key, snapshot).await;
         let rebound = jira.bind(to).await;
         let settled = rebound == bound && !seen.has_changed().unwrap_or(true);
-        Ok(self.judge_jira(&target, settled.then_some(via.as_str()), fetched))
+        let read = self.judge_jira(&target, settled.then_some((via.as_str(), seq)), fetched);
+        if !settled {
+            self.forget_jira_before(&target.id, seq);
+        }
+        Ok(read)
     }
 
-    fn judge_jira(&self, target: &Target, via: Option<&str>, fetched: Fetched) -> JiraRead {
+    fn judge_jira(&self, target: &Target, via: Option<(&str, u64)>, fetched: Fetched) -> JiraRead {
         let now = self.clock.now();
         let (site, key) = (&target.id.site, &target.id.key);
         match fetched {
             Fetched::Issue(issue) => match issue["key"].as_str() {
-                None => self.jira_unreachable(target, via, format!("the answer for {key} named no issue key"), now),
+                None => self.jira_unreachable(
+                    target,
+                    via.map(|(via, _)| via),
+                    format!("the answer for {key} named no issue key"),
+                    now,
+                ),
                 Some(answered) if !answered.eq_ignore_ascii_case(key) => {
                     self.forget_jira(&target.id);
                     let detail = format!("{site} answered {key} as {answered}; read {answered} by its own key");
@@ -618,8 +639,8 @@ impl Wf {
                 Some(_) => match answered_site(&issue) {
                     Some(from) if &from == site => {
                         let (ticket, gaps) = shape(&issue, target.base());
-                        if let Some(via) = via {
-                            self.remember_jira(&target.id, via, &ticket, &gaps, now);
+                        if let Some((via, seq)) = via {
+                            self.remember_jira(&target.id, via, seq, &ticket, &gaps, now);
                         }
                         target.fresh(ticket, gaps, now)
                     }
@@ -644,9 +665,13 @@ impl Wf {
                 target.inaccessible(Reason::Missing, detail)
             }
             Fetched::Cut => target.cut(),
-            Fetched::Status(code) => self.jira_unreachable(target, via, format!("Jira answered HTTP {code}"), now),
-            Fetched::Failed(why) => self.jira_unreachable(target, via, format!("the Jira CLI failed: {why}"), now),
-            Fetched::NotRun(why) => self.jira_unreachable(target, via, why, now),
+            Fetched::Status(code) => {
+                self.jira_unreachable(target, via.map(|(via, _)| via), format!("Jira answered HTTP {code}"), now)
+            }
+            Fetched::Failed(why) => {
+                self.jira_unreachable(target, via.map(|(via, _)| via), format!("the Jira CLI failed: {why}"), now)
+            }
+            Fetched::NotRun(why) => self.jira_unreachable(target, via.map(|(via, _)| via), why, now),
         }
     }
 
@@ -658,9 +683,10 @@ impl Wf {
         }
     }
 
-    fn remember_jira(&self, id: &JiraRef, via: &str, ticket: &Ticket, gaps: &[Gap], at: Timestamp) {
+    fn remember_jira(&self, id: &JiraRef, via: &str, seq: u64, ticket: &Ticket, gaps: &[Gap], at: Timestamp) {
         let mut reads = self.jira_reads.lock().unwrap();
-        reads.insert(id.clone(), Cached { via: via.to_string(), ticket: ticket.clone(), gaps: gaps.to_vec(), at });
+        let cached = Cached { via: via.to_string(), seq, ticket: ticket.clone(), gaps: gaps.to_vec(), at };
+        reads.insert(id.clone(), cached);
         while reads.len() > MAX_CACHED {
             let Some(oldest) = reads.iter().min_by_key(|(_, c)| c.at).map(|(k, _)| k.clone()) else { break };
             reads.remove(&oldest);
@@ -669,6 +695,20 @@ impl Wf {
 
     fn forget_jira(&self, id: &JiraRef) {
         self.jira_reads.lock().unwrap().remove(id);
+    }
+
+    fn forget_jira_unless(&self, id: &JiraRef, via: &str) {
+        let mut reads = self.jira_reads.lock().unwrap();
+        if reads.get(id).is_some_and(|c| c.via != via) {
+            reads.remove(id);
+        }
+    }
+
+    fn forget_jira_before(&self, id: &JiraRef, seq: u64) {
+        let mut reads = self.jira_reads.lock().unwrap();
+        if reads.get(id).is_some_and(|c| c.seq < seq) {
+            reads.remove(id);
+        }
     }
 }
 
