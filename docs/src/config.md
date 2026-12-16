@@ -1226,9 +1226,10 @@ A read comes back with one of four verdicts:
 - `stale`: the CLI failed, so the read is the last good answer, with
   `fetchedAt` and `ageSecs`. The service keeps that answer in memory only, and
   serves it only while the site's `cli`, `config` and config file contents are
-  the ones that took it. A read with any of them changed, a read that ends
-  `inaccessible`, or a config reload during the call drops it, and changing
-  them back doesn't bring it back.
+  the ones that took it. A read of that ticket on that site drops it when it
+  finds any of them changed, when it ends `inaccessible`, or when the config
+  reloads during its call, and changing them back doesn't bring it back. An
+  `unmapped` read names no site, so it leaves the answer in place.
 
 Only a `complete` read whose status category is `done` counts as done.
 

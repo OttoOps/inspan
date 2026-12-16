@@ -261,8 +261,8 @@ or a token to another site. It runs the CLI only when the config file's
 `server` is the site being read, and checks that the answer names the key it
 asked for and comes from that site. It keeps a ticket's last good answer in
 memory only, for the CLI, config path and file contents that took it, and
-drops it for good when they change, when a read is refused or when the config
-reloads during the call. The CLI's error text never
+drops it for good when a read of that ticket on that site finds them changed,
+is refused, or sees the config reload during its call. The CLI's error text never
 reaches a read: a failure names a fixed cause or says to run the CLI by
 hand.
 

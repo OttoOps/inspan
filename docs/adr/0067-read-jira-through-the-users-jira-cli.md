@@ -105,9 +105,11 @@ Chosen option 1.
   each ticket is kept in memory only, for the CLI, config path and config file
   contents that took it. After the call the service keeps the read, or
   answers from memory, only when the config wasn't reloaded during the call
-  and the config file still has the contents that took it. A read with other
-  access, a refused read or a reload during the call drops the kept read for
-  good, so changing the config back doesn't restore it.
+  and the config file still has the contents that took it. A read of that
+  ticket on that site with other access, a refused read of it there, or a
+  reload during that read's call drops the kept read for good, so changing
+  the config back doesn't restore it. A bare key that loses its site reads
+  nothing there, so it leaves the kept read alone.
 
 Option 2 reads Jira Cloud only, so it can't reach the Server and Data Center
 sites that context paths exist for. Option 3 has the same gap: Atlassian's
