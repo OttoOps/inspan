@@ -253,14 +253,16 @@ removes it when the CLI exits, so a file replaced after the check can't send
 the request elsewhere.
 It refuses a site whose config file signs in with the same login as another
 site in `trackers.sites`, because jira-cli could send either site's token to
-the other.
+the other. It also refuses one whose login it can't compare because another
+site's config file can't be read.
 It clears every `JIRA_*` variable from the CLI's environment, so
 `JIRA_SERVER` or `JIRA_API_TOKEN` set for another tool can't send the request
 or a token to another site. It runs the CLI only when the config file's
 `server` is the site being read, and checks that the answer names the key it
 asked for and comes from that site. It keeps a ticket's last good answer in
 memory only, for the CLI, config path and file contents that took it, and
-drops it when they change or the config reloads during the call. The CLI's error text never
+drops it for good when they change, when a read is refused or when the config
+reloads during the call. The CLI's error text never
 reaches a read: a failure names a fixed cause or says to run the CLI by
 hand.
 

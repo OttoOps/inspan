@@ -2267,6 +2267,44 @@ async fn a_failed_board_ask_and_dispatch_roll_back_their_picks() {
 }
 
 #[tokio::test]
+async fn a_jira_launch_stopped_by_a_reload_before_dispatch_rolls_back_its_pick() {
+    let trackers = json!({"pools": {"opus": {"driver": "claudeAgent", "model": OPUS, "effort": "high",
+                                             "strategy": "weighted", "members": two(1, 3)}},
+                          "board": {"pool": "opus", "askPool": "opus"},
+                          "trackers": {"jira": {"PROJ": "p-widgets"}}});
+    let h = pooled_on(Config::from_value(trackers.clone()).unwrap());
+    let seen = h.fake.calls().iter().filter(|op| *op == "orchestrator_capabilities").count();
+    let gate = Gate::new();
+    h.fake.fault(Rule::on("orchestrator_capabilities").call(seen + 1).gate(&gate));
+    let args = LaunchArgs {
+        node: None,
+        issue: "PROJ-12".into(),
+        parent_issue: None,
+        part: None,
+        project: None,
+        title: None,
+        model: None,
+        effort: None,
+        profile: None,
+        note: None,
+    };
+    let wf = h.app.wf.clone();
+    let launching = tokio::spawn(async move { wf.launch_ticket(args).await });
+    gate.arrived().await;
+    let file = h.dir.path().join("inspan-config.json");
+    std::fs::write(&file, trackers.to_string()).unwrap();
+    h.app.wf.set_config_path(file);
+    h.app.wf.reload_config().await.unwrap();
+    gate.release();
+    let out = launching.await.unwrap().unwrap();
+    assert!(out.to_string().contains("the config changed while it launched"), "{out}");
+    assert!(h.fake.launched().is_empty(), "{:?}", h.fake.launched());
+    settle("stopped launch rollback", || unbound_picks(&h) == 0).await;
+    assert!(credits(&h).is_empty(), "{:?}", credits(&h));
+    assert!(h.app.store.pending_all().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_launch_refused_at_its_reservation_rolls_back_its_pick() {
     let mut c = config("weighted", two(1, 3), true);
     c.max_tickets_total = 1;

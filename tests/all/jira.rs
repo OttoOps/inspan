@@ -325,12 +325,17 @@ async fn a_lost_connection_serves_the_last_read_as_stale_until_it_reconnects() {
 async fn a_changed_site_access_never_serves_the_old_access_read() {
     let h = acme_h();
     h.jira.put(SITE, full_issue());
+    let first = Bound::To(Snapshot::new("six", Some("bot")));
+    h.jira.set_bound(SITE, first.clone());
     assert_eq!(read(&h, "PROJ-7").await.verdict, Verdict::Complete);
     h.jira.set_bound(SITE, Bound::To(Snapshot::new("seven", Some("bot"))));
     h.jira.set_down(SITE, true);
     let edited = read(&h, "PROJ-7").await;
     assert_eq!((edited.verdict, edited.reason), (Verdict::Inaccessible, Some(Reason::Unreachable)));
     assert!(edited.ticket.is_none(), "a read taken before the config file changed must not come back: {edited:?}");
+    h.jira.set_bound(SITE, first);
+    let reverted = read(&h, "PROJ-7").await;
+    assert!(reverted.ticket.is_none(), "a dropped read stays dropped once the edit is undone: {reverted:?}");
     h.jira.set_down(SITE, false);
     assert_eq!(read(&h, "PROJ-7").await.verdict, Verdict::Complete);
     h.jira.set_down(SITE, true);
@@ -404,6 +409,8 @@ async fn a_reload_during_the_last_check_never_serves_the_old_access_read() {
     let after = reading.await.unwrap();
     assert_eq!((after.verdict, after.reason), (Verdict::Inaccessible, Some(Reason::Unreachable)));
     assert!(after.ticket.is_none(), "a reload during the call must not serve the old read: {after:?}");
+    let retry = read(&h, "PROJ-7").await;
+    assert!(retry.ticket.is_none(), "the next read must not bring the dropped read back: {retry:?}");
 }
 
 #[tokio::test]
@@ -421,8 +428,13 @@ async fn sites_that_share_a_login_send_nothing() {
     assert!(!shared.detail.as_deref().unwrap().contains("bot"), "the detail names no login: {shared:?}");
     assert!(h.jira.calls().is_empty(), "{:?}", h.jira.calls());
 
-    h.jira.set_bound(OTHER, Bound::Unread);
-    assert_eq!(read(&h, "PROJ-7").await.verdict, Verdict::Complete);
+    for unknown in [Bound::Unread, Bound::Elsewhere(None), Bound::Elsewhere(Some("jira.third.example".into()))] {
+        h.jira.set_bound(OTHER, unknown);
+        let unchecked = read(&h, "PROJ-7").await;
+        assert_eq!((unchecked.verdict, unchecked.reason), (Verdict::Inaccessible, Some(Reason::NoAccess)));
+        assert!(unchecked.detail.as_deref().unwrap().contains("can't read a login"), "{unchecked:?}");
+    }
+    assert!(h.jira.calls().is_empty(), "{:?}", h.jira.calls());
     h.jira.set_bound(OTHER, Bound::To(Snapshot::new("other", Some("ops"))));
     assert_eq!(read(&h, "PROJ-7").await.verdict, Verdict::Complete);
     h.jira.set_bound(SITE, Bound::To(Snapshot::new("acme", None)));
