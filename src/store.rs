@@ -233,6 +233,12 @@ pub struct Link {
     pub params: LinkParams,
     pub link: Option<String>,
     pub opened: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_seq: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_checked: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted_from: Vec<String>,
     pub last_up: String,
     pub last_seen: Option<String>,
     pub last_nudge: Option<String>,
@@ -1124,7 +1130,7 @@ fn is_unexpired(now_iso: &str, expires_at: &str) -> bool {
     )
 }
 
-fn handle_seq(handle: &str) -> Option<i64> {
+pub(crate) fn handle_seq(handle: &str) -> Option<i64> {
     handle.strip_prefix('m')?.parse().ok()
 }
 
@@ -1743,13 +1749,22 @@ impl Store {
     }
 
     pub fn link_stop_waiting(&self, child: &str, waits: impl FnOnce(&LinkPr) -> bool) -> Result<bool> {
+        self.link_edit(child, |ln| {
+            let Some(p) = ln.pr.as_mut().filter(|p| p.waiting && waits(p)) else { return false };
+            p.stop_waiting();
+            true
+        })
+    }
+
+    pub fn link_edit(&self, child: &str, edit: impl FnOnce(&mut Link) -> bool) -> Result<bool> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let raw: Option<String> =
             tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
         let Some(mut ln) = raw.map(|s| serde_json::from_str::<Link>(&s)).transpose()? else { return Ok(false) };
-        let Some(p) = ln.pr.as_mut().filter(|p| p.waiting && waits(p)) else { return Ok(false) };
-        p.stop_waiting();
+        if !edit(&mut ln) {
+            return Ok(false);
+        }
         tx.execute("UPDATE links SET data = ?2 WHERE child = ?1", params![child, serde_json::to_string(&ln)?])?;
         self.commit(tx)?;
         Ok(true)
@@ -1790,8 +1805,17 @@ impl Store {
             }
             None => None,
         };
+        let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
         let mut bind = build(current, launch.as_ref());
         if let Bind::Saved(ln) = &mut bind {
+            ln.opened_seq = match prior {
+                Some((parent, kept)) if parent == ln.parent => kept,
+                _ => Some(tx.query_row(
+                    "SELECT coalesce(max(seq), 0) FROM messages WHERE from_id = ?1",
+                    [&ln.child],
+                    |r| r.get(0),
+                )?),
+            };
             if ln.role == "worker" {
                 ln.parent_binding = tx.query_row(
                     "SELECT coalesce(json_extract(data, '$.binding'), 0) FROM links WHERE child = ?1 AND closed = 0",
@@ -2585,6 +2609,49 @@ impl Store {
         })
     }
 
+    pub fn msg_last_from_where(
+        &self,
+        from: &str,
+        since: Option<i64>,
+        keep: impl Fn(&Message) -> bool,
+    ) -> Result<Option<Message>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT seq, from_id, to_id, kind, body, at FROM messages WHERE from_id = ?1 AND seq > ?2 \
+                 ORDER BY seq DESC",
+            )?;
+            let mut rows = st.query_map(params![from, since.unwrap_or(0)], Self::msg_row)?;
+            rows.find(|r| r.as_ref().map_or(true, &keep)).transpose()
+        })
+    }
+
+    pub fn msg_once(
+        &self,
+        from: &str,
+        to: &str,
+        kind: &str,
+        body: &str,
+        at: &str,
+        counts: impl Fn(&Message) -> bool,
+    ) -> Result<String> {
+        let mut conn = self.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let earlier = {
+            let mut st = tx.prepare(
+                "SELECT seq, from_id, to_id, kind, body, at FROM messages \
+                 WHERE from_id = ?1 AND kind = ?2 AND body = ?3 ORDER BY seq DESC",
+            )?;
+            let mut rows = st.query_map([from, kind, body], Self::msg_row)?;
+            rows.find(|r| r.as_ref().map_or(true, &counts)).transpose()?
+        };
+        let handle = match earlier {
+            Some(m) => m.handle,
+            None => Self::msg_insert(&tx, from, to, kind, body, at)?,
+        };
+        self.commit(tx)?;
+        Ok(handle)
+    }
+
     pub fn msgs_recent(&self, kinds: &[&str], to: &[String], limit: usize) -> Result<Vec<Message>> {
         if kinds.is_empty() || to.is_empty() {
             return Ok(Vec::new());
@@ -2791,6 +2858,8 @@ impl Store {
         let children: Vec<(i64, Link)> =
             read(&tx, "SELECT rowid, data FROM links WHERE parent = ?1 AND closed = 0", [old])?;
         for (_, mut ln) in children {
+            ln.adopted_from.retain(|t| t != old);
+            ln.adopted_from.push(old.into());
             ln.parent = new.into();
             save(&tx, &ln)?;
             rebound = true;
@@ -2903,6 +2972,8 @@ impl Store {
         let adopting_children = !children.is_empty();
         Self::adopt_cards_and_prs(&tx, &children, to, state)?;
         for mut ln in children {
+            ln.adopted_from.retain(|t| t != from);
+            ln.adopted_from.push(from.into());
             ln.parent = to.into();
             if let Some(saved) = Self::save_link(&tx, &ln)? {
                 self.saved(&ln, saved);
@@ -5075,6 +5146,9 @@ mod tests {
             params: LinkParams { down: 45, miss: 2, stall: 240 },
             link: None,
             opened: "2026-11-17T12:00:00Z".into(),
+            opened_seq: None,
+            pr_checked: None,
+            adopted_from: Vec::new(),
             last_up: "2026-11-17T12:00:00Z".into(),
             last_seen: None,
             last_nudge: None,
@@ -5203,6 +5277,65 @@ mod tests {
     fn crash_of(f: impl FnOnce()) -> Option<StoreCrash> {
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).err()?;
         payload.downcast_ref::<StoreCrash>().copied()
+    }
+
+    #[test]
+    fn a_message_sent_once_from_two_processes_is_stored_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Store::open(dir.path()).unwrap();
+        let stdio = Store::open(dir.path()).unwrap();
+        let to = |ticket: &'static str| move |m: &Message| m.to == ticket;
+        let first = service.msg_once("mcp:w1", "mcp:t1", "event", "PR opened", "T1", to("mcp:t1")).unwrap();
+        assert_eq!(stdio.msg_once("mcp:w1", "mcp:t1", "event", "PR opened", "T2", to("mcp:t1")).unwrap(), first);
+        assert_eq!(service.msg_get(&first).unwrap().unwrap().at, "T1");
+        let other = stdio.msg_once("mcp:w1", "mcp:t1", "event", "PR updated", "T3", to("mcp:t1")).unwrap();
+        assert_ne!(other, first);
+        assert_ne!(stdio.msg_once("mcp:w1", "mcp:t2", "event", "PR opened", "T4", to("mcp:t2")).unwrap(), first);
+    }
+
+    #[test]
+    fn a_message_sent_once_reuses_only_a_row_its_caller_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let first = store.msg_once("mcp:w1", "mcp:t1", "event", "PR opened", "T1", |_| true).unwrap();
+        let second = store.msg_once("mcp:w1", "mcp:t2", "event", "PR opened", "T2", |_| false).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(
+            store.msg_once("mcp:w1", "mcp:t2", "event", "PR opened", "T3", |m| m.handle == first).unwrap(),
+            first
+        );
+    }
+
+    static RACER_WAITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    fn racer_waits(_: i32) -> bool {
+        RACER_WAITED.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        true
+    }
+
+    #[test]
+    fn a_message_sent_once_waits_for_a_write_in_flight_and_keeps_its_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let holder = Store::open(dir.path()).unwrap();
+        let stdio = Store::open(dir.path()).unwrap();
+        stdio.lock().busy_handler(Some(racer_waits)).unwrap();
+        let mut conn = holder.lock();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        let racer = std::thread::spawn(move || {
+            stdio.msg_once("mcp:w1", "mcp:t1", "event", "PR opened", "T2", |m| m.to == "mcp:t1").unwrap()
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !RACER_WAITED.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(std::time::Instant::now() < deadline, "the racer never waited on the held write");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let held = Store::msg_insert(&tx, "mcp:w1", "mcp:t1", "event", "PR opened", "T1").unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+        assert_eq!(racer.join().unwrap(), held);
+        let rows: i64 = holder.lock().query_row("SELECT count(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[test]

@@ -123,6 +123,138 @@ async fn a_well_formed_opened_pr_is_checked_without_a_ticket_turn() {
 }
 
 #[tokio::test]
+async fn an_opened_pr_is_the_quiet_tickets_latest_activity_before_any_ticket_turn() {
+    let h = setup(merge_and_deploy());
+    h.clock.set(&at(0));
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "Splitting the work in two"})).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let row = |h: &H| {
+        let tree = h.app.wf.tree().unwrap();
+        let t = tree.iter().find(|t| t["label"] == "widgets#41").unwrap().clone();
+        (t["latest"].clone(), t["last"]["head"].clone())
+    };
+
+    h.clock.set(&at(18));
+    assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+    let (latest, last) = row(&h);
+    assert_eq!(
+        [&latest["role"], &latest["label"], &latest["thread"], &latest["kind"], &latest["iso"]],
+        [&json!("worker"), &json!("#41 PR 1/2"), &json!(WORKER), &json!("event"), &json!(at(18))],
+        "{latest}"
+    );
+    let head = latest["head"].as_str().unwrap();
+    assert!(head.starts_with("PR 1/2 opened: #7 https://github.com/acme/widgets/pull/7"), "{head}");
+    assert_eq!(last, "Splitting the work in two", "the ticket's own last message stays");
+    assert!(to(&h, TICKET).is_empty(), "the row moved without waking the ticket");
+
+    h.clock.set(&at(25));
+    assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "open");
+    assert_eq!(row(&h), (latest, last), "a replay of the same report leaves the row as it was");
+    assert_eq!(opened_events(&h), 1, "a replay records no second event");
+    assert!(to(&h, TICKET).is_empty(), "a replay wakes the ticket no more than the first report");
+}
+
+fn opened_events(h: &H) -> usize {
+    h.app.wf.feed(50).unwrap().iter().filter(|m| m["head"].as_str().unwrap().starts_with("PR 1/2 opened")).count()
+}
+
+#[tokio::test]
+async fn an_opened_replay_github_cannot_read_keeps_the_earlier_check() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let first = pr_event(&h, opened(HEAD)).await;
+    assert_eq!(first["status"], "open", "{first}");
+    h.github.fault(Rule::on("read").fail(Failure::refused("something went wrong")));
+
+    let replay = pr_event(&h, opened(HEAD)).await;
+
+    assert_eq!((&replay["status"], &replay["handle"]), (&json!("open"), &first["handle"]), "{replay}");
+    assert!(replay["detail"].as_str().unwrap().contains("could not read acme/widgets#7 on GitHub"), "{replay}");
+    assert!(to(&h, TICKET).is_empty(), "{:?}", to(&h, TICKET));
+    assert_eq!(opened_events(&h), 1);
+}
+
+#[tokio::test]
+async fn an_opened_replay_github_cannot_read_after_a_rewrite_request_goes_to_the_ticket() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, "## Summary\n\nno fence here\n", &["src/lib.rs"]);
+    assert_eq!(pr_event(&h, opened(HEAD)).await["status"], "rewrite");
+    h.github.fault(Rule::on("read").fail(Failure::refused("something went wrong")));
+
+    let replay = pr_event(&h, opened(HEAD)).await;
+
+    assert_eq!(replay["status"], "ticket", "{replay}");
+    let woke = to(&h, TICKET);
+    assert_eq!(woke.len(), 1, "{woke:?}");
+    assert!(woke[0].contains("could not read acme/widgets#7 on GitHub"), "{}", woke[0]);
+}
+
+#[tokio::test]
+async fn an_opened_replay_after_adoption_records_no_second_event() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let first = pr_event(&h, opened(HEAD)).await;
+    assert_eq!(first["status"], "open", "{first}");
+    let heir = "mcp:heir";
+    h.fake.put(thread(heir, "idle", T0));
+    h.wf(heir, "join", json!({"parent": BOARD, "label": "widgets#41 heir", "role": "ticket"})).await;
+    h.wf(heir, "adopt", json!({"from": TICKET})).await;
+
+    let replay = pr_event(&h, opened(HEAD)).await;
+
+    assert_eq!((&replay["status"], &replay["handle"]), (&json!("open"), &first["handle"]), "{replay}");
+    assert_eq!(opened_events(&h), 1);
+    let tree = h.app.wf.tree().unwrap();
+    let row = tree.iter().find(|t| t["label"] == "widgets#41 heir").unwrap();
+    assert_eq!(row["latest"]["handle"], first["handle"], "{}", row["latest"]);
+}
+
+#[tokio::test]
+async fn an_opened_replay_after_adoption_of_a_link_from_before_cutoffs_records_no_second_event() {
+    let h = setup(merge_and_deploy());
+    h.clock.set(&at(0));
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    let mut legacy = h.app.store.link_get(WORKER).unwrap().unwrap();
+    legacy.opened_seq = None;
+    h.app.store.link_save(&legacy).unwrap();
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    let first = pr_event(&h, opened(HEAD)).await;
+    assert_eq!(first["status"], "open", "{first}");
+    let heir = "mcp:heir";
+    h.fake.put(thread(heir, "idle", T0));
+    h.wf(heir, "join", json!({"parent": BOARD, "label": "widgets#41 heir", "role": "ticket"})).await;
+    h.wf(heir, "adopt", json!({"from": TICKET})).await;
+    h.clock.set(&at(25));
+
+    let replay = pr_event(&h, opened(HEAD)).await;
+
+    assert_eq!((&replay["status"], &replay["handle"]), (&json!("open"), &first["handle"]), "{replay}");
+    assert_eq!(opened_events(&h), 1);
+    let tree = h.app.wf.tree().unwrap();
+    let row = tree.iter().find(|t| t["label"] == "widgets#41 heir").unwrap();
+    assert_eq!(row["latest"]["handle"], first["handle"], "{}", row["latest"]);
+}
+
+#[tokio::test]
+async fn two_overlapping_opened_reports_for_one_head_both_answer_open() {
+    let h = setup(merge_and_deploy());
+    ticket_and_worker(&h, "1/2", Some(pr_format())).await;
+    open_pr(&h, HEAD, GOOD, &["src/lib.rs"]);
+    h.github.set_delay(std::time::Duration::from_millis(150));
+
+    let (a, b) = tokio::join!(pr_event(&h, opened(HEAD)), pr_event(&h, opened(HEAD)));
+
+    assert_eq!((&a["status"], &b["status"]), (&json!("open"), &json!("open")), "{a} {b}");
+    assert_eq!(a["handle"], b["handle"]);
+    assert_eq!(opened_events(&h), 1);
+    assert!(to(&h, TICKET).is_empty(), "{:?}", to(&h, TICKET));
+}
+
+#[tokio::test]
 async fn an_opened_pr_missing_sections_gets_the_rewrite_request() {
     let h = setup(json!({"passes": ["deploy"]}));
     ticket_and_worker(

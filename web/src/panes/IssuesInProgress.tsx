@@ -22,11 +22,12 @@ import {
   inheritedStatus,
   issueLayout,
   joinTag,
-  lastAt,
   markOf,
+  noteBy,
   noteOf,
   pendingActs,
   prChip,
+  rowAt,
   stateWord,
   ticketPill,
   TIX_BY,
@@ -328,7 +329,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   const pill = d?.inherit ?? (carded ? execPill(t) : ticketPill(t, cards, st));
   const route = routeOf(t);
   const pa = pendingActs(t);
-  const at = lastAt(t, cards);
+  const at = rowAt(t, cards);
   const wv = workersOf(t, cards, ctx.wopen.has(r.key));
   const wopen = ctx.wopen.has(r.key) && (wv.extra > 0 || wv.done.length > 0);
   const label = t.label;
@@ -344,6 +345,7 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
   };
   const tlink = safeUrl(t.link);
   const note = d?.run ?? noteOf(t);
+  const by = d?.run ? null : noteBy(t);
   const first = cards[0];
   const pinned = ctx.pin(r.key);
   return (
@@ -448,8 +450,9 @@ function Row({ r, d, hidden, ctx }: { r: IssueRow; d: RowDeco | undefined; hidde
             />
           ))
         ) : (
-          <span className="ix-note" data-run={d?.run ? "" : undefined} title={note}>
-            {note}
+          <span className="ix-note" data-run={d?.run ? "" : undefined} title={by ? `${by}: ${note}` : note}>
+            {by ? <span className="ix-by">{by}:</span> : null}
+            {by ? ` ${note}` : note}
           </span>
         )}
         {wv.all.length ? (

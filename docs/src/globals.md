@@ -665,7 +665,7 @@ itself. Each step lands in the ticket's digest as a "handled for you" line.
 
 | `event` | What the service does | `status` |
 |---|---|---|
-| `opened`, with `publishing` | Checks that the Publishing line names the format and each pass, and that the description on the forge has every heading, element and `Refs #<n>` line the format sets | `open`, or `rewrite` with the rewrite request in `message` and the gaps in `missing` |
+| `opened`, with `publishing` | Checks that the Publishing line names the format and each pass, and that the description on the forge has every heading, element and `Refs #<n>` line the format sets. An `opened` that inspan checks itself and that repeats an earlier one from the same worker word for word, since it joined its ticket, checks again but records no second event. An `opened` that inspan hands to the ticket, with no CI, no PR format, or a failed read and no earlier `open` answer, goes as a new event each time, as before. If that repeat follows an `open` answer and inspan cannot read the pull request or the passes slot, the earlier check stands: it answers `open` with the earlier handle and does not go to the ticket | `open`, or `rewrite` with the rewrite request in `message` and the gaps in `missing` |
 | `updated` | Records the new head and drops any merge card for an older head | `recorded`, with the `dropped` card ids |
 | `ready` | Reads the PR on its forge, resolves the [delivery slot](config.md#workflow-layer) for its changed files, and opens the ticket's merge card with the answers the slot calls for | `gated` with the `card` and its `options` |
 | `ready`, a check that counts still running | Marks the PR; PR reconcile opens the card once every check that counts finishes | `waiting` |
