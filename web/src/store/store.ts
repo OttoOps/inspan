@@ -346,7 +346,6 @@ export function createBoardStore(options: BoardStoreOptions): BoardStore {
 
   const undo = new UndoQueue({
     windowMs: () => (state.board?.service.undoSecs || DEFAULT_UNDO_SECS) * 1000,
-    now,
   });
 
   const landing = new Map<string, { timer: ReturnType<typeof setTimeout>; landed: (b: BoardState) => boolean }>();

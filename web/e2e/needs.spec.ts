@@ -59,6 +59,54 @@ test("holds a reply for five seconds, undoes it, then sends it", async ({ page }
   await expect(card(page, "c1").getByRole("button", { name: "merge, reply to c1 widgets#11" })).toBeVisible();
 });
 
+for (const secs of [1, 2, 3, 60]) {
+  test(`drains the undo bar to empty as a ${secs}s undo window sends the reply`, async ({ page, isMobile }) => {
+    test.skip(isMobile && secs === 60, "the desktop run covers the longest window");
+    test.setTimeout(secs * 1000 + 30_000);
+    const state = { ...boardState(gateCards(1)), service: { undoSecs: secs } };
+    await serveBoard(page, state);
+    const push = await liveStream(page, state);
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      window.fetch = (...args: Parameters<typeof fetch>) => {
+        if (/\/answer$/.test(String(args[0]))) {
+          const drain = document.querySelector<HTMLElement>(".nc-undo-fill")?.getAnimations()[0];
+          const end = drain ? Number(drain.startTime) + Number(drain.effect?.getTiming().duration) : NaN;
+          Object.assign(window, { sent: { at: performance.now(), end } });
+        }
+        return send(...args);
+      };
+    });
+    await page.route(/\/api\/cards\/[^/]+\/answer$/, (route) => route.fulfill({ status: 200, json: { ok: true } }));
+    await page.goto("./");
+    const c0 = card(page, "c0");
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+    await c0.getByRole("button", { name: "merge, reply to c0 widgets#10" }).click();
+    const fill = c0.locator(".nc-undo-fill");
+    await expect(c0.locator(".nc-undo-secs")).toHaveText(`${secs}s`);
+    const start = await fill.evaluate((el) => {
+      const timing = el.getAnimations()[0]?.effect?.getComputedTiming();
+      return { ms: Number(timing?.duration), left: Number(timing?.endTime) - Number(timing?.localTime) };
+    });
+    expect(start.ms).toBe(secs * 1000);
+    expect(start.left).toBeGreaterThan(secs * 1000 - 1000);
+    expect(start.left).toBeLessThanOrEqual(secs * 1000);
+    for (let at = 20_000; at < secs * 1000; at += 20_000) {
+      await page.waitForTimeout(20_000);
+      await push(state);
+    }
+    await expect.poll(() => page.evaluate(() => "sent" in window), { timeout: secs * 1000 + 3000 }).toBe(true);
+    const sent = await page.evaluate(() => (window as unknown as { sent: { at: number; end: number } }).sent);
+    expect(Math.abs(sent.at - sent.end)).toBeLessThan(50);
+    await expect(c0.getByText("Sent “merge” to widgets#10. Waiting for the ticket.")).toBeVisible();
+    await expect(c0.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+    await expect(c0.locator(".nc-undo-secs")).toHaveCount(0);
+    expect(await fill.evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a)).toBe(0);
+    await push({ ...state, rev: 2, cards: [], counts: { ...state.counts, cards: 0 } });
+    await expect(c0).toHaveCount(0);
+  });
+}
+
 test("keeps the title still through Undo and tabs answers, more, then Full message", async ({ page, isMobile }) => {
   test.skip(isMobile, "uses a desktop viewport");
   await page.setViewportSize({ width: 2000, height: 1250 });
