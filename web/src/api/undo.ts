@@ -1,4 +1,4 @@
-export const DEFAULT_UNDO_SECS = 5;
+export const DEFAULT_UNDO_SECS = 3;
 
 export type UndoOutcome =
   | { status: "sent"; value?: unknown }
@@ -42,7 +42,7 @@ export class UndoQueue {
 
   constructor(options: UndoQueueOptions) {
     this.windowMs = options.windowMs;
-    this.now = options.now ?? Date.now;
+    this.now = options.now ?? (() => performance.now());
   }
 
   has(key: string): boolean {

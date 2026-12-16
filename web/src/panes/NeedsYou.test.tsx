@@ -817,6 +817,50 @@ describe("Needs you pane", () => {
     expect(undo).toHaveFocus();
   });
 
+  it.each([1, 2, 3, 60])("drains the undo bar over a %is window to empty as the reply goes", async (secs) => {
+    const drains: { el: Element; keyframes: Keyframe[]; options: KeyframeAnimationOptions; startTime: number | null; cancel: () => void }[] = [];
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value(this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+        const drain = { el: this, keyframes, options, startTime: null as number | null, cancel: vi.fn() };
+        drains.push(drain);
+        return drain;
+      },
+    });
+    try {
+      const { api, user, sources } = await mount(boardState({ cards: [card()], service: { ...boardState().service, undoSecs: secs } }));
+      const wait = async (ms: number) => {
+        for (let left = ms; left > 0; left -= 5000) {
+          await tick(Math.min(5000, left));
+          sources.last().emit("ping", "ping");
+        }
+      };
+      let sentAt = -1;
+      vi.mocked(api.answerCard).mockImplementation(async () => {
+        sentAt = performance.now();
+        return { ok: true };
+      });
+      await user.click(screen.getByRole("button", { name: "merge, reply to c1 widgets#12" }));
+      const fill = document.querySelector<HTMLElement>(".nc-undo-fill")!;
+      const drain = drains.find((d) => d.el === fill)!;
+      expect(drain.keyframes).toEqual([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }]);
+      expect(drain.options).toMatchObject({ duration: secs * 1000, easing: "linear" });
+      expect(fill.style.transform).toBe("");
+      expect(document.querySelector(".nc-undo-secs")).toHaveTextContent(`${secs}s`);
+      await wait(secs * 1000 - 1);
+      expect(api.answerCard).not.toHaveBeenCalled();
+      await tick(1);
+      expect(api.answerCard).toHaveBeenCalledTimes(1);
+      expect(sentAt).toBe(drain.startTime! + secs * 1000);
+      expect(drain.cancel).toHaveBeenCalled();
+      expect(screen.getByText("Sent “merge” to widgets#12. Waiting for the ticket.")).toBeInTheDocument();
+      expect(document.querySelector<HTMLElement>(".nc-undo-fill")?.style.transform).toBe("scaleX(0)");
+      expect(document.querySelector(".nc-undo-secs")).toBeNull();
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "animate");
+    }
+  });
+
   it("sends a custom reply typed in the card", async () => {
     const { api, user } = await mount(boardState({ cards: [card()] }));
     await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
