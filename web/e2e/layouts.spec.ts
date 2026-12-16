@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { boardState, FakeLayouts, fromMenu, gateCards, liveStream, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { boardState, FakeLayouts, fromMenu, gateCards, holdStream, liveStream, menuItem, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
+import { flowOf } from "./flow";
 
 let violations: (() => Promise<string[]>) | null = null;
 let layouts = new FakeLayouts();
@@ -87,6 +88,38 @@ async function dragTab(page: Page, title: string, target: Locator, fx: number, f
   await page.mouse.move(to.x + to.width * fx, to.y + to.height * fy, { steps: 12 });
   await page.mouse.up();
   await settled(page);
+}
+
+async function openFlow(page: Page, width: number, options: Record<string, string[]> = {}) {
+  await page.setViewportSize({ width, height: 900 });
+  violations = await watchCsp(page);
+  const cards = gateCards(4).map((c, i) => ({ ...c, link: `https://app.t3.codes/threads/p/t${i}`, options: options[c.id] ?? c.options }));
+  const state = { ...boardState(cards), flow: true };
+  await serveBoard(page, state);
+  await holdStream(page, state);
+  await serveLayouts(page, layouts);
+  await page.route(/\/api\/flow$/, (route) => route.fulfill({ status: 200, json: flowOf([0, 0, 0, 0], 1) }));
+  await page.goto("./");
+}
+
+async function fourColumns(page: Page, workspace: boolean, needsLast = false) {
+  if (workspace) await pickLayout(page, "workspace");
+  await editLayout(page);
+  await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+  await page.getByRole("group", { name: "Panes on the board" }).getByRole("button", { name: "Initiatives" }).click();
+  await expect(tab(page, "Initiatives")).toBeVisible();
+  await dragTab(page, "Initiatives", pane(page, "prs"), 0.95, 0.5);
+  if (needsLast) await dragTab(page, "Needs you", pane(page, "initiatives"), 0.95, 0.5);
+  await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Done" }).click();
+}
+
+function inDock(page: Page, label: string): Promise<boolean> {
+  return page.evaluate((name) => {
+    const d = document.querySelector<HTMLElement>(".bench-dock")!;
+    const left = d.getBoundingClientRect().left + d.clientLeft;
+    const r = document.querySelector(`button[aria-label="${name}"]`)?.getBoundingClientRect();
+    return !!r && r.left >= left && r.right <= left + d.clientWidth;
+  }, label);
 }
 
 function savedDesktop() {
@@ -206,6 +239,168 @@ test.describe("desktop", () => {
     await expect(pane(page, "initiatives")).toBeVisible();
     const restored = await box(pane(page, "initiatives"));
     expect(restored.x + restored.width).toBeLessThanOrEqual(800);
+  });
+
+  for (const [coarse, workspace, narrow] of [[false, false, 760], [true, true, 852]] as const) {
+    test(`scrolls a four-column dock sideways to every pane when it outgrows the window, ${coarse ? "coarse" : "fine"} pointer, ${workspace ? "Workspace" : "Dispatch"}`, async ({ page, context }) => {
+      await open(page, 1000);
+      await ready(page);
+      if (coarse) {
+        const cdp = await context.newCDPSession(page);
+        await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+        await expect.poll(() => page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+      }
+      await fourColumns(page, workspace);
+      const dock = page.locator(".bench-dock");
+      const titles = ["Needs you", "Issues in progress", "PRs in progress", "Initiatives"];
+      const xs = await Promise.all(["needs", "issues", "prs", "initiatives"].map(async (id) => (await box(pane(page, id))).x));
+      expect(xs, "four columns, left to right").toEqual([...xs].sort((a, b) => a - b));
+      expect(await dock.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await page.setViewportSize({ width: narrow, height: 900 });
+      if (workspace) await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+      await expect.poll(() => dock.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeGreaterThan(0);
+      const tappable = (title: string) =>
+        page.evaluate((name) => {
+          const b = document.querySelector(`button[aria-label="${name}"]`)?.getBoundingClientRect();
+          return !!b && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest("button")?.getAttribute("aria-label") === name;
+        }, `Maximize ${title}`);
+      const middle = await box(dock);
+      await page.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+      for (const [delta, reached] of [[2000, titles.slice(2)], [-2000, titles.slice(0, 2)]] as const) {
+        await page.mouse.wheel(delta, 0);
+        for (const title of reached) await expect.poll(() => tappable(title), `${title}: its Maximize button takes a tap after a sideways scroll`).toBe(true);
+      }
+      expect((await box(group(page, "needs"))).width).toBeGreaterThanOrEqual(coarse ? 260 : 240);
+      if (workspace) {
+        await dock.evaluate((el) => (el.scrollLeft = 0));
+        await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: /^Initiatives/ }).click();
+        await expect.poll(() => inDock(page, "Maximize Initiatives"), "picking Initiatives in the rail scrolls it into view").toBe(true);
+      }
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await expect.poll(() => dock.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      await expect(dock).not.toHaveAttribute("data-overflow");
+    });
+  }
+
+  test("scrolls a pane picked in the rail into view when the pick restores a maximized pane and folds the sidebar", async ({ page }) => {
+    await open(page, 1090);
+    await ready(page);
+    await fourColumns(page, true);
+    await page.getByRole("button", { name: "Maximize Needs you" }).click();
+    await expect(page.getByRole("button", { name: "Restore Needs you" })).toBeVisible();
+    await page.setViewportSize({ width: 830, height: 900 });
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: /^Initiatives/ }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await expect.poll(() => inDock(page, "Maximize Initiatives")).toBe(true);
+  });
+
+  test("hides the bottleneck tooltip once a sideways scroll takes its badge out of the dock, and leaves Escape to Edit layout", async ({ page }) => {
+    await openFlow(page, 1000);
+    await ready(page);
+    await fourColumns(page, true);
+    await page.setViewportSize({ width: 760, height: 900 });
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+    await editLayout(page);
+    const badge = pane(page, "needs").locator('article[data-card="c1"] .nc-bn');
+    const tip = page.locator(".nc-bn-tip");
+    await page.keyboard.press("Shift");
+    await badge.focus();
+    await expect(tip).toBeVisible();
+    const issues = await box(pane(page, "issues"));
+    await page.mouse.move(issues.x + issues.width / 2, issues.y + issues.height / 2);
+    await page.mouse.wheel(2000, 0);
+    const outside = () =>
+      badge.evaluate((el) => {
+        const d = document.querySelector<HTMLElement>(".bench-dock")!;
+        return el.getBoundingClientRect().right <= d.getBoundingClientRect().left + d.clientLeft;
+      });
+    await expect.poll(outside).toBe(true);
+    await expect(badge).toBeFocused();
+    await expect(tip).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("toolbar", { name: "Edit layout" }), "one Escape ends Edit layout").toBeHidden();
+  });
+
+  test("closes a card's More menu and hides its answer preview once a sideways scroll takes them out of the dock, and leaves Escape to Edit layout", async ({ page }) => {
+    const long = "make the task files an input instead, rerun every suite against them, then ask for the merge again";
+    await openFlow(page, 1000, { c1: ["merge", long] });
+    await ready(page);
+    await fourColumns(page, true);
+    await page.setViewportSize({ width: 760, height: 900 });
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+    const dock = page.locator(".bench-dock");
+    const card = pane(page, "needs").locator('article[data-card="c1"]');
+    const issues = await box(pane(page, "issues"));
+    const sideways = async (dx: number) => {
+      await page.mouse.move(issues.x + issues.width / 2, issues.y + issues.height / 2);
+      await page.mouse.wheel(dx, 0);
+    };
+    const outside = () =>
+      card.evaluate((el) => {
+        const d = document.querySelector<HTMLElement>(".bench-dock")!;
+        return el.getBoundingClientRect().right <= d.getBoundingClientRect().left + d.clientLeft;
+      });
+
+    const more = card.getByRole("button", { name: "More for c1 widgets#11" });
+    await more.focus();
+    await page.keyboard.press("ArrowDown");
+    const menu = page.getByRole("menu", { name: "More for c1 widgets#11" });
+    await expect(menu).toBeVisible();
+    await sideways(2000);
+    await expect.poll(outside).toBe(true);
+    await expect(menu, "the More menu closes with its card out of the dock").toBeHidden();
+
+    await sideways(-2000);
+    await expect.poll(() => dock.evaluate((el) => el.scrollLeft)).toBe(0);
+    await editLayout(page);
+    const answer = card.locator(`[data-answer="${long}"]`);
+    await expect(answer).toHaveClass(/nc-clamp/);
+    const tip = page.getByRole("tooltip").filter({ hasText: long });
+    await page.keyboard.press("Shift");
+    await answer.focus();
+    await expect(tip).toBeVisible();
+    await sideways(2000);
+    await expect.poll(outside).toBe(true);
+    await expect(answer).toBeFocused();
+    await expect(tip, "the answer preview hides with its answer out of the dock").toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("toolbar", { name: "Edit layout" }), "one Escape ends Edit layout").toBeHidden();
+  });
+
+  test("hides the bottleneck tooltip when expanding the sidebar pushes its badge out of the dock", async ({ page }) => {
+    await openFlow(page, 1000);
+    await ready(page);
+    await fourColumns(page, true, true);
+    await page.setViewportSize({ width: 760, height: 900 });
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    const dock = page.locator(".bench-dock");
+    await expect(dock).toHaveAttribute("data-overflow", "");
+    const issues = await box(pane(page, "issues"));
+    await page.mouse.move(issues.x + issues.width / 2, issues.y + issues.height / 2);
+    await page.mouse.wheel(2000, 0);
+    await expect.poll(() => dock.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    const badge = pane(page, "needs").locator('article[data-card="c1"] .nc-bn');
+    const tip = page.locator(".nc-bn-tip");
+    await page.keyboard.press("Shift");
+    await badge.focus();
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("[");
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+    const outside = () =>
+      badge.evaluate((el) => {
+        const d = document.querySelector<HTMLElement>(".bench-dock")!;
+        return el.getBoundingClientRect().left >= d.getBoundingClientRect().left + d.clientLeft + d.clientWidth;
+      });
+    await expect.poll(outside).toBe(true);
+    await expect(badge).toBeFocused();
+    await expect(tip).toBeHidden();
   });
 
   test("the Workspace sidebar highlight follows the tab shown in a stack", async ({ page }) => {

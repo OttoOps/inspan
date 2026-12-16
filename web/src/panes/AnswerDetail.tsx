@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
+import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { useMenuDismiss } from "../shell/RowMenu";
 import { focusVisible, tapped } from "./BottleneckBadge";
 import { askAt, gateBody, gateParts, mdPlain, mdTooBig, optWhy } from "./markdown";
@@ -97,8 +98,7 @@ type Placed = "shown" | "hidden" | "gone";
 function watchSize(at: HTMLElement, move: () => void): () => void {
   if (typeof ResizeObserver === "undefined") return () => {};
   const sized = new ResizeObserver(() => move());
-  const pane = at.closest(".pane-body");
-  if (pane) sized.observe(pane);
+  watchClips(sized, at);
   sized.observe(at);
   return () => sized.disconnect();
 }
@@ -108,6 +108,8 @@ function place(el: HTMLElement, at: HTMLElement): Placed {
   const b = at.getBoundingClientRect();
   const pane = at.closest(".pane-body")?.getBoundingClientRect();
   if (pane && (b.bottom <= pane.top || b.top >= pane.bottom)) return "hidden";
+  const dock = dockSpan(at);
+  if (offDock(b, dock)) return "hidden";
   el.style.maxHeight = "";
   const { width, height } = el.getBoundingClientRect();
   const above = b.top - GAP - EDGE;
@@ -116,7 +118,7 @@ function place(el: HTMLElement, at: HTMLElement): Placed {
   const room = Math.max(up ? above : below, 0);
   if (height > room) el.style.maxHeight = `${room}px`;
   const h = Math.min(height, room);
-  el.style.left = `${Math.max(EDGE, Math.min(b.left, window.innerWidth - width - EDGE))}px`;
+  el.style.left = `${Math.max(EDGE, Math.min(Math.max(b.left, dock.left), window.innerWidth - width - EDGE))}px`;
   el.style.top = `${up ? b.top - GAP - h : b.bottom + GAP}px`;
   return "shown";
 }
@@ -221,7 +223,7 @@ export function useAnswerDetail({ options, why: answers, live, confirmName, anno
       else el.hidden = at === "hidden";
     };
     const key = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || tipEl.current?.hidden) return;
       if (e.target === tip.el) e.stopPropagation();
       forget();
     };

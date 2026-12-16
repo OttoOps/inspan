@@ -1,7 +1,7 @@
 import { GraphBody } from "../graph/lazy";
 import { useGraphSummary } from "../graph/summary";
 import { GRAPH_PANE_ID } from "../graph/trace";
-import type { PaneSpec } from "../layout/registry";
+import { coarsePointer, type PaneSpec } from "../layout/registry";
 import { Activity, useActivitySummary } from "./Activity";
 import { Finished, useFinishedSummary } from "./Finished";
 import { FlowQueue, useFlowShown, useFlowSummary } from "./FlowQueue";
@@ -19,7 +19,9 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
     id: "needs",
     title: "Needs you",
     icon: "gate",
-    constraints: { minimumWidth: 240, minimumHeight: 96 },
+    get constraints() {
+      return { minimumWidth: coarsePointer() ? 260 : 240, minimumHeight: 96 };
+    },
     Body: NeedsYou,
     useSummary: useNeedsYouSummary,
     useHold: useNeedsYouHold,

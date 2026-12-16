@@ -36,6 +36,12 @@ export function countUrgency(summary: PaneSummary, quiet = false): Urgency | und
   return quiet && summary.urgency === "gate" ? undefined : (summary.urgency ?? undefined);
 }
 
+export const COARSE_POINTER = "(pointer: coarse)";
+
+export function coarsePointer(): boolean {
+  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(COARSE_POINTER).matches;
+}
+
 export const PANE_BAR = 40;
 export const PANE_BORDER = 1;
 export const PANE_INSET = 4;

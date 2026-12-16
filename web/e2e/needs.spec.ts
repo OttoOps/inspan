@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { boardState, fromMenu, gateCards, holdStream, liveStream, menuItem, pane, serveBoard, watchCsp } from "./board";
+import { flowOf, issue } from "./flow";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -1869,54 +1870,6 @@ test("moves focus to Expand Needs you when a done notice is dismissed under a co
   await expect(page.getByRole("button", { name: "Expand Needs you" })).toBeFocused();
 });
 
-const issue = (i: number) => `acme/widgets#${i + 10}`;
-const node = (i: number, rank: number) => ({
-  id: issue(i),
-  repo: "acme/widgets",
-  number: i + 10,
-  label: issue(i),
-  url: `https://github.com/acme/widgets/issues/${i + 10}`,
-  title: null,
-  state: "open",
-  tracked: true,
-  labels: [],
-  priority: null,
-  milestone: null,
-  track: "main",
-  trackBy: "default",
-  parent: null,
-  subIssues: [],
-  moreSubIssues: false,
-  blockedBy: [],
-  moreBlockers: false,
-  unlocks: [],
-  flowList: null,
-  ready: false,
-  external: false,
-  ticket: { thread: `thread-${i}`, link: null, status: "running" },
-  warnings: [],
-  transitiveUnlocksCount: rank,
-  directUnlocksCount: rank,
-});
-const flowOf = (ranks: number[], bnAt: number | null = null) => ({
-  enabled: true,
-  launch: null,
-  maxTickets: 2,
-  maxTicketsTotal: 4,
-  active: 1,
-  free: 1,
-  running: [],
-  queue: [],
-  blocked: [],
-  skipped: [],
-  runs: [],
-  graph: { nodes: ranks.map((r, i) => node(i, r)), edges: [], warnings: [] },
-  topBottleneck:
-    bnAt === null
-      ? null
-      : { issueId: issue(bnAt), cardId: `c${bnAt}`, initiativeId: null, directCount: 1, directIssues: ["acme/widgets#99"], transitiveCount: 1, transitiveIssues: ["acme/widgets#99"], crossScopeIssues: [] },
-});
-
 test.describe("top bottleneck badge", () => {
   const held = (n: number) => Array.from({ length: n }, (_, i) => `acme/widgets#${i + 60}`);
   const longFlow = (n: number) => ({
@@ -2126,6 +2079,71 @@ test.describe("top bottleneck badge", () => {
     await page.touchscreen.tap(d!.x + d!.width - 4, d!.y + d!.height - 4);
     await expect(tip(page)).toHaveCount(0);
   });
+
+  test("keeps every tile's quick icons 44px targets on one line beside the badge", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone");
+    const badge = await serveBottleneck(page, 8, 4, (cards) => cards.map((c, i) => ({ ...c, link: `https://app.t3.codes/threads/p/t${i}` })));
+    await expect(badge).toBeVisible();
+    for (const labels of [false, true]) {
+      if (labels) await fromMenu(page, "Show text labels");
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const id of ["c0", "c1", "c2", "c3"]) {
+          const icons = card(page, id).locator(".nc-quick").locator(".nc-full, .nc-thr, .nc-rep, .nc-dis");
+          await expect(icons).toHaveCount(4);
+          const boxes = await icons.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+          const at = `labels ${labels}, width ${width}, ${id}`;
+          for (const b of boxes) {
+            expect(b.width, at).toBeGreaterThanOrEqual(44);
+            expect(b.height, at).toBeGreaterThanOrEqual(44);
+          }
+          expect(new Set(boxes.map((b) => Math.round(b.top))).size, `${at}: one line`).toBe(1);
+          for (let i = 1; i < boxes.length; i++) expect(boxes[i]!.left, at).toBeGreaterThanOrEqual(boxes[i - 1]!.right - 0.5);
+          const tile = (await card(page, id).boundingBox())!;
+          expect(boxes.at(-1)!.right, at).toBeLessThanOrEqual(tile.x + tile.width);
+        }
+        const [slotBox, last] = await Promise.all([card(page, "c1").locator(".nc-bn-slot").boundingBox(), card(page, "c1").locator(".nc-dis").boundingBox()]);
+        expect(Math.abs(slotBox!.y + slotBox!.height / 2 - (last!.y + last!.height / 2)), `labels ${labels}, width ${width}: the badge shares the row`).toBeLessThan(last!.height / 2);
+        expect(slotBox!.x, `labels ${labels}, width ${width}`).toBeGreaterThanOrEqual(last!.x + last!.width - 0.5);
+      }
+    }
+  });
+
+  for (const icons of [4, 3]) {
+    test(`keeps ${icons} quick icons 44px targets on one line and the badge whole in a narrow touch pane`, async ({ page }, testInfo) => {
+      test.skip(testInfo.project.name !== "phone");
+      await page.setViewportSize({ width: 800, height: 900 });
+      const badge = await serveBottleneck(page, 8, 4, (cards) => cards.map((c, i) => (icons === 4 || i !== 1 ? { ...c, link: `https://app.t3.codes/threads/p/t${i}` } : c)));
+      await fromMenu(page, "Edit layout");
+      await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+      await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Done" }).click();
+      const scroller = page.locator('[data-pane="needs"] .pane-body');
+      for (const labels of [false, true]) {
+        if (labels) await fromMenu(page, "Show text labels");
+        await badge.scrollIntoViewIfNeeded();
+        const row = (await card(page, "c1").locator(".nc-quick").boundingBox())!;
+        const at = `labels ${labels}, row ${row.width}px`;
+        expect(row.width, "the pane is too narrow for four 44px targets beside the badge").toBeLessThan(4 * 44 + 34);
+        for (const id of ["c0", "c1", "c2", "c3"]) {
+          const boxes = await card(page, id).locator(".nc-quick").locator(".nc-full, .nc-thr, .nc-rep, .nc-dis").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
+          expect(boxes, `${at}, ${id}`).toHaveLength(id === "c1" ? icons : 4);
+          for (const x of boxes) {
+            expect(x.width, `${at}, ${id}`).toBeGreaterThanOrEqual(44);
+            expect(x.height, `${at}, ${id}`).toBeGreaterThanOrEqual(44);
+          }
+          expect(new Set(boxes.map((x) => Math.round(x.top))).size, `${at}, ${id}: one line`).toBe(1);
+        }
+        const [b, tile, last] = await Promise.all([badge.boundingBox(), card(page, "c1").boundingBox(), card(page, "c1").locator(".nc-quick > .icon-btn-wrap").last().boundingBox()]);
+        expect(b!.x + b!.width, `${at}: the badge stays inside its tile`).toBeLessThanOrEqual(tile!.x + tile!.width);
+        const beside = b!.x >= last!.x + last!.width - 0.5 && Math.abs(b!.y + b!.height / 2 - (last!.y + last!.height / 2)) < last!.height / 2;
+        expect(beside, `${at}: the badge ${icons === 3 ? "shares" : "leaves"} the icons' line`).toBe(icons === 3);
+        if (!beside) expect(b!.y, `${at}: the badge sits under the icons`).toBeGreaterThanOrEqual(last!.y + last!.height - 0.5);
+        const edge = await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest(".nc-bn"), [b!.x + b!.width - 2, b!.y + b!.height / 2]);
+        expect(edge, `${at}: the badge's right edge is its own`).toBe(true);
+        expect(await scroller.evaluate((el) => el.scrollWidth - el.clientWidth), at).toBeLessThanOrEqual(0);
+      }
+    });
+  }
 
   test("shows the full chain on a tap", async ({ page, isMobile }) => {
     test.skip(!isMobile, "taps a touch screen");

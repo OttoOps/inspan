@@ -1,5 +1,5 @@
 import type { DockviewApi, DockviewGroupPanel, IDockviewGroupPanel } from "dockview-react";
-import { COLLAPSED_SIZE, type PaneConstraints, type PaneSpec } from "./registry";
+import { COARSE_POINTER, COLLAPSED_SIZE, type PaneConstraints, type PaneSpec } from "./registry";
 
 export type Axis = "width" | "height";
 
@@ -50,6 +50,12 @@ export function foldAxis(group: DockviewGroupPanel): Axis | null {
   return split.classList.contains("dv-vertical") ? "height" : "width";
 }
 
+function watchPointer(changed: () => void): { dispose(): void } {
+  const query = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(COARSE_POINTER) : null;
+  query?.addEventListener("change", changed);
+  return { dispose: () => query?.removeEventListener("change", changed) };
+}
+
 function paneIdsIn(el: Element): string[] {
   return Array.from(el.querySelectorAll<HTMLElement>("[data-pane]"), (pane) => pane.dataset.pane ?? "").filter(Boolean);
 }
@@ -93,7 +99,13 @@ export class WorkbenchController {
       api.onDidAddGroup(() => this.syncHeaders()),
       api.onDidLayoutFromJSON(() => this.sync()),
       api.onDidActivePanelChange(() => this.emit()),
+      watchPointer(() => this.refresh()),
     );
+    this.sync();
+  }
+
+  private refresh(): void {
+    for (const [id, fold] of this.folded) this.api?.getPanel(id)?.group.api.setConstraints(this.railConstraints(id, fold.axis));
     this.sync();
   }
 
