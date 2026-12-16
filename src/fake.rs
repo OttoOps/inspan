@@ -55,6 +55,7 @@ struct State {
     calls: Vec<String>,
     faults: Faults,
     pr_page: usize,
+    pr_counts: PrCounts,
     short_list: usize,
     search_limit: usize,
     launch_without_thread: bool,
@@ -126,6 +127,16 @@ impl State {
             }
         }
     }
+}
+
+/// How a thread read reports a thread whose pull requests are all closed or
+/// merged. Live T3 leaves the open count and the open list out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrCounts {
+    #[default]
+    Omitted,
+    Null,
+    Explicit,
 }
 
 #[derive(Default)]
@@ -518,6 +529,10 @@ impl FakeT3 {
         self.st().pr_page = size;
     }
 
+    pub fn set_pr_counts(&self, counts: PrCounts) {
+        self.st().pr_counts = counts;
+    }
+
     pub fn set_delay(&self, delay: Duration) {
         self.st().delay = delay;
     }
@@ -711,9 +726,18 @@ impl FakeT3 {
                         let mut th = th.clone();
                         if let Some(prs) = st.prs.get(id) {
                             let open: Vec<&Value> = prs.iter().filter(|p| p["state"] == "open").collect();
-                            th["openPullRequestCount"] = json!(open.len());
                             th["pullRequestCount"] = json!(prs.len());
-                            th["pullRequests"] = json!(open);
+                            if !open.is_empty() || st.pr_counts == PrCounts::Explicit {
+                                th["openPullRequestCount"] = json!(open.len());
+                                th["pullRequests"] = json!(open);
+                            } else if let Some(o) = th.as_object_mut() {
+                                for k in ["openPullRequestCount", "pullRequests"] {
+                                    match st.pr_counts {
+                                        PrCounts::Null => o.insert(k.into(), Value::Null),
+                                        _ => o.remove(k),
+                                    };
+                                }
+                            }
                         }
                         Ok(json!({"thread": th, "recentRuns": runs, "items": items, "earlierPosition": null}))
                     }

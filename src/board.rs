@@ -1463,6 +1463,7 @@ fn epic_ticket_brief(
 }
 
 const LOOSE_PASS: Duration = Duration::from_secs(20);
+const CLOSED_PASS: Duration = Duration::from_secs(20);
 pub(crate) const EPIC_PREVIEW: Duration = Duration::from_secs(6);
 
 #[derive(Clone)]
@@ -2361,7 +2362,16 @@ impl Wf {
     pub(crate) fn publish_read(&self, id: &str, th: &Value, read: (u64, &str)) {
         let mut live = self.live.lock().unwrap_or_else(|e| e.into_inner());
         let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = put_read(&mut live, reads.entry(id.to_string()).or_default(), id, read, live_view(th));
+        let mut v = live_view(th);
+        if v["prStale"] == true
+            && v["pr"].is_null()
+            && let Some((_, old)) = live.get(id)
+        {
+            for k in ENRICHED.into_iter().filter(|k| *k != "prStale") {
+                v[k] = old[k].clone();
+            }
+        }
+        let changed = put_read(&mut live, reads.entry(id.to_string()).or_default(), id, read, v);
         drop(reads);
         drop(live);
         if changed {
@@ -7183,14 +7193,54 @@ impl Wf {
         for t in launched {
             let _ = self.read_thread(&t).await;
         }
+        let can_change = |l: &Value| {
+            let mut shown = std::iter::once(&l["pr"]).chain(l["prList"].as_array().into_iter().flatten());
+            l["prStale"] == true
+                || l["pr"].is_null() && l["status"] != "gone"
+                || shown.any(|p| matches!(p["state"].as_str(), Some("open" | "closed")))
+        };
+        let mut due = Vec::new();
         for ticket in self.store.children(BOARD, false)?.into_iter().filter(|t| t.settled_at.is_none()) {
             for w in self.store.children(&ticket.child, false)? {
-                let can_change =
-                    |l: &Value| l["prStale"] == true || l["pr"]["state"] == "open" || l["pr"]["state"] == "closed";
                 if w.closed && self.live_of(&w.child).is_none_or(|l| can_change(&l)) {
-                    let _ = self.read_thread(&w.child).await;
+                    due.push(w.child);
                 }
             }
+        }
+        let mut order: Vec<String> = {
+            let queue = self.closed_queue.lock().unwrap_or_else(|e| e.into_inner());
+            queue.iter().filter(|q| due.contains(q)).cloned().collect()
+        };
+        let fresh: Vec<String> = due.into_iter().filter(|d| !order.contains(d)).collect();
+        order.extend(fresh);
+        let deadline = tokio::time::Instant::now() + CLOSED_PASS;
+        let mut queue = Vec::new();
+        for (i, w) in order.iter().enumerate() {
+            if self.closed_reads.lock().unwrap_or_else(|e| e.into_inner()).contains(w) {
+                continue;
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                queue = order[i..].to_vec();
+                break;
+            }
+            let Some(wf) = self.me.upgrade() else { break };
+            self.closed_reads.lock().unwrap_or_else(|e| e.into_inner()).insert(w.clone());
+            let id = w.clone();
+            let mut read = tokio::spawn(async move {
+                let _ = wf.read_thread(&id).await;
+                wf.closed_reads.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            });
+            if tokio::time::timeout(left, &mut read).await.is_err() {
+                queue = order[i + 1..].to_vec();
+                queue.push(w.clone());
+                break;
+            }
+        }
+        let cut = !queue.is_empty();
+        *self.closed_queue.lock().unwrap_or_else(|e| e.into_inner()) = queue;
+        if cut {
+            tracing::debug!("board closed workers: T3 reads outran {CLOSED_PASS:?}, resuming next pass");
         }
         match tokio::time::timeout(LOOSE_PASS, self.learn_loose_prs()).await {
             Ok(Err(e)) => tracing::debug!("board loose PRs not refreshed: {e:#}"),
