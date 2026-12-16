@@ -1896,6 +1896,19 @@ pub(crate) fn tracker_of(issue: Option<&str>) -> Option<Value> {
     issue.and_then(parse_issue).map(|i| json!(i.tracker))
 }
 
+fn newer(m: &crate::store::Message, cur: &crate::store::Message, cur_is_ticket: bool) -> bool {
+    let (a, b) = (parse_ts(&m.at), parse_ts(&cur.at));
+    a > b || (a == b && !cur_is_ticket && crate::store::handle_seq(&m.handle) > crate::store::handle_seq(&cur.handle))
+}
+
+pub(crate) fn sent_under(m: &crate::store::Message, w: &Link) -> bool {
+    let to_this = m.to == w.parent || w.adopted_from.contains(&m.to);
+    match w.opened_seq {
+        Some(seen) => to_this && crate::store::handle_seq(&m.handle).is_some_and(|seq| seq > seen),
+        None => to_this || parse_ts(&m.at) > parse_ts(&w.opened),
+    }
+}
+
 pub(crate) fn latest<'a>(stamps: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     stamps.into_iter().filter_map(|s| Some((parse_ts(s)?, s))).max_by_key(|(t, _)| *t).map(|(_, s)| s)
 }
@@ -7612,6 +7625,28 @@ impl Wf {
             .collect())
     }
 
+    fn last_view(&self, m: &crate::store::Message, gates: &mut Option<HashMap<String, String>>) -> Result<Value> {
+        let redact = self.redactor();
+        let mut last = json!({"handle": m.handle, "kind": m.kind, "head": flat_head(&redact(m.body.clone()), 140), "at": local_clock(&m.at), "iso": m.at});
+        if m.kind == "gate" {
+            if gates.is_none() {
+                *gates = Some(
+                    self.cards_with(true)?
+                        .into_iter()
+                        .filter(|c| c.resolved.is_some())
+                        .filter_map(|c| Some((c.handle?, c.resolution.unwrap_or_default())))
+                        .collect(),
+                );
+            }
+            match gates.as_ref().and_then(|g| g.get(&m.handle)).map(String::as_str) {
+                Some("dismissed") => last["dismissed"] = json!(true),
+                Some(_) => last["answered"] = json!(true),
+                None => {}
+            }
+        }
+        Ok(last)
+    }
+
     pub fn tree(&self) -> Result<Vec<Value>> {
         let all = self.store.children(BOARD, false)?;
         let (open, mut closed): (Vec<Link>, Vec<Link>) =
@@ -7619,7 +7654,7 @@ impl Wf {
         closed.sort_by(|a, b| b.closed_since().cmp(&a.closed_since()));
         closed.truncate(DONE_SHOWN);
         let mut out = Vec::new();
-        let mut dismissed: Option<Vec<String>> = None;
+        let mut gates: Option<HashMap<String, String>> = None;
         let cards = self.cards()?;
         let watch = self.run_watch()?;
         let all_pending = self.store.pending_all()?;
@@ -7628,8 +7663,8 @@ impl Wf {
             if !t.closed {
                 v["activeSlots"] = json!(self.ticket_slots(t, &watch, &all_pending)?);
             }
-            let workers: Vec<Value> =
-                self.store.children(&t.child, false)?.iter().map(|w| self.node_view_in(w, &watch)).collect();
+            let kids = self.store.children(&t.child, false)?;
+            let workers: Vec<Value> = kids.iter().map(|w| self.node_view_in(w, &watch)).collect();
             let card_ats =
                 cards.iter().filter(|c| c.ticket.as_deref() == Some(t.child.as_str())).map(|c| c.at.as_str());
             let worker_ats = workers.iter().filter_map(|w| w["upAt"].as_str());
@@ -7638,25 +7673,26 @@ impl Wf {
             v["workers"] = json!(workers);
             v["ticket"] = json!(t.child);
             v["joined"] = json!(true);
-            v["last"] = match self.store.msg_last_from(&t.child)? {
-                Some(m) => {
-                    let redact = self.redactor();
-                    let mut last = json!({"handle": m.handle, "kind": m.kind, "head": flat_head(&redact(m.body), 140), "at": local_clock(&m.at), "iso": m.at});
-                    if m.kind == "gate" {
-                        if dismissed.is_none() {
-                            dismissed = Some(
-                                self.cards_with(true)?
-                                    .into_iter()
-                                    .filter(|c| c.resolution.as_deref() == Some("dismissed"))
-                                    .filter_map(|c| c.handle)
-                                    .collect(),
-                            );
-                        }
-                        if dismissed.as_ref().is_some_and(|d| d.contains(&m.handle)) {
-                            last["dismissed"] = json!(true);
-                        }
-                    }
-                    last
+            let own = self.store.msg_last_from(&t.child)?;
+            v["last"] = match &own {
+                Some(m) => self.last_view(m, &mut gates)?,
+                None => Value::Null,
+            };
+            let mut top = own.map(|m| (m, t));
+            for w in &kids {
+                if let Some(m) = self.store.msg_last_from_where(&w.child, w.opened_seq, |m| sent_under(m, w))?
+                    && top.as_ref().is_none_or(|(cur, by)| newer(&m, cur, by.child == t.child))
+                {
+                    top = Some((m, w));
+                }
+            }
+            v["latest"] = match top {
+                Some((m, by)) => {
+                    let mut entry = self.last_view(&m, &mut gates)?;
+                    entry["role"] = json!(by.role);
+                    entry["label"] = json!(by.label);
+                    entry["thread"] = json!(by.child);
+                    entry
                 }
                 None => Value::Null,
             };

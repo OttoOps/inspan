@@ -974,6 +974,20 @@ impl Wf {
         }
     }
 
+    fn checked_before(&self, me: &str, e: &Event, why: &str) -> Result<Option<Value>> {
+        let Some(ln) = self.store.link_get(me)?.filter(|l| !l.closed) else { return Ok(None) };
+        let Some(h) = ln.pr_checked.clone() else { return Ok(None) };
+        let (_, _, text) = Self::event_text(&ln, e, true);
+        let earlier = self
+            .store
+            .msg_get(&h)?
+            .filter(|m| m.from == me && m.kind == "event" && m.body == text && crate::board::sent_under(m, &ln));
+        Ok(earlier.map(|_| {
+            json!({"status": "open", "handle": h,
+                "detail": format!("{why}, but inspan already checked this same report; send wf.pr ready once the checks pass")})
+        }))
+    }
+
     async fn pr_opened(&self, me: &str, rep: &Reported, ln: &Link, _ticket: &Link, e: &Event) -> Result<Value> {
         let Some(brief) = ln.brief.clone().filter(|b| !b.format.is_empty()) else {
             let why = "the ticket's wf.openChild gave no PR format to check the description against";
@@ -988,6 +1002,9 @@ impl Wf {
                 .collect(),
             Err(err) => {
                 let why = format!("inspan could not resolve the passes slot ({err:#})");
+                if let Some(done) = self.checked_before(me, e, &why)? {
+                    return Ok(done);
+                }
                 return self.to_ticket(me, ln, e, &why, None, true).await;
             }
         };
@@ -995,6 +1012,9 @@ impl Wf {
             Ok(pr) => pr,
             Err(err) => {
                 let why = format!("inspan could not read {} on {} ({err:#})", e.label(), e.forge());
+                if let Some(done) = self.checked_before(me, e, &why)? {
+                    return Ok(done);
+                }
                 return self.to_ticket(me, ln, e, &why, None, true).await;
             }
         };
@@ -1013,7 +1033,17 @@ impl Wf {
             return Ok(superseded());
         };
         let (_, _, text) = Self::event_text(&wl, e, true);
-        let h = self.store.msg_new(me, &cur_ticket.child, "event", &text, &self.now())?;
+        let h = self
+            .store
+            .msg_once(me, &cur_ticket.child, "event", &text, &self.now(), |m| crate::board::sent_under(m, &wl))?;
+        let checked = gaps.is_empty().then(|| h.clone());
+        self.store.link_edit(me, |l| {
+            let same = l.pr == wl.pr && l.opened_seq == wl.opened_seq;
+            if same {
+                l.pr_checked = checked;
+            }
+            same
+        })?;
         if !gaps.is_empty() {
             let missing = gaps.join("; ");
             let message = format!(

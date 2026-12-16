@@ -335,10 +335,17 @@ export function joinTag(t: Ticket): string | null {
 }
 
 export function noteOf(t: Ticket): string {
-  const last = t.last;
+  const last = t.latest ?? t.last;
   if (!last) return t.joined === false ? launchNote(t) : "No messages yet";
-  if (last.kind === "gate") return `${last.dismissed ? "Dismissed: " : "Answered: "}${untok(answeredText(last.head ?? "", t.label))}`;
+  const settled = last.dismissed || last.answered || !noteBy(t);
+  if (last.kind === "gate" && settled) return `${last.dismissed ? "Dismissed: " : "Answered: "}${untok(answeredText(last.head ?? "", t.latest?.label ?? t.label))}`;
   return untok(tidy(last.head ?? ""));
+}
+
+export function noteBy(t: Ticket): string | null {
+  const l = t.latest;
+  if (!l?.thread || l.thread === t.thread) return null;
+  return workerName({ label: l.label ?? "" }, t) || "Worker";
 }
 
 export function pendingActs(t: Ticket): { retry: boolean; drop: boolean } {
@@ -419,6 +426,11 @@ export function workerName(w: TreeWorker, t: Ticket): string {
   if (t.label && l.startsWith(`${t.label} `)) return l.slice(t.label.length + 1);
   const n = /#(\d+)$/.exec(t.label);
   return n && l.startsWith(`#${n[1]} `) ? l.slice((n[1] ?? "").length + 2) : l;
+}
+
+export function rowAt(t: Ticket, cards: readonly PlacedCard[]): { iso: string | null; local: string | null } {
+  const l = t.latest;
+  return !cards.length && l?.iso ? { iso: l.iso, local: l.at ?? null } : lastAt(t, cards);
 }
 
 export function lastAt(t: Ticket, cards: readonly PlacedCard[]): { iso: string | null; local: string | null } {

@@ -651,6 +651,87 @@ describe("Issues in progress pane", () => {
     expect(landed[0]).toBe(head("repo:acme/widgets"));
   });
 
+  describe("latest activity", () => {
+    const PARENT = { kind: "note", head: "Investigating the release", at: "10:11", iso: minsAgo(19) };
+    const fromWorker = (thread: string, label: string, head: string, mins: number, kind = "event") => ({ kind, head, at: "10:29", iso: minsAgo(mins), role: "worker", label, thread });
+    const quiet = (latest: object, extra: Parameters<typeof ticket>[1] = {}) =>
+      ticket(12, {
+        upAt: minsAgo(19),
+        lastProgressAt: minsAgo(1),
+        last: PARENT,
+        latest,
+        workers: [worker("w-1", { label: "widgets#12 PR 1/2", upAt: minsAgo(1), pr: pr(42), status: "running" }), worker("w-2", { label: "widgets#12 PR 2/2", upAt: minsAgo(5), status: "running" })],
+        ...extra,
+      });
+    const noteOfRow = () => row("th-12").querySelector(".ix-note");
+    const ageOfRow = () => row("th-12").querySelector(".ix-age")?.getAttribute("title");
+
+    it("shows a quiet parent's newer worker report with the worker's name and time", async () => {
+      await mount({ tree: [quiet(fromWorker("w-1", "widgets#12 PR 1/2", "PR 1/2 opened: #42, checks pending", 1))] });
+      expect(noteOfRow()).toHaveTextContent("PR 1/2: PR 1/2 opened: #42, checks pending");
+      expect(noteOfRow()?.querySelector(".ix-by")).toHaveTextContent("PR 1/2:");
+      expect(noteOfRow()).toHaveAttribute("title", "PR 1/2: PR 1/2 opened: #42, checks pending");
+      expect(ageOfRow()).toBe(minsAgo(1));
+      expect(row("th-12")).not.toHaveTextContent("Investigating the release");
+    });
+
+    it("names whichever of two workers spoke last", async () => {
+      await mount({ tree: [quiet(fromWorker("w-2", "widgets#12 PR 2/2", "Tests green", 3, "note"))] });
+      expect(noteOfRow()).toHaveTextContent("PR 2/2: Tests green");
+      expect(ageOfRow()).toBe(minsAgo(3));
+    });
+
+    it("shows a newer parent message, or the parent's on a tie, without a worker's name", async () => {
+      const own = { kind: "note", head: "Both PRs are open", at: "10:30", iso: minsAgo(0), role: "ticket", label: "widgets#12", thread: "th-12" };
+      await mount({ tree: [quiet(own, { last: own })] });
+      expect(noteOfRow()).toHaveTextContent(/^Both PRs are open$/);
+      expect(noteOfRow()?.querySelector(".ix-by")).toBeNull();
+      expect(ageOfRow()).toBe(minsAgo(0));
+    });
+
+    it("keeps an open card's link and time ahead of the latest activity", async () => {
+      const gate = card({ ticket: "th-12", at: minsAgo(7), text: "Merge https://github.com/acme/widgets/pull/42 at d4db97c?" });
+      await mount({ tree: [quiet(fromWorker("w-1", "widgets#12 PR 1/2", "Tests green", 1, "note"))], cards: [gate] });
+      expect(noteOfRow()).toBeNull();
+      expect(within(row("th-12")).getByRole("button", { name: "View the decision for widgets#12 in Needs you" })).toBeInTheDocument();
+      expect(ageOfRow()).toBe(minsAgo(7));
+    });
+
+    it("reads a worker's dismissed gate as dismissed under the worker's name", async () => {
+      const gate = { ...fromWorker("w-1", "widgets#12 PR 1/2", "**ACTION NEEDED:** decide the review finding, here: https://github.com/acme/widgets/pull/42", 2, "gate"), dismissed: true };
+      await mount({ tree: [quiet(gate)] });
+      expect(noteOfRow()).toHaveTextContent(/^PR 1\/2: Dismissed: /);
+    });
+
+    it("shows a worker's gate that no card has answered as it was sent, and an answered one as answered", async () => {
+      const gate = fromWorker("w-1", "widgets#12 PR 1/2", "PR 1/2 ready to merge: #42, head d4db97c, checks passed, here: https://github.com/acme/widgets/pull/42", 2, "gate");
+      const { emit } = await mount({ tree: [quiet(gate)] });
+      expect(noteOfRow()).toHaveTextContent(/^PR 1\/2: PR 1\/2 ready to merge: #42/);
+      expect(noteOfRow()).not.toHaveTextContent("Answered");
+      await emit(boardState({ rev: 2, tree: [quiet({ ...gate, answered: true })] }));
+      expect(noteOfRow()).toHaveTextContent(/^PR 1\/2: Answered: /);
+    });
+
+    it("leaves the row as it was when the same state arrives again", async () => {
+      const tree = () => [quiet(fromWorker("w-1", "widgets#12 PR 1/2", "PR 1/2 opened: #42, checks pending", 1))];
+      const { emit, api } = await mount({ tree: tree() });
+      const before = [noteOfRow()?.textContent, ageOfRow()];
+      await emit(boardState({ rev: 2, tree: tree() }));
+      expect([noteOfRow()?.textContent, ageOfRow()]).toEqual(before);
+      expect(api.runAction).not.toHaveBeenCalled();
+    });
+
+    it("names no worker beside a watcher's run line", async () => {
+      const flow = flowWith([rollup("run-1", { name: "Pane port" })], [node(100, "run-1"), node(12, "run-1")]);
+      const latest = fromWorker("w-9", "widgets#100 PR 1/1", "Tests green", 1, "note");
+      const tree = [ticket(100, { isEpicWatcher: true, status: "idle", latest }), ticket(12, { parentIssue: "acme/widgets#100", status: "running" })];
+      const { user } = await mount({ flow: true, tree, cards: [card({ ticket: "th-12" })] }, flow);
+      if (head("run-1").getAttribute("aria-expanded") === "false") await user.click(head("run-1"));
+      expect(row("th-100").querySelector("[data-run]")).toHaveTextContent("1 needs you");
+      expect(row("th-100").querySelector(".ix-by")).toBeNull();
+    });
+  });
+
   describe("live updates", () => {
     const list = () => screen.getByRole("list", { name: "Issues in progress" });
     const base = () => [ticket(12, { status: "running" }), ticket(13)];

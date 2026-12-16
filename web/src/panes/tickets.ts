@@ -30,6 +30,15 @@ export interface LastMessage {
   kind?: string | null;
   head?: string | null;
   dismissed?: boolean;
+  answered?: boolean;
+  at?: string | null;
+  iso?: string | null;
+}
+
+export interface LatestActivity extends LastMessage {
+  role?: string | null;
+  label?: string | null;
+  thread?: string | null;
 }
 
 export interface StatusStale {
@@ -85,6 +94,7 @@ export interface Ticket extends TreeWorker {
   launch?: string | null;
   launchId?: string | null;
   last?: LastMessage | null;
+  latest?: LatestActivity | null;
 }
 
 export type OwnState = "fail" | "run" | "launch" | "wait" | "pause" | "done" | "idle";

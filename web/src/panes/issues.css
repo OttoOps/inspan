@@ -189,6 +189,7 @@ button.ix-t:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ix-needs[data-tone="report"] { color: var(--accent); }
 .ix-note { flex: 1 1 0; min-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ix-note[data-run] { white-space: normal; overflow-wrap: anywhere; }
+.ix-by { color: var(--fg); font-weight: 500; }
 .ix-ws { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; }
 .ix-2[data-wopen] .ix-ws { flex: 1 1 100%; }
 .ix-w { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; overflow-wrap: anywhere; }

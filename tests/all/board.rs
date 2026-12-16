@@ -6685,6 +6685,267 @@ async fn a_ticket_last_message_carries_its_iso_time() {
     assert!(last["iso"].as_str().is_some_and(|t| t.starts_with("20") && t.contains('T')), "{last}");
 }
 
+fn latest_of(h: &H) -> Value {
+    by_label(&snapshot(h)["tree"], "widgets#41")["latest"].clone()
+}
+
+fn said_by(v: &Value) -> (Value, Value) {
+    (v["label"].clone(), v["head"].clone())
+}
+
+#[tokio::test]
+async fn a_quiet_tickets_latest_activity_is_its_workers_newer_note() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "Splitting the work in two"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/2", "role": "worker"})).await;
+    let woke = sent_to(&h, TICKET).len();
+    h.clock.set(&at(18));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green, opening the PR"})).await;
+
+    let st = snapshot(&h);
+    let t = by_label(&st["tree"], "widgets#41");
+    let l = &t["latest"];
+    assert_eq!(
+        (&l["role"], &l["label"], &l["thread"], &l["kind"], &l["head"], &l["iso"]),
+        (
+            &json!("worker"),
+            &json!("widgets#41 PR 1/2"),
+            &json!(WORKER),
+            &json!("note"),
+            &json!("Tests green, opening the PR"),
+            &json!(at(18))
+        ),
+        "{t}"
+    );
+    assert_eq!((&t["last"]["head"], &t["last"]["iso"]), (&json!("Splitting the work in two"), &json!(at(0))), "{t}");
+    assert_eq!(sent_to(&h, TICKET).len(), woke, "a worker's note never wakes the ticket");
+    assert_eq!(snapshot(&h)["tree"], st["tree"], "reading the board again leaves the row as it was");
+}
+
+#[tokio::test]
+async fn the_latest_activity_goes_to_the_newest_sender_and_to_the_ticket_on_a_tie() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    for (w, label) in [(WORKER, "widgets#41 PR 1/2"), (SECOND, "widgets#41 PR 2/2")] {
+        h.wf(w, "join", json!({"parent": TICKET, "label": label, "role": "worker"})).await;
+    }
+    assert_eq!(latest_of(&h), Value::Null, "no one has said anything yet");
+    let say = |who: &'static str, minute: i64, body: &'static str| {
+        let h = &h;
+        async move {
+            h.clock.set(&at(minute));
+            h.wf(who, "send", json!({"kind": "note", "body": body})).await;
+        }
+    };
+    let (ticket, one, two) = (json!("widgets#41"), json!("widgets#41 PR 1/2"), json!("widgets#41 PR 2/2"));
+
+    say(TICKET, 1, "Split in two").await;
+    say(WORKER, 2, "PR 1/2 tests green").await;
+    say(SECOND, 3, "PR 2/2 tests green").await;
+    assert_eq!(said_by(&latest_of(&h)), (two.clone(), json!("PR 2/2 tests green")));
+    say(WORKER, 4, "PR 1/2 opened").await;
+    assert_eq!(said_by(&latest_of(&h)), (one.clone(), json!("PR 1/2 opened")));
+    say(TICKET, 5, "Both PRs are open").await;
+    assert_eq!(said_by(&latest_of(&h)), (ticket.clone(), json!("Both PRs are open")));
+    assert_eq!(latest_of(&h)["role"], "ticket");
+
+    say(TICKET, 6, "Ticket at six").await;
+    say(SECOND, 6, "PR 2/2 at six").await;
+    assert_eq!(said_by(&latest_of(&h)), (ticket, json!("Ticket at six")), "the ticket wins a tie");
+    say(SECOND, 7, "PR 2/2 at seven").await;
+    say(WORKER, 7, "PR 1/2 at seven").await;
+    assert_eq!(said_by(&latest_of(&h)), (one, json!("PR 1/2 at seven")), "between workers the later message wins");
+    let l = latest_of(&h);
+    assert_eq!((&l["iso"], &l["thread"]), (&json!(at(7)), &json!(WORKER)), "{l}");
+}
+
+#[tokio::test]
+async fn a_workers_gate_is_the_latest_activity_and_carries_its_dismissed_card() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "One PR"})).await;
+    h.clock.set(&at(3));
+    let ask = "**ACTION NEEDED:** decide the review finding: reply \"fix it\" or \"ship as is\", here: https://github.com/acme/widgets/pull/7";
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": ask})).await;
+
+    let open: Vec<Value> = cards(&h).into_iter().filter(|c| c["ticket"] == TICKET).collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    let l = latest_of(&h);
+    assert_eq!((&l["kind"], &l["label"], &l["iso"]), (&json!("gate"), &json!("widgets#41 PR 1/1"), &json!(at(3))));
+    assert!(l.get("dismissed").is_none(), "{l}");
+    h.app.wf.dismiss(open[0]["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(latest_of(&h)["dismissed"], true, "{}", latest_of(&h));
+}
+
+#[tokio::test]
+async fn a_workers_merge_gate_with_no_card_is_not_marked_answered_until_its_card_is() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "merge", "body": GATE})).await;
+    assert!(cards(&h).is_empty(), "a worker's merge gate goes to its ticket, not to a card");
+    let l = latest_of(&h);
+    assert_eq!((&l["kind"], &l["label"]), (&json!("gate"), &json!("widgets#41 PR 1/1")), "{l}");
+    assert!(l.get("answered").is_none() && l.get("dismissed").is_none(), "{l}");
+
+    let ask = "**ACTION NEEDED:** decide the review finding: reply \"fix it\" or \"ship as is\", here: https://github.com/acme/widgets/pull/7";
+    h.clock.set(&at(3));
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": ask})).await;
+    let id = cards(&h)[0]["id"].as_str().unwrap().to_string();
+    assert!(latest_of(&h).get("answered").is_none(), "{}", latest_of(&h));
+    h.app.wf.answer(&id, "fix it").await.unwrap();
+    assert_eq!(latest_of(&h)["answered"], true, "{}", latest_of(&h));
+}
+
+#[tokio::test]
+async fn a_worker_that_moves_to_another_ticket_leaves_its_old_reports_behind() {
+    let h = H::new();
+    let other = "mcp:ticket-2";
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    join_board(&h, other, "widgets#42").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(1));
+    h.wf(other, "send", json!({"kind": "note", "body": "Waiting on a worker"})).await;
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green for widgets#41"})).await;
+    h.wf(WORKER, "join", json!({"parent": other, "label": "widgets#42 PR 1/1", "role": "worker"})).await;
+
+    let st = snapshot(&h);
+    let moved = &by_label(&st["tree"], "widgets#42")["latest"];
+    assert_eq!(said_by(moved), (json!("widgets#42"), json!("Waiting on a worker")), "{moved}");
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green for widgets#42"})).await;
+    let moved = latest_of_label(&h, "widgets#42");
+    assert_eq!(said_by(&moved), (json!("widgets#42 PR 1/1"), json!("Tests green for widgets#42")), "{moved}");
+}
+
+#[tokio::test]
+async fn a_report_stored_for_the_old_ticket_after_a_move_stays_off_the_new_row() {
+    let h = H::new();
+    let other = "mcp:ticket-2";
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    join_board(&h, other, "widgets#42").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(1));
+    h.wf(other, "send", json!({"kind": "note", "body": "Waiting on a worker"})).await;
+    h.clock.set(&at(2));
+    h.wf(WORKER, "join", json!({"parent": other, "label": "widgets#42 PR 1/1", "role": "worker"})).await;
+    h.app.store.msg_new(WORKER, TICKET, "note", "Tests green for widgets#41", &at(2)).unwrap();
+
+    let moved = latest_of_label(&h, "widgets#42");
+    assert_eq!(said_by(&moved), (json!("widgets#42"), json!("Waiting on a worker")), "{moved}");
+    h.clock.set(&at(3));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green for widgets#42"})).await;
+    h.app.store.msg_new(WORKER, TICKET, "note", "Late note for widgets#41", &at(4)).unwrap();
+    let moved = latest_of_label(&h, "widgets#42");
+    assert_eq!(said_by(&moved), (json!("widgets#42 PR 1/1"), json!("Tests green for widgets#42")), "{moved}");
+}
+
+#[tokio::test]
+async fn a_workers_reply_to_its_own_child_keeps_its_report_on_the_ticket_row() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(1));
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "Waiting on a worker"})).await;
+    h.clock.set(&at(10));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green, review next"})).await;
+    h.app.store.msg_new(WORKER, "mcp:reviewer", "reply", "Fixed, take another look", &at(11)).unwrap();
+
+    let row = latest_of(&h);
+    assert_eq!(said_by(&row), (json!("widgets#41 PR 1/1"), json!("Tests green, review next")), "{row}");
+    assert_eq!(row["iso"], json!(at(10)), "{row}");
+}
+
+#[tokio::test]
+async fn a_rebound_tickets_row_keeps_what_its_worker_sent_the_old_thread() {
+    let h = H::new();
+    let moved_to = "mcp:ticket-moved";
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green for widgets#41"})).await;
+    crate::relay::rebind(&h, TICKET, moved_to, None);
+
+    let row = latest_of_label(&h, "widgets#41");
+    assert_eq!(said_by(&row), (json!("widgets#41 PR 1/1"), json!("Tests green for widgets#41")), "{row}");
+}
+
+#[tokio::test]
+async fn a_worker_back_on_its_first_ticket_leaves_its_first_stint_behind() {
+    let h = H::new();
+    let other = "mcp:ticket-2";
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    join_board(&h, other, "widgets#42").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    h.clock.set(&at(1));
+    h.wf(TICKET, "send", json!({"kind": "note", "body": "Waiting on a worker"})).await;
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green, first try"})).await;
+    h.wf(WORKER, "join", json!({"parent": other, "label": "widgets#42 PR 1/1", "role": "worker"})).await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+
+    let back = latest_of_label(&h, "widgets#41");
+    assert_eq!(said_by(&back), (json!("widgets#41"), json!("Waiting on a worker")), "{back}");
+    h.wf(WORKER, "send", json!({"kind": "note", "body": "Tests green again"})).await;
+    let back = latest_of_label(&h, "widgets#41");
+    assert_eq!(said_by(&back), (json!("widgets#41 PR 1/1"), json!("Tests green again")), "{back}");
+}
+
+#[tokio::test]
+async fn an_adopting_ticket_keeps_its_workers_reports_and_their_card_state() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    let ask = "**ACTION NEEDED:** decide the review finding: reply \"fix it\" or \"ship as is\", here: https://github.com/acme/widgets/pull/7";
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": ask})).await;
+    h.clock.set(&at(3));
+    join_board(&h, BOSS, "widgets#41 again").await;
+    h.wf(BOSS, "adopt", json!({"from": TICKET})).await;
+    let id = cards(&h).into_iter().find(|c| c["ticket"] == BOSS).unwrap()["id"].as_str().unwrap().to_string();
+    h.app.wf.dismiss(&id).await.unwrap();
+
+    let l = latest_of_label(&h, "widgets#41 again");
+    assert_eq!(
+        (&l["label"], &l["kind"], &l["iso"]),
+        (&json!("widgets#41 PR 1/1"), &json!("gate"), &json!(at(2))),
+        "{l}"
+    );
+    assert_eq!(l["dismissed"], true, "{l}");
+}
+
+#[tokio::test]
+async fn a_gate_the_worker_cleared_itself_reads_as_answered() {
+    let h = H::new();
+    h.clock.set(&at(0));
+    join_board(&h, TICKET, "widgets#41").await;
+    h.wf(WORKER, "join", json!({"parent": TICKET, "label": "widgets#41 PR 1/1", "role": "worker"})).await;
+    let ask = "**ACTION NEEDED:** decide the review finding: reply \"fix it\" or \"ship as is\", here: https://github.com/acme/widgets/pull/7";
+    h.clock.set(&at(2));
+    h.wf(WORKER, "send", json!({"kind": "gate", "gate": "review", "body": ask})).await;
+    assert_eq!(cards(&h).len(), 1);
+    h.wf(WORKER, "gate", json!({"clear": true})).await;
+    assert!(cards(&h).is_empty(), "clearing the gate closes its card");
+    assert_eq!(latest_of(&h)["answered"], true, "{}", latest_of(&h));
+}
+
+fn latest_of_label(h: &H, label: &str) -> Value {
+    by_label(&snapshot(h)["tree"], label)["latest"].clone()
+}
+
 #[test]
 fn answers_stored_before_the_cut_flag_infer_it_from_their_shape() {
     let view = |d: Value| inspan::board::ask_view(1, &d)["answerCut"].clone();
