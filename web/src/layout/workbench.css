@@ -11,6 +11,8 @@
 .bench[data-sidebar="rail"] { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
 .bench-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bench-dock { flex: 1; position: relative; min-width: 0; min-height: 0; padding: var(--sp-sm) 12px 12px; }
+.bench-dock[data-overflow] { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+.bench-dock[data-overflow] [data-pane] * { overscroll-behavior-x: auto; }
 .workbench { height: 100%; width: 100%; }
 
 .dockview-theme-inspan {

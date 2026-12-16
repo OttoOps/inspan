@@ -1,0 +1,47 @@
+export const issue = (i: number) => `acme/widgets#${i + 10}`;
+const node = (i: number, rank: number) => ({
+  id: issue(i),
+  repo: "acme/widgets",
+  number: i + 10,
+  label: issue(i),
+  url: `https://github.com/acme/widgets/issues/${i + 10}`,
+  title: null,
+  state: "open",
+  tracked: true,
+  labels: [],
+  priority: null,
+  milestone: null,
+  track: "main",
+  trackBy: "default",
+  parent: null,
+  subIssues: [],
+  moreSubIssues: false,
+  blockedBy: [],
+  moreBlockers: false,
+  unlocks: [],
+  flowList: null,
+  ready: false,
+  external: false,
+  ticket: { thread: `thread-${i}`, link: null, status: "running" },
+  warnings: [],
+  transitiveUnlocksCount: rank,
+  directUnlocksCount: rank,
+});
+export const flowOf = (ranks: number[], bnAt: number | null = null) => ({
+  enabled: true,
+  launch: null,
+  maxTickets: 2,
+  maxTicketsTotal: 4,
+  active: 1,
+  free: 1,
+  running: [],
+  queue: [],
+  blocked: [],
+  skipped: [],
+  runs: [],
+  graph: { nodes: ranks.map((r, i) => node(i, r)), edges: [], warnings: [] },
+  topBottleneck:
+    bnAt === null
+      ? null
+      : { issueId: issue(bnAt), cardId: `c${bnAt}`, initiativeId: null, directCount: 1, directIssues: ["acme/widgets#99"], transitiveCount: 1, transitiveIssues: ["acme/widgets#99"], crossScopeIssues: [] },
+});

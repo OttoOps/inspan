@@ -6,6 +6,7 @@ import type { BoardState } from "../api/generated/BoardState";
 import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
+import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Icon, type IconName } from "../layout/icons";
 import { IconButton, IconTip } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
@@ -215,7 +216,9 @@ function MoreMenu({ name, items, onOpen, opener, onDigit }: { name: string; item
     if (!el || !b) return false;
     const body = at?.closest(".pane-body")?.getBoundingClientRect();
     if (body && (b.bottom <= body.top || b.top >= body.bottom)) return false;
-    placeMenu(el, { x: b.right - el.getBoundingClientRect().width, y: b.bottom + 4, above: b.top - 4 }, body?.bottom);
+    const dock = dockSpan(at);
+    if (offDock(b, dock)) return false;
+    placeMenu(el, { x: Math.min(b.right, dock.right) - el.getBoundingClientRect().width, y: b.bottom + 4, above: b.top - 4 }, body?.bottom);
     return true;
   };
 
@@ -247,10 +250,9 @@ function MoreMenu({ name, items, onOpen, opener, onDigit }: { name: string; item
   }, [shape]);
 
   useEffect(() => {
-    const body = btn.current?.closest(".pane-body");
-    if (!open || !body || typeof ResizeObserver === "undefined") return;
+    if (!open || !btn.current || typeof ResizeObserver === "undefined") return;
     const watch = new ResizeObserver(() => place() || lose());
-    watch.observe(body);
+    watchClips(watch, btn.current);
     return () => watch.disconnect();
   }, [open]);
 

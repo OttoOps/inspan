@@ -6,12 +6,13 @@ import {
   type IDockviewPanelHeaderProps,
   type IDockviewPanelProps,
 } from "dockview-react";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FunctionComponent, type RefObject } from "react";
 import type { Bucket } from "../api/layouts";
 import { modalOpen, singleKey, typingInto } from "../shell/keys";
 import type { PrefStorage } from "../theme/prefs";
 import { WorkbenchContext } from "./context";
 import { WorkbenchController, type FoldState } from "./controller";
+import { dockSpan } from "./dock";
 import { EditBar } from "./EditBar";
 import { PaneNavContext, useRegisterReveal } from "./nav";
 import { PaneFrame } from "./PaneFrame";
@@ -37,10 +38,45 @@ export interface WorkbenchProps {
   storage: PrefStorage | null;
 }
 
+interface Squeeze {
+  squeezed: boolean;
+  auto: boolean;
+}
+
 export function Workbench(props: WorkbenchProps) {
   const [rail, setRail] = useState(false);
+  const squeeze = useRef<Squeeze>({ squeezed: false, auto: false });
   if (props.bucket === "phone") return <PhoneTabs panes={props.panes} />;
-  return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} />;
+  return <DockBench key={props.bucket} {...props} rail={rail} setRail={setRail} squeeze={squeeze} />;
+}
+
+function contentWidth(el: HTMLElement): number {
+  const style = getComputedStyle(el);
+  return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+
+const REVEAL_MS = 1000;
+
+function scrollToPane(dock: HTMLElement, id: string): boolean {
+  const el = dock.querySelector(`[data-pane="${id}"]`)?.closest(".dv-groupview");
+  if (!el) return true;
+  const { left, right } = dockSpan(dock);
+  const shown = () => {
+    const r = el.getBoundingClientRect();
+    return r.left >= left - 1 && (r.right <= right + 1 || r.left <= left + 1);
+  };
+  if (shown()) return true;
+  if (!dock.hasAttribute("data-overflow")) return false;
+  const r = el.getBoundingClientRect();
+  if (r.left < left) dock.scrollLeft -= left - r.left;
+  else dock.scrollLeft += Math.min(r.right - right, r.left - left);
+  return shown();
+}
+
+function sidebarSqueezes(bench: HTMLElement, room: number, need: number): boolean {
+  const open = parseFloat(getComputedStyle(bench).getPropertyValue("--sidebar-w"));
+  const side = bench.querySelector(".sidebar")?.getBoundingClientRect().width ?? 0;
+  return need > room + side - open;
 }
 
 function Tab(props: IDockviewPanelHeaderProps) {
@@ -249,15 +285,24 @@ export function watchFit(root: HTMLElement, api: DockviewApi, controller: Workbe
 interface DockBenchProps extends WorkbenchProps {
   rail: boolean;
   setRail: (update: (rail: boolean) => boolean) => void;
+  squeeze: RefObject<Squeeze>;
 }
 
-function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, rail, setRail }: DockBenchProps) {
+function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucket, editing, onEditingChange, storage, rail, setRail, squeeze }: DockBenchProps) {
   const extra = useMemo(() => docks.filter((d) => !base.some((p) => p.id === d.id)), [base, docks]);
   const panes = useMemo(() => [...base, ...extra], [base, extra]);
   const controller = useMemo(() => new WorkbenchController(panes), [panes]);
   const dock = useRef<HTMLDivElement>(null);
+  const bench = useRef<HTMLDivElement>(null);
   const [api, setApi] = useState<DockviewApi | null>(null);
-  const toggleRail = useCallback(() => setRail((r) => !r), [setRail]);
+  const reveal = useRef<{ id: string; until: number } | null>(null);
+  const requestCheck = useRef<() => void>(() => {});
+  const railRef = useRef(rail);
+  railRef.current = rail;
+  const toggleRail = useCallback(() => {
+    squeeze.current.auto = false;
+    setRail((r) => !r);
+  }, [setRail, squeeze]);
   const layout = useLayoutStore({ panes, base, builtins: presets, bucket, storage, controller });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -285,6 +330,8 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
     (id: string) => {
       if (!controller.isShown(id) && base.some((p) => p.id === id)) controller.show(id);
       controller.reveal(id);
+      reveal.current = { id, until: performance.now() + REVEAL_MS };
+      requestCheck.current();
     },
     [controller, base],
   );
@@ -373,6 +420,63 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   }, [api, controller]);
 
   useEffect(() => {
+    const root = bench.current;
+    const box = dock.current;
+    const host = box?.firstElementChild;
+    if (!api || !root || !box || !(host instanceof HTMLElement)) return;
+    let frame = 0;
+    const fold = (now: boolean): boolean => {
+      const state = squeeze.current;
+      if (now === state.squeezed) return false;
+      state.squeezed = now;
+      if (now && !railRef.current) {
+        state.auto = true;
+        setRail(() => true);
+        return true;
+      }
+      if (!now && state.auto) {
+        state.auto = false;
+        setRail(() => false);
+        return true;
+      }
+      return false;
+    };
+    const check = () => {
+      frame = 0;
+      const room = contentWidth(box);
+      if (room <= 0) return;
+      const need = api.minimumWidth;
+      if (sidebar && !controller.anyMaximized() && fold(sidebarSqueezes(root, room, need))) return;
+      const over = need > room;
+      host.style.minWidth = over ? `${need}px` : "";
+      box.toggleAttribute("data-overflow", over);
+      const pick = reveal.current;
+      if (!pick) return;
+      if (scrollToPane(box, pick.id) || performance.now() > pick.until) reveal.current = null;
+      else request();
+    };
+    const request = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    const observer = new ResizeObserver(request);
+    observer.observe(root);
+    observer.observe(box);
+    requestCheck.current = request;
+    const layoutChange = api.onDidLayoutChange(request);
+    const unsubscribe = controller.subscribe(request);
+    request();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      layoutChange.dispose();
+      unsubscribe();
+      requestCheck.current = () => {};
+      host.style.minWidth = "";
+      box.removeAttribute("data-overflow");
+    };
+  }, [api, controller, sidebar, setRail, squeeze]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === "Escape" && focusRef.current.on) {
@@ -402,7 +506,7 @@ function DockBench({ panes: base, dock: docks = NO_DOCK, presets, sidebar, bucke
   return (
     <WorkbenchContext.Provider value={controller}>
       <PaneNavContext.Provider value={revealHere}>
-        <div className="bench" data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
+        <div className="bench" ref={bench} data-sidebar={sidebar ? (rail ? "rail" : "open") : undefined} data-editing={editing ? "" : undefined}>
           {sidebar ? <Sidebar panes={base} docked={extra} rail={rail} onToggle={toggleRail} /> : null}
           <div className="bench-main">
             {editing ? <EditBar panes={base} dock={extra} layout={layout} onDone={() => onEditingChange(false)} /> : null}

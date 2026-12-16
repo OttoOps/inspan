@@ -434,6 +434,46 @@ test.describe("desktop", () => {
     await expect.poll(async () => near(await boxes())).toBe(true);
   });
 
+  test("folds the Workspace sidebar to its rail while Classic 3-Column needs its room for a coarse pointer, and opens it again", async ({ page, context }) => {
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await open(page);
+    await pickLayout(page, "workspace");
+    await fromMenu(page, "Edit layout");
+    await page.getByLabel("Presets").selectOption({ label: "Classic 3-Column" });
+    await page.getByRole("toolbar", { name: "Edit layout" }).getByRole("button", { name: "Done" }).click();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await expect.poll(() => page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
+    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    await expect(collapse).toBeVisible();
+    await page.setViewportSize({ width: 792, height: 900 });
+    await expect(expand).toBeVisible();
+    const reachable = () =>
+      page.evaluate(() => {
+        const dock = document.querySelector(".bench-dock")!.getBoundingClientRect();
+        return ["Needs you", "Issues in progress", "PRs in progress"].map((title) => {
+          const button = document.querySelector<HTMLElement>(`button[aria-label="Maximize ${title}"]`);
+          const r = button?.getBoundingClientRect();
+          if (!r) return `${title}: no control`;
+          const hit = button!.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+          return hit && r.right <= dock.right ? "ok" : `${title}: right ${Math.round(r.right)} past ${Math.round(dock.right)}`;
+        });
+      });
+    await expect.poll(reachable).toEqual(["ok", "ok", "ok"]);
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await expect(collapse).toBeVisible();
+    await page.setViewportSize({ width: 792, height: 900 });
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await page.setViewportSize({ width: 780, height: 900 });
+    await expect(collapse).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.setViewportSize({ width: 792, height: 900 });
+    await expect(expand).toBeVisible();
+  });
+
   test("keeps the gate summary clear of the pane controls in a narrow slot", async ({ page }) => {
     await open(page);
     const prs = pane(page, "prs");

@@ -291,6 +291,16 @@ a.nc-pr:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; b
 .nc-list:has(.nc-bn) .nc-quick .icon-btn { min-width: 0; max-width: 100%; }
 .nc-list:has(.nc-bn) .nc-quick .icon-btn > .ico { flex: none; }
 .nc-list:has(.nc-bn) .nc-quick .icon-btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) {
+  .nc-list:has(.nc-bn) .nc-quick .icon-btn { min-width: 44px; }
+  .nc-list:has(.nc-bn) .nc-quick > .icon-btn-wrap { min-width: 44px; }
+  .nc-list:has(.nc-bn) .nc-quick > .icon-btn-wrap:has(> .nc-full) { min-width: calc(44px - 6px); }
+  @container (width < calc(4 * 44px + 34px)) {
+    .nc-list:has(.nc-bn) .nc-quick:has(> .nc-bn-slot:nth-child(5)) { flex-wrap: wrap; }
+    .nc-list:has(.nc-bn) .nc-quick:has(> .nc-bn-slot:nth-child(5)) > .icon-btn-wrap { flex-basis: 0; }
+    .nc-list:has(.nc-bn) .nc-quick > .nc-bn-slot:nth-child(5) { flex-basis: 100%; }
+  }
+}
 .nc-bn {
   display: inline-flex; align-items: center; min-width: 0; max-width: 100%;
   height: 32px; padding: 0 4px; border: 0; background: none; cursor: pointer;

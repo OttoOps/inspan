@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
+import { dockSpan, offDock, watchClips } from "../layout/dock";
 import { Icon } from "../layout/icons";
 import { useMenuDismiss } from "../shell/RowMenu";
 
@@ -56,6 +57,9 @@ export function BottleneckBadge({ who, text, issue = null, onInspect = null }: B
     if (!el || !b) return false;
     const body = btn.current?.closest(".pane-body")?.getBoundingClientRect();
     if (body && (b.bottom <= body.top || b.top >= body.bottom)) return false;
+    const dock = dockSpan(btn.current);
+    if (offDock(b, dock)) return false;
+    const anchor = Math.min(b.right, dock.right);
     el.style.maxHeight = "";
     const { width, height } = el.getBoundingClientRect();
     const below = window.innerHeight - EDGE - (b.bottom + TIP_GAP);
@@ -64,7 +68,7 @@ export function BottleneckBadge({ who, text, issue = null, onInspect = null }: B
     const room = Math.max(down ? below : above, 0);
     if (height > room) el.style.maxHeight = `${room}px`;
     const h = Math.min(height, room);
-    el.style.left = `${Math.max(EDGE, Math.min(b.right - width, window.innerWidth - width - EDGE))}px`;
+    el.style.left = `${Math.max(EDGE, Math.min(anchor - width, window.innerWidth - width - EDGE))}px`;
     el.style.top = `${down ? b.bottom + TIP_GAP : b.top - TIP_GAP - h}px`;
     return true;
   };
@@ -78,15 +82,14 @@ export function BottleneckBadge({ who, text, issue = null, onInspect = null }: B
       el.hidden = !place();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || tip.current?.hidden) return;
       if (e.target === btn.current) e.stopPropagation();
       setPinned(false);
       setDismissed(true);
     };
     move();
     const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => move());
-    const pane = btn.current?.closest(".pane-body");
-    if (pane) sized?.observe(pane);
+    if (sized) watchClips(sized, btn.current);
     if (btn.current) sized?.observe(btn.current);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", move, true);

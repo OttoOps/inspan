@@ -298,7 +298,11 @@ records these layouts at each reference size.
   badge at the right end of that icon row, so it keeps the same height as
   the cards beside it. While a card shows the badge,
   every card's icon row stays on one line and shortens labels that do not
-  fit. Hovering over the badge or focusing it from the
+  fit. On a touch screen each icon keeps a 44 px target, and Needs you is
+  at least 260 px wide so four of them fit on one line. In a Needs you pane
+  narrower than about 280 px, a badge card with all four icons moves the
+  badge to its own line under them. Hovering over the badge or focusing it
+  from the
   keyboard shows the whole chain, what the bottleneck holds directly and in
   total. It stays open while the pointer moves onto it, and a chain taller
   than the window scrolls, with the wheel or with the Up and Down arrow keys
@@ -1048,8 +1052,11 @@ each with its count, then any pane you [docked](#dispatch-layouts) there.
 Picking a pane brings it forward and opens it if it was folded. Overview puts
 back a maximized pane, ends [Focus](#focus), and scrolls to the top one. The
 highlight follows the pane you went to last. `[` or the sidebar's own button shrinks the sidebar to
-a rail of icons. Both layouts render the same state and send the same
-answers, with the same undo, so switching loses nothing.
+a rail of icons. When the panes side by side need the sidebar's room to keep
+their minimum widths, it shrinks to the rail by itself and opens again once
+they fit. If you open it yourself while the panes are short of room, it stays
+open. Both layouts render the same state and send the same answers, with the
+same undo, so switching loses nothing.
 
 ![Workspace layout with the left navigation sidebar beside the same Dispatch panes](screenshots/04-workspace-layout.png)
 
@@ -1244,6 +1251,10 @@ over the panes:
 - **Done** or `Esc` ends editing.
 
 While you edit, drag a pane's tab to move it. Resizing works at any time.
+Each pane keeps a minimum width. When the panes side by side need more room
+than the window has, even with the Workspace sidebar folded to its rail, they
+keep those widths and the dock scrolls sideways. Picking a pane in the sidebar
+scrolls it into view.
 The board saves every change at once, for the width class you made it at:
 tablet up to 1120 px, desktop up to 2199 px, or ultrawide. Each class keeps its
 own preset and arrangement in the service's `store.db`, so another browser on
