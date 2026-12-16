@@ -2,7 +2,7 @@ use crate::common::*;
 use inspan::board::BOARD;
 use inspan::codehost::ChangeRef;
 use inspan::config::Config;
-use inspan::fake::{github_pr, gitlab_mr, merge_request, pull_request};
+use inspan::fake::{PrCounts, github_pr, gitlab_mr, merge_request, pull_request};
 use inspan::reconcile::change_refs;
 use serde_json::{Value, json};
 
@@ -261,4 +261,36 @@ async fn a_merge_request_gone_from_gitlab_is_dropped_from_tracking() {
     check(&h, 3).await;
     assert_eq!(worker_pr(&h)["readiness"], Value::Null);
     assert!(events(&h, "gitlab").is_empty());
+}
+
+#[tokio::test]
+async fn completed_workers_keep_their_pr_on_either_forge() {
+    for gitlab in [false, true] {
+        for counts in [PrCounts::Omitted, PrCounts::Null, PrCounts::Explicit] {
+            let mut h = gitlab_h();
+            h.fake.set_pr_counts(counts);
+            let link = |state: &str| {
+                if gitlab { merge_request(HOST, PATH, 7, state) } else { pull_request("acme/widgets", 7, state) }
+            };
+            let case = format!("gitlab={gitlab} {counts:?}");
+            h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#41", "role": "ticket"})).await;
+            h.wf(WORKER, "join", json!({"parent": TICKET, "label": "PR 1/1", "role": "worker", "part": "1/1"})).await;
+            h.fake.set_prs(WORKER, vec![link("open")]);
+            h.tick(1).await;
+            assert_eq!(worker_pr(&h)["state"], "open", "{case}");
+            h.fake.set_prs(WORKER, vec![link("merged")]);
+            h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged"})).await;
+            assert_eq!(
+                (worker_pr(&h)["number"].clone(), worker_pr(&h)["state"].clone()),
+                (json!(7), json!("merged")),
+                "{case}"
+            );
+            assert_eq!(h.app.wf.tree().unwrap()[0]["progress"], json!({"step": 1, "of": 1, "merged": 1}), "{case}");
+            h.reopen();
+            h.app.wf.board_tick().await.unwrap();
+            assert_eq!(worker_pr(&h)["state"], "merged", "{case}: after a restart");
+            let reads = h.fake.calls().iter().filter(|call| *call == "list_thread_pull_requests").count();
+            assert_eq!(reads, 2, "{case}");
+        }
+    }
 }

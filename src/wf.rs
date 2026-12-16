@@ -476,6 +476,8 @@ pub struct Wf {
     pub(crate) issue_titles: Mutex<HashMap<String, String>>,
     pub(crate) title_misses: Mutex<std::collections::HashSet<String>>,
     pub(crate) loose_cursor: std::sync::atomic::AtomicUsize,
+    pub(crate) closed_queue: Mutex<Vec<String>>,
+    pub(crate) closed_reads: Mutex<std::collections::HashSet<String>>,
     pub(crate) closing_cursor: std::sync::atomic::AtomicUsize,
     pub(crate) standalone_cursor: std::sync::atomic::AtomicUsize,
     pub(crate) board_authors: Mutex<Option<crate::loose::BoardAuthors>>,
@@ -605,7 +607,7 @@ pub(crate) fn redact_board_json(value: Value, redact: &dyn Fn(String) -> String)
 const MAX_PR_PAGES: usize = 20;
 const PR_LIST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
-type ClosedPrs = ((u64, u64), Value);
+type ClosedPrs = ((u64, Option<u64>), Value);
 
 type Consumed = Vec<(String, Vec<String>)>;
 
@@ -675,6 +677,8 @@ impl Wf {
             issue_titles: Mutex::new(HashMap::new()),
             title_misses: Mutex::new(std::collections::HashSet::new()),
             loose_cursor: std::sync::atomic::AtomicUsize::new(0),
+            closed_queue: Mutex::new(Vec::new()),
+            closed_reads: Mutex::new(std::collections::HashSet::new()),
             closing_cursor: std::sync::atomic::AtomicUsize::new(0),
             standalone_cursor: std::sync::atomic::AtomicUsize::new(0),
             board_authors: Mutex::new(None),
@@ -839,7 +843,7 @@ impl Wf {
         match self.harness().read_thread(&ReadThread::latest(id)).await {
             Ok(r) => {
                 let th = to_json(&r.thread);
-                let enriching = closed_pr_counts(&th).is_some();
+                let enriching = pr_list_key(&th).is_some();
                 let (seq, at) = self.answer_read(id, Ok((&th, enriching)));
                 let th = self.with_closed_prs(id, th).await;
                 if enriching {
@@ -859,18 +863,34 @@ impl Wf {
     }
 
     async fn with_closed_prs(&self, id: &str, mut th: Value) -> Value {
-        let Some(counts) = closed_pr_counts(&th) else {
+        let Some(counts) = pr_list_key(&th) else {
             self.closed_prs.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             return th;
         };
         let cached = self.closed_prs.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned();
         let prs = match cached {
             Some((at, prs))
-                if at == counts && prs.as_array().is_some_and(|a| a.iter().all(|p| p["state"] == "merged")) =>
+                if at == counts
+                    && prs.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|p| p["state"] == "merged")) =>
             {
                 prs
             }
             _ => match tokio::time::timeout(PR_LIST_DEADLINE, self.list_prs(id)).await.ok().flatten() {
+                Some(prs) if prs.as_array().is_some_and(|a| (a.len() as u64) < counts.0) => {
+                    let mut merged = prs.as_array().cloned().unwrap_or_default();
+                    let mut at = 0;
+                    for p in th["pullRequests"].as_array().into_iter().flatten() {
+                        match merged.iter().position(|q| q["url"] == p["url"]) {
+                            Some(i) => at = i + 1,
+                            None => {
+                                merged.insert(at, p.clone());
+                                at += 1;
+                            }
+                        }
+                    }
+                    th["pullRequestsStale"] = json!(true);
+                    json!(merged)
+                }
                 Some(prs) => {
                     self.closed_prs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.into(), (counts, prs.clone()));
                     prs
@@ -2995,8 +3015,11 @@ impl Wf {
     }
 }
 
-fn closed_pr_counts(th: &Value) -> Option<(u64, u64)> {
-    th["pullRequestCount"].as_u64().zip(th["openPullRequestCount"].as_u64()).filter(|(all, open)| all > open)
+fn pr_list_key(th: &Value) -> Option<(u64, Option<u64>)> {
+    let all = th["pullRequestCount"].as_u64().filter(|&n| n > 0)?;
+    let open = th["openPullRequestCount"].as_u64();
+    let listed = th["pullRequests"].as_array().map(|a| a.len() as u64);
+    (open != Some(all) || listed != Some(all)).then_some((all, open))
 }
 
 pub(crate) struct TicketClose {

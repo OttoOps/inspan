@@ -4,7 +4,7 @@ use crate::common::*;
 use crate::merge_answer;
 use inspan::board::{BOARD, Tracker, card_text, parse_issue, parse_remote, reply_options};
 use inspan::config::Config;
-use inspan::fake::{Failure, LimitedHarness, Rule, project, pull_request, thread};
+use inspan::fake::{Failure, LimitedHarness, PrCounts, Rule, project, pull_request, thread};
 use inspan::harness::Features;
 use inspan::server;
 use serde_json::{Value, json};
@@ -2294,72 +2294,544 @@ async fn api_state_lists_requested_changes_only_for_a_pr_with_changes_requested(
     assert_eq!(shown["verdict"], "changes");
 }
 
+const COUNTS: [PrCounts; 3] = [PrCounts::Omitted, PrCounts::Null, PrCounts::Explicit];
+
+fn counted(counts: PrCounts) -> H {
+    let h = H::new();
+    h.fake.set_pr_counts(counts);
+    h
+}
+
 #[tokio::test]
 async fn a_finished_workers_merged_pr_shows_on_the_board() {
-    let h = H::new();
-    ticket_with_worker(&h).await;
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open")]);
-    h.tick(1).await;
-    assert_eq!(worker_pr(&h)["state"], "open");
-    assert_eq!(pr_lists(&h), 0);
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
-    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
-    let pr = worker_pr(&h);
-    assert_eq!(
-        (pr["number"].clone(), pr["state"].clone(), pr["url"].clone()),
-        (json!(81), json!("merged"), json!("https://github.com/acme/widgets/pull/81"))
-    );
-    let tree = h.app.wf.tree().unwrap();
-    assert_eq!(tree[0]["workers"][0]["done"], true);
-    h.tick(2).await;
-    h.app.wf.board_tick().await.unwrap();
-    assert_eq!(pr_lists(&h), 1);
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open")]);
+        h.tick(1).await;
+        assert_eq!(worker_pr(&h)["state"], "open", "{counts:?}");
+        assert_eq!(pr_lists(&h), 0, "{counts:?}");
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        let pr = worker_pr(&h);
+        assert_eq!(
+            (pr["number"].clone(), pr["state"].clone(), pr["url"].clone()),
+            (json!(81), json!("merged"), json!("https://github.com/acme/widgets/pull/81")),
+            "{counts:?}"
+        );
+        let tree = h.app.wf.tree().unwrap();
+        assert_eq!(tree[0]["workers"][0]["done"], true);
+        h.tick(2).await;
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(pr_lists(&h), 1, "{counts:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_finished_workers_closed_pr_shows_after_a_restart() {
-    let mut h = H::new();
-    ticket_with_worker(&h).await;
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 82, "closed")]);
-    h.wf(WORKER, "send", json!({"kind": "closed", "body": "abandoned"})).await;
-    assert_eq!(worker_pr(&h)["state"], "closed");
-    h.reopen();
-    assert_eq!(worker_pr(&h), Value::Null);
-    h.app.wf.board_tick().await.unwrap();
-    assert_eq!((worker_pr(&h)["number"].clone(), worker_pr(&h)["state"].clone()), (json!(82), json!("closed")));
+    for counts in COUNTS {
+        let mut h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 82, "closed")]);
+        h.wf(WORKER, "send", json!({"kind": "closed", "body": "abandoned"})).await;
+        assert_eq!(worker_pr(&h)["state"], "closed", "{counts:?}");
+        h.reopen();
+        assert_eq!(worker_pr(&h), Value::Null);
+        h.app.wf.board_tick().await.unwrap();
+        let pr = worker_pr(&h);
+        assert_eq!((pr["number"].clone(), pr["state"].clone()), (json!(82), json!("closed")), "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_finished_workers_merged_pr_shows_after_a_restart() {
+    for counts in COUNTS {
+        let mut h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open")]);
+        h.tick(1).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        let t = &h.app.wf.tree().unwrap()[0];
+        assert_eq!(t["workers"][0]["pr"]["state"], "merged", "{counts:?}: {t}");
+        assert_eq!(t["progress"], Value::Null, "{counts:?}");
+        assert_eq!(pr_lists(&h), 2, "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_open_pr_the_summary_lists_in_full_needs_no_list_read() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake
+            .set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "open")]);
+        h.tick(1).await;
+        h.app.wf.board_tick().await.unwrap();
+        let pr = worker_pr(&h);
+        assert_eq!((pr["number"].clone(), pr["state"].clone()), (json!(82), json!("open")), "{counts:?}");
+        assert_eq!(pr_lists(&h), 0, "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_summary_that_cannot_account_for_every_pr_is_listed_in_full() {
+    let gaps = [
+        json!({"openPullRequestCount": 1}),
+        json!({"openPullRequestCount": null, "pullRequests": [pull_request("acme/widgets", 81, "open")]}),
+        json!({"openPullRequestCount": 2, "pullRequests": [pull_request("acme/widgets", 81, "open")]}),
+    ];
+    for gap in gaps {
+        let h = H::new();
+        h.fake.set_pr_counts(PrCounts::Explicit);
+        ticket_with_worker(&h).await;
+        let mut th = thread(WORKER, "idle", T0);
+        th["pullRequestCount"] = json!(2);
+        for (k, v) in gap.as_object().unwrap() {
+            th[k] = v.clone();
+        }
+        h.fake.put(th);
+        h.fake.set_prs_before_list(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "merged")],
+        );
+        h.tick(1).await;
+        let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+        assert_eq!((w["pr"]["number"].clone(), w["pr"]["state"].clone()), (json!(81), json!("open")), "{gap}: {w}");
+        assert_eq!(w["otherPrs"][0]["number"], 82, "{gap}: {w}");
+        assert_eq!(pr_lists(&h), 1, "{gap}");
+    }
+}
+
+#[tokio::test]
+async fn a_worker_with_several_prs_keeps_its_open_one_first_and_shows_the_last_merge() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "merged")],
+        );
+        h.tick(1).await;
+        let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+        assert_eq!((w["pr"]["number"].clone(), w["pr"]["state"].clone()), (json!(81), json!("open")), "{counts:?}");
+        assert_eq!(w["otherPrs"][0]["number"], 82, "{counts:?}: {w}");
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "merged"), pull_request("acme/widgets", 82, "merged")],
+        );
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+        assert_eq!((w["pr"]["number"].clone(), w["pr"]["state"].clone()), (json!(82), json!("merged")), "{counts:?}");
+        assert_eq!(w["otherPrs"][0]["number"], 81, "{counts:?}: {w}");
+        assert_eq!(pr_lists(&h), 2, "{counts:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_reopened_pr_is_listed_again_when_it_closes() {
-    let h = H::new();
-    ticket_with_worker(&h).await;
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "closed")]);
-    h.tick(3).await;
-    assert_eq!(worker_pr(&h)["state"], "closed");
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "open")]);
-    h.tick(4).await;
-    assert_eq!(worker_pr(&h)["state"], "open");
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "merged")]);
-    h.tick(5).await;
-    assert_eq!(worker_pr(&h)["state"], "merged");
-    assert_eq!(pr_lists(&h), 2);
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "closed")]);
+        h.tick(3).await;
+        assert_eq!(worker_pr(&h)["state"], "closed", "{counts:?}");
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "open")]);
+        h.tick(4).await;
+        assert_eq!(worker_pr(&h)["state"], "open", "{counts:?}");
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 83, "merged")]);
+        h.tick(5).await;
+        assert_eq!(worker_pr(&h)["state"], "merged", "{counts:?}");
+        assert_eq!(pr_lists(&h), 2, "{counts:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_failed_pr_lookup_is_retried_on_the_next_board_tick() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 84, "merged")]);
+        h.fake.fail_tool("list_thread_pull_requests");
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        assert_eq!(worker_pr(&h), Value::Null);
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(worker_pr(&h), Value::Null);
+        h.fake.clear_faults_on("list_thread_pull_requests");
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(worker_pr(&h)["state"], "merged", "{counts:?}");
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(pr_lists(&h), 3, "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_pr_lookup_keeps_the_last_pr_the_board_showed() {
+    for counts in COUNTS {
+        let mut h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "open")]);
+        h.tick(1).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.fake.fail_tool("list_thread_pull_requests");
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        let pr = worker_pr(&h);
+        assert_eq!((pr["number"].clone(), pr["state"].clone()), (json!(81), json!("open")), "{counts:?}");
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(worker_pr(&h)["number"], 81, "{counts:?}");
+        assert_eq!(pr_lists(&h), 2, "{counts:?}: the board tick tries the lookup again");
+        h.reopen();
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(worker_pr(&h), Value::Null, "{counts:?}: nothing good is known after a restart");
+        h.fake.clear_faults_on("list_thread_pull_requests");
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(worker_pr(&h)["state"], "merged", "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_failed_pr_lookup_shows_the_prs_the_summary_still_lists() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.tick(1).await;
+        assert_eq!(worker_pr(&h)["number"], 81, "{counts:?}");
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "merged"), pull_request("fork/widgets", 82, "open")],
+        );
+        h.fake.fail_tool("list_thread_pull_requests");
+        h.tick(2).await;
+        let pr = worker_pr(&h);
+        assert_eq!(
+            (pr["repository"].clone(), pr["number"].clone(), pr["state"].clone()),
+            (json!("fork/widgets"), json!(82), json!("open")),
+            "{counts:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pr_list_shorter_than_the_summary_count_is_shown_and_read_again() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        let both = vec![pull_request("acme/widgets", 81, "merged"), pull_request("acme/widgets", 82, "merged")];
+        h.fake.set_prs(WORKER, both.clone());
+        h.fake.set_prs_before_list(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        assert_eq!(worker_pr(&h)["number"], 81, "{counts:?}");
+        h.fake.set_prs(WORKER, both);
+        h.app.wf.board_tick().await.unwrap();
+        let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+        assert_eq!(
+            (w["pr"]["number"].clone(), w["otherPrs"][0]["number"].clone()),
+            (json!(82), json!(81)),
+            "{counts:?}"
+        );
+        h.app.wf.board_tick().await.unwrap();
+        assert_eq!(pr_lists(&h), 2, "{counts:?}: the complete list is kept");
+    }
+}
+
+#[tokio::test]
+async fn a_short_pr_list_keeps_the_prs_the_summary_lists() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "merged"), pull_request("fork/widgets", 82, "open")],
+        );
+        h.fake.set_prs_before_list(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+        h.tick(1).await;
+        let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+        assert_eq!(
+            (w["pr"]["repository"].clone(), w["pr"]["number"].clone(), w["otherPrs"][0]["number"].clone()),
+            (json!("fork/widgets"), json!(82), json!(81)),
+            "{counts:?}: {w}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hung_read_of_a_closed_worker_does_not_hold_the_board_pass() {
     let h = H::new();
     ticket_with_worker(&h).await;
-    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 84, "merged")]);
-    h.fake.fail_tool("list_thread_pull_requests");
+    h.fake.put(thread(SECOND, "idle", T0));
+    h.wf(SECOND, "join", json!({"parent": TICKET, "label": "#41 PR 2/2", "role": "worker"})).await;
+    for w in [WORKER, SECOND] {
+        h.wf(w, "send", json!({"kind": "handoff", "body": "done"})).await;
+    }
+    for (w, n) in [(WORKER, 81), (SECOND, 82)] {
+        h.fake.set_prs(w, vec![pull_request("acme/widgets", n, "merged")]);
+    }
+    let gate = inspan::fake::Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(WORKER).gate(&gate));
+    for _ in 0..2 {
+        tokio::time::timeout(Duration::from_secs(120), h.app.wf.board_tick())
+            .await
+            .expect("the board pass ends while a read hangs")
+            .unwrap();
+    }
+    let tree = h.app.wf.tree().unwrap();
+    let second = tree[0]["workers"].as_array().unwrap().iter().find(|w| w["thread"] == SECOND).unwrap().clone();
+    assert_eq!(second["pr"]["state"], "merged", "{second}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_workers_read_that_outlasts_the_board_pass_still_lands() {
+    let h = H::new();
+    ticket_with_worker(&h).await;
+    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+    let gate = inspan::fake::Gate::new();
+    h.fake.fault(Rule::on("t3_thread_read").target(WORKER).gate(&gate));
+    for _ in 0..2 {
+        h.app.wf.board_tick().await.unwrap();
+    }
+    assert_eq!(gate.count(), 1, "a read still running is not started again");
+    gate.release();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+    assert_eq!(w["pr"]["state"], "merged", "{w}");
+}
+
+#[tokio::test]
+async fn a_short_pr_list_keeps_the_summarys_stack_order() {
+    let h = H::new();
+    ticket_with_worker(&h).await;
+    h.fake.set_prs(
+        WORKER,
+        vec![
+            pull_request("acme/widgets", 80, "merged"),
+            pull_request("acme/widgets", 81, "open"),
+            pull_request("acme/widgets", 82, "open"),
+        ],
+    );
+    h.fake.set_prs_before_list(WORKER, vec![pull_request("acme/widgets", 82, "open")]);
+    h.tick(1).await;
+    let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+    assert_eq!((w["pr"]["number"].clone(), w["otherPrs"][0]["number"].clone()), (json!(82), json!(81)), "{w}");
+}
+
+#[tokio::test]
+async fn a_short_pr_list_keeps_its_own_order() {
+    let h = H::new();
+    ticket_with_worker(&h).await;
+    h.fake.set_prs(
+        WORKER,
+        vec![
+            pull_request("acme/widgets", 80, "merged"),
+            pull_request("acme/widgets", 81, "open"),
+            pull_request("acme/widgets", 82, "merged"),
+        ],
+    );
+    h.fake.set_prs_before_list(
+        WORKER,
+        vec![pull_request("acme/widgets", 81, "closed"), pull_request("acme/widgets", 82, "merged")],
+    );
+    h.tick(1).await;
+    let w = &h.app.wf.tree().unwrap()[0]["workers"][0];
+    assert_eq!((w["pr"]["number"].clone(), w["pr"]["state"].clone()), (json!(82), json!("merged")), "{w}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_closed_worker_reads_take_turns_across_board_passes() {
+    let h = H::new();
+    h.fake.set_pr_counts(PrCounts::Explicit);
+    ticket_with_worker(&h).await;
+    h.fake.put(thread(SECOND, "idle", T0));
+    h.wf(SECOND, "join", json!({"parent": TICKET, "label": "#41 PR 2/2", "role": "worker"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "closed")]);
+    for w in [WORKER, SECOND] {
+        h.wf(w, "send", json!({"kind": "handoff", "body": "done"})).await;
+    }
+    h.fake.set_prs(SECOND, vec![pull_request("acme/widgets", 82, "merged")]);
+    h.fake.set_delay(Duration::from_secs(6));
+    for _ in 0..2 {
+        h.app.wf.board_tick().await.unwrap();
+    }
+    let tree = h.app.wf.tree().unwrap();
+    let second = tree[0]["workers"].as_array().unwrap().iter().find(|w| w["thread"] == SECOND).unwrap().clone();
+    assert_eq!(second["pr"]["state"], "merged", "{second}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_worker_cut_short_is_read_first_as_more_come_due() {
+    let h = H::new();
+    h.fake.set_pr_counts(PrCounts::Explicit);
+    ticket_with_worker(&h).await;
+    h.fake.put(thread(SECOND, "idle", T0));
+    h.wf(SECOND, "join", json!({"parent": TICKET, "label": "#41 PR 2/9", "role": "worker"})).await;
+    h.app.wf.board_tick().await.unwrap();
+    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "done"})).await;
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+    let closed = |w: &'static str, n: u64| {
+        let h = &h;
+        async move {
+            h.fake.put(thread(w, "idle", T0));
+            if w != SECOND {
+                h.wf(w, "join", json!({"parent": TICKET, "label": format!("#41 PR {n}/9"), "role": "worker"})).await;
+            }
+            h.fake.set_prs(w, vec![pull_request("acme/widgets", 80 + n, "closed")]);
+            h.wf(w, "send", json!({"kind": "handoff", "body": "abandoned"})).await;
+        }
+    };
+    closed(SECOND, 2).await;
+    h.fake.set_delay(Duration::from_secs(6));
+    for (w, n) in [(None, 0), (Some("mcp:worker-3"), 3), (Some("mcp:worker-4"), 4)] {
+        if let Some(w) = w {
+            h.fake.set_delay(Duration::ZERO);
+            closed(w, n).await;
+            h.fake.set_delay(Duration::from_secs(6));
+        }
+        h.app.wf.board_tick().await.unwrap();
+    }
+    let tree = h.app.wf.tree().unwrap();
+    let first = tree[0]["workers"].as_array().unwrap().iter().find(|w| w["thread"] == WORKER).unwrap().clone();
+    assert_eq!(first["pr"]["state"], "merged", "{first}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_closed_workers_on_one_ticket_do_not_hold_back_another_tickets_worker() {
+    const OTHER: &str = "mcp:ticket-2";
+    const LATE: &str = "mcp:worker-b";
+    let h = H::new();
+    h.fake.set_pr_counts(PrCounts::Explicit);
+    ticket_with_worker(&h).await;
+    join_board(&h, OTHER, "widgets#42").await;
+    let closed = |parent: &'static str, w: &'static str, n: u64| {
+        let h = &h;
+        async move {
+            h.fake.put(thread(w, "idle", T0));
+            if w != WORKER {
+                h.wf(w, "join", json!({"parent": parent, "label": format!("#4x PR {n}/9"), "role": "worker"})).await;
+            }
+            if parent == TICKET {
+                h.fake.set_prs(w, vec![pull_request("acme/widgets", 80 + n, "closed")]);
+            }
+            h.wf(w, "send", json!({"kind": "handoff", "body": "abandoned"})).await;
+        }
+    };
+    closed(TICKET, WORKER, 1).await;
+    closed(TICKET, SECOND, 2).await;
+    closed(OTHER, LATE, 9).await;
+    h.fake.set_prs(LATE, vec![pull_request("acme/widgets", 99, "merged")]);
+    h.fake.set_delay(Duration::from_secs(6));
+    for (w, n) in [(None, 0), (Some("mcp:worker-3"), 3), (Some("mcp:worker-4"), 4)] {
+        if let Some(w) = w {
+            h.fake.set_delay(Duration::ZERO);
+            closed(TICKET, w, n).await;
+            h.fake.set_delay(Duration::from_secs(6));
+        }
+        h.app.wf.board_tick().await.unwrap();
+    }
+    let tree = h.app.wf.tree().unwrap();
+    let late = tree
+        .iter()
+        .flat_map(|t| t["workers"].as_array().unwrap().iter())
+        .find(|w| w["thread"] == LATE)
+        .unwrap()
+        .clone();
+    assert_eq!(late["pr"]["state"], "merged", "{late}");
+}
+
+#[tokio::test]
+async fn a_finished_workers_closed_pr_that_reopens_behind_a_merged_one_shows_open() {
+    for counts in COUNTS {
+        let h = counted(counts);
+        ticket_with_worker(&h).await;
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "closed"), pull_request("acme/widgets", 82, "merged")],
+        );
+        h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+        assert_eq!(worker_pr(&h)["number"], 82, "{counts:?}");
+        h.fake.set_prs(
+            WORKER,
+            vec![pull_request("acme/widgets", 81, "open"), pull_request("acme/widgets", 82, "merged")],
+        );
+        h.app.wf.board_tick().await.unwrap();
+        let pr = worker_pr(&h);
+        assert_eq!((pr["number"].clone(), pr["state"].clone()), (json!(81), json!("open")), "{counts:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_closed_worker_with_no_pr_on_the_board_is_read_again() {
+    let h = H::new();
+    ticket_with_worker(&h).await;
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
+    h.fake.set_prs_before_list(WORKER, Vec::new());
     h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
     assert_eq!(worker_pr(&h), Value::Null);
-    h.app.wf.board_tick().await.unwrap();
-    assert_eq!(worker_pr(&h), Value::Null);
-    h.fake.clear_faults_on("list_thread_pull_requests");
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
     h.app.wf.board_tick().await.unwrap();
     assert_eq!(worker_pr(&h)["state"], "merged");
+
+    let h = H::new();
+    ticket_with_worker(&h).await;
+    h.wf(WORKER, "send", json!({"kind": "handoff", "body": "merged at abc123"})).await;
+    assert_eq!(worker_pr(&h), Value::Null);
+    h.fake.set_prs(WORKER, vec![pull_request("acme/widgets", 81, "merged")]);
     h.app.wf.board_tick().await.unwrap();
-    assert_eq!(pr_lists(&h), 3);
+    assert_eq!(worker_pr(&h)["state"], "merged", "T3 reported the PR only after the handoff");
+}
+
+#[tokio::test]
+async fn a_ticket_counts_four_merged_workers_and_shows_the_open_one_while_its_parent_stays_idle() {
+    for counts in COUNTS {
+        let mut h = counted(counts);
+        h.wf(
+            TICKET,
+            "join",
+            json!({"parent": BOARD, "label": "widgets#60", "role": "ticket", "issue": "acme/widgets#60"}),
+        )
+        .await;
+        let workers: Vec<String> = (1..=5).map(|n| format!("mcp:worker-{n}")).collect();
+        for (n, w) in (1u64..).zip(&workers) {
+            h.fake.put(thread(w, "idle", T0));
+            h.wf(
+                w,
+                "join",
+                json!({"parent": TICKET, "label": format!("#60 PR {n}/5"), "role": "worker",
+                       "issue": "acme/widgets#60", "part": format!("{n}/5")}),
+            )
+            .await;
+            h.fake.set_prs(w, vec![pull_request("acme/widgets", 100 + n, "open")]);
+            h.tick(n as i64).await;
+            if n < 5 {
+                h.fake.set_prs(w, vec![pull_request("acme/widgets", 100 + n, "merged")]);
+                h.wf(w, "send", json!({"kind": "handoff", "body": format!("merged #{}", 100 + n)})).await;
+            }
+        }
+        h.reopen();
+        assert!(h.app.store.outbox_all().unwrap().is_empty(), "{counts:?}: every handoff was delivered");
+        let parent = |h: &H| {
+            let th = h.fake.thread(TICKET).unwrap();
+            (sent_to(h, TICKET).len(), th["status"].clone(), th["latestRunId"].clone())
+        };
+        let before = parent(&h);
+        h.tick(10).await;
+        h.app.wf.board_tick().await.unwrap();
+
+        let t = h.app.wf.tree().unwrap().into_iter().find(|t| t["label"] == "widgets#60").unwrap();
+        assert_eq!(t["progress"], json!({"step": 5, "of": 5, "merged": 4}), "{counts:?}: {t}");
+        let shown: Vec<(Value, Value)> = t["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| (w["pr"]["number"].clone(), w["pr"]["state"].clone()))
+            .collect();
+        let want: Vec<(Value, Value)> =
+            (101..=105).map(|n| (json!(n), json!(if n < 105 { "merged" } else { "open" }))).collect();
+        assert_eq!(shown, want, "{counts:?}");
+        assert_eq!(parent(&h), before, "{counts:?}: the parent gets no message and takes no turn");
+    }
 }
 
 #[tokio::test]
@@ -6364,22 +6836,24 @@ async fn two_step_ticket(h: &H) {
 
 #[tokio::test]
 async fn workers_carry_their_step_pr_verdict_and_the_ticket_its_progress() {
-    let h = H::new();
-    two_step_ticket(&h).await;
-    h.github.set_pr("acme/widgets", 7, inspan::fake::github_pr(PR_HEAD, "CLEAN", false));
-    h.github.update_pr("acme/widgets", 7, json!({"reviewDecision": "APPROVED"}));
-    h.github.set_checks("acme/widgets", 7, json!([inspan::fake::check_run("build", "SUCCESS")]));
-    h.clock.set(&at(1));
-    h.app.wf.reconcile().await.unwrap();
+    for counts in COUNTS {
+        let h = counted(counts);
+        two_step_ticket(&h).await;
+        h.github.set_pr("acme/widgets", 7, inspan::fake::github_pr(PR_HEAD, "CLEAN", false));
+        h.github.update_pr("acme/widgets", 7, json!({"reviewDecision": "APPROVED"}));
+        h.github.set_checks("acme/widgets", 7, json!([inspan::fake::check_run("build", "SUCCESS")]));
+        h.clock.set(&at(1));
+        h.app.wf.reconcile().await.unwrap();
 
-    let t = &h.app.wf.tree().unwrap()[0];
-    assert_eq!(t["progress"], json!({"step": 2, "of": 3, "merged": 1}), "{t}");
-    let w: Vec<&Value> = t["workers"].as_array().unwrap().iter().collect();
-    assert_eq!((&w[0]["step"], &w[1]["step"]), (&json!({"n": 1, "of": 3}), &json!({"n": 2, "of": 3})));
-    assert_eq!((&w[0]["pr"]["verdict"], &w[0]["pr"]["ready"]), (&json!("merged"), &json!(false)), "{}", w[0]);
-    assert_eq!((&w[1]["pr"]["verdict"], &w[1]["pr"]["ready"]), (&json!("ready"), &json!(true)), "{}", w[1]);
-    assert_eq!(w[1]["humanTitle"], "feat: wire the grader");
-    assert_eq!(h.app.wf.snapshot().unwrap()["tree"][0]["progress"], t["progress"]);
+        let t = &h.app.wf.tree().unwrap()[0];
+        assert_eq!(t["progress"], json!({"step": 2, "of": 3, "merged": 1}), "{counts:?}: {t}");
+        let w: Vec<&Value> = t["workers"].as_array().unwrap().iter().collect();
+        assert_eq!((&w[0]["step"], &w[1]["step"]), (&json!({"n": 1, "of": 3}), &json!({"n": 2, "of": 3})));
+        assert_eq!((&w[0]["pr"]["verdict"], &w[0]["pr"]["ready"]), (&json!("merged"), &json!(false)), "{}", w[0]);
+        assert_eq!((&w[1]["pr"]["verdict"], &w[1]["pr"]["ready"]), (&json!("ready"), &json!(true)), "{}", w[1]);
+        assert_eq!(w[1]["humanTitle"], "feat: wire the grader");
+        assert_eq!(h.app.wf.snapshot().unwrap()["tree"][0]["progress"], t["progress"]);
+    }
 }
 
 #[tokio::test]
