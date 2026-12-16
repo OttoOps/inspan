@@ -663,6 +663,79 @@ describe("Needs you pane", () => {
     expect(screen.getByRole("button", { name: "Open full message" })).toBeInTheDocument();
   });
 
+  describe("open-thread icon", () => {
+    const THREAD = "https://app.t3.codes/threads/p/t";
+    const desktop = { ...boardState().service, openLinks: "desktop" as const };
+    const tipOf = (el: HTMLElement) => el.closest(".icon-btn-wrap")!.querySelector(".icon-btn-tip");
+
+    it("sits beside Full message and opens the card's thread with no menu", async () => {
+      const { api, user } = await mount(boardState({ service: desktop, cards: [card({ link: THREAD })] }));
+      const c = screen.getByRole("article");
+      const open = within(c).getByRole("link", { name: "Open thread widgets#12 for c1" });
+      expect(open).toHaveAttribute("href", THREAD);
+      expect(open).toHaveClass("icon-btn", "nc-btn", "nc-quiet", "nc-thr");
+      expect(open.closest(".nc-quick")).toBe(within(c).getByRole("button", { name: "Open full message" }).closest(".nc-quick"));
+      expect(open.querySelector(".icon-btn-text")).toHaveTextContent(/^Open the thread$/);
+      expect(tipOf(open)).toHaveTextContent(/^Open the thread$/);
+      await user.click(open);
+      expect(api.openLink).toHaveBeenCalledWith(THREAD);
+      expect(screen.queryByRole("menu")).toBeNull();
+      await tick(10_000);
+      expect(api.answerCard).not.toHaveBeenCalled();
+    });
+
+    it("names the worker in its label and tooltip when the card has one", async () => {
+      await mount(boardState({ cards: [card({ link: THREAD, worker: { thread: "w-2", label: "widgets#12 PR 2/4", link: null, gate: "merge" } })] }));
+      const open = screen.getByRole("link", { name: "Open thread widgets#12 PR 2/4 for c1" });
+      expect(open.querySelector(".icon-btn-text")).toHaveTextContent(/^Open widgets#12 PR 2\/4$/);
+      expect(tipOf(open)).toHaveTextContent(/^Open widgets#12 PR 2\/4$/);
+    });
+
+    it("leaves a modified click to the browser", async () => {
+      const { api } = await mount(boardState({ service: desktop, cards: [card({ link: THREAD })] }));
+      const open = screen.getByRole("link", { name: "Open thread widgets#12 for c1" });
+      for (const mod of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) expect(fireEvent.click(open, mod)).toBe(true);
+      expect(api.openLink).not.toHaveBeenCalled();
+    });
+
+    it("keeps the More menu's thread item", async () => {
+      const { user } = await mount(boardState({ cards: [card({ link: THREAD })] }));
+      await user.click(screen.getByRole("button", { name: "More for c1 widgets#12" }));
+      expect(screen.getByRole("menuitem", { name: "Open thread widgets#12 for c1" })).toHaveAttribute("href", THREAD);
+    });
+
+    it("shows nothing on a card with no thread link or an unsafe one", async () => {
+      await mount(boardState({ cards: [card({ id: "c1" }), card({ id: "c2", label: "widgets#13", link: "javascript:alert(1)" })] }));
+      for (const c of screen.getAllByRole("article")) {
+        expect(within(c).getByRole("button", { name: "Open full message" })).toBeInTheDocument();
+        expect(within(c).queryByRole("link", { name: /^Open thread/ })).toBeNull();
+        expect(c.querySelector(".nc-thr")).toBeNull();
+      }
+    });
+
+    it("goes inert on a card kept after it closed", async () => {
+      const v = fakeDictation("hold for now");
+      const { api, user, emit } = await mount(boardState({ service: desktop, cards: [card({ link: THREAD })] }), { dictation: v.d });
+      await pick(user, "c1 widgets#12", "Reply in your own words to c1 widgets#12");
+      await user.click(screen.getByRole("button", { name: "Dictate a reply to c1 widgets#12" }));
+      await tick(0);
+      v.speak();
+      await emit(boardState({ service: desktop, cards: [] }));
+      const tile = screen.getByRole("article");
+      expect(tile).toHaveAttribute("data-stale");
+      expect(within(tile).queryByRole("link", { name: /^Open thread/ })).toBeNull();
+      expect(within(tile).queryByRole("button", { name: /^Open thread/ })).toBeNull();
+      const held = tile.querySelector<HTMLElement>(".nc-thr")!;
+      expect(held.tagName).toBe("BUTTON");
+      expect(held).toBeDisabled();
+      expect(held).toHaveAttribute("aria-hidden", "true");
+      expect(held).toHaveClass("nc-void");
+      expect(held).not.toHaveAttribute("href");
+      fireEvent.click(held);
+      expect(api.openLink).not.toHaveBeenCalled();
+    });
+  });
+
   it("shows Full message under the ask on a long card", async () => {
     const tree = [{ thread: "thread-1", label: "widgets#12", title: "widgets#12: Publish" }];
     const { user } = await mount(boardState({ tree, cards: [card({ text: "Checks ran twice on the old head.\n**ACTION NEEDED:** reply \"merge\" to merge #81 (the docs fix), here: https://github.com/acme/widgets/pull/81" })] }));
@@ -3222,6 +3295,24 @@ describe("Needs you pane", () => {
       expect(api.answerCard).not.toHaveBeenCalled();
       expect(screen.queryByText(/Sending|Sent/)).toBeNull();
       expect(screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" })).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("shows a clipped Open thread answer's full text on keyboard focus", async () => {
+      const cut = (el: HTMLElement) => el.classList.contains("nc-opt-text") && el.textContent === "Open thread";
+      vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return cut(this) ? 80 : 0;
+      });
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) {
+        return cut(this) ? 58 : 0;
+      });
+      const { user } = await mount(boardState({ cards: [escalate()] }));
+      const open = screen.getByRole("link", { name: "Open thread, c1 widgets#12" });
+      act(() => screen.getByRole("button", { name: "Nudge again, reply to c1 widgets#12" }).focus());
+      await user.tab({ shift: true });
+      expect(open).toHaveFocus();
+      expect(screen.getByRole("tooltip")).toHaveTextContent("Open thread");
+      await user.tab();
+      expect(screen.queryByRole("tooltip")).toBeNull();
     });
 
     it("sends the other options as answers", async () => {

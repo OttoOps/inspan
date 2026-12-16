@@ -283,10 +283,16 @@ records these layouts at each reference size.
   them all. A card too narrow to fit **Preview run**, the age and More beside a
   short answer moves **Preview run** into the More menu. Under the ask, every card shows a
   **Full message** button with a document icon, labelled like its neighbors
-  once text labels are on, that opens [the full message](#the-full-message). A card with
-  a ticket adds a speech bubble, **Reply in your own words**, and two bubbles, **Discuss this
-  card**. The card's More menu and its [menu](#context-menus) have the same
-  two items. The More menu also [snoozes the card](#snoozing-a-card). A flow card and a pool's `move`/`wait` card, which `/api/state`
+  once text labels are on, that opens [the full message](#the-full-message). A card
+  whose thread T3 can link adds an arrow out of a box beside it, **Open the thread**, or
+  **Open widgets#12 PR 2/4** when the card names its worker, which opens that thread in
+  one click, where the More menu's item would
+  ([thread links](#using-the-board-from-a-phone-or-laptop)), and in a new tab with a
+  modifier key held. A card with no thread link
+  has no such button, and a card kept on screen after it closed or changed shows none that
+  works. A card with a ticket adds a speech bubble, **Reply in your own words**, and two
+  bubbles, **Discuss this card**. The card's More menu and its [menu](#context-menus) have
+  the same two items. The More menu also [snoozes the card](#snoozing-a-card). A flow card and a pool's `move`/`wait` card, which `/api/state`
   marks `moveOffer`, have no Discuss.
   The card holding the flow's top bottleneck adds a red **Top bottleneck**
   badge at the right end of that icon row, so it keeps the same height as
@@ -1012,7 +1018,7 @@ the top bar's Menu puts each such control's name beside its icon, and this
 browser remembers the choice. Ask, Launch and Menu in the top bar usually
 show only an icon. The tooltips of Ask and Launch also show their
 shortcut key. Text labels also apply to a ticket row's Pause, Resume, Close,
-Retry and Drop, a card's Reply, Discuss and `⋯` More buttons, the dismiss
+Retry and Drop, a card's Reply, Discuss, open-thread and `⋯` More buttons, the dismiss
 button on a notice and the inspector's Full message button. The card's More menu keeps its words
 and puts an icon beside each item. Status pills keep their words, so a state
 never rests on a glyph or a color alone.

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FormEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode, type Ref } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { setPaneNews } from "./paneNews";
 import { cardInstance, cardKey, decisionOf as decisionSeq } from "../api/board";
@@ -7,7 +7,7 @@ import type { CardAsk } from "../api/generated/CardAsk";
 import type { PlacedCard } from "../api/generated/PlacedCard";
 import { DEFAULT_UNDO_SECS } from "../api/undo";
 import { Icon, type IconName } from "../layout/icons";
-import { IconButton } from "../layout/IconButton";
+import { IconButton, IconTip } from "../layout/IconButton";
 import { useBoardFilter } from "../filter/FilterProvider";
 import { useOpenRun } from "../graph/RunDialog";
 import type { PaneSummary } from "../layout/registry";
@@ -95,6 +95,9 @@ export function ThreadLink({
   onPicked,
   title,
   detail,
+  ref,
+  onFocus,
+  onBlur,
 }: {
   href: string;
   label: string;
@@ -106,15 +109,26 @@ export function ThreadLink({
   onPicked?: () => void;
   title?: string;
   detail?: AnswerHandlers;
+  ref?: Ref<HTMLAnchorElement>;
+  onFocus?: (e: FocusEvent<HTMLAnchorElement>) => void;
+  onBlur?: (e: FocusEvent<HTMLAnchorElement>) => void;
 }) {
   const store = useBoardStore();
+  const focus = (e: FocusEvent<HTMLAnchorElement>) => {
+    detail?.onFocus(e);
+    onFocus?.(e);
+  };
+  const blur = (e: FocusEvent<HTMLAnchorElement>) => {
+    detail?.onBlur();
+    onBlur?.(e);
+  };
   const click = (e: MouseEvent<HTMLAnchorElement>) => {
     onPicked?.();
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     if (store.openThread(href)) e.preventDefault();
   };
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} {...detail} onClick={click}>
+    <a ref={ref} href={href} target="_blank" rel="noopener noreferrer" aria-label={label} title={title} role={role} tabIndex={tabIndex} className={className} data-opt={opt} {...detail} onFocus={focus} onBlur={blur} onClick={click}>
       {children}
     </a>
   );
@@ -1034,7 +1048,10 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     root.current?.querySelector<HTMLElement>(".nc-act button")?.focus();
   };
 
-  const link = stale ? null : safeUrl(card.link);
+  const threadHref = safeUrl(card.link);
+  const link = stale ? null : threadHref;
+  const threadText = card.worker ? `Open ${card.worker.label}` : "Open the thread";
+  const threadName = `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`;
   const review = ask.link && safeUrl(ask.link.href) ? ask.link : null;
   const sent = send?.phase === "sent";
   const what = !send
@@ -1055,7 +1072,7 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
     ...(runOver && card.run ? [{ key: "run", label: "Preview run…", icon: "runs" as const, aria: `Preview the run over ${card.label || "the epic"}'s sub-issues`, disabled: blocked, onSelect: (from: HTMLElement) => card.run && openRun({ kind: "epic", epic: card.run.epic }, from) }] : []),
     { key: "full", label: "Full message", icon: "message", aria: `Full message for ${name}`, disabled: stale, onSelect: (from) => openFull(card, from) },
     ...(review ? [{ key: "review", label: review.text, icon: "prs" as const, aria: `${review.text} for ${name}`, href: review.href }] : []),
-    ...(link ? [{ key: "thread", label: card.worker ? `Open ${card.worker.label}` : "Open the thread", icon: "open" as const, aria: `Open thread ${card.worker?.label ?? card.label ?? ""} for ${card.id}`, href: link }] : []),
+    ...(link ? [{ key: "thread", label: threadText, icon: "open" as const, aria: threadName, href: link }] : []),
     ...(replyable(card) ? [{ key: "reply", label: "Reply in your own words", icon: "reply" as const, aria: `Reply in your own words to ${name}`, onSelect: openReply }] : []),
     ...(canDiscuss ? [{ key: "discuss", label: "Discuss this card", icon: "discuss" as const, aria: `Discuss ${name}`, disabled: stale, onSelect: openDiscuss }] : []),
     ...snoozePresets(now).map((p): MenuItem => ({ key: p.key, label: p.label, icon: "snooze", aria: `${p.label}, ${name}`, disabled: blocked || snoozeSending, onSelect: () => void snooze(p.until(Date.now())) })),
@@ -1343,6 +1360,11 @@ function NeedsTile({ card, ask, send, title, bottleneck, offline, undoSecs, now,
         {group ? <CauseLine group={group} /> : null}
         <span className="nc-quick">
           <IconButton icon="message" label="Full message" name="Open full message" className={`nc-btn nc-quiet nc-full${stale ? " nc-void" : ""}`} disabled={stale} aria-hidden={stale || undefined} aria-haspopup="dialog" onClick={(e) => openFull(card, e.currentTarget)} />
+          {link ? (
+            <IconTip<HTMLAnchorElement> icon="open" label={threadText} name={threadName} tip={threadText} className="nc-btn nc-quiet nc-thr" render={({ "aria-label": aria, ...t }) => <ThreadLink {...t} href={link} label={aria} />} />
+          ) : threadHref ? (
+            <IconButton icon="open" label={threadText} name={threadName} className="nc-btn nc-quiet nc-thr nc-void" disabled aria-hidden />
+          ) : null}
           {replyable(card) ? (
             <IconButton
               icon="reply"

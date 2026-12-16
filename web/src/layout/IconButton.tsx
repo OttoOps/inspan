@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FocusEvent, type PointerEvent, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FocusEvent, type FocusEventHandler, type PointerEvent, type ReactNode, type Ref } from "react";
 import { Icon, type IconName } from "./icons";
 import "./iconButton.css";
 
@@ -10,6 +10,31 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   small?: boolean;
   labelled?: boolean;
   ref?: Ref<HTMLButtonElement>;
+}
+
+export interface IconTarget<E extends HTMLElement> {
+  ref: (el: E | null) => void;
+  className: string;
+  "aria-label": string;
+  onFocus: (e: FocusEvent<E>) => void;
+  onBlur: (e: FocusEvent<E>) => void;
+  children: ReactNode;
+}
+
+export interface IconTipProps<E extends HTMLElement> {
+  icon: IconName;
+  label: string;
+  name: string;
+  tip: string;
+  keys?: string;
+  small?: boolean;
+  labelled?: boolean;
+  expanded?: boolean;
+  className?: string;
+  onFocus?: FocusEventHandler<E>;
+  onBlur?: FocusEventHandler<E>;
+  ref?: Ref<E>;
+  render: (target: IconTarget<E>) => ReactNode;
 }
 
 type Place = "above" | "below" | null;
@@ -79,11 +104,11 @@ function placeTip(el: HTMLElement): Place {
   return above > below ? "above" : "below";
 }
 
-export function IconButton({ icon, label, name, keys, small = false, labelled = false, className, onFocus, onBlur, ref, ...rest }: IconButtonProps) {
-  const button = useRef<HTMLButtonElement | null>(null);
+export function IconTip<E extends HTMLElement>({ icon, label, name, tip, keys, small = false, labelled = false, expanded = false, className, onFocus, onBlur, ref, render }: IconTipProps<E>) {
+  const button = useRef<E | null>(null);
   const wrap = useRef<HTMLSpanElement>(null);
   const setButton = useCallback(
-    (el: HTMLButtonElement | null) => {
+    (el: E | null) => {
       button.current = el;
       if (typeof ref === "function") ref(el);
       else if (ref) ref.current = el;
@@ -96,7 +121,6 @@ export function IconButton({ icon, label, name, keys, small = false, labelled = 
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [place, setPlace] = useState<Place>(null);
-  const expanded = rest["aria-expanded"] === true || rest["aria-expanded"] === "true";
   const open = ((inside && settled) || focused) && !dismissed && !expanded && !labelled;
 
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
@@ -136,14 +160,13 @@ export function IconButton({ icon, label, name, keys, small = false, labelled = 
     };
   }, [open]);
 
-  const tipText = name ?? label;
   useLayoutEffect(() => {
     const el = button.current;
     if (!wrap.current || !el || !place) return;
     alignTip(wrap.current);
     const next = placeTip(el);
     if (next !== place) setPlace(next);
-  }, [place, tipText, keys]);
+  }, [place, tip, keys]);
 
   const enter = (e: PointerEvent<HTMLSpanElement>) => {
     if (e.pointerType === "touch") return;
@@ -159,30 +182,52 @@ export function IconButton({ icon, label, name, keys, small = false, labelled = 
 
   return (
     <span ref={wrap} className="icon-btn-wrap" data-tip={place ?? undefined} onPointerEnter={enter} onPointerLeave={leave}>
-      <button
-        {...rest}
-        ref={setButton}
-        type="button"
-        className={["icon-btn", labelled ? "icon-btn-labelled" : "", className ?? ""].filter(Boolean).join(" ")}
-        aria-label={name ?? label}
-        onFocus={(e: FocusEvent<HTMLButtonElement>) => {
+      {render({
+        ref: setButton,
+        className: ["icon-btn", labelled ? "icon-btn-labelled" : "", className ?? ""].filter(Boolean).join(" "),
+        "aria-label": name,
+        onFocus: (e: FocusEvent<E>) => {
           setFocused(focusVisible(e.currentTarget));
           onFocus?.(e);
-        }}
-        onBlur={(e: FocusEvent<HTMLButtonElement>) => {
+        },
+        onBlur: (e: FocusEvent<E>) => {
           setFocused(false);
           onBlur?.(e);
-        }}
-      >
-        <Icon name={icon} small={small} />
-        <span className="icon-btn-text" aria-hidden="true">
-          {label}
-        </span>
-      </button>
+        },
+        children: (
+          <>
+            <Icon name={icon} small={small} />
+            <span className="icon-btn-text" aria-hidden="true">
+              {label}
+            </span>
+          </>
+        ),
+      })}
       <span className="icon-btn-tip" aria-hidden="true" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
-        {name ?? label}
+        {tip}
         {keys ? <kbd className="icon-btn-keys">{keys}</kbd> : null}
       </span>
     </span>
+  );
+}
+
+export function IconButton({ icon, label, name, keys, small, labelled, className, onFocus, onBlur, ref, ...rest }: IconButtonProps) {
+  const expanded = rest["aria-expanded"] === true || rest["aria-expanded"] === "true";
+  return (
+    <IconTip<HTMLButtonElement>
+      icon={icon}
+      label={label}
+      name={name ?? label}
+      tip={name ?? label}
+      keys={keys}
+      small={small}
+      labelled={labelled}
+      expanded={expanded}
+      className={className}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      ref={ref}
+      render={(target) => <button {...rest} {...target} type="button" />}
+    />
   );
 }
