@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.95.0](https://github.com/OttoOps/inspan/compare/v0.94.2...v0.95.0) - 2026-12-16
+
+### Added
+
+- read Jira tickets through configured access
+- *(web)* add open-thread quick button to cards
+
+### Fixed
+
+- fail closed on Jira login and cache gaps
+
+### Other
+
+- scope Jira cache drops to the read's site
+
 ## [0.94.2](https://github.com/OttoOps/inspan/compare/v0.94.1...v0.94.2) - 2026-12-16
 
 ### Fixed
