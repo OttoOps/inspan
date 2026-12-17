@@ -1260,7 +1260,7 @@ while it launched; launch it again".
 | `jira` | `{}` | Maps a Jira project key such as `PROJ`, matched ignoring case, to a T3 project id or title, or to an object with `project`, `site` or both. `site` is the Jira site that holds the key's tickets, so a bare key can be read, and limits the `project` to bare keys and browse URLs on that site. A bare key with a `site` launches as that site's browse URL, so it and the URL are one ticket. A key with only a `site` launches through an explicit project. |
 | `hosts` | `{}` | Maps a tracker hostname without scheme, port or path, matched ignoring case, to a T3 project id or title. |
 | `sites` | `{}` | Names each Jira site the service reads, as `[http://]<host>[:port][/context path]`. With no scheme the site is HTTPS, on 443 unless it names a port. Start it with `http://` for a Jira served over plain HTTP, on 80 unless it names a port; the same goes for a `trackers.jira` entry's `site`, which also sets the scheme of a bare key's browse URL. HTTP and HTTPS on one host and port are two sites. Host case and trailing slashes are ignored. Context path case counts. |
-| `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`. Its sign-in decides what the service can read. Inspan holds no Jira token. |
+| `sites.<site>.cli` | `jira` | The [jira-cli](https://github.com/ankitpokhrel/jira-cli) command the service runs as `<cli> issue view <KEY> --raw`, and as `<cli> issue list ... --raw` to [search for a map's children](#searching-for-a-maps-children). Its sign-in decides what the service can read. Inspan holds no Jira token. |
 | `sites.<site>.config` | jira-cli's default | The jira-cli config file for this site, passed as `--config`. A leading `~` means your home directory. Left out, the service passes `.jira/.config.yml` under `$XDG_CONFIG_HOME` or `~/.config`, the file `jira init` writes. A config in another place needs this key. It must be a YAML file of at most 256 KiB with one `server` key that is this site, at most one `login` key and no merge key at its root, or the read stops before the CLI runs. The service gives the CLI a private copy of the file it checked and removes the copy when the CLI exits. It runs with no `JIRA_*` environment variables, so the server and login come from this file. jira-cli then needs a token in `.netrc` or the system keychain to start, even when this file sets `api_token`, which it sends instead when present. It finds that token by host and login, or by login alone, never by context path, so the read stops when another site in `trackers.sites` signs in with the same `login`: give each site its own. It also stops when another site's config file can't be read for its `login`, because the service can't then rule out a shared one. |
 
 A read comes back with one of four verdicts:
@@ -1338,6 +1338,28 @@ before it started, unless that wake still waits in its outbox, so a restart
 never loses one. A read of the ticket through the Jira CLI drops a kept
 connector answer and any open request for it, as a change of access drops a
 kept CLI answer.
+
+#### Searching for a map's children
+
+To find the issues that belong to a Jira map, the service searches the map's
+project for issues whose description names the map
+([ADR 0069](https://github.com/OttoOps/inspan/blob/main/docs/adr/0069-search-jira-for-a-maps-backlinks.md)).
+It uses the same access as a read. With a `trackers.sites` entry it runs
+`<cli> issue list --project <PROJECT> --jql '<JQL>' --order-by key --reverse
+--paginate <from>:100 --raw` with the same private config copy, a page at a
+time, for at most 5 pages and 200 candidates. Without one, a search made on
+behalf of a thread asks that thread's agent, as a read does, with a
+`Jira search request js-3` reply answered through
+[`wf.jira.answer`](globals.md#answering-a-search-request); search requests have
+their own ids and their own limit of 256.
+
+The search is `complete` only when Jira's last page came back and nothing was
+cut, capped or left out; anything less is `partial` with a `candidates` gap,
+and a denied search is `inaccessible`. jira-cli pages only on Jira Server and
+Data Center: on Jira Cloud it answers every page with the first one, so a
+search there that finds 100 issues or more stops at the first page and reads
+as `partial`. A search through the CLI keeps nothing, so a Jira it can't reach
+makes it `inaccessible`, never `stale`.
 
 ### Forges
 

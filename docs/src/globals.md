@@ -556,9 +556,10 @@ parent and a child, and the service keeps every link and message in its store.
 - `wf.theme.read()` and `wf.theme.propose({ theme, basedOn? })` let a thread
   read the board's color theme and propose a new one, which the user applies
   on the board. See [wf.theme](#wftheme).
-- `wf.jira.answer({ request, ref, site, issue? | httpStatus? | error? })`
-  answers a Jira read request the service sent this thread, because it had no
-  access of its own to the ticket's site. See [wf.jira.answer](#wfjiraanswer).
+- `wf.jira.answer({ request, ref, site, issue? | issues? | httpStatus? | error? })`
+  answers a Jira read or search request the service sent this thread, because
+  it had no access of its own to the ticket's site. See
+  [wf.jira.answer](#wfjiraanswer).
 
 ```js
 async () => wf.send({ kind: "note", body: "tests green at d4db97c" })
@@ -1489,7 +1490,7 @@ the thread has rejoined since it was asked:
 
 | `reason` | Why |
 |---|---|
-| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, or a `truncated` without `issue` or naming another field. |
+| `malformed` | Not exactly one of `issue`, `httpStatus` and `error`, an `issue` with no `key`, a `httpStatus` outside 100 to 599, a `truncated` without `issue` or naming another field, or `issues` or `isLast`, which answer a [search request](#answering-a-search-request). |
 | `tooLarge` | `issue` is over 1 MiB as JSON. |
 | `unknownRequest` | No open request has that id: it was answered or dropped, or never made. |
 | `notAsked` | The request asked another thread, and only that thread can answer it; or the thread's link closed or it rejoined since it was asked, which drops the request. |
@@ -1499,6 +1500,69 @@ the thread has rejoined since it was asked:
 An argument the call doesn't know throws, so an answer can't carry anything
 past these fields. The service stores no part of the answer except the read it
 returns, which it keeps in its database for up to 256 tickets.
+
+#### Answering a search request
+
+To find the issues that belong to a Jira map, the service searches the map's
+project for issues whose description names the map, by key, wiki link or
+browse URL
+([ADR 0069](https://github.com/OttoOps/inspan/blob/main/docs/adr/0069-search-jira-for-a-maps-backlinks.md)).
+When it has no access to the map's site, it asks a thread's agent to run the
+search through its approved Jira connector, as it does for a read. The wake
+opens with `Jira search request js-2`, names the map's browse URL, its site
+and the JQL to run, and gives the same call to answer with:
+
+```js
+async () => wf.jira.answer({
+  request: "js-2",
+  ref: "https://jira.acme.example/jira/browse/PROJ-1",
+  site: "jira.acme.example/jira",
+  issues: [{ id: "10002", key: "PROJ-2", self: "https://jira.acme.example/jira/rest/api/2/issue/10002", fields: { summary: "Cart API", status: { name: "To Do" } } }],
+  isLast: true,
+})
+```
+
+`ref` is the map's browse URL or key, and `site` the request's site. The
+answer carries exactly one of these:
+
+- `issues` with `isLast`: every issue the search found, each with its `id`,
+  `key`, its `self` URL when the connector gives one, and the fields `summary`
+  and `status`, at most 1 MiB as JSON. `isLast` is `true` once the connector
+  passed Jira's last page, and `false` when it stopped paging before it, which
+  makes the search `partial`.
+- `httpStatus`: the HTTP status Jira refused the search with. 401 and 403 read
+  as `denied`, 400 and 404 as `missing` (no such project, or one the
+  connector's account can't browse), and any other status as `unreachable`.
+- `error`: `"noConnector"` or `"failed"`, read as for a read request.
+
+An accepted answer returns `{ status: "accepted", request, search }`.
+`search` is the service's result: the map's `site`, `key`, `url`, `project`
+and `jql`, a `verdict` with its `reason`, `detail` and `gaps` as a read has
+them, and `candidates`, each issue once by key (`key`, `url`, `summary`,
+`status`), without the map itself. A search is `complete` only when the
+connector passed Jira's last page and the service kept every candidate it
+found; it keeps at most 200, and past that the search is `partial` with a
+`candidates` gap. A candidate only names the map somewhere in its
+description: whoever reads the search reads each candidate to confirm its
+parent. The request closes, and searches for that map serve the answer for 5
+minutes to any caller, in any inspan process; after that the next search asks
+again and serves this answer as `stale` meanwhile.
+
+A refused answer returns `{ status: "refused", request, reason, detail }`,
+applies nothing, and leaves the request open, with the reasons a read answer
+is refused for, read for a search as follows:
+
+| `reason` | Why |
+|---|---|
+| `malformed` | Not exactly one of `issues`, `httpStatus` and `error`; `isLast` missing with `issues` or given without them; an issue with no `key`; or `issue` or `truncated`, which answer a read request. |
+| `tooLarge` | `issues` is over 1 MiB as JSON. |
+| `wrongSite` | An issue's `self` URL is on another site or names no Jira REST issue. |
+| `wrongRef` | `ref` doesn't name the map, or an issue's `self` URL names another issue than its `key` or `id`. |
+| `wrongProject` | An issue's key is not in the map's project, the only one the search covers. |
+| `unknownRequest` | No open search request has that id. |
+
+The service keeps no part of the answer but the search it returns, in its
+database, for up to 256 maps.
 
 ## console
 
