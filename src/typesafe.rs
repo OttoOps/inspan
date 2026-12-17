@@ -32,7 +32,7 @@ pub const LONG_CONTEXT_HEADER: &str = "TypeSafe-Danger-Zone-Long-Context";
 
 const PATH: &str = "/v1/systemone";
 const MAX_NAME_CHARS: usize = 16;
-const FIELDS: &[&str] = &["enabled", "apiKey", "model", "baseUrl", "timeoutSecs"];
+const FIELDS: &[&str] = &["enabled", "sandbox", "apiKey", "model", "baseUrl", "timeoutSecs"];
 const SCHEMA_WORDS: &[&str] = &[
     "body",
     "model",
@@ -93,6 +93,8 @@ pub(crate) const KEY_RULE: &str =
 pub struct TypesafeConfig {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default)]
+    pub sandbox: bool,
     #[serde(default, deserialize_with = "key_reference")]
     pub api_key: Option<String>,
     #[serde(default = "default_model")]
@@ -107,6 +109,7 @@ impl Default for TypesafeConfig {
     fn default() -> Self {
         TypesafeConfig {
             enabled: false,
+            sandbox: false,
             api_key: None,
             model: default_model(),
             base_url: default_base_url(),
@@ -136,6 +139,10 @@ fn key_reference<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::E
 }
 
 impl TypesafeConfig {
+    pub fn in_sandbox(&self) -> bool {
+        self.enabled && self.sandbox
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.api_key.as_deref().is_some_and(|k| sole_reference(k).is_none()) {
             return Err(invalid("typesafe.apiKey", format!("typesafe.apiKey {KEY_RULE}")));
@@ -187,7 +194,7 @@ fn family(model: &str) -> &str {
 pub fn check_section(section: &Map<String, Value>) -> Result<()> {
     for (name, value) in section {
         let (fits, expected) = match name.as_str() {
-            "enabled" => (value.is_boolean(), "true or false"),
+            "enabled" | "sandbox" => (value.is_boolean(), "true or false"),
             "apiKey" => (value.is_null() || value.is_string(), KEY_RULE),
             "model" => (value.is_string(), "a TypeSafe model ID"),
             "baseUrl" => (value.is_string(), "a TypeSafe API URL"),
@@ -231,7 +238,7 @@ pub fn mask_key(mut file: Value) -> Value {
 
 fn shown(name: &str, value: &Value) -> bool {
     match name {
-        "enabled" => value.is_boolean(),
+        "enabled" | "sandbox" => value.is_boolean(),
         "apiKey" => value.as_str().is_some_and(|k| sole_reference(k).is_some()),
         "model" => value.as_str().is_some_and(|m| check_model(m).is_ok()),
         "baseUrl" => value.as_str().is_some_and(|u| BASE_URLS.contains(&u)),

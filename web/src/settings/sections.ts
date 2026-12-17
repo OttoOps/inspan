@@ -450,6 +450,7 @@ function typesafe(): Item[] {
     meta("Lets inspan ask TypeSafe's Jev model a bounded question without starting a thread. Each question's content leaves this machine. A change applies on save, with no restart."),
     grid(
       toggle(sec, at("enabled"), { label: "Enabled", preset: false, help: "Off: inspan sends nothing to TypeSafe." }),
+      toggle(sec, at("sandbox"), { label: "Agent access", preset: false, help: "Lets agents' execute code call typesafe.ask, billed to this key. Works only while TypeSafe is enabled." }),
       text(sec, at("model"), { label: "Model", placeholder: "jev-1.16.0", help: "A versioned ID such as jev-1.16.0 pins the model. An alias such as jev-latest follows it." }),
       select(sec, at("baseUrl"), { label: "Region", options: TYPESAFE_REGIONS, help: "The US-only endpoint keeps processing in the United States." }),
       num(sec, at("timeoutSecs"), { label: "Timeout", unit: "seconds", min: 1, max: 300, help: "The longest a whole call may take, retries included. From 1 to 300." }),
