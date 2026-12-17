@@ -1499,6 +1499,7 @@ the sign-in, so Save stays blocked until you resolve it.
 | Workflow links | `link`, `wake`, the body and reply caps, `digestLines`, and a JSON editor for `roles` |
 | Runtime | Timeouts, run limits, the watcher interval, the hold limits and `updateCheck` |
 | Upstreams and deny list | `deny`, one tool per line, and a JSON editor for `upstreams` |
+| Decisions | The [`decisions.provider`](config.md#board-decisions) picker: Off, Hosted (TypeSafe Jev), Local (Unridden), or the default, which follows TypeSafe's Enabled switch and names the provider it gives now |
 | TypeSafe (Jev) | The [`typesafe`](config.md#typesafe) switch, agent access (`typesafe.sandbox`), model, region and timeout, and the API key, described [below](#the-typesafe-key) |
 | All keys (JSON) | An editor for the whole file, and a read-only view of every key with its default |
 
@@ -4627,7 +4628,7 @@ Tailscale login and the keys it changed.
 | `revision` | An id for the file's content, which a save sends back |
 | `file` | The file as parsed JSON, or `{}` when there is none. The file sets a key when the key is present here, even at its default. `null` when the file is invalid JSON. |
 | `values` | The file merged over the defaults, as `inspan config get` prints it. A `null` in a child role inherits the top-level value. `null` when the file is invalid. |
-| `defaults` | The built-in defaults in the shape of `values`. A key returns to its default when a save omits it. |
+| `defaults` | The built-in defaults in the shape of `values`. A key returns to its default when a save omits it. `decisions.provider` is absent here, because its default follows `typesafe.enabled`; `values` and `running` show the provider it gives. |
 | `running` | The config the service runs. It differs from `values` after a hand edit, and while a [restart-only key](config.md#restart-only-keys) waits for a restart. |
 | `restart` | Every restart-only key whose saved value differs from the running one. `null` when the file is invalid. |
 | `errors` | Why the file is invalid, as `{field, message}`, or an empty list |

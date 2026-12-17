@@ -1527,6 +1527,39 @@ no reference is set yet. On Windows it sets no ACL, so the file gets the
 config folder's access. It refuses a `secrets` folder that is a link, and it
 leaves a key in an environment variable or in any other file alone.
 
+### Board decisions
+
+`decisions.provider` picks the model that answers the board's bounded
+questions, such as whether some activity needs you, with no T3 thread. It
+changes only which model the board asks. The `typesafe` section still governs
+every TypeSafe call, and agents' `typesafe.ask` stays TypeSafe whatever this
+is set to.
+
+```json
+{
+  "decisions": {
+    "provider": "unridden"
+  }
+}
+```
+
+| Value | Does |
+|---|---|
+| `off` | The board asks no model. A board feature uses its own rules. |
+| `typesafe` | The board asks TypeSafe's Jev model with the `typesafe` section's key, host and timeout. It needs `typesafe.enabled`, and without it each question fails with `disabled`. It doesn't need `typesafe.sandbox`. |
+| `unridden` | The board asks a local Unridden model on the machine that runs inspan. It never reads or sends the TypeSafe key. A question it can't answer is never sent to TypeSafe in its place. Inspan can't install Unridden yet, so for now each question fails with `unavailable`. |
+
+With `provider` unset or `null`, the board follows `typesafe.enabled`:
+`typesafe` while it is `true`, `off` while it is `false`, and
+`inspan config get decisions.provider` prints the provider that gives. To
+keep the board off while TypeSafe is on for agents, set `off`. So a config from before this setting
+keeps its behavior, and a fresh install starts at `off`, with no requests and
+no downloads. A change applies on save, with no restart. Inspan refuses any
+other value. Each answer is recorded with its provider, model, weights and
+the version of the feature's questions, and never its content.
+[ADR 0073](https://github.com/OttoOps/inspan/blob/main/docs/adr/0073-pick-one-board-decision-provider-with-no-hosted-fallback.md)
+records the choice. Settings edits it under **Decisions**.
+
 ### Harness
 
 | Key | Default | Does |
