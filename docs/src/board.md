@@ -1361,7 +1361,14 @@ at a time: pick **Ticket** or **Worker**, then one of three modes for it:
 - **Pool** uses one of the pools configured in Inspan, picked when that
   role launches, as a saved pool would be.
 - **Specific model** uses a provider instance, a model and an effort from
-  T3's `orchestrator_capabilities`, the same lists Settings offers.
+  T3's `orchestrator_capabilities`, the same lists Settings offers. An
+  instance that cannot launch now, such as one that is not signed in, is
+  marked `(unavailable)` and can't be picked, with the reason under the
+  fields. The fields start from the role's saved model, or from the first
+  instance that can launch and lists a model when the saved one can't. A
+  refresh that marks an instance later leaves the fields where they are.
+  Settings still offers a marked instance, because a saved choice is for
+  later launches.
 
 The two roles are independent, so you can change only the ticket, only its
 workers, or both. A Worker choice reaches the ticket's own PR workers,
@@ -1395,10 +1402,17 @@ None of this writes to `workflow.json`, `config.json`, `.inspan.json` or
 `AGENTS.md`.
 
 An explicit choice is never swapped for another model. When the models
-refresh and an instance, model, effort or pool you chose is gone, its badge
-reads `unavailable` with a red dot, the editor shows the missing value
-marked `(unavailable)`, and Launch refuses to send until you pick another or
-reset the role, and an answer to a clarifying question refuses the same way.
+refresh and an instance, model, effort or pool you chose is gone, or the
+instance can no longer launch, its badge reads `unavailable` with a red dot,
+the editor shows the value marked `(unavailable)` and why, and Launch refuses
+to send until you pick another or reset the role. An answer to a clarifying
+question refuses the same way. The models refresh when you open the editor,
+and again before Launch or an answer refuses, so once you sign in to an
+instance the next press launches with it. A launch or an answer that carries
+a choice also waits for a refresh still under way and checks its lists.
+While T3's lists can't be read, the editor, the badges and these checks use
+the last lists that could. If you change the issues, a project or a choice
+during that second check, nothing launches until you press Launch again.
 When the service refuses an explicit Ticket choice, that line's result says
 why and launches nothing, and for a launch from the box the choice stays in
 the editor so you can change it. When it refuses one for an answer to a
@@ -4990,6 +5004,13 @@ model with `PUT` and `DELETE /api/models/worker`. Its `repoOverrides` and
 `workerRepoOverrides` list each project whose ticket or worker choice comes
 from its checkout or from its `repos` or `projects` entry in the user config.
 
+Each entry in its `providers` list is an instance T3 has not disabled, as
+`{id, driver, name, models, launchProblem}`. `launchProblem` is `null` when the
+instance can launch now. Otherwise it is the reason T3 gives, such as `Provider
+is not authenticated.`, and the same one a launch that names the instance is
+refused with. T3 reports these per instance, so it covers every model the
+instance lists. It is an empty string when T3 gives a blank reason.
+
 `GET /api/models` also returns `launchOverrides`, the repository and project
 choices for ticket and worker launches. Its `targets` list holds one entry for
 each T3 project and one for each repository. A repository is the `origin` of a
@@ -5167,7 +5188,7 @@ return the updated workflow view.
 | `GET /api/launch/{id}` | The lines that `POST /api/launch` gave the board's model under `resolve` `id` (404 for no such id): `{id, done, results}`, one result per line in `slot` order. Each result keeps its `resolve` and `slot` once it settles, here and when `POST /api/launch` follows the same model. The id is `l<n>`, or the launch's request id when T3 had not confirmed the model's thread, and that request id keeps answering after T3 confirms it. A line still waiting keeps `pending: true`, and its `resolve` becomes `l<n>` once T3 confirms the thread. If T3 has not confirmed the model's brief, because inspan stopped before sending it or T3 did not answer, inspan sends it again on its next pass under the same request id, which lets T3 recognize a repeat, and the lines stay pending until T3 confirms it. When T3 refuses to launch the model's thread, each line carries an `error`. A launched line has `resolution: "model"` and `launches`, one launch result per issue the model named, each with `resolved`. A line the model could not place is `clarify` or carries an `error` |
 | `POST /api/ask` `{question}` | Ask a scratch thread about the board, or for work it launches with `wf.dispatch`, using `board.askPool` or `board.askInstanceId`/`askModel`/`askEffort`; returns the ask view with `instanceId`, `model`, `effort`, `modelSource` (and `pool`, `reason` for pools) |
 | `GET /api/usage-stats?window=` | The `wf.usageStats({ window })` view of [launch routing](#launch-routing), computed fresh, which the [routing panel](#the-routing-panel) reads. `window` is optional: `all`, or a count of `m`, `h` or `d` such as `24h` (the default), and may be percent-encoded. Any other query parameter, a repeated `window`, or a bad duration is a 400 |
-| `GET /api/models` | Current ticket, worker and ask model resolution (`ticket`, `worker`, `ask`; an unset `models.worker` shows the workflow default, or `worker.mode: "default"` when workers fall back to the provider default), enabled providers/models/efforts from `orchestrator_capabilities` (`providers`), configured pools (`pools`), active T3 projects with parsed origin remotes (`projects`), `trackers` mappings (`trackers`), and per-project repo overrides of `models.ticket` (`repoOverrides`) and `models.worker` (`workerRepoOverrides`). Each target that is not a pool also carries `reserve` (its instance's [default reserve](config.md#instance-reserves)), `usageLeft`, `usageResetsAt` and `usageResetsAtLocal`, each `null` when unknown, and `status` and `reason`: `reserve` and a reason such as `inside its 10% reserve with 6% left` when the target has no `error`, its reserve is above 0 and its usage left is at or below it, else both `null` |
+| `GET /api/models` | Current ticket, worker and ask model resolution (`ticket`, `worker`, `ask`; an unset `models.worker` shows the workflow default, or `worker.mode: "default"` when workers fall back to the provider default), enabled providers/models/efforts from `orchestrator_capabilities` (`providers`, each with a `launchProblem` that says why it can't launch now, or `null`), configured pools (`pools`), active T3 projects with parsed origin remotes (`projects`), `trackers` mappings (`trackers`), and per-project repo overrides of `models.ticket` (`repoOverrides`) and `models.worker` (`workerRepoOverrides`). Each target that is not a pool also carries `reserve` (its instance's [default reserve](config.md#instance-reserves)), `usageLeft`, `usageResetsAt` and `usageResetsAtLocal`, each `null` when unknown, and `status` and `reason`: `reserve` and a reason such as `inside its 10% reserve with 6% left` when the target has no `error`, its reserve is above 0 and its usage left is at or below it, else both `null` |
 | `PUT /api/models/ticket` `{mode, ...}` | Persist `models.ticket` to the user workflow config (`mode: "model"` with `provider`, `model`, `effort?`, or `mode: "pool"` with `pool`) after validating against live capabilities or configured pools; returns the updated `/api/models` view |
 | `PUT /api/models/worker` `{mode, ...}` | Persist `models.worker` to the user workflow config, with the same body and checks as `PUT /api/models/ticket`; keeps every other key in the file, and writes nothing when the result fails the workflow config checks; returns the updated `/api/models` view |
 | `DELETE /api/models/worker` | Drop `models.worker` from the user workflow config (and an emptied `models` block), so the default applies to worker launches; returns the updated `/api/models` view |
