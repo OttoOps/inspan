@@ -195,11 +195,13 @@ fn retire_pending(
         );
     }
     if let Some(p) = row.as_ref().filter(|p| !p.launch.model_overrides.is_empty())
-        && (p.role != link.role
+        && (p.parent != link.parent
+            || p.label != link.label
+            || p.role != link.role
             || p.thread.as_deref().is_some_and(|t| t != child)
             || !crate::board::identities_compatible(&p.identity, &link.identity))
     {
-        bail!("wf.join: the role, thread or issue does not match the pending launch of {label}");
+        bail!("wf.join: the label, role, thread or issue does not match the pending launch of {label}");
     }
     let unconfirmed =
         row.as_ref().is_some_and(|p| p.thread.is_none() && p.launch.stage == Some(LaunchStage::Dispatching));
@@ -1912,19 +1914,25 @@ impl Store {
         let raw: Option<String> =
             tx.query_row("SELECT data FROM links WHERE child = ?1", [child], |r| r.get(0)).optional()?;
         let current: Option<Link> = raw.map(|s| serde_json::from_str(&s)).transpose()?;
-        let launch = match launched_by {
-            Some(parent) => {
-                let mut st = tx.prepare("SELECT data FROM pending WHERE parent = ?1 ORDER BY rowid")?;
-                let raws: Vec<String> = st.query_map([parent], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                drop(st);
-                raws.iter()
-                    .map(|s| serde_json::from_str::<Pending>(s))
-                    .collect::<serde_json::Result<Vec<_>>>()?
-                    .into_iter()
-                    .find(|p| p.thread.as_deref() == Some(child))
-            }
-            None => None,
-        };
+        let mut st = tx.prepare(
+            "SELECT data FROM pending WHERE
+                (parent = ?1 AND json_extract(data, '$.thread') = ?2)
+                OR (json_extract(data, '$.modelOverrides') IS NOT NULL
+                    AND (json_extract(data, '$.thread') = ?2 OR json_extract(data, '$.launchId') = ?3))
+             ORDER BY rowid LIMIT 2",
+        )?;
+        let mut rows = st.query_map(params![launched_by, child, launch_id], |r| r.get::<_, String>(0))?;
+        let launch = rows.next().transpose()?.map(|s| serde_json::from_str::<Pending>(&s)).transpose()?;
+        if rows.next().transpose()?.is_some() {
+            bail!("wf.join: the launch ID and thread identify different pending launches");
+        }
+        drop(rows);
+        drop(st);
+        if let Some(p) = launch.as_ref().filter(|_| launched_by.is_none())
+            && (!clear_pending || p.launch_id.as_deref() != launch_id)
+        {
+            bail!("wf.join: the label or launch ID does not match the pending launch of {}", p.label);
+        }
         let prior = current.as_ref().map(|c| (c.parent.clone(), c.opened_seq));
         let mut bind = build(current, launch.as_ref());
         if let Bind::Saved(ln) = &mut bind {
@@ -1953,11 +1961,10 @@ impl Store {
                  ON CONFLICT (thread) DO UPDATE SET role = excluded.role, at = excluded.at",
                 params![ln.child, ln.role, ln.last_up],
             )?;
-            if clear_pending {
-                retire_pending(&tx, &ln.parent, &ln.label, ln, launch_id)?;
-            }
             if let Some(p) = &launch {
-                retire_pending(&tx, &p.parent, &p.label, ln, None)?;
+                retire_pending(&tx, &p.parent, &p.label, ln, launch_id)?;
+            } else if clear_pending {
+                retire_pending(&tx, &ln.parent, &ln.label, ln, launch_id)?;
             }
         }
         self.commit(tx)?;

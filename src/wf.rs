@@ -1390,7 +1390,8 @@ impl Wf {
         let launch_id = launch_id.as_deref();
         let prior = self.store.link_get(me)?;
         let live_project = self.live_of(me).and_then(|v| v["project"].as_str().map(String::from));
-        let bound = self.store.link_bind_launched(me, clear, launch_id, launched_by, |current, launch| {
+        let requested_id = launch_id.or(a.launch_id.as_deref());
+        let bound = self.store.link_bind_launched(me, clear, requested_id, launched_by, |current, launch| {
             if auto && let Some(l) = current.as_ref().filter(|l| !l.closed) {
                 return Bind::Kept(l.clone());
             }
@@ -1415,25 +1416,16 @@ impl Wf {
                     && a.launch_id.as_ref().is_none_or(|id| Some(id) == o.launch_id.as_ref())
                     && crate::board::identities_compatible(&o.identity, &identity)
             });
-            let provisional = !clear
-                && continuing.is_some_and(|o| o.auto_init == Some(true) && o.launch_id.is_none())
-                && rows.iter().any(|p| {
-                    p.parent == BOARD
-                        && p.role == a.role
-                        && p.thread.is_none()
-                        && !p.launch.model_overrides.is_empty()
-                        && (p.label == a.label || p.launch.request.as_ref().is_some_and(|r| r["title"] == a.label))
-                        && crate::board::identities_compatible(&p.identity, &identity)
-                });
+            let provisional = !clear && continuing.is_some_and(|o| o.auto_init == Some(true));
             let model_overrides = launch
                 .map(|p| p.launch.model_overrides.clone())
                 .or(reserved_models)
                 .or_else(|| continuing.map(|o| o.model_overrides.clone()))
                 .unwrap_or_default();
-            Bind::Saved(Link {
+            let mut link = Link {
                 child: me.into(),
                 parent: a.parent.clone(),
-                label: launch.map(|p| p.label.clone()).unwrap_or_else(|| a.label.clone()),
+                label: launch.filter(|_| auto).map(|p| p.label.clone()).unwrap_or_else(|| a.label.clone()),
                 role: a.role.clone(),
                 parent_role,
                 params,
@@ -1483,7 +1475,11 @@ impl Wf {
                     .or_else(|| old.as_ref().and_then(|o| o.launch_id.clone())),
                 model_overrides,
                 auto_init: Some(auto || provisional),
-            })
+            };
+            if provisional && !rows.iter().any(|p| crate::board::provisional_models(&link, p)) {
+                link.auto_init = Some(false);
+            }
+            Bind::Saved(link)
         })?;
         drop(binding_guard);
         self.store.pending_mark_linked(me)?;
