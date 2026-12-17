@@ -142,8 +142,11 @@ export const SLOT_TIP = {
   external: "Blocked from outside: labelled blocked: external, or every open blocker is outside the covered repos",
 } as const;
 
+export const offersOf = (cards: readonly PlacedCard[]): Map<string, PlacedCard> =>
+  new Map(cards.filter((c) => c.flow?.repo).map((c) => [refKey(`${c.flow!.repo}#${c.flow!.number}`), c]));
+
 export function readySlots(queue: readonly FlowIssue[], free: number, cards: readonly PlacedCard[]): Slot[] {
-  const offers = new Map(cards.filter((c) => c.flow?.repo).map((c) => [refKey(`${c.flow!.repo}#${c.flow!.number}`), c]));
+  const offers = offersOf(cards);
   let spare = Math.max(0, (Number.isFinite(free) ? free : 0) - queue.filter((i) => offers.has(refKey(issueId(i)))).length);
   return queue.map((i) => {
     const c = offers.get(refKey(issueId(i)));

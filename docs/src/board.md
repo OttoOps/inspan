@@ -686,21 +686,23 @@ issues, initiatives or runs the board holds:
 
 - **What comes next.** The ready issue the flow starts next, in the order
   the flow picks: an active flow run's ready issues take the slots the run
-  and the global caps leave free, then the ready issues outside a run, in
-  queue order, and last a run's issues waiting for its slots. Its `repo#n` links to
+  and the global caps leave free, then the ready issues outside a run, those
+  with an open launch card first because a card holds its slot, then the rest
+  in queue order, and last a run's issues waiting for its slots. Its `repo#n` links to
   GitHub and its title opens it in [the inspector](#the-inspector), with its
   slot: offered in Needs you, free, or waiting for one, in the flow or in its
   run. An issue held by a paused run, or still held by a cancelled run that
   could not remove its opt-in label, is passed over, and with launch off the
   summary says nothing starts on its own. With nothing ready, it says why:
-  every ready issue is held by a paused run, every issue waits on other work
+  every ready issue is held by a flow run (marked Paused when paused runs
+  hold them all, Held otherwise), every issue waits on other work
   (with the open runs and a button for the top bottleneck), the flow skipped
   the rest, only runs are open, the queue is empty (with how issues join
   it), the flow queue is off or not enabled, or it could not be read (with
   Retry). A last read kept after a failed refresh says so and offers Retry
   too. When the filter hides every ready or skipped issue, it says so and
   offers Clear filters, rather than calling the queue empty, and when the
-  filter matches only issues a paused run holds, it says that. When the next
+  filter matches only issues a flow run holds, it says that. When the next
   issue's launch card is open, **Answer in Needs you** goes to that card on
   Dispatch and works like the other links back to Needs you: Back returns
   focus to it, or to the summary once the card is gone, and when the filter
