@@ -5436,7 +5436,7 @@ impl Snapshot {
         check_deadline(deadline, &mut now)?;
         let mut h = Sha256::new();
         h.update(env!("CARGO_PKG_VERSION").as_bytes());
-        h.update(b"|slots-schema:9\n");
+        h.update(b"|slots-schema:10\n");
         for s in listed {
             h.update(s.as_bytes());
             h.update(b",");
