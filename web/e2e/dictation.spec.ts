@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { boardState, gateCards, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
+import { boardState, gateCards, holdStream, liveStream, pane, searchBox, serveBoard, watchCsp } from "./board";
 import { VOICE_HEARD, VOICE_PREVIEW, VOICE_TICKET } from "./voiceSocket";
 
 const MODELS = {
@@ -143,8 +143,47 @@ test("holds back a dictated launch when the issues are edited before the transcr
   expect(launched).toEqual([]);
 });
 
+test("holds back a dictated launch when a project choice changes before the transcript comes in", async ({ page }) => {
+  await serveBoard(page, boardState());
+  const projects = [
+    { id: "p-docs", title: "docs" },
+    { id: "p-widgets", title: "widgets", remote: { host: "github.com", path: "acme/widgets" } },
+  ];
+  await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: { ...MODELS, projects } }));
+  await fakeVoice(page, "acme widgets 12", "acme/widgets#12");
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/api\/voice\/post-process$/, async (route) => {
+    await held;
+    return route.fulfill({ status: 200, json: { text: "acme/widgets#12" } });
+  });
+  const launched: unknown[] = [];
+  await page.route(/\/api\/launch$/, (route) => {
+    launched.push(route.request().postDataJSON());
+    return route.fulfill({ status: 200, json: { results: [] } });
+  });
+  await page.goto("");
+  await page.keyboard.press("l");
+  const d = drawer(page);
+  const box = d.getByRole("textbox", { name: "Issues to launch, one per line" });
+  await box.fill("DOCS-2\n");
+  const project = d.getByRole("combobox", { name: "Project for DOCS-2" });
+  await project.selectOption("p-docs");
+  await box.focus();
+  await d.getByRole("button", { name: "Dictate issues to launch", exact: true }).click();
+  await expect(d.getByRole("group", { name: "Dictation" })).toContainText("acme widgets 12");
+  await box.press("Control+Enter");
+  await project.selectOption("p-widgets");
+  release();
+  await expect(box).toHaveValue(/acme\/widgets#12/);
+  await expect(page.getByText("The issues changed while the transcript came in, so nothing launched. Press Launch to send them.")).toBeAttached();
+  expect(launched).toEqual([]);
+});
+
 test("holds back a dictated launch when the Flow queue adds an issue before the transcript comes in", async ({ page }) => {
-  await serveBoard(page, { ...boardState(), flow: true });
+  const state = { ...boardState(), flow: true };
+  await serveBoard(page, state);
+  await holdStream(page, state);
   await page.route(/\/api\/models$/, (route) => route.fulfill({ status: 200, json: MODELS }));
   const issue = { repo: "acme/widgets", number: 3, label: "widgets#3", url: "https://github.com/acme/widgets/issues/3", title: "Ready one", priority: null, milestone: null, createdAt: "", parent: null, unblockedBy: [] };
   await page.route(/\/api\/flow$/, (route) =>
@@ -170,7 +209,12 @@ test("holds back a dictated launch when the Flow queue adds an issue before the 
   await expect(d.getByRole("group", { name: "Dictation" })).toContainText("acme widgets 12");
   await box.press("Control+Enter");
   await d.getByRole("button", { name: "Close Launch and Ask" }).click();
-  await page.locator('.fq-row[data-key="acme/widgets#3"]').click({ button: "right" });
+  await expect(d).toBeHidden();
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const row = page.locator('.fq-row[data-key="acme/widgets#3"]');
+  await row.scrollIntoViewIfNeeded();
+  await row.getByRole("link", { name: "Open issue widgets#3 on GitHub" }).focus();
+  await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Launch a ticket for widgets#3" }).click();
   await expect(box).toHaveValue(/acme\/widgets#3/);
   release();
