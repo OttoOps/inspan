@@ -90,6 +90,7 @@ const EXEC_PRELUDE: &str = r#"
     slot: (name, x) => call("wf.slot", Object.assign({}, input(x) || {}, { name })),
     slots: m("slots"), renewal: m("renewal"), skill: m("skill"),
     theme: Object.freeze({ read: m("theme.read"), propose: m("theme.propose") }),
+    jira: Object.freeze({ answer: m("jira.answer") }),
     answer: (id, text) => call("wf.answer", { id, text }),
     waiting: Object.freeze({
       add: m("waiting.add"),

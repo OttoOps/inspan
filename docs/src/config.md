@@ -1174,8 +1174,10 @@ isn't the scheme's default, and its context path, such as
 scheme's default, so `https://jira.acme.example:80/jira` is the site
 `jira.acme.example:80/jira`, and HTTP and HTTPS on one host and port are two
 sites. The service reads a site's
-tickets only through the Jira CLI that `trackers.sites` names for it
-([ADR 0067](https://github.com/OttoOps/inspan/blob/main/docs/adr/0067-read-jira-through-the-users-jira-cli.md)).
+tickets through the Jira CLI that `trackers.sites` names for it
+([ADR 0067](https://github.com/OttoOps/inspan/blob/main/docs/adr/0067-read-jira-through-the-users-jira-cli.md)),
+or, when it has no access to the site, through an agent's approved Jira
+connector, described below.
 A browse URL names its own site. A bare key such as `PROJ-123` gets its site
 only from `trackers.jira`: a key with no `site` there doesn't read, and never
 falls back to `trackers.hosts` or to another site. A Jira launch that sees the
@@ -1221,10 +1223,14 @@ A read comes back with one of four verdicts:
   `denied` (HTTP 401 or 403), `missing` (HTTP 404, which Jira also answers for
   a ticket the account can't see), `moved` (Jira answered with another key),
   `wrongSite` (the site's config file names another server, so nothing was
-  sent, or the answer came from another site), or `unreachable` (the CLI
-  failed and there is no earlier read).
-- `stale`: the CLI failed, so the read is the last good answer, with
-  `fetchedAt` and `ageSecs`. The service keeps that answer in memory only, and
+  sent, or the answer came from another site), `unreachable` (the CLI
+  failed and there is no earlier read), or `requested` (an agent was asked
+  to read it through its Jira connector and hasn't answered yet; `request`
+  names the request).
+- `stale`: the CLI failed, or an agent was asked to read the ticket again,
+  so the read is the last good answer, with `fetchedAt` and `ageSecs`.
+  `reason` is `unreachable` or `requested`. The service keeps that answer in
+  memory only, and
   serves it only while the site's `cli`, `config` and config file contents are
   the ones that took it. A read of that ticket on that site drops it when it
   finds any of them changed, when it ends `inaccessible`, or when the config
@@ -1232,6 +1238,41 @@ A read comes back with one of four verdicts:
   `unmapped` read names no site, so it leaves the answer in place.
 
 Only a `complete` read whose status category is `done` counts as done.
+
+#### Reading through an agent's Jira connector
+
+The service has no access to a site when `trackers.sites` has no entry for
+it, or when the entry's config file can't be used for a reason that reads as
+`noAccess` above. A read made on behalf of a ticket or watcher thread then
+asks that thread's agent to read the ticket through its approved Jira
+connector, such as Atlassian's remote MCP server
+([ADR 0068](https://github.com/OttoOps/inspan/blob/main/docs/adr/0068-read-jira-through-an-approved-agent-connector.md)).
+A config file that names another server still reads as `wrongSite` and asks
+no one, so a mistake in it stays visible.
+
+1. The service stores a request in its database: an id such as `jr-3`, the
+   site, the key, the browse URL and the thread it asks. It holds no
+   credential. A ticket has at most one open request, whichever thread asked
+   for it, and the service holds at most 256 open requests. The thread must
+   have an open link; a read for a thread with none asks no one and reads as
+   `noAccess`.
+2. It wakes the thread with a `Jira read request jr-3` reply that names the
+   ticket and gives the [`wf.jira.answer`](globals.md#wfjiraanswer) call to
+   answer with. Until the answer comes, the read is `inaccessible` with reason
+   `requested`, or `stale` when an earlier connector answer is kept, so the
+   ticket never counts as done.
+3. The agent answers with the request's id, browse URL and site and Jira's
+   answer, at most 1 MiB as JSON. The service refuses an answer that names
+   another request, ticket or site, comes from another thread or runs over
+   the bound, and applies nothing from it.
+4. An accepted answer closes the request. Reads of that ticket serve it, from
+   any caller, for 5 minutes. After that, the next read on behalf of a thread
+   asks again and serves the last good answer as `stale` in the meantime.
+
+The service sends every request still open again on its first watcher pass
+after it starts, and drops a request whose thread's link has closed, so a
+restart never loses one. A read of the ticket through the Jira CLI drops a
+kept connector answer, as a change of access drops a kept CLI answer.
 
 ### Forges
 

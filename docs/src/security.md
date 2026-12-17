@@ -266,6 +266,20 @@ is refused, or sees the config reload during its call. The CLI's error text neve
 reaches a read: a failure names a fixed cause or says to run the CLI by
 hand.
 
+For a site the service has no access to, it can instead ask an agent to read
+the ticket through the agent's approved Jira connector
+([config](config.md#reading-through-an-agents-jira-connector)). The
+connector's sign-in stays with the agent's harness. The service stores only
+the request (its id, the site, the key, the browse URL and the thread it
+asked) and keeps the read it makes of an answer in memory only. It never logs
+or stores the answer itself, and the read's text for a failure is a fixed
+cause, never the connector's own error text. It accepts an answer only from
+the thread it asked, only for that request's ticket and site, and only up to
+1 MiB, and refuses anything else without applying it. It trusts that thread's
+agent to say which site its connector read: it checks the answer's key and,
+when the answer has one, its `self` URL, but a connector that drops `self` or
+answers through Atlassian's API gateway can't be traced to a site.
+
 ## Open VSX
 
 The board imports color themes from [Open VSX](https://open-vsx.org) through
