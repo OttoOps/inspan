@@ -445,6 +445,15 @@ pub enum GapKind {
     Absent,
 }
 
+impl GapKind {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            GapKind::Truncated => "cut short",
+            GapKind::Absent => "out",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Gap {
     pub field: &'static str,
@@ -992,16 +1001,87 @@ fn adf_text(doc: &Value) -> String {
     out.trim_end().to_string()
 }
 
+fn adf_children(node: &Value) -> impl Iterator<Item = &Value> {
+    node["content"].as_array().into_iter().flatten()
+}
+
+fn longest_run(text: &str, of: char) -> usize {
+    text.split(|c| c != of).map(str::len).max().unwrap_or(0)
+}
+
+fn adf_code_span(text: &str, out: &mut String) {
+    let ticks = "`".repeat(longest_run(text, '`') + 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    out.push_str(&format!("{ticks}{pad}{text}{pad}{ticks}"));
+}
+
+fn adf_code_block(node: &Value, out: &mut String) {
+    let code: String = adf_children(node).filter_map(|t| t["text"].as_str()).collect();
+    let code = code.trim_end_matches('\n');
+    let language = node["attrs"]["language"].as_str().map(str::trim).filter(|l| !l.is_empty() && *l != "none");
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if language.is_none() && !code.to_ascii_lowercase().contains("{noformat") {
+        out.push_str(&format!("{{noformat}}\n{code}\n{{noformat}}\n"));
+        return;
+    }
+    let fence = "`".repeat(longest_run(code, '`').max(2) + 1);
+    out.push_str(&format!("{fence}\n{code}\n{fence}\n"));
+}
+
+fn adf_list(node: &Value, kind: &str, out: &mut String) {
+    let mut number = node["attrs"]["order"].as_u64().unwrap_or(1);
+    for item in adf_children(node) {
+        let marker = match kind {
+            "orderedList" => {
+                number += 1;
+                format!("{}. ", number - 1)
+            }
+            "taskList" if item["attrs"]["state"] == "DONE" => "- [x] ".into(),
+            "taskList" => "- [ ] ".into(),
+            _ => "- ".into(),
+        };
+        let mut inner = String::new();
+        if item["type"] == "taskItem" {
+            adf_children(item).for_each(|c| adf_into(c, &mut inner));
+        } else {
+            adf_into(item, &mut inner);
+        }
+        let pad = " ".repeat(marker.len());
+        for (i, line) in inner.trim_end_matches('\n').split('\n').enumerate() {
+            match i {
+                0 => out.push_str(&marker),
+                _ if !line.is_empty() => out.push_str(&pad),
+                _ => {}
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+}
+
 fn adf_into(node: &Value, out: &mut String) {
     let kind = node["type"].as_str().unwrap_or_default();
     match kind {
         "text" => {
             let text = node["text"].as_str().unwrap_or_default();
-            let marks = node["marks"].as_array().into_iter().flatten();
-            match marks.filter(|m| m["type"] == "link").find_map(|m| m["attrs"]["href"].as_str()) {
+            let marks: Vec<&Value> = node["marks"].as_array().into_iter().flatten().collect();
+            if marks.iter().any(|m| m["type"] == "code") {
+                adf_code_span(text, out);
+                return;
+            }
+            match marks.iter().filter(|m| m["type"] == "link").find_map(|m| m["attrs"]["href"].as_str()) {
                 Some(href) if href != text => out.push_str(&format!("[{text}|{href}]")),
                 _ => out.push_str(text),
             }
+        }
+        "codeBlock" => return adf_code_block(node, out),
+        "bulletList" | "orderedList" | "taskList" => return adf_list(node, kind, out),
+        "heading" => {
+            let level = node["attrs"]["level"].as_u64().filter(|l| (1..=6).contains(l)).unwrap_or(1);
+            out.push_str(&"#".repeat(level as usize));
+            out.push(' ');
         }
         "hardBreak" => out.push('\n'),
         "mention" | "emoji" | "status" => out.push_str(node["attrs"]["text"].as_str().unwrap_or_default()),
@@ -1014,12 +1094,10 @@ fn adf_into(node: &Value, out: &mut String) {
         "inlineCard" | "blockCard" | "embedCard" => out.push_str(node["attrs"]["url"].as_str().unwrap_or_default()),
         _ => {}
     }
-    for child in node["content"].as_array().into_iter().flatten() {
+    for child in adf_children(node) {
         adf_into(child, out);
     }
-    if matches!(kind, "paragraph" | "heading" | "codeBlock" | "blockquote" | "rule" | "tableRow" | "panel")
-        && !out.ends_with('\n')
-    {
+    if matches!(kind, "paragraph" | "heading" | "blockquote" | "rule" | "tableRow" | "panel") && !out.ends_with('\n') {
         out.push('\n');
     }
 }
@@ -1110,7 +1188,7 @@ mod tests {
     #[test]
     fn flattens_adf_descriptions() {
         let doc = json!({"type": "doc", "content": [
-            {"type": "heading", "content": [{"type": "text", "text": "Flow"}]},
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Flow"}]},
             {"type": "paragraph", "content": [
                 {"type": "text", "text": "Parent: "}, {"type": "inlineCard", "attrs": {"url": "https://acme.atlassian.net/browse/DEMO-100"}},
                 {"type": "hardBreak"}, {"type": "text", "text": "Blocked by: DEMO-101"}
@@ -1125,7 +1203,37 @@ mod tests {
         ]});
         assert_eq!(
             adf_text(&doc),
-            "Flow\nParent: https://acme.atlassian.net/browse/DEMO-100\nBlocked by: DEMO-101\n[spec|https://docs.acme.example/spec] due 2026-12-17 https://docs.acme.example\n- Track: demo"
+            "## Flow\nParent: https://acme.atlassian.net/browse/DEMO-100\nBlocked by: DEMO-101\n[spec|https://docs.acme.example/spec] due 2026-12-17 https://docs.acme.example\n{noformat}\n- Track: demo\n{noformat}"
+        );
+    }
+
+    #[test]
+    fn flattens_adf_lists_and_code_so_the_flow_parser_can_tell_them_apart() {
+        let item = |text: &str| json!({"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]});
+        let doc = json!({"type": "doc", "content": [
+            {"type": "heading", "content": [{"type": "text", "text": "Children"}]},
+            {"type": "bulletList", "content": [
+                item("DEMO-1"),
+                {"type": "listItem", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Blocked by:"}]},
+                    {"type": "orderedList", "attrs": {"order": 3}, "content": [item("DEMO-2"), item("DEMO-3")]}
+                ]}
+            ]},
+            {"type": "taskList", "content": [
+                {"type": "taskItem", "attrs": {"state": "TODO"}, "content": [{"type": "text", "text": "DEMO-4"}]},
+                {"type": "taskItem", "attrs": {"state": "DONE"}, "content": [{"type": "text", "text": "DEMO-5"}]}
+            ]},
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "see "}, {"type": "text", "text": "DEMO-6", "marks": [{"type": "code"}]},
+                {"type": "text", "text": " and "}, {"type": "text", "text": "`DEMO-7``", "marks": [{"type": "code"}, {"type": "link", "attrs": {"href": "https://x.example"}}]}
+            ]},
+            {"type": "codeBlock", "attrs": {"language": "java"}, "content": [{"type": "text", "text": "Blocked by: DEMO-8\n```\nmore\n"}]},
+            {"type": "codeBlock", "attrs": {"language": null}, "content": [{"type": "text", "text": "a {NOFORMAT} b"}]},
+            {"type": "codeBlock", "attrs": {"language": "none"}, "content": [{"type": "text", "text": "Blocked by: DEMO-9"}]}
+        ]});
+        assert_eq!(
+            adf_text(&doc),
+            "# Children\n- DEMO-1\n- Blocked by:\n  3. DEMO-2\n  4. DEMO-3\n- [ ] DEMO-4\n- [x] DEMO-5\nsee `DEMO-6` and ``` `DEMO-7`` ```\n````\nBlocked by: DEMO-8\n```\nmore\n````\n```\na {NOFORMAT} b\n```\n{noformat}\nBlocked by: DEMO-9\n{noformat}"
         );
     }
 
