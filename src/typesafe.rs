@@ -763,11 +763,18 @@ impl Client {
             let left = || deadline.saturating_duration_since(Instant::now());
             let retry = match status {
                 200 => {
+                    let key = key.clone();
                     let checked = async move {
                         let bytes = read(response).await?;
                         let check = move || {
                             let mut usage = None;
-                            let result = validate(&bytes, &request, &mut usage);
+                            let result = validate(&bytes, &request, &mut usage).and_then(|answer| {
+                                if repeats(&answer, key.expose()) {
+                                    Err(bad("the answer repeats the API key"))
+                                } else {
+                                    Ok(answer)
+                                }
+                            });
                             (result, usage)
                         };
                         tokio::task::spawn_blocking(check).await.map_err(|_| bad("the answer could not be checked"))
@@ -908,6 +915,25 @@ pub(crate) fn read_key(raw: Option<&str>) -> Result<Secret, TypesafeError> {
         return Err(no_key("typesafe.apiKey holds characters an HTTP header cannot carry".into()));
     }
     Ok(Secret::new(key.to_string()))
+}
+
+fn repeats(answer: &SystemOneResponse, key: &str) -> bool {
+    let Ok(value) = serde_json::to_value(answer) else { return true };
+    let mut stack = vec![&value];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::String(s) if s.contains(key) => return true,
+            Value::Array(items) => stack.extend(items),
+            Value::Object(map) => {
+                if map.keys().any(|k| k.contains(key)) {
+                    return true;
+                }
+                stack.extend(map.values());
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn kinds(questions: &BTreeMap<String, Question>) -> String {
@@ -1217,7 +1243,14 @@ impl Wf {
 
     /// Asks TypeSafe in-process. It makes no T3 call, and the deadline bounds every attempt, wait and usage write.
     pub async fn typesafe_ask(&self, ask: Ask) -> Result<SystemOneResponse, TypesafeError> {
-        let config = self.config().typesafe.clone();
+        self.typesafe_ask_with(self.config().typesafe.clone(), ask).await
+    }
+
+    pub(crate) async fn typesafe_ask_with(
+        &self,
+        config: TypesafeConfig,
+        ask: Ask,
+    ) -> Result<SystemOneResponse, TypesafeError> {
         let deadline = Instant::now() + budget(&config, &ask);
         let call = self.typesafe_client().ask(&config, &ask).await;
         if call.sent() {

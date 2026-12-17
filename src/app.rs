@@ -37,9 +37,11 @@ const EXEC_PRELUDE: &str = r#"
   const host = globalThis.__host;
   const names = globalThis.__names;
   const upstreams = globalThis.__upstreams;
+  const room = globalThis.__typesafe;
   delete globalThis.__host;
   delete globalThis.__names;
   delete globalThis.__upstreams;
+  delete globalThis.__typesafe;
   const call = async (op, args) => {
     const r = JSON.parse(await host(op, JSON.stringify(args === undefined ? null : args)));
     if (!r.ok) throw new Error(r.error);
@@ -54,7 +56,9 @@ const EXEC_PRELUDE: &str = r#"
   for (const n of names) {
     if (n.startsWith("t3_") && !(n.slice(3) in t3)) t3[n.slice(3)] = t3[n];
   }
-  define("t3", Object.freeze(t3));
+  const known = Object.freeze(t3);
+  const later = (k) => typeof k === "string" && !(k in known) && k !== "then" && k !== "toJSON";
+  define("t3", names.length > 0 ? known : new Proxy(known, { get: (o, k) => (later(k) ? (x) => tool("t3", k, x) : o[k]) }));
   for (const [ns, members] of upstreams) {
     const api = {};
     const put = (k, v) => Object.defineProperty(api, k, { value: v, enumerable: true });
@@ -100,6 +104,59 @@ const EXEC_PRELUDE: &str = r#"
   });
   define("mem", memApi(null));
   define("wf", wf);
+  if (room) {
+    const now = Date.now;
+    const typed = (code, message, retryAfterMs) => {
+      const e = new Error(code + ": " + message);
+      e.name = "TypesafeError";
+      e.code = code;
+      if (retryAfterMs !== undefined) e.retryAfterMs = retryAfterMs;
+      return e;
+    };
+    const held = { calls: 0, bytes: 0, queue: [] };
+    const fits = (n) => held.calls === 0 || (held.calls < room.calls && held.bytes + n <= room.bytes);
+    const pump = () => {
+      while (held.queue.length > 0 && fits(held.queue[0].n)) {
+        const next = held.queue.shift();
+        held.calls++;
+        held.bytes += next.n;
+        next.go();
+      }
+    };
+    const enter = (n) => {
+      if (held.queue.length === 0 && fits(n)) {
+        held.calls++;
+        held.bytes += n;
+        return null;
+      }
+      return new Promise((go) => held.queue.push({ n, go }));
+    };
+    const leave = (n) => {
+      held.calls--;
+      held.bytes -= n;
+      pump();
+    };
+    const ask = async (x) => {
+      let json;
+      try {
+        json = JSON.stringify([now(), input(x)]);
+      } catch (_) {}
+      if (typeof json !== "string") {
+        throw typed("invalid", "TypeSafe request is invalid: typesafe.ask(input): input must be JSON-serializable");
+      }
+      const wait = enter(json.length);
+      if (wait) await wait;
+      try {
+        const r = JSON.parse(await host("typesafe.ask", json));
+        if (!r.ok) throw new Error(r.error);
+        if (r.value.error) throw typed(r.value.error.code, r.value.error.message, r.value.error.retryAfterMs);
+        return r.value.answer;
+      } finally {
+        leave(json.length);
+      }
+    };
+    define("typesafe", Object.freeze({ ask }));
+  }
 })();
 "#;
 
@@ -134,6 +191,7 @@ pub struct App {
     pub drain: crate::drain::Drain,
     built: RwLock<Built>,
     last_refresh: Mutex<Option<Instant>>,
+    warming: tokio::sync::Mutex<()>,
     ts_host_cache: Mutex<Option<CachedHostLogin>>,
     started: Instant,
     runs: Arc<Semaphore>,
@@ -152,8 +210,12 @@ struct Built {
     generation: u64,
 }
 
-fn exec_globals(namespaces: &[String]) -> String {
-    if namespaces.is_empty() { EXEC_GLOBALS.to_string() } else { format!("t3, {}, {EXEC_TAIL}", namespaces.join(", ")) }
+fn exec_globals(namespaces: &[String], typesafe: bool) -> String {
+    let mut extra: Vec<&str> = namespaces.iter().map(String::as_str).collect();
+    if typesafe {
+        extra.push(crate::typesafe_sandbox::NAMESPACE);
+    }
+    if extra.is_empty() { EXEC_GLOBALS.to_string() } else { format!("t3, {}, {EXEC_TAIL}", extra.join(", ")) }
 }
 
 fn object_input(qualified: &str, input: Option<&Value>) -> Result<Value, String> {
@@ -348,6 +410,7 @@ impl App {
             drain: Default::default(),
             built: RwLock::new(Built { catalog, t3_tools: Arc::new(cached), generation }),
             last_refresh: Mutex::new(None),
+            warming: tokio::sync::Mutex::new(()),
             ts_host_cache: Mutex::new(None),
             started: Instant::now(),
             runs,
@@ -417,12 +480,20 @@ impl App {
         self.rebuild_if_stale();
     }
 
-    async fn catalog_for_run(&self) -> Arc<Catalog> {
-        if self.catalog().t3_names.is_empty() {
-            let stale = self.last_refresh.lock().unwrap().is_none_or(|t| t.elapsed() >= REFRESH_BACKOFF);
-            if stale {
-                let _ = self.refresh_t3().await;
-            }
+    async fn warm_t3(&self) {
+        if !self.catalog().t3_names.is_empty() {
+            return;
+        }
+        let _one = self.warming.lock().await;
+        let stale = self.last_refresh.lock().unwrap().is_none_or(|t| t.elapsed() >= REFRESH_BACKOFF);
+        if stale && self.catalog().t3_names.is_empty() {
+            let _ = self.refresh_t3().await;
+        }
+    }
+
+    async fn catalog_for_run(&self, t3: bool) -> Arc<Catalog> {
+        if t3 {
+            self.warm_t3().await;
         }
         if !self.upstreams.namespaces().is_empty() {
             let _ = self.upstreams.tools_for_run(RUN_CONNECT_WAIT).await;
@@ -510,7 +581,8 @@ impl App {
 
     pub async fn execute(self: &Arc<Self>, req: ExecuteRequest) -> ToolOutput {
         let namespaces = self.upstreams.namespaces();
-        let globals = exec_globals(&namespaces);
+        let typesafe = self.typesafe_in_sandbox(&namespaces);
+        let globals = exec_globals(&namespaces, typesafe);
         let js = match js::prepare(&req.code) {
             Ok(j) => j,
             Err(e) => return error_output(&e, Vec::new(), &globals),
@@ -537,7 +609,7 @@ impl App {
         } else {
             json!({})
         };
-        let catalog = self.catalog_for_run().await;
+        let catalog = self.catalog_for_run(false).await;
         let names = serde_json::to_string(&catalog.t3_names).unwrap_or_else(|_| "[]".into());
         let upstreams: Vec<Value> = namespaces.iter().map(|n| json!([n, aliases(&catalog.tools_of(n))])).collect();
         let caller_for_save = caller.clone();
@@ -559,6 +631,7 @@ impl App {
             globals: vec![
                 ("__names", names),
                 ("__upstreams", Value::Array(upstreams).to_string()),
+                ("__typesafe", crate::typesafe_sandbox::room(typesafe).to_string()),
                 ("vars", vars.to_string()),
             ],
             host,
@@ -592,15 +665,20 @@ impl App {
             Ok(j) => j,
             Err(e) => return error_output(&e, Vec::new(), SEARCH_GLOBALS),
         };
-        let catalog = self.catalog_for_run().await;
+        let catalog = self.catalog_for_run(true).await;
         let _slot = match self.run_slot().await {
             Ok(p) => p,
             Err(e) => return error_output(&e, Vec::new(), SEARCH_GLOBALS),
         };
+        let listed = if self.typesafe_in_sandbox(&self.upstreams.namespaces()) {
+            catalog.json_with(&[crate::catalog::typesafe_ask()])
+        } else {
+            catalog.json.clone()
+        };
         let out = sandbox::run(Run {
             js,
             prelude: SEARCH_PRELUDE,
-            globals: vec![("catalog", catalog.json.clone())],
+            globals: vec![("catalog", listed)],
             host: Arc::new(NoHost),
             limits: self.limits(None),
             keep_vars: false,
@@ -1023,6 +1101,7 @@ impl App {
                 let (ns, key) = (pick_ns(&args)?, key(&args, "del")?);
                 self.store.kv_del(&ns, &key).map(Value::Bool).map_err(store_err)
             }
+            crate::typesafe_sandbox::ASK_OP => Ok(self.wf.typesafe_sandbox_ask(args).await),
             "mem.list" => {
                 let ns = pick_ns(&args)?;
                 let prefix = args["prefix"].as_str().unwrap_or("");
@@ -1038,6 +1117,10 @@ impl App {
 }
 
 impl App {
+    pub(crate) fn typesafe_in_sandbox(&self, namespaces: &[String]) -> bool {
+        self.config().typesafe.in_sandbox() && !namespaces.iter().any(|n| n == crate::typesafe_sandbox::NAMESPACE)
+    }
+
     fn namespace_list(&self) -> String {
         let mut all = vec![T3_NAMESPACE.to_string()];
         all.extend(self.upstreams.namespaces());
@@ -1070,6 +1153,14 @@ impl App {
         caller: Option<&str>,
         catalog: &Catalog,
     ) -> Result<Value, String> {
+        let warmed;
+        let catalog = if catalog.t3_names.is_empty() {
+            self.warm_t3().await;
+            warmed = self.catalog();
+            &*warmed
+        } else {
+            catalog
+        };
         let resolved = if catalog.t3_names.is_empty() || catalog.t3_names.contains(name) {
             name.to_string()
         } else if catalog.t3_names.contains(&format!("t3_{name}")) {

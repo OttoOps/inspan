@@ -90,6 +90,7 @@ pub(crate) async fn start(replies: Vec<Reply>) -> (Arc<Mock>, String) {
     let app = Router::new()
         .route("/v1/systemone", post(answer))
         .route("/elsewhere/{*rest}", any(elsewhere))
+        .layer(axum::extract::DefaultBodyLimit::disable())
         .with_state(mock.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -107,11 +108,11 @@ pub(crate) fn ok(answers: Value) -> Reply {
     )
 }
 
-fn status(code: u16, body: Value) -> Reply {
+pub(crate) fn status(code: u16, body: Value) -> Reply {
     Reply::Json(code, body, Vec::new())
 }
 
-fn key_file(dir: &Path) -> String {
+pub(crate) fn key_file(dir: &Path) -> String {
     let path = dir.join("typesafe-api-key");
     std::fs::write(&path, format!("{MARKER}\n")).unwrap();
     format!("${{file:{}}}", path.display())
@@ -130,7 +131,7 @@ fn noul() -> Ask {
     Ask { state: json!("private state text"), questions, ..Ask::default() }
 }
 
-fn noul_answer() -> Value {
+pub(crate) fn noul_answer() -> Value {
     json!({ "private_question": { "type": "noul", "noul": 0.98 } })
 }
 

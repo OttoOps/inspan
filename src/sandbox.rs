@@ -268,7 +268,9 @@ pub async fn run(job: Run) -> Outcome {
                 let host = host.clone();
                 let m = m3.clone();
                 async move {
-                    let args: Value = serde_json::from_str(&args).unwrap_or(Value::Null);
+                    let parsed: Value = serde_json::from_str(&args).unwrap_or(Value::Null);
+                    drop(args);
+                    let args = parsed;
                     let r = match deadline {
                         Some(d) => CALL_DEADLINE.scope(d, host.call(op, args)).await,
                         None => host.call(op, args).await,

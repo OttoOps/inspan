@@ -65,6 +65,7 @@ mod trackers;
 mod types;
 mod typesafe;
 mod typesafe_key;
+mod typesafe_sandbox;
 mod update;
 mod upstream_catalog;
 mod upstream_client;
