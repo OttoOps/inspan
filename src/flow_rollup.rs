@@ -1331,6 +1331,7 @@ mod tests {
                 url: String::new(),
                 title: String::new(),
                 key: String::new(),
+                node: None,
             }),
             run: None,
             worker: None,
