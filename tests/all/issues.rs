@@ -345,6 +345,25 @@ async fn a_ticket_at_the_place_github_moved_the_issue_to_takes_the_report_off_th
 }
 
 #[tokio::test]
+async fn a_ticket_for_another_issue_at_a_moved_reports_old_address_leaves_it_listed_and_read() {
+    let h = H::new();
+    let mut moved = github_issue(4, "Issue 4", &[], CREATED);
+    moved["id"] = json!("I_4");
+    h.github.set_issue("Acme/new", moved);
+    result(&h.exec_as(WORKER, "async () => wf.issue({ url: 'Acme/old#4' })").await);
+    h.app.wf.apply_report_reads(&[found_as("acme/old#4", "Acme/old", &at(30), "I_4", "Acme/new", 4)]).await.unwrap();
+    h.wf(TICKET, "join", json!({"parent": BOARD, "label": "old#4", "role": "ticket", "issue": "Acme/old#4"})).await;
+    pin_node(&h, "I_other").await;
+    assert_eq!(disposition_in(&h, "Acme/old", 4), "triage/open", "the ticket works on another issue");
+
+    h.github.update_issue("Acme/new", 4, json!({"state": "CLOSED", "closedAt": at(40)}));
+    h.clock.set(&at(400));
+    h.app.wf.reconcile().await.unwrap();
+
+    assert_eq!(disposition_in(&h, "Acme/old", 4), "closed/closed", "the report is still read: {:?}", state_reads(&h));
+}
+
+#[tokio::test]
 async fn a_report_whose_launch_was_dropped_comes_back_as_first_reported() {
     let h = H::new();
     map_widgets(&h);
@@ -580,6 +599,8 @@ async fn queued_and_run_held_reports_stay_out_of_the_count_through_a_restart_unt
         "#1 has a launch card, #2 waits on #3, #4 is in a lane run, #5 keeps its label after a cancelled run"
     );
     assert!(entry(&h, FLOWING, 5)["why"].as_str().unwrap().contains("was cancelled"));
+    let saved: Value = serde_json::from_str(&h.app.store.meta_get("flow_queued").unwrap().unwrap()).unwrap();
+    assert!(saved["nodes"][format!("{FLOWING}#2")].is_string(), "the pass saves each issue's node: {saved}");
     let offer = entry(&h, FLOWING, 1);
     assert_eq!(offer["route"]["id"], h.app.wf.cards().unwrap()[0].id, "{offer}");
     assert_eq!(entry(&h, FLOWING, 4)["route"]["label"], "lane grader");
@@ -598,6 +619,27 @@ async fn queued_and_run_held_reports_stay_out_of_the_count_through_a_restart_unt
     h.reopen();
     assert_eq!(placed(&h), ["triage/open"; 5], "nothing launches them now, the launch card included");
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 5);
+}
+
+#[tokio::test]
+async fn flow_work_recorded_for_another_issue_at_the_same_address_leaves_the_report_in_triage() {
+    let h = H::build(Vec::new(), flow_config());
+    for n in 4..=7 {
+        report_issue(&h, FLOWING, n).await;
+        let read = found_as(&format!("{FLOWING}#{n}"), FLOWING, &at(30), &format!("I_{n}"), FLOWING, n);
+        h.app.wf.apply_report_reads(&[read]).await.unwrap();
+    }
+    for (n, node) in [(4, "I_other"), (5, "I_5")] {
+        let mut run: Value = serde_json::from_str(&lane_run(n, "active")).unwrap();
+        run["members"][0]["node"] = json!(node);
+        h.app.store.flow_run_add(&run.to_string()).unwrap();
+    }
+    let queue = json!({"flow": flow_config().flow, "keys": [format!("{FLOWING}#6"), format!("{FLOWING}#7")],
+                       "nodes": {format!("{FLOWING}#6"): "I_other", format!("{FLOWING}#7"): "I_7"}});
+    h.app.store.meta_set("flow_queued", &queue.to_string()).unwrap();
+
+    let placed: Vec<String> = (4..=7).map(|n| disposition_in(&h, FLOWING, n)).collect();
+    assert_eq!(placed, ["triage/open", "routed/run", "triage/open", "routed/queued"]);
 }
 
 #[tokio::test]
@@ -663,12 +705,28 @@ async fn a_worker_still_starting_under_its_ticket_routes_the_report() {
     report_issue(&h, "Acme/widgets", 42).await;
     h.wf(TICKET, "join", json!({"parent": BOARD, "label": "widgets#50", "role": "ticket", "issue": "Acme/widgets#50"}))
         .await;
+    let mut ticket = h.app.store.link_get(TICKET).unwrap().unwrap();
+    ticket.link = Some("https://t3/ticket".into());
+    h.app.store.link_save(&ticket).unwrap();
     h.wf(TICKET, "openChild", json!({"role": "worker", "label": "#50 PR 1/1", "issue": "Acme/widgets#42"})).await;
     let starting = entry(&h, "Acme/widgets", 42);
     assert_eq!(disposition(&h, 42), "routed/worker", "{starting}");
     assert_eq!(starting["why"], "Worker #50 PR 1/1 is starting under widgets#50.");
-    assert_eq!(starting["route"]["thread"], TICKET, "the ticket stands in until the worker has a thread");
+    let route = (&starting["route"]["thread"], &starting["route"]["link"]);
+    assert_eq!(
+        route,
+        (&json!(TICKET), &json!("https://t3/ticket")),
+        "the ticket stands in until the worker has a thread"
+    );
     assert_eq!(snapshot(&h)["counts"]["newIssues"], 0);
+
+    let mut launch = h.app.store.pending_all().unwrap().into_iter().find(|p| p.parent == TICKET).unwrap();
+    launch.thread = Some("mcp:starting".into());
+    launch.link = None;
+    h.app.store.pending_put(&launch).unwrap();
+    let launched = entry(&h, "Acme/widgets", 42);
+    let route = (&launched["route"]["thread"], &launched["route"]["link"]);
+    assert_eq!(route, (&json!("mcp:starting"), &Value::Null), "a thread never borrows another thread's link");
 
     h.wf(TICKET, "send", json!({"kind": "handoff", "body": "done"})).await;
     assert_eq!(disposition(&h, 42), "triage/unchecked", "a closed ticket launches no reserved worker");
