@@ -420,6 +420,7 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
         <textarea
           ref={field.el}
           id="issues"
+          data-reload-safe=""
           placeholder="One per line: owner/repo#41, PROJ-123, an issue URL, or project issue 41"
           aria-describedby="launch-hint"
           value={draft}
@@ -509,6 +510,7 @@ function AskForm({ hidden }: { hidden: boolean }) {
         <textarea
           ref={field.el}
           id="question"
+          data-reload-safe=""
           rows={1}
           placeholder="Ask about the board, or ask for work: cut a release of inspan"
           aria-label="Question about the board, or work to launch in a project"

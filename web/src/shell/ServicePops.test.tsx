@@ -602,43 +602,48 @@ describe("Auto-reload after an update", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("holds while a field the user edited stays on the page, even emptied and unfocused", async () => {
+  it("holds while a field the user edited stays on the page, even emptied, unfocused or hidden", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
     const reload = vi.fn();
-    const pops = (track: boolean) => (
+    const pops = (track: "shown" | "hidden" | "gone") => (
       <>
         <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
-        {track ? <input aria-label="Track" /> : null}
+        {track === "gone" ? null : (
+          <div hidden={track === "hidden"}>
+            <input aria-label="Track" />
+          </div>
+        )}
       </>
     );
-    const out = renderWithStore(pops(true));
+    const out = renderWithStore(pops("shown"));
     await out.emit({ service: { ...service, update: null } });
     const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Track" });
     await user.type(field, "core");
     await user.clear(field);
     field.blur();
+    out.view.rerender(<BoardStoreProvider store={out.store}>{pops("hidden")}</BoardStoreProvider>);
     await out.emit({ service: { ...service, version: "0.36.0", update: done } });
     await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
     expect(reload).not.toHaveBeenCalled();
-    out.view.rerender(<BoardStoreProvider store={out.store}>{pops(false)}</BoardStoreProvider>);
+    out.view.rerender(<BoardStoreProvider store={out.store}>{pops("gone")}</BoardStoreProvider>);
     await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("does not hold for a search, which is view state", async () => {
+  it("does not hold for a search, even focused, which is view state", async () => {
     const user = userEvent.setup();
     const reload = vi.fn();
     const out = renderWithStore(
       <>
         <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
-        <input type="search" aria-label="Search the board" data-view-state="" />
+        <input type="search" aria-label="Search the board" data-reload-safe="" />
       </>,
     );
     await out.emit({ service: { ...service, update: null } });
     const search = screen.getByRole("searchbox", { name: "Search the board" });
     await user.type(search, "flaky");
-    search.blur();
+    expect(search).toHaveFocus();
     await out.emit({ service: { ...service, version: "0.36.0", update: done } });
     expect(reload).toHaveBeenCalledTimes(1);
   });

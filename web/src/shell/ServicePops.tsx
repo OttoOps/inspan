@@ -62,6 +62,7 @@ export const AUTO_RELOAD_RETRY_MS = 2000;
 
 const EDITING = "input, textarea, select, [contenteditable]";
 const OPEN_DIALOG = 'dialog[open], [role="dialog"]:not([hidden])';
+const RELOAD_SAFE = "[data-reload-safe]";
 const TEXT_FIELD = ["textarea", ...["", "text", "search", "url", "email", "number", "tel", "password"].map((t) => (t ? `input[type="${t}"]` : "input:not([type])")), '[contenteditable]:not([contenteditable="false"])']
   .map((f) => `${f}:not([readonly]):not([disabled])`)
   .join(", ");
@@ -85,7 +86,7 @@ function useEdits(): Edits {
   useEffect(() => {
     const typed = (e: Event) => {
       const f = e.target;
-      if (f instanceof Element && f.matches(TEXT_FIELD) && !f.closest("[data-view-state]")) prune(edits).add(f);
+      if (f instanceof Element && f.matches(TEXT_FIELD) && !f.closest(RELOAD_SAFE)) prune(edits).add(f);
     };
     document.addEventListener("input", typed, true);
     return () => document.removeEventListener("input", typed, true);
@@ -98,8 +99,8 @@ function unsavedWork(store: BoardStore, { composer, dictation, edits }: Keepers)
   window.dispatchEvent(leave);
   if (leave.defaultPrevented) return true;
   const at = document.activeElement;
-  if (at instanceof Element && at.closest(EDITING)) return true;
-  if (document.querySelector(OPEN_DIALOG) || [...prune(edits)].some((f) => !f.closest("[hidden]"))) return true;
+  if (at instanceof Element && at.closest(EDITING) && !at.closest(RELOAD_SAFE)) return true;
+  if (document.querySelector(OPEN_DIALOG) || prune(edits).size > 0) return true;
   if (store.hasDrafts()) return true;
   if (dictation && Object.values(dictation.getSnapshot().notes).some((n) => n.retry !== null)) return true;
   return composer !== null && (composer.drafts.launch.trim() !== "" || composer.drafts.ask.trim() !== "");
