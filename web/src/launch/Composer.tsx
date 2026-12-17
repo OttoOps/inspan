@@ -523,6 +523,9 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
   useSlot(SLOTS.launch, "Dictate issues to launch", field, box, lock.submit, "Launches once the text is in.");
 
   useEffect(() => setErr(""), [draft, c.picks]);
+  useEffect(() => {
+    if (owed.current) owed.current.edited = true;
+  }, [draft]);
   useEffect(() => setOnceErr(""), [c.once, models.data]);
   useEffect(() => {
     if (!c.open) setEditing(false);
@@ -647,7 +650,6 @@ function LaunchForm({ hidden }: { hidden: boolean }) {
           onChange={(e) => {
             c.setDraft("launch", e.target.value);
             dict.typed(SLOTS.launch);
-            if (owed.current) owed.current.edited = true;
           }}
           onKeyDown={keys}
         />
