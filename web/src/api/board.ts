@@ -184,7 +184,9 @@ export interface RunPreview {
 
 export interface RunStartReply {
   run?: { id?: string; members?: unknown[] } | null;
-  optIn?: { status?: string }[] | null;
+  optIn?: { issue?: string; status?: string; error?: string | null }[] | null;
+  preview?: RunPreview | null;
+  pick?: unknown;
 }
 
 export interface ModelChoice {

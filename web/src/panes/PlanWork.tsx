@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GraphNode } from "../api/generated/GraphNode";
+import type { RunTarget } from "../api/generated/RunTarget";
+import { useOpenRun, useShowRun } from "../graph/RunDialog";
 import { bulkSummary } from "../graph/select";
 import { useOptionalComposer } from "../launch/ComposerProvider";
 import { useBoard, useBoardStore } from "../store/react";
@@ -9,7 +11,24 @@ import { useInspector } from "./inspect";
 import { Mark, type MarkState } from "./Mark";
 import { safeUrl } from "./needs";
 import { useNodeTarget } from "./nodeTarget";
-import { candidates, effectOf, itemResults, planItem, planRefs, policyLines, search, type ItemResult, type PlanAction, type PlanItem, type PlanState } from "./plan";
+import {
+  candidates,
+  effectOf,
+  epicPick,
+  itemResults,
+  laneNamed,
+  planItem,
+  planRefs,
+  policyLines,
+  runPicks,
+  search,
+  searchRuns,
+  type ItemResult,
+  type PlanAction,
+  type PlanItem,
+  type PlanState,
+  type RunPick,
+} from "./plan";
 import { nodeById } from "./queue";
 import "../graph/graph.css";
 import "./newIssues.css";
@@ -104,9 +123,50 @@ interface DialogProps {
   onClose: () => void;
   onLaunchElsewhere: (ref: string) => void;
   onInspect: (n: GraphNode) => void;
+  onRun: (t: RunTarget, from: HTMLElement) => void;
+  onShowRun: (id: string) => void;
 }
 
-function Item({ item, result, busy, onDrop, onOpen, onInspect, onRead }: { item: PlanItem; result: ItemResult | undefined; busy: boolean; onDrop: () => void; onOpen: () => void; onInspect: (() => void) | null; onRead: () => void }) {
+function RunLine({ pick, onRun, onShowRun }: { pick: RunPick; onRun: (t: RunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
+  const run = pick.open;
+  return (
+    <>
+      <button type="button" className="pl-link" data-act="run" aria-haspopup="dialog" onClick={(e) => onRun(pick.target, e.currentTarget)}>
+        {`Preview a run of ${pick.say}`}
+      </button>
+      {run ? (
+        <>
+          {` Flow run ${run.id} is already ${run.state} for it. `}
+          <button type="button" className="pl-link" data-act="show-run" onClick={() => onShowRun(run.id)}>{`Show run ${run.id}`}</button>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function Item({
+  item,
+  result,
+  busy,
+  run,
+  onDrop,
+  onOpen,
+  onInspect,
+  onRead,
+  onRun,
+  onShowRun,
+}: {
+  item: PlanItem;
+  result: ItemResult | undefined;
+  busy: boolean;
+  run: RunPick | null;
+  onDrop: () => void;
+  onOpen: () => void;
+  onInspect: (() => void) | null;
+  onRead: () => void;
+  onRun: (t: RunTarget, from: HTMLElement) => void;
+  onShowRun: (id: string) => void;
+}) {
   const u = item.url ? safeUrl(item.url) : null;
   return (
     <li className="pl-item" data-issue={item.key} data-state={item.state}>
@@ -133,8 +193,13 @@ function Item({ item, result, busy, onDrop, onOpen, onInspect, onRead }: { item:
       {item.order ? <p className="pl-meta" data-part="order">{`Ordering: ${item.order}.`}</p> : null}
       {item.subIssues ? (
         <p className="pl-meta" data-part="epic">
-          {`An epic with ${item.subIssues} ${item.subIssues === 1 ? "sub-issue" : "sub-issues"}. Here it is one issue: adding or launching it acts on it alone, not on its sub-issues. Launch epic in its details runs them.`}
-          {onInspect ? (
+          {`An epic with ${item.subIssues} ${item.subIssues === 1 ? "sub-issue" : "sub-issues"}. Here it is one issue: adding or launching it acts on it alone, not on its sub-issues. ${run ? "A flow run launches its open sub-issues instead." : "Launch epic in its details runs them."}`}
+          {run ? (
+            <>
+              {" "}
+              <RunLine pick={run} onRun={onRun} onShowRun={onShowRun} />
+            </>
+          ) : onInspect ? (
             <>
               {" "}
               <button type="button" className="pl-link" onClick={onInspect}>{`Open ${item.label}'s details`}</button>
@@ -171,7 +236,34 @@ function Item({ item, result, busy, onDrop, onOpen, onInspect, onRead }: { item:
   );
 }
 
-function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProps) {
+function RunList({ picks, onRun, onShowRun }: { picks: readonly RunPick[]; onRun: (t: RunTarget, from: HTMLElement) => void; onShowRun: (id: string) => void }) {
+  return (
+    <ul className="pl-cands pl-runs" aria-label="Epics and lanes">
+      {picks.map((r) => (
+        <li key={r.key} data-target={r.key}>
+          <button
+            type="button"
+            className="pl-cand"
+            aria-haspopup="dialog"
+            aria-label={`Preview a run of ${r.say}${r.title ? `, ${r.title}` : ""}: ${r.where}${r.open ? `, run ${r.open.id} ${r.open.state}` : ""}`}
+            onClick={(e) => onRun(r.target, e.currentTarget)}
+          >
+            <span className="pl-l">{r.name}</span>
+            {r.title ? <span className="pl-t">{r.title}</span> : null}
+            <span className="pl-where">{r.open ? `${r.where} · run ${r.open.id} ${r.open.state}` : r.where}</span>
+          </button>
+          {r.open ? (
+            <button type="button" className="ni-btn pl-show" data-quiet="" data-act="show-run" onClick={() => onShowRun(r.open!.id)}>
+              {`Show run ${r.open.id}`}
+            </button>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect, onRun, onShowRun }: DialogProps) {
   const store = useBoardStore();
   const board = useBoard((s) => s.board);
   const snap = useBoard((s) => s.flow);
@@ -227,6 +319,9 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
   const found = useMemo(() => search(pool, text), [pool, text]);
   const typed = useMemo(() => planRefs(text), [text]);
   const typedOk = typed.refs.length > 0 && !typed.bad.length;
+  const picks = useMemo(() => (flowOn ? runPicks(v) : []), [flowOn, v]);
+  const runsFound = useMemo(() => searchRuns(picks, text, typed.refs), [picks, text, typed.refs]);
+  const runsShown = runsFound.slice(0, PLAN_SHOWN);
   const addN = items.filter((i) => i.add.ok).length;
   const launchN = items.filter((i) => i.launch.ok).length;
   const off = busy || writing;
@@ -356,7 +451,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
       <div className="rd-head">
         <h2 id={head}>Plan work</h2>
         <p className="rd-meta" id={sub}>
-          Pick issues to add to the flow's queue or to launch now. Nothing changes until you press an action.
+          Pick issues to add to the flow's queue or to launch now, or preview a run of an epic or a lane. Nothing changes until you press an action.
         </p>
       </div>
       <div className="rd-body pl-body">
@@ -384,7 +479,7 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
               enterKeyHint="go"
               autoComplete="off"
               spellCheck={false}
-              placeholder="owner/repo#41, an issue URL, or words from a title"
+              placeholder="owner/repo#41, an issue URL, a lane, or words from a title"
               aria-describedby={hintId}
               value={text}
               onChange={(e) => {
@@ -394,9 +489,12 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
               onKeyDown={(e) => {
                 if (e.key !== "Enter") return;
                 e.preventDefault();
-                if (typedOk) takeTyped();
+                const lane = laneNamed(picks, text);
+                if (lane) onRun(lane.target, e.currentTarget);
+                else if (typedOk) takeTyped();
                 else if (found.length === 1) toggle(found[0]!.ref, found[0]!.key, found[0]!.label);
-                else if (text.trim()) setHint(typed.refs.length ? `Not an issue reference: ${typed.bad.join(", ")}.` : "Pick an issue from the list, or type owner/repo#41 or paste an issue URL.");
+                else if (!found.length && runsFound.length === 1) onRun(runsFound[0]!.target, e.currentTarget);
+                else if (text.trim()) setHint(typed.refs.length ? `Not an issue reference: ${typed.bad.join(", ")}.` : "Pick an issue, epic or lane from the lists, or type owner/repo#41, an issue URL or a lane's name.");
               }}
             />
           </label>
@@ -426,6 +524,22 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
           ) : null}
           {listNote ? <p className="pl-meta">{listNote}</p> : null}
         </section>
+        {v?.enabled && flowOn ? (
+          <section className="pl-sec" data-part="runs" aria-labelledby={`${head}-runs`}>
+            <h3 id={`${head}-runs`}>Run an epic or a lane</h3>
+            <p className="pl-meta">A run covers one epic's open sub-issues or one lane's issues, never the issues picked above. Pick one to preview the run: nothing starts until you confirm it there.</p>
+            {runsShown.length ? <RunList picks={runsShown} onRun={onRun} onShowRun={onShowRun} /> : null}
+            <p className="pl-meta">
+              {!picks.length
+                ? "The flow has no open epic or lane to run."
+                : !runsFound.length
+                  ? "No epic or lane matches."
+                  : runsFound.length > PLAN_SHOWN
+                    ? `Showing ${PLAN_SHOWN} of ${runsFound.length}. Type more to narrow the list.`
+                    : ""}
+            </p>
+          </section>
+        ) : null}
         <section className="pl-sec" data-part="picked" aria-labelledby={`${head}-picked`}>
           <h3 id={`${head}-picked`}>
             Picked <span className="rd-n num">{items.length}</span>
@@ -442,6 +556,9 @@ function PlanDialog({ draft, onClose, onLaunchElsewhere, onInspect }: DialogProp
                       item={i}
                       result={results.get(i.key)}
                       busy={off}
+                      run={i.github && i.subIssues ? epicPick(picks, i.ref) : null}
+                      onRun={onRun}
+                      onShowRun={onShowRun}
                       onDrop={() => drop(i.key)}
                       onOpen={() => onLaunchElsewhere(i.ref)}
                       onInspect={node && i.subIssues ? () => onInspect(node) : null}
@@ -545,8 +662,29 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function PlanHost({ draft, onClose, onLaunchElsewhere, from, close, inspect }: Omit<DialogProps, "onInspect"> & { from: { current: HTMLElement | null }; close: (focus?: boolean) => void; inspect: ReturnType<typeof useInspector>["inspect"] }) {
+function PlanHost({ draft, onClose, onLaunchElsewhere, from, close, inspect }: Omit<DialogProps, "onInspect" | "onRun" | "onShowRun"> & { from: { current: HTMLElement | null }; close: (focus?: boolean) => void; inspect: ReturnType<typeof useInspector>["inspect"] }) {
   const targetOf = useNodeTarget();
+  const openRun = useOpenRun();
+  const showRun = useShowRun();
+  const onRun = useCallback(
+    (t: RunTarget, el: HTMLElement) =>
+      openRun(t, el, {
+        land: () => {
+          const back = from.current;
+          close(false);
+          return back;
+        },
+      }),
+    [openRun, from, close],
+  );
+  const onShowRun = useCallback(
+    (id: string) => {
+      const back = from.current;
+      close(false);
+      showRun(id, back);
+    },
+    [showRun, from, close],
+  );
   const onInspect = useCallback(
     (n: GraphNode) => {
       const back = from.current;
@@ -555,5 +693,5 @@ function PlanHost({ draft, onClose, onLaunchElsewhere, from, close, inspect }: O
     },
     [from, close, inspect, targetOf],
   );
-  return <PlanDialog draft={draft} onClose={onClose} onLaunchElsewhere={onLaunchElsewhere} onInspect={onInspect} />;
+  return <PlanDialog draft={draft} onClose={onClose} onLaunchElsewhere={onLaunchElsewhere} onInspect={onInspect} onRun={onRun} onShowRun={onShowRun} />;
 }

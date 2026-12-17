@@ -3088,7 +3088,11 @@ The top of the planner says how work starts under the current config:
   cannot set, or, with no `flow.optIn`, by being open in a covered
   repository;
 - that the flow takes ready issues by priority, milestone due date and age,
-  and that the order you pick issues in changes nothing.
+  and that the order you pick issues in changes nothing;
+- what a flow run does: it launches one epic's open sub-issues or one lane's
+  issues in dependency order, in its own run slots and with no launch card,
+  and only once you preview it and confirm. With `flow.launch` set to `off`,
+  it says a run would launch nothing.
 
 With the flow queue off or not enabled, it says there is no queue to add to
 and only Launch now starts work. When the last flow read failed or came back
@@ -3130,10 +3134,45 @@ Each picked issue shows:
   and fills it into Launch.
 
 An issue with sub-issues is still one issue here: adding or launching it acts
-on it alone. Its details, linked from the planner, hold **Launch epic…** for
-a [flow run](#launching-a-lane-or-an-epic) over its sub-issues. With several
-issues picked, the planner says each action acts on every issue on its own,
-and that they are not an epic or a run.
+on it alone. Its entry offers **Preview a run of epic owner/repo#n**, which
+opens the [flow run preview](#launching-a-lane-or-an-epic) over its open
+sub-issues. With several issues picked, the planner says each action acts on
+every issue on its own, and that they are not an epic or a run.
+
+**Run an epic or a lane** lists, from the flow's last read, each lane named by
+a track and each open epic with at least one open sub-issue, up to 40 at a
+time. The search box filters it too, and an epic's reference or URL finds it.
+Each entry gives an epic's full `owner/repo#n` reference and title, so two
+epics with the same title in different repositories stay apart, or a lane's
+name, its open issues and the repositories they are in. A track with the same
+name in two repositories is one lane, as it is in a run, while tracks whose
+names differ only in case are two lanes. An entry with an open flow run names
+the run and offers **Show run**, which closes the planner and moves focus to
+that run in Flow runs. Tap or click an entry to open its preview, or type a
+lane's name and press `Enter`. A run covers only that epic or lane, never the
+issues picked above.
+
+The preview is the same dialog as the graph's, on top of the planner, and it
+names each issue by its full `owner/repo#n` reference. Closing it, with Close,
+`Esc` or Back, writes nothing and puts focus back where it was in the planner.
+**Start run** starts the run once:
+
+- When the run starts as previewed, the preview says it is opening the run,
+  then the planner closes and focus moves to the run in Flow runs, with its
+  issues shown. If Flow runs does not show the run within 10 seconds, the
+  preview stays open and says so, and moves to the run as soon as a later
+  read of the flow shows it. **Show run** asks for a new read of the flow,
+  which starts once any read already under way finishes.
+- When the run starts with a different plan, the preview stays open and says
+  what changed: issues that left or joined the run, issues that moved between
+  Starts now and Waits or now wait for another reason, issues that took the
+  opt-in label or no longer needed it, issues that could not take it and stay out,
+  and issues of the run that its first launch pass could not launch or put
+  off. **Show run** then moves to the run.
+- When the start fails, the preview says why and runs again before Start run
+  can send another start. When no reply came back, it also says the run may
+  have started, so check Flow runs first, and it keeps saying so through
+  later previews until the next start.
 
 Under the picked issues, the planner describes what each action would do with
 the current picks:
@@ -3168,7 +3207,8 @@ it again.
 
 A [flow run](globals.md#flow-runs) launches a whole lane, or the open
 sub-issues of an epic, in dependency order. While the config has a `flow`
-block, you start one from the dependency graph in Queue & Graph:
+block, you start one from the dependency graph in Queue & Graph, or from
+[the planner](#planning-work) with no graph at all:
 
 - **Launch lane** sits at the right end of each lane heading that holds an
   open issue, and the lane title's [context menu](#context-menus) has the same

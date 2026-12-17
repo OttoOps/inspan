@@ -16,6 +16,10 @@
 .pl-l a { color: inherit; }
 .pl-t { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .pl-where { color: var(--fg-3); font-size: 12px; white-space: nowrap; }
+.pl-runs li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.pl-runs .pl-cand { flex: 1 1 240px; width: auto; }
+.pl-runs .pl-l, .pl-runs .pl-where { white-space: normal; overflow-wrap: anywhere; }
+.pl-show { flex: none; }
 .pl-items { margin: 0; padding: 0; list-style: none; }
 .pl-item { padding: 8px 0; border-top: 1px solid var(--border); }
 .pl-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
@@ -40,5 +44,6 @@
 
 @media (pointer: coarse) {
   .plan-dlg .ni-btn, .pl-cand { min-height: 44px; height: auto; }
+  .plan-dlg .pl-link { display: inline-flex; align-items: center; min-height: 44px; }
   .pl-find input { height: 44px; font-size: 16px; }
 }

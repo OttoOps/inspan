@@ -191,3 +191,230 @@ test("closes on Escape with nothing written and focus back on Plan work", async 
   await expect(plan).toBeFocused();
   expect(sent).toEqual([]);
 });
+
+const at = (repo: string, n: number, extra: Record<string, unknown> = {}) => node(n, { ...ref(n, repo), id: `${repo}#${n}`, title: `${repo} issue ${n}`, ...extra });
+
+const entry = (repo: string, n: number, status: string, why = "") => ({ ...ref(n, repo), id: `${repo}#${n}`, title: `${repo} issue ${n}`, status, why });
+
+const runOf = (id: string, target: Record<string, string>, slots = 2, state = "active", members = [entry("acme/widgets", 5, "ready")]) => ({
+  id,
+  target,
+  slots,
+  state,
+  startedAt: "2026-12-16T09:00:00Z",
+  updatedAt: "2026-12-16T09:00:00Z",
+  progress: { total: 1, running: 0, blocked: 0, ready: 1, waiting: 0, skipped: 0, stalled: 0, done: 0 },
+  members,
+});
+
+function runView(runs: unknown[] = []) {
+  return {
+    ...view,
+    launch: "ask",
+    runs,
+    graph: {
+      nodes: [
+        at("acme/widgets", 5, { track: "core" }),
+        at("acme/widgets", 6),
+        at("acme/gadgets", 2, { track: "core" }),
+        at("acme/widgets", 7, { track: "Core" }),
+        at("acme/widgets", 8, { title: "Gizmo epic", subIssues: ["acme/widgets#5", "acme/widgets#6"] }),
+        at("beta/widgets", 8, { title: "Gizmo epic", subIssues: ["beta/widgets#9"] }),
+        at("beta/widgets", 9),
+      ],
+      edges: [],
+      warnings: [],
+    },
+  };
+}
+
+interface Sent {
+  path: string;
+  body: Record<string, unknown>;
+}
+
+async function serveRuns(page: Page, opts: { runs?: unknown[]; preview: (body: Record<string, unknown>) => Promise<unknown>; start?: (body: Record<string, unknown>) => { reply: unknown; run: unknown; status?: number } }) {
+  await serveBoard(page, { ...boardState(), flow: true });
+  let runs = opts.runs ?? [];
+  const sent: Sent[] = [];
+  await page.route(/\/api\/flow(\/.*)?$/, async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (req.method() === "GET") return route.fulfill({ status: 200, json: runView(runs) });
+    const body = (req.postDataJSON() ?? {}) as Record<string, unknown>;
+    sent.push({ path, body });
+    if (path === "/api/flow/runs/preview") return route.fulfill({ status: 200, json: await opts.preview(body) });
+    if (path === "/api/flow/runs" && opts.start) {
+      const { reply, run, status } = opts.start(body);
+      runs = [...runs, run];
+      return route.fulfill({ status: status ?? 200, json: reply });
+    }
+    return route.fulfill({ status: 500, json: { error: `unexpected ${path}` } });
+  });
+  return sent;
+}
+
+const writes = (sent: Sent[]) => sent.filter((s) => s.path !== "/api/flow/runs/preview");
+
+async function openPlan(page: Page, isMobile: boolean) {
+  await page.goto("#queue");
+  await press(isMobile, lead(page).getByRole("button", { name: /^Plan work/ }));
+  const d = dialog(page);
+  await expect(d).toBeVisible();
+  return d;
+}
+
+test("picks one of two same-titled epics, previews it again on a slot change, ignores the stale reply, and lands on the run", async ({ page, isMobile }) => {
+  const shown = (slots: number) => ({
+    slots,
+    free: 1,
+    optIn: slots === 1 ? [] : [entry("beta/widgets", 9, "start")],
+    start: [entry("beta/widgets", 9, "start")],
+    wait: slots === 1 ? [] : [entry("beta/widgets", 10, "waiting", "waits on widgets#9")],
+    skipped: [],
+  });
+  const sent = await serveRuns(page, {
+    preview: async (b) => {
+      if (b.slots === 2) await new Promise((r) => setTimeout(r, 1500));
+      return shown(Number(b.slots));
+    },
+    start: (b) => ({ reply: { run: { id: "run-7", members: [1] }, optIn: [], preview: shown(Number(b.slots)) }, run: runOf("run-7", { kind: "epic", epic: "beta/widgets#8" }, 1) }),
+  });
+  const d = await openPlan(page, isMobile);
+  await expect(d.getByRole("region", { name: "How work starts" })).toContainText("A flow run takes one epic's open sub-issues or one lane's issues");
+  await d.getByRole("searchbox", { name: "Issue, URL or search" }).fill("gizmo epic");
+  const runs = d.getByRole("list", { name: "Epics and lanes" });
+  await expect(runs.getByRole("button", { name: /^Preview a run of/ })).toHaveCount(2);
+  await expect(runs.getByRole("button", { name: /^Preview a run of epic acme\/widgets#8, Gizmo epic/ })).toBeVisible();
+  await press(isMobile, runs.getByRole("button", { name: /^Preview a run of epic beta\/widgets#8, Gizmo epic/ }));
+
+  const rd = page.getByRole("dialog", { name: "Launch epic widgets#8" });
+  await expect(rd).toContainText("beta/widgets#8: Gizmo epic.");
+  const slots = rd.getByRole("spinbutton", { name: "Run slots" });
+  await slots.fill("1");
+  await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free.");
+  await page.waitForTimeout(1800);
+  await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free.");
+  await expect(rd.locator('[data-part="optin"]')).toHaveCount(0);
+  expect(sent.map((s) => s.body)).toEqual([
+    { epic: "beta/widgets#8", slots: 2 },
+    { epic: "beta/widgets#8", slots: 1 },
+  ]);
+
+  await press(isMobile, rd.getByRole("button", { name: "Start run" }));
+  await expect(rd).toHaveCount(0);
+  await expect(d).toHaveCount(0);
+  const row = page.locator('[data-pane="runs"] [data-run="run-7"]');
+  await expect(row.locator('[data-act="members"]')).toBeFocused();
+  await expect(row.locator('[data-act="members"]')).toHaveAttribute("aria-expanded", "true");
+  expect(writes(sent)).toEqual([{ path: "/api/flow/runs", body: { epic: "beta/widgets#8", slots: 1 } }]);
+});
+
+test("runs a lane by name among same-named lanes, cancels with nothing written, and shows an open run", async ({ page, isMobile }) => {
+  const sent = await serveRuns(page, {
+    runs: [runOf("run-2", { kind: "lane", lane: "core" })],
+    preview: async (b) => ({ slots: Number(b.slots), free: 1, optIn: [entry("acme/widgets", 7, "start")], start: [entry("acme/widgets", 7, "start")], wait: [], skipped: [] }),
+  });
+  const d = await openPlan(page, isMobile);
+  const box = d.getByRole("searchbox", { name: "Issue, URL or search" });
+  await box.fill("core");
+  const runs = d.getByRole("list", { name: "Epics and lanes" });
+  await expect(runs.locator('[data-target="lane:core"]')).toContainText("2 open issues in acme/gadgets and acme/widgets · run run-2 active");
+  await expect(runs.locator('[data-target="lane:Core"]')).toContainText("1 open issue in acme/widgets");
+
+  await box.fill("Core");
+  await box.press("Enter");
+  const rd = page.getByRole("dialog", { name: "Launch lane Core" });
+  await expect(rd.locator('[data-part="optin"]')).toContainText("acme/widgets issue 7");
+  await expect(rd.getByRole("status")).toHaveText("Starts 1 now and 0 as they free. Opts in 1 first.");
+  if (isMobile) await rd.getByRole("button", { name: "Close" }).tap();
+  else await page.keyboard.press("Escape");
+  await expect(rd).toHaveCount(0);
+  await expect(d).toBeVisible();
+  await expect(box).toBeFocused();
+
+  await box.fill("core");
+  await press(isMobile, runs.locator('[data-target="lane:core"]').getByRole("button", { name: "Show run run-2" }));
+  await expect(d).toHaveCount(0);
+  await expect(page.locator('[data-pane="runs"] [data-run="run-2"] [data-act="members"]')).toBeFocused();
+  expect(sent.map((s) => s.body)).toEqual([{ lane: "Core", slots: 2 }]);
+  expect(writes(sent)).toEqual([]);
+});
+
+test("shows a partial start when the flow changed and an opt-in failed, then lands on the run", async ({ page, isMobile }) => {
+  const shown = { slots: 2, free: 1, optIn: [entry("acme/widgets", 5, "start")], start: [entry("acme/widgets", 5, "start")], wait: [entry("acme/gadgets", 2, "waiting", "waits on a free run slot")], skipped: [] };
+  const got = { ...shown, start: [entry("acme/widgets", 5, "start"), entry("acme/gadgets", 2, "start")], wait: [] };
+  const sent = await serveRuns(page, {
+    preview: async () => shown,
+    start: () => ({
+      reply: { run: { id: "run-8", members: [{ repo: "acme/gadgets", number: 2 }] }, optIn: [{ issue: "acme/widgets#5", status: "error", error: "GitHub refused the label" }], preview: got },
+      run: runOf("run-8", { kind: "lane", lane: "core" }, 2, "active", [entry("acme/gadgets", 2, "running")]),
+    }),
+  });
+  const d = await openPlan(page, isMobile);
+  await d.getByRole("searchbox", { name: "Issue, URL or search" }).fill("core");
+  await press(isMobile, d.getByRole("list", { name: "Epics and lanes" }).getByRole("button", { name: /^Preview a run of lane core:/ }));
+  const rd = page.getByRole("dialog", { name: "Launch lane core" });
+  await expect(rd).toContainText("Its issues are in acme/gadgets, acme/widgets.");
+  await press(isMobile, rd.getByRole("button", { name: "Start run" }));
+  const out = rd.locator('[data-part="outcome"]');
+  await expect(out).toContainText("The flow changed after the preview: acme/gadgets#2 now starts at once.");
+  await expect(out).toContainText("acme/widgets#5 could not be opted in, so it stays out of the run: GitHub refused the label.");
+  await expect(rd.getByRole("status")).toHaveText("Started flow run run-8 for lane core with 1 issue. 1 could not be opted in and stay out of the run.");
+  await expect(rd.getByRole("button", { name: "Start run" })).toHaveCount(0);
+  await press(isMobile, rd.getByRole("button", { name: "Show run run-8" }));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator('[data-pane="runs"] [data-run="run-8"] [data-act="members"]')).toBeFocused();
+  await expect(page.locator('[data-pane="runs"] [data-run="run-8"] .run-mem')).toContainText("acme/gadgets issue 2");
+  expect(writes(sent)).toEqual([{ path: "/api/flow/runs", body: { lane: "core", slots: 2 } }]);
+});
+
+test("keeps Start run off for an epic with no eligible sub-issue, picked by its URL", async ({ page, isMobile }) => {
+  const sent = await serveRuns(page, {
+    preview: async () => ({ slots: 2, free: 1, optIn: [], start: [], wait: [], skipped: [entry("acme/widgets", 5, "skipped", "A ticket is already running for it."), entry("acme/widgets", 6, "skipped", "Closed.")] }),
+  });
+  const d = await openPlan(page, isMobile);
+  const box = d.getByRole("searchbox", { name: "Issue, URL or search" });
+  await box.fill("https://github.com/acme/widgets/issues/8");
+  await press(isMobile, d.getByRole("button", { name: "Pick https://github.com/acme/widgets/issues/8" }));
+  const item = d.locator('.pl-item[data-issue="acme/widgets#8"]');
+  await expect(item.locator('[data-part="epic"]')).toContainText("A flow run launches its open sub-issues instead.");
+  await press(isMobile, item.getByRole("button", { name: "Preview a run of epic acme/widgets#8" }));
+  const rd = page.getByRole("dialog", { name: "Launch epic widgets#8" });
+  await expect(rd.getByRole("status")).toHaveText("Nothing here can run: every issue is skipped.");
+  await expect(rd.locator('[data-part="skip"]')).toContainText("A ticket is already running for it.");
+  const go = rd.getByRole("button", { name: "Start run" });
+  await expect(go).toHaveAttribute("aria-disabled", "true");
+  if (isMobile) await go.tap({ force: true });
+  else await press(false, go);
+  await expect(rd).toBeVisible();
+  await press(isMobile, rd.getByRole("button", { name: "Close" }));
+  await expect(rd).toHaveCount(0);
+  await expect(d).toBeVisible();
+  expect(writes(sent)).toEqual([]);
+});
+
+test("reports a start the service refused after every opt-in failed, previews again, and Back closes only the preview", async ({ page, isMobile }) => {
+  const shown = { slots: 2, free: 1, optIn: [entry("acme/widgets", 5, "start")], start: [entry("acme/widgets", 5, "start")], wait: [], skipped: [] };
+  const sent = await serveRuns(page, {
+    preview: async () => shown,
+    start: () => ({ status: 400, reply: { error: "nothing to run: no issue in lane core could be opted in" }, run: runOf("run-5", { kind: "lane", lane: "core" }, 2, "cancelled") }),
+  });
+  const d = await openPlan(page, isMobile);
+  const box = d.getByRole("searchbox", { name: "Issue, URL or search" });
+  await box.fill("core");
+  await box.press("Enter");
+  const rd = page.getByRole("dialog", { name: "Launch lane core" });
+  await press(isMobile, rd.getByRole("button", { name: "Start run" }));
+  await expect.poll(() => sent.filter((s) => s.path === "/api/flow/runs/preview").length).toBe(2);
+  await expect(rd.getByRole("status")).toHaveText("Could not start the run: nothing to run: no issue in lane core could be opted in. The preview runs again first. Starts 1 now and 0 as they free. Opts in 1 first.");
+  await expect(rd.getByRole("button", { name: "Start run" })).not.toHaveAttribute("aria-disabled", "true");
+  await expect(page.locator('[data-pane="runs"] [data-act="history"]')).toContainText("1 finished");
+
+  await page.goBack();
+  await expect(rd).toHaveCount(0);
+  await expect(d).toBeVisible();
+  await page.goBack();
+  await expect(d).toHaveCount(0);
+  expect(writes(sent)).toEqual([{ path: "/api/flow/runs", body: { lane: "core", slots: 2 } }]);
+});

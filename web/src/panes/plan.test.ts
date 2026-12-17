@@ -5,7 +5,7 @@ import type { GraphNode } from "../api/generated/GraphNode";
 import { flowView } from "../test/fixtures";
 import { blocked, issue, ref, run } from "../test/flow";
 import { node } from "../test/tickets";
-import { candidates, coveredRepos, effectOf, itemResults, optInRule, planItem, planRefs, policyLines, search, UNCOVERED_LOCK } from "./plan";
+import { candidates, coveredRepos, effectOf, epicPick, itemResults, laneNamed, optInRule, planItem, planRefs, policyLines, runPicks, search, searchRuns, UNCOVERED_LOCK } from "./plan";
 
 const open = (n: number, over: Partial<GraphNode> = {}) => node(n, null, { ticket: null, optIn: { on: false, inFlow: false }, ...over });
 
@@ -142,7 +142,9 @@ describe("policy", () => {
     expect(policyLines(ctx(view({ launch: "off" })))[0]).toMatch(/^Launch is off: .*Only Launch now starts work\.$/);
     expect(policyLines(ctx(view({ launch: "ask" })))[0]).toMatch(/Members of an active flow run launch on their own, with no card\./);
     expect(policyLines(ctx())[1]).toMatch(/opt-in label/);
-    expect(policyLines(ctx()).at(-1)).toMatch(/The order you pick issues in here changes nothing\.$/);
+    expect(policyLines(ctx()).at(-2)).toMatch(/The order you pick issues in here changes nothing\.$/);
+    expect(policyLines(ctx()).at(-1)).toMatch(/^A flow run takes one epic's open sub-issues or one lane's issues .*only once you preview it and confirm\.$/);
+    expect(policyLines(ctx(view({ launch: "off" }))).at(-1)).toMatch(/launch is off, so a run would launch nothing\.$/);
     expect(policyLines(ctx(null, false))).toEqual([expect.stringMatching(/^The flow queue is off/)]);
     expect(policyLines(ctx(view({ enabled: false })))[0]).toMatch(/not enabled/);
   });
@@ -209,5 +211,54 @@ describe("results", () => {
   it("does not offer a retry for a launch T3 has not confirmed", () => {
     const res: BulkFlowResponse = { ok: false, action: "launch", flow: null, results: [{ issue: "acme/widgets#5", ok: false, status: "error", error: "unconfirmed", permission: false, launch: { ok: false, pending: true } }] };
     expect(itemResults("launch", res).get("acme/widgets#5")).toMatchObject({ ok: false, retry: false, text: expect.stringMatching(/not confirmed/) });
+  });
+});
+
+describe("run targets", () => {
+  const twins = () =>
+    view({
+      runs: [run("run-2", "active", { target: { kind: "lane", lane: "core" } })],
+      graph: {
+        nodes: [
+          open(1, { track: "core" }),
+          open(2, { track: "core", repo: "acme/gadgets", id: "acme/gadgets#2", label: "gadgets#2" }),
+          open(3, { track: "Core" }),
+          open(4, { track: "done", state: "closed" }),
+          open(5, { title: "Gizmo epic", subIssues: ["acme/widgets#1", "acme/widgets#4"] }),
+          open(5, { title: "Gizmo epic", repo: "beta/widgets", id: "beta/widgets#5", label: "widgets#5", subIssues: ["beta/widgets#6"] }),
+          open(6, { repo: "beta/widgets", id: "beta/widgets#6", label: "widgets#6" }),
+          open(7, { subIssues: ["acme/widgets#4"] }),
+        ],
+        edges: [],
+        warnings: [],
+      },
+    });
+
+  it("lists each track lane and each epic with open sub-issues by its full reference", () => {
+    const picks = runPicks(twins());
+    expect(picks.map((p) => [p.key, p.name, p.where])).toEqual([
+      ["lane:core", "Lane core", "2 open issues in acme/gadgets and acme/widgets"],
+      ["lane:Core", "Lane Core", "1 open issue in acme/widgets"],
+      ["epic:acme/widgets#5", "Epic acme/widgets#5", "1 open sub-issue"],
+      ["epic:beta/widgets#5", "Epic beta/widgets#5", "1 open sub-issue"],
+    ]);
+    expect(picks[0]!.open?.id).toBe("run-2");
+    const byUrl = runPicks(view({ ...twins(), runs: [run("run-3", "paused", { target: { kind: "epic", epic: "https://github.com/beta/widgets/issues/5" } })] }));
+    expect(byUrl.find((p) => p.key === "epic:beta/widgets#5")?.open?.id).toBe("run-3");
+    expect(byUrl.find((p) => p.key === "epic:acme/widgets#5")?.open).toBeNull();
+    expect(picks[1]!.open).toBeNull();
+    expect(runPicks(view({ enabled: false }))).toEqual([]);
+  });
+
+  it("finds a lane by its exact name and an epic by reference or URL", () => {
+    const picks = runPicks(twins());
+    expect(laneNamed(picks, " core ")?.key).toBe("lane:core");
+    expect(laneNamed(picks, "Core")?.key).toBe("lane:Core");
+    expect(laneNamed(picks, "CORE")).toBeNull();
+    expect(laneNamed(picks, "")).toBeNull();
+    expect(epicPick(picks, "Beta/Widgets#5")?.key).toBe("epic:beta/widgets#5");
+    expect(searchRuns(picks, "https://github.com/beta/widgets/issues/5", ["https://github.com/beta/widgets/issues/5"]).map((p) => p.key)).toEqual(["epic:beta/widgets#5"]);
+    expect(searchRuns(picks, "gizmo", []).map((p) => p.key)).toEqual(["epic:acme/widgets#5", "epic:beta/widgets#5"]);
+    expect(searchRuns(picks, "gadgets", []).map((p) => p.key)).toEqual(["lane:core"]);
   });
 });

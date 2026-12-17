@@ -11,7 +11,7 @@ import { Mark } from "./Mark";
 import { usePaneMemory } from "./memory";
 import { runStarts } from "./queueLead";
 import { refKey } from "./needs";
-import { cancelSays, issueId, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns } from "./queue";
+import { cancelSays, issueId, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
@@ -200,7 +200,7 @@ export function FlowRuns() {
   const { v, runs } = useRuns();
   const store = useBoardStore();
   const seen = useBoard((s) => s.flowSeen);
-  const [folds, setFolds] = usePaneMemory<readonly string[]>("runs:open", NO_FOLDS);
+  const [folds, setFolds] = usePaneMemory<readonly string[]>(RUNS_OPEN_KEY, NO_FOLDS);
   const [history, setHistory] = usePaneMemory("runs:history", false);
   const [sel, setSel] = usePaneMemory<Focus | null>("runs:sel", null);
   const [was, setWas] = usePaneMemory<readonly string[] | null>("runs:was", null);

@@ -307,7 +307,7 @@ export function QueueLead() {
       </ul>
       <div className="ql-plan">
         {plan ? (
-          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: queue or launch issues" onClick={(e) => plan.show(e.currentTarget)}>
+          <button type="button" className="ni-btn ql-plan-btn" data-go="" data-act="plan" aria-label="Plan work: queue or launch issues, or run an epic or lane" onClick={(e) => plan.show(e.currentTarget)}>
             Plan work
           </button>
         ) : null}

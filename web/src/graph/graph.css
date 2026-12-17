@@ -119,10 +119,14 @@
 .rd-n { color: var(--fg-2); font: 700 12px/16px var(--mono); }
 .rd-list { margin: 0; padding: 0; list-style: none; }
 .rd-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--border); }
-.rd-tl { font: 600 12px/16px var(--mono); }
+.rd-tl { min-width: 0; font: 600 12px/16px var(--mono); overflow-wrap: anywhere; }
 .rd-tl a { color: inherit; }
 .rd-ttl { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .rd-why { grid-column: 2; color: var(--fg-2); font-size: 12.5px; line-height: 17px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .rd-list li { grid-template-columns: minmax(0, 1fr); }
+  .rd-why { grid-column: 1; }
+}
 .rd-none { margin: 0; color: var(--fg-3); font-size: 13px; line-height: 18px; }
 .rd-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; padding: 10px 16px; border-top: 1px solid var(--border); background: var(--surface-2); }
 .rd-msg { flex: 1 1 200px; min-width: 0; margin: 0; color: var(--fg-2); font-size: 13px; line-height: 18px; }

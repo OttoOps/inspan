@@ -6,6 +6,12 @@ import { boardState, flowView } from "../test/fixtures";
 import { stubShowModal } from "../test/dialog";
 import { blocked, issue, ref } from "../test/flow";
 import { mountPane, node, NOW } from "../test/tickets";
+import type { RunPreview, RunStartReply } from "../api/board";
+import { ApiError } from "../api/errors";
+import type { RunEntry } from "../api/generated/RunEntry";
+import { RunProvider } from "../graph/RunDialog";
+import { run } from "../test/flow";
+import { FlowRuns } from "./FlowRuns";
 import { PlanProvider, usePlan } from "./PlanWork";
 
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
@@ -255,7 +261,7 @@ describe("Plan work", () => {
     const { user, dlg } = await mount();
     await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "nothing like this{Enter}");
     expect(within(dlg).getByText("No issue in the flow matches. Type or paste an issue reference.")).toBeInTheDocument();
-    expect(within(dlg).getByText("Pick an issue from the list, or type owner/repo#41 or paste an issue URL.")).toBeInTheDocument();
+    expect(within(dlg).getByText("Pick an issue, epic or lane from the lists, or type owner/repo#41, an issue URL or a lane's name.")).toBeInTheDocument();
   });
 
   it("closes on Escape and puts focus back on Plan work", async () => {
@@ -264,5 +270,261 @@ describe("Plan work", () => {
     await act(() => vi.advanceTimersByTimeAsync(50));
     expect(dlg).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Plan work" })).toHaveFocus();
+  });
+
+  describe("runs", () => {
+    const entry = (n: number, status: string, why = ""): RunEntry => ({ id: `acme/widgets#${n}`, repo: "acme/widgets", number: n, label: `widgets#${n}`, url: `https://github.com/acme/widgets/issues/${n}`, title: `Issue ${n}`, status, why });
+    const preview = (over: Partial<RunPreview> = {}): RunPreview => ({ slots: 2, free: 1, optIn: [], start: [entry(5, "start")], wait: [entry(6, "waiting", "waits on widgets#5")], skipped: [], ...over });
+    const runView = (over: Partial<FlowView> = {}) =>
+      view({
+        graph: {
+          nodes: [open(1, { optIn: { on: true, inFlow: true } }), open(5, { track: "core", title: "Fix the gizmo" }), open(6, { track: "core" }), open(8, { title: "Gizmo epic", subIssues: ["acme/widgets#5", "acme/widgets#6"] })],
+          edges: [],
+          warnings: [],
+        },
+        ...over,
+      });
+
+    async function mountRuns(runStart: (a: unknown) => Promise<RunStartReply>, runPreview = vi.fn(async () => preview())) {
+      let started = false;
+      const flow = vi.fn(async () => (started ? runView({ runs: [run("run-4", "active", { target: { kind: "lane", lane: "core" } })] }) : runView()));
+      const start = vi.fn(async (a: unknown) => {
+        const r = await runStart(a);
+        started = true;
+        return r;
+      });
+      const m = await mountPane(
+        <RunProvider>
+          <PlanProvider>
+            <Opener />
+          </PlanProvider>
+          <section data-pane="runs">
+            <FlowRuns />
+          </section>
+        </RunProvider>,
+        boardState({ flow: true }),
+        { flow: runView(), api: { runPreview, runStart: start, flow } },
+      );
+      await settle();
+      await m.user.click(screen.getByRole("button", { name: "Plan work" }));
+      await settle();
+      return { ...m, runPreview, runStart: start, dlg: screen.getByRole("dialog", { name: "Plan work" }) };
+    }
+
+    it("previews a lane typed by name and writes nothing on Close", async () => {
+      const { user, dlg, runPreview, runStart } = await mountRuns(async () => ({}));
+      const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+      await user.type(box, "core{Enter}");
+      await settle();
+      expect(runPreview).toHaveBeenCalledWith({ lane: "core", slots: 2 });
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      expect(rd).toHaveTextContent("Its issues are in acme/widgets.");
+      expect(within(rd).getByRole("status")).toHaveTextContent("Starts 1 now and 1 as it frees.");
+      await user.click(within(rd).getByRole("button", { name: "Close" }));
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      expect(screen.queryByRole("dialog", { name: "Launch lane core" })).toBeNull();
+      expect(screen.getByRole("dialog", { name: "Plan work" })).toBeInTheDocument();
+      expect(box).toHaveFocus();
+      expect(runStart).not.toHaveBeenCalled();
+    });
+
+    it("starts a lane run once and lands on it in Flow runs", async () => {
+      const { user, dlg, runStart } = await mountRuns(async () => ({ run: { id: "run-4", members: [1, 2] }, optIn: [], preview: preview() }));
+      await user.click(within(within(dlg).getByRole("list", { name: "Epics and lanes" })).getByRole("button", { name: /^Preview a run of lane core/ }));
+      await settle();
+      await user.click(within(screen.getByRole("dialog", { name: "Launch lane core" })).getByRole("button", { name: "Start run" }));
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(runStart).toHaveBeenCalledTimes(1);
+      expect(runStart).toHaveBeenCalledWith({ lane: "core", slots: 2 });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const row = document.querySelector<HTMLElement>('[data-run="run-4"]')!;
+      expect(within(row).getByRole("button", { name: /issues of flow run run-4/ })).toHaveFocus();
+      expect(within(row).getByRole("button", { name: /issues of flow run run-4/ })).toHaveAttribute("aria-expanded", "true");
+      expect(document.body).toHaveTextContent("Started flow run run-4 for lane core with 2 issues.");
+    });
+
+    it("shows a partial start, with changed data and a failed opt-in, before landing on the run", async () => {
+      const runPreview = vi.fn(async () => preview({ wait: [entry(6, "waiting", "waits on widgets#5"), entry(7, "waiting", "waits on widgets#5")] }));
+      const got = preview({ wait: [entry(7, "waiting", "waits on widgets#5")], skipped: [entry(6, "skipped", "A ticket is already running for it.")] });
+      const { user, dlg } = await mountRuns(async () => ({ run: { id: "run-4", members: [{ repo: "acme/widgets", number: 7 }] }, optIn: [{ issue: "acme/widgets#5", status: "error", error: "GitHub refused the label" }], preview: got }), runPreview);
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "https://github.com/acme/widgets/issues/8{Enter}");
+      const item = dlg.querySelector<HTMLElement>('.pl-item[data-issue="acme/widgets#8"]')!;
+      expect(item.querySelector('[data-part="epic"]')).toHaveTextContent("A flow run launches its open sub-issues instead.");
+      await user.click(within(item).getByRole("button", { name: "Preview a run of epic acme/widgets#8" }));
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch epic widgets#8" });
+      expect(rd).toHaveTextContent("acme/widgets#8: Gizmo epic.");
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      const out = rd.querySelector('[data-part="outcome"]')!;
+      expect(out).toHaveTextContent("The flow changed after the preview: acme/widgets#6 left the run (A ticket is already running for it).");
+      expect(out).toHaveTextContent("acme/widgets#5 could not be opted in, so it stays out of the run: GitHub refused the label.");
+      expect(within(rd).queryByRole("button", { name: "Start run" })).toBeNull();
+      await user.click(within(rd).getByRole("button", { name: "Show run run-4" }));
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[data-run="run-4"] [data-act="members"]')).toHaveFocus();
+    });
+
+    it("lets a late start reply of a closed preview leave a newer preview open", async () => {
+      let finish: (r: RunStartReply) => void = () => {};
+      const { user, dlg, runStart } = await mountRuns(() => new Promise<RunStartReply>((r) => (finish = r)));
+      const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+      await user.type(box, "core{Enter}");
+      await settle();
+      await user.click(within(screen.getByRole("dialog", { name: "Launch lane core" })).getByRole("button", { name: "Start run" }));
+      await user.click(within(screen.getByRole("dialog", { name: "Launch lane core" })).getByRole("button", { name: "Close" }));
+      await settle();
+      await user.clear(box);
+      await user.click(within(within(dlg).getByRole("list", { name: "Epics and lanes" })).getByRole("button", { name: /^Preview a run of epic acme\/widgets#8/ }));
+      await settle();
+      await act(async () => finish({ run: { id: "run-4", members: [1, 2] }, optIn: [], preview: preview() }));
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(runStart).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("dialog", { name: "Launch epic widgets#8" })).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "Plan work" })).toBeInTheDocument();
+      expect(document.body).toHaveTextContent("Started flow run run-4 for lane core with 2 issues.");
+    });
+
+    it("says so in the preview when Flow runs does not show the new run in time", async () => {
+      const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [1, 2] }, optIn: [], preview: preview() }));
+      vi.mocked(api.flow).mockResolvedValue(runView());
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      expect(within(rd).getByRole("status")).toHaveTextContent("Started flow run run-9 for lane core with 2 issues. Opening it in Flow runs...");
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet. This preview moves to it as soon as a read of the flow shows it, and Show run run-9 asks for a new read once any read under way finishes.");
+      expect(within(rd).getByRole("button", { name: "Show run run-9" })).toBeInTheDocument();
+      expect(screen.getByRole("dialog", { name: "Plan work" })).toBeInTheDocument();
+    });
+
+    it("reads the flow again when Show run retries a run Flow runs does not show", async () => {
+      const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [1, 2] }, optIn: [], preview: preview() }));
+      vi.mocked(api.flow).mockResolvedValue(runView());
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      vi.mocked(api.flow).mockResolvedValue(runView({ runs: [run("run-9", "active", { target: { kind: "lane", lane: "core" } })] }));
+      const reads = vi.mocked(api.flow).mock.calls.length;
+      await user.click(within(rd).getByRole("button", { name: "Show run run-9" }));
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(vi.mocked(api.flow).mock.calls.length).toBeGreaterThan(reads);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[data-run="run-9"] [data-act="members"]')).toHaveFocus();
+    });
+
+    it("keeps the warning that a lost start may have applied when the preview fails too", async () => {
+      let previews = 0;
+      const flaky = vi.fn(async () => {
+        if (previews++ && previews < 4) throw new ApiError("network", "The board could not reach inspan.");
+        return preview();
+      });
+      const { user, dlg } = await mountRuns(async () => {
+        throw new ApiError("network", "The board could not reach inspan.");
+      }, flaky);
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      const status = within(rd).getByRole("status");
+      expect(status).toHaveTextContent("It may have started anyway, so check Flow runs before you start it again.");
+      expect(status).toHaveTextContent("Could not preview the run: The board could not reach inspan.");
+      expect(within(rd).getByRole("button", { name: "Start run" })).toHaveAttribute("aria-disabled", "true");
+      const slots = within(rd).getByRole("spinbutton", { name: "Run slots" });
+      await user.clear(slots);
+      await user.type(slots, "1");
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(status).toHaveTextContent("It may have started anyway, so check Flow runs before you start it again.");
+      expect(status).toHaveTextContent("Could not preview the run: The board could not reach inspan.");
+      await user.type(slots, "{Enter}");
+      await settle();
+      expect(status).toHaveTextContent("It may have started anyway, so check Flow runs before you start it again.");
+      expect(status).not.toHaveTextContent("Could not preview the run");
+    });
+
+    it("moves to the run when a slow flow read shows it after the preview said it does not show yet", async () => {
+      let release: () => void = () => {};
+      const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [1, 2] }, optIn: [], preview: preview() }));
+      vi.mocked(api.flow).mockImplementation(() => new Promise((ok) => {
+        release = () => ok(runView({ runs: [run("run-9", "active", { target: { kind: "lane", lane: "core" } })] }));
+      }));
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet.");
+      await act(async () => release());
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[data-run="run-9"] [data-act="members"]')).toHaveFocus();
+    });
+
+    it("moves to the run once a reread queued behind a planner write shows it", async () => {
+      const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [{ repo: "acme/widgets", number: 5 }] }, optIn: [], preview: preview({ wait: [] }) }));
+      let release: () => void = () => {};
+      vi.mocked(api.bulkFlow).mockImplementationOnce(
+        () =>
+          new Promise((ok) => {
+            release = () => ok({ ok: true, action: "addToFlow", results: [], flow: null });
+          }),
+      );
+      vi.mocked(api.flow).mockResolvedValue(runView({ runs: [run("run-9", "active", { target: { kind: "lane", lane: "core" } })] }));
+      const box = within(dlg).getByRole("searchbox", { name: "Issue, URL or search" });
+      await user.type(box, "acme/widgets#8{Enter}");
+      await user.click(within(dlg).getByRole("button", { name: "Add 1 issue to the queue" }));
+      await user.type(box, "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      await user.click(within(rd).getByRole("button", { name: "Show run run-9" }));
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet.");
+      await act(async () => release());
+      for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(20));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[data-run="run-9"] [data-act="members"]')).toHaveFocus();
+    });
+
+    it("says Flow runs does not show the run when the flow read never answers", async () => {
+      const { user, dlg, api } = await mountRuns(async () => ({ run: { id: "run-9", members: [1, 2] }, optIn: [], preview: preview() }));
+      vi.mocked(api.flow).mockImplementation(() => new Promise<FlowView>(() => {}));
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      await user.click(within(rd).getByRole("button", { name: "Start run" }));
+      await settle();
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet.");
+      await user.click(within(rd).getByRole("button", { name: "Show run run-9" }));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Opening it in Flow runs...");
+      await act(() => vi.advanceTimersByTimeAsync(10_100));
+      expect(within(rd).getByRole("status")).toHaveTextContent("Flow runs does not show it yet.");
+      await user.click(within(rd).getByRole("button", { name: "Close" }));
+      await settle();
+      expect(screen.queryByRole("dialog", { name: "Launch lane core" })).toBeNull();
+    });
+
+    it("keeps Start run off when nothing in the target can run", async () => {
+      const none = vi.fn(async () => preview({ start: [], wait: [], skipped: [entry(5, "skipped", "A ticket is already running for it."), entry(6, "skipped", "Closed.")] }));
+      const { user, dlg, runStart } = await mountRuns(async () => ({}), none);
+      await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "core{Enter}");
+      await settle();
+      const rd = screen.getByRole("dialog", { name: "Launch lane core" });
+      expect(within(rd).getByRole("status")).toHaveTextContent("Nothing here can run: every issue is skipped.");
+      const go = within(rd).getByRole("button", { name: "Start run" });
+      expect(go).toHaveAttribute("aria-disabled", "true");
+      await user.click(go);
+      await settle();
+      expect(runStart).not.toHaveBeenCalled();
+    });
   });
 });
