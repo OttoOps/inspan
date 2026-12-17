@@ -2761,7 +2761,7 @@ describes:
 
 | Field | Means |
 |---|---|
-| `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, as every entry filed before inspan kept this record is until a read checks it |
+| `state` | `open`, `closed` or `unknown`. An entry that no read has checked is `unknown`, which includes every entry filed before inspan kept this record until a read checks it |
 | `checkedAt` | the ISO time of the read that last checked the issue, or `null`. The entry's `checkedAtLocal` gives the same time on the local clock |
 | `stale` | `{since, last, reason}` while reads after `checkedAt` have not checked the issue, else `null`. `since` is when the earliest of those reads inspan still knows of was sent, and `last` when the newest was. inspan keeps only those two, so a checked read sent at or after `since` but before `last` moves `since` to `last`. `reason` is the kind of the newest: `failed` when the read failed or came back incomplete, `notFound` when GitHub could not find the issue, as when it was deleted or access to it was lost, or `identity` when GitHub answered about another issue. Of failed reads sent in the same second, the reason later in that list wins |
 | `nodeId`, `repoId` | GitHub's node ids for the issue and its repository, from GitHub's answer when `wf.fileIssues` filed the issue, else from the first read that checked it |
@@ -2798,11 +2798,11 @@ on GitHub reads `open` again. The last read is the newer of `checkedAt` and
 `stale.last`, so an entry whose reads fail waits its turn too. Once a read
 has given an entry its node id, later reads ask GitHub by that id, and
 entries with the same node id share one read. A closed entry stays on the
-list, and a merged pull request in `coveredBy` doesn't change `state`. A
-dismissed entry, or one launched as a ticket, is not read, so it keeps the
-`github` it had. Showing the page reads only what inspan stored, and with
-`reconcileIdleMinutes` at `0` no entry is read, so each keeps the `github` of
-its last read, or `unknown` if none has run.
+list, and a merged pull request in `coveredBy` doesn't change `state`.
+inspan doesn't read a dismissed entry or one launched as a ticket, so it keeps
+the `github` it had. Showing the page reads only what inspan stored. With
+`reconcileIdleMinutes` at `0`, inspan reads no entry, so each keeps the
+`github` of its last read, or `unknown` if no read has run.
 
 A covered entry's row carries a badge for each worker in `coveredBy`, with a
 mark, a word and a color: Fixed by PR #N in green for `merged`, PR #N open in
@@ -3604,14 +3604,15 @@ the reasoning.
 
 Each check with a [new issue](#new-issues) due for a read then runs one more
 query. It asks GitHub about the due entries of one repository owner, up to
-100 of them in up to 20 repositories, the one that has waited longest first, from its last read or,
-before any read, from when it was reported, taking the other owners and the rest
-in turn on later checks. It asks by the issue's node id once a read has
-verified one, and otherwise by the `owner/repo` and number. Each entry's
-answer is read alone: an issue GitHub answered whole checks the entry, an
-answer that GitHub could not find the repository, issue or node is
-`notFound`, and anything else, a query that returns no data or no answer
-within 60 seconds included, is `failed`. A check with no entry due makes no such call.
+100 of them in up to 20 repositories. The entry that has waited longest goes
+first, counting from its last read or, before any read, from when it was
+reported, and later checks take the other owners and the rest in turn. It
+asks by the issue's node id once a read has verified one, and otherwise by
+the `owner/repo` and number. inspan judges each entry's answer on its own: an
+issue GitHub answered whole checks the entry, an answer that GitHub could not
+find the repository, issue or node is `notFound`, and anything else is
+`failed`, including a query that returns no data or no answer within 60
+seconds. A check with no entry due makes no such call.
 `docs/adr/0070-read-reported-issue-state-on-the-reconcile.md` has the
 reasoning.
 
