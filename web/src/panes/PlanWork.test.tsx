@@ -19,7 +19,7 @@ const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 function Opener() {
   const plan = usePlan();
   return (
-    <button type="button" onClick={(e) => plan?.show(e.currentTarget)}>
+    <button type="button" data-drafted={plan?.drafted ? "" : undefined} onClick={(e) => plan?.show(e.currentTarget)}>
       Plan work
     </button>
   );
@@ -229,6 +229,26 @@ describe("Plan work", () => {
     await settle();
     const again = screen.getByRole("dialog", { name: "Plan work" });
     expect(again.querySelector('.pl-item[data-issue="acme/widgets#5"] [data-part="result"]')).toHaveTextContent("Added the opt-in label.");
+  });
+
+  it("counts picks as a draft until each one is applied, closed or open", async () => {
+    let finish: (v: unknown) => void = () => {};
+    const bulkFlow = vi.fn(() => new Promise((r) => (finish = r)));
+    const { user, dlg } = await mount(bulkFlow as never);
+    const opener = () => screen.getByRole("button", { name: "Plan work" });
+    expect(opener()).not.toHaveAttribute("data-drafted");
+    await user.type(within(dlg).getByRole("searchbox", { name: "Issue, URL or search" }), "acme/widgets#5{Enter}");
+    await user.keyboard("{Escape}");
+    await settle();
+    expect(screen.queryByRole("dialog", { name: "Plan work" })).toBeNull();
+    expect(opener()).toHaveAttribute("data-drafted");
+    await user.click(opener());
+    await settle();
+    await user.click(within(screen.getByRole("dialog", { name: "Plan work" })).getByRole("button", { name: "Add 1 issue to the queue" }));
+    expect(opener()).toHaveAttribute("data-drafted");
+    await act(async () => finish({ ok: true, action: "addToFlow", flow: null, results: [{ issue: "acme/widgets#5", ok: true, status: "added", permission: false }] }));
+    await settle();
+    expect(opener()).not.toHaveAttribute("data-drafted");
   });
 
   it("reports a read asked for twice once it finishes", async () => {

@@ -9,6 +9,7 @@ import { boardState } from "../test/fixtures";
 import type { DictSnapshot, Dictation } from "../voice/dictation";
 import { BoardStoreProvider } from "../store/react";
 import { VoiceProvider } from "../voice/Voice";
+import { PlanContext, type PlanApi } from "../panes/PlanWork";
 import { memoryStorage, renderWithStore } from "./harness";
 import { driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
 import { AUTO_RELOAD_RETRY_MS, DriftButton, UpdateButton } from "./ServicePops";
@@ -671,6 +672,24 @@ describe("Auto-reload after an update", () => {
     await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
     expect(reload).not.toHaveBeenCalled();
     snap = { ...snap, notes: {} };
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds while Plan work keeps picks it has not applied, even closed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const plan: PlanApi = { open: false, drafted: true, show: () => {}, close: () => {} };
+    const reload = vi.fn();
+    const out = renderWithStore(
+      <PlanContext.Provider value={plan}>
+        <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
+      </PlanContext.Provider>,
+    );
+    await out.emit({ service: { ...service, update: null } });
+    await out.emit({ service: { ...service, version: "0.36.0", update: done } });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+    expect(reload).not.toHaveBeenCalled();
+    plan.drafted = false;
     await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
     expect(reload).toHaveBeenCalledTimes(1);
   });
