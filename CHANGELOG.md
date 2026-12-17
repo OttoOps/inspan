@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.102.0](https://github.com/OttoOps/inspan/compare/v0.101.0...v0.102.0) - 2026-12-17
+
+### Added
+
+- *(issues)* derive a triage disposition per report
+- *(config)* add a board decision provider
+
+### Fixed
+
+- *(web)* hold reload for unapplied Plan work picks
+- *(web)* keep hidden edits held, free searches
+- *(web)* hold reload for any shown edited field
+- *(web)* judge held fields by the user's edits
+- *(web)* hold auto-reload for typed text and retry
+- *(web)* reload the board after an update
+- *(web)* release Needs you hold on pointer exit
+- *(issues)* close the PR bot's review findings
+- *(issues)* return reports, route held sub-issues
+- *(issues)* match flow and refresh by node id
+- *(issues)* close round 2 triage review gaps
+- *(issues)* close triage disposition review gaps
+
+### Other
+
+- say Plan work picks hold the reload
+- *(web)* keep the Reload layout test from reloading
+- say a hold ends when the field goes away
+- say collapsed edits hold the reload
+- note searches do not hold the reload
+- say edited fields hold the reload
+- list what holds the board's reload
+- describe the board's automatic reload
+- correct report return and recovery
+- renumber the triage ADRs to 0074 and 0075
+- return launched reports on end or reopen
+- *(issues)* cover a skip whose next pass fails
+- record the triage disposition lifecycle
+- record the board decision provider
+
 ## [0.101.0](https://github.com/OttoOps/inspan/compare/v0.100.0...v0.101.0) - 2026-12-17
 
 ### Added
