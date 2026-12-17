@@ -118,6 +118,11 @@ precedence runs, highest first:
 6. Your `workflow.json` defaults.
 7. The built-in default.
 
+When a Ticket or Worker choice in `repos` or `projects` names both a
+`provider` and a `model`, it uses only the effort in that choice. This keeps
+an instance that offers no effort options from inheriting another instance's
+effort for the same model.
+
 A role the project's entry leaves out takes its value from the layers below
 it, so removing `worker` from the entry above brings back whatever the
 repository or your defaults set. A value the entry sets reports

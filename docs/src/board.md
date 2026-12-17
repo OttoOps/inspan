@@ -4751,7 +4751,8 @@ out. `<role>` is `ticket` or `worker`. `value` takes the body of
 `PUT /api/models/ticket` and gets the same checks, so the routes refuse a model
 T3 does not offer and a pool Inspan's config does not define. A model with no
 `effort` saves the default effort T3 lists for that model on that instance, so
-the entry never takes the effort of a layer below it. When T3 lists efforts
+the entry never takes the effort of a layer below it. If the instance offers
+no efforts, the choice has no effort. When T3 lists efforts
 for the model but no default, the route refuses a value with no `effort`. `repo` matches a
 saved key the way `/api/settings/workflow/repos/<slot>` does. A `PUT` needs a
 `project` that T3 lists, while a `DELETE` takes any saved id, so an entry for a

@@ -539,3 +539,35 @@ async fn launch_override_routes_refuse_bad_input_and_stale_edits() {
     .await;
     assert_eq!(code, 200, "a broken entry elsewhere does not block another save: {reply}");
 }
+
+#[tokio::test]
+async fn an_override_on_an_instance_without_efforts_does_not_take_the_lower_effort() {
+    let Some(s) = fixture().await else { return };
+    let mut plain = provider("plain", "claudeAgent", &[OPUS]);
+    plain["models"][0]["options"] = json!([]);
+    s.h.fake.set_providers(vec![provider("claudeAgent", "claudeAgent", &[OPUS]), plain]);
+    write_workflow_config(
+        &s.h,
+        json!({"models": {"worker": {"provider": "claudeAgent", "model": OPUS, "effort": "high"}}}),
+    );
+    let view = s.get("/api/models").await;
+    let (code, view) =
+        put(&s, "repos", "ticket", json!({"repo": "acme/widgets", "value": pick("plain", OPUS), "rev": rev(&view)}))
+            .await;
+    assert_eq!(code, 200, "{view}");
+    let (code, view) =
+        put(&s, "projects", "worker", json!({"project": "p-widgets", "value": pick("plain", OPUS), "rev": rev(&view)}))
+            .await;
+    assert_eq!(code, 200, "{view}");
+    let widgets = target(&view, "project:p-widgets");
+    for role in ["ticket", "worker"] {
+        let choice = &widgets[role]["effective"];
+        assert_eq!(choice["error"], Value::Null, "{choice}");
+        assert_eq!(choice["instanceId"], "plain");
+        assert_eq!(choice["effort"], Value::Null);
+    }
+    let launched =
+        result(&s.h.exec("async () => wf.launchTicket({issue: 'acme/widgets#1', project: 'p-widgets'})").await);
+    assert_eq!(launched["instanceId"], "plain", "{launched}");
+    assert_eq!(launched["model"], OPUS);
+}
