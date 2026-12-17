@@ -457,7 +457,7 @@ function HeldList<T>({ items, keyOf, threadOf, goneText, sig, label, name, empty
 }
 
 function DismissedRoute() {
-  const n = useBoard((s) => (s.board && !s.board.newIssues.length ? s.board.dismissedIssues.length : 0));
+  const n = useBoard((s) => (s.board && !s.board.counts.newIssues ? s.board.dismissedIssues.length : 0));
   const [, setDismissed] = useNewView();
   const reveal = useRevealPane();
   if (!n) return null;
@@ -465,7 +465,7 @@ function DismissedRoute() {
     <button
       type="button"
       className="fin-btn fin-dismissed"
-      aria-label={`Show ${n} dismissed issues`}
+      aria-label={`Show ${n} dismissed ${n === 1 ? "issue" : "issues"}`}
       onClick={() => {
         setDismissed(true);
         reveal("newIssues");

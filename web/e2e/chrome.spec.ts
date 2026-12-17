@@ -587,7 +587,7 @@ test.describe("phone header", () => {
         expect(b.height).toBeGreaterThanOrEqual(40);
       }
       await expect(tabs.first()).toContainText("Dispatch");
-      await expect(tabs.nth(1)).toContainText("New issues");
+      await expect(tabs.nth(1)).toContainText("Triage");
       await headerFits(page);
     }
   });

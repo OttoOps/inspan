@@ -7,7 +7,7 @@ import type { FlowView } from "../api/generated/FlowView";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { TriageRoute } from "../api/generated/TriageRoute";
 import { ApiError } from "../api/errors";
-import { FilterProvider, useFilterState } from "../filter/FilterProvider";
+import { FilterProvider, useFilterController, useFilterState } from "../filter/FilterProvider";
 import { PaneNavContext } from "../layout/nav";
 import { boardState, flowView, newIssue } from "../test/fixtures";
 import { mountPane, NOW, ticket } from "../test/tickets";
@@ -21,6 +21,15 @@ function Summary() {
   return <p data-testid="summary">{`${s.count ?? "-"} ${s.text}`}</p>;
 }
 
+const ghOpen = (repo = "acme/widgets", number = 21) => ({
+  ...newIssue("x").github,
+  state: "open" as const,
+  checkedAt: "2026-12-01T10:15:00Z",
+  stale: null,
+  repo,
+  number,
+});
+
 const cover: IssueCover = {
   kind: "pr",
   ticket: "widgets#22",
@@ -32,14 +41,35 @@ const cover: IssueCover = {
   pr: { url: "https://github.com/acme/widgets/pull/90", number: 90, state: "open" },
 };
 
+const mergedCover: IssueCover = {
+  kind: "merged",
+  ticket: "widgets#22",
+  ticketThread: "th-22",
+  worker: "widgets#22 PR 1/1",
+  thread: "w-22",
+  link: null,
+  status: "done",
+  pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" },
+};
+
 function issues(over: Partial<BoardState> = {}): BoardState {
   const s = boardState({
     newIssues: [
-      newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z" }),
-      newIssue("n2", "acme/widgets", 22, { title: "Wire export", at: "2026-12-01T10:10:00Z", thread: "th-b", threadTitle: "Export work", threadLink: null, coveredBy: [cover] }),
-      newIssue("n3", "acme/gizmo", 7, { title: "Document gizmo", at: "2026-12-01T09:00:00Z" }),
+      newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z", reason: "open", why: "Open on GitHub, and nothing on the board covers it.", github: ghOpen("acme/widgets", 21) }),
+      newIssue("n2", "acme/widgets", 22, {
+        title: "Wire export",
+        at: "2026-12-01T10:10:00Z",
+        thread: "th-b",
+        threadTitle: "Export work",
+        threadLink: null,
+        reason: "coverageEnded",
+        why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.",
+        github: ghOpen("acme/widgets", 22),
+        coveredBy: [mergedCover],
+      }),
+      newIssue("n3", "acme/gizmo", 7, { title: "Document gizmo", at: "2026-12-01T09:00:00Z", reason: "open", why: "Open on GitHub, and nothing on the board covers it.", github: ghOpen("acme/gizmo", 7) }),
     ],
-    dismissedIssues: [newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:25:00Z" })],
+    dismissedIssues: [newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:25:00Z", disposition: "dismissed", reason: "dismissed" })],
     ...over,
   });
   return { ...s, counts: { ...s.counts, newIssues: s.newIssues.filter((i) => i.disposition === "triage").length, ...over.counts } };
@@ -63,7 +93,7 @@ const heads = () => [...document.querySelectorAll<HTMLElement>(".ni-hd-t")].map(
 const status = () => document.querySelector<HTMLElement>(".ni-pane > [role=status]")!.textContent;
 const settle = () => act(() => vi.advanceTimersByTimeAsync(0));
 
-describe("New issues pane", () => {
+describe("Triage pane", () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW });
     vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
@@ -77,50 +107,60 @@ describe("New issues pane", () => {
   it("groups by repository, filing thread or newest and remembers the choice", async () => {
     const { user } = await mount(issues());
     expect(heads()).toEqual(["acme/widgets", "acme/gizmo"]);
-    expect(screen.getByRole("listitem", { name: "acme/widgets, 2 issues" })).toBeInTheDocument();
+    expect(screen.getByRole("listitem", { name: "acme/widgets, 2 reports" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Filing thread" }));
     expect(heads()).toEqual(["Fix flaky sync", "Export work"]);
-    expect(status()).toBe("New issues grouped by filing thread.");
+    expect(status()).toBe("Triage grouped by filing thread.");
     await user.click(screen.getByRole("button", { name: "Newest" }));
     expect(heads()).toEqual([]);
     expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))).toEqual(["n1", "n2", "n3"]);
     expect(localStorage.getItem("t3board.newBy")).toBe("newest");
   });
 
-  it("shows each row's label, title, age, filing thread and cover", async () => {
+  it("shows each row's label, status, title, age, filing thread, reason and cover", async () => {
     await mount(issues());
-    const r = within(row("n1"));
-    expect(r.getByRole("link", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
-    expect(r.getByRole("button", { name: "Inspect widgets#21: Add retry" })).toBeInTheDocument();
+    const r1 = within(row("n1"));
+    expect(r1.getByRole("link", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
+    expect(r1.getByRole("button", { name: "Inspect widgets#21: Add retry" })).toBeInTheDocument();
+    expect(row("n1")).toHaveTextContent("open");
     expect(row("n1")).toHaveTextContent("filed 10m");
+    expect(row("n1")).toHaveTextContent("Open on GitHub, and nothing on the board covers it.");
     expect(row("n1").querySelector(".ni-when .num")).toHaveAttribute("title", stamp(issues().newIssues[0]!.at));
-    expect(r.getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Fix flaky sync");
+    expect(r1.getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Fix flaky sync");
+
     expect(row("n2")).toHaveAttribute("data-covered");
+    expect(row("n2")).toHaveTextContent("review status");
     expect(row("n2")).toHaveTextContent("Export work");
     expect(within(row("n2")).queryByRole("link", { name: /filed/ })).toBeNull();
-    expect(within(row("n2")).getByRole("link", { name: "PR #90 is open from widgets#22 PR 1/1" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
+    expect(within(row("n2")).getByRole("link", { name: "Fixed by PR #88 from widgets#22 PR 1/1" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/88");
+    expect(within(row("n2")).getByRole("button", { name: "Review status of widgets#22" })).toHaveTextContent("Review status");
+    expect(within(row("n2")).queryByRole("button", { name: /^Launch/ })).toBeNull();
     expect(screen.getByTestId("summary")).toHaveTextContent("3 3 to triage");
   });
 
-  it("launches, dismisses and reports a failed launch", async () => {
-    const reply = vi.fn(async (_id: string, step: string) => (step === "launch" && _id === "n2" ? { ok: false, error: "cap reached", card: "c7" } : { ok: true }));
-    const { user, api } = await mount(issues(), reply);
+  it("launches clean triage rows, opens Review status on covered rows, dismisses and reports a failed launch", async () => {
+    const reply = vi.fn(async (_id: string, step: string) => (step === "launch" && _id === "n3" ? { ok: false, error: "cap reached", card: "c7" } : { ok: true }));
+    const { user, api, inspected } = await mount(issues(), reply);
     await user.click(screen.getByRole("button", { name: "Launch a ticket for widgets#21" }));
     await settle();
     expect(api.newIssue).toHaveBeenCalledWith("n1", "launch");
     expect(status()).toBe("Launched widgets#21.");
-    await user.click(screen.getByRole("button", { name: "Dismiss gizmo#7" }));
-    await settle();
-    expect(api.newIssue).toHaveBeenCalledWith("n3", "dismiss");
-    expect(status()).toBe("Dismissed gizmo#7.");
-    const anyway = screen.getByRole("button", { name: /^Launch another ticket for widgets#22/ });
-    expect(anyway).toHaveTextContent("Launch anyway");
-    await user.click(anyway);
+
+    await user.click(screen.getByRole("button", { name: "Review status of widgets#22" }));
+    expect(inspected).toEqual([{ kind: "new", key: "n2" }]);
+
+    const launchN3 = screen.getByRole("button", { name: "Launch a ticket for gizmo#7" });
+    await user.click(launchN3);
     await settle();
     expect(screen.getByRole("alert")).toHaveTextContent("cap reached (card c7)");
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(document.activeElement).toBe(anyway);
+    expect(document.activeElement).toBe(launchN3);
+
+    await user.click(screen.getByRole("button", { name: "Dismiss gizmo#7" }));
+    await settle();
+    expect(api.newIssue).toHaveBeenCalledWith("n3", "dismiss");
+    expect(status()).toBe("Dismissed gizmo#7.");
   });
 
   it("marks a button busy while its action runs and until the board catches up", async () => {
@@ -140,17 +180,18 @@ describe("New issues pane", () => {
     expect(go).toHaveAttribute("aria-disabled", "true");
     const [n1, ...rest] = issues().newIssues;
     await emit(issues({ newIssues: [{ ...n1!, coveredBy: [cover] }, ...rest] }));
-    expect(go).not.toHaveAttribute("aria-disabled");
-    expect(go).toHaveTextContent(/^Launch$/);
+    expect(go).toHaveAttribute("aria-disabled", "true");
+    expect(row("n1")).toHaveAttribute("data-stale");
     fireEvent.pointerLeave(paneRoot());
     await act(async () => go.blur());
     await settle();
-    expect(within(row("n1")).getByRole("button", { name: /^Launch another ticket/ })).toHaveTextContent("Launch anyway");
+    expect(within(row("n1")).getByRole("button", { name: "Review status of widgets#21" })).toHaveTextContent("Review status");
+    expect(within(row("n1")).queryByRole("button", { name: /^Launch/ })).toBeNull();
   });
 
   it("flips to the dismissed list, restores from it, and flips back when it empties", async () => {
     const { user, api, emit } = await mount(issues());
-    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issues" }));
+    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issue" }));
     expect(screen.getByRole("list", { name: "Dismissed issues" })).toBeInTheDocument();
     expect(row("n4")).toHaveTextContent("dismissed 5m");
     expect(within(row("n4")).queryByRole("button", { name: /^Launch/ })).toBeNull();
@@ -158,7 +199,7 @@ describe("New issues pane", () => {
     await user.click(screen.getByRole("button", { name: "Restore ledger#3" }));
     await settle();
     expect(api.newIssue).toHaveBeenCalledWith("n4", "restore");
-    const flip = screen.getByRole("button", { name: "Show new issues" });
+    const flip = screen.getByRole("button", { name: "Show triage" });
     flip.focus();
     await emit(issues({ dismissedIssues: [] }));
     expect(screen.getByRole("list", { name: "Dismissed issues" })).toBeInTheDocument();
@@ -166,15 +207,15 @@ describe("New issues pane", () => {
     fireEvent.pointerLeave(paneRoot());
     await act(async () => flip.blur());
     await settle();
-    expect(screen.getByRole("list", { name: "New issues" })).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Triage" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Show .*dismissed/ })).toBeNull();
     expect(document.activeElement).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("says when nothing is new and offers the dismissed list", async () => {
+  it("explains a clear inbox zero state and offers quick links to dismissed and other states", async () => {
     const { user } = await mount(issues({ newIssues: [] }));
-    expect(screen.getByText("No new issues.")).toBeInTheDocument();
-    expect(screen.getByTestId("summary")).toHaveTextContent("0 None new");
+    expect(screen.getByText("Triage is clear. No reported issues are waiting for a decision.")).toBeInTheDocument();
+    expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
     await user.click(document.querySelector<HTMLElement>(".ni-empty .ni-route")!);
     expect(row("n4")).toBeInTheDocument();
   });
@@ -183,7 +224,7 @@ describe("New issues pane", () => {
     const { user, emit } = await mount(issues());
     await user.click(within(row("n1")).getByRole("button", { name: "Dismiss widgets#21" }));
     await settle();
-    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
     await emit(issues({ newIssues: [newer, ...issues().newIssues.slice(1)] }));
     expect(row("n9")).toBeNull();
     expect(row("n1")).toHaveAttribute("data-gone");
@@ -199,9 +240,9 @@ describe("New issues pane", () => {
 
   it("holds the row order while the pointer is over the list, so a click lands on the row it aimed at", async () => {
     const { user, emit, api } = await mount(issues());
-    const list = screen.getByRole("list", { name: "New issues" });
+    const list = screen.getByRole("list", { name: "Triage" });
     fireEvent.pointerEnter(paneRoot());
-    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
     await emit(issues({ newIssues: [newer, ...issues().newIssues] }));
     expect([...document.querySelectorAll(".ni-row")].map((r) => r.getAttribute("data-key"))).toEqual(["n1", "n2", "n3"]);
     expect(list).toHaveAttribute("data-held");
@@ -212,20 +253,26 @@ describe("New issues pane", () => {
     await act(async () => (document.activeElement as HTMLElement | null)?.blur());
     await settle();
     expect(row("n9")).toBeInTheDocument();
-    expect(screen.getByRole("list", { name: "New issues" })).not.toHaveAttribute("data-held");
+    expect(screen.getByRole("list", { name: "Triage" })).not.toHaveAttribute("data-held");
   });
 
-  it("holds an arrival behind an N new button while focus is in the pane", async () => {
+  it("holds an arrival behind an N new button while focus is in the pane, and tags it Live without selecting it", async () => {
     const { user, emit } = await mount(issues());
+    await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
     screen.getByRole("button", { name: "Repository" }).focus();
     await settle();
-    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
     await emit(issues({ newIssues: [newer, ...issues().newIssues] }));
     expect(row("n9")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show 1 new in New issues" }));
+    await user.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
     expect(row("n9")).toBeInTheDocument();
     expect(row("n9")).toHaveAttribute("data-arrive");
-    expect(screen.queryByRole("button", { name: /^Show 1 new/ })).toBeNull();
+    expect(row("n9")).toHaveAttribute("data-live");
+    expect(within(row("n9")).getByText("Live")).toBeInTheDocument();
+    expect(row("n1")).not.toHaveAttribute("data-live");
+    expect(within(row("n9")).getByRole("checkbox", { name: "Select widgets#30" })).not.toBeChecked();
+    expect(document.querySelector(".ni-scope")).toHaveTextContent("1 live arrival · 3 in backlog");
+    expect(screen.queryByRole("button", { name: /^Show 1 live/ })).toBeNull();
     expect(document.activeElement).toBe(document.querySelector(".ni-row:not([data-gone]) .ni-t"));
   });
 
@@ -262,9 +309,9 @@ describe("New issues pane", () => {
     const { push, emit } = await mount(issues());
     const from = row("n1").querySelector<HTMLElement>(".ni-t")!;
     act(() => from.focus());
-    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
     await emit(issues({ newIssues: [newer, ...issues().newIssues] }));
-    const more = screen.getByRole("button", { name: "Show 1 new in New issues" });
+    const more = screen.getByRole("button", { name: "Show 1 live arrival in Triage" });
     const landed: Element[] = [];
     const onIn = (e: FocusEvent) => landed.push(e.target as Element);
     const onOut = () => flushSync(() => push(issues({ rev: 3 })));
@@ -293,31 +340,25 @@ describe("New issues pane", () => {
     expect(slot).toHaveAttribute("tabindex", "-1");
   });
 
-  it("tints an arriving row for a few seconds, but not the rows already there", async () => {
+  it("tints an arriving row for a few seconds and keeps its Live badge, but not on rows already in the backlog", async () => {
     const { emit } = await mount(issues());
     expect(document.querySelectorAll(".ni-row[data-arrive]")).toHaveLength(0);
-    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z" });
+    expect(document.querySelectorAll(".ni-row[data-live]")).toHaveLength(0);
+    const newer = newIssue("n9", "acme/widgets", 30, { title: "Newer", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
     await emit(issues({ newIssues: [newer, ...issues().newIssues] }));
     expect(row("n9")).toHaveAttribute("data-arrive");
+    expect(row("n9")).toHaveAttribute("data-live");
     expect(row("n1")).not.toHaveAttribute("data-arrive");
+    expect(row("n1")).not.toHaveAttribute("data-live");
     await act(() => vi.advanceTimersByTimeAsync(flashMs()));
     expect(row("n9")).not.toHaveAttribute("data-arrive");
+    expect(row("n9")).toHaveAttribute("data-live");
   });
 
-  it("keeps menu focus on an action whose label changes while the menu is open", async () => {
-    const { user, emit } = await mount(issues());
-    fireEvent.contextMenu(row("n1").querySelector(".ni-when")!);
-    await user.keyboard("l");
-    expect(document.activeElement).toHaveTextContent("Launch");
-    const [n1, ...rest] = issues().newIssues;
-    await emit(issues({ newIssues: [{ ...n1!, coveredBy: [cover] }, ...rest] }));
-    expect(document.activeElement).toHaveTextContent("Launch anyway");
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("menu")).toBeNull();
-  });
-
-  it("inspects a row from its title or a click on the row", async () => {
+  it("inspects a row from its title or a click on the row, and does not inspect when toggling its checkbox", async () => {
     const { user, inspected } = await mount(issues());
+    await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+    expect(inspected).toEqual([]);
     await user.click(within(row("n1")).getByRole("button", { name: /^Inspect widgets#21/ }));
     await user.click(row("n3").querySelector(".ni-when")!);
     expect(inspected).toEqual([
@@ -328,8 +369,66 @@ describe("New issues pane", () => {
 
   it("inspects the covering ticket when it is on the board", async () => {
     const { user, inspected } = await mount(issues({ tree: [ticket(22)] }));
-    await user.click(screen.getByRole("button", { name: "PR #90 is open from widgets#22 PR 1/1. Inspect it before launching widgets#22" }));
+    await user.click(screen.getByRole("button", { name: "Fixed by PR #88 from widgets#22 PR 1/1. Follow work for widgets#22" }));
     expect(inspected).toEqual([{ kind: "ticket", key: "th-22", worker: "w-22" }]);
+  });
+
+  describe("selection, local dismissal and partial failure recovery", () => {
+    it("selects reviewed rows by checkbox or x key, dismisses locally with clear scope, and recovers via Restore", async () => {
+      const { user, api, emit } = await mount(issues());
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      const title3 = within(row("n3")).getByRole("button", { name: /^Inspect gizmo#7/ });
+      title3.focus();
+      await user.keyboard("x");
+      const bar = screen.getByRole("region", { name: "Selection actions" });
+      expect(bar).toHaveTextContent("2 reports selected (2 to triage). Local dismissal only; GitHub issues stay unchanged and can be restored from Show dismissed.");
+
+      // Incoming live row is NEVER implicitly selected.
+      const incoming = newIssue("n9", "acme/widgets", 30, { title: "Live bug", at: "2026-12-01T10:29:00Z", reason: "open", github: ghOpen("acme/widgets", 30) });
+      await emit(issues({ newIssues: [incoming, ...issues().newIssues] }));
+      await user.click(screen.getByRole("button", { name: "Show 1 live arrival in Triage" }));
+      expect(within(row("n9")).getByRole("checkbox", { name: "Select widgets#30" })).not.toBeChecked();
+
+      await user.click(within(bar).getByRole("button", { name: "Dismiss 2 selected reports locally" }));
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("n1", "dismiss");
+      expect(api.newIssue).toHaveBeenCalledWith("n3", "dismiss");
+      expect(api.newIssue).not.toHaveBeenCalledWith("n9", "dismiss");
+      expect(document.querySelector(".ni-done")).toHaveTextContent("Dismissed 2 reports locally. GitHub issues were not changed.");
+
+      await user.click(screen.getByRole("button", { name: "Restore 2" }));
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledWith("n1", "restore");
+      expect(api.newIssue).toHaveBeenCalledWith("n3", "restore");
+    });
+
+    it("keeps failed items selected and actionable on partial dismissal failure, and retries only failed items", async () => {
+      let failN2 = true;
+      const reply = vi.fn(async (id: string, step: string) => {
+        if (step === "dismiss" && id === "n2" && failN2) throw new Error("disk busy");
+        return { ok: true };
+      });
+      const { user, api } = await mount(issues(), reply);
+      await user.click(within(row("n1")).getByRole("checkbox", { name: "Select widgets#21" }));
+      await user.click(within(screen.getByRole("region", { name: "Selection actions" })).getByRole("button", { name: "Select visible (3)" }));
+      await user.click(screen.getByRole("button", { name: "Dismiss 3 selected reports locally" }));
+      await settle();
+
+      expect(api.newIssue).toHaveBeenCalledTimes(3);
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("Dismissed 2 of 3 locally. 1 report failed and stayed actionable:");
+      expect(alert).toHaveTextContent("widgets#22: disk busy");
+      expect(row("n2")).toHaveAttribute("data-failed");
+      expect(within(row("n2")).getByRole("checkbox", { name: "Select widgets#22" })).toBeChecked();
+      expect(within(row("n2")).getByRole("button", { name: "Dismiss widgets#22" })).not.toHaveAttribute("aria-disabled");
+
+      failN2 = false;
+      await user.click(within(alert).getByRole("button", { name: "Retry failed (1)" }));
+      await settle();
+      expect(api.newIssue).toHaveBeenCalledTimes(4);
+      expect(vi.mocked(api.newIssue).mock.calls[3]).toEqual(["n2", "dismiss"]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
   describe("context menu", () => {
@@ -359,7 +458,7 @@ describe("New issues pane", () => {
       expect(screen.queryByRole("menu")).toBeNull();
     });
 
-    it("opens on right click with every action and runs them", async () => {
+    it("opens on right click with aligned actions and runs them", async () => {
       const { user, api, inspected } = await mount(issues());
       fireEvent.contextMenu(row("n1").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
       const menu = screen.getByRole("menu", { name: "Actions for widgets#21" });
@@ -371,14 +470,11 @@ describe("New issues pane", () => {
       expect(api.newIssue).toHaveBeenCalledWith("n1", "launch");
       expect(screen.queryByRole("menu")).toBeNull();
 
-      fireEvent.contextMenu(row("n1").querySelector(".ni-when")!);
-      await user.click(screen.getByRole("menuitem", { name: "Dismiss widgets#21" }));
-      await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("n1", "dismiss");
-
-      fireEvent.contextMenu(row("n3").querySelector(".ni-when")!);
-      await user.click(screen.getByRole("menuitem", { name: "Inspect gizmo#7" }));
-      expect(inspected).toEqual([{ kind: "new", key: "n3" }]);
+      fireEvent.contextMenu(row("n2").querySelector(".ni-when")!);
+      const m2 = screen.getByRole("menu", { name: "Actions for widgets#22" });
+      expect(within(m2).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Review status", "Open on GitHub", "View PR #88", "Dismiss", "Copy reference"]);
+      await user.click(within(m2).getByRole("menuitem", { name: "Review status of widgets#22" }));
+      expect(inspected).toEqual([{ kind: "new", key: "n2" }]);
     });
 
     it("opens from the keyboard, moves with arrows and letters, and Escape returns focus", async () => {
@@ -388,13 +484,14 @@ describe("New issues pane", () => {
       await user.keyboard("{Shift>}{F10}{/Shift}");
       const menu = screen.getByRole("menu", { name: "Actions for widgets#22" });
       expect(within(menu).queryByRole("menuitem", { name: /filing thread/ })).toBeNull();
-      expect(within(menu).getByRole("menuitem", { name: /^Launch another ticket/ })).toHaveTextContent("Launch anyway");
+      expect(within(menu).queryByRole("menuitem", { name: /^Launch/ })).toBeNull();
+      expect(within(menu).getByRole("menuitem", { name: "Review status of widgets#22" })).toBeInTheDocument();
       await user.keyboard("{ArrowDown}");
       expect(document.activeElement).toHaveTextContent("Open on GitHub");
       await user.keyboard("{End}");
       expect(document.activeElement).toHaveTextContent("Copy reference");
       await user.keyboard("{ArrowDown}");
-      expect(document.activeElement).toHaveTextContent("Inspect");
+      expect(document.activeElement).toHaveTextContent("Review status");
       await user.keyboard("d");
       expect(document.activeElement).toHaveTextContent("Dismiss");
       await user.keyboard("{Escape}");
@@ -447,84 +544,132 @@ describe("New issues pane", () => {
     });
   });
 
-  describe("by disposition", () => {
+  describe("by disposition, unverified and filtered counts", () => {
     const route = (over: Partial<TriageRoute>): TriageRoute => ({ kind: "pr", label: "PR #90", url: null, thread: null, link: null, id: null, ...over });
     const routedTo = (id: string, n: number, r: Partial<TriageRoute>, why: string) =>
       newIssue(id, "acme/widgets", n, { title: `Routed ${n}`, at: `2026-12-01T07:${String(n).padStart(2, "0")}:00Z`, disposition: "routed", reason: r.kind === "queue" ? "queued" : (r.kind ?? "pr"), why, route: route(r) });
     const handled = (over: Partial<BoardState> = {}) =>
       issues({
         newIssues: [
-          newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z", reason: "open", why: "Open on GitHub, and nothing on the board covers it." }),
+          newIssue("n1", "acme/widgets", 21, { title: "Add retry", at: "2026-12-01T10:20:00Z", reason: "open", why: "Open on GitHub, and nothing on the board covers it.", github: ghOpen("acme/widgets", 21) }),
           routedTo("n2", 22, { label: "PR #90", url: "https://github.com/acme/widgets/pull/90", thread: "w-22" }, "PR #90 is open in worker widgets#22 PR 1/1 under widgets#22."),
-          newIssue("n3", "acme/gizmo", 7, { title: "Document gizmo", at: "2026-12-01T09:00:00Z", disposition: "closed", reason: "closed", why: "Closed on GitHub." }),
-          newIssue("n5", "acme/gizmo", 8, { title: "Reopened bug", at: "2026-12-01T08:00:00Z", reason: "reopened", why: "Reopened on GitHub after a close, and nothing on the board covers it." }),
+          newIssue("n3", "acme/gizmo", 7, { title: "Document gizmo", at: "2026-12-01T09:00:00Z", disposition: "closed", reason: "closed", why: "Closed on GitHub.", github: { ...newIssue("x").github, state: "closed" } }),
+          newIssue("n5", "acme/gizmo", 8, {
+            title: "Unverified bug",
+            at: "2026-12-01T08:00:00Z",
+            reason: "unverified",
+            why: "GitHub could not find the issue at the last check, so its state is unknown.",
+            github: { ...newIssue("x").github, stale: { since: "2026-12-01T07:00:00Z", last: "2026-12-01T08:00:00Z", reason: "notFound" } },
+          }),
+          newIssue("n11", "acme/gizmo", 11, {
+            title: "Closed with PR",
+            at: "2026-12-01T07:50:00Z",
+            disposition: "closed",
+            reason: "closed",
+            why: "Closed on GitHub.",
+            github: { ...newIssue("x").github, state: "closed" },
+            coveredBy: [mergedCover],
+          }),
         ],
         ...over,
       });
     const shown = () => [...document.querySelectorAll<HTMLElement>(".ni-row")].map((r) => r.dataset.key);
-    const seg = (name: RegExp) => within(screen.getByRole("group", { name: "Which new issues" })).getByRole("button", { name });
+    const seg = (name: RegExp) => within(screen.getByRole("group", { name: "Triage views" })).getByRole("button", { name });
 
-    it("counts only the issues to triage and filters the rest by disposition", async () => {
+    it("counts only triage decisions, isolates Unverified, Routed and Closed, and aligns actions", async () => {
       const { user } = await mount(handled());
       expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
       expect(shown()).toEqual(["n5", "n1"]);
       expect(seg(/^To triage/)).toHaveAttribute("aria-pressed", "true");
-      expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 2 issues");
-      expect(seg(/^To triage/)).toHaveTextContent("To triage2");
-      expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 issue");
-      expect(seg(/^Routed/)).toHaveTextContent("Routed1");
-      expect(seg(/^Closed/)).toHaveAccessibleName("Closed, 1 issue");
-      expect(seg(/^All/)).toHaveAccessibleName("All, 4 issues");
-      expect(row("n1").querySelector(".ni-why")).toBeNull();
-      expect(row("n5").querySelector(".ni-why")).toHaveTextContent("Reopened on GitHub after a close, and nothing on the board covers it.");
-      expect(within(row("n5")).getByRole("button", { name: "Launch a ticket for gizmo#8" })).toHaveTextContent("Launch");
+      expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 2 reports");
+      expect(seg(/^Unverified/)).toHaveAccessibleName("Unverified, 1 report");
+      expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 report");
+      expect(seg(/^Closed/)).toHaveAccessibleName("Closed, 2 reports");
+      expect(seg(/^All/)).toHaveAccessibleName("All, 5 reports");
+
+      expect(within(row("n5")).getByRole("button", { name: "Review status of gizmo#8" })).toHaveTextContent("Review status");
+      expect(within(row("n5")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(within(row("n1")).getByRole("button", { name: "Launch a ticket for widgets#21" })).toHaveTextContent("Launch");
+
+      await user.click(seg(/^Unverified/));
+      expect(shown()).toEqual(["n5"]);
+      expect(row("n5")).toHaveTextContent("unverified");
 
       await user.click(seg(/^Routed/));
-      expect(status()).toBe("Showing routed new issues.");
+      expect(status()).toBe("Showing routed work.");
       expect(shown()).toEqual(["n2"]);
       expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
-      expect(row("n2")).toHaveAttribute("data-disposition", "routed");
-      expect(row("n2").querySelector(".ni-why")).toHaveTextContent("PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.");
-      const pr = within(row("n2")).getByRole("link", { name: "Follow widgets#22 in PR #90 on GitHub" });
+      expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 1 routed · 2 to triage globally");
+      const pr = within(row("n2")).getByRole("link", { name: "View PR #90 for widgets#22 on GitHub" });
       expect(pr).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
-      expect(pr).toHaveTextContent("Open PR #90");
+      expect(pr).toHaveTextContent("View PR #90");
       expect(within(row("n2")).queryByRole("button", { name: /^Launch/ })).toBeNull();
-      expect(within(row("n2")).getByRole("button", { name: "Dismiss widgets#22" })).toBeInTheDocument();
 
       await user.click(seg(/^Closed/));
-      expect(shown()).toEqual(["n3"]);
-      expect(row("n3").querySelector(".ni-why")).toHaveTextContent("Closed on GitHub.");
+      expect(shown()).toEqual(["n3", "n11"]);
+      // Closed without PR: Dismiss only, no Launch, no View PR.
       expect(within(row("n3")).queryByRole("button", { name: /^Launch/ })).toBeNull();
       expect(within(row("n3")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Document gizmo", "Dismiss"]);
+      // Closed with merged PR: View PR #88 + Dismiss, no Launch.
+      expect(within(row("n11")).queryByRole("button", { name: /^Launch/ })).toBeNull();
+      expect(within(row("n11")).getByRole("link", { name: "View PR #88 for gizmo#11 on GitHub" })).toHaveTextContent("View PR #88");
 
       await user.click(seg(/^All/));
-      expect(shown()).toEqual(["n3", "n5", "n1", "n2"]);
-      expect(screen.getByTestId("summary")).toHaveTextContent("2 2 to triage");
+      expect(shown()).toEqual(["n3", "n5", "n11", "n1", "n2"]);
     });
 
-    it("says when nothing waits for triage while routed issues remain", async () => {
-      await mount(handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage") }));
-      expect(screen.getByText("Nothing to triage.")).toBeInTheDocument();
-      expect(screen.getByTestId("summary")).toHaveTextContent("0 None to triage");
-      expect(seg(/^Routed/)).toHaveAccessibleName("Routed, 1 issue");
+    it("explains filtered versus global counts across segment buttons, summary and scope line", async () => {
+      function FilterDriver() {
+        const ctl = useFilterController();
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              ctl?.type("widgets");
+              ctl?.flush();
+            }}
+          >
+            Filter widgets
+          </button>
+        );
+      }
+      const { user } = await mountPane(
+        <FilterProvider storage={null}>
+          <FilterDriver />
+          <Summary />
+          <div className="pane-body">
+            <NewIssues />
+          </div>
+        </FilterProvider>,
+        handled(),
+      );
+      await user.click(screen.getByRole("button", { name: "Filter widgets" }));
+      expect(screen.getByTestId("summary")).toHaveTextContent("1/2 1 of 2 to triage");
+      expect(seg(/^To triage/)).toHaveAccessibleName("To triage, 1 of 2 matching filter");
+      expect(seg(/^To triage/)).toHaveTextContent("To triage1/2");
+      expect(document.querySelector(".ni-scope")).toHaveTextContent("Showing 1 of 2 to triage matching filter (5 reports total)");
     });
 
-    it("puts the route before Dismiss in a routed row's menu and Launch anyway after it", async () => {
-      const { user, api } = await mount(handled());
+    it("shows Triage clear with quick links when routed and closed reports remain", async () => {
+      const { user } = await mount(handled({ newIssues: handled().newIssues.filter((i) => i.disposition !== "triage") }));
+      expect(screen.getByText("Triage is clear. Nothing waits for a decision.")).toBeInTheDocument();
+      expect(screen.getByTestId("summary")).toHaveTextContent("0 Triage clear");
+      await user.click(within(document.querySelector<HTMLElement>(".ni-empty")!).getByRole("button", { name: /Routed/ }));
+      expect(shown()).toEqual(["n2"]);
+    });
+
+    it("never puts Launch anyway in routed or closed context menus", async () => {
+      const { user } = await mount(handled());
       await user.click(seg(/^All/));
       fireEvent.contextMenu(row("n2").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
       const menu = screen.getByRole("menu", { name: "Actions for widgets#22" });
-      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "Open PR #90", "Dismiss", "Launch anyway", "Copy reference"]);
-      expect(within(menu).getByRole("menuitem", { name: "Follow widgets#22 in PR #90 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
-      await user.click(within(menu).getByRole("menuitem", { name: /^Launch another ticket for widgets#22, already routed/ }));
-      await settle();
-      expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
+      expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "View PR #90", "Dismiss", "Copy reference"]);
 
       fireEvent.contextMenu(row("n3").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
-      expect(within(screen.getByRole("menu", { name: "Actions for gizmo#7" })).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "Dismiss", "Launch anyway", "Copy reference"]);
+      expect(within(screen.getByRole("menu", { name: "Actions for gizmo#7" })).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Inspect", "Open on GitHub", "Open filing thread", "Dismiss", "Copy reference"]);
     });
 
-    it("retires a held row's Launch or route when its issue changes while the pointer is over the list", async () => {
+    it("retires a held row's Launch, Review status or route when its report changes while held", async () => {
       const { user, emit, api } = await mount(handled());
       fireEvent.pointerEnter(paneRoot());
       const moved = handled().newIssues.map((i) =>
@@ -534,26 +679,23 @@ describe("New issues pane", () => {
       expect(shown()).toEqual(["n5", "n1"]);
       expect(row("n5")).toHaveAttribute("data-gone");
       expect(row("n5")).toHaveTextContent("gizmo#8 routed");
-      expect(within(row("n5")).queryByRole("button", { name: /^Launch/ })).toBeNull();
-      expect(seg(/^To triage/)).toHaveTextContent("To triage2");
 
       await user.click(seg(/^All/));
       const closed = moved.map((i) =>
         i.id === "n1"
-          ? { ...i, disposition: "closed" as const, reason: "closed" as const, why: "Closed on GitHub." }
+          ? { ...i, disposition: "closed" as const, reason: "closed" as const, why: "Closed on GitHub.", github: { ...i.github, state: "closed" as const } }
           : i.id === "n2"
             ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }), why: "PR #91 is open." }
             : i,
       );
       await emit(handled({ newIssues: closed }));
-      expect(shown()).toEqual(["n3", "n5", "n1", "n2"]);
       expect(row("n1")).toHaveAttribute("data-stale");
       const launch = within(row("n1")).getByRole("button", { name: /^Launch a ticket for widgets#21\. It changed/ });
       expect(launch).toHaveAttribute("aria-disabled", "true");
       await user.click(launch);
       expect(api.newIssue).not.toHaveBeenCalled();
       expect(row("n2")).toHaveAttribute("data-stale");
-      const old = within(row("n2")).getByRole("link", { name: /^Follow widgets#22 in PR #90 on GitHub\. It changed/ });
+      const old = within(row("n2")).getByRole("link", { name: /^View PR #90 for widgets#22 on GitHub\. It changed/ });
       expect(old).toHaveAttribute("aria-disabled", "true");
       expect(old).not.toHaveAttribute("href");
 
@@ -562,7 +704,7 @@ describe("New issues pane", () => {
       await settle();
       expect(row("n1")).not.toHaveAttribute("data-stale");
       expect(within(row("n1")).queryByRole("button", { name: /^Launch/ })).toBeNull();
-      expect(within(row("n2")).getByRole("link", { name: "Follow widgets#22 in PR #91 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/91");
+      expect(within(row("n2")).getByRole("link", { name: "View PR #91 for widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/pull/91");
       expect(seg(/^To triage/)).toHaveTextContent("To triage0");
     });
 
@@ -577,7 +719,7 @@ describe("New issues pane", () => {
       expect(within(row("n6")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Routed 31", "Dismiss"]);
     });
 
-    it("keeps a held row's route button as it was when its ticket leaves the board", async () => {
+    it("keeps a held row's Follow work button as it was when its ticket leaves the board", async () => {
       const state = handled({ tree: [ticket(20)], newIssues: [routedTo("n7", 32, { kind: "ticket", label: "widgets#20", thread: "th-20", link: "https://app.t3.codes/threads/p/th-20" }, "The flow holds it for ticket widgets#20.")] });
       const { user, emit } = await mount(state);
       await user.click(seg(/^Routed/));
@@ -585,12 +727,12 @@ describe("New issues pane", () => {
       await emit({ ...state, tree: [] });
       expect(row("n7")).toHaveAttribute("data-stale");
       const old = within(row("n7")).getByRole("button", { name: /^Follow widgets#32 under ticket widgets#20\. It changed/ });
-      expect(old).toHaveTextContent("Inspect widgets#20");
+      expect(old).toHaveTextContent("Follow work");
       expect(old).toHaveAttribute("aria-disabled", "true");
       fireEvent.pointerLeave(paneRoot());
       await act(async () => (document.activeElement as HTMLElement | null)?.blur());
       await settle();
-      expect(within(row("n7")).getByRole("link", { name: "Follow widgets#32 under ticket widgets#20" })).toHaveTextContent("Open widgets#20");
+      expect(within(row("n7")).getByRole("link", { name: "Follow widgets#32 under ticket widgets#20" })).toHaveTextContent("Follow work");
     });
 
     it("holds the Show dismissed button back while the list is held", async () => {
@@ -601,7 +743,7 @@ describe("New issues pane", () => {
       expect(screen.queryByRole("button", { name: /^Show \d+ dismissed issues?$/ })).toBeNull();
       fireEvent.pointerLeave(paneRoot());
       await settle();
-      expect(screen.getByRole("button", { name: "Show 1 dismissed issues" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Show 1 dismissed issue" })).toBeInTheDocument();
     });
 
     it("inspects the ticket for a worker that is still starting", async () => {
@@ -612,7 +754,7 @@ describe("New issues pane", () => {
       const { user, inspected } = await mount(state);
       await user.click(seg(/^Routed/));
       const go = within(row("n6")).getByRole("button", { name: "Follow widgets#31 under ticket widgets#20, where worker widgets#31 PR 1/1 is starting" });
-      expect(go).toHaveTextContent("Inspect widgets#20");
+      expect(go).toHaveTextContent("Follow work");
       await user.click(go);
       expect(inspected).toEqual([{ kind: "ticket", key: "th-20", worker: null }]);
     });
@@ -682,7 +824,7 @@ describe("New issues pane", () => {
       expect(screen.getByTestId("note")).toHaveTextContent("Flow runs did not load, so run-3 is not shown.");
     });
 
-    it("keeps one Back step to New issues for a run jump that waits on Flow runs", async () => {
+    it("keeps one Back step to Triage for a run jump that waits on Flow runs", async () => {
       const { go, before, loaded } = await runWait();
       const mark = () => (window.history.state as { inspanAsk?: string } | null)?.inspanAsk;
       expect(go).toHaveAttribute("data-ask", "run:run-3");
@@ -713,7 +855,7 @@ describe("New issues pane", () => {
       const { user, emit } = await mount(handled());
       await user.click(seg(/^All/));
       fireEvent.contextMenu(row("n2").querySelector(".ni-when")!, { clientX: 40, clientY: 50 });
-      expect(screen.getByRole("menuitem", { name: "Follow widgets#22 in PR #90 on GitHub" })).toBeInTheDocument();
+      expect(screen.getByRole("menuitem", { name: "View PR #90 for widgets#22 on GitHub" })).toBeInTheDocument();
       const moved = handled().newIssues.map((i) => (i.id === "n2" ? { ...i, route: route({ label: "PR #91", url: "https://github.com/acme/widgets/pull/91" }) } : i));
       await emit(handled({ newIssues: moved }));
       expect(screen.queryByRole("menu")).toBeNull();
@@ -746,7 +888,7 @@ describe("New issues pane", () => {
       expect(within(row("n6")).getByRole("link", { name: "Follow widgets#31 in worker widgets#31 PR 1/1" })).toHaveAttribute("href", "https://app.t3.codes/threads/p/w-31");
       await user.click(within(row("n7")).getByRole("button", { name: "Follow widgets#32 under ticket widgets#20" }));
       expect(inspected).toEqual([{ kind: "ticket", key: "th-20", worker: null }]);
-      expect(within(row("n7")).getByRole("button", { name: /under ticket/ })).toHaveTextContent("Inspect widgets#20");
+      expect(within(row("n7")).getByRole("button", { name: /under ticket/ })).toHaveTextContent("Follow work");
       await user.click(within(row("n8")).getByRole("button", { name: "Answer the card about widgets#33 in Needs you, card b7" }));
       expect(goCard).toHaveBeenCalledWith("b7");
       await user.click(within(row("n9")).getByRole("button", { name: "Follow widgets#34 in flow run run-3 for epic widgets#100" }));

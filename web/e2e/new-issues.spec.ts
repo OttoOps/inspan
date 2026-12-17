@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { boardState, contrast, liveStream, openFilters, pane, serveBoard, watchCsp } from "./board";
+import { boardState, contrast, fromMenu, liveStream, openFilters, pane, pickLayout, serveBoard, serveLayouts, watchCsp } from "./board";
 import { longPress } from "./touch";
 
 let violations: (() => Promise<string[]>) | null = null;
@@ -17,8 +17,24 @@ test.afterEach(async ({}, testInfo) => {
 
 const ago = (m: number) => new Date(Date.now() - m * 60000).toISOString();
 
+function githubState(repo: string, number: number, state: "open" | "closed" | "unknown" = "open", stale: Record<string, unknown> | null = null) {
+  return {
+    state,
+    checkedAt: state === "unknown" ? null : ago(2),
+    stale,
+    nodeId: null,
+    repoId: null,
+    repo,
+    number,
+    closedAt: state === "closed" ? ago(15) : null,
+    history: [],
+  };
+}
+
 function issue(id: string, repo: string, number: number, extra: Record<string, unknown> = {}) {
   const short = repo.split("/")[1];
+  const disposition = (extra.disposition as string | undefined) ?? "triage";
+  const defaultState = disposition === "closed" ? "closed" : "open";
   return {
     id,
     url: `https://github.com/${repo}/issues/${number}`,
@@ -32,10 +48,12 @@ function issue(id: string, repo: string, number: number, extra: Record<string, u
     threadTitle: "Fix flaky sync",
     at: ago(5),
     atLocal: "10:00 MST",
+    checkedAtLocal: "10:03 MST",
     dismissed: false,
     dismissedAt: null as string | null,
     dismissedAtLocal: null as string | null,
     restoredAt: null,
+    github: githubState(repo, number, defaultState),
     coveredBy: [] as unknown[],
     disposition: "triage",
     reason: "open",
@@ -60,33 +78,50 @@ function state(over: Record<string, unknown> = {}) {
       threadLink: null,
       threadTitle: "Export work",
       at: ago(30),
+      reason: "coverageEnded",
+      why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.",
       coveredBy: [
         {
-          kind: "pr",
+          kind: "merged",
           ticket: "widgets#22",
           ticketThread: "tt-1",
           worker: "widgets#22 PR 1/1",
           thread: "w-9",
           link: null,
-          status: "running",
-          pr: { url: "https://github.com/acme/widgets/pull/90", number: 90, state: "open" },
+          status: "done",
+          pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" },
         },
       ],
     }),
     issue("n3", "acme/gizmo", 7, { title: "Document the gizmo API", at: ago(60), note: "Filed from **review**." }),
   ];
   const dismissedIssues = [
-    issue("n4", "acme/ledger", 3, { title: "Old ledger cleanup", dismissed: true, dismissedAt: ago(10), dismissedAtLocal: "10:05 MST", disposition: "dismissed", reason: "dismissed", why: "Dismissed by hand; Restore puts it back." }),
+    issue("n4", "acme/ledger", 3, {
+      title: "Old ledger cleanup",
+      dismissed: true,
+      dismissedAt: ago(10),
+      dismissedAtLocal: "10:05 MST",
+      disposition: "dismissed",
+      reason: "dismissed",
+      why: "Dismissed by hand; Restore puts it back.",
+    }),
   ];
   return counted({ ...boardState(), newIssues, dismissedIssues, counts: { cards: 0, tickets: 0, running: 0, settled: 0, newIssues: 0 }, ...over });
 }
 
-async function serveActions(page: Page, reply: (step: string) => unknown = () => ({ ok: true })): Promise<Request[]> {
+async function serveActions(page: Page, reply: (step: string, id: string) => unknown = () => ({ ok: true })): Promise<Request[]> {
   const seen: Request[] = [];
   await page.route(/\/api\/new-issues\/[^/]+\/(launch|dismiss|restore)$/, (route) => {
     seen.push(route.request());
-    const step = route.request().url().split("/").pop() ?? "";
-    return route.fulfill({ status: 200, json: reply(step) });
+    const parts = new URL(route.request().url()).pathname.split("/");
+    const id = parts[parts.length - 2] ?? "";
+    const step = parts[parts.length - 1] ?? "";
+    const out = reply(step, id);
+    if (out && typeof out === "object" && "__status" in out) {
+      const { __status, ...body } = out as { __status: number; [k: string]: unknown };
+      return route.fulfill({ status: __status, json: body });
+    }
+    return route.fulfill({ status: 200, json: out });
   });
   return seen;
 }
@@ -94,19 +129,19 @@ async function serveActions(page: Page, reply: (step: string) => unknown = () =>
 async function openIssues(page: Page, s = state()): Promise<void> {
   await serveBoard(page, s);
   await page.goto("#issues");
-  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /New issues/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ })).toHaveAttribute("aria-selected", "true");
   await expect(pane(page, "newIssues").locator(".ni-row")).toHaveCount(3);
-  await expect(page.getByRole("tabpanel", { name: /^New issues/ })).toHaveAttribute("id", "view-issues");
+  await expect(page.getByRole("tabpanel", { name: /^Triage/ })).toHaveAttribute("id", "view-issues");
 }
 
 const row = (page: Page, id: string) => pane(page, "newIssues").locator(`.ni-row[data-key="${id}"]`);
 const status = (page: Page) => pane(page, "newIssues").locator(".ni-pane > [role=status]");
 
-test("switches to New issues by tab, digit, g key and hash", async ({ page }) => {
+test("switches to Triage by tab, digit, g n and #issues hash, and survives reload", async ({ page }) => {
   await serveBoard(page, state());
   await page.goto("");
   await expect(page.locator('[data-pane="needs"]')).toBeVisible();
-  const tab = page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "New issues, 3 to triage" });
+  const tab = page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 3 to triage" });
   await tab.click();
   await expect(pane(page, "newIssues")).toBeVisible();
   await expect(page).toHaveURL(/#issues$/);
@@ -119,6 +154,9 @@ test("switches to New issues by tab, digit, g key and hash", async ({ page }) =>
   await expect(page.locator('[data-pane="needs"]')).toBeVisible();
   await page.locator("body").press("g");
   await page.locator("body").press("n");
+  await expect(pane(page, "newIssues")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 3 to triage" })).toHaveAttribute("aria-selected", "true");
   await expect(pane(page, "newIssues")).toBeVisible();
   await page.goto("#dispatch");
   await expect(page.locator('[data-pane="needs"]')).toBeVisible();
@@ -159,14 +197,14 @@ test("g keys close the inspector, and switch views from it", async ({ page }) =>
   await expect(page.locator('[data-pane="needs"]')).toBeVisible();
 });
 
-test("groups by repository, filing thread and newest", async ({ page }) => {
+test("groups by repository, filing thread and newest and remembers across reload", async ({ page }) => {
   await openIssues(page);
   const p = pane(page, "newIssues");
   const heads = p.locator(".ni-hd");
   await expect(heads).toHaveText(["acme/widgets2", "acme/gizmo1"]);
   await p.getByRole("button", { name: "Filing thread" }).click();
   await expect(heads).toHaveText(["Fix flaky sync2", "Export work1"]);
-  await expect(status(page)).toHaveText("New issues grouped by filing thread.");
+  await expect(status(page)).toHaveText("Triage grouped by filing thread.");
   await p.getByRole("button", { name: "Newest" }).click();
   await expect(heads).toHaveCount(0);
   await expect(p.locator(".ni-row .ni-l")).toHaveText(["widgets#21", "widgets#22", "gizmo#7"]);
@@ -174,17 +212,26 @@ test("groups by repository, filing thread and newest", async ({ page }) => {
   await expect(p.getByRole("button", { name: "Newest" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("launches, and shows a failed launch", async ({ page }) => {
+test("launches clean triage items, shows Review status on open-with-merged-PR, and shows a failed launch", async ({ page }) => {
   let fail = false;
   const seen = await serveActions(page, () => (fail ? { ok: false, error: "launch cap reached", card: "c7" } : { ok: true }));
   await openIssues(page);
   await row(page, "n1").getByRole("button", { name: "Launch a ticket for widgets#21" }).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
   await expect(status(page)).toHaveText("Launched widgets#21.");
-  const covered = row(page, "n2").getByRole("button", { name: /^Launch another ticket for widgets#22, already covered: PR #90 is open/ });
-  await expect(covered).toHaveText("Launch anyway");
+
+  // Open issue with a merged PR: Review status, never Launch anyway on the row!
+  await expect(row(page, "n2").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
+  await row(page, "n2").getByRole("button", { name: "Review status of widgets#22" }).click();
+  const dlg = page.getByRole("dialog", { name: "Wire the export button" });
+  await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole("link", { name: "View PR #88 for widgets#22 on GitHub" })).toHaveText("View PR #88");
+  await dlg.getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" }).click();
+  await expect(page.locator("#issues")).toHaveValue("acme/widgets#22");
+  await page.keyboard.press("Escape");
+
   fail = true;
-  await covered.click();
+  await row(page, "n3").getByRole("button", { name: "Launch a ticket for gizmo#7" }).click();
   await expect(pane(page, "newIssues").getByRole("alert")).toContainText("launch cap reached (card c7)");
   await pane(page, "newIssues").getByRole("alert").getByRole("button", { name: "Close" }).click();
   await expect(pane(page, "newIssues").getByRole("alert")).toHaveCount(0);
@@ -197,29 +244,101 @@ test("dismisses, shows dismissed and restores", async ({ page }) => {
   await row(page, "n3").getByRole("button", { name: "Dismiss gizmo#7" }).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n3/dismiss"]);
   await expect(status(page)).toHaveText("Dismissed gizmo#7.");
-  const flip = p.getByRole("button", { name: "Show 1 dismissed issues" });
+  const flip = p.getByRole("button", { name: "Show 1 dismissed issue" });
   await flip.click();
-  await expect(p.getByRole("button", { name: "Show new issues" })).toHaveAttribute("aria-pressed", "true");
+  await expect(p.getByRole("button", { name: "Show triage" })).toHaveAttribute("aria-pressed", "true");
   await expect(p.locator(".ni-row")).toHaveCount(1);
   await expect(row(page, "n4")).toContainText("dismissed");
   await expect(row(page, "n4").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
   await row(page, "n4").getByRole("button", { name: "Restore ledger#3" }).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toContain("/api/new-issues/n4/restore");
   await expect(status(page)).toHaveText("Restored ledger#3.");
-  await p.getByRole("button", { name: "Show new issues" }).click();
+  await p.getByRole("button", { name: "Show triage" }).click();
   await expect(p.locator(".ni-row")).toHaveCount(3);
 });
 
-test("offers the dismissed list when nothing is new", async ({ page }) => {
-  await serveBoard(page, state({ newIssues: [] }));
+test("offers the dismissed list from Triage zero state and from Activity when triage is clear", async ({ page }) => {
+  const closedOnly = state({
+    newIssues: [issue("n5", "acme/gizmo", 8, { title: "Closed bug", disposition: "closed", reason: "closed", why: "Closed on GitHub." })],
+  });
+  await serveBoard(page, closedOnly);
   await page.goto("#issues");
   const p = pane(page, "newIssues");
-  await expect(p.getByText("No new issues.")).toBeVisible();
-  await p.locator(".ni-route").click();
+  await expect(p.getByText("Triage is clear. Nothing waits for a decision.")).toBeVisible();
+  await p.locator(".ni-empty .ni-route").click();
+  await expect(row(page, "n4")).toBeVisible();
+
+  await page.goto("#activity");
+  const fin = pane(page, "finished");
+  await fin.getByRole("button", { name: "Show 1 dismissed issue" }).click();
+  await expect(pane(page, "newIssues")).toBeVisible();
   await expect(row(page, "n4")).toBeVisible();
 });
 
-test("row context menu runs each action by mouse and keyboard", async ({ page }) => {
+test("selects reviewed items, handles partial dismissal failure and recovers via retry and restore", async ({ page }, testInfo) => {
+  let failN2 = true;
+  let cur = state();
+  const emit = await liveStream(page, cur);
+  const seen: string[] = [];
+  await page.route(/\/api\/new-issues\/[^/]+\/(launch|dismiss|restore)$/, async (route) => {
+    const [id, step] = new URL(route.request().url()).pathname.split("/").slice(-2) as [string, string];
+    seen.push(`${step}:${id}`);
+    if (step === "dismiss" && id === "n2" && failN2) {
+      return route.fulfill({ status: 500, json: { error: "store locked" } });
+    }
+    const all = [...cur.newIssues, ...cur.dismissedIssues];
+    const it = all.find((i) => i.id === id);
+    const rest = (l: typeof all) => l.filter((i) => i.id !== id);
+    if (it && step === "dismiss") {
+      cur = counted({
+        ...cur,
+        newIssues: rest(cur.newIssues),
+        dismissedIssues: [{ ...it, dismissed: true, dismissedAt: new Date().toISOString(), dismissedAtLocal: "10:40 MST", disposition: "dismissed", reason: "dismissed" }, ...rest(cur.dismissedIssues)],
+      });
+    }
+    if (it && step === "restore") {
+      cur = counted({
+        ...cur,
+        dismissedIssues: rest(cur.dismissedIssues),
+        newIssues: [{ ...it, dismissed: false, dismissedAt: null, dismissedAtLocal: null, disposition: "triage", reason: "open" }, ...rest(cur.newIssues)],
+      });
+    }
+    await route.fulfill({ status: 200, json: { ok: true } });
+    await emit(cur);
+  });
+
+  await openIssues(page, cur);
+  const p = pane(page, "newIssues");
+
+  if (testInfo.project.name === "phone") {
+    await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).tap();
+    await row(page, "n2").getByRole("checkbox", { name: "Select widgets#22" }).tap();
+  } else {
+    await row(page, "n1").getByRole("checkbox", { name: "Select widgets#21" }).click();
+    await row(page, "n2").locator(".ni-t").focus();
+    await page.keyboard.press("x");
+  }
+
+  const selbar = p.getByRole("region", { name: "Selection actions" });
+  await expect(selbar).toContainText("2 reports selected (2 to triage)");
+  await expect(selbar).toContainText("Local dismissal only; GitHub issues stay unchanged");
+
+  await selbar.getByRole("button", { name: "Dismiss 2 selected reports locally" }).click();
+  const alert = p.getByRole("alert");
+  await expect(alert).toContainText("Dismissed 1 of 2 locally. 1 report failed and stayed actionable:");
+  await expect(alert).toContainText("widgets#22: store locked");
+  await expect(row(page, "n2")).toHaveAttribute("data-failed", "");
+  await expect(row(page, "n2").getByRole("checkbox", { name: "Select widgets#22" })).toBeChecked();
+
+  failN2 = false;
+  await alert.getByRole("button", { name: "Retry failed (1)" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect(p.locator(".ni-done")).toContainText("Dismissed 1 report locally. GitHub issues were not changed.");
+  await p.locator(".ni-done").getByRole("button", { name: "Restore 1" }).click();
+  await expect(seen).toEqual(["dismiss:n1", "dismiss:n2", "dismiss:n2", "restore:n2"]);
+});
+
+test("row context menu runs aligned actions by mouse and keyboard", async ({ page }) => {
   const seen = await serveActions(page);
   await openIssues(page);
   await row(page, "n1").locator(".ni-when").click({ button: "right" });
@@ -237,8 +356,8 @@ test("row context menu runs each action by mouse and keyboard", async ({ page })
   await title.focus();
   await page.keyboard.press("Shift+F10");
   const m2 = page.getByRole("menu", { name: "Actions for widgets#22" });
-  await expect(m2.getByRole("menuitem", { name: /Launch another ticket/ })).toHaveText("Launch anyway");
-  await expect(m2.getByRole("menuitem", { name: /filing thread/ })).toHaveCount(0);
+  await expect(m2.getByRole("menuitem")).toHaveText(["Review status", "Open on GitHub", "View PR #88", "Dismiss", "Copy reference"]);
+  await expect(m2.getByRole("menuitem", { name: /^Launch/ })).toHaveCount(0);
   await page.keyboard.press("d");
   await expect(m2.getByRole("menuitem", { name: "Dismiss widgets#22" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -246,6 +365,7 @@ test("row context menu runs each action by mouse and keyboard", async ({ page })
   await expect(title).toBeFocused();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
 
+  await row(page, "n3").scrollIntoViewIfNeeded();
   await row(page, "n3").locator(".ni-when").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Inspect gizmo#7" }).click();
   await expect(page.getByRole("dialog", { name: "Document the gizmo API" })).toBeVisible();
@@ -262,12 +382,13 @@ test("a touch long press opens a row's menu without inspecting it", async ({ pag
   await expect(page.getByRole("dialog", { name: "Add retry to the sync loop" })).toBeVisible();
 });
 
-test("inspector shows the issue and runs Launch, Dismiss and Restore", async ({ page }) => {
+test("inspector aligns with row and menu across clean, open-with-merged-PR, and dismissed items", async ({ page }) => {
   const seen = await serveActions(page);
   await openIssues(page);
   await row(page, "n3").locator(".ni-when").click();
   const dlg = page.getByRole("dialog", { name: "Document the gizmo API" });
   await expect(dlg).toBeVisible();
+  await expect(dlg.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Triage");
   await expect(dlg.locator(".insp-chip").first()).toHaveText("gizmo#7");
   await expect(dlg.getByText("Note from the filing thread")).toBeVisible();
   await expect(dlg.locator("strong")).toHaveText("review");
@@ -282,11 +403,12 @@ test("inspector shows the issue and runs Launch, Dismiss and Restore", async ({ 
 
   await row(page, "n2").locator(".ni-when").click();
   const d2 = page.getByRole("dialog", { name: "Wire the export button" });
-  await expect(d2.getByRole("heading", { name: /Already covered/ })).toBeVisible();
-  await expect(d2.getByRole("button", { name: /^Launch another ticket for widgets#22/ })).toHaveText("Launch anyway");
+  await expect(d2.getByRole("heading", { name: /Previous coverage/ })).toBeVisible();
+  await expect(d2.getByRole("button", { name: /^Launch/ })).toHaveCount(0);
+  await expect(d2.getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issues" }).click();
+  await pane(page, "newIssues").getByRole("button", { name: "Show 1 dismissed issue" }).click();
   await row(page, "n4").locator(".ni-when").click();
   const d4 = page.getByRole("dialog", { name: "Old ledger cleanup" });
   await expect(d4.getByRole("button", { name: /^Launch/ })).toHaveCount(0);
@@ -294,20 +416,19 @@ test("inspector shows the issue and runs Launch, Dismiss and Restore", async ({ 
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toContain("/api/new-issues/n4/restore");
 });
 
-test("search filters New issues and counts the matches", async ({ page }) => {
+test("search filters Triage, distinguishes filtered vs global counts, and finds full refs and URLs", async ({ page }) => {
   await openIssues(page);
   await page.locator("body").press("/");
   await page.keyboard.type("gizmo");
   const p = pane(page, "newIssues");
   await expect(p.locator(".ni-row")).toHaveCount(1);
   await expect(p.locator(".pane-count")).toHaveText("1/3");
+  await expect(p.locator(".ni-scope")).toContainText("Showing 1 of 3 to triage matching filter");
+  await expect(page.getByRole("tab", { name: "Triage, 3 to triage" })).toBeVisible();
   await page.keyboard.type("zzz");
-  await expect(p.getByText("No new issues match the filter.")).toBeVisible();
-});
+  await expect(p.getByText("No triage reports match the filter (3 waiting globally).")).toBeVisible();
+  await page.keyboard.press("Escape");
 
-test("search finds an issue by its full owner/repo#N ref or its URL", async ({ page }) => {
-  await openIssues(page);
-  const p = pane(page, "newIssues");
   for (const q of ["acme/gizmo#7", "https://github.com/acme/gizmo/issues/7"]) {
     await page.locator("body").press("/");
     await page.keyboard.press("ControlOrMeta+a");
@@ -318,7 +439,7 @@ test("search finds an issue by its full owner/repo#N ref or its URL", async ({ p
   }
 });
 
-test("the Project picker offers repos seen only in New issues, open or dismissed", async ({ page }) => {
+test("the Project picker offers repos seen only in Triage, open or dismissed", async ({ page }) => {
   await openIssues(page);
   await openFilters(page);
   await page.getByRole("button", { name: "Project filter" }).click();
@@ -332,7 +453,7 @@ test("the Project picker offers repos seen only in New issues, open or dismissed
 });
 
 test("search counts the dismissed list while it shows", async ({ page }) => {
-  const extra = issue("n5", "acme/gizmo", 9, { title: "Retire the gizmo", dismissed: true, dismissedAt: ago(20), dismissedAtLocal: "09:55 MST" });
+  const extra = issue("n5", "acme/gizmo", 9, { title: "Retire the gizmo", dismissed: true, dismissedAt: ago(20), dismissedAtLocal: "09:55 MST", disposition: "dismissed", reason: "dismissed" });
   await openIssues(page, state({ dismissedIssues: [...state().dismissedIssues, extra] }));
   const p = pane(page, "newIssues");
   await p.getByRole("button", { name: "Show 2 dismissed issues" }).click();
@@ -341,21 +462,82 @@ test("search counts the dismissed list while it shows", async ({ page }) => {
   await page.keyboard.type("ledger");
   await expect(p.locator(".ni-row")).toHaveCount(1);
   await expect(p.locator(".pane-count")).toHaveText("1/2");
-  await expect(p.locator(".pane-bar")).toContainText("1 dismissed");
+  await expect(p.locator(".pane-bar")).toContainText("1 of 2 dismissed");
 });
 
 function handled() {
   const s = state();
   const [n1, n2, n3] = s.newIssues as [Issue, Issue, Issue];
-  const routed = {
+  const routedPr = {
     ...n2,
     disposition: "routed",
     reason: "pr",
     why: "PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.",
     route: { kind: "pr", label: "PR #90", url: "https://github.com/acme/widgets/pull/90", thread: "w-9", link: null, id: null },
+    coveredBy: [
+      {
+        kind: "pr",
+        ticket: "widgets#22",
+        ticketThread: "tt-1",
+        worker: "widgets#22 PR 1/1",
+        thread: "w-9",
+        link: null,
+        status: "running",
+        pr: { url: "https://github.com/acme/widgets/pull/90", number: 90, state: "open" },
+      },
+    ],
   };
-  const back = { ...n3, reason: "coverageEnded", why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it." };
-  const closed = issue("n5", "acme/gizmo", 8, { title: "Retire the old gizmo", at: ago(90), disposition: "closed", reason: "closed", why: "Closed on GitHub." });
+  const openMergedPr = {
+    ...n3,
+    reason: "coverageEnded",
+    why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.",
+    coveredBy: [
+      {
+        kind: "merged",
+        ticket: "gizmo#7",
+        ticketThread: "",
+        worker: "gizmo#7 PR 1/1",
+        thread: "w-7",
+        link: null,
+        status: "done",
+        pr: { url: "https://github.com/acme/gizmo/pull/88", number: 88, state: "merged" },
+      },
+    ],
+  };
+  const unverified = issue("n8", "acme/gizmo", 14, {
+    title: "Missing issue on GitHub",
+    at: ago(70),
+    reason: "unverified",
+    why: "GitHub could not find the issue at the last check, so its state is unknown.",
+    github: githubState("acme/gizmo", 14, "unknown", { since: ago(40), last: ago(5), reason: "notFound" }),
+  });
+  const closedNoPr = issue("n5", "acme/gizmo", 8, {
+    title: "Retire the old gizmo",
+    at: ago(90),
+    disposition: "closed",
+    reason: "closed",
+    why: "Closed on GitHub.",
+    coveredBy: [],
+  });
+  const closedWithPr = issue("n7", "acme/gizmo", 9, {
+    title: "Fixed old gizmo",
+    at: ago(95),
+    disposition: "closed",
+    reason: "closed",
+    why: "Closed on GitHub.",
+    coveredBy: [
+      {
+        kind: "merged",
+        ticket: "gizmo#9",
+        ticketThread: "",
+        worker: "gizmo#9 PR 1/1",
+        thread: "w-99",
+        link: null,
+        status: "done",
+        pr: { url: "https://github.com/acme/gizmo/pull/1090", number: 1090, state: "merged" },
+      },
+    ],
+  });
   const far = "a-much-longer-repository-name-for-widgets#2024";
   const ticketed = issue("n6", "acme/widgets", 23, {
     title: "Tidy the export copy",
@@ -365,54 +547,111 @@ function handled() {
     why: `The flow holds it for ticket ${far}, which is open for its parent.`,
     route: { kind: "ticket", label: far, url: null, thread: "th-far", link: "https://app.t3.codes/threads/p/th-far", id: null },
   });
-  return counted({ ...s, newIssues: [n1, routed, back, closed, ticketed] });
+  return counted({ ...s, newIssues: [n1, routedPr, openMergedPr, unverified, closedNoPr, closedWithPr, ticketed] });
 }
 
-test("the tab counts only issues to triage, and a routed or closed issue shows its route with no launch", async ({ page }) => {
-  await serveBoard(page, handled());
+test("mixed coverage on touch and keyboard: closed without PR, open with merged PR, unverified, routed and no duplicate launch", async ({ page }, testInfo) => {
+  const h = handled();
+  await serveBoard(page, h);
   await page.goto("#issues");
   const p = pane(page, "newIssues");
-  const which = p.getByRole("group", { name: "Which new issues" });
-  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "New issues, 2 to triage" })).toBeVisible();
-  await expect(p.locator(".pane-count")).toHaveText("2");
-  await expect(p.locator(".ni-row")).toHaveCount(2);
-  await expect(which.getByRole("button", { name: "To triage, 2 issues" })).toHaveAttribute("aria-pressed", "true");
-  await expect(row(page, "n3").locator(".ni-why")).toHaveText("PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.");
-  await expect(row(page, "n1").locator(".ni-why")).toHaveCount(0);
+  const which = p.getByRole("group", { name: "Triage views" });
+  const pick = async (re: RegExp) => {
+    const btn = which.getByRole("button", { name: re });
+    if (testInfo.project.name === "phone") await btn.tap();
+    else await btn.click();
+  };
 
-  await which.getByRole("button", { name: "Routed, 2 issues" }).click();
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 3 to triage" })).toBeVisible();
+  await expect(p.locator(".pane-count")).toHaveText("3");
+  await expect(p.locator(".ni-row")).toHaveCount(3);
+  await expect(which.getByRole("button", { name: "To triage, 3 reports" })).toHaveAttribute("aria-pressed", "true");
+
+  // Open issue with merged PR -> Review status, no Launch button.
+  await expect(row(page, "n3").locator(".ni-why")).toHaveText("PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.");
+  await expect(row(page, "n3").getByRole("button", { name: "Review status of gizmo#7" })).toBeVisible();
+  await expect(row(page, "n3").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
+
+  // Unverified -> isolated in Unverified view, Review status, no Launch/Relaunch.
+  await pick(/^Unverified/);
+  await expect(p.locator(".ni-row")).toHaveCount(1);
+  await expect(row(page, "n8").getByRole("button", { name: "Review status of gizmo#14" })).toBeVisible();
+  await expect(row(page, "n8").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
+  await row(page, "n8").getByRole("button", { name: "Review status of gizmo#14" }).click();
+  const unvDlg = page.getByRole("dialog", { name: "Missing issue on GitHub" });
+  await expect(unvDlg.getByRole("button", { name: /^Launch|^Relaunch/ })).toHaveCount(0);
+  await expect(unvDlg).toContainText("Relaunch requires a current open check on GitHub.");
+  await page.keyboard.press("Escape");
+
+  // Routed -> View PR / Follow work, never Launch.
+  await pick(/^Routed/);
   await expect(p.locator(".ni-row")).toHaveCount(2);
-  await expect(p.locator(".pane-count")).toHaveText("2");
-  await expect(which.getByRole("button", { name: "Routed, 2 issues" })).toHaveText("Routed2");
+  await expect(p.locator(".pane-count")).toHaveText("3");
   const list = p.locator(".ni-list");
   expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-  await expect(row(page, "n6").getByRole("link", { name: "Follow widgets#23 under ticket a-much-longer-repository-name-for-widgets#2024" })).toBeVisible();
-  const follow = row(page, "n2").getByRole("link", { name: "Follow widgets#22 in PR #90 on GitHub" });
-  await expect(follow).toHaveText("Open PR #90");
+  await expect(row(page, "n6").getByRole("link", { name: "Follow widgets#23 under ticket a-much-longer-repository-name-for-widgets#2024" })).toHaveText("Follow work");
+  const follow = row(page, "n2").getByRole("link", { name: "View PR #90 for widgets#22 on GitHub" });
+  await expect(follow).toHaveText("View PR #90");
   await expect(follow).toHaveAttribute("href", "https://github.com/acme/widgets/pull/90");
   await expect(row(page, "n2").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
-  await expect(row(page, "n2").locator(".ni-why")).toHaveText("PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.");
   expect(await contrast(row(page, "n2").locator(".ni-why-t"))).toBeGreaterThanOrEqual(4.5);
   expect(await contrast(follow)).toBeGreaterThanOrEqual(4.5);
 
   await row(page, "n2").locator(".ni-t").click();
   const insp = page.getByRole("dialog", { name: /Wire the export button/ });
   await expect(insp.getByRole("region", { name: "Where its work is" })).toContainText("PR #90 is open in worker widgets#22 PR 1/1 under widgets#22.");
-  await expect(insp.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Open issue on GitHub", "Open PR #90", "Dismiss", "Launch anyway"]);
+  await expect(insp.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Open issue on GitHub", "View PR #90", "Dismiss"]);
   await page.keyboard.press("Escape");
 
-  await which.getByRole("button", { name: "Closed, 1 issue" }).click();
-  await expect(p.locator(".ni-row")).toHaveCount(1);
-  await expect(p.locator(".pane-count")).toHaveText("2");
+  // Closed -> closed without PR has only Dismiss; closed with PR has View PR + Dismiss; NEVER Launch.
+  await pick(/^Closed/);
+  await expect(p.locator(".ni-row")).toHaveCount(2);
   await expect(row(page, "n5").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
   await expect(row(page, "n5").locator(".ni-acts > *")).toHaveText(["Dismiss"]);
+  await row(page, "n5").locator(".ni-t").click();
+  const closedDlg = page.getByRole("dialog", { name: "Retire the old gizmo" });
+  await expect(closedDlg.getByRole("button", { name: /^Launch|^Relaunch/ })).toHaveCount(0);
+  await expect(closedDlg.getByRole("group", { name: "Actions" }).locator(":scope > *")).toHaveText(["Open issue on GitHub", "Open filing thread", "Dismiss"]);
+  await page.keyboard.press("Escape");
 
-  await which.getByRole("button", { name: "All, 5 issues" }).click();
-  await expect(p.locator(".ni-row")).toHaveCount(5);
-  await expect(p.locator(".pane-count")).toHaveText("2");
-  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "New issues, 2 to triage" })).toBeVisible();
+  await expect(row(page, "n7").getByRole("link", { name: "View PR #1090 for gizmo#9 on GitHub" })).toHaveText("View PR #1090");
+  await expect(row(page, "n7").getByRole("button", { name: /^Launch/ })).toHaveCount(0);
+
+  await pick(/^All/);
+  await expect(p.locator(".ni-row")).toHaveCount(7);
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 3 to triage" })).toBeVisible();
   const body = p.locator(".pane-body");
   expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
+
+test("Workspace sidebar keeps Triage title and count consistent across refresh and restart", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name === "phone", "Workspace sidebar is desktop/tablet only");
+  const s = handled();
+  let current: Record<string, unknown> = s;
+  await serveBoard(page, s);
+  const layouts = await serveLayouts(page);
+  await page.route("**/api/state", (route) => route.fulfill({ status: 200, json: current }));
+  await page.route("**/api/events", (route) =>
+    route.fulfill({ status: 200, contentType: "text/event-stream", body: `event: state\ndata: ${JSON.stringify(current)}\n\n` }),
+  );
+  await page.goto("#dispatch");
+  await pickLayout(page, "workspace");
+  await fromMenu(page, "Edit layout");
+  await page.getByRole("group", { name: "Dock panes from other views" }).getByRole("button", { name: "Triage" }).click();
+  const sidebar = page.getByRole("navigation", { name: "Workspace" });
+  await expect(sidebar.getByRole("button", { name: "Triage, 3" })).toBeVisible();
+  await expect(pane(page, "newIssues").locator(".pane-title")).toContainText("Triage");
+  await expect(pane(page, "newIssues").locator(".pane-count")).toHaveText("3");
+  await expect
+    .poll(() => Object.keys((layouts.buckets.get("desktop")?.layout as { panels?: object } | undefined)?.panels ?? {}))
+    .toContain("newIssues");
+
+  // Simulate service restart (new modelsSession) and page refresh.
+  current = { ...s, rev: 1, service: { ...s.service, modelsSession: "restarted-session" } };
+  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Triage, 3" })).toBeVisible();
+  await expect(pane(page, "newIssues").locator(".pane-count")).toHaveText("3");
+  await expect(page.getByRole("tab", { name: "Triage, 3 to triage" })).toBeVisible();
 });
 
 test("rows keep AA contrast and fit the pane", async ({ page }) => {
@@ -433,10 +672,10 @@ test("context menu launches and restores, and a dismissal updates the list", asy
   await page.getByRole("menu").getByRole("menuitem", { name: "Launch a ticket for widgets#21" }).click();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/launch"]);
   await page.mouse.move(0, 0);
-  await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /New issues/ }).focus();
+  await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ }).focus();
   const s = state();
   const [n1, n2, n3] = s.newIssues;
-  const d3 = { ...n3, dismissed: true, dismissedAt: new Date().toISOString(), dismissedAtLocal: "10:30 MST" };
+  const d3 = { ...n3, dismissed: true, dismissedAt: new Date().toISOString(), dismissedAtLocal: "10:30 MST", disposition: "dismissed", reason: "dismissed" };
   await emit(counted({ ...s, newIssues: [n2], dismissedIssues: [d3, ...s.dismissedIssues] }));
   await expect(pane(page, "newIssues").locator(".ni-row")).toHaveCount(1);
   void n1;
@@ -460,13 +699,14 @@ test("a live update holds the rows under the pointer so a click hits the row it 
   const s = state();
   const newer = { ...s.newIssues[0], id: "n9", number: 30, label: "widgets#30", title: "Newer", url: "https://github.com/acme/widgets/issues/30", at: new Date().toISOString() };
   await emit(counted({ ...s, newIssues: [newer, ...s.newIssues] }));
-  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "New issues, 4 to triage" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 4 to triage" })).toBeVisible();
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n1/dismiss"]);
   await page.mouse.move(0, 0);
   await page.locator("body").click({ position: { x: 2, y: 600 } });
   await expect(row(page, "n9")).toBeVisible();
+  await expect(row(page, "n9")).toHaveAttribute("data-live", "");
 });
 
 test("each action moves its issue once the board catches up", async ({ page }) => {
@@ -490,7 +730,7 @@ test("each action moves its issue once the board catches up", async ({ page }) =
   const p = pane(page, "newIssues");
   const away = async () => {
     await page.mouse.move(0, 0);
-    await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /New issues/ }).focus();
+    await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ }).focus();
   };
 
   await row(page, "n3").getByRole("button", { name: "Dismiss gizmo#7" }).click();
@@ -513,7 +753,7 @@ test("each action moves its issue once the board catches up", async ({ page }) =
   await row(page, "n4").locator(".ni-when").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Restore ledger#3" }).click();
   await away();
-  await expect(p.getByRole("button", { name: "Show new issues" })).toHaveCount(0);
+  await expect(p.getByRole("button", { name: "Show triage" })).toHaveCount(0);
   await expect(p.locator(".ni-row")).toHaveCount(3);
   await expect(row(page, "n3")).toBeVisible();
   await expect(row(page, "n4")).toBeVisible();
@@ -537,7 +777,7 @@ test("a row that leaves above the pointer keeps its height, so a click hits the 
   await expect.poll(() => seen.map((r) => new URL(r.url()).pathname)).toEqual(["/api/new-issues/n2/dismiss"]);
 });
 
-test("an arrival held behind focus shows as N new and appears on click", async ({ page }) => {
+test("an arrival held behind focus shows as N new and appears on click with Live tag and unselected", async ({ page }) => {
   const emit = await liveStream(page, state());
   await openIssues(page);
   const p = pane(page, "newIssues");
@@ -545,11 +785,13 @@ test("an arrival held behind focus shows as N new and appears on click", async (
   const s = state();
   const newer = { ...s.newIssues[0]!, id: "n9", number: 30, label: "widgets#30", title: "Newer", url: "https://github.com/acme/widgets/issues/30", at: new Date().toISOString() };
   await emit(counted({ ...s, newIssues: [newer, ...s.newIssues] }));
-  const more = p.getByRole("button", { name: "Show 1 new in New issues" });
+  const more = p.getByRole("button", { name: "Show 1 live arrival in Triage" });
   await expect(more).toHaveText("1 new");
   await expect(row(page, "n9")).toHaveCount(0);
   await more.press("Enter");
   await expect(row(page, "n9")).toBeVisible();
+  await expect(row(page, "n9")).toHaveAttribute("data-live", "");
+  await expect(row(page, "n9").getByRole("checkbox", { name: "Select widgets#30" })).not.toBeChecked();
   await expect(more).toHaveCount(0);
   await expect(p.locator(".ni-row .ni-t").first()).toBeFocused();
 });
@@ -575,7 +817,7 @@ test("a row that gains cover badges above the pointer does not move the row it a
     pr: { url: `https://github.com/acme/widgets/pull/${n}`, number: n, state: "open" },
   }));
   await emit(counted({ ...s, newIssues: [{ ...s.newIssues[0]!, coveredBy: many }, ...s.newIssues.slice(1)] }));
-  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "New issues, 3 to triage" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: "Triage, 3 to triage" })).toBeVisible();
   expect(await target.boundingBox()).toEqual(box);
   await page.mouse.down();
   await page.mouse.up();
@@ -587,20 +829,26 @@ test("the dismissed list stays put under the pointer when another client restore
   const emit = await liveStream(page, state());
   await openIssues(page);
   const p = pane(page, "newIssues");
-  await p.getByRole("button", { name: "Show 1 dismissed issues" }).click();
+  await p.getByRole("button", { name: "Show 1 dismissed issue" }).click();
   const target = row(page, "n4").getByRole("button", { name: "Restore ledger#3" });
   const box = await target.boundingBox();
   if (!box) throw new Error("no box");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   const s = state();
-  await emit(counted({ ...s, newIssues: [...s.newIssues, { ...s.dismissedIssues[0]!, dismissed: false, dismissedAt: null, dismissedAtLocal: null, disposition: "triage", reason: "open", why: "Open on GitHub, and nothing on the board covers it." }], dismissedIssues: [] }));
+  await emit(
+    counted({
+      ...s,
+      newIssues: [...s.newIssues, { ...s.dismissedIssues[0]!, dismissed: false, dismissedAt: null, dismissedAtLocal: null, disposition: "triage", reason: "open", why: "Open on GitHub, and nothing on the board covers it." }],
+      dismissedIssues: [],
+    }),
+  );
   await expect(row(page, "n4")).toHaveAttribute("data-gone", "");
   await expect(p.getByRole("list", { name: "Dismissed issues" })).toBeVisible();
   await page.mouse.down();
   await page.mouse.up();
   await page.mouse.move(0, 0);
   await p.getByRole("button", { name: "Repository" }).focus();
-  await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /New issues/ }).focus();
-  await expect(p.getByRole("list", { name: "New issues" })).toBeVisible();
+  await page.getByRole("tablist", { name: "Board views" }).getByRole("tab", { name: /Triage/ }).focus();
+  await expect(p.getByRole("list", { name: "Triage" })).toBeVisible();
   expect(seen).toEqual([]);
 });

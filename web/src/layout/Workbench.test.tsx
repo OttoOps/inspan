@@ -697,7 +697,7 @@ describe("docking panes from other views", () => {
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles).toEqual(["Needs you", "Initiatives", "Issues in progress", "PRs in progress"]);
     expect(docks().getAllByRole("button").map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([
-      ["New issues", "false"],
+      ["Triage", "false"],
       ["Activity", "false"],
       ["Finished", "false"],
       ["Dependency graph", "false"],
@@ -707,12 +707,12 @@ describe("docking panes from other views", () => {
     ]);
   });
 
-  it("docks Activity, New issues and Launch routing and saves them in the layout", async () => {
+  it("docks Activity, Triage and Launch routing and saves them in the layout", async () => {
     const user = userEvent.setup();
     const { layouts } = renderWorkbench({ dock: true, editing: true });
     await user.click(docks().getByRole("button", { name: "Activity" }));
     expect(pane("activity")).toBeInTheDocument();
-    await user.click(docks().getByRole("button", { name: "New issues" }));
+    await user.click(docks().getByRole("button", { name: "Triage" }));
     await user.click(docks().getByRole("button", { name: "Launch routing" }));
     expect(docks().getByRole("button", { name: "Launch routing" })).toHaveAttribute("aria-pressed", "true");
     const doc = (await savedLayout(layouts)) as { panels: Record<string, unknown>; inspan: { hidden: string[] } };
@@ -763,7 +763,7 @@ describe("docking panes from other views", () => {
     const { emitState } = renderWorkbench({ dock: true, editing: true, reveal });
     await user.click(docks().getByRole("button", { name: "Finished" }));
     await emitState(boardState({ dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })] }));
-    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issues" }));
+    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issue" }));
     expect(reveal).toHaveBeenCalledWith("newIssues");
   });
 

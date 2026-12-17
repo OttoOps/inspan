@@ -10,6 +10,8 @@ import { modalOpen } from "../shell/keys";
 import { stubShowModal } from "../test/dialog";
 import { boardState, card, newIssue } from "../test/fixtures";
 import { flowWith, minsAgo, mountPane, node, NOW, pr, rollup, ticket, worker } from "../test/tickets";
+import { ComposerProvider, useComposer } from "../launch/ComposerProvider";
+import { VoiceProvider } from "../voice/Voice";
 import { InspectorDrawer } from "./InspectorDrawer";
 
 function Opener({ target, name }: { target: InspectTarget; name: string }) {
@@ -825,60 +827,134 @@ describe("Inspector drawer on a new issue", () => {
     vi.useRealTimers();
   });
 
+  const ghOpen = (repo = "acme/widgets", number = 22) => ({
+    ...newIssue("x").github,
+    state: "open" as const,
+    checkedAt: "2026-12-01T10:20:00Z",
+    stale: null,
+    repo,
+    number,
+  });
+  const fresh = newIssue("n1", "acme/widgets", 21, {
+    title: "Add retry",
+    reason: "open",
+    why: "Open on GitHub, and nothing on the board covers it.",
+    github: ghOpen("acme/widgets", 21),
+    note: "Found while reviewing **#81**.",
+  });
   const covered = newIssue("n2", "acme/widgets", 22, {
     title: "Wire export",
+    reason: "coverageEnded",
+    why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.",
+    github: ghOpen("acme/widgets", 22),
     note: "Found while reviewing **#81**.",
     coveredBy: [
       {
-        kind: "worker",
+        kind: "merged",
         ticket: "widgets#12",
         ticketThread: "th-12",
         worker: "widgets#12 PR 1/1",
         thread: "w-12",
         link: null,
-        status: "running",
-        pr: null,
+        status: "done",
+        pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" },
       },
     ],
   });
   const gone = newIssue("n4", "acme/ledger", 3, { title: "Ledger cleanup", dismissed: true, dismissedAt: "2026-12-01T10:20:00Z" });
-  const state = (over: Partial<BoardState> = {}) => ({ tree: [ticket(12)], newIssues: [covered], dismissedIssues: [gone], ...over });
+  const state = (over: Partial<BoardState> = {}) => ({ tree: [ticket(12)], newIssues: [fresh, covered], dismissedIssues: [gone], ...over });
   const openers: [InspectTarget, string][] = [
+    [{ kind: "new", key: "n1" }, "open n1"],
     [{ kind: "new", key: "n2" }, "open n2"],
     [{ kind: "new", key: "n4" }, "open n4"],
     [{ kind: "new", key: "n9" }, "open n9"],
   ];
 
-  it("shows the issue with its cover, note and actions", async () => {
+  function ComposerProbe() {
+    const c = useComposer();
+    return <p data-testid="composer-probe">{c.open ? `${c.mode}:${c.drafts.launch}` : "closed"}</p>;
+  }
+
+  async function mountWithComposer(s: Partial<BoardState>, list: [InspectTarget, string][]) {
+    return mountPane(
+      <VoiceProvider storage={null}>
+        <ComposerProvider>
+          <ComposerProbe />
+          {list.map(([t, name]) => (
+            <Opener key={name} target={t} name={name} />
+          ))}
+          <InspectorDrawer onGoToCard={goToCard} />
+        </ComposerProvider>
+      </VoiceProvider>,
+      boardState(s),
+    );
+  }
+
+  it("shows a clean uncovered triage issue with Launch, Dismiss, note and Triage breadcrumb", async () => {
     const { user, api } = await mount(state(), { openers });
-    await user.click(screen.getByRole("button", { name: "open n2" }));
+    await user.click(screen.getByRole("button", { name: "open n1" }));
     const d = drawer();
-    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Wire export");
-    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("New issueswidgets#22");
-    expect(within(d).getByText("to triage")).toBeInTheDocument();
+    expect(within(d).getByRole("heading", { level: 2 })).toHaveTextContent("Add retry");
+    expect(within(d).getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Triagewidgets#21");
+    expect(within(d).getByText("open")).toBeInTheDocument();
     expect(within(d).getByText("acme/widgets")).toBeInTheDocument();
-    expect(within(d).getByRole("link", { name: "Open issue widgets#22 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/22");
-    expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#22" })).toHaveTextContent("Open filing thread");
-    const cov = within(d).getByRole("region", { name: /Already covered/ });
-    expect(cov).toHaveTextContent("A worker is on it: widgets#12 PR 1/1 under widgets#12");
+    expect(within(d).getByRole("link", { name: "Open issue widgets#21 on GitHub" })).toHaveAttribute("href", "https://github.com/acme/widgets/issues/21");
+    expect(within(d).getByRole("link", { name: "Open the thread that filed widgets#21" })).toHaveTextContent("Open filing thread");
     const note = within(d).getByRole("region", { name: "Note from the filing thread" });
     expect(note.querySelector("strong")).toHaveTextContent("#81");
     expect(note).toHaveTextContent("Filed by Fix flaky sync · 30m");
-    await user.click(within(d).getByRole("button", { name: /^Launch another ticket for widgets#22, already covered/ }));
+    await user.click(within(d).getByRole("button", { name: "Launch a ticket for widgets#21" }));
     await settle();
-    expect(api.newIssue).toHaveBeenCalledWith("n2", "launch");
-    expect(announced()).toContain("Launched widgets#22.");
-    await user.click(within(d).getByRole("button", { name: "Dismiss widgets#22" }));
+    expect(api.newIssue).toHaveBeenCalledWith("n1", "launch");
+    expect(announced()).toContain("Launched widgets#21.");
+    await user.click(within(d).getByRole("button", { name: "Dismiss widgets#21" }));
     await settle();
-    expect(api.newIssue).toHaveBeenCalledWith("n2", "dismiss");
-    await user.click(within(cov).getByRole("button", { name: /Inspect it before launching widgets#22/ }));
+    expect(api.newIssue).toHaveBeenCalledWith("n1", "dismiss");
+  });
+
+  it("shows View PR and deliberate Relaunch with explicit target for an open issue with a merged PR, and never routine Launch anyway", async () => {
+    const { user, api } = await mountWithComposer(state(), openers);
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    const d = drawer();
+    expect(within(d).getByText("review status")).toBeInTheDocument();
+    const cov = within(d).getByRole("region", { name: /Previous coverage/ });
+    expect(cov).toHaveTextContent("Fixed by PR #88 from widgets#12 PR 1/1");
+    const acts = [...within(d).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
+    expect(acts).toEqual(["Open issue on GitHub", "Open filing thread", "View PR #88", "Relaunch…", "Dismiss"]);
+    expect(within(d).queryByRole("button", { name: /^Launch/ })).toBeNull();
+    await user.click(within(d).getByRole("button", { name: "Relaunch acme/widgets#22 in Launch" }));
+    expect(screen.getByTestId("composer-probe")).toHaveTextContent("launch:acme/widgets#22");
+    expect(api.newIssue).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "open n2" }));
+    await user.click(within(drawer()).getByRole("button", { name: /Follow work for widgets#22/ }));
     expect(within(drawer()).getByRole("heading", { level: 2 })).toHaveTextContent("Ticket 12");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("button", { name: "open n2" })).toHaveFocus();
   });
 
-  it("shows where a routed or closed issue's work went and offers Launch anyway only after Dismiss", async () => {
+  it("withholds Relaunch when an ended-coverage or unverified issue lacks a current open GitHub check", async () => {
+    const stale = {
+      ...covered,
+      id: "n2s",
+      github: { ...covered.github, stale: { since: "2026-12-01T10:25:00Z", last: "2026-12-01T10:28:00Z", reason: "failed" as const } },
+    };
+    const unknown = { ...covered, id: "n2u", github: newIssue("x").github };
+    const { user } = await mountWithComposer(state({ newIssues: [stale, unknown] }), [
+      [{ kind: "new", key: "n2s" }, "open stale"],
+      [{ kind: "new", key: "n2u" }, "open unknown"],
+    ]);
+    await user.click(screen.getByRole("button", { name: "open stale" }));
+    expect(within(drawer()).queryByRole("button", { name: /^Relaunch/ })).toBeNull();
+    expect(within(drawer()).queryByRole("button", { name: /^Launch/ })).toBeNull();
+    expect(within(drawer()).getByText("Relaunch requires a current open check on GitHub.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "open unknown" }));
+    expect(within(drawer()).queryByRole("button", { name: /^Relaunch/ })).toBeNull();
+    expect(within(drawer()).getByText("Relaunch requires a current open check on GitHub.")).toBeInTheDocument();
+  });
+
+  it("offers Follow work on routed work, View PR on closed-with-PR, and never Launch on routed or closed issues", async () => {
     const routed = newIssue("n5", "acme/widgets", 23, {
       title: "Port sync",
       disposition: "routed",
@@ -886,28 +962,54 @@ describe("Inspector drawer on a new issue", () => {
       why: "Card b7 in Needs you asks about it.",
       route: { kind: "card", label: "widgets#23", url: null, thread: "th-12", link: null, id: "b7" },
     });
-    const closed = newIssue("n6", "acme/widgets", 24, { title: "Old export bug", disposition: "closed", reason: "closed", why: "Closed on GitHub." });
-    const { user, api } = await mount(state({ newIssues: [covered, routed, closed] }), {
-      openers: [
-        [{ kind: "new", key: "n5" }, "open n5"],
-        [{ kind: "new", key: "n6" }, "open n6"],
+    const closedNoPr = newIssue("n6", "acme/widgets", 24, {
+      title: "Old export bug",
+      disposition: "closed",
+      reason: "closed",
+      why: "Closed on GitHub.",
+      github: { ...newIssue("x").github, state: "closed", checkedAt: "2026-12-01T10:00:00Z", closedAt: "2026-12-01T09:00:00Z" },
+    });
+    const closedWithPr = newIssue("n7", "acme/widgets", 25, {
+      title: "Fixed export bug",
+      disposition: "closed",
+      reason: "closed",
+      why: "Closed on GitHub.",
+      github: { ...newIssue("x").github, state: "closed", checkedAt: "2026-12-01T10:00:00Z" },
+      coveredBy: [
+        {
+          kind: "merged",
+          ticket: "widgets#25",
+          ticketThread: "",
+          worker: "widgets#25 PR 1/1",
+          thread: "w-25",
+          link: null,
+          status: "done",
+          pr: { url: "https://github.com/acme/widgets/pull/1090", number: 1090, state: "merged" },
+        },
       ],
     });
+    const { user } = await mountWithComposer(state({ newIssues: [covered, routed, closedNoPr, closedWithPr] }), [
+      [{ kind: "new", key: "n5" }, "open n5"],
+      [{ kind: "new", key: "n6" }, "open n6"],
+      [{ kind: "new", key: "n7" }, "open n7"],
+    ]);
     const acts = () => [...within(drawer()).getByRole("group", { name: "Actions" }).children].map((el) => el.textContent);
+
     await user.click(screen.getByRole("button", { name: "open n5" }));
-    expect(within(drawer()).getByText("routed")).toBeInTheDocument();
+    expect(within(drawer()).getByText("needs you")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Where its work is" })).toHaveTextContent("Card b7 in Needs you asks about it.");
-    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Go to card b7", "Dismiss", "Launch anyway"]);
+    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Follow work", "Dismiss"]);
     await user.click(within(drawer()).getByRole("button", { name: "Answer the card about widgets#23 in Needs you, card b7" }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "open n6" }));
     expect(within(drawer()).getByText("closed")).toBeInTheDocument();
     expect(within(drawer()).getByRole("region", { name: "Closed" })).toHaveTextContent("Closed on GitHub.");
-    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Dismiss", "Launch anyway"]);
-    await user.click(within(drawer()).getByRole("button", { name: "Launch another ticket for widgets#24, already closed: Closed on GitHub." }));
-    await settle();
-    expect(api.newIssue).toHaveBeenCalledWith("n6", "launch");
+    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "Dismiss"]);
+
+    await user.click(screen.getByRole("button", { name: "open n7" }));
+    expect(within(drawer()).getByText("closed")).toBeInTheDocument();
+    expect(acts()).toEqual(["Open issue on GitHub", "Open filing thread", "View PR #1090", "Dismiss"]);
   });
 
   it("restores a dismissed issue and offers no launch", async () => {
@@ -925,21 +1027,21 @@ describe("Inspector drawer on a new issue", () => {
   it("shows a failed action in the error strip", async () => {
     const { user, api } = await mount(state(), { openers });
     vi.mocked(api.newIssue).mockResolvedValueOnce({ ok: false, error: "no free slot" });
-    await user.click(screen.getByRole("button", { name: "open n2" }));
-    await user.click(within(drawer()).getByRole("button", { name: /^Launch another ticket/ }));
+    await user.click(screen.getByRole("button", { name: "open n1" }));
+    await user.click(within(drawer()).getByRole("button", { name: "Launch a ticket for widgets#21" }));
     await settle();
-    expect(within(drawer()).getByRole("alert")).toHaveTextContent(/^Launch another ticket for widgets#22, .*: no free slot/);
+    expect(within(drawer()).getByRole("alert")).toHaveTextContent(/^Launch a ticket for widgets#21: no free slot/);
   });
 
-  it("keeps the last details when the issue leaves New issues, and says so when it is already gone", async () => {
+  it("keeps the last details when the issue leaves Triage, and says so when it is already gone", async () => {
     const { user, emit } = await mount(state(), { openers });
     await user.click(screen.getByRole("button", { name: "open n9" }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(announced()).toContain("This issue is no longer in New issues.");
+    expect(announced()).toContain("This issue is no longer in Triage.");
     await user.click(screen.getByRole("button", { name: "open n2" }));
     await emit(boardState({ ...state({ newIssues: [] }), rev: 2 }));
     const d = drawer();
-    expect(within(d).getByText("This issue is no longer in New issues. Its last known state is below.")).toBeInTheDocument();
+    expect(within(d).getByText("This issue is no longer in Triage. Its last known state is below.")).toBeInTheDocument();
     expect(within(d).getByRole("button", { name: "Dismiss widgets#22" })).toHaveAttribute("aria-disabled", "true");
   });
 });

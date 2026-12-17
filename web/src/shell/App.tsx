@@ -182,7 +182,7 @@ const SKIPS: Readonly<Record<ViewId, ReadonlyArray<readonly [string, string]>>> 
     ["prs", "PRs in progress"],
     ["initiatives", "Initiatives"],
   ],
-  issues: [["newIssues", "New issues"]],
+  issues: [["newIssues", "Triage"]],
   queue: [
     ["flow", "Flow queue"],
     ["runs", "Flow runs"],

@@ -101,7 +101,7 @@ export function graphTarget(n: GraphNode, c: Ctx): InspectTarget {
 export function goneSaid(t: InspectTarget): string {
   if (t.kind === "init") return "This initiative has no open tickets now.";
   if (t.kind === "issue") return "This issue is no longer in the graph.";
-  if (t.kind === "new") return "This issue is no longer in New issues.";
+  if (t.kind === "new") return "This issue is no longer in Triage.";
   if (t.kind === "card") return `Card ${t.key} was resolved.`;
   return "This ticket is no longer on the board.";
 }

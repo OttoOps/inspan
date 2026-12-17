@@ -601,7 +601,7 @@ test.describe("phone", () => {
   test("keeps view labels clear of their counts with several views counted at 320 px", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await open(page, countedBoard());
-    await expect(page.getByRole("tab", { name: /^New issues, 12 / })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /^Triage, 12 / })).toBeVisible();
     await expect(page.getByRole("tab", { name: /^Activity & Settled, 8 / })).toBeVisible();
     await viewsWhole(page);
     await sectionsFit(page);

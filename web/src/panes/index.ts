@@ -59,7 +59,7 @@ export const DISPATCH_PANES: readonly PaneSpec[] = [
 
 export const NEW_ISSUES_PANE: PaneSpec = {
   id: "newIssues",
-  title: "New issues",
+  title: "Triage",
   icon: "newIssues",
   constraints: { minimumWidth: 240, minimumHeight: 120 },
   Body: NewIssues,

@@ -421,7 +421,7 @@ describe("Board views", () => {
     return { ...base, counts: { ...base.counts, newIssues: 2 } };
   };
 
-  it("switches between Dispatch and New issues from the tabs and remembers it", async () => {
+  it("switches between Dispatch and Triage from the tabs and remembers it", async () => {
     const user = userEvent.setup();
     const storage = memoryStorage();
     const { sources } = renderApp(undefined, { storage });
@@ -429,7 +429,7 @@ describe("Board views", () => {
     const tabs = screen.getByRole("tablist", { name: "Board views" });
     const dispatch = within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" });
     expect(dispatch).toHaveAttribute("aria-selected", "true");
-    const issues = within(tabs).getByRole("tab", { name: "New issues, 2 to triage" });
+    const issues = within(tabs).getByRole("tab", { name: "Triage, 2 to triage" });
     await user.click(issues);
     expect(issues).toHaveAttribute("aria-selected", "true");
     expect(dispatch).toHaveAttribute("tabindex", "-1");
@@ -439,8 +439,8 @@ describe("Board views", () => {
     expect(window.location.hash).toBe("#issues");
     expect(storage.data.get("t3board.view")).toBe("issues");
     expect(screen.queryByRole("button", { name: "Edit layout" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Skip to New issues" })).toBeInTheDocument();
-    const list = () => screen.getByRole("list", { name: "New issues" });
+    expect(screen.getByRole("link", { name: "Skip to Triage" })).toBeInTheDocument();
+    const list = () => screen.getByRole("list", { name: "Triage" });
     list().scrollTop = 120;
     fireEvent.scroll(list());
     await user.click(dispatch);
@@ -456,11 +456,11 @@ describe("Board views", () => {
     await act(async () => sources.last().emit("state", withIssues()));
     const selected = () => screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]');
     await user.keyboard("2");
-    expect(selected()).toHaveTextContent("New issues");
+    expect(selected()).toHaveTextContent("Triage");
     await user.keyboard("1");
     expect(selected()).toHaveTextContent("Dispatch");
     await user.keyboard("gn");
-    expect(selected()).toHaveTextContent("New issues");
+    expect(selected()).toHaveTextContent("Triage");
     await user.keyboard("gd");
     expect(selected()).toHaveTextContent("Dispatch");
     await frames(1);
@@ -475,10 +475,10 @@ describe("Board views", () => {
       window.history.replaceState(null, "", "#issues");
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(selected()).toHaveTextContent("New issues");
+    expect(selected()).toHaveTextContent("Triage");
     setShortcutsOn(false);
     await user.keyboard("1");
-    expect(selected()).toHaveTextContent("New issues");
+    expect(selected()).toHaveTextContent("Triage");
   });
 
   it("shows the Queue view with its flow queue, runs and routing panes", async () => {
@@ -536,7 +536,7 @@ describe("Board views", () => {
     await act(async () => sources.last().emit("state", withIssues()));
     const tabs = screen.getByRole("tablist", { name: "Board views" });
     const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
-    const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
+    const issues = within(tabs).getByRole("tab", { name: /^Triage/ });
     const queue = within(tabs).getByRole("tab", { name: /^Queue/ });
     const activity = within(tabs).getByRole("tab", { name: /^Activity/ });
     dispatch.focus();
@@ -563,7 +563,7 @@ describe("Board views", () => {
     await act(async () => sources.last().emit("state", withIssues()));
     const tabs = screen.getByRole("tablist", { name: "Board views" });
     const dispatch = within(tabs).getByRole("tab", { name: /^Dispatch/ });
-    const issues = within(tabs).getByRole("tab", { name: /^New issues/ });
+    const issues = within(tabs).getByRole("tab", { name: /^Triage/ });
     expect(dispatch).toHaveAttribute("aria-selected", "true");
     issues.focus();
     await user.keyboard("{ArrowLeft}");
@@ -574,13 +574,13 @@ describe("Board views", () => {
     expect(within(tabs).getByRole("tab", { name: /^Queue/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("counts the New issues tab from the service's count to triage, not the list", async () => {
+  it("counts the Triage tab from the service's count to triage, not the list", async () => {
     const { sources } = renderApp();
     const routed = newIssue("n3", "acme/widgets", 23, { disposition: "routed", reason: "pr", why: "PR #90 is open.", route: { kind: "pr", label: "PR #90", url: null, thread: null, link: null, id: null } });
     const closed = newIssue("n4", "acme/widgets", 24, { disposition: "closed", reason: "closed", why: "Closed on GitHub." });
     const base = withIssues();
     await act(async () => sources.last().emit("state", { ...base, newIssues: [...base.newIssues, routed, closed] }));
-    expect(within(screen.getByRole("tablist", { name: "Board views" })).getByRole("tab", { name: "New issues, 2 to triage" })).toBeInTheDocument();
+    expect(within(screen.getByRole("tablist", { name: "Board views" })).getByRole("tab", { name: "Triage, 2 to triage" })).toBeInTheDocument();
   });
 
   it("labels the view panel by its tab", async () => {
@@ -589,9 +589,9 @@ describe("Board views", () => {
     await act(async () => sources.last().emit("state", withIssues()));
     expect(screen.getByRole("tabpanel", { name: /^Dispatch/ })).toHaveAttribute("id", "view-dispatch");
     await user.keyboard("2");
-    const panel = screen.getByRole("tabpanel", { name: "New issues, 2 to triage" });
+    const panel = screen.getByRole("tabpanel", { name: "Triage, 2 to triage" });
     expect(panel).toHaveAttribute("id", "view-issues");
-    expect(screen.getByRole("tab", { name: "New issues, 2 to triage" })).toHaveAttribute("aria-controls", "view-issues");
+    expect(screen.getByRole("tab", { name: "Triage, 2 to triage" })).toHaveAttribute("aria-controls", "view-issues");
   });
 
   it("counts the dismissed list against a search while it shows", async () => {
@@ -607,7 +607,7 @@ describe("Board views", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "ledger");
     await act(async () => new Promise((r) => setTimeout(r, 250)));
     expect(pane.querySelector(".pane-bar")).toHaveTextContent("1/2");
-    expect(pane.querySelector(".pane-bar")).toHaveTextContent("1 dismissed");
+    expect(pane.querySelector(".pane-bar")).toHaveTextContent("1 of 2 dismissed");
   });
 
   it("keeps the tab counts on the whole board while a search filters it", async () => {
@@ -617,7 +617,7 @@ describe("Board views", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search the board" }), "gizmo");
     await act(async () => new Promise((r) => setTimeout(r, 250)));
     const tabs = screen.getByRole("tablist", { name: "Board views" });
-    expect(within(tabs).getByRole("tab", { name: "New issues, 2 to triage" })).toBeInTheDocument();
+    expect(within(tabs).getByRole("tab", { name: "Triage, 2 to triage" })).toBeInTheDocument();
     expect(within(tabs).getByRole("tab", { name: "Dispatch, 1 waiting on you" })).toBeInTheDocument();
   });
 
@@ -643,11 +643,11 @@ describe("Board views", () => {
       await user.keyboard("dg");
       act(() => vi.advanceTimersByTime(1000));
       await user.keyboard("n");
-      expect(selected()).toHaveTextContent("New issues");
+      expect(selected()).toHaveTextContent("Triage");
       await user.keyboard("g");
       act(() => vi.advanceTimersByTime(1600));
       await user.keyboard("d");
-      expect(selected()).toHaveTextContent("New issues");
+      expect(selected()).toHaveTextContent("Triage");
     } finally {
       vi.unstubAllGlobals();
       vi.useRealTimers();
@@ -658,7 +658,7 @@ describe("Board views", () => {
     window.history.replaceState(null, "", "#issues");
     const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "dispatch" }) });
     await act(async () => sources.last().emit("state", withIssues()));
-    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("New issues");
+    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("Triage");
   });
 
   it("shows Activity beside Finished on 4, g a and the hash", async () => {
@@ -733,12 +733,12 @@ describe("Board views", () => {
     expect(window.location.hash).toBe("#activity");
   });
 
-  it("comes back to Dispatch to reveal a card from New issues", async () => {
+  it("comes back to Dispatch to reveal a card from Triage", async () => {
     const user = userEvent.setup();
     const { sources } = renderApp(undefined, { storage: memoryStorage({ "t3board.view": "issues" }) });
     await act(async () => sources.last().emit("state", withIssues()));
-    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("New issues");
-    await user.click(screen.getByRole("link", { name: "Skip to New issues" }));
+    expect(screen.getByRole("tablist", { name: "Board views" }).querySelector('[aria-selected="true"]')).toHaveTextContent("Triage");
+    await user.click(screen.getByRole("link", { name: "Skip to Triage" }));
     await user.keyboard("1");
     expect(document.querySelector('[data-pane="needs"]')).toBeInTheDocument();
   });

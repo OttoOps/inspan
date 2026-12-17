@@ -293,17 +293,33 @@ describe("Finished pane", () => {
     expect(screen.getByTestId("summary")).toHaveTextContent("0/2 None match");
   });
 
-  it("opens the dismissed New issues list when nothing new is waiting", async () => {
+  it("opens the dismissed Triage list when nothing waits for triage, even when closed or routed reports remain", async () => {
     const reveal = vi.fn();
-    const state = archive({ dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })] });
+    const closed = newIssue("n2", "acme/widgets", 11, { disposition: "closed", reason: "closed", why: "Closed on GitHub." });
+    const state = archive({
+      newIssues: [closed],
+      dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })],
+      counts: { cards: 0, tickets: 0, running: 0, settled: 0, newIssues: 0, closedAsks: 0 },
+    });
     const { user } = await mountPane(
       <PaneNavContext.Provider value={reveal}>
         <Finished />
       </PaneNavContext.Provider>,
       state,
     );
-    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issues" }));
+    await user.click(screen.getByRole("button", { name: "Show 1 dismissed issue" }));
     expect(reveal).toHaveBeenCalledWith("newIssues");
+  });
+
+  it("hides the dismissed shortcut when reports still wait for triage", async () => {
+    const open = newIssue("n1", "acme/widgets", 12, { disposition: "triage", reason: "open" });
+    const state = archive({
+      newIssues: [open],
+      dismissedIssues: [newIssue("n4", "acme/ledger", 3, { dismissed: true })],
+      counts: { cards: 0, tickets: 0, running: 0, settled: 0, newIssues: 1, closedAsks: 0 },
+    });
+    await mountPane(<Finished />, state);
+    expect(screen.queryByRole("button", { name: /dismissed issue/ })).toBeNull();
   });
 
   it("opens on the Settled tab from the hash and hides Settle all done with nothing to settle", async () => {
