@@ -716,10 +716,9 @@ impl Wf {
         };
         let effort = match offer {
             Some((_, Some(default))) => Some(default),
-            Some((efforts, None)) if !efforts.is_empty() => bail!(
-                "{model} on {provider} lists no default effort, and an override with no effort takes the effort below it; choose one of {}",
-                efforts.join(", ")
-            ),
+            Some((efforts, None)) if !efforts.is_empty() => {
+                bail!("{model} on {provider} lists no default effort. Choose one of {}", efforts.join(", "))
+            }
             _ => None,
         };
         Ok(ValidatedModelSetting::Model { provider, model, effort })

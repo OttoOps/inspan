@@ -3208,7 +3208,12 @@ fn merged(l: &Layers) -> Eff {
                 let Some(slot) = eff.models.get_mut(role) else { continue };
                 let takes = spec.is_object() || spec.is_array() || (role == REVIEWER_ROLE && spec.is_null());
                 if takes {
-                    *slot = (layer_spec(&slot.0, spec), src.into());
+                    let full_choice = matches!(src, USER_REPO_SOURCE | USER_PROJECT_SOURCE)
+                        && USER_PROJECT_ROLES.contains(&role.as_str())
+                        && spec.get("provider").is_some()
+                        && spec.get("model").is_some();
+                    let value = if full_choice { spec.clone() } else { layer_spec(&slot.0, spec) };
+                    *slot = (value, src.into());
                 }
             }
         }
