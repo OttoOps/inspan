@@ -2102,8 +2102,9 @@ terminal.
 
 The board holds that reload while the page has work a reload would lose: a
 dialog or panel such as Settings or the launch box is open, a text field has
-focus or holds text (a search included), a card reply or the launch box keeps
-a draft, a send is still in flight, dictation is live, or a dictation note
+focus, a text field you edited since the page loaded (a search included) still
+differs from what it held before the edit, a card reply or the launch box
+keeps a draft, a send is still in flight, dictation is live, or a dictation note
 keeps a recording to retry. Meanwhile the header button reads **Reload for
 vX.Y.Z**, and a click reloads at once. The board checks again every two
 seconds and reloads once nothing is held.
