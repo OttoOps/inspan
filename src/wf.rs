@@ -1394,10 +1394,14 @@ impl Wf {
         let now = self.now();
         let rows = if auto { Vec::new() } else { self.store.pending_all()? };
         let row = rows.iter().find(|p| p.parent == a.parent && p.label == a.label).cloned();
+        let prior = self.store.link_get(me)?;
         let ours = |p: &Pending| match &a.launch_id {
             Some(id) => p.launch_id.as_ref() == Some(id),
             None => match p.thread.as_deref() {
                 Some(t) => t == me,
+                None if p.launch.worker_parent_binding.is_some() => {
+                    prior.as_ref().is_none_or(|l| l.closed || l.parent != a.parent || l.launch_id == p.launch_id)
+                }
                 None => p.parent != BOARD || p.launch_id.as_deref().is_none_or(|i| i.starts_with(LEGACY_LAUNCH_ID)),
             },
         };
@@ -1426,7 +1430,6 @@ impl Wf {
             mine.map(|p| (p.identity, p.brief, p.profile)).unwrap_or_default();
         let launched_by = auto.then_some(BOARD);
         let launch_id = launch_id.as_deref();
-        let prior = self.store.link_get(me)?;
         let live_project = self.live_of(me).and_then(|v| v["project"].as_str().map(String::from));
         let requested_id = launch_id.or(a.launch_id.as_deref());
         let bound = self.store.link_bind_launched(me, clear, requested_id, launched_by, |current, launch| {
