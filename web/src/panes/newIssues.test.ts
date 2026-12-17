@@ -3,7 +3,24 @@ import type { IssueCover } from "../api/generated/IssueCover";
 import { filtering, matches, NO_FILTER } from "../filter/match";
 import { newIssue } from "../test/fixtures";
 import type { TriageRoute } from "../api/generated/TriageRoute";
-import { coverHref, coverOf, coversOf, inShow, newDesc, newGroups, newLabels, routeOf, rowWhy, showCounts } from "./newIssues";
+import {
+  coverHref,
+  coverOf,
+  coversOf,
+  evidenceRouteOf,
+  explicitTargetOf,
+  hasCurrentOpenState,
+  inShow,
+  isUnverified,
+  newDesc,
+  newGroups,
+  newLabels,
+  routeOf,
+  rowWhy,
+  selectionScopeText,
+  showCounts,
+  statusOf,
+} from "./newIssues";
 
 const cover = (over: Partial<IssueCover> = {}): IssueCover => ({
   kind: "pr",
@@ -15,6 +32,15 @@ const cover = (over: Partial<IssueCover> = {}): IssueCover => ({
   status: "running",
   pr: { url: "https://github.com/acme/widgets/pull/90", number: 90, state: "open" },
   ...over,
+});
+
+const ghOpen = (repo = "acme/widgets", number = 21) => ({
+  ...newIssue("x").github,
+  state: "open" as const,
+  checkedAt: "2026-12-01T10:20:00Z",
+  stale: null,
+  repo,
+  number,
 });
 
 const list = [
@@ -67,14 +93,21 @@ describe("coverage", () => {
     expect(coverHref(cover({ pr: null, link: "javascript:alert(1)" }))).toBeNull();
   });
 
-  it("drops covers on a dismissed issue and offers Launch anyway on a covered one", () => {
-    const covered = newIssue("n1", "acme/widgets", 22, { coveredBy: [cover()] });
+  it("drops covers on a dismissed issue and moves a covered triage item to Review status instead of Launch anyway", () => {
+    const covered = newIssue("n1", "acme/widgets", 22, { coveredBy: [cover()], reason: "open", github: ghOpen("acme/widgets", 22) });
     expect(coversOf(covered)).toHaveLength(1);
-    expect(newLabels(covered)).toMatchObject({ launch: "Launch anyway", flip: "Dismiss", flipStep: "dismiss" });
-    expect(newLabels(covered).launchSaid).toBe("Launch another ticket for widgets#22, already covered: PR #90 is open from widgets#22 PR 1/1");
-    const gone = { ...covered, dismissed: true };
+    expect(newLabels(covered)).toMatchObject({
+      primary: "review",
+      canLaunch: false,
+      canRelaunch: true,
+      relaunchTarget: "acme/widgets#22",
+      review: "Review status",
+      flip: "Dismiss",
+      flipStep: "dismiss",
+    });
+    const gone = { ...covered, dismissed: true, disposition: "dismissed" as const };
     expect(coversOf(gone)).toEqual([]);
-    expect(newLabels(gone)).toMatchObject({ launch: "Launch", flip: "Restore", flipSaid: "Restore widgets#22", flipStep: "restore" });
+    expect(newLabels(gone)).toMatchObject({ primary: "none", canLaunch: false, canRelaunch: false, flip: "Restore", flipSaid: "Restore widgets#22", flipStep: "restore" });
   });
 });
 
@@ -82,43 +115,100 @@ const route = (over: Partial<TriageRoute> = {}): TriageRoute => ({ kind: "pr", l
 const routed = (over: Partial<TriageRoute> = {}) =>
   newIssue("n5", "acme/widgets", 23, { disposition: "routed", reason: over.kind === "card" ? "card" : "pr", why: "PR #90 is open in worker widgets#23 PR 1/1 under widgets#23.", route: route(over) });
 const closed = newIssue("n6", "acme/widgets", 24, { disposition: "closed", reason: "closed", why: "Closed on GitHub.", github: { ...newIssue("x").github, state: "closed" } });
+const closedWithPr = newIssue("n7", "acme/widgets", 25, {
+  disposition: "closed",
+  reason: "closed",
+  why: "Closed on GitHub.",
+  github: { ...newIssue("x").github, state: "closed" },
+  coveredBy: [cover({ kind: "merged", pr: { url: "https://github.com/acme/widgets/pull/1090", number: 1090, state: "merged" } })],
+});
 
-describe("disposition", () => {
-  it("filters the list by disposition and counts each one", () => {
-    const all = [newIssue("n1"), newIssue("n2", "acme/gizmo", 7, { reason: "reopened" }), routed(), closed];
-    expect(all.filter((i) => inShow(i, "triage")).map((i) => i.id)).toEqual(["n1", "n2"]);
+describe("disposition and safe actions", () => {
+  it("filters the list by disposition and unverified state and counts each view", () => {
+    const open = newIssue("n1", "acme/widgets", 21, { reason: "open", github: ghOpen("acme/widgets", 21) });
+    const unchecked = newIssue("n2", "acme/gizmo", 7, { reason: "unchecked" });
+    const unverified = newIssue("n3", "acme/gizmo", 8, {
+      reason: "unverified",
+      why: "GitHub could not find the issue at the last check, so its state is unknown.",
+      github: { ...newIssue("x").github, stale: { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "notFound" } },
+    });
+    const all = [open, unchecked, unverified, routed(), closed];
+    expect(all.filter((i) => inShow(i, "triage")).map((i) => i.id)).toEqual(["n1", "n2", "n3"]);
+    expect(all.filter((i) => inShow(i, "unverified")).map((i) => i.id)).toEqual(["n2", "n3"]);
     expect(all.filter((i) => inShow(i, "routed")).map((i) => i.id)).toEqual(["n5"]);
     expect(all.filter((i) => inShow(i, "closed")).map((i) => i.id)).toEqual(["n6"]);
-    expect(all.filter((i) => inShow(i, "all"))).toHaveLength(4);
-    expect(showCounts(all)).toEqual({ triage: 2, routed: 1, closed: 1, all: 4 });
+    expect(all.filter((i) => inShow(i, "all"))).toHaveLength(5);
+    expect(showCounts(all)).toEqual({ triage: 3, unverified: 2, routed: 1, closed: 1, all: 5 });
+    expect(isUnverified(open)).toBe(false);
+    expect(isUnverified(routed())).toBe(false);
+    expect(isUnverified(closed)).toBe(false);
+    expect(isUnverified({ ...closed, github: { ...closed.github, stale: { since: "2026-12-01T09:00:00Z", last: "2026-12-01T10:00:00Z", reason: "failed" } } })).toBe(true);
   });
 
-  it("says why on the row only when it is more than open and uncovered", () => {
-    expect(rowWhy(newIssue("n1", "acme/widgets", 21, { reason: "open", why: "Open on GitHub, and nothing on the board covers it." }))).toBeNull();
-    expect(rowWhy(newIssue("n1"))).toBeNull();
-    const back = newIssue("n1", "acme/widgets", 21, { reason: "coverageEnded", why: "PR #90 merged, but GitHub still shows the issue open, and nothing else covers it." });
-    expect(rowWhy(back)).toBe(back.why);
-    expect(rowWhy(routed())).toBe("PR #90 is open in worker widgets#23 PR 1/1 under widgets#23.");
-    expect(rowWhy(closed)).toBe("Closed on GitHub.");
-    expect(rowWhy({ ...back, disposition: "dismissed", reason: "dismissed", dismissed: true })).toBeNull();
+  it("shows truthful status pills and reasons for every non-dismissed row", () => {
+    const open = newIssue("n1", "acme/widgets", 21, { reason: "open", why: "Open on GitHub, and nothing on the board covers it.", github: ghOpen() });
+    expect(statusOf(open)).toEqual({ mark: "wait", word: "open" });
+    expect(rowWhy(open)).toBe(open.why);
+    expect(statusOf(newIssue("n1"))).toEqual({ mark: "idle", word: "unchecked" });
+    expect(rowWhy(newIssue("n1"))).toBe("Not checked on GitHub yet, and nothing on the board covers it.");
+    const ended = newIssue("n1", "acme/widgets", 21, { reason: "coverageEnded", why: "PR #90 merged, but GitHub still shows the issue open, and nothing else covers it.", github: ghOpen() });
+    expect(statusOf(ended)).toEqual({ mark: "need", word: "review status" });
+    expect(rowWhy(ended)).toBe(ended.why);
+    expect(statusOf(routed())).toEqual({ mark: "pr-review", word: "open PR" });
+    expect(statusOf(closed)).toEqual({ mark: "done", word: "closed" });
+    expect(rowWhy({ ...ended, disposition: "dismissed", reason: "dismissed", dismissed: true })).toBeNull();
   });
 
-  it("routes each kind to where its work is", () => {
-    expect(routeOf(routed())).toMatchObject({ kind: "pr", word: "Open PR #90", said: "Follow widgets#23 in PR #90 on GitHub", href: "https://github.com/acme/widgets/pull/90" });
-    expect(routeOf(routed({ kind: "worker", label: "widgets#23 PR 1/1", url: null }))).toMatchObject({ word: "Open worker", said: "Follow widgets#23 in worker widgets#23 PR 1/1", href: null, t3: "https://app.t3.codes/threads/p/w-9" });
-    expect(routeOf(routed({ kind: "ticket", label: "widgets#20", url: null, thread: "th-20" }))).toMatchObject({ word: "Open widgets#20", said: "Follow widgets#23 under ticket widgets#20", thread: "th-20" });
-    expect(routeOf(routed({ kind: "card", label: "widgets#23", url: null, id: "b7" }))).toMatchObject({ word: "Go to card b7", said: "Answer the card about widgets#23 in Needs you, card b7", id: "b7" });
-    expect(routeOf(routed({ kind: "run", label: "epic widgets#100", url: null, link: null, thread: null, id: "run-3" }))).toMatchObject({ word: "Go to run-3", said: "Follow widgets#23 in flow run run-3 for epic widgets#100" });
-    expect(routeOf(routed({ kind: "queue", label: "Flow queue", url: null, link: null, thread: null }))).toMatchObject({ word: "Go to flow queue", said: "Follow widgets#23 in the flow queue" });
+  it("routes each kind to View PR or Follow work", () => {
+    expect(routeOf(routed())).toMatchObject({ kind: "pr", word: "View PR #90", said: "View PR #90 for widgets#23 on GitHub", href: "https://github.com/acme/widgets/pull/90" });
+    expect(routeOf(routed({ kind: "worker", label: "widgets#23 PR 1/1", url: null }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in worker widgets#23 PR 1/1", href: null, t3: "https://app.t3.codes/threads/p/w-9" });
+    expect(routeOf(routed({ kind: "ticket", label: "widgets#20", url: null, thread: "th-20" }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 under ticket widgets#20", thread: "th-20" });
+    expect(routeOf(routed({ kind: "card", label: "widgets#23", url: null, id: "b7" }))).toMatchObject({ word: "Follow work", said: "Answer the card about widgets#23 in Needs you, card b7", id: "b7" });
+    expect(routeOf(routed({ kind: "run", label: "epic widgets#100", url: null, link: null, thread: null, id: "run-3" }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in flow run run-3 for epic widgets#100" });
+    expect(routeOf(routed({ kind: "queue", label: "Flow queue", url: null, link: null, thread: null }))).toMatchObject({ word: "Follow work", said: "Follow widgets#23 in the flow queue" });
     expect(routeOf(routed({ url: "javascript:alert(1)", link: "javascript:alert(1)" }))).toMatchObject({ href: null, t3: null });
     expect(routeOf(closed)).toBeNull();
-    expect(routeOf(newIssue("n1"))).toBeNull();
+    expect(evidenceRouteOf(closed)).toBeNull();
+    expect(evidenceRouteOf(closedWithPr)).toMatchObject({ kind: "pr", word: "View PR #1090", href: "https://github.com/acme/widgets/pull/1090" });
   });
 
-  it("offers no primary launch on a routed or closed issue", () => {
-    expect(newLabels(newIssue("n1"))).toMatchObject({ primary: true, launch: "Launch" });
-    expect(newLabels(routed())).toMatchObject({ primary: false, launch: "Launch anyway", launchSaid: "Launch another ticket for widgets#23, already routed: PR #90 is open in worker widgets#23 PR 1/1 under widgets#23." });
-    expect(newLabels(closed)).toMatchObject({ primary: false, launch: "Launch anyway", launchSaid: "Launch another ticket for widgets#24, already closed: Closed on GitHub." });
+  it("never offers launch on closed or routed items, and requires current open state and explicit target to relaunch", () => {
+    expect(newLabels(newIssue("n1", "acme/widgets", 21, { reason: "open", github: ghOpen() }))).toMatchObject({ primary: "launch", canLaunch: true, canRelaunch: false });
+    expect(newLabels(routed())).toMatchObject({ primary: "route", canLaunch: false, canRelaunch: false });
+    expect(newLabels(closed)).toMatchObject({ primary: "none", canLaunch: false, canRelaunch: false, route: null });
+    expect(newLabels(closedWithPr)).toMatchObject({ primary: "route", canLaunch: false, canRelaunch: false });
+
+    const endedOpen = newIssue("n8", "acme/widgets", 26, {
+      reason: "coverageEnded",
+      why: "PR #88 merged, but GitHub still shows the issue open, and nothing else covers it.",
+      github: ghOpen("acme/widgets-moved", 99),
+      coveredBy: [cover({ kind: "merged", pr: { url: "https://github.com/acme/widgets/pull/88", number: 88, state: "merged" } })],
+    });
+    expect(hasCurrentOpenState(endedOpen)).toBe(true);
+    expect(explicitTargetOf(endedOpen)).toBe("acme/widgets-moved#99");
+    expect(newLabels(endedOpen)).toMatchObject({ primary: "review", canLaunch: false, canRelaunch: true, relaunchTarget: "acme/widgets-moved#99" });
+
+    const endedUnknown = newIssue("n9", "acme/widgets", 27, { reason: "coverageEnded", github: newIssue("x").github });
+    expect(newLabels(endedUnknown)).toMatchObject({ primary: "review", canLaunch: false, canRelaunch: false, relaunchTarget: null });
+    expect(newLabels(endedUnknown).relaunchBlocked).toContain("current open check");
+
+    const endedStale = {
+      ...endedOpen,
+      github: { ...endedOpen.github, stale: { since: "2026-12-01T10:25:00Z", last: "2026-12-01T10:28:00Z", reason: "failed" as const } },
+    };
+    expect(newLabels(endedStale)).toMatchObject({ primary: "review", canLaunch: false, canRelaunch: false });
+
+    const endedNoTarget = newIssue("n10", "", 0, { reason: "coverageEnded", github: { ...ghOpen("", 0), repo: null, number: null } });
+    expect(explicitTargetOf(endedNoTarget)).toBeNull();
+    expect(newLabels(endedNoTarget)).toMatchObject({ primary: "review", canLaunch: false, canRelaunch: false });
+    expect(newLabels(endedNoTarget).relaunchBlocked).toContain("explicit owner/repo#number");
+  });
+
+  it("explains selection scope clearly without touching GitHub", () => {
+    const text = selectionScopeText([newIssue("n1"), closed], false);
+    expect(text).toContain("2 reports selected (1 to triage, 1 closed)");
+    expect(text).toContain("Local dismissal only");
+    expect(selectionScopeText([newIssue("n4", "acme/ledger", 3, { dismissed: true })], true)).toContain("1 dismissed report selected");
   });
 });
 
@@ -133,11 +223,13 @@ describe("newDesc", () => {
     expect(matches(newDesc(i), { ...NO_FILTER, projects: new Set(["acme/widgets"]) }, known)).toBe(true);
   });
 
-  it("matches the full owner/repo#N ref and the issue URL", () => {
-    const i = newIssue("n1", "acme/widgets", 21);
+  it("matches the full owner/repo#N ref, transferred GitHub ref and the issue URL", () => {
+    const i = newIssue("n1", "acme/widgets", 21, { github: ghOpen("acme/widgets-v2", 44) });
     const known = new Map();
     const q = (text: string) => ({ ...NO_FILTER, q: text });
-    for (const text of ["acme/widgets#21", "ACME/Widgets#21", "https://github.com/acme/widgets/issues/21"]) expect(matches(newDesc(i), q(text), known)).toBe(true);
+    for (const text of ["acme/widgets#21", "ACME/Widgets#21", "acme/widgets-v2#44", "https://github.com/acme/widgets/issues/21"]) {
+      expect(matches(newDesc(i), q(text), known)).toBe(true);
+    }
     for (const text of ["acme/gizmo#21", "https://github.com/acme/widgets/issues/22"]) expect(matches(newDesc(i), q(text), known)).toBe(false);
   });
 });

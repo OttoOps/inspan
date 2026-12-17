@@ -90,7 +90,7 @@ test("a view switched while a drawer is open keeps its hash once the drawer clos
   await page.keyboard.press("g");
   await page.keyboard.press("n");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: /New issues/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /Triage/ })).toHaveAttribute("aria-selected", "true");
   await expect(page).toHaveURL(/#issues$/);
 });
 
@@ -110,5 +110,5 @@ test("skipping a stale drawer entry with Forward keeps the view switched since",
   await expect.poll(marked).toBe(false);
   await page.waitForTimeout(300);
   await expect(page).toHaveURL(/#issues$/);
-  await expect(page.getByRole("tab", { name: /New issues/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /Triage/ })).toHaveAttribute("aria-selected", "true");
 });

@@ -316,7 +316,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 - An epic watcher leads its group on a faint `active-surface` tint with an `epic watcher · run-1` chip. Sub-issue rows indent beside a `1px` `border-strong` tree rail with low-contrast `of widgets#100` chips on `code`; a nested epic gets a one-line `.tsub` header. A blocked row that holds other work adds a vermilion `Holds 5/6` badge, the only red on a healthy group.
 - A ticket split into pull requests reads `Step 3/4` in a blue text pill in both layouts, with the merged count in its tooltip, instead of a station track.
 - `PRs in progress` uses the same shape, `.pr-group` items with `.pr-hd` header buttons, in the same initiative order, with a pull request tally (`4 PRs · 1 failing · 1 ready`) on the right. A folded group lists its members as `PR #31 (gizmo#21)`. Each row's parent line is repo-qualified (`ledger#40 · Step 2/3`), never a bare `#40`.
-- `New issues` takes a `To triage | Routed | Closed | All` filter, each button carrying its count, beside a `Repository | Filing thread | Newest` segmented control. Its `.ngroup` headers are plain labels with a count, not toggles, since triage wants every row in view. A routed row's route button takes Launch's place, and a closed row has no launch.
+- `Triage` (`newIssues`, `#issues`) takes a `To triage | Unverified | Routed | Closed | All` filter, each button carrying its count (or `matched/total` when filtered), beside a `Repository | Filing thread | Newest` segmented control and `Show dismissed`. Its `.ni-hd` headers are plain labels with a count, not toggles, since triage wants every row in view. Routed rows offer Follow work or View PR, ended-coverage or unverified rows offer Review status (with deliberate Relaunch in the inspector only when GitHub confirms current open state and an explicit target), and confirmed closed rows never offer launch. Explicit row selection supports reversible local dismissal with clear scope and partial failure recovery.
 - A merge gate reads `Merge gate` everywhere it shows: the card's tag, the ticket row's jump button and the pull request's pill.
 
 ### Inputs & Filters
@@ -333,7 +333,7 @@ Geometry stays crisp, rectilinear, and engineered for dense information grids.
 
 ### Keyboard and Screen Readers
 - Four skip links lead the DOM and show on `:focus`: `Skip to Needs you`, `Skip to Initiatives` (hidden until `#p-init` exists), `Skip to Issues in progress` and `Skip to PRs in progress`.
-- `j`/`k` walk one roving list at a time, stopping on rows and on the group headers that `#open`, `#prs` and `#nis` carry. `Enter` or `Space` folds a focused header in `#open` or `#prs`, or opens a focused row in the inspector. The New issues headers are labels with no fold. `g i`, `g s` and `g r` group Issues in progress by Initiative, State or Repo.
+- `j`/`k` walk one roving list at a time, stopping on rows and on the group headers that `#open`, `#prs` and `#nis` carry. `Enter` or `Space` folds a focused header in `#open` or `#prs`, or opens a focused row in the inspector. The Triage headers are labels with no fold, and `x` on a focused Triage row toggles its selection checkbox. `g i`, `g s` and `g r` group Issues in progress by Initiative, State or Repo.
 - A polite `aria-live` region announces group-by switches, folds and the inspector opening or closing. When a repaint hides a focused row, focus moves to its group header.
 - Every status pill carries its glyph beside its label in both layouts, never color alone.
 

@@ -14,8 +14,9 @@ import { Markdown } from "../panes/Markdown";
 import { RefTime } from "../panes/RefChip";
 import { useSnoozeSplit } from "../panes/snooze";
 import { mdBlocks } from "../panes/markdown";
-import { actKey, coverOf, coversOf, DISPOSITION_MARK, DONE_WORD, newLabels } from "../panes/newIssues";
+import { actKey, coverOf, coversOf, DONE_WORD, newLabels, statusOf } from "../panes/newIssues";
 import { CoverBadge, RouteAct } from "../panes/NewIssues";
+import { useOptionalComposer } from "../launch/ComposerProvider";
 import { age, FlowIndex, safeUrl, shortRef } from "../panes/needs";
 import { livePr, prKey, prTitle, shortLabel } from "../panes/prs";
 import { ticketState, titleOf, workerState, type Ticket } from "../panes/tickets";
@@ -730,21 +731,36 @@ const WHY_TITLE: Readonly<Record<NewIssueView["disposition"], string>> = { triag
 
 function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
   const L = newLabels(i);
+  const st = statusOf(i);
   const covers = coversOf(i);
   const gh = safeUrl(i.url);
   const th = safeUrl(i.threadLink);
   const who = i.threadTitle || "an unknown thread";
   const disposition = i.dismissed ? "dismissed" : i.disposition;
-  const [mark, word] = DISPOSITION_MARK[disposition];
   const launching = env.issueBusy.includes(actKey(i.id, "launch"));
-  const launch = (
-    <Btn label={L.launchSaid} busy={launching} onClick={() => env.issue(i, "launch", L.launchSaid)}>
-      {launching ? "Launching..." : L.launch}
-    </Btn>
-  );
+  const launchRef = useOptionalComposer()?.launchRef;
+  const ghState = i.github?.state ?? "unknown";
+  const ghParts: ReactNode[] = [
+    `GitHub: ${ghState}`,
+    i.github?.checkedAt ? (
+      <>
+        checked <Age iso={i.github.checkedAt} local={i.checkedAtLocal} now={env.ctx.now} />
+      </>
+    ) : null,
+    disposition === "closed" && i.github?.closedAt ? (
+      <>
+        closed <Age iso={i.github.closedAt} now={env.ctx.now} />
+      </>
+    ) : null,
+    i.github?.stale ? (
+      <>
+        stale ({i.github.stale.reason}) since <Age iso={i.github.stale.since} now={env.ctx.now} />
+      </>
+    ) : null,
+  ];
   return (
     <>
-      <Pills mark={mark} word={word} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
+      <Pills mark={st.mark} word={st.word} pr={null} owner={i.label} paused={false} ext={false} place={{ repo: i.repo, project: "" }} node={null} env={env} />
       <div className="insp-acts" role="group" aria-label="Actions">
         {gh ? (
           <ExtLink className="insp-btn" href={gh} label={`Open issue ${i.label} ${onForge(gh)}`}>
@@ -756,19 +772,40 @@ function NewBody({ i, env }: { i: NewIssueView; env: Env }) {
             Open filing thread
           </T3Link>
         ) : null}
-        {i.dismissed ? null : L.primary ? launch : <RouteAct i={i} className="insp-btn" />}
+        {L.route ? <RouteAct i={i} route={L.route} className="insp-btn" /> : null}
+        {L.canLaunch ? (
+          <Btn label={L.launchSaid} busy={launching} onClick={() => env.issue(i, "launch", L.launchSaid)}>
+            {launching ? "Launching..." : L.launch}
+          </Btn>
+        ) : null}
+        {L.canRelaunch && L.relaunchTarget && launchRef ? (
+          <Btn
+            label={`Relaunch ${L.relaunchTarget} in Launch`}
+            title={`Open Launch with explicit target ${L.relaunchTarget}`}
+            onClick={() => launchRef(L.relaunchTarget!, null)}
+          >
+            Relaunch…
+          </Btn>
+        ) : null}
         <Btn label={L.flipSaid} busy={env.issueBusy.includes(actKey(i.id, L.flipStep))} onClick={() => env.issue(i, L.flipStep, L.flipSaid)}>
           {L.flip}
         </Btn>
-        {i.dismissed || L.primary ? null : launch}
       </div>
-      {i.why ? (
+      {i.why || i.github ? (
         <Sec uid={env.uid} name="why" title={WHY_TITLE[disposition]}>
-          <p className="insp-meta">{i.why}</p>
+          {i.why ? <p className="insp-meta">{i.why}</p> : null}
+          {!i.dismissed ? <Meta parts={ghParts} /> : null}
+          {L.canRelaunch && L.relaunchTarget ? (
+            <p className="insp-meta">
+              Verified open on GitHub as <span className="insp-chip">{L.relaunchTarget}</span>. Relaunch opens Launch with that explicit target.
+            </p>
+          ) : L.relaunchBlocked ? (
+            <p className="insp-meta">{L.relaunchBlocked}</p>
+          ) : null}
         </Sec>
       ) : null}
       {covers.length ? (
-        <Sec uid={env.uid} name="cover" title="Already covered" n={covers.length}>
+        <Sec uid={env.uid} name="cover" title={disposition === "routed" ? "Covered by" : "Previous coverage"} n={covers.length}>
           <ul className="insp-list insp-cover">
             {covers.map((c) => (
               <li key={`${c.kind}:${c.thread}`} className="insp-w">
@@ -958,7 +995,7 @@ function Crumb({ hit, env, onClose }: { hit: Hit; env: Env; onClose: () => void 
       <ol>
         <li>
           <Btn className="insp-link" onClick={onClose}>
-            {hit.kind === "new" ? "New issues" : "Initiatives"}
+            {hit.kind === "new" ? "Triage" : "Initiatives"}
           </Btn>
         </li>
         {g ? (

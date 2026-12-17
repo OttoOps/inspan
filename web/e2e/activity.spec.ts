@@ -204,7 +204,7 @@ test("keeps Finished updating once the window loses focus with the pointer and f
 test.describe("docking", () => {
   test.skip(({ isMobile }) => isMobile, "Edit Layout runs at desktop width");
 
-  test("docks New issues, Activity and Launch routing on the workbench and brings them back after reload", async ({ page }) => {
+  test("docks Triage, Activity and Launch routing on the workbench and brings them back after reload", async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     const layouts = await serveLayouts(page, new FakeLayouts());
     await serveBoard(page, state());
@@ -214,7 +214,7 @@ test.describe("docking", () => {
     await expect(pane(page, "activity")).toHaveCount(0);
     await fromMenu(page, "Edit layout");
     const dock = page.getByRole("group", { name: "Dock panes from other views" });
-    for (const name of ["Activity", "New issues", "Launch routing"]) {
+    for (const name of ["Activity", "Triage", "Launch routing"]) {
       await dock.getByRole("button", { name }).click();
       await expect(dock.getByRole("button", { name })).toHaveAttribute("aria-pressed", "true");
     }

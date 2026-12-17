@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from "react";
 import type { IssueStep } from "../api/board";
 import type { IssueCover } from "../api/generated/IssueCover";
 import type { NewIssueView } from "../api/generated/NewIssueView";
@@ -26,6 +26,8 @@ import {
   coversOf,
   DISPOSITION_MARK,
   DONE_WORD,
+  evidenceRouteOf,
+  findNew,
   inShow,
   NEW_BY,
   NEW_BY_KEY,
@@ -36,14 +38,15 @@ import {
   NEW_SHOWS,
   newGroups,
   newLabels,
-  findNew,
   refOf,
-  routeOf,
   rowWhy,
+  selectionScopeText,
   showCounts,
+  statusOf,
   type NewBy,
   type NewGroup,
   type NewShow,
+  type PrimaryActionKind,
   type RouteView,
 } from "./newIssues";
 import { ThreadLink } from "./NeedsYou";
@@ -67,11 +70,18 @@ function storeBy(by: NewBy): void {
 }
 
 const INITIAL_BY = storedBy();
-const SHOW_HEADING: Readonly<Record<NewShow, string>> = { triage: "New issues to triage", routed: "Routed new issues", closed: "Closed new issues", all: "New issues" };
+const SHOW_HEADING: Readonly<Record<NewShow, string>> = {
+  triage: "Triage",
+  unverified: "Unverified reports",
+  routed: "Routed work",
+  closed: "Closed history",
+  all: "All reports",
+};
 const NO_ISSUES: readonly NewIssueView[] = [];
 
 const shownEl = (el: Element | null | undefined): el is HTMLElement => el instanceof HTMLElement && el.isConnected && !el.closest("[hidden]");
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function useNewView(): [boolean, (next: boolean) => void] {
   return usePaneMemory("new:dismissed", false);
@@ -199,9 +209,9 @@ export function useRouteGo(): (r: RouteView) => RouteHop | null {
       if (thread && ticket) {
         const label = r.kind === "ticket" ? r.label : String((ticket as { label?: unknown }).label ?? "its ticket");
         return {
-          word: `Inspect ${label}`,
+          word: "Follow work",
           said: r.kind === "ticket" ? r.said : `Follow ${r.issue} under ticket ${label}, where worker ${r.label} is starting`,
-          go: (from) => inspect({ kind: "ticket", key: thread, worker: null }, from?.closest(".insp") ? null : from),
+          go: (from) => inspect({ kind: "ticket", key: thread, worker: r.worker }, from?.closest(".insp") ? null : from),
         };
       }
       return null;
@@ -230,9 +240,21 @@ export function shapeOf(r: RouteView, hop: RouteHop | null): RouteShape {
   return { el: "text", word: r.label, said: r.said };
 }
 
-export function RouteAct({ i, className, stale = false, frozen = null }: { i: NewIssueView; className: string; stale?: boolean; frozen?: RouteShape | null }) {
+export function RouteAct({
+  i,
+  route,
+  className,
+  stale = false,
+  frozen = null,
+}: {
+  i: NewIssueView;
+  route?: RouteView | null;
+  className: string;
+  stale?: boolean;
+  frozen?: RouteShape | null;
+}) {
   const toHop = useRouteGo();
-  const r = routeOf(i);
+  const r = route !== undefined ? route : evidenceRouteOf(i);
   if (!r) return null;
   const hop = toHop(r);
   const shape = stale && frozen ? frozen : shapeOf(r, hop);
@@ -297,7 +319,7 @@ export function CoverBadge({ c, label }: { c: IssueCover; label: string }) {
         type="button"
         className="ni-cov-b"
         title={k.said}
-        aria-label={`${k.said}. Inspect it before launching ${label}`}
+        aria-label={`${k.said}. Follow work for ${label}`}
         onClick={(e) => {
           e.stopPropagation();
           inspect({ kind: "ticket", key: c.ticketThread, worker: c.thread || c.worker || null }, e.currentTarget.closest(".insp") ? null : e.currentTarget);
@@ -325,10 +347,25 @@ export function flashMs(): number {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 1500 : 4100;
 }
 
-function Row({ i, now, busy, act, arrive, stale, frozen }: { i: NewIssueView; now: number; busy: readonly string[]; act: Act; arrive: boolean; stale: boolean; frozen: RouteShape | null }) {
+interface RowProps {
+  i: NewIssueView;
+  now: number;
+  busy: readonly string[];
+  act: Act;
+  arrive: boolean;
+  live: boolean;
+  stale: boolean;
+  frozen: RouteShape | null;
+  checked: boolean;
+  failed: boolean;
+  onToggle: (id: string) => void;
+}
+
+function Row({ i, now, busy, act, arrive, live, stale, frozen, checked, failed, onToggle }: RowProps) {
   const { current, inspect } = useInspector();
   const target: InspectTarget = { kind: "new", key: i.id };
   const L = newLabels(i);
+  const st = statusOf(i);
   const covers = coversOf(i);
   const why = rowWhy(i);
   const gh = safeUrl(i.url);
@@ -341,7 +378,7 @@ function Row({ i, now, busy, act, arrive, stale, frozen }: { i: NewIssueView; no
   const tip = [i.title, i.note].filter(Boolean).join("\n\n") || undefined;
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement;
-    if (e.defaultPrevented || e.button !== 0 || el.closest("a, button")) return;
+    if (e.defaultPrevented || e.button !== 0 || el.closest("a, button, input, label")) return;
     if (String(window.getSelection?.() ?? "")) return;
     const btn = e.currentTarget.querySelector<HTMLElement>(".ni-t");
     if (btn) inspect(target, btn);
@@ -353,11 +390,24 @@ function Row({ i, now, busy, act, arrive, stale, frozen }: { i: NewIssueView; no
       data-key={i.id}
       data-covered={covers.length ? "" : undefined}
       data-disposition={i.disposition}
+      data-reason={i.reason}
+      data-live={live ? "" : undefined}
       data-stale={stale ? "" : undefined}
       data-arrive={arrive ? "" : undefined}
+      data-selected={checked ? "true" : undefined}
+      data-failed={failed ? "" : undefined}
       data-inspected={isInspected(current, target) ? "true" : undefined}
       onClick={click}
     >
+      <label className="ni-pick" onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          className="ni-chk"
+          checked={checked}
+          aria-label={`Select ${i.label}`}
+          onChange={() => onToggle(i.id)}
+        />
+      </label>
       <div className="ni-1">
         <span className="ni-l" title={refOf(i)}>
           {gh ? (
@@ -368,6 +418,14 @@ function Row({ i, now, busy, act, arrive, stale, frozen }: { i: NewIssueView; no
             i.label
           )}
         </span>
+        <span className="ni-st" title={why ?? undefined}>
+          <Mark state={st.mark} word={st.word} pill />
+        </span>
+        {live ? (
+          <span className="ni-live" title="Arrived live during this session">
+            Live
+          </span>
+        ) : null}
         <button type="button" className="ni-t" title={tip} aria-label={`Inspect ${i.label}${i.title ? `: ${i.title}` : ""}`} onClick={(e) => inspect(target, e.currentTarget)}>
           {i.title || "Inspect"}
         </button>
@@ -399,29 +457,41 @@ function Row({ i, now, busy, act, arrive, stale, frozen }: { i: NewIssueView; no
         </span>
         {why ? (
           <span className="ni-why" title={why}>
-            <Mark state={DISPOSITION_MARK[i.disposition][0]} word="" />
             <span className="ni-why-t">{why}</span>
           </span>
         ) : null}
       </div>
       <div className="ni-acts">
-        {i.dismissed ? null : !L.primary ? (
-          <RouteAct i={i} className="ni-btn" stale={stale} frozen={frozen} />
-        ) : (
+        {L.primary === "route" ? (
+          <RouteAct i={i} route={L.route} className="ni-btn" stale={stale} frozen={frozen} />
+        ) : L.primary === "review" ? (
           <button
             type="button"
             className="ni-btn"
-            data-quiet={covers.length ? "" : undefined}
+            aria-label={stale ? `${L.reviewSaid}. ${STALE_SAID}` : L.reviewSaid}
+            aria-disabled={stale || undefined}
+            title={stale ? STALE_SAID : why ?? undefined}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!stale) inspect(target, e.currentTarget);
+            }}
+          >
+            {L.review}
+          </button>
+        ) : L.primary === "launch" ? (
+          <button
+            type="button"
+            className="ni-btn"
             aria-label={stale ? `${L.launchSaid}. ${STALE_SAID}` : L.launchSaid}
             aria-disabled={launching || stale || undefined}
-            title={stale ? STALE_SAID : undefined}
+            title={stale ? STALE_SAID : why ?? undefined}
             onClick={() => {
               if (!launching && !stale) act(i, "launch", L.launchSaid);
             }}
           >
             {launching ? "Launching..." : L.launch}
           </button>
-        )}
+        ) : null}
         <button
           type="button"
           className="ni-btn"
@@ -444,6 +514,11 @@ interface Spot {
   index: number;
 }
 
+interface FrozenRow {
+  primary: PrimaryActionKind;
+  route: RouteShape | null;
+}
+
 interface ShownRow {
   i: NewIssueView;
   gone: boolean;
@@ -462,9 +537,28 @@ interface Held {
   key: string;
   groups: NewGroup[];
   counts: Record<NewShow, number>;
-  shapes: ReadonlyMap<string, RouteShape | null>;
+  globalCounts: Record<NewShow, number>;
+  frozen: ReadonlyMap<string, FrozenRow>;
   flip: boolean;
   gone: number;
+}
+
+interface BatchFailureItem {
+  id: string;
+  label: string;
+  error: string;
+}
+
+interface BatchFailState {
+  step: "dismiss" | "restore";
+  ok: number;
+  total: number;
+  failed: BatchFailureItem[];
+}
+
+interface BatchDoneState {
+  step: "dismiss" | "restore";
+  items: Array<{ id: string; label: string }>;
 }
 
 function GoneRow({ i, text, height }: { i: NewIssueView; text: string; height: number | undefined }) {
@@ -487,6 +581,10 @@ export function NewIssues() {
   const [by, setByMem] = usePaneMemory<NewBy>("new:by", INITIAL_BY);
   const [err, setErr] = usePaneMemory<string | null>("new:error", null);
   const [said, setSaid] = useState("");
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchFail, setBatchFail] = useState<BatchFailState | null>(null);
+  const [batchDone, setBatchDone] = useState<BatchDoneState | null>(null);
   const toHop = useRouteGo();
   const pane = useRef<HTMLDivElement>(null);
   const errFrom = useRef<HTMLElement | null>(null);
@@ -497,6 +595,7 @@ export function NewIssues() {
   const arrivedFocus = useRef(false);
   const heights = useRef(new Map<string, number>());
   const known = useRef<Set<string> | null>(null);
+  const liveIds = useRef(new Set<string>());
   const arriving = useRef(new Set<string>());
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const timers = useRef<number[]>([]);
@@ -510,21 +609,25 @@ export function NewIssues() {
   const open = board?.newIssues ?? NO_ISSUES;
   const gone = board?.dismissedIssues ?? NO_ISSUES;
   const all = dismissed ? gone : open;
+  const globalCounts = useMemo(() => showCounts(open), [open]);
   const matched = useMemo(() => (filter.on ? all.filter((i) => filter.newIssue(i)) : all), [all, filter]);
   const counts = useMemo(() => showCounts(matched), [matched]);
   const list = useMemo(() => (dismissed ? matched : matched.filter((i) => inShow(i, show))), [matched, dismissed, show]);
   const groups = useMemo(() => newGroups(list, by), [list, by]);
   const shapeKey = `${by}|${dismissed}|${dismissed ? "" : show}|${filter.sig}`;
   const nowById = useMemo(() => new Map(all.map((i) => [i.id, i])), [all]);
+
   const shapeFor = (i: NewIssueView): RouteShape | null => {
-    const r = i.dismissed ? null : routeOf(i);
+    const r = newLabels(i).route;
     return r ? shapeOf(r, toHop(r)) : null;
   };
+  const freezeRow = (i: NewIssueView): FrozenRow => ({ primary: newLabels(i).primary, route: shapeFor(i) });
   const snap = (): Held => ({
     key: shapeKey,
     groups,
     counts,
-    shapes: new Map(groups.flatMap((g) => g.rows.map((i) => [i.id, shapeFor(i)] as const))),
+    globalCounts,
+    frozen: new Map(groups.flatMap((g) => g.rows.map((i) => [i.id, freezeRow(i)] as const))),
     flip: gone.length > 0 || dismissed,
     gone: gone.length,
   });
@@ -532,6 +635,7 @@ export function NewIssues() {
   const holding = held.current.groups !== groups;
   const hold = held.current;
   const tally = hold.counts;
+  const globalTally = hold.globalCounts;
   const heldIds = new Set(held.current.groups.flatMap((g) => g.rows.map((i) => i.id)));
   const waiting = holding ? groups.flatMap((g) => g.rows.filter((i) => !heldIds.has(i.id)).map((i) => i.id)) : [];
   const arrived = waiting.length;
@@ -546,23 +650,86 @@ export function NewIssues() {
     rows: g.rows.map((old) => {
       const cur = nowById.get(old.id);
       const left = !!cur && !dismissed && !inShow(cur, show);
-      const frozen = hold.shapes.get(old.id) ?? null;
+      const frozen = hold.frozen.get(old.id) ?? { primary: newLabels(old).primary, route: null };
       const stale =
         holding &&
         !!cur &&
         !left &&
-        (cur.disposition !== old.disposition || JSON.stringify(cur.route) !== JSON.stringify(old.route) || JSON.stringify(shapeFor(old)) !== JSON.stringify(frozen));
-      return { i: holding || !cur || left ? old : cur, gone: !cur || left, now: left ? DISPOSITION_MARK[cur.disposition][1] : null, stale, frozen };
+        (cur.disposition !== old.disposition ||
+          cur.reason !== old.reason ||
+          Boolean(cur.github?.stale) !== Boolean(old.github?.stale) ||
+          JSON.stringify(cur.route) !== JSON.stringify(old.route) ||
+          newLabels(cur).primary !== frozen.primary ||
+          JSON.stringify(shapeFor(cur)) !== JSON.stringify(frozen.route) ||
+          JSON.stringify(shapeFor(old)) !== JSON.stringify(frozen.route));
+      const leftWord = left ? (show === "unverified" ? statusOf(cur).word : DISPOSITION_MARK[cur.disposition][1]) : null;
+      return { i: holding || !cur || left ? old : cur, gone: !cur || left, now: leftWord, stale, frozen: frozen.route };
     }),
   }));
+
+  const visibleRows = shown.flatMap((g) => g.rows.filter((r) => !r.gone).map((r) => r.i));
+  const visibleIds = new Set(visibleRows.map((i) => i.id));
+  const visibleSelected = visibleRows.filter((i) => selected.has(i.id));
+  const hiddenSelectedCount = [...selected].filter((id) => !visibleIds.has(id) && nowById.has(id)).length;
+  const failedIds = useMemo(() => new Set(batchFail?.failed.map((f) => f.id) ?? []), [batchFail]);
+
+  useEffect(() => {
+    setSelected((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (nowById.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setBatchFail((prev) => {
+      if (!prev) return null;
+      const still = prev.failed.filter((f) => nowById.has(f.id));
+      if (still.length === prev.failed.length) return prev;
+      return still.length ? { ...prev, failed: still } : null;
+    });
+  }, [nowById]);
+
+  const toggleSelect = useCallback((id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const selectVisible = () => {
+    const ids = visibleRows.map((i) => i.id);
+    setSelected(new Set(ids));
+    setSaid(`Selected ${plural(ids.length, "visible report")}.`);
+  };
+
+  const clearSelection = () => {
+    setSelected(new Set());
+    setSaid("Selection cleared.");
+  };
 
   const act = useCallback<Act>(
     (i, step, aria) => {
       setErr(null);
+      setBatchDone(null);
       errFrom.current = activeEl();
       store.issueAction({ kind: step, id: i.id }).then(
         () => {
           doneWord.current.set(i.id, DONE_WORD[step].toLowerCase());
+          setSelected((prev) => {
+            if (!prev.has(i.id)) return prev;
+            const next = new Set(prev);
+            next.delete(i.id);
+            return next;
+          });
+          setBatchFail((prev) => {
+            if (!prev) return null;
+            const still = prev.failed.filter((f) => f.id !== i.id);
+            return still.length ? { ...prev, failed: still } : null;
+          });
           setSaid(`${DONE_WORD[step]} ${i.label}.`);
         },
         (e: unknown) => {
@@ -575,12 +742,64 @@ export function NewIssues() {
     [store, setErr],
   );
 
+  const runBatch = useCallback(
+    async (step: "dismiss" | "restore", targets: readonly { id: string; label: string }[]) => {
+      if (!targets.length || batchBusy) return;
+      setBatchBusy(true);
+      setErr(null);
+      setBatchDone(null);
+      errFrom.current = activeEl();
+      const outcomes = await Promise.allSettled(targets.map((t) => store.issueAction({ kind: step, id: t.id })));
+      const succeeded: Array<{ id: string; label: string }> = [];
+      const failed: BatchFailureItem[] = [];
+      outcomes.forEach((res, idx) => {
+        const t = targets[idx]!;
+        if (res.status === "fulfilled") {
+          doneWord.current.set(t.id, DONE_WORD[step].toLowerCase());
+          succeeded.push(t);
+        } else {
+          failed.push({ id: t.id, label: t.label, error: errText(res.reason) || `${DONE_WORD[step]} failed` });
+        }
+      });
+      const okIds = new Set(succeeded.map((s) => s.id));
+      const failIds = new Set(failed.map((f) => f.id));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const id of okIds) next.delete(id);
+        for (const id of failIds) next.add(id);
+        return next;
+      });
+      setBatchBusy(false);
+      if (failed.length) {
+        setBatchFail({ step, ok: succeeded.length, total: targets.length, failed });
+        const verb = step === "dismiss" ? "Dismissed" : "Restored";
+        const msg = succeeded.length
+          ? `${verb} ${succeeded.length} of ${targets.length}. ${plural(failed.length, "report")} failed and stayed selected to retry.`
+          : `Could not ${step} ${plural(failed.length, "report")}. Failed items remain actionable.`;
+        setSaid(msg);
+      } else {
+        setBatchFail(null);
+        if (step === "dismiss") {
+          setBatchDone({ step: "dismiss", items: succeeded });
+          setSaid(`Dismissed ${plural(succeeded.length, "report")} locally. GitHub issues were not changed.`);
+        } else {
+          setBatchDone(null);
+          setSaid(`Restored ${plural(succeeded.length, "report")} to Triage.`);
+        }
+      }
+    },
+    [batchBusy, store, setErr],
+  );
+
   const flip = useCallback(
     (next: boolean) => {
       flipFocus.current = !!pane.current?.contains(document.activeElement);
       spot.current = null;
+      setSelected(new Set());
+      setBatchFail(null);
+      setBatchDone(null);
       setDismissed(next);
-      setSaid(next ? "Showing dismissed issues." : "Showing new issues.");
+      setSaid(next ? "Showing dismissed issues." : "Showing triage.");
     },
     [setDismissed],
   );
@@ -608,6 +827,8 @@ export function NewIssues() {
   useEffect(() => {
     if (board && dismissed && !gone.length && !(pointerIn || focusIn)) {
       flipFocus.current = !!pane.current?.contains(document.activeElement) || document.activeElement === document.body;
+      setSelected(new Set());
+      setBatchFail(null);
       setDismissed(false);
     }
   }, [board, dismissed, gone.length, pointerIn, focusIn, setDismissed]);
@@ -619,11 +840,12 @@ export function NewIssues() {
     if (board) {
       const ids = [...board.newIssues, ...board.dismissedIssues].map((i) => i.id);
       if (!known.current) known.current = new Set(ids);
-      const held = new Set(waiting);
-      const fresh = ids.filter((id) => !known.current!.has(id) && !held.has(id));
+      const heldSet = new Set(waiting);
+      const fresh = ids.filter((id) => !known.current!.has(id) && !heldSet.has(id));
       if (fresh.length) {
         for (const id of fresh) {
           known.current.add(id);
+          liveIds.current.add(id);
           arriving.current.add(id);
         }
         const t = window.setTimeout(() => {
@@ -666,22 +888,27 @@ export function NewIssues() {
       const th = safeUrl(i.threadLink);
       const ref = refOf(i);
       const opener = row.querySelector<HTMLElement>(".ni-t") ?? row;
-      const r = i.dismissed ? null : routeOf(i);
+      const r = L.route;
       const hop = r ? toHop(r) : null;
       const link = r && !hop ? routeLink(r) : null;
-      const launch = i.dismissed ? null : { id: "launch", label: L.launch, name: L.launchSaid, disabled: busy.includes(actKey(i.id, "launch")), run: () => act(i, "launch", L.launchSaid) };
+      const inspectItem =
+        L.primary === "review"
+          ? { id: "review", label: L.review, name: L.reviewSaid, run: () => inspect({ kind: "new", key: i.id }, opener) }
+          : { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect({ kind: "new", key: i.id }, opener) };
+      const launchItem = L.canLaunch
+        ? { id: "launch", label: L.launch, name: L.launchSaid, disabled: busy.includes(actKey(i.id, "launch")), run: () => act(i, "launch", L.launchSaid) }
+        : null;
       return {
         label: `Actions for ${i.label}`,
         items: [
-          { id: "inspect", label: "Inspect", name: `Inspect ${i.label}`, run: () => inspect({ kind: "new", key: i.id }, opener) },
+          inspectItem,
           gh ? { id: "forge", label: `Open ${onForge(gh)}`, href: gh, name: `Open issue ${i.label} ${onForge(gh)}` } : null,
           th ? { id: "thread", label: "Open filing thread", href: th, thread: true, name: `Open the thread that filed ${i.label}` } : null,
           "sep",
           r && hop ? { id: `route:${hop.said}`, label: hop.word, name: hop.said, run: () => hop.go(opener) } : null,
           r && link ? { id: `route:${link.href}`, label: r.word, name: r.said, href: link.href, thread: link.t3 || undefined } : null,
-          L.primary ? launch : null,
+          launchItem,
           { id: "flip", label: L.flip, name: L.flipSaid, disabled: busy.includes(actKey(i.id, L.flipStep)), run: () => act(i, L.flipStep, L.flipSaid) },
-          L.primary ? null : launch,
           "sep",
           {
             id: "copy",
@@ -709,13 +936,16 @@ export function NewIssues() {
     if (b === by) return;
     setByMem(b);
     storeBy(b);
-    setSaid(`New issues grouped by ${NEW_BY_WORD[b]}.`);
+    setSaid(`Triage grouped by ${NEW_BY_WORD[b]}.`);
   };
   const setShow = (v: NewShow) => {
     if (v === show) return;
     spot.current = null;
+    setSelected(new Set());
+    setBatchFail(null);
+    setBatchDone(null);
     setShowMem(v);
-    setSaid(v === "all" ? "Showing every new issue." : `Showing ${SHOW_HEADING[v].toLowerCase()}.`);
+    setSaid(`Showing ${SHOW_HEADING[v].toLowerCase()}.`);
   };
 
   const track = (e: FocusEvent<HTMLDivElement>) => {
@@ -731,24 +961,50 @@ export function NewIssues() {
     if (to ? !e.currentTarget.contains(to) : shownEl(e.target)) spot.current = null;
   };
 
-  const none = !dismissed && !open.length;
-  const heading = dismissed ? "Dismissed issues" : "New issues";
+  const onListKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "x" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select")) return;
+    const row = target?.closest<HTMLElement>(".ni-row[data-key]:not([data-gone])");
+    if (!row?.dataset.key) return;
+    e.preventDefault();
+    toggleSelect(row.dataset.key);
+  };
+
+  const heading = dismissed ? "Dismissed issues" : "Triage";
   const word = NEW_SHOW_WORD[show];
+  const liveInView = dismissed ? 0 : visibleRows.filter((i) => liveIds.current.has(i.id)).length;
+  const backlogInView = dismissed ? 0 : visibleRows.length - liveInView;
+  const liveNote = liveInView ? `${plural(liveInView, "live arrival")}${backlogInView ? ` · ${backlogInView} in backlog` : ""}` : "";
+
+  const scopeParts: string[] = [];
+  if (dismissed) {
+    if (filter.on) scopeParts.push(`Showing ${matched.length} of ${gone.length} dismissed matching filter`);
+    else scopeParts.push(`Showing ${plural(gone.length, "dismissed report")} · ${globalTally.triage} to triage globally`);
+  } else if (filter.on) {
+    if (show === "triage") scopeParts.push(`Showing ${tally.triage} of ${globalTally.triage} to triage matching filter (${plural(globalTally.all, "report")} total)`);
+    else scopeParts.push(`Showing ${tally[show]} of ${globalTally[show]} ${word} matching filter · ${tally.triage} of ${globalTally.triage} to triage globally`);
+  } else if (show !== "triage") {
+    scopeParts.push(`Showing ${tally[show]} ${word} · ${globalTally.triage ? `${globalTally.triage} to triage globally` : "Triage is clear (0 to triage)"}`);
+  }
+  if (liveNote) scopeParts.push(liveNote);
+  const scopeLine = scopeParts.join(" · ");
+
   const empty = dismissed
     ? gone.length
-      ? "No dismissed issues match the filter."
+      ? `No dismissed issues match the filter (${gone.length} dismissed globally).`
       : "No dismissed issues."
     : !open.length
-      ? "No new issues."
-      : filter.on && !matched.length
-        ? "No new issues match the filter."
-        : show === "triage"
-          ? filter.on
-            ? "No new issues to triage match the filter."
-            : "Nothing to triage."
-          : filter.on
-            ? `No ${word} new issues match the filter.`
-            : `No ${word} new issues.`;
+      ? "Triage is clear. No reported issues are waiting for a decision."
+      : show === "triage"
+        ? filter.on && globalCounts.triage
+          ? `No triage reports match the filter (${globalCounts.triage} waiting globally).`
+          : "Triage is clear. Nothing waits for a decision."
+        : filter.on && globalCounts[show]
+          ? `No ${word} reports match the filter (${globalCounts[show]} ${word} globally).`
+          : `No ${word} reports.`;
+
+  const clearShortcuts = !dismissed && show === "triage" && !filter.on && !shown.some((g) => g.rows.length);
 
   return (
     <div ref={pane} className="ni-pane" data-view={dismissed ? "dismissed" : "open"} onFocus={track} onBlur={untrack}>
@@ -757,21 +1013,18 @@ export function NewIssues() {
       </p>
       <div className="ni-ctl">
         {dismissed ? null : (
-          <div className="ni-seg ni-show" role="group" aria-label="Which new issues">
-            {NEW_SHOWS.map((v) => (
-              <button
-                key={v}
-                type="button"
-                className="ni-seg-btn"
-                data-show={v}
-                aria-pressed={show === v}
-                aria-label={`${NEW_SHOW_LABEL[v]}, ${tally[v]} ${tally[v] === 1 ? "issue" : "issues"}`}
-                onClick={() => setShow(v)}
-              >
-                {NEW_SHOW_LABEL[v]}
-                <span className="ni-seg-n num">{tally[v]}</span>
-              </button>
-            ))}
+          <div className="ni-seg ni-show" role="group" aria-label="Triage views">
+            {NEW_SHOWS.map((v) => {
+              const label = filter.on
+                ? `${NEW_SHOW_LABEL[v]}, ${tally[v]} of ${globalTally[v]} matching filter`
+                : `${NEW_SHOW_LABEL[v]}, ${plural(tally[v], "report")}`;
+              return (
+                <button key={v} type="button" className="ni-seg-btn" data-show={v} aria-pressed={show === v} aria-label={label} onClick={() => setShow(v)}>
+                  {NEW_SHOW_LABEL[v]}
+                  <span className="ni-seg-n num">{filter.on ? `${tally[v]}/${globalTally[v]}` : tally[v]}</span>
+                </button>
+              );
+            })}
           </div>
         )}
         <button
@@ -780,12 +1033,12 @@ export function NewIssues() {
           data-off={arrived ? undefined : ""}
           aria-hidden={arrived ? undefined : true}
           tabIndex={arrived ? undefined : -1}
-          aria-label={arrived ? `Show ${arrived} new in ${heading}` : undefined}
+          aria-label={arrived ? `Show ${arrived} live ${arrived === 1 ? "arrival" : "arrivals"} in ${heading}` : undefined}
           onClick={arrived ? showArrived : undefined}
         >
           {arrived || 1} new
         </button>
-        <div className="ni-seg" role="group" aria-label="Group new issues by">
+        <div className="ni-seg ni-by" role="group" aria-label="Group triage by">
           {NEW_BY.map((b) => (
             <button key={b} type="button" className="ni-seg-btn" aria-pressed={by === b} onClick={() => setBy(b)}>
               {NEW_BY_LABEL[b]}
@@ -797,14 +1050,109 @@ export function NewIssues() {
             type="button"
             className="ni-flip"
             aria-pressed={dismissed}
-            aria-label={dismissed ? "Show new issues" : `Show ${held.current.gone} dismissed issues`}
+            aria-label={dismissed ? "Show triage" : `Show ${plural(held.current.gone, "dismissed issue")}`}
             onClick={() => flip(!dismissed)}
           >
-            {dismissed ? "Show new" : "Show dismissed"}
+            {dismissed ? "Show triage" : "Show dismissed"}
             {dismissed ? null : <span className="ni-fn num">{held.current.gone}</span>}
           </button>
         ) : null}
       </div>
+      {scopeLine ? (
+        <p className="ni-scope" data-live-count={liveInView || undefined}>
+          {scopeLine}
+        </p>
+      ) : null}
+      {visibleSelected.length ? (
+        <div className="ni-selbar" role="region" aria-label="Selection actions">
+          <span className="ni-sel-info">
+            {selectionScopeText(visibleSelected, dismissed)}
+            {hiddenSelectedCount ? ` ${plural(hiddenSelectedCount, "selected report")} hidden by the filter and not included.` : ""}
+          </span>
+          <span className="ni-sel-acts">
+            {visibleSelected.length < visibleRows.length ? (
+              <button type="button" className="ni-btn" data-quiet="" disabled={batchBusy} onClick={selectVisible}>
+                {`Select visible (${visibleRows.length})`}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ni-btn"
+              aria-disabled={batchBusy || undefined}
+              aria-label={
+                dismissed
+                  ? `Restore ${plural(visibleSelected.length, "selected report")}`
+                  : `Dismiss ${plural(visibleSelected.length, "selected report")} locally`
+              }
+              onClick={() => {
+                if (!batchBusy) void runBatch(dismissed ? "restore" : "dismiss", visibleSelected.map((i) => ({ id: i.id, label: i.label })));
+              }}
+            >
+              {batchBusy ? (dismissed ? "Restoring..." : "Dismissing...") : dismissed ? `Restore ${visibleSelected.length}` : `Dismiss ${visibleSelected.length} locally`}
+            </button>
+            <button type="button" className="ni-btn" data-quiet="" disabled={batchBusy} onClick={clearSelection}>
+              Clear selection
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {batchDone ? (
+        <div className="ni-done" role="status">
+          <span className="ni-done-text">
+            {`Dismissed ${plural(batchDone.items.length, "report")} locally. GitHub issues were not changed.`}
+          </span>
+          <span className="ni-sel-acts">
+            <button
+              type="button"
+              className="ni-btn"
+              data-quiet=""
+              disabled={batchBusy}
+              onClick={() => void runBatch("restore", batchDone.items)}
+            >
+              {`Restore ${batchDone.items.length}`}
+            </button>
+            {gone.length ? (
+              <button type="button" className="ni-btn" data-quiet="" onClick={() => flip(true)}>
+                Show dismissed
+              </button>
+            ) : null}
+            <button type="button" className="ni-btn" data-quiet="" onClick={() => setBatchDone(null)}>
+              Close
+            </button>
+          </span>
+        </div>
+      ) : null}
+      {batchFail ? (
+        <div className="ni-err ni-batch-err" role="alert">
+          <div className="ni-err-body">
+            <span className="ni-err-text">
+              {batchFail.ok
+                ? `${batchFail.step === "dismiss" ? "Dismissed" : "Restored"} ${batchFail.ok} of ${batchFail.total} locally. ${plural(batchFail.failed.length, "report")} failed and stayed actionable:`
+                : `Could not ${batchFail.step} ${plural(batchFail.failed.length, "report")}. Failed items remain actionable:`}
+            </span>
+            <ul className="ni-err-list">
+              {batchFail.failed.map((f) => (
+                <li key={f.id}>
+                  <span className="ni-err-id">{f.label}</span>: {f.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <span className="ni-sel-acts">
+            <button
+              type="button"
+              className="ni-btn"
+              disabled={batchBusy}
+              onClick={() => void runBatch(batchFail.step, batchFail.failed.map((f) => ({ id: f.id, label: f.label })))}
+            >
+              {`Retry failed (${batchFail.failed.length})`}
+            </button>
+            <button type="button" className="ni-btn" data-quiet="" onClick={() => setBatchFail(null)}>
+              Close
+            </button>
+          </span>
+        </div>
+      ) : null}
       {err ? <ErrStrip text={err} back={errBack} onClose={() => setErr(null)} /> : null}
       {shown.some((g) => g.rows.length) ? (
         <div
@@ -815,11 +1163,15 @@ export function NewIssues() {
           aria-label={heading}
           data-held={holding ? "" : undefined}
           {...menuOn}
+          onKeyDown={(e) => {
+            menuOn.onKeyDown(e);
+            if (!e.defaultPrevented) onListKey(e);
+          }}
         >
           {shown.map((g) => (
             <Fragment key={g.id}>
               {by !== "newest" ? (
-                <div role="listitem" className="ni-hd" data-group={g.id} aria-label={`${g.name}, ${g.rows.length} ${g.rows.length === 1 ? "issue" : "issues"}`}>
+                <div role="listitem" className="ni-hd" data-group={g.id} aria-label={`${g.name}, ${plural(g.rows.length, "report")}`}>
                   <span className="ni-hd-t">{g.name}</span>
                   <span className="ni-hd-n num">{g.rows.length}</span>
                 </div>
@@ -828,7 +1180,20 @@ export function NewIssues() {
                 r.gone ? (
                   <GoneRow key={r.i.id} i={r.i} height={heights.current.get(r.i.id)} text={`${r.i.label} ${doneWord.current.get(r.i.id) ?? r.now ?? (dismissed ? "restored" : "gone")}`} />
                 ) : (
-                  <Row key={r.i.id} i={r.i} now={now} busy={busy} act={act} arrive={arriving.current.has(r.i.id)} stale={r.stale} frozen={r.frozen} />
+                  <Row
+                    key={r.i.id}
+                    i={r.i}
+                    now={now}
+                    busy={busy}
+                    act={act}
+                    arrive={arriving.current.has(r.i.id)}
+                    live={!dismissed && liveIds.current.has(r.i.id)}
+                    stale={r.stale}
+                    frozen={r.frozen}
+                    checked={selected.has(r.i.id)}
+                    failed={failedIds.has(r.i.id)}
+                    onToggle={toggleSelect}
+                  />
                 ),
               )}
             </Fragment>
@@ -837,8 +1202,18 @@ export function NewIssues() {
       ) : (
         <div className="ni-empty">
           <p className="pane-note">{empty}</p>
-          {none && gone.length ? (
-            <button type="button" className="ni-btn ni-route" data-quiet="" aria-label={`Show ${gone.length} dismissed issues`} onClick={() => flip(true)}>
+          {clearShortcuts && globalCounts.routed ? (
+            <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("routed")}>
+              Routed <span className="num">{globalCounts.routed}</span>
+            </button>
+          ) : null}
+          {clearShortcuts && globalCounts.closed ? (
+            <button type="button" className="ni-btn" data-quiet="" onClick={() => setShow("closed")}>
+              Closed <span className="num">{globalCounts.closed}</span>
+            </button>
+          ) : null}
+          {clearShortcuts && gone.length ? (
+            <button type="button" className="ni-btn ni-route" data-quiet="" aria-label={`Show ${plural(gone.length, "dismissed issue")}`} onClick={() => flip(true)}>
               Dismissed issues <span className="num">{gone.length}</span>
             </button>
           ) : null}
@@ -858,14 +1233,18 @@ export function useNewIssuesSummary(): PaneSummary {
     if (dismissed) {
       const all = board.dismissedIssues;
       const n = filter.on ? all.filter((i) => filter.newIssue(i)).length : all.length;
-      return { count: filter.count(n, all.length), text: !all.length ? "None dismissed" : n ? `${n} dismissed` : "None match", urgency: null };
+      return {
+        count: filter.count(n, all.length),
+        text: !all.length ? "None dismissed" : filter.on ? (n ? `${n} of ${all.length} dismissed` : `0 of ${all.length} dismissed`) : `${n} dismissed`,
+        urgency: null,
+      };
     }
     const all = board.newIssues;
     const total = board.counts.newIssues;
     const n = filter.on ? all.filter((i) => i.disposition === "triage" && filter.newIssue(i)).length : total;
     const count = filter.count(n, total);
-    if (!all.length) return { count, text: "None new", urgency: null };
-    if (n) return { count, text: `${n} to triage`, urgency: null };
-    return { count, text: filter.on && total ? "None match" : "None to triage", urgency: null };
+    if (!total) return { count, text: "Triage clear", urgency: null };
+    if (filter.on) return { count, text: n ? `${n} of ${total} to triage` : `None match (${total} to triage)`, urgency: null };
+    return { count, text: `${n} to triage`, urgency: null };
   }, [board, filter, dismissed]);
 }

@@ -37,7 +37,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "dispatch", title: "Dispatch", icon: "overview", digit: "1", go: "d", panes: DISPATCH_PANES, dock: DOCKABLE_PANES, solo: null, stack: false, count: (_b, _s, awake) => awake, countWord: "waiting on you", hot: true },
   {
     id: "issues",
-    title: "New issues",
+    title: "Triage",
     icon: "newIssues",
     digit: "2",
     go: "n",
