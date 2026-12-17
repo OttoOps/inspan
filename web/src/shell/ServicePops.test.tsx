@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { BoardApi } from "../api/board";
@@ -6,6 +6,8 @@ import { ApiError } from "../api/errors";
 import type { JsonValue } from "../api/generated/serde_json/JsonValue";
 import type { UpdateProgress } from "../api/generated/UpdateProgress";
 import { boardState } from "../test/fixtures";
+import type { DictSnapshot, Dictation } from "../voice/dictation";
+import { VoiceProvider } from "../voice/Voice";
 import { memoryStorage, renderWithStore } from "./harness";
 import { driftOf, UPDATE_HIDDEN_KEY, UPDATE_RELOADED_KEY, updateProgress, updateRefusal } from "./service";
 import { AUTO_RELOAD_RETRY_MS, DriftButton, UpdateButton } from "./ServicePops";
@@ -596,6 +598,80 @@ describe("Auto-reload after an update", () => {
     expect(screen.getByRole("button", { name: "Reload for 0.36.0" })).toBeInTheDocument();
     field.blur();
     await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds while a field keeps typed text, even without focus", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { emit, reload } = renderPops();
+    await emit({ update: null });
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" });
+    fireEvent.change(field, { target: { value: "release-notes preset" } });
+    await emit({ version: "0.36.0", update: done });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+    expect(reload).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "" } });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds while dictation keeps a recording for Retry", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let snap: DictSnapshot = { status: null, clean: true, session: null, notes: { ask: { tone: "bad", text: "Retry in a moment.", retry: { chunks: [], samples: 1, options: {}, words: [], inst: null } } } } as unknown as DictSnapshot;
+    const dictation = { subscribe: () => () => {}, getSnapshot: () => snap, active: () => null, cancel: () => {} } as unknown as Dictation;
+    const reload = vi.fn();
+    const out = renderWithStore(
+      <VoiceProvider storage={null} dictation={dictation}>
+        <UpdateButton storage={memoryStorage()} session={memoryStorage()} reload={reload} />
+      </VoiceProvider>,
+    );
+    await out.emit({ service: { ...service, update: null } });
+    await out.emit({ service: { ...service, version: "0.36.0", update: done } });
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS * 2));
+    expect(reload).not.toHaveBeenCalled();
+    snap = { ...snap, notes: {} };
+    await act(async () => vi.advanceTimersByTime(AUTO_RELOAD_RETRY_MS));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for the service's own update record even while this panel asks to confirm", async () => {
+    const user = userEvent.setup();
+    const { emit, reload } = renderPops();
+    await emit({ update: offer });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    await user.click(screen.getByRole("button", { name: "Update now" }));
+    await emit({ version: "0.36.0", update: { ...offer, progress: progress({ stage: "restarting" }) } });
+    expect(reload).not.toHaveBeenCalled();
+    await emit({ version: "0.36.0", update: done });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads after a terminal update that this panel could only report as busy", async () => {
+    const user = userEvent.setup();
+    const startUpdate = vi.fn(async () => {
+      throw refused(409, { error: "already updating", progress: null });
+    });
+    const { emit, reload } = renderPops(memoryStorage(), { startUpdate });
+    await emit({ update: offer });
+    await user.click(screen.getByRole("button", { name: "Update to 0.36.0" }));
+    await user.click(screen.getByRole("button", { name: "Update now" }));
+    await user.click(screen.getByRole("button", { name: "Update and restart" }));
+    expect(screen.getByRole("group", { name: "inspan update" })).toHaveTextContent("Another Inspan update is already running");
+    await emit({ version: "0.36.0", update: { current: "0.36.0", latest: "0.36.0", available: false } });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads at most once per version until the page matches the service", async () => {
+    const meta = document.createElement("meta");
+    meta.name = "inspan-version";
+    meta.content = "0.35.0";
+    document.head.append(meta);
+    onTestFinished(() => meta.remove());
+    const { emit, reload, session } = renderPops(memoryStorage(), {}, memoryStorage({ [UPDATE_RELOADED_KEY]: "0.36.0" }));
+    await emit({ version: "0.37.0", update: null });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(session.data.get(UPDATE_RELOADED_KEY)).toBe("0.36.0 0.37.0");
+    await emit({ version: "0.36.0", update: null });
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
