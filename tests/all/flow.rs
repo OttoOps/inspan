@@ -9435,6 +9435,26 @@ async fn a_cancel_whose_opt_out_failed_still_reaches_a_watcher_that_joins_after_
 }
 
 #[tokio::test]
+async fn a_cancelled_run_lists_the_issues_its_failed_opt_out_still_holds() {
+    let h = flowing(4);
+    two_sub_epic(&h);
+    result(&h.exec("async () => wf.flow.start({ epic: 'acme/widgets#10' })").await);
+    h.github.unreachable();
+    let failed = h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await;
+    assert!(!err_text(&failed).is_empty(), "{failed:?}");
+    h.github.clear_faults();
+
+    let f = flow(&h).await;
+    let run = &f["runs"][0];
+    assert_eq!(run["state"], "cancelled", "{f}");
+    assert_eq!(run["held"], json!(["acme/widgets#11", "acme/widgets#12"]), "{run}");
+
+    result(&h.exec("async () => wf.flow.cancel({ run: 'run-1' })").await);
+    let run = &flow(&h).await["runs"][0];
+    assert!(run.get("held").is_none(), "a retried opt-out holds nothing: {run}");
+}
+
+#[tokio::test]
 async fn a_finish_notice_a_watcher_heard_is_not_sent_again_to_a_later_watcher() {
     let h = flowing(4);
     two_sub_epic(&h);

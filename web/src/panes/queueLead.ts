@@ -81,6 +81,9 @@ function runHolds(runs: readonly RunView[]): Map<string, Hold> {
     for (const m of run.members) out.set(refKey(issueId(m)), { run, member: true, stalled: m.status === "stalled" });
     for (const m of run.nested ?? []) if (!out.has(refKey(issueId(m)))) out.set(refKey(issueId(m)), { run, member: false, stalled: false });
   }
+  for (const run of runs.filter((r) => !runOpen(r))) {
+    for (const k of run.held ?? []) if (!out.has(refKey(k))) out.set(refKey(k), { run, member: false, stalled: false });
+  }
   return out;
 }
 

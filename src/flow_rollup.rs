@@ -1782,6 +1782,7 @@ mod tests {
                 entry("acme/l#6", RUN_STALLED),
             ],
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         });
         let tree = [
@@ -1845,6 +1846,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         });
         let mut watcher = ticket("t10", Some("acme/w#10"), None, "idle", NOW);
@@ -1897,6 +1899,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         });
         let mut watcher = ticket("t540-old", Some("acme/gadgets#540"), None, "idle", "2026-11-23T23:00:00Z");
@@ -2240,6 +2243,7 @@ mod tests {
                 })
                 .collect(),
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
@@ -2268,6 +2272,7 @@ mod tests {
             progress: RunProgress::default(),
             members: Vec::new(),
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: Some("I_epic".into()),
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
@@ -2305,6 +2310,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: Some("I_epic".into()),
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
@@ -2327,6 +2333,7 @@ mod tests {
             progress: RunProgress::default(),
             members: Vec::new(),
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: Some("I_epic".into()),
         });
         annotate(&mut v, &[], &[], &HashMap::new(), now());
@@ -2366,6 +2373,7 @@ mod tests {
                 why: String::new(),
             }],
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         });
         annotate(
@@ -2459,6 +2467,7 @@ mod tests {
                 })
                 .collect(),
             nested: Vec::new(),
+            held: Vec::new(),
             epic_node: None,
         }
     }

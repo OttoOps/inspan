@@ -277,6 +277,8 @@ pub struct RunView {
     pub members: Vec<RunEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<RunIssue>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
     #[serde(skip)]
     pub epic_node: Option<String>,
 }
@@ -1133,9 +1135,10 @@ impl Wf {
         let mut out = Vec::new();
         let mut seen_finished = 0usize;
         for run in &runs {
+            let still_held = if run.holds() { Vec::new() } else { run.held_keys() };
             if !run.holds() {
                 seen_finished += 1;
-                if finished - seen_finished >= KEEP_FINISHED {
+                if finished - seen_finished >= KEEP_FINISHED && still_held.is_empty() {
                     continue;
                 }
             }
@@ -1166,6 +1169,7 @@ impl Wf {
                 progress: progress(&plan.entries, &held),
                 members: plan.entries,
                 nested: run.nested.clone(),
+                held: still_held,
                 epic_node: run.epic_node.clone(),
             });
         }

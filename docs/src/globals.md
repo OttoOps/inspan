@@ -1047,10 +1047,11 @@ either kind while the run is active or paused. Issues outside every run keep `fl
   `flow.optIn.label` from the issues the run opted in itself, except those
   with a running ticket, and returns each outcome in `optOut`. An issue whose
   label the cancel cannot remove, because GitHub failed or the issue closed or
-  turned external, stays out of the picks, and cancelling the run again retries it. The run's other members go back to `flow.launch`. Running
+  turned external, stays out of the picks, and cancelling the run again retries it. `wf.flow.runs()` lists those issues in the run's `held`. The run's other members go back to `flow.launch`. Running
   tickets carry on in every case.
-- `wf.flow.runs()` lists every active or paused run and the 10 most recent
-  finished ones, with `progress` counts and each member's `status`:
+- `wf.flow.runs()` lists every active or paused run, the 10 most recent
+  finished ones and any cancelled run that still holds issues, with
+  `progress` counts and each member's `status`:
   `running`, `ready` (queued for a run slot), `waiting`, `stalled`, `skipped`
   or `done`.
   `progress` counts a `running` member under `blocked` in place of `running`
