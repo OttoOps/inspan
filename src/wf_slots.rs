@@ -488,6 +488,7 @@ impl Wf {
     pub(crate) async fn resolve_project_slots_with_user_config(
         &self,
         workspace_root: &str,
+        project: Option<&str>,
         config_path: PathBuf,
         config_raw: std::result::Result<Option<Vec<u8>>, String>,
     ) -> Result<(Resolved, Option<String>)> {
@@ -495,7 +496,9 @@ impl Wf {
         let skill_tool = slots::has_skill_tool(ctx.driver.as_deref());
         let folders = ctx.folders.clone();
         let root = ctx.root.clone();
-        let key = format!("{}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
+        let project = project.filter(|p| !p.is_empty()).map(String::from);
+        let scope = project.as_deref().map(|p| format!("|project:{p}")).unwrap_or_default();
+        let key = format!("{}{scope}|{}", ctx.key, ctx.instance.as_deref().unwrap_or("-"));
         let store = self.store.clone();
         let at = self.now();
         let (r, origin) = spawn_blocking_held(move || -> Result<(Resolved, Option<String>)> {
@@ -507,7 +510,8 @@ impl Wf {
                 config_path,
                 config_raw,
                 origin.clone(),
-            );
+            )
+            .for_project(project.as_deref());
             if let Some((stored, data)) = store.slot_resolution(&key)?
                 && stored == snap.fingerprint
                 && let Ok(r) = serde_json::from_value::<Resolved>(data)

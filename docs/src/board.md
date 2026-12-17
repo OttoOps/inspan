@@ -892,10 +892,11 @@ sentence.
   tap a badge to see what Settings shows for that role: the mode, the
   pool's driver, model, effort, strategy and member count or the
   instance, model and effort, and the source, one of `.inspan.json`,
-  `AGENTS.md`, `user config`, `board setting` or `default`. When the
-  typed issues' repository overrides `models.ticket` or `models.worker` in
-  its `.inspan.json` or `AGENTS.md`, that badge shows the override and a
-  dot. Issues that resolve to different choices show `mixed`, and the
+  `AGENTS.md`, `user repo override`, `user project override`,
+  `user config`, `board setting` or `default`. When the typed issues'
+  project sets `models.ticket` or `models.worker` in its `.inspan.json`,
+  its `AGENTS.md`, or a `repos` or `projects` entry in the user config,
+  that badge shows the override and a dot. Issues that resolve to different choices show `mixed`, and the
   tooltip lists each repository's choice. A badge whose slot has an error
   shows `error` with a red dot. Once issues are typed, both badges also get
   a red dot when the T3 projects behind repo overrides could not load. The
@@ -4633,7 +4634,74 @@ that key, since JSON would keep only the last value.
 `GET /api/models` supplies the instance, model and effort choices. A client
 changes the ticket launch model with `PUT /api/models/ticket`, which writes
 `models.ticket` and leaves the legacy `board` ticket keys alone, and the worker
-model with `PUT` and `DELETE /api/models/worker`.
+model with `PUT` and `DELETE /api/models/worker`. Its `repoOverrides` and
+`workerRepoOverrides` list each project whose ticket or worker choice comes
+from its checkout or from its `repos` or `projects` entry in the user config.
+
+`GET /api/models` also returns `launchOverrides`, the repository and project
+choices for ticket and worker launches. Its `targets` list holds one entry for
+each T3 project and one for each repository. A repository is the `origin` of a
+T3 project, or the key of a saved `repos` entry that sets a launch role. A saved
+`projects` entry that sets a launch role for a project T3 no longer lists gets
+an entry too. `problems` lists the projects whose slots could not be read and
+the checks the user workflow config fails. Each target holds:
+
+| Field | Holds |
+|---|---|
+| `kind`, `key` | `repo` with the origin path as `key`, which is `owner/name` on GitHub and `host/path` elsewhere, or `project` with the T3 project id |
+| `id` | `repo:<key>` or `project:<key>`, unique in the list |
+| `label` | The repository key, or the project title. A title another project shares adds the project's origin or `no origin`, and also the id when that still repeats. A project T3 no longer lists reads `<id> (not a T3 project)`. |
+| `title`, `repo` | The project title and its origin path, each `null` when absent. For a repository, `repo` is `key`. |
+| `projects` | For a repository, the T3 projects with that origin as `{id, title}` |
+| `overridden` | Whether the target's entry sets either role. For a repository, a checked-in choice counts too. |
+| `editable` | Whether the routes below accept `key` |
+| `missing` | Whether the target is a saved project id that T3 no longer lists |
+| `ticket`, `worker` | The role as `{effective, saved, personal, inherited, checkedIn, profiles}` |
+| `problems` | The workflow config checks that the target's saved entry fails |
+
+`effective` is the choice a launch in the target uses for the role.
+`inherited` is the choice it uses once the target's own entry no longer sets
+the role. `checkedIn` is the choice the checkout's `.inspan.json` or
+`AGENTS.md` sets, or `null`. Each choice is
+`{mode, source, provider, instanceId, model, effort, pool, mixed, error, status, reason}`,
+shaped as the top-level `ticket` and `worker`, so a model T3 does not offer
+shows its `error`. `saved` says whether the target's `repos` or `projects`
+entry sets the role, and `personal` is the role as the entry has it. `personal`
+is `null` when the entry leaves the role out, and also when the value fails the
+checks `problems` lists, so the view never serves a value the checks refuse.
+`saved` stays true then, so the role can still be cleared. `profiles` lists each work profile that sets the role
+as `{name, source, choice}`, where `choice` is what a launch with that profile
+uses. A profile that sets the role to `null` launches with the built-in
+choice, or for a ticket with the legacy `board` ticket keys when they are set,
+and its `choice` shows that. A repository reads its choices from the checkout of its first project by
+title, or from the user config alone when no project has that origin.
+
+`PUT /api/models/repos/<role>` with `{"repo", "value", "rev", "session?"}` sets
+`models.<role>` in the user config's `repos` entry for `repo`, and
+`PUT /api/models/projects/<role>` with `{"project", "value", "rev", "session?"}`
+sets it in the `projects` entry for `project`. `DELETE` on the same routes with
+`{"repo", "rev", "session?"}` or `{"project", "rev", "session?"}` takes the role
+out. `<role>` is `ticket` or `worker`. `value` takes the body of
+`PUT /api/models/ticket` and gets the same checks, so the routes refuse a model
+T3 does not offer and a pool Inspan's config does not define. A model with no
+`effort` saves the default effort T3 lists for that model on that instance, so
+the entry never takes the effort of a layer below it. When T3 lists efforts
+for the model but no default, the route refuses a value with no `effort`. `repo` matches a
+saved key the way `/api/settings/workflow/repos/<slot>` does. A `PUT` needs a
+`project` that T3 lists, while a `DELETE` takes any saved id, so an entry for a
+removed project can still be cleared. A write changes only that role: the
+other role, the entry's other keys, the other entries, the user config's own
+`models` and the pools in Inspan's config stay as they were. A `DELETE` that
+empties the entry removes it, and removing the last one removes `repos` or
+`projects`. `rev` and `session` work as on the workflow routes. Before it
+compares them, a route reads the file again, so an edit made outside the board
+also makes the revision stale, and a stale edit gets the 409 before the route
+reads its value. Any other role, a key the
+checks refuse, a body with another key, or a value the checks refuse is a 400
+that writes nothing. The routes follow the access rules of `/api/settings`,
+need the `X-Inspan-CSRF` token, and return the updated `GET /api/models` body.
+The service logs a remote write at info level with the login, the key and the
+role, never the value.
 
 `/api/settings/workflow` reads and writes the `review`, `passes`,
 `credentials` and `delivery` slots, `models.reviewer` (as the slot

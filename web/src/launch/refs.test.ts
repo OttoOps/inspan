@@ -158,6 +158,20 @@ describe("matchOverrides", () => {
     expect(matchOverrides(["OTHER-9", "nothing issue 3"], new Map(), d, [o])).toEqual({ matched: [], uses: [], rest: [], pending: ["OTHER-9", "nothing issue 3"] });
     expect(matchOverrides([], new Map(), d, [o])).toEqual({ matched: [], uses: [], rest: [], pending: [] });
   });
+
+  it("matches a GitHub ref with no checkout to the first project the launch picks", () => {
+    const projects = [
+      { id: "p-a", title: "tools a", githubRepo: "acme/tools" },
+      { id: "p-b", title: "tools b", githubRepo: "acme/tools" },
+    ];
+    const b = { projectId: "p-b", title: "tools b", repo: "acme/tools", mode: "pool", pool: "fast", source: "user project override" };
+    expect(matchOverrides(["acme/tools#1"], new Map(), models({ projects, repoOverrides: [b] }), [b])).toEqual({ matched: [], uses: [], rest: ["acme/tools#1"], pending: [] });
+    const a = { ...b, projectId: "p-a", title: "tools a" };
+    expect(matchOverrides(["acme/tools#1"], new Map(), models({ projects, repoOverrides: [b, a] }), [b, a])).toEqual({ matched: [a], uses: [1], rest: [], pending: [] });
+    const c = { ...b, projectId: "p-c", title: "tools c" };
+    const only = [{ id: "p-c", title: "tools c" }];
+    expect(matchOverrides(["acme/tools#1"], new Map(), models({ projects: only, repoOverrides: [c] }), [c])).toEqual({ matched: [], uses: [], rest: ["acme/tools#1"], pending: [] });
+  });
 });
 
 describe("ask model line", () => {

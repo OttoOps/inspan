@@ -170,6 +170,29 @@ describe("createBoardApi", () => {
     expect(f.calls.map((x) => x.url)).toEqual(["/api/state", "/api/flow", "/api/flow?refresh=1", "/api/usage-stats?window=7d"]);
   });
 
+  it("saves and clears a repository or project launch override with its revision", async () => {
+    const f = fakeFetch(() => ({ status: 200, body: { modelsRev: 4 } }));
+    const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));
+    const value = { mode: "model" as const, provider: "claudeAgent", model: "claude-opus-5-5", effort: "high" };
+    await api.putRepoModel("ticket", "acme/widgets", value, 3, "s1");
+    await api.clearRepoModel("worker", "acme/widgets", 3, null);
+    await api.putProjectModel("worker", "p-widgets", { mode: "pool", pool: "opus" }, 3, null);
+    await api.clearProjectModel("ticket", "p-widgets", 3, "s1");
+    expect(f.calls.map((x) => [x.init.method, x.url])).toEqual([
+      ["PUT", "/api/models/repos/ticket"],
+      ["DELETE", "/api/models/repos/worker"],
+      ["PUT", "/api/models/projects/worker"],
+      ["DELETE", "/api/models/projects/ticket"],
+    ]);
+    expect(f.calls.map((x) => JSON.parse(String(x.init.body)))).toEqual([
+      { repo: "acme/widgets", value, rev: 3, session: "s1" },
+      { repo: "acme/widgets", rev: 3 },
+      { project: "p-widgets", value: { mode: "pool", pool: "opus" }, rev: 3 },
+      { project: "p-widgets", rev: 3, session: "s1" },
+    ]);
+    expect(f.calls.every((x) => headersOf(x)[CSRF_HEADER] === "tok")).toBe(true);
+  });
+
   it("saves and deletes a context with the CSRF header", async () => {
     const f = fakeFetch(() => ({ status: 200, body: { rev: 3 } }));
     const api = createBoardApi(createHttpClient({ csrf: "tok", loopback: true, fetch: f.fetch }));

@@ -5,6 +5,9 @@ use ts_rs::{Config, ExportError, TS};
 
 use crate::board::BoardState;
 use crate::board_layouts::{BoardLayouts, BucketBody, LayoutDeleted, LayoutSaved, PresetBody};
+use crate::board_overrides::{
+    LaunchOverrides, ProjectModelBody, ProjectModelClearBody, RepoModelBody, RepoModelClearBody,
+};
 use crate::board_theme_sessions::{ThemeSession, ThemeSessionDeleted, ThemeTurnBody};
 use crate::board_themes::{
     BoardThemes, ThemeDeleted, ThemeDescribeBody, ThemePickBody, ThemePicked, ThemeRefused, ThemeSaved, ThemeStale,
@@ -64,6 +67,11 @@ fn export(dir: &Path) -> Result<(), ExportError> {
     TypesafeKeyStatus::export_all(&cfg)?;
     TypesafeKeyBody::export_all(&cfg)?;
     TypesafeKeyTest::export_all(&cfg)?;
+    LaunchOverrides::export_all(&cfg)?;
+    RepoModelBody::export_all(&cfg)?;
+    RepoModelClearBody::export_all(&cfg)?;
+    ProjectModelBody::export_all(&cfg)?;
+    ProjectModelClearBody::export_all(&cfg)?;
     Ok(())
 }
 

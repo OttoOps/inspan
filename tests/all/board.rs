@@ -931,12 +931,17 @@ impl Srv {
         req.send().await.unwrap()
     }
 
-    async fn put(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
+    pub(crate) async fn put(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
         let mut req = self.http.put(format!("{}{path}", self.base)).json(&body);
         if let Some(c) = csrf {
             req = req.header("X-Inspan-CSRF", c);
         }
         req.send().await.unwrap()
+    }
+
+    pub(crate) async fn put_raw(&self, path: &str, body: &str, csrf: &str) -> reqwest::Response {
+        let req = self.http.put(format!("{}{path}", self.base)).header("content-type", "application/json");
+        req.header("X-Inspan-CSRF", csrf).body(body.to_string()).send().await.unwrap()
     }
 
     async fn delete(&self, path: &str, csrf: Option<&str>) -> reqwest::Response {
@@ -947,7 +952,7 @@ impl Srv {
         req.send().await.unwrap()
     }
 
-    async fn delete_json(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
+    pub(crate) async fn delete_json(&self, path: &str, body: Value, csrf: Option<&str>) -> reqwest::Response {
         let mut req = self.http.delete(format!("{}{path}", self.base)).json(&body);
         if let Some(c) = csrf {
             req = req.header("X-Inspan-CSRF", c);
@@ -3474,7 +3479,7 @@ fn doctor_names_the_restart_when_the_service_is_older_than_the_skills() {
     );
 }
 
-fn write_workflow_config(h: &H, cfg: Value) {
+pub(crate) fn write_workflow_config(h: &H, cfg: Value) {
     let p = inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json");
     std::fs::create_dir_all(p.parent().unwrap()).unwrap();
     std::fs::write(p, cfg.to_string()).unwrap();
@@ -3591,7 +3596,7 @@ async fn board_launch_resolves_user_config_repo_agents_md_and_precedence() {
     assert_eq!(res["modelSource"], ".t3-workflow.json");
 }
 
-fn git_origin(repo: &std::path::Path, url: &str) -> bool {
+pub(crate) fn git_origin(repo: &std::path::Path, url: &str) -> bool {
     let git = |args: &[&str]| {
         inspan::platform::git().arg("-C").arg(repo).args(args).output().is_ok_and(|o| o.status.success())
     };
@@ -4307,7 +4312,7 @@ fn workflow_config_path(h: &H) -> std::path::PathBuf {
     inspan::platform::config_dir_under(&h.dir.path().join("home"), None).join("workflow.json")
 }
 
-fn read_workflow_config(h: &H) -> Value {
+pub(crate) fn read_workflow_config(h: &H) -> Value {
     serde_json::from_str(&std::fs::read_to_string(workflow_config_path(h)).unwrap()).unwrap()
 }
 

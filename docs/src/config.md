@@ -134,7 +134,10 @@ still takes the project's entry over your defaults. `inspan doctor` checks each
 entry's shape by path, such as `workflow.json.projects["<project id>"].models.worker`;
 `projects` in a repository's own `.inspan.json` is a problem. `inspan setup
 write` merges `projects` entry by entry; `null` for an entry, or
-`--unset projects.<project id>`, removes it.
+`--unset projects.<project id>`, removes it. The board's
+`/api/models/repos/<role>` and `/api/models/projects/<role>` routes save or
+clear one role in a `repos` or `projects` entry, as the
+[Settings API](board.md#settings-api) describes.
 [ADR 0071](https://github.com/OttoOps/inspan/blob/main/docs/adr/0071-keep-per-project-model-overrides-in-the-user-config.md)
 records the design.
 

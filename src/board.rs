@@ -1133,27 +1133,32 @@ impl AskConfig {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelSettingBody {
     pub mode: String,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub provider: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub model: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub effort: Option<String>,
     #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
     pub pool: Option<String>,
 }
 
-enum ValidatedModelSetting {
+pub(crate) enum ValidatedModelSetting {
     Model { provider: String, model: String, effort: Option<String> },
     Pool { pool: String },
 }
 
 impl ValidatedModelSetting {
-    fn spec(self) -> Value {
+    pub(crate) fn spec(self) -> Value {
         match self {
             ValidatedModelSetting::Model { provider, model, effort } => {
                 let mut m = serde_json::Map::new();
@@ -8127,7 +8132,7 @@ impl Wf {
         }
     }
 
-    async fn validate_model_setting(&self, body: ModelSettingBody) -> Result<ValidatedModelSetting> {
+    pub(crate) async fn validate_model_setting(&self, body: ModelSettingBody) -> Result<ValidatedModelSetting> {
         self.validate_model_setting_with(body, true).await
     }
 
@@ -8388,7 +8393,7 @@ impl Wf {
         })
     }
 
-    async fn inspect_default_worker(&self, caps_base: Option<&mut Value>, caps_err: Option<&str>) -> Value {
+    pub(crate) async fn inspect_default_worker(&self, caps_base: Option<&mut Value>, caps_err: Option<&str>) -> Value {
         let provider_default = json!({
             "mode": "default",
             "source": "default",
@@ -8464,7 +8469,7 @@ impl Wf {
         }
     }
 
-    async fn slot_base_spec(&self, slot: &slots::ModelSlot) -> std::result::Result<BaseSpec, String> {
+    pub(crate) async fn slot_base_spec(&self, slot: &slots::ModelSlot) -> std::result::Result<BaseSpec, String> {
         let settled =
             self.settle_slot(slot).await.map_err(|e| format!("models.{} ({}): {e}", slot.role, slot.source))?;
         Self::base_spec_from_slot(&settled)
@@ -8509,29 +8514,14 @@ impl Wf {
         caps_base: Option<&mut Value>,
         caps_err: Option<&str>,
     ) -> Option<Value> {
-        let repo_json_problems: Vec<&str> =
-            resolved.repo_problems.iter().filter(|msg| slots::names_repo_config(msg)).map(String::as_str).collect();
-        if !repo_json_problems.is_empty() {
-            let file = slots::REPO_CONFIG_FILES.into_iter().find(|f| repo_json_problems.iter().any(|p| p.contains(f)));
-            return Some(model_error(
-                file.unwrap_or(REPO_CONFIG_FILE),
-                format!("repo workflow config problem: {}", repo_json_problems.join("; ")),
-            ));
-        }
-        let role_key = format!("models.{role}");
-        let model_repo_problems: Vec<&str> = resolved
-            .repo_problems
-            .iter()
-            .filter(|msg| msg.contains(&role_key) || msg.contains(".models:") || msg.contains("AGENTS.md models:"))
-            .map(String::as_str)
-            .collect();
-        if !model_repo_problems.is_empty() {
-            return Some(model_error("AGENTS.md", model_repo_problems.join("; ")));
+        if let Some(problem) = repo_model_problem(resolved, role) {
+            return Some(problem);
         }
         let slot = resolved.models.iter().find(|m| {
             m.role == role
                 && (m.source == "AGENTS.md"
                     || m.source == slots::USER_REPO_SOURCE
+                    || m.source == slots::USER_PROJECT_SOURCE
                     || slots::REPO_CONFIG_FILES.contains(&m.source.as_str()))
         })?;
         Some(match self.slot_base_spec(slot).await {
@@ -8559,7 +8549,7 @@ impl Wf {
         r
     }
 
-    fn legacy_ticket_base(config: &Config) -> BaseSpec {
+    pub(crate) fn legacy_ticket_base(config: &Config) -> BaseSpec {
         let b = &config.board;
         if let Some(pool) = &b.pool {
             BaseSpec::Pool { pool: pool.clone(), source: "board".into() }
@@ -8651,31 +8641,47 @@ impl Wf {
         if let Some(projects) = &projects_list {
             let origins = futures_util::future::join_all(projects.iter().map(|p| async move {
                 match p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) {
-                    Some(root) => self.remotes.origin(root).await,
-                    None => None,
+                    Some(root) => self.remotes.origin_lookup(root).await,
+                    None => Origin::Absent,
                 }
             }))
             .await;
-            for (p, origin) in projects.iter().zip(origins) {
+            for (p, lookup) in projects.iter().zip(origins) {
                 let Some(pid) = p["id"].as_str().filter(|s| !s.is_empty()) else { continue };
                 let title = p["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(pid);
+                let origin = match &lookup {
+                    Origin::Url(u) => Some(u.clone()),
+                    Origin::Absent | Origin::Unavailable => None,
+                };
                 let remote = origin.as_deref().and_then(|u| {
                     let r = parse_remote(u)?;
                     Some(json!({ "host": r.host, "path": r.path, "port": web_port(u) }))
                 });
+                let mut out = json!({ "id": pid, "title": title, "remote": remote });
+                let identity_fallback = match &lookup {
+                    Origin::Absent => true,
+                    Origin::Url(u) => parse_remote(u).is_none() && remote_authority_host(u).is_none(),
+                    Origin::Unavailable => false,
+                };
+                if let (true, ProjectGithubRepo::Github(repo)) = (identity_fallback, project_identity_github_repo(p)) {
+                    out["githubRepo"] = json!(repo);
+                }
                 project_origins.insert(pid.to_string(), origin);
-                projects_out.push(json!({ "id": pid, "title": title, "remote": remote }));
+                projects_out.push(out);
             }
         }
 
         let mut attempt = 0usize;
         loop {
-            let (rev, config, folders, user_resolved) = {
+            let (rev, config, folders, user, user_resolved) = {
                 let _g = self.config_lock.lock().await;
-                let rev = self.models_rev.load(Ordering::Acquire);
                 let folders = self.base_folders()?;
-                let user_resolved = self.resolve_project_slots(None, None).await?;
-                (rev, self.config(), folders, user_resolved)
+                let path = folders.user_config();
+                let user = tokio::task::spawn_blocking(move || crate::board_overrides::UserConfig::read(path)).await?;
+                let rev = self.sync_workflow_rev_bytes_locked(user.bytes.as_ref().ok().and_then(|o| o.as_deref()));
+                let user_resolved =
+                    slots::Resolved::build_user_from_raw(user.path.clone(), user.bytes.clone(), Vec::new());
+                (rev, self.config(), folders, user, user_resolved)
             };
             let ask_cfg = AskConfig::from_board(&config.board);
 
@@ -8724,18 +8730,20 @@ impl Wf {
             };
             worker["userConfigPath"] = json!(folders.config.to_string_lossy());
 
+            let scopes = self.override_scopes(projects_list.as_deref().unwrap_or_default(), &user).await;
             let mut repo_overrides = Vec::new();
             let mut worker_repo_overrides = Vec::new();
             if let Some(projects) = &projects_list {
-                for p in projects {
-                    let Some(root) = p["workspaceRoot"].as_str().filter(|s| !s.is_empty()) else { continue };
-                    let pid = p["id"].as_str().unwrap_or_default().to_string();
+                for (p, scope) in
+                    projects.iter().filter(|p| p["id"].as_str().is_some_and(|s| !s.is_empty())).zip(&scopes)
+                {
+                    let pid = scope.pid.clone();
                     let title = p["title"].as_str().filter(|s| !s.is_empty()).unwrap_or(&pid).to_string();
-                    let Ok(resolved) = self.resolve_project_slots(Some(root), None).await else { continue };
+                    let Ok(resolved) = &scope.with else { continue };
                     let mut repo: Option<Option<String>> = None;
                     for (role, out) in [("ticket", &mut repo_overrides), ("worker", &mut worker_repo_overrides)] {
                         let Some(mut entry) = self
-                            .repo_model_override(&config, &resolved, role, caps_base.as_mut(), caps_err.as_deref())
+                            .repo_model_override(&config, resolved, role, caps_base.as_mut(), caps_err.as_deref())
                             .await
                         else {
                             continue;
@@ -8790,6 +8798,10 @@ impl Wf {
             let targets = [&mut ticket, &mut worker, &mut ask].into_iter();
             self.report_direct_reserves(&config, targets.chain(&mut repo_overrides).chain(&mut worker_repo_overrides))
                 .await;
+            let mut launch_overrides = self
+                .launch_overrides(&config, &user, &scopes, projects_list.is_some(), &mut caps_base, caps_err.as_deref())
+                .await;
+            launch_overrides.problems.extend(user_resolved.config_problems.iter().cloned());
 
             if self.models_rev.load(Ordering::Acquire) != rev && attempt < 2 {
                 attempt += 1;
@@ -8810,6 +8822,7 @@ impl Wf {
                 "trackers": config.trackers.launch_view(),
                 "repoOverrides": repo_overrides,
                 "workerRepoOverrides": worker_repo_overrides,
+                "launchOverrides": launch_overrides,
                 "capabilitiesError": caps_err,
                 "projectsError": projects_err,
                 "modelsRev": rev,
@@ -8818,7 +8831,11 @@ impl Wf {
         }
     }
 
-    async fn report_direct_reserves<'a>(&self, config: &Config, targets: impl Iterator<Item = &'a mut Value>) {
+    pub(crate) async fn report_direct_reserves<'a>(
+        &self,
+        config: &Config,
+        targets: impl Iterator<Item = &'a mut Value>,
+    ) {
         let targets: Vec<&mut Value> = targets.filter(|t| t["mode"] != "pool").collect();
         let ids: std::collections::BTreeSet<String> =
             targets.iter().filter_map(|t| t["instanceId"].as_str().map(String::from)).collect();
@@ -9203,7 +9220,27 @@ impl Wf {
     }
 }
 
-fn model_error(source: &str, error: impl Into<String>) -> Value {
+pub(crate) fn repo_model_problem(resolved: &slots::Resolved, role: &str) -> Option<Value> {
+    let repo_json_problems: Vec<&str> =
+        resolved.repo_problems.iter().filter(|msg| slots::names_repo_config(msg)).map(String::as_str).collect();
+    if !repo_json_problems.is_empty() {
+        let file = slots::REPO_CONFIG_FILES.into_iter().find(|f| repo_json_problems.iter().any(|p| p.contains(f)));
+        return Some(model_error(
+            file.unwrap_or(REPO_CONFIG_FILE),
+            format!("repo workflow config problem: {}", repo_json_problems.join("; ")),
+        ));
+    }
+    let role_key = format!("models.{role}");
+    let model_repo_problems: Vec<&str> = resolved
+        .repo_problems
+        .iter()
+        .filter(|msg| msg.contains(&role_key) || msg.contains(".models:") || msg.contains("AGENTS.md models:"))
+        .map(String::as_str)
+        .collect();
+    (!model_repo_problems.is_empty()).then(|| model_error("AGENTS.md", model_repo_problems.join("; ")))
+}
+
+pub(crate) fn model_error(source: &str, error: impl Into<String>) -> Value {
     json!({
         "mode": "model",
         "source": source,

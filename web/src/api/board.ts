@@ -5,6 +5,7 @@ import type { ContextBody } from "./generated/ContextBody";
 import type { ContextDeleted } from "./generated/ContextDeleted";
 import type { ContextSaved } from "./generated/ContextSaved";
 import type { FlowView } from "./generated/FlowView";
+import type { LaunchOverrides } from "./generated/LaunchOverrides";
 import type { PlacedCard } from "./generated/PlacedCard";
 import type { Saved } from "./generated/Saved";
 import type { SettingsBody } from "./generated/SettingsBody";
@@ -220,6 +221,7 @@ export interface T3Project {
   id: string;
   title?: string | null;
   remote?: ProjectRemote | null;
+  githubRepo?: string | null;
 }
 
 export interface Trackers {
@@ -230,6 +232,7 @@ export interface Trackers {
 
 export interface ModelsView {
   modelsRev?: number;
+  modelsSession?: string | null;
   instanceLabels?: Record<string, string> | null;
   sharedInstanceNames?: string[] | null;
   capabilitiesError?: string | null;
@@ -241,9 +244,12 @@ export interface ModelsView {
   projects?: T3Project[] | null;
   projectsError?: string | null;
   trackers?: Trackers | null;
+  launchOverrides?: LaunchOverrides | null;
 }
 
 export type ModelSlot = "ticket" | "worker" | "ask";
+
+export type LaunchOverrideRole = "ticket" | "worker";
 
 export interface ModelSettingBody {
   mode: "model" | "pool";
@@ -352,6 +358,10 @@ export interface BoardApi {
   voicePostProcess(body: unknown, options?: RequestOptions): Promise<VoiceText>;
   putModel(which: ModelSlot, body: ModelSettingBody): Promise<JsonValue>;
   clearModel(which: "worker"): Promise<JsonValue>;
+  putRepoModel(role: LaunchOverrideRole, repo: string, value: ModelSettingBody, rev: number, session: string | null): Promise<ModelsView>;
+  clearRepoModel(role: LaunchOverrideRole, repo: string, rev: number, session: string | null): Promise<ModelsView>;
+  putProjectModel(role: LaunchOverrideRole, project: string, value: ModelSettingBody, rev: number, session: string | null): Promise<ModelsView>;
+  clearProjectModel(role: LaunchOverrideRole, project: string, rev: number, session: string | null): Promise<ModelsView>;
   settings(options?: RequestOptions): Promise<SettingsView>;
   saveSettings(body: SettingsBody): Promise<Saved>;
   settingsPools(options?: RequestOptions): Promise<PoolsReply>;
@@ -421,6 +431,10 @@ export function createBoardApi(http: HttpClient): BoardApi {
     voicePostProcess: (body, options) => http.request<VoiceText>("POST", "/api/voice/post-process", { ...options, body }),
     putModel: (which, body) => http.request<JsonValue>("PUT", `/api/models/${which}`, { body }),
     clearModel: (which) => http.request<JsonValue>("DELETE", `/api/models/${which}`),
+    putRepoModel: (role, repo, value, rev, session) => http.request<ModelsView>("PUT", `/api/models/repos/${role}`, { body: { repo, value, rev, ...(session === null ? {} : { session }) } }),
+    clearRepoModel: (role, repo, rev, session) => http.request<ModelsView>("DELETE", `/api/models/repos/${role}`, { body: { repo, rev, ...(session === null ? {} : { session }) } }),
+    putProjectModel: (role, project, value, rev, session) => http.request<ModelsView>("PUT", `/api/models/projects/${role}`, { body: { project, value, rev, ...(session === null ? {} : { session }) } }),
+    clearProjectModel: (role, project, rev, session) => http.request<ModelsView>("DELETE", `/api/models/projects/${role}`, { body: { project, rev, ...(session === null ? {} : { session }) } }),
     settings: (options) => http.get<SettingsView>("/api/settings", options),
     saveSettings: (body) => http.request<Saved>("PUT", "/api/settings", { body }),
     settingsPools: (options) => http.get<PoolsReply>("/api/settings/pools", options),

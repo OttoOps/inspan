@@ -321,16 +321,11 @@ export interface OverrideMatch {
   pending: string[];
 }
 
-function githubFallback(d: ModelsView, ovrs: readonly RepoOverride[], scope: string): RepoOverride | null {
-  const sl = scope.toLowerCase();
-  const hostOf = (id: string) => (d.projects ?? []).find((p) => p.id === id)?.remote?.host?.toLowerCase() ?? null;
-  return (
-    ovrs.find((x) => {
-      if (!x.repo || x.repo.toLowerCase() !== sl) return false;
-      const host = hostOf(x.projectId);
-      return !host || host === "github.com";
-    }) ?? null
-  );
+function githubFallback(d: ModelsView, ovrs: readonly RepoOverride[], issue: IssueRef): RepoOverride | null {
+  if (issue.host && issue.host.toLowerCase() !== "github.com") return null;
+  const sl = issue.scope.toLowerCase();
+  const first = (d.projects ?? []).find((p) => p.githubRepo?.toLowerCase() === sl);
+  return first ? (ovrs.find((x) => x.projectId === first.id) ?? null) : null;
 }
 
 export function matchOverrides(refs: readonly string[], picks: ReadonlyMap<string, string>, d: ModelsView, ovrs: readonly RepoOverride[]): OverrideMatch {
@@ -367,7 +362,7 @@ export function matchOverrides(refs: readonly string[], picks: ReadonlyMap<strin
     }
     const resolved = resolveIssueProject(parsed, d);
     if (resolved) take(raw, ovrs.find((x) => x.projectId === resolved.id) ?? null);
-    else if (parsed.tracker === "github") take(raw, githubFallback(d, ovrs, parsed.scope));
+    else if (parsed.tracker === "github") take(raw, githubFallback(d, ovrs, parsed));
     else wait(raw);
   }
   return { matched, uses: seen.map((x) => x.size), rest, pending };

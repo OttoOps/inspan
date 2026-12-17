@@ -112,8 +112,10 @@ describe("launchBadge", () => {
     const lab: RepoOverride = { projectId: "p-lab", title: "lab", repo: "acme/widgets", mode: "pool", pool: "fast", source: "AGENTS.md" };
     const d = models({ projects: [{ id: "p-lab", title: "lab", remote: { host: "gitlab.example", path: "acme/widgets", port: 443 } }], workerRepoOverrides: [lab] });
     expect(launchBadge("worker", ["acme/widgets#1"], none, ready(d))).toMatchObject({ summary: "opus-5-5 · high", override: false });
-    const bare = models({ projects: [{ id: "p-lab", title: "lab" }], workerRepoOverrides: [lab] });
+    const bare = models({ projects: [{ id: "p-lab", title: "lab", githubRepo: "acme/widgets" }], workerRepoOverrides: [lab] });
     expect(launchBadge("worker", ["acme/widgets#1"], none, ready(bare))).toMatchObject({ summary: "pool fast", override: true });
+    const unknown = models({ projects: [{ id: "p-lab", title: "lab" }], workerRepoOverrides: [lab] });
+    expect(launchBadge("worker", ["acme/widgets#1"], none, ready(unknown))).toMatchObject({ summary: "opus-5-5 · high", override: false });
   });
 
   it("lists up to five overrides in the tooltip, unmarked, until a typed issue uses one", () => {

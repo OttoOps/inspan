@@ -63,7 +63,9 @@ the host.
 
 The `/api/models` routes still answer an authenticated remote board. They
 write only the ticket and ask model keys, and an ask save applies no other
-change that waits in the file.
+change that waits in the file. `/api/models/repos/<role>` and
+`/api/models/projects/<role>` write the user workflow config, so they follow
+the Settings access rules.
 
 `GET /api/settings` returns the file as written, so an `${env:..}` or
 `${file:..}` reference stays unresolved and a credential written literally
