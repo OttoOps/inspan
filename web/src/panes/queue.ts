@@ -358,7 +358,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 
 const listed = (labels: readonly string[]) => (labels.length > 2 ? `${labels.slice(0, 2).join(", ")} and ${labels.length - 2} more` : labels.join(" and "));
 
-export function runNext(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false): string {
+export function runNext(r: RunView, launch: string | null, starts: readonly Pick<RefLike, "label">[], shared = false, conflict = false): string {
   if (r.state === "paused") return "Launches nothing until you resume it.";
   const of = (status: string) => r.members.filter((m) => m.status === status);
   const ready = [...of("start"), ...of("ready")];
@@ -369,6 +369,7 @@ export function runNext(r: RunView, launch: string | null, starts: readonly Pick
     if (shared && (starts.length || running.length < r.slots)) return "The next pick launches ready issues in queue order as room allows, and one that changes the same files as another launch may wait.";
     if (starts.length) return `The next pick launches ${listed(starts.map((m) => m.label))}.`;
     if (running.length >= r.slots) return `A running ticket finishes, and a ready issue takes its slot.`;
+    if (conflict) return "A launch that changes the same files goes first, then a ready issue launches.";
     return "The ticket caps have room again, and a ready issue launches.";
   }
   if (running.length && !r.progress.running && r.progress.blocked) {
@@ -397,7 +398,7 @@ export function runNeed(r: RunView): string | null {
 
 export type MemberWaitKind = "person" | "dependency" | "slot" | "paused" | "stalled";
 
-export type WaitPart = string | { card: PlacedCard } | { issue: RefLike } | { ticket: string; link: string | null } | { resume: true };
+export type WaitPart = string | { card: PlacedCard } | { issue: RefLike } | { ticket: string; link: string | null } | { resume: true } | { setting: WaitSetting };
 
 export interface MemberWait {
   kind: MemberWaitKind;
@@ -407,6 +408,7 @@ export interface MemberWait {
 export interface WaitInput {
   v: FlowView | null;
   cards: readonly PlacedCard[];
+  live?: boolean;
 }
 
 const HOLDS = new Set(["blocker", "gate"]);
@@ -468,31 +470,48 @@ function nestedSaid(r: RunView, v: FlowView | null, holds: readonly (RefLike | s
 
 const queued = (m: Pick<RunEntry, "status">) => m.status === "ready" || m.status === "start";
 
-const waitOf = (v: FlowView | null, m: Pinned): WaitReason | null => v?.queue.find((i) => same(i, m))?.wait ?? null;
+function waitOf(r: RunView, m: Pinned, v: FlowView | null, live: boolean): WaitReason | null {
+  const w = live ? (v?.queue.find((i) => same(i, m))?.wait ?? null) : null;
+  if (!w) return null;
+  const stale = w.targets.some((t) => t.kind === "run" && t.id === r.id && t.state !== r.state);
+  return stale || ((w.kind === "runPaused" || w.kind === "runHeld") && w.targets.some((t) => t.kind === "run" && t.id === r.id)) ? null : w;
+}
 
-export function memberNote(r: RunView, m: RunEntry, v: FlowView | null): string | null {
+const NEXT_PICK: ReadonlySet<WaitKind> = new Set(["runStarts", "starts", "offerNext"]);
+
+const SLOT: ReadonlySet<WaitKind> = new Set(["runSlot", "queued", "conflict", "capFull", "flowFull"]);
+
+export const runConflicted = (r: RunView, v: FlowView | null, live = true): boolean => r.members.some((m) => queued(m) && waitOf(r, m, v, live)?.kind === "conflict");
+
+export function memberNote(r: RunView, m: RunEntry, v: FlowView | null, live = true): string | null {
   if (r.state !== "active" || !queued(m)) return null;
   if (v?.launch === "off") return "Launch is off, so it waits until launch is turned back on.";
-  return waitOf(v, m)?.kind === "runStarts" ? "Launches at the next pick." : null;
+  const w = waitOf(r, m, v, live);
+  if (w?.kind === "launching") return "Its launch is under way.";
+  return w && NEXT_PICK.has(w.kind) ? "Launches at the next pick." : null;
 }
 
 const SLOT_LEAD: Partial<Record<WaitKind, string>> = { runSlot: "Launching next: ", queued: "Ahead of it: ", conflict: "Changes the same files: " };
 
-function slotParts(r: RunView, m: RunEntry, w: WaitReason, open: readonly PlacedCard[]): WaitPart[] {
+function waitParts(r: RunView, m: RunEntry, w: WaitReason, open: readonly PlacedCard[]): WaitPart[] {
   const own = refKey(issueId(m));
+  const refs = unique(w.targets.flatMap((t) => (t.kind === "issue" && refKey(issueId(t)) !== own ? [{ repo: t.repo, number: t.number, label: t.label, url: t.url }] : [])));
+  let n = 0;
   const links = w.targets.flatMap((t): WaitPart[] => {
-    if (t.kind === "issue") return refKey(issueId(t)) === own ? [] : [{ issue: { repo: t.repo, number: t.number, label: t.label, url: t.url } }];
+    if (t.kind === "issue") return refKey(issueId(t)) === own ? [] : [{ issue: refs[n++] as RefLike }];
     if (t.kind === "card") {
       const card = open.find((c) => c.id === t.id);
       return [card ? { card } : `launch card ${t.id}`];
     }
     if (t.kind === "run") return t.id === r.id ? [] : [`run ${t.id}`];
-    return [`the ${SETTING_NAME[t.key]} setting (${t.key})`];
+    return [{ setting: t.key }];
   });
   return [waitSentence(w), ...(links.length ? [` ${SLOT_LEAD[w.kind] ?? "See "}`, ...joinParts(links), "."] : [])];
 }
 
-export function memberWait(r: RunView, m: RunEntry, { v, cards }: WaitInput): MemberWait | null {
+const launching = (r: RunView, v: FlowView | null, live: boolean) => r.members.filter((x) => queued(x) && waitOf(r, x, v, live)?.kind === "launching");
+
+export function memberWait(r: RunView, m: RunEntry, { v, cards, live = true }: WaitInput): MemberWait | null {
   if (!runOpen(r)) return null;
   const open = cards.filter((c) => !c.resolved);
   if (m.status === "running") {
@@ -514,16 +533,21 @@ export function memberWait(r: RunView, m: RunEntry, { v, cards }: WaitInput): Me
   }
   if (queued(m)) {
     if (r.state === "paused") return { kind: "paused", parts: ["The run is paused, so it launches nothing until you ", { resume: true }, " it."] };
-    if (memberNote(r, m, v)) return null;
-    const w = waitOf(v, m);
+    if (memberNote(r, m, v, live)) return null;
+    const w = waitOf(r, m, v, live);
     if (!w) return null;
-    const parts = slotParts(r, m, w, open);
+    const parts = waitParts(r, m, w, open);
+    if (!SLOT.has(w.kind)) return { kind: "dependency", parts };
     if (w.kind !== "runSlot") return { kind: "slot", parts };
     const running = r.members.filter((x) => x.status === "running").map((x): WaitPart => {
       const t = ticketsOn(v, x)[0];
       return t ? ticketPart(t) : { issue: x };
     });
-    return { kind: "slot", parts: [...parts, ...(running.length ? [" Running now: ", ...joinParts(running), "."] : [])] };
+    const starting = launching(r, v, live).map((x): WaitPart => ({ issue: x }));
+    return {
+      kind: "slot",
+      parts: [...parts, ...(running.length ? [" Running now: ", ...joinParts(running), "."] : []), ...(starting.length ? [" Launching now: ", ...joinParts(starting), "."] : [])],
+    };
   }
   if (m.status !== "waiting") return null;
   const { holds, more } = holdsOf(r, m, v);

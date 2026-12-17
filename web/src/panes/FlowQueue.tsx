@@ -98,7 +98,7 @@ const WaitActs = createContext<WaitAct | null>(null);
 
 const SETTING_WAIT_MS = 15_000;
 
-function focusSetting(key: WaitSetting) {
+export function focusSetting(key: WaitSetting) {
   const seen = new MutationObserver(() => seek());
   const stop = () => {
     seen.disconnect();
