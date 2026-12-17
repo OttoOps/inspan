@@ -1,10 +1,13 @@
 import type { BlockedIssue } from "../api/generated/BlockedIssue";
 import type { FlowCapacity } from "../api/generated/FlowCapacity";
 import type { FlowIssue } from "../api/generated/FlowIssue";
+import type { FlowTicket } from "../api/generated/FlowTicket";
 import type { FlowView } from "../api/generated/FlowView";
 import type { GraphNode } from "../api/generated/GraphNode";
 import type { Launch } from "../api/generated/Launch";
+import type { PlacedCard } from "../api/generated/PlacedCard";
 import type { PrStackBlock } from "../api/generated/PrStackBlock";
+import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunProgress } from "../api/generated/RunProgress";
 import type { RunTarget } from "../api/generated/RunTarget";
 import type { RunState } from "../api/generated/RunState";
@@ -390,6 +393,159 @@ export function runNeed(r: RunView): string | null {
     p.stalled ? `${count(p.stalled, "issue")} stalled: the ticket closed while the issue is still open.` : "",
   ].filter(Boolean);
   return need.length ? need.join(" ") : null;
+}
+
+export type MemberWaitKind = "person" | "dependency" | "slot" | "paused" | "stalled";
+
+export type WaitPart = string | { card: PlacedCard } | { issue: RefLike } | { ticket: string; link: string | null } | { resume: true };
+
+export interface MemberWait {
+  kind: MemberWaitKind;
+  parts: WaitPart[];
+}
+
+export interface WaitInput {
+  v: FlowView | null;
+  cards: readonly PlacedCard[];
+}
+
+const HOLDS = new Set(["blocker", "gate"]);
+
+type Pinned = Pick<RefLike, "repo" | "number"> & { node?: string | null | undefined };
+
+const same = (a: Pick<RefLike, "repo" | "number">, b: Pick<RefLike, "repo" | "number">) => refKey(issueId(a)) === refKey(issueId(b));
+
+const pinned = (a: Pinned, b: Pinned) => (a.node && b.node ? a.node === b.node : same(a, b));
+
+const ticketsOn = (v: FlowView | null, i: Pinned): FlowTicket[] => (v?.running ?? []).filter((t) => pinned(t, i));
+
+const ticketPart = (t: FlowTicket): WaitPart => ({ ticket: t.label, link: t.link });
+
+function joinParts(items: readonly WaitPart[]): WaitPart[] {
+  return items.flatMap((p, i) => (i === 0 ? [p] : [i === items.length - 1 ? " and " : ", ", p]));
+}
+
+function dedupe<T extends Pick<RefLike, "repo" | "number">>(refs: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return refs.filter((r) => {
+    const k = refKey(issueId(r));
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function unique(holds: readonly (RefLike | string)[]): (RefLike | string)[] {
+  const labels = holds.flatMap((h) => (typeof h === "string" ? [] : [h.label]));
+  return holds.map((h) => (typeof h !== "string" && labels.filter((l) => l === h.label).length > 1 ? { ...h, label: issueId(h) } : h));
+}
+
+function holdsOf(r: RunView, m: RunEntry, v: FlowView | null): { holds: (RefLike | string)[]; more: boolean } {
+  const b = v?.blocked.find((x) => same(x, m));
+  if (b) return { holds: unique([...dedupe([...b.blockers, ...(b.prStack ?? []), ...(b.fileConflicts ?? [])]), ...(b.unresolved ?? [])]), more: b.moreBlockers };
+  const known = dedupe([...r.members, ...(r.nested ?? []), ...(v?.graph?.nodes ?? [])]);
+  return {
+    holds: (m.on ?? []).map((l) => {
+      const hits = known.filter((x) => x.label === l);
+      return hits.length === 1 ? hits[0]! : l;
+    }),
+    more: false,
+  };
+}
+
+function nestedSaid(r: RunView, v: FlowView | null, holds: readonly (RefLike | string)[]): WaitPart[] {
+  const nested = (r.nested ?? []).filter((n) => holds.some((h) => typeof h !== "string" && same(h, n)));
+  if (!nested.length || r.target.kind !== "epic") return [];
+  const epic = r.target.epic;
+  const tickets = (v?.running ?? []).filter((t) => (r.epicNode && t.node ? t.node === r.epicNode : refKey(issueId(t)) === refKey(epic) || refKey(t.url) === refKey(epic)));
+  const watcher = tickets.find((t) => t.thread);
+  const one = nested.length === 1;
+  const which = `${listed(nested.map((n) => n.label))} ${one ? "is a nested epic" : "are nested epics"} of this run`;
+  if (!watcher && tickets.length) return [` ${which}, and the epic's ticket ${tickets[0]!.label}, still launching, closes ${one ? "it" : "them"} once it joins and ${one ? "its" : "their"} sub-issues are done.`];
+  if (!watcher) return [` ${which}, and no ticket watches the epic to close ${one ? "it, so close it" : "them, so close them"} on ${FLOW_FORGE.name} once ${one ? "its" : "their"} sub-issues are done.`];
+  return [` ${which}, and the epic's watcher `, ticketPart(watcher), ` closes ${one ? "it once its" : "them once their"} sub-issues are done.`];
+}
+
+const queued = (m: Pick<RunEntry, "status">) => m.status === "ready" || m.status === "start";
+
+const waitOf = (v: FlowView | null, m: Pinned): WaitReason | null => v?.queue.find((i) => same(i, m))?.wait ?? null;
+
+export function memberNote(r: RunView, m: RunEntry, v: FlowView | null): string | null {
+  if (r.state !== "active" || !queued(m)) return null;
+  if (v?.launch === "off") return "Launch is off, so it waits until launch is turned back on.";
+  return waitOf(v, m)?.kind === "runStarts" ? "Launches at the next pick." : null;
+}
+
+const SLOT_LEAD: Partial<Record<WaitKind, string>> = { runSlot: "Launching next: ", queued: "Ahead of it: ", conflict: "Changes the same files: " };
+
+function slotParts(r: RunView, m: RunEntry, w: WaitReason, open: readonly PlacedCard[]): WaitPart[] {
+  const own = refKey(issueId(m));
+  const links = w.targets.flatMap((t): WaitPart[] => {
+    if (t.kind === "issue") return refKey(issueId(t)) === own ? [] : [{ issue: { repo: t.repo, number: t.number, label: t.label, url: t.url } }];
+    if (t.kind === "card") {
+      const card = open.find((c) => c.id === t.id);
+      return [card ? { card } : `launch card ${t.id}`];
+    }
+    if (t.kind === "run") return t.id === r.id ? [] : [`run ${t.id}`];
+    return [`the ${SETTING_NAME[t.key]} setting (${t.key})`];
+  });
+  return [waitSentence(w), ...(links.length ? [` ${SLOT_LEAD[w.kind] ?? "See "}`, ...joinParts(links), "."] : [])];
+}
+
+export function memberWait(r: RunView, m: RunEntry, { v, cards }: WaitInput): MemberWait | null {
+  if (!runOpen(r)) return null;
+  const open = cards.filter((c) => !c.resolved);
+  if (m.status === "running") {
+    const threads = new Set(ticketsOn(v, m).flatMap((t) => (t.thread ? [t.thread] : [])));
+    const held = open.filter((c) => HOLDS.has(c.kind) && !!c.ticket && threads.has(c.ticket));
+    return held.length ? { kind: "person", parts: ["Its ticket waits on you: ", ...joinParts(held.map((card) => ({ card })))] } : null;
+  }
+  if (m.status === "stalled") {
+    const mine = open.filter((c) => {
+      const o = c.openIssue;
+      return !!o && (o.node && m.node ? o.node === m.node : refKey(o.issue) === refKey(issueId(m)));
+    });
+    const card = mine.find((c) => refKey(c.openIssue?.issue) === refKey(issueId(m)));
+    const said = "Its ticket closed while the issue is still open.";
+    return {
+      kind: "stalled",
+      parts: card ? [`${said} Close the issue or launch it again: `, { card }] : [`${said} Close `, { issue: m }, ` on ${FLOW_FORGE.name} or launch a ticket for it again.`],
+    };
+  }
+  if (queued(m)) {
+    if (r.state === "paused") return { kind: "paused", parts: ["The run is paused, so it launches nothing until you ", { resume: true }, " it."] };
+    if (memberNote(r, m, v)) return null;
+    const w = waitOf(v, m);
+    if (!w) return null;
+    const parts = slotParts(r, m, w, open);
+    if (w.kind !== "runSlot") return { kind: "slot", parts };
+    const running = r.members.filter((x) => x.status === "running").map((x): WaitPart => {
+      const t = ticketsOn(v, x)[0];
+      return t ? ticketPart(t) : { issue: x };
+    });
+    return { kind: "slot", parts: [...parts, ...(running.length ? [" Running now: ", ...joinParts(running), "."] : [])] };
+  }
+  if (m.status !== "waiting") return null;
+  const { holds, more } = holdsOf(r, m, v);
+  if (!holds.length && more) return { kind: "dependency", parts: ["Waits on blockers that ", { issue: m }, ` lists on ${FLOW_FORGE.name}.`] };
+  if (holds.length) {
+    const inRun = (h: RefLike | string) => typeof h !== "string" && [...r.members, ...(r.nested ?? [])].some((x) => same(x, h));
+    return {
+      kind: "dependency",
+      parts: [
+        "Waits on ",
+        ...joinParts(holds.map((h): WaitPart => (typeof h === "string" ? h : { issue: h }))),
+        ...(more ? [", and more blockers that ", { issue: m }, ` lists on ${FLOW_FORGE.name}.`] : [holds.every(inRun) ? "." : ", some outside this run."]),
+        ...nestedSaid(r, v, holds),
+      ],
+    };
+  }
+  const parent = v?.blocked.some((b) => same(b, m)) ? null : nodeById(v, nodeOf(v, m)?.parent);
+  if (parent) {
+    const t = ticketsOn(v, parent)[0];
+    return { kind: "dependency", parts: ["Waits for the ticket on its parent ", { issue: parent }, " to finish", ...(t ? [": ", ticketPart(t)] : []), "."] };
+  }
+  return { kind: "dependency", parts: [`${m.why || "Waits on a blocker"}.`] };
 }
 
 export function runLeft(r: RunView): string[] {

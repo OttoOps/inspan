@@ -1,22 +1,65 @@
-import { useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type FocusEvent } from "react";
 import type { RunAct } from "../api/board";
 import type { FlowIssue } from "../api/generated/FlowIssue";
 import type { FlowView } from "../api/generated/FlowView";
+import type { PlacedCard } from "../api/generated/PlacedCard";
+import type { RunEntry } from "../api/generated/RunEntry";
 import type { RunView } from "../api/generated/RunView";
 import type { PaneSummary } from "../layout/registry";
 import { useBoard, useBoardStore } from "../store/react";
+import { AskLink, askWord, useAskJump } from "./AskLink";
 import { ErrStrip, Segs } from "./FlowQueue";
 import { activeEl, type Back } from "./focusBack";
-import { Mark } from "./Mark";
+import { Mark, type MarkState } from "./Mark";
 import { usePaneMemory } from "./memory";
+import { ThreadLink } from "./NeedsYou";
 import { runStarts } from "./queueLead";
 import { refKey } from "./needs";
-import { cancelSays, issueId, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns } from "./queue";
+import { cancelSays, issueId, memberNote, memberWait, nodeById, RUN_BAR, RUN_MEMBER, RUN_STATE, RUNS_OPEN_KEY, runCounts, runLeft, runName, runNames, runNeed, runNext, runOpen, runStuck, sortRuns, type MemberWait, type MemberWaitKind, type WaitPart } from "./queue";
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const NO_RUNS: readonly RunView[] = [];
 const NO_FOLDS: readonly string[] = [];
 const NO_STARTS: readonly FlowIssue[] = [];
+const NO_CARDS: readonly PlacedCard[] = [];
+
+const WAIT_WORD: Record<MemberWaitKind, string> = { person: "Needs you", dependency: "Held", slot: "Slot", paused: "Paused", stalled: "Stalled" };
+const WAIT_MARK: Partial<Record<MemberWaitKind, readonly [MarkState, string]>> = { person: ["need", "needs you"], paused: ["pause", "paused"] };
+
+type Jump = (card: PlacedCard, from: HTMLElement | null) => void;
+
+function WaitBit({ p, m, said, jump, onResume }: { p: WaitPart; m: RunEntry; said: string; jump: Jump; onResume: () => void }) {
+  if (typeof p === "string") return <>{p}</>;
+  if ("card" in p) return <AskLink card={p.card} target={m.label} text={`View ${askWord(p.card)} ${p.card.id}`} className="run-ask" jump={jump} />;
+  if ("issue" in p) return <Segs segs={[{ ref: p.issue, home: null }]} />;
+  if ("ticket" in p) {
+    return p.link ? (
+      <ThreadLink href={p.link} label={`Open the ticket for ${p.ticket}`} className="run-tk">
+        {p.ticket}
+      </ThreadLink>
+    ) : (
+      <>{p.ticket}</>
+    );
+  }
+  return (
+    <button type="button" className="linkish run-go" data-act="go-resume" aria-label={`Go to Resume for ${said}`} onClick={onResume}>
+      resume
+    </button>
+  );
+}
+
+function WaitLine({ w, m, said, jump, onResume }: { w: MemberWait; m: RunEntry; said: string; jump: Jump; onResume: () => void }) {
+  return (
+    <span className="run-wait" data-wait={w.kind}>
+      <span className="run-k">{WAIT_WORD[w.kind]}</span>{" "}
+      {w.parts.map((p, i) => (
+        <Fragment key={i}>
+          <WaitBit p={p} m={m} said={said} jump={jump} onResume={onResume} />
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 interface Retry {
   id: string;
@@ -62,6 +105,7 @@ interface Focus {
   run: string;
   act: string;
   issue?: string | undefined;
+  ask?: string | undefined;
 }
 
 function RunTitle({ r, v, full }: { r: RunView; v: FlowView | null; full: boolean }) {
@@ -88,9 +132,12 @@ function RunRow({
   confirming,
   shown,
   retry,
+  cards,
+  jump,
   onAct,
   onConfirm,
   onFold,
+  onResume,
 }: {
   r: RunView;
   v: FlowView | null;
@@ -102,9 +149,12 @@ function RunRow({
   confirming: boolean;
   shown: boolean;
   retry: boolean;
+  cards: readonly PlacedCard[];
+  jump: Jump;
   onAct: (act: RunAct) => void;
   onConfirm: (on: boolean) => void;
   onFold: () => void;
+  onResume: () => void;
 }) {
   const [mk, word] = RUN_STATE[r.state] ?? (["idle", String(r.state)] as const);
   const p = r.progress;
@@ -176,9 +226,11 @@ function RunRow({
       {shown ? (
         <ul className="run-mem" id={memId} aria-label={`Issues of ${said}`}>
           {r.members.map((m) => {
-            const [mm, mw] = RUN_MEMBER[m.status] ?? (["idle", String(m.status)] as const);
+            const w = memberWait(r, m, { v, cards });
+            const why = w ? null : (memberNote(r, m, v) ?? m.why);
+            const [mm, mw] = (w && WAIT_MARK[w.kind]) ?? RUN_MEMBER[m.status] ?? (["idle", String(m.status)] as const);
             return (
-              <li key={m.id} data-issue={m.id} data-status={m.status}>
+              <li key={m.id} data-issue={m.id} data-status={m.status} data-wait={w?.kind}>
                 <Mark state={mm} word={mw} pill />
                 <span className="ttl">
                   <span className="fq-l">
@@ -186,7 +238,7 @@ function RunRow({
                   </span>{" "}
                   {m.title}
                 </span>
-                {m.why ? <span className="why">{m.why}</span> : null}
+                {w ? <WaitLine w={w} m={m} said={said} jump={jump} onResume={onResume} /> : why ? <span className="why">{why}</span> : null}
               </li>
             );
           })}
@@ -199,6 +251,8 @@ function RunRow({
 export function FlowRuns() {
   const { v, runs } = useRuns();
   const store = useBoardStore();
+  const board = useBoard((s) => s.board);
+  const cards = board?.cards ?? NO_CARDS;
   const seen = useBoard((s) => s.flowSeen);
   const [folds, setFolds] = usePaneMemory<readonly string[]>(RUNS_OPEN_KEY, NO_FOLDS);
   const [history, setHistory] = usePaneMemory("runs:history", false);
@@ -209,6 +263,7 @@ export function FlowRuns() {
   const [retry, setRetry] = usePaneMemory<readonly Retry[]>("runs:retry", NO_RETRY);
   const [err, setErr] = usePaneMemory<RunErr | null>("runs:error", null);
   const [said, setSaid] = useState("");
+  const jump = useAskJump(setSaid);
   const box = useRef<HTMLDivElement>(null);
   const want = useRef<Focus | null>(null);
   const held = useRef<HTMLElement | null>(null);
@@ -218,7 +273,8 @@ export function FlowRuns() {
   const rowOf = (id: string) => box.current?.querySelector<HTMLElement>(`[data-run="${CSS.escape(id)}"]`);
   const ctl = (f: Focus) => {
     const row = rowOf(f.run);
-    const issue = f.issue ? row?.querySelector<HTMLElement>(`[data-issue="${CSS.escape(f.issue)}"] :is(a, button)`) : null;
+    const at = f.issue ? row?.querySelector<HTMLElement>(`[data-issue="${CSS.escape(f.issue)}"]`) : null;
+    const issue = (f.ask ? at?.querySelector<HTMLElement>(`[data-ask="${CSS.escape(f.ask)}"]`) : null) ?? at?.querySelector<HTMLElement>(":is(a, button)");
     const title = f.act === "title" ? row?.querySelector<HTMLElement>(".run-t a") : null;
     return issue ?? title ?? row?.querySelector<HTMLElement>(`[data-act="${f.act}"]`) ?? row?.querySelector<HTMLElement>('[data-act="members"]');
   };
@@ -311,8 +367,9 @@ export function FlowRuns() {
     const run = el.closest<HTMLElement>("[data-run]")?.dataset.run;
     held.current = run ? el : null;
     const issue = run ? el.closest<HTMLElement>("[data-issue]")?.dataset.issue : undefined;
-    const at = run ? { run, act: el.dataset.act ?? (el.closest(".run-t") ? "title" : "members"), issue } : null;
-    if (at?.run !== sel?.run || at?.act !== sel?.act || at?.issue !== sel?.issue) setSel(at);
+    const ask = issue ? el.dataset.ask : undefined;
+    const at = run ? { run, act: el.dataset.act ?? (el.closest(".run-t") ? "title" : "members"), issue, ask } : null;
+    if (at?.run !== sel?.run || at?.act !== sel?.act || at?.issue !== sel?.issue || at?.ask !== sel?.ask) setSel(at);
   };
   const onBlur = (e: FocusEvent<HTMLElement>) => {
     const to = e.relatedTarget instanceof Element ? e.relatedTarget : null;
@@ -374,6 +431,8 @@ export function FlowRuns() {
       confirming={live === r.id}
       shown={folds.includes(r.id)}
       retry={retrying(r.id)}
+      cards={cards}
+      jump={jump}
       onAct={(a) => act(r, a)}
       onConfirm={(on) => {
         setConfirm(on ? r.id : null);
@@ -382,6 +441,11 @@ export function FlowRuns() {
       onFold={() => {
         setFolds((f) => (f.includes(r.id) ? f.filter((id) => id !== r.id) : [...f, r.id]));
         want.current = { run: r.id, act: "members" };
+      }}
+      onResume={() => {
+        const b = rowOf(r.id)?.querySelector<HTMLElement>('[data-act="resume"]');
+        b?.focus();
+        b?.scrollIntoView?.({ block: "nearest" });
       }}
     />
   );

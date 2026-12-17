@@ -441,6 +441,92 @@ test.describe("Flow runs", () => {
   });
 });
 
+test.describe("Flow run member waits", () => {
+  const m = (n: number, status: string, extra: Record<string, unknown> = {}) => ({ ...ref(n), id: `acme/widgets#${n}`, title: `Widget issue ${n}`, status, why: "", ...extra });
+  const tk = (n: number, thread: string) => ({ ...ref(n), thread, link: `https://t3.example/thread/${thread}` });
+  const runs = [
+    {
+      id: "e1",
+      target: { kind: "epic", epic: "acme/widgets#5" },
+      slots: 2,
+      state: "active",
+      startedAt: "",
+      updatedAt: "",
+      progress: { total: 5, running: 1, blocked: 1, ready: 1, waiting: 1, skipped: 0, stalled: 1, done: 0 },
+      nested: [{ ...ref(8), id: "acme/widgets#8", title: "Nested epic" }],
+      members: [m(4, "running"), m(9, "running"), m(1, "ready"), m(10, "waiting", { on: ["widgets#8"] }), m(7, "stalled")],
+    },
+    { id: "p1", target: { kind: "lane", lane: "docs" }, slots: 1, state: "paused", startedAt: "", updatedAt: "", progress: { total: 1, running: 0, blocked: 0, ready: 1, waiting: 0, skipped: 0, stalled: 0, done: 0 }, members: [m(2, "ready")] },
+  ];
+  const view = () =>
+    flow({
+      free: 0,
+      running: [tk(5, "th-epic"), tk(4, "th-4"), tk(9, "th-9")],
+      queue: [{ ...issue(1), wait: why("runSlot", "work", "one of the run's tickets finishes: run e1 uses 2 of its 2 slots", [to.run("e1")]) }, issue(2)],
+      blocked: [{ ...issue(10), blockers: [ref(8)], moreBlockers: false, external: false }],
+      graph: { nodes: [node(5, { title: "Search rework" }), node(8, { title: "Nested epic", parent: "acme/widgets#5" })], edges: [], warnings: [] },
+      runs,
+    });
+  const cards = () => {
+    const [base] = gateCards(1);
+    return [
+      { ...base, id: "b7", label: "widgets#4", ticket: "th-4", text: "Which schema should widgets#4 keep?", options: ["old", "new"] },
+      { ...base, id: "w1", label: "widgets#5", ticket: "th-epic", text: "Watcher check-in?", options: ["ok"] },
+      { ...base, id: "o3", kind: "report", label: "widgets#7", ticket: null, openIssue: { issue: "acme/widgets#7", ticket: "th-7" }, text: "acme/widgets#7 is still open", options: ["closed it", "launch again"] },
+    ];
+  };
+
+  test("names why each member waits and links the existing decision, issue, ticket or Resume", async ({ page }) => {
+    const posts: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET") posts.push(new URL(r.url()).pathname);
+    });
+    await serveQueue(page, view(), cards(), { capacity: { ...boardState().capacity, slotsFree: 0, activeWorkFree: 0 } });
+    await page.goto("#queue");
+    const said = "flow run e1 for epic widgets#5";
+    await openRuns(page).getByRole("button", { name: `Show the issues of ${said}` }).click();
+    const list = runsPane(page).getByRole("list", { name: `Issues of ${said}` });
+    const row = (n: number) => list.locator(`[data-issue="acme/widgets#${n}"]`);
+
+    await expect(row(4)).toHaveAttribute("data-wait", "person");
+    await expect(row(4).locator(".run-wait")).toHaveText("Needs you Its ticket waits on you: View decision b7");
+    await expect(row(9)).not.toHaveAttribute("data-wait", /./);
+    await expect(row(9).getByRole("button", { name: /View the/ })).toHaveCount(0);
+
+    await expect(row(1)).toHaveAttribute("data-wait", "slot");
+    await expect(row(1).locator(".run-wait")).toHaveText("Slot Waits until one of the run's tickets finishes: run e1 uses 2 of its 2 slots. Running now: widgets#4 and widgets#9.");
+    await expect(row(1).getByRole("link", { name: "Open the ticket for widgets#9" })).toHaveAttribute("href", "https://t3.example/thread/th-9");
+
+    await expect(row(10)).toHaveAttribute("data-wait", "dependency");
+    await expect(row(10).locator(".run-wait")).toHaveText("Held Waits on widgets#8. widgets#8 is a nested epic of this run, and the epic's watcher widgets#5 closes it once its sub-issues are done.");
+    await expect(row(10).locator(".run-wait a").first()).toHaveAttribute("href", "https://github.com/acme/widgets/issues/8");
+    await expect(row(10).getByRole("link", { name: "Open the ticket for widgets#5" })).toHaveAttribute("href", "https://t3.example/thread/th-epic");
+    await expect(list.locator('[data-ask="w1"]')).toHaveCount(0);
+
+    await expect(row(7)).toHaveAttribute("data-wait", "stalled");
+    await expect(row(7).getByRole("button", { name: "View the report for widgets#7 in Needs you" })).toBeVisible();
+
+    await openRuns(page).getByRole("button", { name: "Show the issues of flow run p1 for lane docs" }).click();
+    const paused = runsPane(page).getByRole("list", { name: "Issues of flow run p1 for lane docs" }).locator('[data-issue="acme/widgets#2"]');
+    await expect(paused).toHaveAttribute("data-wait", "paused");
+    await paused.getByRole("button", { name: "Go to Resume for flow run p1 for lane docs" }).click();
+    await expect(openRuns(page).getByRole("button", { name: "Resume flow run p1 for lane docs" })).toBeFocused();
+
+    const ask = row(4).getByRole("button", { name: "View the decision for widgets#4 in Needs you" });
+    await ask.click();
+    await expect(page).toHaveURL(/#dispatch$/);
+    await expect(pane(page, "needs").locator('article.nc[data-card="b7"]')).toBeFocused();
+    await expect(pane(page, "needs").locator("article.nc")).toHaveCount(3);
+    await page.goBack();
+    await expect(page).toHaveURL(/#queue$/);
+    await expect(ask).toBeFocused();
+
+    await row(7).getByRole("button", { name: "View the report for widgets#7 in Needs you" }).click();
+    await expect(pane(page, "needs").locator('article.nc[data-card="o3"]')).toBeFocused();
+    expect(posts).toEqual([]);
+  });
+});
+
 test("starts a DAG triage", async ({ page }) => {
   const { posts } = await serveQueue(page);
   await page.goto("#queue");
