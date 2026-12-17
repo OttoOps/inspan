@@ -4888,13 +4888,15 @@ impl Wf {
     }
 
     fn note_flow_queue(&self, pass: Option<(&FlowView, &FlowConfig)>) {
-        let keys: Vec<String> = pass
-            .into_iter()
-            .flat_map(|(v, _)| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue)))
-            .map(|i| node_key(&i.repo, i.number))
-            .collect();
+        let held: Vec<&FlowIssue> =
+            pass.into_iter().flat_map(|(v, _)| v.queue.iter().chain(v.blocked.iter().map(|b| &b.issue))).collect();
+        let keys: Vec<String> = held.iter().map(|i| node_key(&i.repo, i.number)).collect();
+        let nodes: serde_json::Map<String, Value> =
+            held.iter().filter_map(|i| Some((node_key(&i.repo, i.number), json!(i.node.as_ref()?)))).collect();
         let was = self.store.meta_get(FLOW_QUEUED).ok().flatten();
-        let now = pass.filter(|_| !keys.is_empty()).map(|(_, cfg)| json!({"flow": cfg, "keys": keys}).to_string());
+        let now = pass
+            .filter(|_| !keys.is_empty())
+            .map(|(_, cfg)| json!({"flow": cfg, "keys": keys, "nodes": nodes}).to_string());
         if was == now {
             return;
         }
@@ -4920,6 +4922,9 @@ impl Wf {
             return;
         }
         saved["keys"] = json!(keys);
+        if let Some(nodes) = saved["nodes"].as_object_mut() {
+            nodes.remove(key);
+        }
         let saved = if keys.is_empty() {
             self.store.meta_del(FLOW_QUEUED).map(drop)
         } else {
@@ -4937,14 +4942,21 @@ impl Wf {
         self.config().flow.as_ref().is_some_and(|f| f.queue_enabled() && f.launch != Launch::Off)
     }
 
-    /// The issue keys the last flow pass held in its queue, ready or blocked.
-    pub(crate) fn flow_queued(&self) -> Vec<String> {
+    /// The issue keys the last flow pass held in its queue, ready or blocked, each with the
+    /// GitHub node id the pass knew for it.
+    pub(crate) fn flow_queued(&self) -> Vec<(String, Option<String>)> {
         let saved = self.store.meta_get(FLOW_QUEUED).ok().flatten();
         let saved: Value = saved.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
         if saved["flow"] != json!(self.config().flow) {
             return Vec::new();
         }
-        serde_json::from_value(saved["keys"].clone()).unwrap_or_default()
+        let keys: Vec<String> = serde_json::from_value(saved["keys"].clone()).unwrap_or_default();
+        keys.into_iter()
+            .map(|k| {
+                let node = saved["nodes"][&k].as_str().map(String::from);
+                (k, node)
+            })
+            .collect()
     }
 
     pub(crate) fn flow_soon(&self) {

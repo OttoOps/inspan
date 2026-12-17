@@ -2902,6 +2902,12 @@ impl Wf {
         Ok(out)
     }
 
+    fn ticketed(&self, tickets: &[At], i: &NewIssue) -> bool {
+        let mut names = self.report_keys(i);
+        names.extend([format!("{}#{}", i.repo, i.number).to_ascii_lowercase(), i.label.to_ascii_lowercase()]);
+        tickets.iter().any(|t| t.about(&names, i.github.node_id.as_deref()))
+    }
+
     fn report_keys(&self, i: &NewIssue) -> Vec<String> {
         let mut keys = vec![self.canon_key(&i.repo, i.number)];
         if let (Some(repo), Some(number)) = (&i.github.repo, i.github.number) {
@@ -2977,12 +2983,16 @@ impl Wf {
         for p in self.store.pending_all()?.into_iter().filter(|p| p.parent != BOARD) {
             let Some(key) = p.identity.issue.as_deref().and_then(|i| self.canon_ref(i)) else { continue };
             let Some(t) = tickets.iter().find(|t| t.child == p.parent && !t.closed) else { continue };
+            let (thread, link) = match &p.thread {
+                Some(thread) => (thread.clone(), p.link.clone()),
+                None => (t.child.clone(), t.link.clone()),
+            };
             let route = TriageRoute {
                 kind: RouteKind::Worker,
                 label: p.label.clone(),
                 url: None,
-                thread: p.thread.clone().or_else(|| Some(t.child.clone())),
-                link: p.link.clone().or_else(|| t.link.clone()),
+                thread: Some(thread),
+                link,
                 id: None,
             };
             let why = format!("Worker {} is starting under {}.", p.label, t.label);
@@ -3067,9 +3077,9 @@ impl Wf {
                     run.target
                 )
             };
-            for held in run.held_keys() {
-                let Some(key) = self.canon_ref(&held) else { continue };
-                let key = At::new(key, None);
+            for held in run.held() {
+                let Some(key) = self.canon_ref(&held.key()) else { continue };
+                let key = At::new(key, held.node.clone());
                 let route = TriageRoute {
                     kind: RouteKind::Run,
                     label: run.target.to_string(),
@@ -3081,9 +3091,9 @@ impl Wf {
                 work.leads.push((key, Lead { route, why: why.clone() }));
             }
         }
-        for held in self.flow_queued() {
+        for (held, node) in self.flow_queued() {
             let Some(key) = self.canon_ref(&held) else { continue };
-            let key = At::new(key, None);
+            let key = At::new(key, node);
             let route = TriageRoute {
                 kind: RouteKind::Queue,
                 label: "Flow queue".to_string(),
@@ -3114,13 +3124,11 @@ impl Wf {
         let work = self.report_work()?;
         let (mut open, mut dismissed) = (Vec::new(), Vec::new());
         for (seq, i) in self.store.new_issues()?.into_iter().rev() {
-            let keys = self.report_keys(&i);
-            let node = i.github.node_id.clone();
-            let mut names = keys.clone();
-            names.extend([format!("{}#{}", i.repo, i.number).to_ascii_lowercase(), i.label.to_ascii_lowercase()]);
-            if tickets.iter().any(|t| t.about(&names, node.as_deref())) {
+            if self.ticketed(&tickets, &i) {
                 continue;
             }
+            let keys = self.report_keys(&i);
+            let node = i.github.node_id.clone();
             let triage = triage::decide(&i, &work.evidence(&keys, node.as_deref()));
             let v = NewIssueView::new(seq, i, work.covered_by(&keys, node.as_deref()), triage);
             if v.dismissed { dismissed.push(v) } else { open.push(v) }
@@ -3191,9 +3199,9 @@ impl Wf {
     /// a pass, and apply what came back. A read that fails still marks each report it asked about
     /// stale, which also moves it to the back of the line. Returns how many reads changed a report.
     pub(crate) async fn read_report_states(&self) -> Result<usize> {
-        let tickets = self.ticket_keys()?;
+        let tickets = self.ticket_marks()?;
         let mut reports = self.store.new_issues_by_key()?;
-        reports.retain(|(_, i)| i.dismissed_at.is_none() && !ticketed(&tickets, i));
+        reports.retain(|(_, i)| i.dismissed_at.is_none() && !self.ticketed(&tickets, i));
         let due = report_state::due_by_owner(&reports, self.clock.now());
         let last = self.report_owner.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some((owner, due)) = report_state::next_owner(&due, last.as_deref()) else { return Ok(0) };
@@ -3231,11 +3239,6 @@ impl Wf {
         self.changed();
         Ok(json!({"id": id, "dismissed": false}))
     }
-}
-
-fn ticketed(tickets: &HashSet<String>, i: &NewIssue) -> bool {
-    tickets.contains(&format!("{}#{}", i.repo, i.number).to_ascii_lowercase())
-        || tickets.contains(&i.label.to_ascii_lowercase())
 }
 
 pub(crate) const STATUS_BACKLOG: &str = "Backlog";

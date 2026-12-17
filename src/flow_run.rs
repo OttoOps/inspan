@@ -147,11 +147,15 @@ impl FlowRun {
         matches!(self.state, RunState::Active | RunState::Paused)
     }
 
-    pub(crate) fn held_keys(&self) -> Vec<String> {
+    pub(crate) fn held(&self) -> Vec<&RunIssue> {
         let pending =
             |m: &&RunIssue| self.holds() || (self.state == RunState::Cancelled && self.opted_in.contains(&m.id));
         let nested = self.nested.iter().filter(|_| self.holds());
-        self.members.iter().filter(pending).chain(nested).map(RunIssue::key).collect()
+        self.members.iter().filter(pending).chain(nested).collect()
+    }
+
+    pub(crate) fn held_keys(&self) -> Vec<String> {
+        self.held().into_iter().map(RunIssue::key).collect()
     }
 
     pub(crate) fn owes_notices(&self) -> bool {
