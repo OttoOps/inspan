@@ -105,7 +105,7 @@ is the route, and once that card is gone the report waits in triage as
 `coverageEnded` until GitHub confirms the issue closed. A report launched
 from the list left it at launch, as ADR 0069 decided, and stays off after
 its ticket finishes, so the open-issue card is the one place that asks what
-happens to the issue next. ADR 0074 brings a launched report back in two
+happens to the issue next. ADR 0075 brings a launched report back in two
 cases: when its launch ends before the thread joins, and when GitHub reopens
 its issue after a close that came once the ticket finished. A launch whose
 thread has not joined yet raises a never-joined card in Needs you.
@@ -154,5 +154,5 @@ thread has not joined yet raises a never-joined card in Needs you.
 ## More information
 
 Issue #1231, PR 1 of 2, under epic #1223. ADR 0069 records each report's
-GitHub state and ADR 0070 reads it. ADR 0074 brings a launched report back. ADR 0037 covers the closing pull requests
+GitHub state and ADR 0070 reads it. ADR 0075 brings a launched report back. ADR 0037 covers the closing pull requests
 the loose pull request rows come from.
